@@ -535,17 +535,59 @@
     .s05-txt p { margin: 0; font-size: clamp(12px, 0.96vw, 13.8px); color: var(--ink-soft); line-height: 1.42; }
 
     /* ============================================================
-       SLIDE 06 · ARCHITECTURE SCHEMATIC (LEFT) + PHOTO (RIGHT)
+       SLIDE 07 · ARCHITECTURE COMPARISON (NOW v0.2 | GOAL v1.0)
        ============================================================ */
-    .arch-svg { width: 100%; height: auto; display: block; }
+    .arch-cmp {
+      height: 100%; min-height: 0;
+      display: grid; grid-template-columns: 1fr 1fr; gap: clamp(18px, 2vw, 28px);
+      align-items: stretch;
+    }
+    .arch-panel {
+      display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+      padding: clamp(14px, 1.5vw, 22px);
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid var(--light-rule-strong);
+      border-top: 2px solid rgba(242, 240, 232, 0.28);
+      min-height: 0;
+    }
+    .arch-panel.is-goal {
+      background: rgba(230, 57, 23, 0.03);
+      border-color: rgba(230, 57, 23, 0.28);
+      border-top: 2px solid var(--red);
+    }
+    .arch-head {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+      padding-bottom: 10px; border-bottom: 1px solid var(--light-rule);
+    }
+    .arch-head b {
+      font: 700 clamp(11px, 0.92vw, 13px) var(--mono);
+      letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--light-soft);
+    }
+    .arch-panel.is-goal .arch-head b { color: var(--red); }
+    .arch-head span {
+      font: 500 clamp(11px, 0.92vw, 13px) var(--sans);
+      color: var(--light-soft);
+    }
+    .arch-panel.is-goal .arch-head span { color: var(--light); }
+    .arch-svg { width: 100%; height: auto; display: block; margin: auto 0; }
     .arch-node { cursor: pointer; }
     .arch-node:hover rect, .arch-node:focus-visible rect { stroke: #fff !important; stroke-width: 1.8px; }
-    .s06-diff {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 20px;
-      border-top: 1px solid var(--light-rule); padding-top: 14px; margin-top: 18px;
+    .arch-facts {
+      display: flex; flex-direction: column; gap: 7px;
+      padding-top: 12px; border-top: 1px solid var(--light-rule);
     }
-    .s06-diff div b { display: block; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
-    .s06-diff div p { margin: 0; font-size: clamp(12px, 0.95vw, 13.5px); color: var(--light-soft); line-height: 1.4; }
+    .arch-fact {
+      display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; align-items: baseline;
+      font-size: clamp(11.5px, 0.92vw, 13.2px); line-height: 1.38;
+    }
+    .arch-fact b {
+      font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--light-soft);
+    }
+    .arch-panel.is-goal .arch-fact b { color: var(--red); }
+    .arch-fact span { color: var(--light-soft); }
+    .arch-panel.is-goal .arch-fact span { color: var(--light); }
 
     /* ============================================================
        SLIDE 08 · STACK DECISION: TODAY vs OPTIONS A–D + OPTION A PERIODS
@@ -1059,7 +1101,7 @@
       </section>
 
       <!-- ============================================================
-           07 · ARCHITECTURE (LEFT SCHEMATIC | RIGHT ATRIUM PHOTO)
+           07 · ARCHITECTURE (SIDE-BY-SIDE: NOW v0.2 | GOAL v1.0)
            ============================================================ -->
       <section class="slide theme-dark" data-title="Architecture" data-theme="dark">
         <div class="frame">
@@ -1068,66 +1110,132 @@
               <div class="kicker">07 &middot; Track B &middot; Architecture</div>
               <h2 class="f-title">One core. Four rooms<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Hover any box for specs &middot; Click for docs</span>
+            <span class="f-meta">v0.2 monolith vs. v1.0 daemon &middot; Hover any box for specs</span>
           </div>
 
           <div class="f-body">
-            <div class="ed-split wide-left">
-              <div class="ed-left">
-                <svg class="arch-svg" viewBox="0 0 540 230" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <div class="arch-cmp">
+              <!-- LEFT: NOW · v0.2 -->
+              <div class="arch-panel is-now">
+                <div class="arch-head">
+                  <b>Now &middot; v0.2</b>
+                  <span>Editor-bound monolith</span>
+                </div>
+
+                <svg class="arch-svg" viewBox="0 0 540 242" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <g class="arch-node" tabindex="0" data-tip-k="v0.2 Client" data-tip-t="VS Code Webview (8.3k LOC)" data-tip-b="The only full UI surface today: an 8,293-line plain JavaScript webview mounted directly inside VS Code or Antigravity, talking to the extension host over 199 untyped postMessage shapes." data-tip-f="Measured on v0.2.0">
+                    <rect x="4" y="6" width="125" height="64" fill="#17171c" stroke="rgba(242,240,232,0.34)"/>
+                    <text x="13" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">VS Code</text>
+                    <text x="13" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">8.3k LOC Webview</text>
+                    <text x="13" y="57" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.2">Only full room</text>
+                  </g>
+                  <g class="arch-node" tabindex="0" data-tip-k="v0.2 Gap" data-tip-t="No Android Studio / JetBrains" data-tip-b="Because all logic lives inside the VS Code Node extension host, JetBrains IDEs and Android Studio cannot run Clanker at all." data-tip-f="Blocked by VS Code coupling">
+                    <rect x="139" y="6" width="126" height="64" fill="#101014" stroke="rgba(242,240,232,0.16)" stroke-dasharray="4 3"/>
+                    <text x="148" y="27" fill="#6f6d67" font-family="Inter, sans-serif" font-weight="600" font-size="12">Android Studio</text>
+                    <text x="148" y="43" fill="#5d5b56" font-family="JetBrains Mono, monospace" font-size="8.4">Not supported</text>
+                    <text x="148" y="57" fill="#5d5b56" font-family="JetBrains Mono, monospace" font-size="8.2">Needs Node host</text>
+                  </g>
+                  <g class="arch-node" tabindex="0" data-tip-k="v0.2 Gap" data-tip-t="No Standalone Desktop App" data-tip-b="To run a chat on a non-code folder, you still have to keep a full VS Code window open." data-tip-f="Blocked by VS Code coupling">
+                    <rect x="275" y="6" width="126" height="64" fill="#101014" stroke="rgba(242,240,232,0.16)" stroke-dasharray="4 3"/>
+                    <text x="284" y="27" fill="#6f6d67" font-family="Inter, sans-serif" font-weight="600" font-size="12">Standalone</text>
+                    <text x="284" y="43" fill="#5d5b56" font-family="JetBrains Mono, monospace" font-size="8.4">Not supported</text>
+                    <text x="284" y="57" fill="#5d5b56" font-family="JetBrains Mono, monospace" font-size="8.2">IDE required</text>
+                  </g>
+                  <g class="arch-node" tabindex="0" data-tip-k="v0.2 Workaround" data-tip-t="Telegram Bot Bridge" data-tip-b="Remote control today goes through a separate Telegram bot bridge with text-only replies, no live tool cards, and a fragile bot-token setup." data-tip-f="Replaced in v1.0">
+                    <rect x="411" y="6" width="125" height="64" fill="#131317" stroke="rgba(242,240,232,0.22)" stroke-dasharray="4 3"/>
+                    <text x="420" y="27" fill="#a09d95" font-family="Inter, sans-serif" font-weight="600" font-size="12">Phone</text>
+                    <text x="420" y="43" fill="#77746d" font-family="JetBrains Mono, monospace" font-size="8.4">Telegram Bot</text>
+                    <text x="420" y="57" fill="#77746d" font-family="JetBrains Mono, monospace" font-size="8.2">Separate bridge</text>
+                  </g>
+
+                  <path d="M66 70 V106" stroke="rgba(242,240,232,0.5)" stroke-width="1.6"/>
+                  <path d="M473 70 V106" stroke="rgba(242,240,232,0.22)" stroke-width="1.3" stroke-dasharray="3 3"/>
+                  <text x="270" y="94" text-anchor="middle" fill="#7c7a73" font-family="JetBrains Mono, monospace" font-size="8.3">199 UNTYPED postMessage SHAPES &middot; IN-PROCESS ONLY</text>
+
+                  <g class="arch-node" tabindex="0" data-tip-k="v0.2 Core · Monolith" data-tip-t="VS Code Extension Host (Node.js)" data-tip-b="~53k LOC of plain JavaScript across five mega-files (extension.js is 5.2k LOC). ChatRun, queue, scheduler, voice router, and JSON storage all share the editor process — reloading or crashing VS Code kills active turns." data-tip-f="Measured on v0.2.0">
+                    <rect x="4" y="108" width="532" height="80" fill="#141418" stroke="rgba(242,240,232,0.34)" stroke-width="1.4"/>
+                    <text x="18" y="130" fill="#e6e4dc" font-family="Inter, sans-serif" font-weight="700" font-size="13.8">VS Code Extension Host &mdash; Node.js Monolith</text>
+                    <text x="18" y="149" fill="#9c9990" font-family="JetBrains Mono, monospace" font-size="8.9">extension.js (5.2k) &middot; Untyped JS &middot; JSON files &middot; Voice router</text>
+                    <text x="18" y="167" fill="#d97a5e" font-family="JetBrains Mono, monospace" font-size="8.9">Shares editor process &mdash; crash or reload kills overnight turns</text>
+                  </g>
+
+                  <path d="M270 188 V206" stroke="rgba(242,240,232,0.34)" stroke-width="1.4"/>
+                  <g class="arch-node" tabindex="0" data-tip-k="v0.2 Providers" data-tip-t="Child Processes Under VS Code" data-tip-b="CLIs are spawned as direct child processes of the VS Code window. If the window closes or reloads, running turns are cut off." data-tip-f="Tied to editor lifetime">
+                    <rect x="4" y="206" width="532" height="30" fill="#101014" stroke="rgba(242,240,232,0.18)"/>
+                    <text x="270" y="225" text-anchor="middle" fill="#9c9990" font-family="JetBrains Mono, monospace" font-size="9.2">CLAUDE CODE &middot; CODEX &middot; ANTIGRAVITY &middot; COPILOT (WINDOW CHILDREN)</text>
+                  </g>
+                </svg>
+
+                <div class="arch-facts">
+                  <div class="arch-fact"><b>Process</b><span>Runs inside VS Code host &mdash; editor crash or reload kills active turns.</span></div>
+                  <div class="arch-fact"><b>Contract</b><span>199 untyped JS messages, JSON files in <code>globalStorage</code>.</span></div>
+                  <div class="arch-fact"><b>Reach</b><span>VS Code &amp; Antigravity only, plus a separate Telegram bot workaround.</span></div>
+                </div>
+              </div>
+
+              <!-- RIGHT: GOAL · v1.0 -->
+              <div class="arch-panel is-goal">
+                <div class="arch-head">
+                  <b>Goal &middot; v1.0</b>
+                  <span>One sovereign core &middot; four rooms</span>
+                </div>
+
+                <svg class="arch-svg" viewBox="0 0 540 242" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <g class="arch-node" tabindex="0" data-url="https://code.visualstudio.com/api" data-tip-k="Client #1" data-tip-t="VS Code & Antigravity Host" data-tip-b="Thin TS bridge mounting shared UI + Visor API, active selection, and native diff editor over Unix Domain Socket." data-tip-f="VS Code API docs ↗">
                     <rect x="4" y="6" width="125" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
-                    <text x="13" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">VS Code</text>
+                    <text x="13" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">VS Code</text>
                     <text x="13" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Thin TS Bridge</text>
                     <text x="13" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Visor + Diff</text>
                   </g>
                   <g class="arch-node" tabindex="0" data-url="https://plugins.jetbrains.com/docs/intellij/jcef.html" data-tip-k="Client #2" data-tip-t="Android Studio / JetBrains" data-tip-b="Thin Kotlin + JCEF tool window mounting the exact same shared UI—zero Node runtime bundled inside Android Studio." data-tip-f="JetBrains JCEF docs ↗">
                     <rect x="139" y="6" width="126" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
-                    <text x="148" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">Android Studio</text>
+                    <text x="148" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">Android Studio</text>
                     <text x="148" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Kotlin + JCEF</text>
                     <text x="148" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Zero Node</text>
                   </g>
                   <g class="arch-node" tabindex="0" data-url="https://v2.tauri.app" data-tip-k="Client #3" data-tip-t="Tauri v2 Standalone" data-tip-b="Shares the Rust workspace with clankerd. Native OS WebView (~40–60 MB), tray icon, and global F9 dictation." data-tip-f="Tauri v2 docs ↗">
                     <rect x="275" y="6" width="126" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
-                    <text x="284" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">Standalone</text>
+                    <text x="284" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">Standalone</text>
                     <text x="284" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Tauri v2 Shell</text>
                     <text x="284" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Shared Rust</text>
                   </g>
                   <g class="arch-node" tabindex="0" data-url="/v1-visuals.html?scene=phone" data-tip-k="Client #4 · v1.0 Must-Have" data-tip-t="Slim Phone Remote (iOS / Android)" data-tip-b="Talks directly to your PC's clankerd over Tailscale / encrypted relay—like Claude Code Remote Control across ALL 4 providers. Replaces clunky Telegram bots permanently." data-tip-f="Click to preview Phone Remote ↗">
                     <rect x="411" y="6" width="125" height="64" fill="#181212" stroke="#e63917"/>
-                    <text x="420" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">Phone Remote</text>
+                    <text x="420" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">Phone Remote</text>
                     <text x="420" y="43" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="8.4">iOS &amp; Android</text>
                     <text x="420" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Direct to PC</text>
                   </g>
 
-                  <path d="M66 70 V100 M202 70 V100 M338 70 V100 M473 70 V100" stroke="#e63917" stroke-width="1.6"/>
-                  <text x="270" y="92" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.3">UDS / NAMED PIPE &middot; TAILSCALE / E2E RELAY &middot; STRICT-ORIGIN WS</text>
+                  <path d="M66 70 V106 M202 70 V106 M338 70 V106 M473 70 V106" stroke="#e63917" stroke-width="1.6"/>
+                  <rect x="96" y="82" width="348" height="16" rx="2" fill="#131011"/>
+                  <text x="270" y="93" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.3">UDS / NAMED PIPE &middot; TAILSCALE / E2E RELAY &middot; STRICT-ORIGIN WS</text>
 
                   <g class="arch-node" tabindex="0" data-url="https://tokio.rs" data-tip-k="Sovereign Core · clankerd" data-tip-t="Static Rust Daemon (~15 MB)" data-tip-b="Runs in its own systemd/Windows cgroup so IDE crashes never kill turns. Owns SQLite WAL (rusqlite), blobs, ts-rs protocol codegen, ChatRun, auto-continue, worktrees, keychain & F9 STT." data-tip-f="Tokio Rust docs ↗">
-                    <rect x="4" y="102" width="532" height="78" fill="#181212" stroke="#e63917" stroke-width="1.6"/>
-                    <text x="18" y="124" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="14">clankerd &mdash; Rust (Tokio) Static Binary (~15 MB)</text>
-                    <text x="18" y="143" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="9">ts-rs -> TS &amp; Kotlin &middot; Cursors &middot; Idempotent Approvals</text>
-                    <text x="18" y="159" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9">Own cgroup &middot; SQLite WAL &middot; Auto-Continue &middot; Worktrees &middot; F9 STT</text>
+                    <rect x="4" y="108" width="532" height="80" fill="#181212" stroke="#e63917" stroke-width="1.6"/>
+                    <text x="18" y="130" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="13.8">clankerd &mdash; Rust (Tokio) Static Binary (~15 MB)</text>
+                    <text x="18" y="149" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="8.9">ts-rs -> TS &amp; Kotlin &middot; Cursors &middot; Idempotent Approvals</text>
+                    <text x="18" y="167" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.9">Own cgroup &middot; SQLite WAL &middot; Auto-Continue &middot; Worktrees &middot; F9 STT</text>
                   </g>
 
-                  <path d="M270 180 V196" stroke="#a09d95" stroke-width="1.5"/>
+                  <path d="M270 188 V206" stroke="#a09d95" stroke-width="1.5"/>
                   <g class="arch-node" tabindex="0" data-jump="4" data-tip-k="Provider Adapters" data-tip-t="4 Official CLIs + Two-Way Codex Sync" data-tip-b="Normalized adapters over Claude Code, Codex (with two-way native sync), Antigravity, and Copilot." data-tip-f="Click for Landscape (Slide 04) →">
-                    <rect x="4" y="196" width="532" height="28" fill="#111115" stroke="rgba(242,240,232,0.2)"/>
-                    <text x="270" y="214" text-anchor="middle" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="9.5">CLAUDE CODE &middot; CODEX (+ SYNC) &middot; ANTIGRAVITY &middot; COPILOT</text>
+                    <rect x="4" y="206" width="532" height="30" fill="#111115" stroke="rgba(242,240,232,0.22)"/>
+                    <text x="270" y="225" text-anchor="middle" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="9.2">CLAUDE CODE &middot; CODEX (+ SYNC) &middot; ANTIGRAVITY &middot; COPILOT</text>
                   </g>
                 </svg>
 
-                <div class="s06-diff">
-                  <div><b style="color:#a09d95">Now &middot; v0.2</b><p>5.2k LOC untyped VS Code monolith. Editor crash kills active overnight turns.</p></div>
-                  <div><b style="color:var(--red)">Goal &middot; v1.0</b><p>Own cgroup survives crashes. Watch &amp; steer one live turn across IDEs and Phone.</p></div>
+                <div class="arch-facts">
+                  <div class="arch-fact"><b>Process</b><span>Own cgroup (~15 MB Rust) &mdash; survives IDE crashes &amp; overnight runs.</span></div>
+                  <div class="arch-fact"><b>Contract</b><span>Typed <code>ts-rs</code> protocol (TS &amp; Kotlin), SQLite WAL, replay cursors.</span></div>
+                  <div class="arch-fact"><b>Reach</b><span>Watch &amp; steer one live turn across IDEs, Standalone, and Phone.</span></div>
                 </div>
               </div>
-
-              <div class="ed-right">
-                <img src="/img/art/arch-core.jpg" alt="Monolithic black cube anchored inside raw concrete atrium" />
-                <div class="img-cap">One Sovereign Core &middot; Thin Bridges Outward</div>
-              </div>
             </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Same four CLIs underneath &mdash; decoupled from the editor into one sovereign daemon</span>
+            <span>Hover any box for specs &middot; click for docs</span>
           </div>
         </div>
       </section>
