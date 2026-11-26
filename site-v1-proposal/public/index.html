@@ -339,6 +339,11 @@
     /* ============================================================
        SLIDE 03 · ICON-ONLY 2x2 MATRICES
        ============================================================ */
+    .cp-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+    .cp-wrap .mat-grid { height: auto; }
+    .cp-band { flex: none; display: flex; align-items: center; gap: 18px; padding: 10px 18px; background: var(--red); color: #fff; cursor: default; }
+    .cp-band b { flex: none; font-size: clamp(15px, 1.5vw, 22px); font-weight: 900; letter-spacing: -0.03em; }
+    .cp-band span { font-size: clamp(11.5px, 0.98vw, 14.5px); line-height: 1.35; }
     .mat-grid { flex: 1 1 auto; min-height: 0; height: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 2.8%; }
     .mat-col { display: flex; flex-direction: column; min-height: 0; padding-top: 4px; }
     .mat-col-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex: none; }
@@ -432,6 +437,27 @@
     .sv-band span { font-size: clamp(11.5px, 0.98vw, 14.5px); color: #d9d6cd; }
 
     /* Slide 03: what we are / what we are not, three lines each, filling the slide */
+    /* Slide 03: Obsidian's founders, a hoverable picture that opens an article */
+    .ob-wrap { display: flex; align-items: flex-end; gap: 18px; }
+    .ob-chip { position: relative; display: flex; align-items: center; gap: 10px; cursor: default; outline: none; }
+    .ob-photo { position: relative; width: 92px; height: 58px; border: 1px solid var(--ink-rule-strong); background: linear-gradient(135deg, #e7e3d6, #d9d4c3); overflow: hidden; transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s, border-color 0.18s; }
+    .ob-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .ob-ph { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
+    .ob-ph i { font: 800 15px var(--sans); font-style: normal; color: #fff; background: var(--c); width: 34px; height: 40px; border-radius: 17px 17px 0 0; display: grid; place-items: center; padding-top: 8px; }
+    .ob-chip:hover .ob-photo, .ob-chip:focus-visible .ob-photo { transform: scale(1.06); border-color: var(--red); box-shadow: 0 10px 24px rgba(11, 11, 12, 0.25); }
+    .ob-cap { font: 600 10px var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-soft); line-height: 1.35; }
+    .ob-cap em { display: block; font-style: normal; color: var(--red); }
+    .ob-article { position: absolute; top: calc(100% + 12px); right: 0; width: min(560px, 80vw); z-index: 80; padding: 20px 24px 16px; background: #fbfaf5; color: var(--ink); border: 1px solid var(--ink); box-shadow: 0 28px 60px rgba(11, 11, 12, 0.35); opacity: 0; visibility: hidden; transform: translateY(8px) scale(0.985); transform-origin: top right; transition: opacity 0.16s, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.22s; pointer-events: none; text-align: left; }
+    .ob-chip:hover .ob-article, .ob-chip:focus-visible .ob-article { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+    .ob-article header { display: flex; align-items: center; gap: 14px; padding-bottom: 12px; border-bottom: 2px solid var(--ink); }
+    .ob-article header b { display: block; font-size: 21px; font-weight: 900; letter-spacing: -0.04em; }
+    .ob-article header span { font: 600 10.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+    .ob-people { display: flex; } .ob-people .ob-av { margin-right: -10px; }
+    .ob-av { width: 46px; height: 46px; border-radius: 50%; background: var(--c); color: #fff; font: 800 15px var(--sans); display: grid; place-items: center; border: 2px solid #fbfaf5; }
+    .ob-article h5 { margin: 14px 0 4px; font: 700 10.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
+    .ob-article p, .ob-article li { margin: 0; font-size: 13.2px; line-height: 1.5; color: #2b2b28; }
+    .ob-article ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 5px; }
+    .ob-article footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--ink-rule-strong); font: 500 10px var(--mono); color: var(--ink-soft); }
     .wn-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
     .wn-wrap .wn-grid { flex: 1 1 auto; height: auto; }
     .wn-band { flex: none; display: flex; align-items: center; gap: 22px; padding: 12px 22px; background: var(--red); color: #fff; cursor: default; }
@@ -818,7 +844,31 @@
               <div class="kicker">03 &middot; Definition</div>
               <h2 class="f-title">Wrapper, not a harness<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Three things we are &middot; three we are not</span>
+            <div class="ob-wrap">
+              <span class="f-meta">Three things we are &middot; three we are not</span>
+              <div class="ob-chip" tabindex="0" aria-describedby="obArticle">
+                <div class="ob-photo" aria-hidden="false">
+                  <span class="ob-ph"><i style="--c:#7c5cff">SL</i><i style="--c:#e0689b">EX</i></span>
+                  <img src="/img/founders/obsidian-founders.jpg" alt="Shida Li and Erica Xu, the founders of Obsidian" onerror="this.remove()" />
+                </div>
+                <span class="ob-cap">Obsidian&rsquo;s founders<em>hover</em></span>
+                <article class="ob-article" id="obArticle" role="tooltip">
+                  <header>
+                    <div class="ob-people"><span class="ob-av" style="--c:#7c5cff">SL</span><span class="ob-av" style="--c:#e0689b">EX</span></div>
+                    <div><b>Shida Li &amp; Erica Xu</b><span>Founders of Obsidian (Dynalist Inc.)</span></div>
+                  </header>
+                  <h5>How they built it</h5>
+                  <p>Two founders and a very small team made a note app around one stubborn idea: your notes are plain Markdown files on your own disk, and the app is just a good window onto them. They had already built Dynalist, so they knew the problem. Obsidian stayed small at its core and let a community of plugin authors grow it, and it is independent, paid for by optional services rather than venture money.</p>
+                  <h5>How that compares to our story</h5>
+                  <ul>
+                    <li><b>Same:</b> a tiny independent team, the user&rsquo;s own files and subscriptions stay theirs, a calm thin core that others can extend.</li>
+                    <li><b>Same bet:</b> taste and trust beat feature count. People came for the files, and stayed for the feel.</li>
+                    <li><b>Different, in our favour:</b> they had to build the whole editor. We build far less. The harnesses do the hard work and we carry information, which is why we think this is achievable.</li>
+                  </ul>
+                  <footer>Facts from Obsidian&rsquo;s own public description. Photo: replace <code>/img/founders/obsidian-founders.jpg</code>.</footer>
+                </article>
+              </div>
+            </div>
           </div>
 
           <div class="f-body">
@@ -858,13 +908,14 @@
               <div class="kicker">04 &middot; Landscape</div>
               <h2 class="f-title">Today vs. v1.0<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Hover icon for profile &middot; Click to visit</span>
+            <span class="f-meta">9 competitors &middot; we aim to beat them all</span>
           </div>
 
           <div class="f-body">
+            <div class="cp-wrap">
             <div class="mat-grid">
               <div class="mat-col">
-                <div class="mat-col-head"><b>Now &middot; v0.2</b><span>Honest Baseline</span></div>
+                <div class="mat-col-head"><b>Now &middot; v0.2</b><span>Among 9 competitors</span></div>
                 <div class="mat-stage-wrap">
                   <div class="mat-stage">
                     <svg viewBox="0 0 560 390" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -872,10 +923,14 @@
                       <rect x="294" y="16" width="246" height="162" fill="rgba(230,57,23,0.05)"/>
                       <line x1="294" y1="16" x2="294" y2="340" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
                       <line x1="48" y1="178" x2="540" y2="178" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
-                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">WALLED GARDENS</text>
-                      <text x="528" y="33" text-anchor="end" fill="#a86d5f" font-family="JetBrains Mono, monospace" font-size="8.5">SOVEREIGN &amp; CRAFTED</text>
-                      <text x="294" y="366" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5">SOVEREIGNTY &amp; REACH &rarr;</text>
-                      <text x="18" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5" transform="rotate(-90 18 178)">CRAFT, SPEED &amp; FLOW &rarr;</text>
+                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">POLISHED, BUT LOCKED IN</text>
+            <text x="60" y="332" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">ROUGH &amp; LOCKED IN</text>
+            <text x="528" y="332" text-anchor="end" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">FREE, BUT ROUGH</text>
+                      <text x="528" y="33" text-anchor="end" fill="#a86d5f" font-family="JetBrains Mono, monospace" font-size="8.5">FREE &amp; POLISHED</text>
+                      <text x="294" y="362" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">FREEDOM &rarr;</text>
+            <text x="294" y="378" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8">your own subscriptions &#183; any editor &#183; any device &#183; no lock-in</text>
+                      <text x="14" y="178" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" transform="rotate(-90 14 178)">EXPERIENCE &rarr;</text>
+            <text x="28" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8" transform="rotate(-90 28 178)">polish &#183; speed &#183; stays out of your way</text>
                     </svg>
                     <div class="mat-icons" id="matrixNow"></div>
                   </div>
@@ -883,7 +938,7 @@
               </div>
 
               <div class="mat-col goal">
-                <div class="mat-col-head"><b>Target &middot; v1.0</b><span>Top-Right Aim</span></div>
+                <div class="mat-col-head"><b>Target &middot; v1.0</b><span>Past every one of them</span></div>
                 <div class="mat-stage-wrap">
                   <div class="mat-stage">
                     <svg viewBox="0 0 560 390" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -891,10 +946,14 @@
                       <rect x="294" y="16" width="246" height="162" fill="rgba(230,57,23,0.1)"/>
                       <line x1="294" y1="16" x2="294" y2="340" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
                       <line x1="48" y1="178" x2="540" y2="178" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
-                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">WALLED GARDENS</text>
-                      <text x="528" y="33" text-anchor="end" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.5">V1.0 TARGET</text>
-                      <text x="294" y="366" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5">SOVEREIGNTY &amp; REACH &rarr;</text>
-                      <text x="18" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5" transform="rotate(-90 18 178)">CRAFT, SPEED &amp; FLOW &rarr;</text>
+                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">POLISHED, BUT LOCKED IN</text>
+            <text x="60" y="332" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">ROUGH &amp; LOCKED IN</text>
+            <text x="528" y="332" text-anchor="end" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">FREE, BUT ROUGH</text>
+                      <text x="528" y="33" text-anchor="end" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.5">V1.0: BEAT THEM HERE</text>
+                      <text x="294" y="362" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">FREEDOM &rarr;</text>
+            <text x="294" y="378" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8">your own subscriptions &#183; any editor &#183; any device &#183; no lock-in</text>
+                      <text x="14" y="178" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" transform="rotate(-90 14 178)">EXPERIENCE &rarr;</text>
+            <text x="28" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8" transform="rotate(-90 28 178)">polish &#183; speed &#183; stays out of your way</text>
                       <path d="M342 150 Q 412 104 468 68" stroke="#e63917" stroke-width="2.2" stroke-dasharray="5 4"/>
                       <polygon points="471,66 460,68 467,76" fill="#e63917"/>
                     </svg>
@@ -903,11 +962,13 @@
                 </div>
               </div>
             </div>
+            <div class="cp-band" tabindex="0" data-tip-k="Competition" data-tip-t="We have competitors, and we mean to beat them" data-tip-b="Cursor, Claude Code, Codex, Antigravity, Zed, Conductor, T3 Code, GitHub Copilot and OpenCode all solve part of this. None of them is both free of lock-in and polished to the point of being calm to use. That is the empty top-right corner v1.0 aims for. Positions are our own judgment, not a benchmark."><b>The field is crowded.</b><span>Nine tools already do parts of this. Today we sit in the middle of them. v1.0 aims past every one on both axes: free of lock-in, and the calmest to use.</span></div>
+            </div>
           </div>
 
           <div class="f-foot">
-            <span>9 late-2026 alternatives mapped &middot; Conductor acquired by Meta Nov 2026</span>
-            <span>Clanker v0.2 &rarr; v1.0</span>
+            <span>9 late-2026 competitors mapped, positions are our own judgment &middot; Conductor acquired by Meta Nov 2026</span>
+            <span>Hover an icon for its profile &middot; click to visit</span>
           </div>
         </div>
       </section>
