@@ -1,0 +1,1055 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker Controller — Local UI Atlas &amp; Style Guide</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="/real-ui/agent-icons.js"></script>
+  <style>
+    /* ============================================================
+       CLANKER UI ATLAS — READ-ONLY FIGMA-INSPIRED WORKBENCH
+       Always-split 2-pane v0.2 vs v0.3 + Flow Map + Nested Style Guide
+       ============================================================ */
+    :root {
+      --bg: #0b0c10;
+      --bg-bar: #111319;
+      --bg-board: #0d0f14;
+      --dot-grid: rgba(255, 255, 255, 0.055);
+      --card: #151821;
+      --card-hover: #1b1f2b;
+      --card-active: #1e2230;
+      --surface-code: rgba(255, 255, 255, 0.068);
+      --ink: #ecebe7;
+      --ink-body: #d4d3cd;
+      --ink-soft: #9c9b94;
+      --mute: #6d6c67;
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
+      --claude: #ffa66b;
+      --codex: #8f84ff;
+      --gemini: #3ea8ec;
+      --ok: #3fcf8e;
+      --bad: #ff7a60;
+      --edge: rgba(255, 255, 255, 0.2);
+      --edge-hi: #ffa66b;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+
+    html.theme-light {
+      --bg: #ece9e1;
+      --bg-bar: #f7f5f0;
+      --bg-board: #f1eee7;
+      --dot-grid: rgba(11, 11, 12, 0.075);
+      --card: #ffffff;
+      --card-hover: #faf8f4;
+      --card-active: #fff8f3;
+      --surface-code: rgba(11, 11, 12, 0.06);
+      --ink: #16161a;
+      --ink-body: #2c2c30;
+      --ink-soft: #5f5e5a;
+      --mute: #8a8882;
+      --hairline: rgba(11, 11, 12, 0.09);
+      --hairline-strong: rgba(11, 11, 12, 0.18);
+      --claude: #d96436;
+      --codex: #6254e8;
+      --gemini: #1d7ed6;
+      --ok: #18864b;
+      --bad: #c93b22;
+      --edge: rgba(11, 11, 12, 0.22);
+      --edge-hi: #d96436;
+      --shadow: 0 10px 28px rgba(11, 11, 12, 0.1);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--ink);
+      font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased;
+    }
+
+    .app { display: flex; flex-direction: column; height: 100%; width: 100%; }
+
+    /* ---------- Top Figma-style Bar ---------- */
+    .topbar {
+      flex: none; height: 46px; padding: 0 14px;
+      background: var(--bg-bar); border-bottom: 1px solid var(--hairline-strong);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      z-index: 40;
+    }
+    .tb-left, .tb-center, .tb-right { display: flex; align-items: center; gap: 8px; }
+    .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; letter-spacing: -0.01em; }
+    .brand img { width: 18px; height: 18px; border-radius: 4px; display: block; }
+    .local-tag {
+      font: 600 9.5px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+      padding: 3px 6px; border-radius: 5px;
+      background: color-mix(in srgb, var(--ok) 14%, transparent);
+      color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 34%, transparent);
+    }
+
+    .seg {
+      display: inline-flex; padding: 3px; border-radius: 9px;
+      background: var(--surface-code); border: 1px solid var(--hairline);
+    }
+    .seg-btn {
+      border: 0; background: transparent; color: var(--ink-soft);
+      font: 500 12px/1 var(--sans); padding: 5px 10px; border-radius: 6px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: background 0.14s, color 0.14s;
+    }
+    .seg-btn:hover { color: var(--ink); }
+    .seg-btn.is-active { background: var(--card); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,0.22); }
+    .seg-btn .gem { width: 7px; height: 7px; border-radius: 2px; transform: rotate(45deg); background: var(--claude); }
+
+    .ctrl-btn {
+      border: 1px solid var(--hairline-strong); background: var(--card); color: var(--ink-body);
+      font: 500 11.5px/1 var(--sans); padding: 6px 10px; border-radius: 8px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: background 0.14s, border-color 0.14s, color 0.14s;
+    }
+    .ctrl-btn:hover { background: var(--card-hover); color: var(--ink); }
+    .ctrl-btn.is-on { border-color: var(--claude); color: var(--ink); }
+    .ctrl-btn svg { width: 13px; height: 13px; }
+    .screen-pill {
+      font: 500 12px/1 var(--sans); color: var(--ink);
+      padding: 5px 10px; border-radius: 8px; background: var(--surface-code);
+      display: inline-flex; align-items: center; gap: 7px;
+    }
+    .screen-pill code { font: 600 10.5px var(--mono); color: var(--claude); }
+
+    /* ---------- Main Workspace: Flow Whiteboard + Always-Split 2 Panes ---------- */
+    .workspace {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column;
+      position: relative;
+    }
+    .workspace[hidden], .style-view[hidden] { display: none; }
+
+    /* Read-Only Flow Map Whiteboard (compact strip or expanded full-canvas) */
+    .flow-wrap {
+      flex: none; height: 228px; position: relative; overflow: hidden;
+      background-color: var(--bg-board);
+      background-image: radial-gradient(var(--dot-grid) 1.2px, transparent 1.2px);
+      background-size: 20px 20px;
+      border-bottom: 1px solid var(--hairline-strong);
+      transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      user-select: none; cursor: grab;
+    }
+    .flow-wrap:active { cursor: grabbing; }
+    .flow-wrap.is-expanded { height: calc(100% - 42px); }
+    .flow-wrap.is-collapsed { height: 0; border-bottom-width: 0; }
+
+    .flow-hud {
+      position: absolute; left: 12px; top: 10px; z-index: 15;
+      display: flex; align-items: center; gap: 6px; pointer-events: none;
+    }
+    .flow-hud > * { pointer-events: auto; }
+    .hud-chip {
+      font: 500 10.5px/1 var(--mono); color: var(--ink-soft);
+      padding: 4px 8px; border-radius: 6px;
+      background: color-mix(in srgb, var(--bg-bar) 88%, transparent);
+      backdrop-filter: blur(10px); border: 1px solid var(--hairline-strong);
+    }
+    .flow-zoom {
+      position: absolute; right: 12px; top: 10px; z-index: 15;
+      display: flex; align-items: center; gap: 4px;
+    }
+    .flow-zoom button {
+      border: 1px solid var(--hairline-strong); background: color-mix(in srgb, var(--bg-bar) 90%, transparent);
+      color: var(--ink-soft); font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px; cursor: pointer;
+    }
+    .flow-zoom button:hover { color: var(--ink); border-color: var(--claude); }
+
+    .flow-viewport {
+      position: absolute; inset: 0;
+      transform-origin: 0 0;
+    }
+    .flow-svg {
+      position: absolute; left: 0; top: 0; width: 1600px; height: 640px;
+      overflow: visible; pointer-events: none;
+    }
+    .flow-edge {
+      fill: none; stroke: var(--edge); stroke-width: 1.6;
+      transition: stroke 0.16s, stroke-width 0.16s;
+    }
+    .flow-edge.is-hi { stroke: var(--edge-hi); stroke-width: 2.2; }
+    .flow-edge-label {
+      font: 500 9.5px var(--mono); fill: var(--mute);
+      paint-order: stroke; stroke: var(--bg-board); stroke-width: 5px; stroke-linejoin: round;
+    }
+    .flow-edge-label.is-hi { fill: var(--claude); }
+
+    .flow-node {
+      position: absolute; width: 176px;
+      padding: 9px 11px; border-radius: 11px;
+      background: var(--card); border: 1px solid var(--hairline-strong);
+      box-shadow: var(--shadow);
+      cursor: pointer; text-align: left; color: var(--ink);
+      display: flex; flex-direction: column; gap: 4px;
+      transition: border-color 0.15s, background 0.15s, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .flow-node:hover { background: var(--card-hover); transform: translateY(-2px); border-color: var(--ink-soft); }
+    .flow-node.is-active {
+      background: var(--card-active);
+      border-color: var(--claude);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--claude) 28%, transparent), var(--shadow);
+    }
+    .flow-node.is-kit {
+      border-style: dashed;
+      border-color: color-mix(in srgb, var(--codex) 55%, var(--hairline-strong));
+    }
+    .flow-node.is-kit:hover { border-color: var(--codex); }
+    .fn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .fn-num { font: 600 9.5px/1 var(--mono); color: var(--claude); }
+    .flow-node.is-kit .fn-num { color: var(--codex); }
+    .fn-group { font: 500 9px/1 var(--mono); color: var(--mute); text-transform: uppercase; letter-spacing: 0.05em; }
+    .fn-title { font: 600 12px/1.25 var(--sans); color: var(--ink); }
+    .fn-sub { font: 400 10.5px/1.3 var(--sans); color: var(--ink-soft); }
+
+    /* ---------- Always-Split Two-Pane Comparison Stage ---------- */
+    .split-stage {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column;
+      background: var(--bg);
+    }
+    .stage-bar {
+      flex: none; height: 36px; padding: 0 14px;
+      background: var(--bg-bar); border-bottom: 1px solid var(--hairline);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      font-size: 11.5px; color: var(--ink-soft);
+    }
+    .stage-bar strong { color: var(--ink); font-weight: 600; }
+    .stage-diff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .panes {
+      flex: 1 1 auto; min-height: 0;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
+      background: var(--hairline-strong);
+    }
+    .panes.is-sidebar {
+      grid-template-columns: 440px 440px;
+      justify-content: center;
+      background: var(--bg-board);
+      gap: 18px; padding: 14px;
+    }
+    .pane {
+      position: relative; min-width: 0; min-height: 0;
+      display: flex; flex-direction: column;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .panes.is-sidebar .pane {
+      border-radius: 14px; border: 1px solid var(--hairline-strong); box-shadow: var(--shadow);
+    }
+    .pane-head {
+      flex: none; height: 30px; padding: 0 12px;
+      background: var(--bg-bar); border-bottom: 1px solid var(--hairline);
+      display: flex; align-items: center; justify-content: space-between;
+      font: 500 11px/1 var(--mono); color: var(--ink-soft);
+    }
+    .pane-head b { color: var(--ink); }
+    .pane-badge {
+      padding: 2px 6px; border-radius: 4px; font-size: 9.5px;
+      background: var(--surface-code); color: var(--ink-soft);
+    }
+    .pane-badge.v03 { color: var(--claude); background: color-mix(in srgb, var(--claude) 14%, transparent); }
+    .pane iframe { flex: 1 1 auto; width: 100%; height: 100%; border: 0; display: block; }
+
+    /* ============================================================
+       NESTED WHITEBOARD: STYLE GUIDE & ELEMENTS KIT (FIGMA PATTERN)
+       ============================================================ */
+    .style-view {
+      flex: 1 1 auto; min-height: 0;
+      display: grid; grid-template-columns: 210px minmax(0, 1fr);
+      background: var(--bg-board);
+    }
+    .sg-nav {
+      border-right: 1px solid var(--hairline-strong);
+      background: var(--bg-bar);
+      padding: 16px 12px;
+      display: flex; flex-direction: column; gap: 4px;
+      overflow-y: auto;
+    }
+    .sg-nav-label {
+      font: 600 10px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--mute); padding: 8px 8px 4px;
+    }
+    .sg-link {
+      border: 0; background: transparent; color: var(--ink-soft);
+      font: 500 12.5px/1.2 var(--sans); padding: 7px 9px; border-radius: 7px;
+      cursor: pointer; text-align: left; display: flex; align-items: center; justify-content: space-between;
+      text-decoration: none;
+    }
+    .sg-link:hover, .sg-link.is-active { background: var(--surface-code); color: var(--ink); }
+    .sg-link span { font: 500 10px var(--mono); color: var(--mute); }
+
+    .sg-board {
+      overflow-y: auto; padding: 28px 36px 60px;
+      background-color: var(--bg-board);
+      background-image: radial-gradient(var(--dot-grid) 1.2px, transparent 1.2px);
+      background-size: 22px 22px;
+      display: flex; flex-direction: column; gap: 34px;
+    }
+    .sg-section {
+      max-width: 1120px; width: 100%; margin: 0 auto;
+      background: var(--card); border: 1px solid var(--hairline-strong);
+      border-radius: 16px; padding: 22px 24px; box-shadow: var(--shadow);
+      display: flex; flex-direction: column; gap: 18px;
+    }
+    .sg-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--hairline); padding-bottom: 12px; }
+    .sg-kicker { font: 600 10.5px/1 var(--mono); color: var(--claude); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 4px; }
+    .sg-title { font: 600 18px/1.2 var(--sans); letter-spacing: -0.02em; margin: 0; }
+    .sg-desc { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+
+    /* 01. Colors: Side-by-side Ink vs Paper Modes */
+    .color-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .color-table th {
+      text-align: left; font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--mute); padding: 6px 10px 10px; border-bottom: 1px solid var(--hairline-strong);
+    }
+    .color-table td { padding: 8px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
+    .color-table tr:last-child td { border-bottom: 0; }
+    .tok-btn {
+      border: 1px solid var(--hairline); background: var(--surface-code); color: var(--ink);
+      font: 500 11px var(--mono); padding: 3px 7px; border-radius: 5px; cursor: pointer;
+    }
+    .tok-btn:hover { border-color: var(--claude); }
+    .swatch-cell { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; padding: 3px 7px; border-radius: 7px; }
+    .swatch-cell:hover { background: var(--surface-code); }
+    .swatch {
+      width: 24px; height: 24px; border-radius: 6px; flex: none;
+      border: 1px solid rgba(128,128,128,0.35);
+    }
+    .swatch-hex { font: 500 11px var(--mono); color: var(--ink-soft); }
+
+    /* 02. Typography */
+    .type-list { display: flex; flex-direction: column; gap: 10px; }
+    .type-row {
+      display: grid; grid-template-columns: 170px minmax(0, 1fr) 230px; gap: 16px; align-items: center;
+      padding: 12px 14px; border-radius: 10px; border: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--bg-board) 50%, transparent);
+    }
+    .type-meta { font: 500 11px/1.5 var(--mono); color: var(--ink-soft); }
+    .type-meta strong { display: block; color: var(--ink); font-family: var(--sans); font-size: 12.5px; }
+
+    /* 03. Icons */
+    .icon-group-title { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--mute); margin: 4px 0 8px; }
+    .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(106px, 1fr)); gap: 8px; }
+    .icon-tile {
+      border: 1px solid var(--hairline); background: color-mix(in srgb, var(--bg-board) 55%, transparent);
+      border-radius: 10px; padding: 12px 8px 9px; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      color: var(--ink); transition: border-color 0.14s, background 0.14s, transform 0.14s;
+    }
+    .icon-tile:hover { border-color: var(--claude); background: var(--card-hover); transform: translateY(-1px); }
+    .icon-box {
+      width: 28px; height: 28px; border-radius: 7px; border: 1px dashed var(--hairline-strong);
+      display: grid; place-items: center;
+    }
+    .icon-box svg { width: 16px; height: 16px; display: block; }
+    .icon-box img { width: 18px; height: 18px; object-fit: contain; display: block; }
+    .icon-name { font: 500 10px/1.2 var(--mono); color: var(--ink-soft); text-align: center; word-break: break-word; }
+
+    /* 04 & 05. Buttons & Components Showcase */
+    .comp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .comp-box {
+      padding: 14px 16px; border-radius: 12px; border: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--bg-board) 55%, transparent);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .comp-label { font: 600 11px/1 var(--mono); color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.06em; }
+    .comp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+    /* Live specimen styles matching v0.3 tokens */
+    .agent-logo { width: 15px; height: 15px; flex: none; display: block; }
+    .sp-stop { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: radial-gradient(circle at 35% 30%, #ff7a60, #e63a22); display: grid; place-items: center; cursor: pointer; }
+    .sp-stop i { width: 10px; height: 10px; border-radius: 2px; background: #fff; display: block; }
+    .sp-icon-btn { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--hairline-strong); background: transparent; color: var(--ink-soft); display: grid; place-items: center; cursor: pointer; }
+    .sp-icon-btn:hover { background: var(--surface-code); color: var(--ink); }
+    .sp-model { border: 1px solid var(--hairline-strong); background: var(--card); color: var(--ink); padding: 5px 10px; border-radius: 9px; font: 500 12.5px var(--sans); display: inline-flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; }
+    .sp-model svg { width: 14px; height: 14px; flex: none; display: block; }
+    .sp-dock { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--hairline-strong); background: var(--surface-code); color: var(--ink-soft); display: grid; place-items: center; cursor: pointer; transition: transform 0.16s cubic-bezier(0.22,1,0.36,1), border-color 0.14s; }
+    .sp-dock svg { width: 12px; height: 12px; display: block; }
+    .sp-dock:hover { transform: scale(1.45); border-color: var(--claude); color: var(--ink); }
+    .sp-chip { border: 1px solid var(--hairline-strong); background: transparent; color: var(--ink-soft); border-radius: 999px; padding: 3px 9px; font: 500 10.5px var(--sans); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+    .sp-chip.is-in { background: color-mix(in srgb, var(--claude) 18%, transparent); border-color: color-mix(in srgb, var(--claude) 45%, transparent); color: var(--ink); }
+    .sp-chip i { width: 5px; height: 5px; border-radius: 50%; background: var(--claude); display: block; }
+    .sp-card {
+      padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+      display: flex; flex-direction: column; gap: 6px; font-size: 11.5px;
+    }
+    .sp-composer {
+      border-radius: 18px; padding: 11px 13px; border: 1px solid var(--hairline-strong);
+      background: linear-gradient(180deg, color-mix(in srgb, var(--card-hover) 85%, transparent), var(--card));
+      display: flex; flex-direction: column; gap: 10px;
+    }
+
+    .toast {
+      position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(10px);
+      padding: 7px 13px; border-radius: 999px; background: var(--ink); color: var(--bg);
+      font: 500 11.5px var(--mono); opacity: 0; pointer-events: none; z-index: 90;
+      transition: opacity 0.16s, transform 0.16s;
+    }
+    .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="tb-left">
+        <div class="brand">
+          <img src="/img/projects/clanker.svg" alt="Clanker" />
+          <span>Clanker UI Atlas</span>
+        </div>
+        <span class="local-tag">Local &middot; Read-Only</span>
+        <div class="seg" role="tablist" aria-label="Atlas Pages">
+          <button class="seg-btn is-active" id="tabCompare" type="button" role="tab" aria-selected="true">Flow Map + Split</button>
+          <button class="seg-btn" id="tabStyle" type="button" role="tab" aria-selected="false"><span class="gem"></span>Style Guide</button>
+        </div>
+      </div>
+
+      <div class="tb-center" id="compareNav">
+        <button class="ctrl-btn" id="prevScreen" type="button" title="Previous screen (&larr;)">&larr;</button>
+        <div class="screen-pill" id="screenPill"><code>02</code><span>Active Chat &amp; Tool Drawer</span></div>
+        <button class="ctrl-btn" id="nextScreen" type="button" title="Next screen (&rarr;)">&rarr;</button>
+      </div>
+
+      <div class="tb-right">
+        <button class="ctrl-btn" id="btnMapSize" type="button" title="Expand or collapse Flow Map (M)">Expand Map</button>
+        <button class="ctrl-btn" id="btnWidth" type="button" title="Toggle 1:1 split vs 440px sidebar width">1:1 Split</button>
+        <button class="ctrl-btn" id="btnTheme" type="button" title="Toggle Clanker Ink / Clanker Paper (T)">Clanker Ink</button>
+      </div>
+    </header>
+
+    <!-- ============================================================
+         PAGE 1: READ-ONLY FLOW MAP + ALWAYS-SPLIT v0.2 vs v0.3 STAGE
+         ============================================================ -->
+    <section class="workspace" id="viewCompare">
+      <div class="flow-wrap" id="flowWrap" aria-label="Read-only screen flow whiteboard">
+        <div class="flow-hud">
+          <span class="hud-chip">FLOW WHITEBOARD &middot; 8 CORE SCREENS + NESTED STYLE GUIDE</span>
+          <span class="hud-chip">Drag to pan &middot; Scroll to zoom &middot; Click any screen to compare</span>
+        </div>
+        <div class="flow-zoom">
+          <button type="button" id="zoomOut">&minus;</button>
+          <button type="button" id="zoomReset">Fit</button>
+          <button type="button" id="zoomIn">+</button>
+        </div>
+        <div class="flow-viewport" id="flowViewport">
+          <svg class="flow-svg" id="flowSvg">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge)" />
+              </marker>
+              <marker id="arrHi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge-hi)" />
+              </marker>
+            </defs>
+          </svg>
+          <div id="flowNodes"></div>
+        </div>
+      </div>
+
+      <div class="split-stage">
+        <div class="stage-bar">
+          <div class="stage-diff" id="stageDiff"><strong>v0.2 &rarr; v0.3:</strong> Containerless transcript, clickable command drawer, centered 20px rail, dual 5h/7d ring pills.</div>
+          <span style="font-family:var(--mono);font-size:10.5px;color:var(--mute)">Synced Ink/Paper &middot; Real v0.2 renderer on left</span>
+        </div>
+        <div class="panes" id="panes">
+          <div class="pane">
+            <div class="pane-head"><span><b>Clanker v0.2</b> &middot; Real Extension UI</span><span class="pane-badge" id="v02Tag">/real-ui/?state=active</span></div>
+            <iframe id="v02Frame" title="Clanker v0.2 Real UI"></iframe>
+          </div>
+          <div class="pane">
+            <div class="pane-head"><span><b>Clanker v0.3</b> &middot; Target Mockup</span><span class="pane-badge v03" id="v03Tag">/v1-ui.html</span></div>
+            <iframe id="v03Frame" title="Clanker v0.3 Target Mockup"></iframe>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         PAGE 2: NESTED WHITEBOARD — STYLE GUIDE & ELEMENTS KIT
+         ============================================================ -->
+    <section class="style-view" id="viewStyle" hidden>
+      <nav class="sg-nav" aria-label="Style guide sections">
+        <div class="sg-nav-label">00 · Nested Kit</div>
+        <button class="sg-link" type="button" id="backToMap">&larr; Back to Flow Map</button>
+        <div class="sg-nav-label">01 · Foundations</div>
+        <a class="sg-link is-active" href="#sg-colors">Colors &amp; Themes <span>16</span></a>
+        <a class="sg-link" href="#sg-type">Typography <span>7</span></a>
+        <a class="sg-link" href="#sg-icons">Iconography <span>50+</span></a>
+        <div class="sg-nav-label">02 · Elements</div>
+        <a class="sg-link" href="#sg-buttons">Buttons &amp; Controls <span>8</span></a>
+        <a class="sg-link" href="#sg-components">Core Components <span>6</span></a>
+      </nav>
+
+      <div class="sg-board" id="sgBoard">
+        <!-- 01. COLORS & THEMES -->
+        <article class="sg-section" id="sg-colors">
+          <div class="sg-head">
+            <div>
+              <div class="sg-kicker">01 · Foundations / Color Variables &amp; Modes</div>
+              <h2 class="sg-title">Clanker Ink &amp; Clanker Paper</h2>
+            </div>
+            <p class="sg-desc">Two-tier semantic tokens following Figma Modes. Click any token or hex swatch to copy.</p>
+          </div>
+          <table class="color-table">
+            <thead>
+              <tr><th>Semantic Token</th><th>Role</th><th>Clanker Ink (Dark)</th><th>Clanker Paper (Light)</th></tr>
+            </thead>
+            <tbody id="colorRows"></tbody>
+          </table>
+        </article>
+
+        <!-- 02. TYPOGRAPHY -->
+        <article class="sg-section" id="sg-type">
+          <div class="sg-head">
+            <div>
+              <div class="sg-kicker">02 · Foundations / Typography</div>
+              <h2 class="sg-title">Semantic Type Scale (Inter + JetBrains Mono)</h2>
+            </div>
+            <p class="sg-desc">Named by hierarchy &amp; role rather than pixel size. Click any row to copy its CSS font shorthand.</p>
+          </div>
+          <div class="type-list" id="typeList"></div>
+        </article>
+
+        <!-- 03. ICONOGRAPHY -->
+        <article class="sg-section" id="sg-icons">
+          <div class="sg-head">
+            <div>
+              <div class="sg-kicker">03 · Foundations / Iconography</div>
+              <h2 class="sg-title">All Clanker Icons (Single Source of Truth)</h2>
+            </div>
+            <p class="sg-desc">Standardized 20px / 24px optical bounding boxes. Click any icon tile to copy its SVG markup.</p>
+          </div>
+          <div>
+            <div class="icon-group-title">Provider Marks (from agent-icons.js)</div>
+            <div class="icon-grid" id="iconProviders"></div>
+          </div>
+          <div>
+            <div class="icon-group-title">Brand &amp; Project Icons (Light / Dark Aware)</div>
+            <div class="icon-grid" id="iconProjects"></div>
+          </div>
+          <div>
+            <div class="icon-group-title">Rail, Composer &amp; Core UI Icons (1.45px stroke, rounded caps)</div>
+            <div class="icon-grid" id="iconUi"></div>
+          </div>
+        </article>
+
+        <!-- 04. BUTTONS & CONTROLS -->
+        <article class="sg-section" id="sg-buttons">
+          <div class="sg-head">
+            <div>
+              <div class="sg-kicker">04 · Atoms / Buttons &amp; Interactive Controls</div>
+              <h2 class="sg-title">Buttons, Pills &amp; Rail Tiles</h2>
+            </div>
+            <p class="sg-desc">Interactive specimens rendered with active Ink/Paper tokens. Hover tiles to test motion.</p>
+          </div>
+          <div class="comp-grid" id="buttonGrid"></div>
+        </article>
+
+        <!-- 05. CORE COMPONENTS -->
+        <article class="sg-section" id="sg-components">
+          <div class="sg-head">
+            <div>
+              <div class="sg-kicker">05 · Molecules / Core UI Components</div>
+              <h2 class="sg-title">Reusable Clanker v0.3 Patterns</h2>
+            </div>
+            <p class="sg-desc">Composed strictly from foundation tokens and atoms above.</p>
+          </div>
+          <div class="comp-grid" id="compGrid"></div>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast">Copied</div>
+
+  <script>
+    /* ============================================================
+       1. CONSOLIDATED SCREEN MAP (8 CORE VIEWS + FLOW EDGES)
+       ============================================================ */
+    const SCREENS = [
+      {
+        id: 'empty', num: '01', group: 'Entry', title: 'Start / Empty Chat',
+        sub: 'New chat landing & starters', x: 30, y: 54,
+        v02State: 'empty', v03Url: '/v03-views.html?view=empty',
+        diff: 'Replaces dense launcher cards with a calm centered project anchor, 4 contextual starters, and an uncluttered Liquid Glass composer.'
+      },
+      {
+        id: 'active', num: '02', group: 'Core', title: 'Active Chat & Commands',
+        sub: 'Turns, thinking, 15 commands', x: 266, y: 54,
+        v02State: 'active', v03Url: '/v1-ui.html?embed=1',
+        diff: 'Containerless prose, clickable "Ran 15 commands" drawer with per-command output, compact queue rows, and composer-only Background Agents.'
+      },
+      {
+        id: 'composer', num: '03', group: 'Input', title: 'Composer & Model Picker',
+        sub: 'Typing, upward picker, queue', x: 502, y: 12,
+        v02State: 'composer', v03Url: '/v03-views.html?view=composer',
+        diff: 'Upward chevron + upward model picker showing 5h/7d quotas, inline @mentions/chips, and zero duplicate agent buttons.'
+      },
+      {
+        id: 'find', num: '04', group: 'Core', title: 'Find in Chat',
+        sub: 'Inline search & match jumps', x: 502, y: 126,
+        v02State: 'find', v03Url: '/v03-views.html?view=find',
+        diff: 'Floating frosted match pill that searches both prose turns and collapsed command outputs without pushing the layout.'
+      },
+      {
+        id: 'voice', num: '05', group: 'Input', title: 'Voice & Dictation',
+        sub: 'F9 hold, live polish, dictionary', x: 738, y: 12,
+        v02State: 'voice', v03Url: '/v03-views.html?view=voice',
+        diff: 'Focused glass listening pill with live waveform, project dictionary tag, and auto-polish feedback.'
+      },
+      {
+        id: 'manage', num: '06', group: 'Rail', title: 'Manage Chats & Folders',
+        sub: 'History, folders, worktrees', x: 738, y: 126,
+        v02State: 'manage', v03Url: '/v03-views.html?view=manage',
+        diff: 'Promoted straight onto the right dock with quick hover list + full grouped folder/worktree organizer.'
+      },
+      {
+        id: 'settings', num: '07', group: 'Rail', title: 'Settings & Sub-Menus',
+        sub: 'Gear menu, CLI auth, themes', x: 974, y: 12,
+        v02State: 'settings', v03Url: '/v03-views.html?view=settings',
+        diff: 'Pop-out, Refresh/reformat, and Ink/Paper switch live in the gear hover sub-menu; clean 4-tab sheet for CLI connections.'
+      },
+      {
+        id: 'loops', num: '08', group: 'Auto', title: 'Loops / Investigations',
+        sub: 'Autonomous review & fix cycles', x: 974, y: 126,
+        v02State: 'loops', v03Url: '/v03-views.html?view=loops',
+        diff: 'Calm status cards separating active fix cycle, verified findings, and scout badges with clear quota reserve.'
+      },
+      {
+        id: 'style-kit', num: 'KIT', group: 'Nested Board', title: 'Style Guide & Elements',
+        sub: 'Icons, fonts, Ink/Paper, UI kit', x: 1214, y: 66,
+        isKit: true
+      }
+    ];
+
+    const EDGES = [
+      { from: 'empty', to: 'active', label: 'Send prompt' },
+      { from: 'active', to: 'composer', label: 'Type / Model ⌃' },
+      { from: 'active', to: 'find', label: 'Ctrl+F' },
+      { from: 'composer', to: 'voice', label: 'F9 Mic' },
+      { from: 'active', to: 'manage', label: 'Dock: Manage' },
+      { from: 'manage', to: 'settings', label: 'Dock: Gear' },
+      { from: 'manage', to: 'loops', label: 'Loops' },
+      { from: 'settings', to: 'style-kit', label: 'Design tokens' },
+    ];
+
+    /* ============================================================
+       2. STATE & SYNCED THEME / SCREEN SWITCHING
+       ============================================================ */
+    let activeScreenId = 'active';
+    let isLight = false;
+    let mapMode = 'strip'; // 'strip' | 'expanded' | 'collapsed'
+    let widthMode = 'split'; // 'split' | 'sidebar'
+
+    const v02Frame = document.getElementById('v02Frame');
+    const v03Frame = document.getElementById('v03Frame');
+    const flowWrap = document.getElementById('flowWrap');
+    const flowViewport = document.getElementById('flowViewport');
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('is-show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => t.classList.remove('is-show'), 1400);
+    }
+    function copyText(text, label) {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      showToast(`Copied ${label || text}`);
+    }
+
+    function openPage(page) {
+      const isStyle = page === 'style';
+      document.getElementById('viewCompare').hidden = isStyle;
+      document.getElementById('viewStyle').hidden = !isStyle;
+      document.getElementById('compareNav').style.visibility = isStyle ? 'hidden' : 'visible';
+      document.getElementById('btnMapSize').style.display = isStyle ? 'none' : '';
+      document.getElementById('btnWidth').style.display = isStyle ? 'none' : '';
+      document.getElementById('tabCompare').classList.toggle('is-active', !isStyle);
+      document.getElementById('tabStyle').classList.toggle('is-active', isStyle);
+    }
+
+    function selectScreen(id) {
+      const s = SCREENS.find((x) => x.id === id);
+      if (!s) return;
+      if (s.isKit) { openPage('style'); return; }
+      activeScreenId = id;
+      const theme = isLight ? 'light' : 'dark';
+      document.getElementById('screenPill').innerHTML = `<code>${s.num}</code><span>${s.title}</span>`;
+      document.getElementById('stageDiff').innerHTML = `<strong>v0.2 &rarr; v0.3:</strong> ${s.diff}`;
+
+      const v02Src = `/real-ui/?state=${encodeURIComponent(s.v02State)}&theme=${theme}&embed=1`;
+      const sep = s.v03Url.includes('?') ? '&' : '?';
+      const v03Src = `${s.v03Url}${sep}theme=${theme}`;
+      document.getElementById('v02Tag').textContent = `/real-ui/?state=${s.v02State}`;
+      document.getElementById('v03Tag').textContent = s.v03Url;
+      v02Frame.src = v02Src;
+      v03Frame.src = v03Src;
+
+      if (mapMode === 'expanded') setMapMode('strip');
+      renderFlowHighlights();
+    }
+
+    function applyTheme(light) {
+      isLight = light;
+      document.documentElement.classList.toggle('theme-light', isLight);
+      document.getElementById('btnTheme').textContent = isLight ? 'Clanker Paper' : 'Clanker Ink';
+      const msg = { deckTheme: isLight ? 'light' : 'dark' };
+      try { v02Frame.contentWindow?.postMessage(msg, location.origin); } catch {}
+      try { v03Frame.contentWindow?.postMessage(msg, location.origin); } catch {}
+    }
+
+    function setMapMode(mode) {
+      mapMode = mode;
+      flowWrap.classList.toggle('is-expanded', mode === 'expanded');
+      flowWrap.classList.toggle('is-collapsed', mode === 'collapsed');
+      const btn = document.getElementById('btnMapSize');
+      btn.textContent = mode === 'expanded' ? 'Split View' : mode === 'collapsed' ? 'Show Map' : 'Expand Map';
+      btn.classList.toggle('is-on', mode === 'expanded');
+      setTimeout(fitFlow, 230);
+    }
+
+    /* ============================================================
+       3. READ-ONLY PAN / ZOOM FLOW MAP WHITEBOARD
+       ============================================================ */
+    let panX = 16, panY = 12, scale = 0.88;
+    function updateTransform() {
+      flowViewport.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+    }
+    function fitFlow() {
+      const rect = flowWrap.getBoundingClientRect();
+      if (rect.height < 40) return;
+      const bw = 1420, bh = 232;
+      scale = Math.min((rect.width - 36) / bw, (rect.height - 46) / bh, 1.05);
+      scale = Math.max(0.45, scale);
+      panX = Math.max(16, (rect.width - bw * scale) / 2);
+      panY = Math.max(34, (rect.height - bh * scale) / 2 + 8);
+      updateTransform();
+    }
+
+    function renderFlowBoard() {
+      const nodesEl = document.getElementById('flowNodes');
+      const svg = document.getElementById('flowSvg');
+      const byId = Object.fromEntries(SCREENS.map((s) => [s.id, s]));
+
+      nodesEl.innerHTML = SCREENS.map((s) => `
+        <button class="flow-node${s.isKit ? ' is-kit' : ''}${s.id === activeScreenId ? ' is-active' : ''}" data-node="${s.id}" type="button" style="left:${s.x}px;top:${s.y}px">
+          <div class="fn-top"><span class="fn-num">${s.num}</span><span class="fn-group">${s.group}</span></div>
+          <div class="fn-title">${s.title}</div>
+          <div class="fn-sub">${s.sub}</div>
+        </button>
+      `).join('');
+
+      nodesEl.querySelectorAll('.flow-node').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectScreen(btn.dataset.node);
+        });
+      });
+
+      const paths = EDGES.map((e, i) => {
+        const a = byId[e.from], b = byId[e.to];
+        const x1 = a.x + 176, y1 = a.y + 38;
+        const x2 = b.x - 4, y2 = b.y + 38;
+        const dx = Math.max(36, (x2 - x1) * 0.48);
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - 7;
+        return `
+          <path class="flow-edge" data-from="${e.from}" data-to="${e.to}" d="${d}" marker-end="url(#arr)" />
+          <text class="flow-edge-label" data-from="${e.from}" data-to="${e.to}" x="${mx}" y="${my}" text-anchor="middle">${e.label}</text>
+        `;
+      }).join('');
+      svg.insertAdjacentHTML('beforeend', paths);
+      renderFlowHighlights();
+      fitFlow();
+    }
+
+    function renderFlowHighlights() {
+      document.querySelectorAll('.flow-node').forEach((n) => n.classList.toggle('is-active', n.dataset.node === activeScreenId));
+      document.querySelectorAll('.flow-edge').forEach((p) => {
+        const hi = p.dataset.from === activeScreenId || p.dataset.to === activeScreenId;
+        p.classList.toggle('is-hi', hi);
+        p.setAttribute('marker-end', hi ? 'url(#arrHi)' : 'url(#arr)');
+      });
+      document.querySelectorAll('.flow-edge-label').forEach((t) => {
+        t.classList.toggle('is-hi', t.dataset.from === activeScreenId || t.dataset.to === activeScreenId);
+      });
+    }
+
+    // Pan & wheel zoom on flow whiteboard
+    let dragging = false, sx = 0, sy = 0, spx = 0, spy = 0;
+    flowWrap.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      dragging = true; sx = e.clientX; sy = e.clientY; spx = panX; spy = panY;
+      flowWrap.setPointerCapture(e.pointerId);
+    });
+    flowWrap.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      panX = spx + (e.clientX - sx);
+      panY = spy + (e.clientY - sy);
+      updateTransform();
+    });
+    flowWrap.addEventListener('pointerup', () => { dragging = false; });
+    flowWrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const f = e.deltaY < 0 ? 1.09 : 0.92;
+      scale = Math.min(1.6, Math.max(0.4, scale * f));
+      updateTransform();
+    }, { passive: false });
+
+    document.getElementById('zoomIn').addEventListener('click', () => { scale = Math.min(1.6, scale * 1.15); updateTransform(); });
+    document.getElementById('zoomOut').addEventListener('click', () => { scale = Math.max(0.4, scale * 0.85); updateTransform(); });
+    document.getElementById('zoomReset').addEventListener('click', fitFlow);
+
+    /* ============================================================
+       4. NESTED STYLE GUIDE & ELEMENTS KIT DATA + RENDERER
+       ============================================================ */
+    const COLOR_TOKENS = [
+      ['--bg', 'Canvas background', '#0f1014', '#f4f2ec'],
+      ['--surface-card', 'Elevated card / command drawer', '#13151c', '#f7f5f0'],
+      ['--surface-card-hover', 'Card hover surface', '#191c26', '#ffffff'],
+      ['--surface-pop', 'Floating popover / frosted pill', 'rgba(20, 22, 29, 0.96)', 'rgba(252, 251, 248, 0.96)'],
+      ['--surface-user', 'User prompt bubble', 'rgba(255, 255, 255, 0.048)', 'rgba(11, 11, 12, 0.055)'],
+      ['--surface-code', 'Inline code / badge well', 'rgba(255, 255, 255, 0.068)', 'rgba(11, 11, 12, 0.065)'],
+      ['--ink', 'Primary text & active icons', '#ecebe7', '#16161a'],
+      ['--ink-body', 'Assistant prose body', '#d9d8d2', '#2c2c30'],
+      ['--ink-soft', 'Secondary labels & rail icons', '#9c9b94', '#5f5e5a'],
+      ['--mute', 'Timestamps, hints, counts', '#6d6c67', '#8a8882'],
+      ['--hairline', 'Subtle divider & row rule', 'rgba(255, 255, 255, 0.075)', 'rgba(11, 11, 12, 0.08)'],
+      ['--hairline-strong', 'Card border & focus rule', 'rgba(255, 255, 255, 0.14)', 'rgba(11, 11, 12, 0.14)'],
+      ['--claude', 'Claude accent & primary focus', '#ffa66b', '#d96436'],
+      ['--codex', 'Codex accent', '#8f84ff', '#6254e8'],
+      ['--gemini', 'Antigravity / Gemini accent', '#3ea8ec', '#1d7ed6'],
+      ['--ok', 'Live agent / passing check', '#3fcf8e', '#18864b'],
+      ['--bad', 'Failed command / error text', '#ff7a60', '#c93b22'],
+    ];
+
+    const TYPE_SCALE = [
+      { name: 'Heading / Sheet', role: 'Modal & sheet title', css: '600 20px/1.25 Inter', style: 'font:600 20px/1.25 var(--sans);letter-spacing:-0.02em', sample: 'Clanker Controller v0.3' },
+      { name: 'Composer / Input', role: 'Prompt textarea', css: '400 14.5px/1.45 Inter', style: 'font:400 14.5px/1.45 var(--sans)', sample: 'Ask anything, @ to mention, / for actions' },
+      { name: 'Body / Prose', role: 'Assistant markdown reply', css: '400 14px/1.6 Inter', style: 'font:400 14px/1.6 var(--sans)', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
+      { name: 'UI / Label', role: 'Buttons, model picker, headings', css: '600 13px/1.3 Inter', style: 'font:600 13px/1.3 var(--sans)', sample: 'Claude Sonnet High · Ran 15 commands' },
+      { name: 'Meta / Secondary', role: 'Checklist, queue meta, timestamps', css: '400 12px/1.45 Inter', style: 'font:400 12px/1.45 var(--sans);color:var(--ink-soft)', sample: '4 queued · sends after this turn · 343k / 1.0M context' },
+      { name: 'Mono / Command', role: 'Shell commands, files, code', css: '400 11.5px/1.5 JetBrains Mono', style: 'font:400 11.5px/1.5 var(--mono)', sample: 'npm test -- sync/backoff-45s --reporter=verbose' },
+      { name: 'Micro / Rail', role: 'Usage ring %, folder badges, kbd', css: '600 10px/1 JetBrains Mono', style: 'font:600 10px/1 var(--mono);letter-spacing:0.04em', sample: '44% · 71%  |  57m  |  CTRL+F' },
+    ];
+
+    const svgWrap = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+    const UI_ICONS = [
+      ['new-chat', svgWrap('<path d="M8 3.2v9.6M3.2 8h9.6"/>')],
+      ['manage-chats', svgWrap('<path d="M2.5 4h11M2.5 8h7.5M2.5 12h11"/><circle cx="12.2" cy="8" r="1.4"/>')],
+      ['find', svgWrap('<circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/>')],
+      ['settings', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>'],
+      ['pop-out', svgWrap('<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V5.3A1.3 1.3 0 0 1 3.8 4H7"/>')],
+      ['refresh', svgWrap('<path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.8M13.5 2.5v2.7h-2.7"/>')],
+      ['folder', svgWrap('<path d="M2 5.2A1.6 1.6 0 0 1 3.6 3.6h2.2l1.3 1.5h5.3A1.6 1.6 0 0 1 14 6.7v4.7a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.4z"/>')],
+      ['agents', svgWrap('<rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/>')],
+      ['mic', svgWrap('<rect x="6" y="2.5" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')],
+      ['chevron-up', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg>'],
+      ['chevron-right', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>'],
+      ['copy', svgWrap('<rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/>')],
+      ['trash', svgWrap('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"/>')],
+      ['pencil', svgWrap('<path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z"/>')],
+      ['send-now', svgWrap('<path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>')],
+      ['loop', svgWrap('<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.5 2l2.5 2.5-2.5 2.5M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.5 9 3 11.5 5.5 14"/>')],
+      ['terminal', svgWrap('<path d="M3 4.5 6.5 8 3 11.5M8 11.5h5"/>')],
+      ['shield', svgWrap('<path d="M8 2.2 3 4.2v4.3c0 3.3 2.1 6.3 5 7.3 2.9-1 5-4 5-7.3V4.2z"/>')],
+      ['clock', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.3"/>')],
+      ['globe', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.7 1.6 2.5 3.4 2.5 5.5S9.7 11.9 8 13.5M8 2.5C6.3 4.1 5.5 5.9 5.5 8s.8 3.9 2.5 5.5"/>')],
+      ['tunnel', svgWrap('<path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.3 5z"/>')],
+      ['server', svgWrap('<rect x="2.5" y="3" width="11" height="4" rx="1.2"/><rect x="2.5" y="9" width="11" height="4" rx="1.2"/><path d="M5 5h.01M5 11h.01"/>')],
+      ['sliders', svgWrap('<path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/>')],
+      ['plug', svgWrap('<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/>')],
+      ['route', svgWrap('<circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h3.4a2.5 2.5 0 0 1 0 5H7a2.5 2.5 0 0 0 0 5h3.4"/>')],
+      ['bolt', svgWrap('<path d="M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z"/>')],
+      ['lock', svgWrap('<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')],
+      ['image', svgWrap('<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.1"/><path d="m3 12 3.5-3.2 2.5 2.2 1.5-1.4 3 2.4"/>')],
+      ['layers', svgWrap('<path d="m8 2.5 5.5 3L8 8.5l-5.5-3zM2.5 8.2 8 11.2l5.5-3M2.5 10.8 8 13.8l5.5-3"/>')],
+      ['gauge', svgWrap('<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11 10.5 6.5"/>')],
+      ['sun', svgWrap('<circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>')],
+      ['moon', svgWrap('<path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.2 5.2 0 1 0 6.6 6.6z"/>')],
+    ];
+
+    const PROJECT_ICONS = [
+      ['clanker.svg', '/img/projects/clanker.svg'],
+      ['clanker-dark.svg', '/media/clanker-dark.svg'],
+      ['visor.svg', '/img/projects/visor.svg'],
+      ['visor-dark.svg', '/img/projects/visor-dark.svg'],
+      ['portfolio.svg', '/img/projects/portfolio.svg'],
+      ['eb-tech.svg', '/img/projects/eb-tech.svg'],
+    ];
+
+    function renderStyleGuide() {
+      // 01. Colors
+      document.getElementById('colorRows').innerHTML = COLOR_TOKENS.map(([tok, role, dark, light]) => `
+        <tr>
+          <td><button class="tok-btn" type="button" data-copy="var(${tok})">${tok}</button></td>
+          <td style="color:var(--ink-soft)">${role}</td>
+          <td><span class="swatch-cell" data-copy="${dark}"><span class="swatch" style="background:${dark}"></span><span class="swatch-hex">${dark}</span></span></td>
+          <td><span class="swatch-cell" data-copy="${light}"><span class="swatch" style="background:${light}"></span><span class="swatch-hex">${light}</span></span></td>
+        </tr>
+      `).join('');
+
+      // 02. Typography
+      document.getElementById('typeList').innerHTML = TYPE_SCALE.map((t) => `
+        <div class="type-row" style="cursor:pointer" data-copy="${t.css}">
+          <div class="type-meta"><strong>${t.name}</strong>${t.role}</div>
+          <div style="${t.style}">${t.sample}</div>
+          <div class="type-meta" style="text-align:right">${t.css}</div>
+        </div>
+      `).join('');
+
+      // 03. Icons
+      const provs = [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Antigravity']];
+      document.getElementById('iconProviders').innerHTML = provs.map(([id, label]) => {
+        const svg = (window.AGENT_ICONS && window.AGENT_ICONS[id]) || '';
+        return `<button class="icon-tile" type="button" data-copy-svg="${id}"><span class="icon-box">${svg}</span><span class="icon-name">${label}</span></button>`;
+      }).join('');
+      document.getElementById('iconProjects').innerHTML = PROJECT_ICONS.map(([name, src]) => `
+        <button class="icon-tile" type="button" data-copy="${src}"><span class="icon-box"><img src="${src}" alt="${name}" /></span><span class="icon-name">${name}</span></button>
+      `).join('');
+      document.getElementById('iconUi').innerHTML = UI_ICONS.map(([name, svg]) => `
+        <button class="icon-tile" type="button" data-copy-ui="${name}"><span class="icon-box">${svg}</span><span class="icon-name">${name}</span></button>
+      `).join('');
+
+      // 04. Buttons & Controls
+      const claudeSvg = (window.AGENT_ICONS && window.AGENT_ICONS.claude) || '';
+      document.getElementById('buttonGrid').innerHTML = `
+        <div class="comp-box">
+          <div class="comp-label">Composer Actions</div>
+          <div class="comp-row">
+            <button class="sp-icon-btn" type="button" title="Attach">+</button>
+            <button class="sp-model" type="button">${claudeSvg}<span>Claude Sonnet High</span><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg></button>
+            <button class="sp-model" type="button" style="color:var(--ink-soft)">${UI_ICONS[7][1]}<span>2</span><span style="width:5px;height:5px;border-radius:50%;background:var(--ok)"></span></button>
+            <button class="sp-stop" type="button" title="Stop"><i></i></button>
+          </div>
+        </div>
+        <div class="comp-box">
+          <div class="comp-label">Magnifying Rail Tiles (20px &rarr; 1.45&times; hover)</div>
+          <div class="comp-row">
+            <button class="sp-dock" type="button" title="New Chat">${UI_ICONS[0][1]}</button>
+            <button class="sp-dock" type="button" title="Manage Chats">${UI_ICONS[1][1]}</button>
+            <button class="sp-dock" type="button" title="Find">${UI_ICONS[2][1]}</button>
+            <button class="sp-dock" type="button" title="Settings">${UI_ICONS[3][1]}</button>
+            <button class="sp-dock" type="button" title="Folder" style="color:var(--claude)">${UI_ICONS[6][1]}</button>
+          </div>
+        </div>
+        <div class="comp-box">
+          <div class="comp-label">Folder Chips &amp; Status Badges</div>
+          <div class="comp-row">
+            <button class="sp-chip is-in" type="button"><i></i>v1.0 Launch</button>
+            <button class="sp-chip" type="button"><i style="background:var(--gemini)"></i>UI &amp; Design</button>
+            <button class="sp-chip" type="button">Remove from folder</button>
+          </div>
+        </div>
+      `;
+
+      // 05. Core Components
+      document.getElementById('compGrid').innerHTML = `
+        <div class="comp-box">
+          <div class="comp-label">Dual 5h / 7d Usage Gauge</div>
+          <div class="comp-row">
+            <div style="position:relative;width:40px;height:40px;display:grid;place-items:center">
+              <svg viewBox="0 0 36 36" style="width:40px;height:40px;transform:rotate(-90deg)">
+                <circle cx="18" cy="18" r="15.2" fill="none" stroke="var(--hairline-strong)" stroke-width="2.5"/>
+                <circle cx="18" cy="18" r="15.2" fill="none" stroke="var(--claude)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="95.5" stroke-dashoffset="53.5"/>
+                <circle cx="18" cy="18" r="10.6" fill="none" stroke="var(--hairline-strong)" stroke-width="2.1"/>
+                <circle cx="18" cy="18" r="10.6" fill="none" stroke="var(--claude)" stroke-opacity="0.56" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="66.6" stroke-dashoffset="19.3"/>
+              </svg>
+              <span style="position:absolute;inset:0;display:grid;place-items:center">${claudeSvg}</span>
+            </div>
+            <div style="font:500 11.5px/1.4 var(--mono);color:var(--ink-soft)">
+              <div><strong style="color:var(--ink)">5h</strong> 44% &middot; resets 57m</div>
+              <div><strong style="color:var(--ink)">7d</strong> 71% &middot; resets 4d</div>
+            </div>
+          </div>
+        </div>
+        <div class="comp-box">
+          <div class="comp-label">Chat Preview Card (win-card)</div>
+          <div class="sp-card">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong>Retry timing proof</strong><span style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span></div>
+            <div style="color:var(--ink-soft)">Simulating 500 jobs against a rate-limited API...</div>
+            <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid var(--hairline);font:400 10px var(--mono);color:var(--mute)"><span>Claude Sonnet 5.5</span><span>v1.0 Launch</span></div>
+          </div>
+        </div>
+        <div class="comp-box">
+          <div class="comp-label">Liquid Glass Composer Shell</div>
+          <div class="sp-composer">
+            <div style="font-size:13px;color:var(--mute)">Ask anything, @ to mention, / for actions</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:12px;display:inline-flex;align-items:center;gap:6px">${claudeSvg} Claude Sonnet High &#8963;</span>
+              <span class="sp-stop" style="width:26px;height:26px"><i style="width:8px;height:8px"></i></span>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Copy interactions
+      document.querySelectorAll('[data-copy]').forEach((el) => {
+        el.addEventListener('click', () => copyText(el.dataset.copy));
+      });
+      document.querySelectorAll('[data-copy-svg]').forEach((el) => {
+        el.addEventListener('click', () => copyText(window.AGENT_ICONS[el.dataset.copySvg] || '', el.dataset.copySvg + ' SVG'));
+      });
+      const uiMap = Object.fromEntries(UI_ICONS);
+      document.querySelectorAll('[data-copy-ui]').forEach((el) => {
+        el.addEventListener('click', () => copyText(uiMap[el.dataset.copyUi] || '', el.dataset.copyUi + ' SVG'));
+      });
+    }
+
+    /* ============================================================
+       5. WIRE CONTROLS & KEYBOARD SHORTCUTS
+       ============================================================ */
+    const compareScreens = SCREENS.filter((s) => !s.isKit);
+    const stepScreen = (delta) => {
+      const i = compareScreens.findIndex((s) => s.id === activeScreenId);
+      const next = compareScreens[(i + delta + compareScreens.length) % compareScreens.length];
+      selectScreen(next.id);
+    };
+
+    document.getElementById('tabCompare').addEventListener('click', () => openPage('compare'));
+    document.getElementById('tabStyle').addEventListener('click', () => openPage('style'));
+    document.getElementById('backToMap').addEventListener('click', () => openPage('compare'));
+    document.getElementById('prevScreen').addEventListener('click', () => stepScreen(-1));
+    document.getElementById('nextScreen').addEventListener('click', () => stepScreen(1));
+    document.getElementById('btnTheme').addEventListener('click', () => applyTheme(!isLight));
+    document.getElementById('btnMapSize').addEventListener('click', () => {
+      setMapMode(mapMode === 'strip' ? 'expanded' : mapMode === 'expanded' ? 'collapsed' : 'strip');
+    });
+    document.getElementById('btnWidth').addEventListener('click', () => {
+      widthMode = widthMode === 'split' ? 'sidebar' : 'split';
+      document.getElementById('panes').classList.toggle('is-sidebar', widthMode === 'sidebar');
+      document.getElementById('btnWidth').textContent = widthMode === 'sidebar' ? '440px Sidebar' : '1:1 Split';
+    });
+
+    document.querySelectorAll('.sg-link[href^="#"]').forEach((a) => {
+      a.addEventListener('click', () => {
+        document.querySelectorAll('.sg-link').forEach((x) => x.classList.remove('is-active'));
+        a.classList.add('is-active');
+      });
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, textarea')) return;
+      if (e.key === 't' || e.key === 'T') applyTheme(!isLight);
+      else if (e.key === 'm' || e.key === 'M') setMapMode(mapMode === 'expanded' ? 'strip' : 'expanded');
+      else if (e.key === 'ArrowRight') stepScreen(1);
+      else if (e.key === 'ArrowLeft') stepScreen(-1);
+    });
+    window.addEventListener('resize', fitFlow);
+
+    renderFlowBoard();
+    renderStyleGuide();
+    selectScreen('active');
+  </script>
+</body>
+</html>

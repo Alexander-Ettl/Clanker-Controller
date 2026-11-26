@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker v0.3 — Screen Mockups</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="/real-ui/agent-icons.js"></script>
+  <style>
+    :root {
+      --bg: #0f1014;
+      --bg-glow: rgba(255, 255, 255, 0.018);
+      --surface-user: rgba(255, 255, 255, 0.048);
+      --surface-pop: rgba(20, 22, 29, 0.96);
+      --surface-card: #13151c;
+      --surface-card-hover: #191c26;
+      --surface-code: rgba(255, 255, 255, 0.068);
+      --surface-track: rgba(255, 255, 255, 0.1);
+      --composer-bg: linear-gradient(180deg, rgba(46, 48, 56, 0.74) 0%, rgba(28, 30, 36, 0.88) 100%);
+      --composer-rim: rgba(255, 255, 255, 0.14);
+      --composer-sheen: rgba(255, 255, 255, 0.22);
+      --composer-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      --pop-shadow: 0 18px 42px rgba(0, 0, 0, 0.56);
+      --pop-rim: rgba(255, 255, 255, 0.16);
+      --pop-sheen: rgba(255, 255, 255, 0.14);
+      --ink: #ecebe7;
+      --ink-body: #d9d8d2;
+      --ink-soft: #9c9b94;
+      --mute: #6d6c67;
+      --hairline: rgba(255, 255, 255, 0.075);
+      --hairline-strong: rgba(255, 255, 255, 0.14);
+      --hover-bg: rgba(255, 255, 255, 0.065);
+      --dock-bg: rgba(255, 255, 255, 0.045);
+      --dock-rim: rgba(255, 255, 255, 0.11);
+      --fav-bg: #181a22;
+      --ring-track: rgba(255, 255, 255, 0.12);
+      --claude: #ffa66b;
+      --codex: #8f84ff;
+      --gemini: #3ea8ec;
+      --amber: #f0a24b;
+      --ok: #3fcf8e;
+      --bad: #ff7a60;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+
+    html.theme-light {
+      --bg: #f4f2ec;
+      --bg-glow: rgba(11, 11, 12, 0.015);
+      --surface-user: rgba(11, 11, 12, 0.055);
+      --surface-pop: rgba(252, 251, 248, 0.96);
+      --surface-card: #f7f5f0;
+      --surface-card-hover: #ffffff;
+      --surface-code: rgba(11, 11, 12, 0.065);
+      --surface-track: rgba(11, 11, 12, 0.1);
+      --composer-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(246, 244, 238, 0.92) 100%);
+      --composer-rim: rgba(11, 11, 12, 0.14);
+      --composer-sheen: rgba(255, 255, 255, 0.9);
+      --composer-shadow: 0 10px 28px rgba(11, 11, 12, 0.1);
+      --pop-shadow: 0 14px 36px rgba(11, 11, 12, 0.14);
+      --pop-rim: rgba(11, 11, 12, 0.14);
+      --pop-sheen: rgba(255, 255, 255, 0.85);
+      --ink: #16161a;
+      --ink-body: #2c2c30;
+      --ink-soft: #5f5e5a;
+      --mute: #8a8882;
+      --hairline: rgba(11, 11, 12, 0.08);
+      --hairline-strong: rgba(11, 11, 12, 0.14);
+      --hover-bg: rgba(11, 11, 12, 0.055);
+      --dock-bg: rgba(11, 11, 12, 0.04);
+      --dock-rim: rgba(11, 11, 12, 0.12);
+      --fav-bg: #ebe8df;
+      --ring-track: rgba(11, 11, 12, 0.12);
+      --claude: #d96436;
+      --codex: #6254e8;
+      --gemini: #1d7ed6;
+      --amber: #c96a12;
+      --ok: #18864b;
+      --bad: #c93b22;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--ink);
+      font: 13.5px/1.55 var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    .agent-logo { width: 15px; height: 15px; display: block; flex: none; }
+    .agent-logo path[fill='#D97757'] { fill: var(--claude); }
+
+    .shell {
+      display: grid; grid-template-columns: minmax(0, 1fr) 58px;
+      height: 100%; width: 100%;
+      background: radial-gradient(760px 360px at 30% -10%, var(--bg-glow), transparent 65%), var(--bg);
+    }
+    .canvas {
+      display: flex; flex-direction: column; height: 100%; min-height: 0;
+      padding: 20px 26px 18px 30px; overflow-y: auto;
+      scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent;
+    }
+    .rail {
+      height: 100%; padding: 14px 0;
+      display: flex; flex-direction: column; align-items: center; gap: 14px;
+      border-left: 1px solid var(--hairline);
+    }
+    .rail-dot {
+      width: 20px; height: 20px; border-radius: 6px;
+      border: 1px solid var(--dock-rim); background: var(--dock-bg);
+      color: var(--ink-soft); display: grid; place-items: center;
+    }
+    .rail-dot.is-active {
+      border-color: var(--claude); color: var(--ink);
+      background: color-mix(in srgb, var(--claude) 16%, var(--dock-bg));
+    }
+    .rail-dot svg { width: 11px; height: 11px; }
+    .rail-sep { width: 18px; height: 1px; background: var(--hairline-strong); }
+
+    /* Shared layout helpers */
+    .col { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; flex: 1 1 auto; }
+    .kicker { font: 600 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
+    .h1 { font: 600 20px/1.25 var(--sans); letter-spacing: -0.02em; margin: 0; color: var(--ink); }
+    .sub { font-size: 13px; color: var(--ink-soft); margin: 0; }
+    .sheet {
+      border-radius: 14px; background: var(--surface-card); border: 1px solid var(--hairline-strong);
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 10px; border-radius: 9px; border: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--surface-pop) 55%, transparent);
+    }
+    .row:hover { border-color: var(--hairline-strong); background: var(--surface-card-hover); }
+    .row-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .row-title { font: 500 13px/1.3 var(--sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-meta { font: 400 11.5px/1.3 var(--mono); color: var(--mute); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: 999px; font: 500 11px/1.2 var(--mono);
+      background: var(--surface-code); color: var(--ink-soft); border: 1px solid var(--hairline);
+    }
+    .pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+    .pill.warn { color: var(--claude); border-color: color-mix(in srgb, var(--claude) 40%, transparent); background: color-mix(in srgb, var(--claude) 12%, transparent); }
+    .dot-live { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 70%, transparent); }
+
+    /* Composer */
+    .composer {
+      margin-top: auto; width: 100%; border-radius: 22px;
+      background: var(--composer-bg); border: 1px solid var(--composer-rim);
+      box-shadow: var(--composer-shadow), inset 0 1px 0 var(--composer-sheen);
+      padding: 13px 14px 10px 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .comp-text { font: 400 14px/1.5 var(--sans); color: var(--ink); }
+    .comp-text .mention { color: var(--claude); background: color-mix(in srgb, var(--claude) 14%, transparent); padding: 1px 5px; border-radius: 5px; font-family: var(--mono); font-size: 12.5px; }
+    .comp-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .comp-grp { display: flex; align-items: center; gap: 8px; }
+    .send-btn {
+      width: 30px; height: 30px; border-radius: 50%; border: 0;
+      background: var(--ink); color: var(--bg); display: grid; place-items: center;
+    }
+    .send-btn svg { width: 14px; height: 14px; }
+
+    /* Popover menu (upward model picker / settings) */
+    .pop-card {
+      border-radius: 13px; background: var(--surface-pop);
+      border: 1px solid var(--pop-rim); box-shadow: var(--pop-shadow), inset 0 1px 0 var(--pop-sheen);
+      padding: 8px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .tabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--surface-code); width: fit-content; }
+    .tab {
+      border: 0; background: transparent; color: var(--ink-soft); font: 500 12px var(--sans);
+      padding: 5px 11px; border-radius: 7px; cursor: pointer;
+    }
+    .tab.is-active { background: var(--surface-pop); color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,0.18); }
+
+    /* Prompt starter grid (Empty state) */
+    .starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .starter {
+      padding: 12px 13px; border-radius: 12px; background: var(--surface-card);
+      border: 1px solid var(--hairline-strong); display: flex; flex-direction: column; gap: 4px;
+    }
+    .starter strong { font-size: 12.5px; color: var(--ink); }
+    .starter span { font-size: 11.5px; color: var(--ink-soft); }
+
+    /* Voice waveform */
+    .voice-stage {
+      margin: auto; width: 100%; max-width: 440px; padding: 22px; border-radius: 22px;
+      background: var(--surface-pop); border: 1px solid var(--pop-rim);
+      box-shadow: var(--pop-shadow), inset 0 1px 0 var(--pop-sheen);
+      display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center;
+    }
+    .wave { display: flex; align-items: center; gap: 4px; height: 32px; }
+    .wave i { width: 3.5px; border-radius: 99px; background: var(--claude); display: block; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <main class="canvas" id="canvas"></main>
+    <aside class="rail" id="rail" aria-hidden="true"></aside>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    let currentView = params.get('view') || 'empty';
+    let isLight = params.get('theme') === 'light';
+
+    function applyTheme(mode) {
+      isLight = mode === 'light';
+      document.documentElement.classList.toggle('theme-light', isLight);
+      render();
+    }
+    if (isLight) document.documentElement.classList.add('theme-light');
+
+    window.addEventListener('message', (e) => {
+      if (!e.data) return;
+      if (e.data.deckTheme === 'light' || e.data.deckTheme === 'dark') applyTheme(e.data.deckTheme);
+      if (typeof e.data.v03View === 'string') { currentView = e.data.v03View; render(); }
+    });
+
+    const ag = (id) => (window.AGENT_ICONS && window.AGENT_ICONS[id]) || '';
+    const clankerIcon = () => isLight ? '/img/projects/clanker.svg' : '/img/projects/clanker.svg';
+
+    function renderRail(activeKey) {
+      const icons = [
+        ['proj', '<img src="/img/projects/clanker.svg" style="width:14px;height:14px;border-radius:3px" alt="" />'],
+        ['folder', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5.2A1.6 1.6 0 0 1 3.6 3.6h2.2l1.3 1.5h5.3A1.6 1.6 0 0 1 14 6.7v4.7a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.4z"/></svg>'],
+        ['sep', ''],
+        ['empty', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>'],
+        ['manage', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h7.5M2.5 12h11"/><circle cx="12.2" cy="8" r="1.4"/></svg>'],
+        ['find', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/></svg>'],
+        ['settings', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'],
+      ];
+      document.getElementById('rail').innerHTML = icons.map(([k, svg]) =>
+        k === 'sep' ? '<div class="rail-sep"></div>' : `<div class="rail-dot${activeKey === k ? ' is-active' : ''}">${svg}</div>`
+      ).join('');
+    }
+
+    function render() {
+      const el = document.getElementById('canvas');
+      if (currentView === 'empty') {
+        renderRail('empty');
+        el.innerHTML = `
+          <div class="col" style="justify-content:center;padding-top:24px">
+            <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;margin:auto 0">
+              <img src="${clankerIcon()}" style="width:42px;height:42px;border-radius:11px" alt="Clanker" />
+              <h1 class="h1">Clanker Controller</h1>
+              <p class="sub">Bound to <strong>Clanker Controller</strong> &middot; <span style="font-family:var(--mono);font-size:12px">main</span> &middot; Auto-routing ready</p>
+              <div class="starter-grid" style="width:100%;margin-top:12px;text-align:left">
+                <div class="starter"><strong>Audit retry jitter ceiling</strong><span>Trace backoff caps and write a 45s regression test</span></div>
+                <div class="starter"><strong>Review uncommitted diff</strong><span>Check regressions across ai-chat-panel/media</span></div>
+                <div class="starter"><strong>Resume v1.0 Launch folder</strong><span>2 chats active &middot; last reply 2 min ago</span></div>
+                <div class="starter"><strong>Start overnight Fix Loop</strong><span>Run scouts + tests while idle on spare quota</span></div>
+              </div>
+            </div>
+            <div class="composer">
+              <div class="comp-text" style="color:var(--mute)">Ask anything, @ to mention, / for actions</div>
+              <div class="comp-bar">
+                <div class="comp-grp">
+                  <span class="pill">${ag('claude')} Claude Sonnet High &#8963;</span>
+                  <span class="pill">Auto-route</span>
+                </div>
+                <div class="comp-grp">
+                  <span class="pill">F9 Dictate</span>
+                  <span class="send-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7"/></svg></span>
+                </div>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'composer') {
+        renderRail('proj');
+        el.innerHTML = `
+          <div class="col" style="justify-content:flex-end">
+            <div class="kicker">Composer · Typing + Upward Model Picker + Attachments</div>
+            <div class="pop-card" style="max-width:340px">
+              <div style="display:flex;justify-content:space-between;padding:4px 8px;font:500 11px var(--mono);color:var(--mute)"><span>SELECT MODEL (OPENS UPWARD)</span><span>5h · 7d</span></div>
+              <div class="row" style="border-color:color-mix(in srgb,var(--claude) 45%,transparent)"><div class="row-main">${ag('claude')}<div><div class="row-title">Claude Sonnet 5.5 High</div><div class="row-meta">Default &middot; balanced reasoning</div></div></div><span class="pill warn">44% · 71%</span></div>
+              <div class="row"><div class="row-main">${ag('codex')}<div><div class="row-title">GPT-6.1-Sol High</div><div class="row-meta">Fast code edits &amp; test loops</div></div></div><span class="pill">47% · 63%</span></div>
+              <div class="row"><div class="row-main">${ag('gemini')}<div><div class="row-title">Gemini 3.8 Flash High</div><div class="row-meta">1M context &middot; screenshot review</div></div></div><span class="pill">1% · 82%</span></div>
+            </div>
+            <div class="composer">
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <span class="pill">@src/sync/backoff.ts</span>
+                <span class="pill">waits-before.png &middot; 1280×720</span>
+              </div>
+              <div class="comp-text">Run the 45s retry regression test against <span class="mention">@src/sync/backoff.ts</span> and attach the latency histogram.</div>
+              <div class="comp-bar">
+                <div class="comp-grp">
+                  <span class="pill warn">${ag('claude')} Claude Sonnet High &#8963;</span>
+                  <span class="pill ok"><span class="dot-live"></span> 2 agents</span>
+                </div>
+                <div class="comp-grp">
+                  <span class="pill">Shift+Enter queue</span>
+                  <span class="send-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7"/></svg></span>
+                </div>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'manage') {
+        renderRail('manage');
+        el.innerHTML = `
+          <div class="col">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div><div class="kicker">Right Dock · Manage Chats</div><h1 class="h1">Chats &amp; Folders</h1></div>
+              <span class="pill">4 chats &middot; 2 folders</span>
+            </div>
+            <div class="row" style="background:var(--surface-code)"><span class="row-meta">Search chats, files, or worktrees...</span><span class="pill">/</span></div>
+            <div class="sheet">
+              <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:12px;color:var(--claude)">v1.0 Launch</strong><span class="row-meta">2 chats</span></div>
+              <div class="row"><div class="row-main">${ag('claude')}<div><div class="row-title">Retry timing proof</div><div class="row-meta">Clanker Controller &middot; wt/sync-retries</div></div></div><span class="pill ok"><span class="dot-live"></span> Live</span></div>
+              <div class="row"><div class="row-main">${ag('claude')}<div><div class="row-title">Worktree per chat</div><div class="row-meta">Clanker Controller &middot; Yesterday</div></div></div><span class="pill">v1.0 Launch</span></div>
+            </div>
+            <div class="sheet">
+              <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:12px;color:var(--gemini)">UI &amp; Design</strong><span class="row-meta">1 chat</span></div>
+              <div class="row"><div class="row-main">${ag('codex')}<div><div class="row-title">Overlay pin layout</div><div class="row-meta">Visor &middot; 12:14</div></div></div><span class="pill">UI &amp; Design</span></div>
+            </div>
+            <div class="sheet">
+              <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:12px;color:var(--ink-soft)">Unfiled Recent</strong><span class="row-meta">1 chat</span></div>
+              <div class="row"><div class="row-main">${ag('gemini')}<div><div class="row-title">Case study layout</div><div class="row-meta">Portfolio 2026 &middot; 11:58</div></div></div><span class="pill">+ Move to folder</span></div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'settings') {
+        renderRail('settings');
+        el.innerHTML = `
+          <div class="col">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div><div class="kicker">Settings Sub-Menu · Unified Sheet</div><h1 class="h1">Settings</h1></div>
+              <div class="tabs">
+                <button class="tab is-active" type="button">General</button>
+                <button class="tab" type="button">Models</button>
+                <button class="tab" type="button">Voice</button>
+                <button class="tab" type="button">Remote</button>
+              </div>
+            </div>
+            <div class="sheet">
+              <div class="kicker">CLI Providers</div>
+              <div class="row"><div class="row-main">${ag('claude')}<div><div class="row-title">Claude Code</div><div class="row-meta">Anthropic &middot; OAuth connected</div></div></div><span class="pill ok">Connected</span></div>
+              <div class="row"><div class="row-main">${ag('codex')}<div><div class="row-title">Codex</div><div class="row-meta">OpenAI &middot; CLI ready</div></div></div><span class="pill ok">Connected</span></div>
+              <div class="row"><div class="row-main">${ag('gemini')}<div><div class="row-title">Antigravity</div><div class="row-meta">Google &middot; Language server healthy</div></div></div><span class="pill ok">Connected</span></div>
+            </div>
+            <div class="sheet">
+              <div class="kicker">Appearance &amp; Window Actions (also in Gear Sub-Menu)</div>
+              <div class="row"><div><div class="row-title">Theme Palette</div><div class="row-meta">Synced across chat canvas, rail, and popovers</div></div><span class="pill">${isLight ? 'Clanker Paper' : 'Clanker Ink'}</span></div>
+              <div class="row"><div><div class="row-title">Pop out to tab &amp; Refresh</div><div class="row-meta">Moved into Settings gear hover sub-menu to declutter the rail</div></div><span class="pill">&#8679;P &middot; R</span></div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'loops') {
+        renderRail('proj');
+        el.innerHTML = `
+          <div class="col">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div><div class="kicker">Autonomous Background Work</div><h1 class="h1">Loops &amp; Investigations</h1></div>
+              <span class="pill ok"><span class="dot-live"></span> Fix Loop Running</span>
+            </div>
+            <div class="sheet">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <div><div class="row-title">Clanker Controller &middot; Fix Loop</div><div class="row-meta">Cycle 2 of 6 &middot; Reserve 50% quota &middot; 240k tokens today</div></div>
+                <span class="pill warn">Fixing</span>
+              </div>
+              <div class="row"><div><div class="row-title">Queue drops a turn on reload</div><div class="row-meta">Fixed by Codex &middot; Syntax + tests green</div></div><span class="pill ok">Verified</span></div>
+              <div class="row"><div><div class="row-title">Pill colour ignores the theme</div><div class="row-meta">Queued next &middot; Visual review</div></div><span class="pill">Queued</span></div>
+            </div>
+            <div class="sheet">
+              <div class="kicker">Scouts</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <span class="pill ok">Bugs &middot; 3 found</span>
+                <span class="pill ok">Security &middot; 2 found</span>
+                <span class="pill warn">Async &middot; scanning</span>
+                <span class="pill">Perf &middot; queued</span>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'voice') {
+        renderRail('proj');
+        el.innerHTML = `
+          <div class="col" style="justify-content:center">
+            <div class="voice-stage">
+              <span class="pill warn"><span class="dot-live" style="background:var(--claude)"></span> Listening &middot; F9 Hold</span>
+              <div class="wave" aria-hidden="true">
+                <i style="height:10px"></i><i style="height:22px"></i><i style="height:30px"></i><i style="height:16px"></i>
+                <i style="height:28px"></i><i style="height:20px"></i><i style="height:12px"></i><i style="height:26px"></i>
+                <i style="height:18px"></i><i style="height:10px"></i>
+              </div>
+              <div style="font:500 15px/1.45 var(--sans);color:var(--ink)">“Move the retry jitter before the 30-second cap and add a regression test for the 45-second case.”</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+                <span class="pill">Project dictionary: Clanker Controller</span>
+                <span class="pill ok">Auto-polish ON</span>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'find') {
+        renderRail('find');
+        el.innerHTML = `
+          <div class="col">
+            <div class="pop-card" style="flex-direction:row;align-items:center;justify-content:space-between;padding:8px 12px">
+              <div class="row-main"><span class="row-meta">Find in chat:</span><strong style="font-family:var(--mono);font-size:12.5px">backoff</strong></div>
+              <div class="comp-grp"><span class="pill warn">3 of 7</span><span class="pill">Esc</span></div>
+            </div>
+            <div class="sheet">
+              <div class="row-meta">Match 1 &middot; Gemini 3.8 Flash</div>
+              <div style="font-size:13.5px;color:var(--ink-body)">Failed jobs retry with capped exponential <mark style="background:color-mix(in srgb,var(--claude) 30%,transparent);color:var(--ink);padding:1px 4px;border-radius:4px">backoff</mark> and land in the dead-letter queue after the last attempt.</div>
+            </div>
+            <div class="sheet">
+              <div class="row-meta">Match 3 &middot; Command Drawer (Ran 15 commands)</div>
+              <div style="font-family:var(--mono);font-size:12px;color:var(--ink)">npm test -- sync/<mark style="background:color-mix(in srgb,var(--claude) 30%,transparent);color:var(--ink);padding:1px 4px;border-radius:4px">backoff</mark>-45s --reporter=verbose</div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      // Default fallback
+      el.innerHTML = `<div class="col"><h1 class="h1">${currentView}</h1></div>`;
+    }
+
+    render();
+  </script>
+</body>
+</html>

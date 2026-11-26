@@ -19,7 +19,8 @@
     "test:voice-ui": "node ai-chat-panel/test/voice-start.mjs",
     "test:auth-ui": "node ai-chat-panel/test/auth-hold-ui.mjs && node ai-chat-panel/test/rail-fault-ui.mjs",
     "test:ui": "node ai-chat-panel/test/ui-tester/run.mjs",
-    "test:ui-tester": "node ai-chat-panel/test/ui-tester.mjs"
+    "test:ui-tester": "node ai-chat-panel/test/ui-tester.mjs",
+    "ui:atlas": "node scripts/ui-atlas.mjs"
   },
   "devDependencies": { "playwright": "^1.55.0" }
 }
