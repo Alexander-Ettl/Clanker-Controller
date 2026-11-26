@@ -264,6 +264,16 @@
     .s01-stat b { display: block; font-size: clamp(20px, 2.1vw, 32px); font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
     .s01-stat span { display: block; margin-top: 4px; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); }
 
+    /* Slide 05: bare 50/50 split, full window, no chrome */
+    .stage.is-bare { width: 100vw; height: 100dvh; }
+    .stage.is-bare .folio-btn { opacity: 0; }
+    .stage.is-bare .folio-btn:hover, .stage.is-bare .folio-btn:focus-visible { opacity: 1; }
+    .nv-split { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; background: #0f1014; }
+    .nv-pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+    .nv-shot { display: flex; align-items: center; justify-content: center; border-right: 1px solid rgba(255, 255, 255, 0.14); }
+    .nv-shot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .nv-live iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #0f1014; }
+
     /* Live sync toggle: small, bottom-right, always on top */
     .sync-btn {
       position: fixed; right: 12px; bottom: 10px; z-index: 120;
@@ -839,42 +849,12 @@
       </section>
 
       <!-- ============================================================
-           05 · TRACK A: UI / UX (NOW VS GOAL)
+           05 · NOW vs GOAL — BARE SPLIT: v0.2 SCREENSHOT | LIVE v0.3 MOCKUP
            ============================================================ -->
-      <section class="slide theme-dark" data-title="UI Now vs Goal" data-theme="dark">
-        <div class="frame">
-          <div class="f-head">
-            <div>
-              <div class="kicker">05 &middot; Track A &middot; UI / UX</div>
-              <h2 class="f-title">Now vs. Goal<span class="dot-red">.</span></h2>
-            </div>
-            <div class="s04-tools">
-              <button type="button" class="sw-btn" data-v1-btn="rest" aria-pressed="true">At Rest</button>
-              <button type="button" class="sw-btn" data-v1-btn="dock" aria-pressed="false">Magnify + Preview</button>
-              <button type="button" class="sw-btn" data-v1-btn="visual" aria-pressed="false">Static Reports</button>
-              <a class="sw-btn" href="/v1-visuals.html" target="_blank" rel="noopener">Report View &nearr;</a>
-              <a class="sw-btn red" href="/v1-ui" target="_blank" rel="noopener">Live UI &nearr;</a>
-            </div>
-          </div>
-
-          <div class="f-body">
-            <div class="s04-shots">
-              <div class="s04-col">
-                <div class="s04-label"><b>Now &middot; v0.2</b><span>Click to zoom</span></div>
-                <div class="shot-frame" role="button" tabindex="0" data-zoom-src="/img/hero-chat.png" data-zoom-title="Current Clanker Controller v0.2" data-tip-k="Current · v0.2" data-tip-t="Busy Rail & Outlined Chrome" data-tip-b="Fixed rail mixes utilities, rings, and projects; raw JSON tool dumps and missing Codex thinking hide useful context." data-tip-f="Click to inspect full-size">
-                  <img src="/img/hero-chat.png" alt="Clanker Controller v0.2" />
-                </div>
-              </div>
-              <div class="s04-col goal">
-                <div class="s04-label"><b>Goal &middot; v0.3 First &rarr; v1.0</b><span>Flat UI + Static Visual Reports &amp; Tool Cards</span></div>
-                <div class="shot-frame" id="v1ShotBox" data-v1="rest" role="button" tabindex="0" data-zoom-v1="true" data-tip-k="Target · v0.3 → v1.0" data-tip-t="Clean Tool Cards + Static PowerPoint-Style Reports" data-tip-b="Zero microapps: surface full provider thinking (incl. Codex), turn raw JSON tool dumps into clean status cards, and render answers as static bar charts & comparison reports." data-tip-f="Click to zoom · or open Report View ↗">
-                  <img class="s-rest" src="/img/v1-ui-rest.png" alt="Clanker Controller v1.0 at rest" />
-                  <img class="s-dock" src="/img/v1-ui-dock.png" alt="Clanker Controller v1.0 magnifying dock" />
-                  <img class="s-vis" src="/img/v1-static-report.png" alt="Clanker Controller v1.0 static visual report with Codex thinking and clean subagent card" />
-                </div>
-              </div>
-            </div>
-          </div>
+      <section class="slide theme-dark" data-title="Now vs Goal" data-theme="dark" data-bare="true">
+        <div class="nv-split">
+          <div class="nv-pane nv-shot"><img src="/img/hero-chat.png" alt="Clanker Controller v0.2 screenshot" /></div>
+          <div class="nv-pane nv-live"><iframe id="liveFrame" src="/v1-ui.html?embed=1" title="Clanker Controller v0.3 live mockup" loading="eager"></iframe></div>
         </div>
       </section>
 
@@ -1521,36 +1501,7 @@
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openUrl(); } });
     });
 
-    const v1ShotBox = document.getElementById('v1ShotBox');
-    document.querySelectorAll('[data-v1-btn]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        v1ShotBox.setAttribute('data-v1', btn.getAttribute('data-v1-btn'));
-        document.querySelectorAll('[data-v1-btn]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-      });
-    });
     const shotDialog = document.getElementById('shotDialog');
-    document.querySelectorAll('[data-zoom-src], [data-zoom-v1]').forEach((box) => {
-      const zoom = () => {
-        closeHoverCard();
-        if (box.dataset.zoomV1) {
-          const mode = v1ShotBox.getAttribute('data-v1');
-          const map = {
-            rest: ['/img/v1-ui-rest.png', 'v1.0 — At Rest'],
-            dock: ['/img/v1-ui-dock.png', 'v1.0 — Magnify + Preview'],
-            visual: ['/img/v1-static-report.png', 'v1.0 — Static Visual Report + Clean Tool Cards']
-          };
-          const [src, title] = map[mode] || map.rest;
-          document.getElementById('sdImg').src = src;
-          document.getElementById('sdTitle').textContent = title;
-        } else {
-          document.getElementById('sdImg').src = box.dataset.zoomSrc;
-          document.getElementById('sdTitle').textContent = box.dataset.zoomTitle || '';
-        }
-        shotDialog.showModal();
-      };
-      box.addEventListener('click', zoom);
-      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); zoom(); } });
-    });
     document.getElementById('sdClose').addEventListener('click', () => shotDialog.close());
     shotDialog.addEventListener('click', (e) => { if (e.target === shotDialog) shotDialog.close(); });
 
@@ -1624,6 +1575,7 @@
         s.classList.toggle('is-past', i < current);
       });
       stage.setAttribute('data-theme', slides[current].dataset.theme || 'light');
+      stage.classList.toggle('is-bare', slides[current].dataset.bare === 'true');
       progressLine.style.width = `${((current + 1) / slides.length) * 100}%`;
       folioBtn.textContent = `${String(current + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')}`;
       indexDrawer.querySelectorAll('.idx-row').forEach((r, i) => r.classList.toggle('is-cur', i === current));
@@ -1717,6 +1669,12 @@
       render(); connect();
       return { local(i) { if (!applying && synced && joined) send({ type: 'go', slide: i }); } };
     })();
+
+    // Keys pressed while the live mockup has focus still drive the deck.
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin || !e.data || typeof e.data.deckKey !== 'string') return;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: e.data.deckKey, cancelable: true }));
+    });
 
     function syncFromHash() {
       const m = /^#slide-(\d+)$/.exec(location.hash);

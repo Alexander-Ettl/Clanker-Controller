@@ -455,6 +455,8 @@
       opacity: 0.55; transition: opacity 0.15s, color 0.15s;
     }
     .back-link:hover { opacity: 1; color: var(--ink); }
+    /* ?embed=1: the page runs inside the deck, so drop the way back to it */
+    html.embed .back-link { display: none; }
   </style>
 </head>
 <body>
@@ -810,6 +812,39 @@
     if (new URLSearchParams(location.search).get('preview') === 'project') {
       document.getElementById('slotProjectAA').classList.add('is-preview');
     }
+
+    // Embedded in the deck: forward navigation keys so the slide still moves after a click in here.
+    if (new URLSearchParams(location.search).get('embed') === '1') {
+      document.documentElement.classList.add('embed');
+      const nav = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Escape'];
+      window.addEventListener('keydown', (e) => {
+        if (!nav.includes(e.key) || e.target.closest('input, textarea, [contenteditable]')) return;
+        e.preventDefault();
+        parent.postMessage({ deckKey: e.key }, location.origin);
+      });
+    }
+
+    // macOS-style continuous dock magnification: each icon scales with its distance from the pointer.
+    (() => {
+      const dock = document.querySelector('.dock');
+      if (!dock) return;
+      const slots = [...dock.querySelectorAll('.dock-slot')];
+      const icons = slots.map((s) => s.querySelector('.dock-icon'));
+      const PEAK = 0.72, RANGE = 78;
+      let centers = [];
+      const measure = () => { centers = slots.map((s) => { const r = s.getBoundingClientRect(); return r.top + r.height / 2; }); };
+      function set(y) {
+        icons.forEach((icon, i) => {
+          const t = Math.max(0, 1 - Math.abs(y - centers[i]) / RANGE);
+          const k = Math.pow(Math.sin(t * Math.PI / 2), 2.2);
+          icon.style.transform = `scale(${(1 + PEAK * k).toFixed(3)})`;
+        });
+      }
+      dock.addEventListener('pointerenter', () => { measure(); icons.forEach((i) => { i.style.transition = 'transform 0.06s linear, background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s'; }); });
+      dock.addEventListener('pointermove', (e) => set(e.clientY));
+      dock.addEventListener('pointerleave', () => icons.forEach((i) => { i.style.transition = ''; i.style.transform = ''; }));
+      window.addEventListener('resize', measure);
+    })();
   </script>
 </body>
 </html>
