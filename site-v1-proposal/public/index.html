@@ -627,13 +627,13 @@
     .tl-col:last-child { border-right: 0; }
     .tl-col:hover { background: rgba(242, 240, 232, 0.05); }
     .tl-col.now { border-top: 4px solid var(--red); margin-top: -2px; background: rgba(230, 57, 23, 0.07); }
-    .tl-pic { cursor: zoom-in; flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden; border: 1px solid var(--light-rule-strong); background: #0e0f13; }
+    .tl-pic { cursor: zoom-in; aspect-ratio: 7 / 12; flex: none; height: calc(min(100dvh, 56.25vw) * 0.34); width: auto; max-width: 100%; align-self: flex-start; /* 7:12, the picture files' own ratio; sized from the stage height so the row always fits */ overflow: hidden; border: 1px solid var(--light-rule-strong); background: #0e0f13; }
     .tl-col:hover .tl-pic { border-color: var(--red); }
     .tl-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .tl-day { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--red); }
-    .tl-ver { font-size: clamp(28px, 3.2vw, 46px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.95; margin-top: 6px; }
+    .tl-ver { font-size: clamp(26px, 2.8vw, 44px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.95; margin-top: 6px; }
     .tl-name { font-size: clamp(14px, 1.2vw, 17px); font-weight: 700; margin-top: 8px; }
-    .tl-desc { font-size: clamp(11.5px, 0.92vw, 13px); color: var(--light-soft); line-height: 1.42; margin: 6px 0 0; }
+    .tl-desc { font-size: clamp(10.5px, 0.86vw, 13px); color: var(--light-soft); line-height: 1.42; margin: 6px 0 0; }
     .tl-gate { padding-top: 12px; border-top: 1px solid var(--light-rule); font: 500 clamp(10.5px, 0.86vw, 12px) var(--mono); color: var(--light-soft); line-height: 1.38; }
     .tl-gate b { display: block; color: var(--light); margin-bottom: 2px; font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; }
 
@@ -1248,7 +1248,7 @@
           <div class="f-body">
             <div class="tl-grid">
               <div class="tl-col now" tabindex="0" data-jump="5" data-tip-k="Step 1 · Current Stack (Immediate Priority)" data-tip-t="Clanker Controller v0.3 — Working UI & Navigation" data-tip-b="Main focus right now: build the new flat UI, magnifying right dock + previews, non-code folders, and solid navigation directly inside our current version. Even if slightly sloppy underneath, prove the product experience first." data-tip-f="Click for UI Comparison (Slide 05) →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-ui.webp" data-zoom-title="v0.3 · the UI we ship"><img src="/img/step-ui.webp" alt="Target v0.3 interface: flat chrome, magnifying dock" loading="lazy" style="" /></div>
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ui-simple.webp" data-zoom-title="v0.3 · the UI we ship"><img src="/img/step/step-ui-simple.webp" alt="Target v0.3 interface: flat chrome, magnifying dock" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Step 1 &middot; Now</div>
                   <div class="tl-ver" style="color:var(--red)">v0.3</div>
@@ -1258,7 +1258,7 @@
                 <div class="tl-gate"><b>Gate</b>Daily-driver UX locked</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="14" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Before any Rust is written, an AI pass reads the working v0.3 app and records what it really does (every message, state and edge case) as a written spec with tests. The Rust core then has to pass those tests, so nothing the current app does gets lost. Same method as OpenTTD, ReactOS and OpenRCT2, and as teams rebuilding Photoshop-scale software. Their targets are far more complex than ours: Clanker only carries information between you and the harnesses, so this is the easy version. Also locks the ts-rs protocol and runs the Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-m0.webp" data-zoom-title="M0 · reverse-engineering success stories"><img src="/img/step-m0.webp" alt="Reverse-engineering success stories: OpenTTD, ReactOS, OpenRCT2" loading="lazy" style="" /></div>
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-m0-simple.webp" data-zoom-title="M0 · reverse-engineering success stories"><img src="/img/step/step-m0-simple.webp" alt="Reverse-engineering success stories: OpenTTD, ReactOS, OpenRCT2" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Fri Eve</div>
                   <div class="tl-ver">M0</div>
@@ -1268,7 +1268,7 @@
                 <div class="tl-gate"><b>Gate</b>4-CLI suite + JCEF</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="8" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core" data-tip-b="Frontier swarm (Opus, Neon, Astra) builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity and plugs the proven v0.3 UI straight onto it." data-tip-f="Click for Rust Stack →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-core.webp" data-zoom-title="v0.4 · the Rust core, clankerd"><img src="/img/step-core.webp" alt="clankerd, the Rust core, between the four clients and the four CLIs" loading="lazy" style="" /></div>
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-core-simple.webp" data-zoom-title="v0.4 · the Rust core, clankerd"><img src="/img/step/step-core-simple.webp" alt="clankerd, the Rust core, between the four clients and the four CLIs" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Sat AM</div>
                   <div class="tl-ver">v0.4</div>
@@ -1278,7 +1278,7 @@
                 <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; survives</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="7" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — Android Studio, Tauri v2 & Phone Remote" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for 4-Client Architecture →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-clients.webp" data-zoom-title="v0.5 · four clients and a phone remote"><img src="/img/step-clients.webp" alt="One UI on VS Code, Android Studio, Tauri v2 and a large phone remote" loading="lazy" style="" /></div>
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-clients-simple.webp" data-zoom-title="v0.5 · four clients and a phone remote"><img src="/img/step/step-clients-simple.webp" alt="One UI on VS Code, Android Studio, Tauri v2 and a large phone remote" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Sat PM&ndash;Sun</div>
                   <div class="tl-ver">v0.5</div>
@@ -1288,7 +1288,7 @@
                 <div class="tl-gate"><b>Demo</b>VSC + JB + Phone sync</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="5" data-tip-k="Step 5 · Monday" data-tip-t="v0.6 — Visual Reports &amp; Polish" data-tip-b="Static PowerPoint-style report components (KPI strip, bar chart, comparison table) and parsed tool cards, identical on all 4 CLIs, plus onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-report.webp" data-zoom-title="v0.6 · static visual reports"><img src="/img/step-report.webp" alt="A static visual report with KPI cards and bar charts" loading="lazy" style="" /></div>
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-report-simple.webp" data-zoom-title="v0.6 · static visual reports"><img src="/img/step/step-report-simple.webp" alt="A static visual report with KPI cards and bar charts" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Mon</div>
                   <div class="tl-ver">v0.6</div>
@@ -1298,7 +1298,7 @@
                 <div class="tl-gate"><b>Gate</b>Same card on all 4 CLIs</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="14" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Real-Hardware QA & Ship" data-tip-b="Human verification AI can't fake: KDE Wayland F9 + mic, JCEF keyboard/paste/drop, Windows Named Pipes, mobile reconnect, crash drills & ship-check release." data-tip-f="Click for Anti-Slop Playbook →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-ship.webp" data-zoom-title="v1.0 · hardware QA and release"><img src="/img/step-ship.webp" alt="Hardware QA checklist for the release" loading="lazy" style="" /></div>
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ship-simple.webp" data-zoom-title="v1.0 · hardware QA and release"><img src="/img/step/step-ship-simple.webp" alt="Hardware QA checklist for the release" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Tue&ndash;Wed</div>
                   <div class="tl-ver">v1.0</div>
