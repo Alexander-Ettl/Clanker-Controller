@@ -429,6 +429,11 @@
     .wn-not strong { color: #f2f0e8; }
 
     /* Slide 06 — 4 Vertical Swiss Columns (Pictures Top Row | Text Bottom Row) */
+    .ur-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+    .ur-wrap .s05-cols { flex: 1 1 auto; height: auto; }
+    .ur-band { flex: none; display: flex; align-items: center; gap: 18px; padding: 11px 20px; background: var(--ink); color: var(--light); cursor: default; border-left: 6px solid var(--red); }
+    .ur-band b { flex: none; font-size: clamp(15px, 1.5vw, 22px); font-weight: 900; letter-spacing: -0.03em; color: var(--red); }
+    .ur-band span { font-size: clamp(11.5px, 1vw, 15px); line-height: 1.35; }
     .s05-cols {
       height: 100%; min-height: 0;
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -899,63 +904,66 @@
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">06 &middot; Track A Rules</div>
-              <h2 class="f-title">Folded or unfolded<span class="dot-red">.</span></h2>
+              <div class="kicker">06 &middot; UI Rules</div>
+              <h2 class="f-title">Our rules for UI development<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Spatial &amp; Frontend Principles</span>
+            <span class="f-meta">What makes Clanker stand out</span>
           </div>
 
           <div class="f-body">
+            <div class="ur-wrap">
             <div class="s05-cols">
-              <a class="s05-card" href="/v1-ui" target="_blank" rel="noopener" data-tip-k="01 · Peripheral Telemetry" data-tip-t="Car-Gauge Usage Rings" data-tip-b="Always visible in top-right peripheral vision—just like analog car gauges: never blocking reading flow, zero clicks required to read quota." data-tip-f="Open live in /v1-ui ↗">
+              <a class="s05-card" href="/v1-ui" target="_blank" rel="noopener" data-tip-k="Rule 01 · Passive" data-tip-t="Peripheral information reads like car gauges" data-tip-b="What the user only needs to consume (quota left, reset time, who is running) is shown as gauges at the edge of vision, like the dials in a car. Always there, never asking for attention, no clicks to read, never in the way of the work." data-tip-f="Open live in /v1-ui ↗">
                 <div class="s05-pic">
                   <img class="cover" src="/img/art/car-gauges.jpg" alt="Analog Porsche car gauges" />
                 </div>
                 <div class="s05-txt">
                   <span class="n">01</span>
-                  <h3>Car-gauge usage rings</h3>
-                  <p>Peripheral quota top-right. Always glanceable, zero clicks.</p>
+                  <h3>Passive: car-gauge rings</h3>
+                  <p>Information you only consume lives at the edge as gauges. Glance, never click.</p>
                 </div>
               </a>
 
-              <a class="s05-card" href="/v1-ui" target="_blank" rel="noopener" data-tip-k="02 · Zero-JS Motion" data-tip-t="Apple Dock Magnification + Previews" data-tip-b="Quiet 24 px right-edge icons enlarge on hover like Apple's macOS Dock using a pure CSS :has() wave and pop instant multi-chat thumbnails." data-tip-f="Test live dock in /v1-ui ↗">
+              <a class="s05-card" href="/v1-ui" target="_blank" rel="noopener" data-tip-k="Rule 02 · Active" data-tip-t="Only the 20% you use every time is visible" data-tip-b="Active components (the things you press) show just the few actions used every single time. Everything else stays out of the picture and appears when you point where it lives: quiet 24 px dock icons that grow like the macOS Dock and preview their chats on hover." data-tip-f="Test live dock in /v1-ui ↗">
                 <div class="s05-pic">
                   <img class="cover dock-photo" src="/img/art/macos-dock-photo.jpg" alt="macOS Dock icon magnified on hover with an app-name tooltip" />
                 </div>
                 <div class="s05-txt">
                   <span class="n">02</span>
-                  <h3>Magnifying dock + previews</h3>
-                  <p>Apple Dock magnification + instant multi-chat thumbnails in pure CSS.</p>
+                  <h3>Active: the 20% you use</h3>
+                  <p>Show the few actions used every time. The rest appears where you point.</p>
                 </div>
               </a>
 
-              <a class="s05-card" href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries" target="_blank" rel="noopener" data-tip-k="03 · One Adaptive Surface" data-tip-t="The iPhone Duo Test" data-tip-b="Folded = narrow IDE sidebar (~340 px). Unfolded = standalone desktop (~1100 px). One CSS @container query adapts Settings & composer seamlessly." data-tip-f="MDN CSS Container Queries ↗">
+              <a class="s05-card" href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries" target="_blank" rel="noopener" data-tip-k="Rule 03 · The iPhone Duo test" data-tip-t="Responsive, conflict-free, standalone-ready" data-tip-b="Every view must work folded (a narrow IDE sidebar, about 340 px) and unfolded (about 1100 px). It must live inside existing apps without clashing with them, and later run unchanged in our standalone app. Container queries do the adapting." data-tip-f="MDN CSS Container Queries ↗">
                 <div class="s05-pic duo-tile">
                   <img src="/img/art/iphone-duo-collage.webp" alt="iPhone Duo folded (top) and unfolded (below), shown at the same scale" />
                 </div>
                 <div class="s05-txt">
                   <span class="n">03</span>
-                  <h3>iPhone Duo test</h3>
-                  <p>One <code>@container</code> query adapts folded sidebar &harr; unfolded desktop.</p>
+                  <h3>The iPhone Duo test</h3>
+                  <p>Responsive folded or open, no clash inside host apps, ready for standalone.</p>
                 </div>
               </a>
 
-              <a class="s05-card" href="https://astro.build" target="_blank" rel="noopener" data-tip-k="04 · Rule of Least Power" data-tip-t="Astro Proof: HTML & CSS First" data-tip-b="Astro proves how far zero-JS HTML/CSS goes for layout, motion, dialogs & static reports. Reserve compiled TS strictly for 33 ms live streaming & state." data-tip-f="Visit astro.build ↗">
+              <a class="s05-card" href="https://astro.build" target="_blank" rel="noopener" data-tip-k="Rule 04 · HTML / CSS first" data-tip-t="A rule, not a feature" data-tip-b="If HTML and CSS can do it (layout, motion, dialogs, static reports), they do it. Compiled TypeScript is reserved for what they cannot: live streaming and state. Astro shows how far zero-JS pages go." data-tip-f="Visit astro.build ↗">
                 <div class="s05-pic astro-tile">
                   <img src="/img/logos/astro.svg" alt="Astro emblem" />
                 </div>
                 <div class="s05-txt">
                   <span class="n">04</span>
                   <h3>HTML / CSS first</h3>
-                  <p>Astro-style restraint: TS only for 33 ms streaming, state &amp; static reports.</p>
+                  <p>A rule, not a feature. Code only where HTML and CSS cannot do it.</p>
                 </div>
               </a>
+            </div>
+            <div class="ur-band" tabindex="0" data-tip-k="The idea behind the rules" data-tip-t="Feed the important part passively" data-tip-b="Clanker passes the most important information to the user without being asked and keeps everything else out of the picture. Only the roughly 20% of actions used every time are visible; the other 80% are there when you know where to point."><b>The idea:</b><span>Feed the important information passively. Show only the 20% of actions used every time. The other 80% waits where you know to point.</span></div>
             </div>
           </div>
 
           <div class="f-foot">
             <span>Every view passes folded (IDE panel) and unfolded (Standalone)</span>
-            <span>Hover or click any rule</span>
+            <span>Hover any rule for the detail</span>
           </div>
         </div>
       </section>
