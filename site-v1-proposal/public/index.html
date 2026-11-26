@@ -482,20 +482,22 @@
     /* Slide 03: Obsidian's founders, a hoverable picture that opens an article */
     .ob-wrap { display: flex; align-items: flex-end; gap: 18px; }
     .ob-chip { position: relative; display: flex; align-items: center; gap: 10px; cursor: default; outline: none; }
-    .ob-photo { position: relative; width: 92px; height: 58px; border: 1px solid var(--ink-rule-strong); background: linear-gradient(135deg, #e7e3d6, #d9d4c3); overflow: hidden; transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s, border-color 0.18s; }
-    .ob-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-    .ob-ph { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
-    .ob-ph i { font: 800 15px var(--sans); font-style: normal; color: #fff; background: var(--c); width: 34px; height: 40px; border-radius: 17px 17px 0 0; display: grid; place-items: center; padding-top: 8px; }
+    .ob-photo { position: relative; width: 96px; height: 56px; border: 1px solid var(--ink-rule-strong); background: #fbfaf5; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s, border-color 0.18s; }
+    .ob-photo img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; display: block; }
+    .ob-photo img.is-erica { object-position: 58% 22%; transform: scale(1.1); }
     .ob-chip:hover .ob-photo, .ob-chip:focus-visible .ob-photo { transform: scale(1.06); border-color: var(--red); box-shadow: 0 10px 24px rgba(11, 11, 12, 0.25); }
     .ob-cap { font: 600 10px var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-soft); line-height: 1.35; }
     .ob-cap em { display: block; font-style: normal; color: var(--red); }
     .ob-article { position: absolute; top: calc(100% + 12px); right: 0; width: min(560px, 80vw); z-index: 80; padding: 20px 24px 16px; background: #fbfaf5; color: var(--ink); border: 1px solid var(--ink); box-shadow: 0 28px 60px rgba(11, 11, 12, 0.35); opacity: 0; visibility: hidden; transform: translateY(8px) scale(0.985); transform-origin: top right; transition: opacity 0.16s, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.22s; pointer-events: none; text-align: left; }
     .ob-chip:hover .ob-article, .ob-chip:focus-visible .ob-article { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
-    .ob-article header { display: flex; align-items: center; gap: 14px; padding-bottom: 12px; border-bottom: 2px solid var(--ink); }
-    .ob-article header b { display: block; font-size: 21px; font-weight: 900; letter-spacing: -0.04em; }
+    .ob-article header { display: flex; align-items: center; gap: 16px; padding-bottom: 12px; border-bottom: 2px solid var(--ink); }
+    .ob-article header b { display: block; font-size: 21px; font-weight: 800; letter-spacing: -0.035em; }
     .ob-article header span { font: 600 10.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
-    .ob-people { display: flex; } .ob-people .ob-av { margin-right: -10px; }
-    .ob-av { width: 46px; height: 46px; border-radius: 50%; background: var(--c); color: #fff; font: 800 15px var(--sans); display: grid; place-items: center; border: 2px solid #fbfaf5; }
+    .ob-people { display: flex; flex: none; padding-right: 6px; }
+    .ob-people .ob-av { margin-right: -8px; }
+    .ob-av { width: 52px; height: 52px; border-radius: 50%; overflow: hidden; border: 2px solid #fbfaf5; box-shadow: 0 3px 10px rgba(11, 11, 12, 0.18); background: #d9d4c3; flex: none; }
+    .ob-av img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; display: block; }
+    .ob-av img.is-erica { object-position: 58% 22%; transform: scale(1.1); }
     .ob-article h5 { margin: 14px 0 4px; font: 700 10.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
     .ob-article p, .ob-article li { margin: 0; font-size: 13.2px; line-height: 1.5; color: #2b2b28; }
     .ob-article ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 5px; }
@@ -1019,13 +1021,16 @@
               <span class="f-meta">Three things we are &middot; three we are not</span>
               <div class="ob-chip" tabindex="0" aria-describedby="obArticle">
                 <div class="ob-photo" aria-hidden="false">
-                  <span class="ob-ph"><i style="--c:#7c5cff">SL</i><i style="--c:#e0689b">EX</i></span>
-                  <img src="/img/founders/obsidian-founders.jpg" alt="Shida Li and Erica Xu, the founders of Obsidian" onerror="this.remove()" />
+                  <img src="/img/founders/shida-li.jpg" alt="Shida Li" />
+                  <img class="is-erica" src="/img/founders/erica-xu.jpg" alt="Erica Xu" />
                 </div>
                 <span class="ob-cap">Obsidian&rsquo;s founders<em>hover</em></span>
                 <article class="ob-article" id="obArticle" role="tooltip">
                   <header>
-                    <div class="ob-people"><span class="ob-av" style="--c:#7c5cff">SL</span><span class="ob-av" style="--c:#e0689b">EX</span></div>
+                    <div class="ob-people">
+                      <span class="ob-av"><img src="/img/founders/shida-li.jpg" alt="Shida Li" /></span>
+                      <span class="ob-av"><img class="is-erica" src="/img/founders/erica-xu.jpg" alt="Erica Xu" /></span>
+                    </div>
                     <div><b>Shida Li &amp; Erica Xu</b><span>Founders of Obsidian (Dynalist Inc.)</span></div>
                   </header>
                   <h5>How they built it</h5>
@@ -1036,7 +1041,7 @@
                     <li><b>Same bet:</b> taste and trust beat feature count. People came for the files, and stayed for the feel.</li>
                     <li><b>Different, in our favour:</b> they had to build the whole editor. We build far less. The harnesses do the hard work and we carry information, which is why we think this is achievable.</li>
                   </ul>
-                  <footer>Facts from Obsidian&rsquo;s own public description. Photo: replace <code>/img/founders/obsidian-founders.jpg</code>.</footer>
+                  <footer>Facts from Obsidian&rsquo;s own public description (obsidian.md/about).</footer>
                 </article>
               </div>
             </div>
