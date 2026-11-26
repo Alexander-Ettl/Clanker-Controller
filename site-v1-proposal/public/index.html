@@ -495,35 +495,26 @@
     .sv-band span { font-size: clamp(11.5px, 0.98vw, 14.5px); color: #d9d6cd; }
 
     /* ============================================================
-       SLIDE 12 · CROSS-DEVICE SYNC (LINUX / WINDOWS / MACOS)
+       SLIDE 12 · CROSS-DEVICE CONTINUITY (TWO-PATH ARCHITECTURE)
        ============================================================ */
     .sy-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
-    .sy-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1.05fr 62px 1fr 62px 1.35fr; align-items: stretch; }
+    .sy-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 0.92fr 64px 1.68fr; align-items: stretch; }
     .sy-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
     .sy-os {
       flex: 1 1 0; border: 1px solid var(--light-rule-strong); background: #16171d;
-      padding: 13px 16px; display: flex; align-items: center; gap: 14px;
+      padding: 12px 16px; display: flex; align-items: center; gap: 14px;
       cursor: default; transition: border-color 0.14s, background 0.14s;
     }
     .sy-os:hover { border-color: var(--red); background: #1c1d25; }
-    .sy-os i { flex: none; width: 34px; height: 34px; display: grid; place-items: center; color: var(--red); }
-    .sy-os i svg { width: 26px; height: 26px; }
-    .sy-os b { display: block; font-size: clamp(14px, 1.3vw, 20px); font-weight: 800; letter-spacing: -0.025em; line-height: 1.1; }
+    .sy-os.is-host { border-color: rgba(255, 59, 29, 0.55); background: linear-gradient(160deg, #1f1412, #15161c); }
+    .sy-os i { flex: none; width: 32px; height: 32px; display: grid; place-items: center; color: var(--red); }
+    .sy-os i svg { width: 24px; height: 24px; }
+    .sy-os b { display: block; font-size: clamp(14px, 1.25vw, 19px); font-weight: 800; letter-spacing: -0.025em; line-height: 1.1; }
     .sy-os span { display: block; margin-top: 3px; font-size: clamp(10.5px, 0.88vw, 13px); color: #cbc7be; line-height: 1.3; }
-    .sy-os code { font: 500 clamp(9.5px, 0.78vw, 11.5px) var(--mono); color: var(--light-soft); }
-
-    .sy-bus {
-      border: 2px solid var(--red); background: linear-gradient(160deg, #22120f, #13090a);
-      padding: 18px 20px; display: flex; flex-direction: column; justify-content: center; gap: 12px;
-      cursor: default;
-    }
-    .sy-bus-tag { font: 700 clamp(9px, 0.78vw, 11px) var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
-    .sy-bus b { font-size: clamp(20px, 2.2vw, 34px); font-weight: 900; letter-spacing: -0.04em; line-height: 1.05; }
-    .sy-bus p { margin: 0; font-size: clamp(11.5px, 0.96vw, 14.5px); line-height: 1.42; color: #d9d6cd; }
-    .sy-transports { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-    .sy-transports span {
-      font: 600 clamp(9.5px, 0.76vw, 11px) var(--mono); padding: 4px 8px;
-      border: 1px solid rgba(255, 59, 29, 0.45); background: rgba(255, 59, 29, 0.12); color: #f2f0e8;
+    .sy-os em {
+      display: inline-block; margin-top: 5px; font: 600 clamp(9px, 0.72vw, 10.5px) var(--mono);
+      font-style: normal; letter-spacing: 0.05em; text-transform: uppercase;
+      padding: 2px 7px; border: 1px solid rgba(255, 59, 29, 0.5); background: rgba(255, 59, 29, 0.14); color: #f2f0e8;
     }
 
     .sy-arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
@@ -532,21 +523,48 @@
     .sy-arrow u::before { content: ""; position: absolute; left: -1px; top: -4px; border-right: 8px solid var(--red); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
     .sy-arrow u::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 8px solid var(--red); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
 
-    .sy-layer {
-      flex: 1 1 0; border: 1px solid var(--light-rule-strong); border-left: 3px solid var(--red);
-      background: #16171d; padding: 10px 14px; display: flex; align-items: center; gap: 12px;
+    .sy-paths { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+    .sy-path {
+      flex: 1 1 0; border: 1px solid var(--light-rule-strong); background: #16171d;
+      padding: 18px 22px; display: flex; flex-direction: column; justify-content: center; gap: 8px;
       cursor: default; transition: border-color 0.14s, background 0.14s;
     }
-    .sy-layer:hover { border-color: var(--red); background: #1c1d25; }
-    .sy-layer .ln { flex: none; font: 700 clamp(11px, 0.9vw, 13px) var(--mono); color: var(--red); }
-    .sy-layer b { display: block; font-size: clamp(13px, 1.15vw, 17px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
-    .sy-layer span { display: block; margin-top: 2px; font-size: clamp(10.5px, 0.88vw, 13px); color: #cbc7be; line-height: 1.32; }
+    .sy-path:hover { border-color: var(--red); background: #1b1c24; }
+    .sy-path.is-live { border: 2px solid var(--red); background: linear-gradient(155deg, #22120f, #13090a); }
+    .sy-path-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .sy-path-tag { font: 700 clamp(9.5px, 0.8vw, 11.5px) var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
+    .sy-path-meta { font: 500 clamp(9.5px, 0.78vw, 11px) var(--mono); color: var(--light-soft); }
+    .sy-path b { font-size: clamp(19px, 1.95vw, 30px); font-weight: 900; letter-spacing: -0.035em; line-height: 1.08; }
+    .sy-path p { margin: 0; font-size: clamp(11.5px, 0.98vw, 14.5px); line-height: 1.44; color: #d9d6cd; }
+    .sy-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
+    .sy-chips span {
+      font: 600 clamp(9.5px, 0.76vw, 11px) var(--mono); padding: 3px 8px;
+      border: 1px solid var(--light-rule-strong); background: rgba(242, 240, 232, 0.06); color: #e8e5dc;
+    }
+    .sy-path.is-live .sy-chips span { border-color: rgba(255, 59, 29, 0.45); background: rgba(255, 59, 29, 0.12); }
 
-    .sy-compare { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    .sy-cmp { border-top: 2px solid var(--light); padding-top: 8px; cursor: default; transition: border-color 0.14s; }
-    .sy-cmp:hover { border-top-color: var(--red); }
-    .sy-cmp b { display: block; font: 700 clamp(10px, 0.84vw, 12px) var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--red); }
-    .sy-cmp span { display: block; margin-top: 4px; font-size: clamp(11px, 0.94vw, 13.8px); line-height: 1.38; color: #d4d0c7; }
+    .sy-status {
+      flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      padding: 10px 16px; border: 1px solid var(--light-rule-strong); background: #14151b;
+    }
+    .sy-status-lbl { font: 700 clamp(9.5px, 0.8vw, 11px) var(--mono); letter-spacing: 0.09em; text-transform: uppercase; color: var(--light-soft); margin-right: 4px; }
+    .sy-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 4px 10px; border-radius: 999px; font: 600 clamp(10px, 0.82vw, 12px) var(--mono);
+      border: 1px solid var(--light-rule-strong); background: rgba(242, 240, 232, 0.06); color: #f2f0e8;
+    }
+    .sy-pill i { width: 7px; height: 7px; border-radius: 50%; display: block; flex: none; }
+    .sy-pill.ok i { background: #3fcf8e; box-shadow: 0 0 8px rgba(63, 207, 142, 0.65); }
+    .sy-pill.ver i { background: #3ea8ec; }
+    .sy-pill.pend i { background: #f0a24b; }
+
+    .sy-trust {
+      flex: none; display: flex; align-items: baseline; gap: 14px;
+      padding: 9px 16px; border-left: 5px solid var(--red); background: rgba(242, 240, 232, 0.06);
+      cursor: default;
+    }
+    .sy-trust b { flex: none; font: 700 clamp(9.5px, 0.82vw, 11.5px) var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
+    .sy-trust span { font-size: clamp(11px, 0.92vw, 13.8px); line-height: 1.38; color: #d9d6cd; }
 
     /* Slide 03: what we are / what we are not, three lines each, filling the slide */
     /* Slide 03: Obsidian's founders, a hoverable picture that opens an article */
@@ -1724,7 +1742,7 @@
               <div class="sv-points">
                 <div class="sv-pt" tabindex="0" data-tip-k="Principle" data-tip-t="We never host servers" data-tip-b="This is the line between Clanker and the cloud versions from the model vendors (Claude Code on the web, Codex cloud): their agents run on their machines. Ours run on yours. No hosted VMs, no accounts with us, no markup."><b>We do not host. You do.</b><span>Like the vendors&rsquo; cloud agents, but on a server you own. No hosted VMs, nothing of yours on ours.</span></div>
                 <div class="sv-pt" tabindex="0" data-tip-k="Setup" data-tip-t="Link it once, then it just works" data-tip-b="The ideal is a one-time link between the app and the server. After that, switching the server on is all it takes: your projects keep working with the lid closed."><b>Link once. Switch it on.</b><span>Then close the PC at any time. The work carries on.</span></div>
-                <div class="sv-pt" tabindex="0" data-tip-k="Coming back" data-tip-t="Git trees sync themselves" data-tip-b="When your PC starts again it pulls what the server did, so every project folder is up to date without a manual step. Conflict handling is part of the architecture still to be designed."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7.5v9M18 11c0 4-6 3-11 5.5"/></svg></i><b>Back at your desk, it syncs.</b><span>Your git trees update on their own, so you open the newest version.</span></div>
+                <div class="sv-pt" tabindex="0" data-tip-k="Coming back" data-tip-t="Host worktree or verified local copy" data-tip-b="Reopen the server worktree directly over the paired connection, or restore a verified checkpoint into a fresh local worktree—leaving any dirty local checkout untouched."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7.5v9M18 11c0 4-6 3-11 5.5"/></svg></i><b>Back at your desk, rejoin cleanly.</b><span>Reopen the server worktree, or restore a verified copy into a fresh local worktree.</span></div>
               </div>
               <div class="sv-band" tabindex="0" data-tip-k="Honest status" data-tip-t="An idea, not a plan" data-tip-b="This is the shape of the idea only. Sign-in for the CLIs on the server, git access, limits, security and updates are all still to be worked out."><b>Not decided yet:</b><span>how the server signs in to the CLIs, how it reaches git, security, updates. We design the architecture after v0.3.</span></div>
             </div>
@@ -1738,91 +1756,86 @@
       </section>
 
       <!-- ============================================================
-           12 · CROSS-DEVICE SYNC (LINUX / WINDOWS / MACOS)
+           12 · CROSS-DEVICE CONTINUITY (TWO-PATH ARCHITECTURE)
            ============================================================ -->
-      <section class="slide theme-dark" data-title="Cross-Device Sync" data-theme="dark">
+      <section class="slide theme-dark" data-title="Cross-Device Continuity" data-theme="dark">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">12 &middot; Cross-Device Sync &middot; v1.0 Architecture</div>
-              <h2 class="f-title">Close the laptop. Open the desktop. Same state<span class="dot-red">.</span></h2>
+              <div class="kicker">12 &middot; Cross-Device Continuity &middot; v1.0 Architecture</div>
+              <h2 class="f-title">Close the laptop. Rejoin your running session<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Linux &middot; Windows &middot; macOS &middot; Zero-Knowledge E2EE</span>
+            <span class="f-meta">Linux &middot; Windows &middot; macOS &middot; Two Explicit Paths</span>
           </div>
 
           <div class="f-body">
             <div class="sy-wrap">
               <div class="sy-grid">
                 <div class="sy-col">
-                  <div class="sy-os" tabindex="0" data-tip-k="Device 1 · Linux Laptop" data-tip-t="Kubuntu / Wayland · Local clankerd" data-tip-b="Runs local SQLite WAL + Secret Service keychain. On lid-close (logind sleep hook) or turn end, flushes encrypted event deltas + shadow git WIP tree before suspend." data-tip-f="Local path: /home/alex/dev/…">
+                  <div class="sy-os" tabindex="0" data-tip-k="Client or Local Host · Linux" data-tip-t="Kubuntu Laptop · Wayland" data-tip-b="Start a turn targeting your awake Home PC (so closing the lid is just a client disconnect), or work locally offline and publish verified checkpoints while awake.">
                     <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="16" height="11" rx="1.6"/><path d="M2 19h20"/></svg></i>
-                    <div><b>Linux Laptop</b><span>Local <code>clankerd</code> &middot; Secret Service</span><code>/home/alex/dev/…</code></div>
+                    <div><b>Linux Laptop</b><span>Paired client or local <code>clankerd</code></span><em>Run on Home PC</em></div>
                   </div>
-                  <div class="sy-os" tabindex="0" data-tip-k="Device 2 · Windows Desktop" data-tip-t="Windows 11 · Local clankerd" data-tip-b="Wake-up pulls missed E2EE events over WebSocket, maps canonical project IDs to Windows paths, normalizes CRLF/LF via .gitattributes, and restores your exact worktree diff." data-tip-f="Local path: C:\Dev\…">
+                  <div class="sy-os is-host" tabindex="0" data-jump="11" data-tip-k="Primary Execution Host · Windows / Server" data-tip-t="Home Desktop PC or Self-Hosted Box" data-tip-b="Owns the live SQLite WAL journal, single-host turn dispatch, project UUID bindings, worktrees, and host CLI sign-ins. Keeps running when the laptop closes." data-tip-f="Pairs with Your Own Server (Slide 11) →">
                     <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M8 20h8M12 16v4"/></svg></i>
-                    <div><b>Windows Desktop</b><span>Local <code>clankerd</code> &middot; Cred Manager</span><code>C:\Dev\…</code></div>
+                    <div><b>Home Desktop / Box</b><span>Durable execution host &middot; single writer</span><em>Live Host &middot; CLI Auth</em></div>
                   </div>
-                  <div class="sy-os" tabindex="0" data-tip-k="Device 3 · Work MacBook" data-tip-t="macOS Apple Silicon · Local clankerd" data-tip-b="Same Rust binary + macOS Keychain. Shares chats, folders, queues, attachments, and WIP diffs cleanly without syncing machine-specific CLI auth tokens or absolute paths." data-tip-f="Local path: /Users/alex/dev/…">
+                  <div class="sy-os" tabindex="0" data-tip-k="Project-Scoped Client · macOS" data-tip-t="Work MacBook · Scoped Access" data-tip-b="Pairs with revocable, project-scoped access—connect to authorized projects without downloading your personal archive or enrolling as a recovery device.">
                     <i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 18.5h19"/></svg></i>
-                    <div><b>Work MacBook</b><span>Local <code>clankerd</code> &middot; macOS Keychain</span><code>/Users/alex/dev/…</code></div>
+                    <div><b>Work MacBook</b><span>Revocable, project-scoped paired client</span><em>Scoped Access</em></div>
                   </div>
                 </div>
 
-                <div class="sy-arrow" aria-hidden="true"><em>E2EE<br/>deltas</em><u></u></div>
+                <div class="sy-arrow" aria-hidden="true"><em>paired<br/>E2EE</em><u></u></div>
 
-                <div class="sy-bus" tabindex="0" data-jump="11" data-tip-k="Zero-Knowledge Sync Bus" data-tip-t="Encrypted Append-Only Event Log + Blobs" data-tip-b="Every mutation is encrypted client-side (XChaCha20-Poly1305) with a user-held recovery key before leaving the device. Because the server only sees opaque ciphertext deltas, you can swap transports freely—your own clankerd box (Slide 11), S3/R2, or private Git." data-tip-f="Pairs with Your Own Server (Slide 11) →">
-                  <span class="sy-bus-tag">Zero-Knowledge &middot; Offline-First</span>
-                  <b>Encrypted Event Bus</b>
-                  <p>Client-side <code>XChaCha20-Poly1305</code> deltas + content-addressed blobs. Dumb transport &mdash; no vendor sees code or prompts.</p>
-                  <div class="sy-transports">
-                    <span>Own clankerd</span>
-                    <span>S3 / R2</span>
-                    <span>Private Git</span>
+                <div class="sy-paths">
+                  <div class="sy-path is-live" tabindex="0" data-jump="11" data-tip-k="Path 01 · Live Continuity (Default)" data-tip-t="One Awake Host · Zero Duplicate Dispatch" data-tip-b="When the run starts on your awake Home PC or self-hosted box, closing the laptop is just a client disconnect. Reconnect from Linux, Windows, macOS, or Phone to stream missed events via replay cursor, inspect/edit host files, and answer pending approvals with one run ID." data-tip-f="Own Server / Host details (Slide 11) →">
+                    <div class="sy-path-top">
+                      <span class="sy-path-tag">Path 01 &middot; Primary (Zero Pause)</span>
+                      <span class="sy-path-meta">Same host &middot; same agent &middot; same worktree</span>
+                    </div>
+                    <b>Reconnect live</b>
+                    <p>Start the turn on your home desktop or self-hosted box. Reconnect from Linux, Windows, macOS, or phone to review host files, edit diffs, and answer pending approvals &mdash; one run ID, single-host dispatch.</p>
+                    <div class="sy-chips">
+                      <span>Host sequence + replay cursor</span>
+                      <span>Host-side file &amp; diff view</span>
+                      <span>No duplicate CLI dispatch</span>
+                    </div>
                   </div>
-                </div>
 
-                <div class="sy-arrow" aria-hidden="true"><em>4-layer<br/>restore</em><u></u></div>
-
-                <div class="sy-col">
-                  <div class="sy-layer" tabindex="0" data-tip-k="Layer 01 · OS-Agnostic Identity" data-tip-t="Never Key State by Absolute Path" data-tip-b="Claude Code keys transcripts by raw path (-home-alex-…), which breaks across Linux, Windows and macOS. Clanker keys projects by normalized Git remote fingerprint + POSIX relative paths, with a tiny local-only machine_bindings table per OS.">
-                    <span class="ln">01</span>
-                    <div><b>Portable Project Identity</b><span>Git remote fingerprint + POSIX relative paths; local path map per OS.</span></div>
-                  </div>
-                  <div class="sy-layer" tabindex="0" data-tip-k="Layer 02 · State & History" data-tip-t="SQLite WAL Append-Only Event Log" data-tip-b="Never put raw SQLite files in Nextcloud/OneDrive (instant WAL corruption). Instead, clankerd appends idempotent events (Hybrid Logical Clock + device_id) for turns, folders, queues, and E2EE attachment blobs.">
-                    <span class="ln">02</span>
-                    <div><b>Append-Only SQLite Event Log</b><span>HLC-ordered ops for chats, folders, queues &amp; blobs &mdash; zero DB corruption.</span></div>
-                  </div>
-                  <div class="sy-layer" tabindex="0" data-tip-k="Layer 03 · Uncommitted Code" data-tip-t="Automatic Shadow Git WIP Checkpoints" data-tip-b="On turn end and OS sleep hooks (logind / WM_POWERBROADCAST / NSWorkspace), clankerd snapshots dirty edits as an encrypted patch / shadow tree (refs/clanker/wip). Your next PC restores the exact diff into a clean worktree.">
-                    <span class="ln">03</span>
-                    <div><b>Shadow Git WIP Checkpoints</b><span>Lid-close snapshots dirty edits &amp; restores them cleanly into a worktree.</span></div>
-                  </div>
-                  <div class="sy-layer" tabindex="0" data-tip-k="Layer 04 · Agent Continuity" data-tip-t="Portable Harness Handoff (4 CLIs)" data-tip-b="Local CLI transcripts are machine-bound. On a new device, clankerd remaps portable session logs (Claude/Codex) or injects a structured resume brief—or streams live from your always-on box (Slide 11) so running turns never pause.">
-                    <span class="ln">04</span>
-                    <div><b>4-CLI Harness Handoff</b><span>Path-remapped transcript resume, or live stream from always-on <code>clankerd</code>.</span></div>
+                  <div class="sy-path" tabindex="0" data-tip-k="Path 02 · Switching Execution Hosts" data-tip-t="Verified Checkpoint While Awake + Fresh-Session Brief" data-tip-b="Sleep hooks can't guarantee network uploads, and rewriting internal CLI transcripts is brittle. Instead, local work publishes filtered tracked edits + immutable blobs continuously while awake (excluding .env, secrets, and external symlinks). On another host, restore into a fresh worktree and start a fresh provider session with a structured handoff brief.">
+                    <div class="sy-path-top">
+                      <span class="sy-path-tag">Path 02 &middot; Switching Hosts / Offline Local Work</span>
+                      <span class="sy-path-meta">Verified while awake &middot; fresh worktree</span>
+                    </div>
+                    <b>Continue from a verified checkpoint</b>
+                    <p>Open the last acknowledged chat and saved changes in a fresh isolated worktree (never overwriting a dirty checkout), then start the next turn on any of the 4 CLIs with a structured handoff brief.</p>
+                    <div class="sy-chips">
+                      <span>Immutable project UUIDs</span>
+                      <span>Filtered edits (no .env / symlink leaks)</span>
+                      <span>Provider-neutral handoff brief</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div class="sy-compare">
-                <div class="sy-cmp" tabindex="0" data-tip-k="vs. Cloud VMs" data-tip-t="Claude Cloud / Codex Cloud / Cursor" data-tip-b="Model vendors solve cross-device continuity by moving your repo into their hosted cloud VMs. Clanker stays 100% local-first across all 4 CLIs and works offline on flights.">
-                  <b>vs. Cloud VMs (Claude / Codex / Cursor)</b>
-                  <span>Stays local-first across all 4 harnesses &mdash; no hosted VMs, works offline.</span>
-                </div>
-                <div class="sy-cmp" tabindex="0" data-tip-k="vs. Folder Sync" data-tip-t="Nextcloud / OneDrive / Dropbox" data-tip-b="File-syncing live SQLite WAL files across OSes causes silent database corruption and lock conflicts. Append-only encrypted event logs converge cleanly every time.">
-                  <b>vs. Raw File Sync (Nextcloud / OneDrive)</b>
-                  <span>Append-only HLC event log + E2EE blobs &mdash; zero SQLite WAL corruption.</span>
-                </div>
-                <div class="sy-cmp" tabindex="0" data-tip-k="vs. Single-Host Tunnels" data-tip-t="T3 Code / Claude Remote Control" data-tip-b="Remote-control tunnels stop the instant your laptop sleeps. Syncing state + shadow WIP means closing the lid hands off cleanly to your desktop or MacBook.">
-                  <b>vs. Single-Host Tunnels (T3 Code / RC)</b>
-                  <span>Works even after the laptop sleeps &mdash; pairs with Own Server for live runs.</span>
-                </div>
+              <div class="sy-status" tabindex="0" data-tip-k="Honest UI Contract" data-tip-t="Always Show Execution & Sync Truth" data-tip-b="The UI always separates where a turn is executing from what is durably verified—so an offline laptop never fakes continuity and an interrupted host run flags unknown tool outcomes instead of blind retries.">
+                <span class="sy-status-lbl">UI Truth:</span>
+                <span class="sy-pill ok"><i></i>Running on Home PC</span>
+                <span class="sy-pill ver"><i></i>Checkpoint verified 14:32</span>
+                <span class="sy-pill pend"><i></i>2 local edits pending upload</span>
+              </div>
+
+              <div class="sy-trust" tabindex="0" data-tip-k="Honest Trust Boundary" data-tip-t="Clear Security Model Across Hosts & CLIs" data-tip-b="An execution host must read project code and hold its own CLI credentials; model providers receive what the CLI sends. Paired devices authenticate per-project over encrypted channels, and any future backup store only sees ciphertext.">
+                <b>Trust Boundary:</b>
+                <span>The execution host reads project data and keeps its CLI sign-ins local. Paired devices get revocable, project-scoped access; selected model CLIs see only what you send.</span>
               </div>
             </div>
           </div>
 
           <div class="f-foot">
-            <span>Built into <code>clankerd</code> from v0.4 (schema) &rarr; v0.5 (E2EE sync) &rarr; v1.0 (sleep WIP handoff)</span>
-            <span>Cross-OS sync &middot; Linux &middot; Windows &middot; macOS</span>
+            <span>v0.4 (UUIDs + transactional event journal) &rarr; v0.5 (paired host + replay) &rarr; v1.0 (host file view + verified checkpoints)</span>
+            <span>Cross-OS continuity &middot; Linux &middot; Windows &middot; macOS</span>
           </div>
         </div>
       </section>
