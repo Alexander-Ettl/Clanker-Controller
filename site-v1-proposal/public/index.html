@@ -430,7 +430,7 @@
     .s05-pic img.cover { width: 100%; height: 100%; object-fit: cover; display: block; }
     .s05-pic.dock-tile { background: #14151a; padding: 0; }
     .s05-pic.dock-tile img { width: 100%; height: auto; object-fit: contain; display: block; filter: drop-shadow(0 8px 18px rgba(0,0,0,0.55)); }
-    .s05-pic.duo-tile { background: #ffffff; padding: 8px; }
+    .s05-pic.duo-tile { background: #e1e1e3; padding: 0; } /* the photos' own backdrop, so the collage has no seam */
     .s05-pic.duo-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
     .s05-pic.astro-tile {
       background: radial-gradient(220px 160px at 50% 45%, rgba(230, 57, 23, 0.2), transparent 72%), #0b0b0c;
@@ -556,18 +556,21 @@
        SLIDE 11 · TIMELINE (v0.3 WORKING UI FIRST → v1.0)
        ============================================================ */
     .tl-grid {
+      flex: 1 1 auto; min-height: 0;
       display: grid; grid-template-columns: repeat(6, 1fr);
       border-top: 2px solid var(--light); border-bottom: 1px solid var(--light-rule);
     }
     .tl-col {
-      padding: 22px 16px; border-right: 1px solid var(--light-rule);
-      display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+      padding: 14px 12px; border-right: 1px solid var(--light-rule);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-width: 0;
       cursor: pointer; transition: background 0.14s;
     }
-    .tl-col:first-child { padding-left: 0; }
-    .tl-col:last-child { border-right: 0; padding-right: 0; }
+    .tl-col:last-child { border-right: 0; }
     .tl-col:hover { background: rgba(242, 240, 232, 0.05); }
-    .tl-col.now { border-top: 4px solid var(--red); margin-top: -2px; background: rgba(230, 57, 23, 0.07); padding-left: 14px; }
+    .tl-col.now { border-top: 4px solid var(--red); margin-top: -2px; background: rgba(230, 57, 23, 0.07); }
+    .tl-pic { cursor: zoom-in; flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden; border: 1px solid var(--light-rule-strong); background: #0e0f13; }
+    .tl-col:hover .tl-pic { border-color: var(--red); }
+    .tl-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .tl-day { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--red); }
     .tl-ver { font-size: clamp(28px, 3.2vw, 46px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.95; margin-top: 6px; }
     .tl-name { font-size: clamp(14px, 1.2vw, 17px); font-weight: 700; margin-top: 8px; }
@@ -900,7 +903,7 @@
 
               <a class="s05-card" href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries" target="_blank" rel="noopener" data-tip-k="03 · One Adaptive Surface" data-tip-t="The iPhone Duo Test" data-tip-b="Folded = narrow IDE sidebar (~340 px). Unfolded = standalone desktop (~1100 px). One CSS @container query adapts Settings & composer seamlessly." data-tip-f="MDN CSS Container Queries ↗">
                 <div class="s05-pic duo-tile">
-                  <img src="/img/art/iphone-duo.webp" alt="Apple iPhone Duo folded and unfolded display sizes" />
+                  <img src="/img/art/iphone-duo-collage.webp" alt="iPhone Duo folded (top) and unfolded (below), shown at the same scale" />
                 </div>
                 <div class="s05-txt">
                   <span class="n">03</span>
@@ -1184,6 +1187,7 @@
           <div class="f-body">
             <div class="tl-grid">
               <div class="tl-col now" tabindex="0" data-jump="5" data-tip-k="Step 1 · Current Stack (Immediate Priority)" data-tip-t="Clanker Controller v0.3 — Working UI & Navigation" data-tip-b="Main focus right now: build the new flat UI, magnifying right dock + previews, non-code folders, and solid navigation directly inside our current version. Even if slightly sloppy underneath, prove the product experience first." data-tip-f="Click for UI Comparison (Slide 05) →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-ui.webp" data-zoom-title="v0.3 · the UI we ship"><img src="/img/step-ui.webp" alt="Target v0.3 interface: flat chrome, magnifying dock" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Step 1 &middot; Now</div>
                   <div class="tl-ver" style="color:var(--red)">v0.3</div>
@@ -1192,16 +1196,18 @@
                 </div>
                 <div class="tl-gate"><b>Gate</b>Daily-driver UX locked</div>
               </div>
-              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Run the proven reverse-engineer-everything skill over v0.3, lock Rust ts-rs protocol, build 4-CLI duplex test harness, and run Jonas's Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
+              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Before any Rust is written, an AI pass reads the working v0.3 app and records what it really does (every message, state and edge case) as a written spec with tests. The Rust core then has to pass those tests, so nothing the current app does gets lost. Same method as OpenTTD, ReactOS and OpenRCT2. Also locks the ts-rs protocol and runs the Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-m0.webp" data-zoom-title="M0 · reverse-engineering success stories"><img src="/img/step-m0.webp" alt="Reverse-engineering success stories: OpenTTD, ReactOS, OpenRCT2" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Fri Eve</div>
                   <div class="tl-ver">M0</div>
-                  <div class="tl-name">Spec &amp; Probes</div>
-                  <p class="tl-desc">Reverse-engineer v0.3 parity spec, lock <code>ts-rs</code> protocol &amp; Android Studio JCEF probe.</p>
+                  <div class="tl-name">Reverse-engineer</div>
+                  <p class="tl-desc">Milestone 0: AI reads v0.3 and writes every behaviour down as a test. That spec is what the Rust core must match.</p>
                 </div>
                 <div class="tl-gate"><b>Gate</b>4-CLI suite + JCEF</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="8" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core" data-tip-b="Frontier swarm (Opus, Neon, Astra) builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity and plugs the proven v0.3 UI straight onto it." data-tip-f="Click for Rust Stack →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-core.webp" data-zoom-title="v0.4 · the Rust core, clankerd"><img src="/img/step-core.webp" alt="clankerd, the Rust core, between the four clients and the four CLIs" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Sat AM</div>
                   <div class="tl-ver">v0.4</div>
@@ -1211,6 +1217,7 @@
                 <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; survives</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="7" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — Android Studio, Tauri v2 & Phone Remote" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for 4-Client Architecture →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-clients.webp" data-zoom-title="v0.5 · four clients and a phone remote"><img src="/img/step-clients.webp" alt="One UI on VS Code, Android Studio, Tauri v2 and a large phone remote" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Sat PM&ndash;Sun</div>
                   <div class="tl-ver">v0.5</div>
@@ -1220,6 +1227,7 @@
                 <div class="tl-gate"><b>Demo</b>VSC + JB + Phone sync</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="5" data-tip-k="Step 5 · Monday" data-tip-t="v0.6 — Visual Reports &amp; Polish" data-tip-b="Static PowerPoint-style report components (KPI strip, bar chart, comparison table) and parsed tool cards, identical on all 4 CLIs, plus onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-report.webp" data-zoom-title="v0.6 · static visual reports"><img src="/img/step-report.webp" alt="A static visual report with KPI cards and bar charts" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Mon</div>
                   <div class="tl-ver">v0.6</div>
@@ -1229,6 +1237,7 @@
                 <div class="tl-gate"><b>Gate</b>Same card on all 4 CLIs</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Real-Hardware QA & Ship" data-tip-b="Human verification AI can't fake: KDE Wayland F9 + mic, JCEF keyboard/paste/drop, Windows Named Pipes, mobile reconnect, crash drills & ship-check release." data-tip-f="Click for Anti-Slop Playbook →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-ship.webp" data-zoom-title="v1.0 · hardware QA and release"><img src="/img/step-ship.webp" alt="Hardware QA checklist for the release" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Tue&ndash;Wed</div>
                   <div class="tl-ver">v1.0</div>
@@ -1505,6 +1514,17 @@
     });
 
     const shotDialog = document.getElementById('shotDialog');
+    // A click on a picture opens it full size. It stops there, so the phase underneath does not also jump to its slide.
+    document.querySelectorAll('[data-zoom-src]').forEach((box) => {
+      const zoom = (e) => {
+        e.stopPropagation(); closeHoverCard();
+        document.getElementById('sdImg').src = box.dataset.zoomSrc;
+        document.getElementById('sdTitle').textContent = box.dataset.zoomTitle || '';
+        shotDialog.showModal();
+      };
+      box.addEventListener('click', zoom);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); zoom(e); } });
+    });
     document.getElementById('sdClose').addEventListener('click', () => shotDialog.close());
     shotDialog.addEventListener('click', (e) => { if (e.target === shotDialog) shotDialog.close(); });
 
