@@ -1,0 +1,35 @@
+// Builds the REAL chat page (the HTML, stylesheets and scripts the extension serves) into the proposal deck, so the "Now" half of the
+// Now vs Goal slide is the product's own UI, not a drawing of it. A tiny fake host feeds it invented data (public/scenario.json).
+//   node scripts/build-deck-ui.mjs
+// Output: site-v1-proposal/public/real-ui/  (generated; rerun after changing ai-chat-panel/media). Hover works, clicks do nothing.
+import Module, { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const panel = path.join(root, 'ai-chat-panel');
+const out = path.join(root, 'site-v1-proposal', 'public', 'real-ui');
+
+require('./deck-catalog.cjs').seed();
+const uri = file => ({ fsPath: file, toString: () => file });
+const originalLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (key, fallback) => fallback }) } };
+  return originalLoad.call(this, request, parent, isMain);
+};
+const { ChatWindowHost } = require(path.join(panel, 'extension'));
+const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar: true }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
+let html = host.renderHtml({ cspSource: '', asWebviewUri: value => '/real-ui/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
+Module._load = originalLoad;
+
+html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''); // the deck is a normal web page
+html = html.replace('<head>', '<head>\n<script src="/real-ui/deck-host.js"></script>');
+
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(out, { recursive: true });
+fs.cpSync(path.join(panel, 'media'), out, { recursive: true, filter: src => !src.includes(`${path.sep}vendor${path.sep}pdfjs`) && !src.endsWith('.test.js') });
+fs.copyFileSync(path.join(root, 'scripts', 'deck-host.js'), path.join(out, 'deck-host.js'));
+fs.writeFileSync(path.join(out, 'index.html'), html);
+console.log('real-ui written:', path.relative(root, out), `(${Math.round(html.length / 1024)} KB html)`);

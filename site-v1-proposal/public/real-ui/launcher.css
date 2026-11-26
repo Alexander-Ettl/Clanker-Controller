@@ -1,0 +1,1278 @@
+/* The rail: the launcher's column at the far right of the sidebar chat (railMarkup() in extension.js). Design tokens,
+   .glass, .round-btn and .dot-* come from style.css, loaded alongside, so the palette stays in one place. The rail is
+   always this slim: new chat, quota rings, the chat list. Scheduled and Settings open as popups in the chat. */
+
+/* Charcoal: the exact glass fill of the round buttons and the message box (style.css), not a new grey. */
+:root,
+body {
+  --rail-pill: var(--eo-surface); /* flat: the buttons' 45% highlight gradient would smear down a tall pill */
+  --rail-tile: linear-gradient(180deg, rgb(var(--sheen) / 0.09), rgb(var(--sheen) / 0) 45%), var(--eo-surface);
+  --rail-tile-hover: linear-gradient(180deg, rgb(var(--sheen) / 0.14), rgb(var(--sheen) / 0.02) 45%), var(--eo-surface-raised);
+}
+
+/* The chat's own rows sit in the first column; the rail spans all of them in the second, at the far right. */
+body.has-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 75px;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+body.has-rail > .transcript { grid-area: 1 / 1; }
+body.has-rail > .compose-row { grid-area: 2 / 1; }
+body.has-rail > .rail { grid-area: 1 / 2 / -1 / 3; }
+
+/* The sidebar's left edge: one 1px full-height line between the editor and the chat, like the line the IDE draws between the
+   Explorer and the editor. It takes the IDE's own sideBar.border, so it follows the colour theme (Clanker Paper's ink rule,
+   a light or dark default); themes that set no border get the divider tokens, then a hairline of the foreground colour.
+   The webview draws it itself because the IDE doesn't draw one for a chat in the secondary side bar. */
+body.has-rail::after {
+  content: '';
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: 1px;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--vscode-sideBar-border, var(--vscode-panel-border, var(--vscode-editorGroup-border, rgb(var(--ink) / 0.2))));
+}
+
+/* Popups (Settings, Scheduled, Manage Chats) cover the chat only: the rail is a menu of its own. */
+body.has-rail > .fs-modal { right: 85px; }
+
+/* Three sections, well apart: the buttons, the usage, the chats. The rail runs edge to edge (it pulls out over the
+   body's 10px padding), so its left border is one full-height line between it and the chat. Even margins: 10px from
+   the chat to that line (the body's gap), 10px from the line to the content, 10px from the content to the window
+   edge; that leaves 64px of content. Vertically it clips, horizontally it doesn't, so the hover tags of the
+   buttons can reach over the chat. */
+.rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: -10px -10px -10px 0;
+  overflow: visible clip;
+}
+/* The sections scroll when the window is too short for them. A scroll container clips sideways too, and the hover tags
+   and cards grow leftward over the chat, so the scroller itself reaches 330px out over the chat (the extra is left
+   padding). It lets clicks through everywhere except on the sections, so the chat under it stays usable. */
+.rail-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 22px;
+  margin-left: -330px;
+  padding: 10px 10px 10px 340px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  pointer-events: none;
+}
+.rail-scroll > * { flex: none; pointer-events: auto; }
+/* The divider runs at full strength up to the top edge; it sits above the chat's top fade, which only masks the chat column. */
+.rail::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: var(--eo-border);
+  pointer-events: none;
+}
+body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
+  background: rgb(var(--ink) / 0.24);
+  box-shadow: 1px 0 0 rgb(var(--sheen) / 0.45);
+}
+
+/* Project: one glass pill holding a squircle tile per project, built like the Recent pill below it (same tile size, rim,
+   and concentric corner: outer radius = tile radius + padding + border). The chat's own project has the white rim; a
+   ring turns around the project the agent is editing right now and glides when it moves on (main.js). The "Manage"
+   button under it renames, relocates and lists. */
+.project-toolbar.is-rail { flex-direction: column; align-items: center; gap: 8px; margin: 0; max-width: none; }
+.project-toolbar.is-rail .project-picker { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 14px; text-align: center; font-size: 11px; color: var(--text-secondary); }
+.project-pill { display: none; }
+.project-toolbar.is-rail .project-pill {
+  --tile-r: 9px;
+  --pad: 8px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  padding: var(--pad);
+  border: 1px solid var(--eo-border);
+  border-radius: calc(var(--tile-r) + var(--pad) + 1px);
+  background: var(--rail-pill);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
+}
+.project-item { position: relative; z-index: 1; flex: none; width: 40px; height: 40px; }
+.project-tile {
+  --rim: rgb(var(--ink) / 0.14);
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: var(--rim);
+  clip-path: url(#squircle);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s var(--eo-ease);
+}
+.project-tile::before { content: ''; position: absolute; inset: 1px; background: var(--rail-tile); clip-path: url(#squircle); transition: background 0.15s var(--eo-ease); }
+.project-tile:hover::before { background: var(--rail-tile-hover); }
+.project-tile:focus-visible { outline: 0; --rim: var(--text-secondary); }
+:is(.project-tile, .project-peek).is-touched { --rim: rgba(100, 210, 255, 0.48); }
+:is(.project-tile, .project-peek).is-working { --rim: var(--auto-color); }
+:is(.project-tile, .project-peek).is-active { --rim: rgb(var(--ink) / 0.85); }
+.project-tile.is-active { cursor: default; }
+.project-tile.is-active::before { background: var(--rail-tile-hover); }
+.project-mark { position: relative; z-index: 1; display: grid; place-items: center; font: 700 14px var(--font-text); letter-spacing: -0.02em; color: hsl(var(--hue, 220) 72% var(--mark-l, 80%)); }
+.project-mark svg { width: 16px; height: 16px; }
+/* A favicon replaces the initials once it has loaded. */
+.project-icon { display: block; width: 24px; height: 24px; object-fit: contain; border-radius: 6px; pointer-events: none; user-select: none; }
+/* Dark artwork needs a light backing in every IDE theme. */
+.project-icon.is-dark { box-sizing: border-box; padding: 3px; background: rgb(var(--sheen) / 0.9); }
+.is-add .project-tile { --rim: rgb(var(--ink) / 0.1); }
+.is-add .project-tile::before { background: rgb(var(--ink) / 0.03); }
+.is-add .project-mark { color: var(--text-secondary); }
+.is-add .project-tile:hover .project-mark { color: var(--text-primary); }
+.is-all .project-mark { color: var(--text-secondary); }
+.project-overflow-live { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--success, #34c759); border: 2px solid var(--rail-pill); pointer-events: none; }
+/* All projects: a search row with the favorites counter, then one compact row per project (icon, name, live status) with
+   the pin tucked into its right edge. Pinned rows take a sky rim, the chat's own project the white one, like the rail. */
+.project-gallery-tools { display: flex; align-items: center; gap: 8px; }
+.project-gallery-searchbox { position: relative; flex: 1; min-width: 0; display: flex; }
+.project-gallery-searchbox > svg { position: absolute; left: 13px; top: 50%; width: 14px; height: 14px; translate: 0 -50%; color: var(--text-secondary); pointer-events: none; }
+.project-gallery-search.cs-field { width: 100%; height: 34px; padding-left: 34px; }
+.project-gallery-quota { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 12px 0 10px; border: 1px solid var(--eo-border); border-radius: var(--pill); background: rgb(var(--ink) / 0.04); color: var(--text-secondary); font: 600 11.5px var(--font-text); font-variant-numeric: tabular-nums; transition: color .15s var(--eo-ease), background .15s var(--eo-ease), border-color .15s var(--eo-ease); }
+.project-gallery-quota svg { width: 14px; height: 14px; }
+.project-gallery-quota.is-full { color: var(--fg-cyan); border-color: rgba(100, 210, 255, 0.3); background: rgba(100, 210, 255, 0.1); }
+.project-gallery-note { margin: 18px 18px 16px; color: var(--text-tertiary); font: 400 11.5px/1.5 var(--font-text); }
+.project-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px; }
+.project-gallery-card { position: relative; min-width: 0; }
+.project-gallery-open { width: 100%; min-height: 68px; padding: 12px 48px 12px 12px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--eo-border); border-radius: 16px; color: var(--text-primary); background: var(--rail-tile); box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05); text-align: left; cursor: pointer; transition: background .15s var(--eo-ease), border-color .15s var(--eo-ease), transform .25s var(--eo-ease); }
+.project-gallery-open:hover { background: var(--rail-tile-hover); transform: translateY(-1px); }
+.project-gallery-card.is-pinned .project-gallery-open { border-color: rgba(100, 210, 255, 0.3); }
+.project-gallery-open.is-active { border-color: rgb(var(--ink) / 0.55); background: var(--rail-tile-hover); cursor: default; }
+.project-gallery-open.is-active:hover { transform: none; }
+.project-gallery-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.project-gallery-open .project-mark { width: 42px; height: 42px; flex: none; border-radius: 12px; background: linear-gradient(180deg, rgb(var(--sheen) / 0.08), rgb(var(--sheen) / 0) 60%), rgb(0 0 0 / calc(0.28 * var(--well-k))); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.1); }
+.project-gallery-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.project-gallery-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px/1.3 var(--font-text); letter-spacing: -0.01em; }
+.project-gallery-status { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-secondary); font: 400 11px/1.3 var(--font-text); }
+.project-gallery-status.is-running { color: var(--success, #34c759); }
+.project-gallery-status.is-waiting { color: var(--warning); }
+.project-gallery-status:is(.is-running, .is-waiting)::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent); }
+.project-gallery-pin { position: absolute; top: 50%; right: 11px; translate: 0 -50%; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); opacity: .7; cursor: pointer; transition: opacity .15s var(--eo-ease), background .15s var(--eo-ease), color .15s var(--eo-ease), transform .25s cubic-bezier(0.34, 1.5, 0.5, 1); }
+.project-gallery-pin svg { width: 17px; height: 17px; }
+.project-gallery-pin .pin-head { transition: fill .15s var(--eo-ease); }
+.project-gallery-card:is(:hover, :focus-within) .project-gallery-pin:not(:disabled) { opacity: 1; }
+.project-gallery-pin:hover:not(:disabled) { background: rgb(var(--ink) / 0.1); color: var(--text-primary); transform: scale(1.08); }
+.project-gallery-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.project-gallery-pin[aria-pressed='true'] { opacity: 1; color: var(--fg-cyan); background: rgba(100, 210, 255, 0.14); }
+.project-gallery-pin[aria-pressed='true']:hover { background: rgba(100, 210, 255, 0.22); color: light-dark(#007dad, #8fe0ff); }
+.project-gallery-pin[aria-pressed='true'] .pin-head { fill: currentColor; fill-opacity: .85; }
+.project-gallery-pin:disabled { opacity: .35; cursor: not-allowed; }
+/* Rename and Remove: a small glass chip that slides in left of the pin while the row is hovered or focused. */
+.project-gallery-more { position: absolute; top: 50%; right: 46px; translate: 6px -50%; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--eo-border); border-radius: var(--pill); background: rgb(var(--panel-raised)); box-shadow: 0 4px 14px rgb(0 0 0 / calc(0.4 * var(--shadow-k))); opacity: 0; pointer-events: none; transition: opacity .15s var(--eo-ease), translate .25s var(--eo-ease); }
+.project-gallery-card:is(:hover, :focus-within) .project-gallery-more { opacity: 1; translate: 0 -50%; pointer-events: auto; }
+.project-gallery-tool { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; transition: background .15s var(--eo-ease), color .15s var(--eo-ease); }
+.project-gallery-tool svg { width: 14px; height: 14px; }
+.project-gallery-tool:hover { background: rgb(var(--ink) / 0.12); color: var(--text-primary); }
+.project-gallery-tool.is-danger:hover { background: rgba(255, 69, 58, 0.18); color: var(--fg-red-soft); }
+.project-gallery-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.project-gallery-rename { position: absolute; top: 50%; left: 66px; right: 48px; translate: 0 -50%; height: 32px; padding: 0 12px; border: 1px solid rgb(var(--ink) / 0.28); border-radius: 10px; background: rgb(0 0 0 / calc(0.3 * var(--well-k))); color: var(--text-primary); font: 600 13px var(--font-text); }
+.project-gallery-rename:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.project-gallery-card.is-editing .project-gallery-text { visibility: hidden; }
+.project-gallery-card.is-editing .project-gallery-more { display: none; }
+.project-gallery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--eo-border); }
+.project-gallery-actions .cs-btn:not(.is-quiet) { padding-left: 11px; }
+@media (prefers-reduced-motion: reduce) { .project-gallery-open, .project-gallery-pin, .project-gallery-more { transition: none; } .project-gallery-open:hover, .project-gallery-pin:hover:not(:disabled) { transform: none; } }
+/* Hover reveals the project's full-size squircle leftward, like Recent. main.js sets --peek-w from its name;
+   clipping moves instead of width, so the SVG path stays fixed. The icon stays at the right end. */
+.rail:has(.project-item:is(:hover, .is-editing)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
+.project-item:is(:hover, .is-editing) { z-index: 5; }
+.project-item:hover .project-live { opacity: 0; animation: none; } /* the card covers its corner; the × takes it */
+.project-peek {
+  --rim: rgb(var(--ink) / 0.14);
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  width: var(--peek-w, 160px);
+  height: 40px;
+  clip-path: inset(-24px -24px -24px calc(100% - 40px) round 20px);
+  color: var(--text-primary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 0.24s var(--eo-ease), opacity 0.12s var(--eo-ease);
+}
+/* Reveal without scaling the content or interpolating the shadow blur. */
+.project-item:is(:hover, .is-editing) .project-peek {
+  width: var(--peek-w, 160px);
+  opacity: 1;
+  pointer-events: auto;
+  filter: drop-shadow(0 8px 16px rgb(0 0 0 / calc(0.45 * var(--shadow-k)))) drop-shadow(0 0 10px hsl(var(--hue, 220) 80% 62% / 0.28));
+  clip-path: inset(-24px round 20px);
+  transition: clip-path 0.24s var(--eo-ease), opacity 0.1s var(--eo-ease);
+}
+.project-peek-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.project-peek-fill { fill: var(--charcoal); } /* the charcoal of the Recent previews */
+
+/* One translucent surface for sidebar cards; alpha affects the material, never their text/icons. */
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail {
+  --rail-hover-fill: color-mix(in srgb, var(--charcoal) 86%, transparent);
+}
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.ring-pill, .upd-pill, .sched-pill)::before {
+  background: linear-gradient(160deg, rgb(var(--sheen) / 0.06), transparent 55%), var(--rail-hover-fill);
+}
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.project-peek-fill, .history-peek-fill) { fill: var(--rail-hover-fill); }
+/* A shared-page backdrop sits above chat/modal content and below the rail's labels.
+   Keep the material light enough to see the lens bending the layer underneath. */
+.rail-glass { position: fixed; z-index: 54; pointer-events: none; }
+.rail-glass[hidden] { display: none; }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail-glass {
+  backdrop-filter: var(--lg-bd, blur(3px) saturate(115%));
+  -webkit-backdrop-filter: var(--lg-bd, blur(3px) saturate(115%));
+}
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .is-glass-hover { --rail-hover-fill: color-mix(in srgb, var(--charcoal) 85%, transparent); } /* the lens still bends the edge; lower and the page text ghosts through the labels */
+/* The expanded capsule owns the source button's glass too: no second lens or internal circular rim. */
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .round-btn:has(> .is-glass-hover) {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:has(> .is-glass-hover)::after { opacity: 0; }
+.project-peek-rim { fill: none; stroke: var(--rim); stroke-width: 2; stroke-linejoin: round; } /* the outer half is clipped away: a 1px rim */
+.project-peek-text {
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 74px; /* clear of the pencil and the icon */
+  height: 40px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  opacity: 0;
+  translate: 14px 0;
+  font: 600 13px/1.3 var(--font-text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease);
+}
+.project-peek-text span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-item:is(:hover, .is-editing) :is(.project-peek-text, .project-edit) { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
+.project-peek-mark { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; transition: scale 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+.project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.1; }
+.project-edit {
+  position: absolute; top: 8px; right: 42px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text-tertiary); cursor: pointer;
+  opacity: 0; translate: 14px 0; transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease), background 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
+}
+.project-edit svg { width: 12px; height: 12px; }
+.project-edit:hover, .project-edit:focus-visible { background: rgb(var(--ink) / 0.14); color: var(--text-primary); outline: 0; }
+.project-item.is-editing .project-edit { display: none; }
+.project-item.is-editing .project-peek-text { right: 44px; }
+.project-rename {
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--accent, #64d2ff); border-radius: 8px;
+  background: rgb(var(--ink) / 0.07); color: var(--text-primary); font: inherit; letter-spacing: inherit; outline: 0;
+}
+.project-peek.is-active .project-peek-text { color: var(--text-primary); }
+.project-peek.is-working .project-peek-text { color: var(--auto-color); }
+.project-picker[hidden] { display: none; }
+
+/* The ring: a squircle 2px bigger all round, its conic rim turning once per 2.4s (the chat's thinking loop). It rides
+   under the tiles and slides to whichever project the agent is in. */
+@property --project-spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.project-focus {
+  position: absolute;
+  top: 0;
+  left: calc(var(--pad) - 3px);
+  z-index: 0;
+  width: 46px;
+  height: 46px;
+  background: conic-gradient(from var(--project-spin), var(--auto-color), color-mix(in srgb, var(--auto-color) 12%, transparent) 55%, var(--auto-color));
+  clip-path: url(#squircle);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.6s cubic-bezier(0.34, 1.25, 0.64, 1), opacity 0.25s var(--eo-ease);
+  animation: project-spin 2.4s linear infinite;
+}
+.is-busy > .project-focus { opacity: 1; }
+@keyframes project-spin { to { --project-spin: 360deg; } }
+
+.project-live { position: absolute; top: -3px; right: -3px; z-index: 3; width: 9px; height: 9px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 2px var(--charcoal); animation: project-dot-pulse 2.4s ease-in-out infinite; }
+@keyframes project-dot-pulse { 50% { opacity: 0.35; } }
+.project-x { position: absolute; top: -5px; right: -5px; z-index: 4; display: grid; place-items: center; width: 16px; height: 16px; padding: 0 0 1px; border: 1px solid var(--eo-border); border-radius: 50%; background: var(--charcoal); color: var(--text-secondary); font: 400 12px/1 var(--font-text); cursor: pointer; opacity: 0; scale: 0.8; pointer-events: none; transition: opacity 0.15s var(--eo-ease), scale 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
+.project-item:is(:hover, .force) .project-x, .project-x:focus-visible { opacity: 1; scale: 1; pointer-events: auto; }
+.project-x:hover { color: var(--fg-red); }
+.project-x:focus-visible { outline: 2px solid var(--text-secondary); }
+
+@media (prefers-reduced-motion: reduce) { .project-focus { animation: none; transition: opacity 0.1s; } .project-live { animation: none; } .project-peek, .project-peek-text, .project-peek-mark, .project-edit { transition: none !important; } }
+.project-toolbar.is-rail .round-btn { width: 42px; height: 42px; }
+.project-toolbar.is-rail .round-btn svg { width: 20px; height: 20px; }
+
+/* Buttons: new chat, scheduled, settings. Round, like every other icon button in the chat. */
+.launcher-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.launcher-actions .round-btn { width: 42px; height: 42px; }
+.launcher-actions .round-btn svg { width: 20px; height: 20px; }
+/* Each button paints its own glass layer; lift the hovered one so its tooltip clears the buttons below it. */
+.launcher-actions .round-btn:is(:hover, :focus-visible) { z-index: 1; }
+/* The Scheduled timer pill is the same width as the round button, with its countdown stacked below the clock. */
+.launcher-actions .round-btn-queue.is-pill {
+  flex-direction: column;
+  gap: 4px;
+  width: 42px;
+  height: auto;
+  padding: 10px 2px 9px;
+  border-radius: 24px;
+}
+.launcher-actions .round-btn-queue.is-pill .queue-countdown {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+/* The loop timer uses the same stacked pill, with a smooth growth and return to its circle. */
+.launcher-actions .round-btn-loop { transition: height .35s cubic-bezier(.34, 1.36, .64, 1), padding .35s var(--eo-ease), color .2s var(--eo-ease); }
+.launcher-actions .round-btn-loop.is-pill { height: 64px; }
+@media (prefers-reduced-motion: reduce) { .launcher-actions .round-btn-loop { transition: none; } }
+
+/* The update button. The up arrow becomes a circulating arrow while a CLI updates, then a check (or a "!") for a few
+   seconds. While it is active, hovering opens a pill leftward out of the circle, built like the usage ring's: one row
+   per CLI with its version change and a progress bar. The
+   pill also opens by itself when the update ends, so the result is seen without hovering. launcher.js drives the
+   classes (is-updating / is-done / is-failed / is-peek) and the --rows count. */
+.launcher-actions .round-btn-update .upd-icon {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
+  transition: opacity .25s var(--eo-ease), transform .5s cubic-bezier(.34, 1.4, .64, 1);
+}
+.round-btn-update :is(.upd-spin, .upd-ok, .upd-fail) { opacity: 0; transform: scale(.4); }
+.round-btn-update.is-updating { color: var(--accent); }
+.round-btn-update.is-done { color: var(--fg-mint-alt); }
+.round-btn-update.is-failed { color: var(--fg-red); }
+.round-btn-update:is(.is-updating, .is-done, .is-failed) .upd-up { opacity: 0; transform: scale(.4); }
+.round-btn-update.is-updating .upd-spin { opacity: 1; transform: none; transform-box: view-box; transform-origin: center; animation: upd-turn 2.8s linear infinite; }
+.round-btn-update.is-done .upd-ok, .round-btn-update.is-failed .upd-fail { opacity: 1; transform: none; }
+@keyframes upd-turn { to { rotate: 360deg; } } /* `rotate`, not `transform`, so it composes with the scale-in above */
+.round-btn-update:is(.is-updating, .is-done, .is-failed) .round-btn-tip { display: none; }
+.launcher-actions .round-btn-update:is(.is-updating, .is-done, .is-failed):hover { transform: none; } /* the pill is a child: don't scale it */
+
+.rail:has(.round-btn-update:is(:hover, :focus-visible, .is-peek)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
+.upd-pill {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  z-index: 0;
+  box-sizing: border-box;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 46px 4px 14px; /* the right padding keeps the icon clear */
+  border-radius: 21px; /* top-right arc shares the 42px button's centre */
+  text-align: left;
+  cursor: default;
+  pointer-events: none;
+  transition: width .24s cubic-bezier(.32, .72, 0, 1), height .24s cubic-bezier(.32, .72, 0, 1);
+}
+.upd-pill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgb(var(--sheen) / 0.05), rgb(var(--sheen) / 0) 28%), var(--charcoal); /* the ring pill's charcoal */
+  border: 1px solid var(--eo-border);
+  box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.06);
+  opacity: 0;
+  transition: opacity .25s var(--eo-ease);
+}
+.upd-status, .upd-rows { position: relative; opacity: 0; transition: opacity .1s var(--eo-ease); }
+.upd-status { display: none; } /* keep the status for the button's accessible label */
+.upd-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pending-breathe 1.8s ease-in-out infinite; }
+.round-btn-update.is-done .upd-status::before { background: #7de3b5; animation: none; }
+.round-btn-update.is-failed .upd-status::before { background: #ff6961; animation: none; }
+.upd-rows { display: flex; flex-direction: column; gap: 0; }
+.upd-row { --agent: var(--text-secondary); display: grid; grid-template-columns: 14px minmax(0, 1fr) 24px; min-height: 34px; align-items: center; column-gap: 8px; font: 500 10.5px var(--font-text); font-variant-numeric: tabular-nums; }
+.upd-mark { width: 14px; height: 14px; color: var(--agent); }
+.upd-mark svg { width: 100%; height: 100%; display: block; }
+.upd-main { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.upd-title { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.upd-name { font-weight: 600; color: var(--text-primary); }
+.upd-ver { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-tertiary); }
+.upd-bar { height: 5px; border-radius: 999px; background: rgb(var(--ink) / 0.09); overflow: hidden; }
+.upd-bar b { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform .3s linear, background .3s var(--eo-ease); }
+.upd-pct { text-align: right; font-weight: 600; color: var(--text-primary); }
+.upd-row.is-done .upd-bar b { background: #7de3b5; }
+.upd-row.is-failed .upd-bar b { background: #ff6961; }
+.upd-row.is-failed .upd-pct { color: var(--fg-red); }
+.upd-row.is-done .upd-pct { color: var(--fg-mint-alt); }
+.upd-row.is-done .upd-ver { display: none; }
+.round-btn-update.is-single .upd-row { grid-template-columns: 14px minmax(0, 1fr); }
+.round-btn-update.is-single .upd-pct { display: none; }
+.round-btn-update:is(.is-updating, .is-done, .is-failed):is(:hover, :focus-visible, .is-peek) .upd-pill {
+  width: min(300px, calc(100vw - 32px));
+  height: calc(8px + var(--rows, 1) * 34px);
+  pointer-events: auto;
+}
+.round-btn-update:is(.is-updating, .is-done, .is-failed):is(:hover, :focus-visible, .is-peek) .upd-pill::before { opacity: 1; }
+.round-btn-update:is(.is-updating, .is-done, .is-failed):is(:hover, :focus-visible, .is-peek) :is(.upd-status, .upd-rows) { opacity: 1; transition: opacity .14s var(--eo-ease) .04s; }
+.round-btn-update.is-collapsing .upd-pill {
+  width: calc(100% + 2px) !important;
+  height: calc(100% + 2px) !important;
+  padding: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.round-btn-update.is-collapsing .upd-rows { opacity: 0 !important; transition: opacity .15s ease-out !important; }
+.round-btn-update.is-collapsing .upd-pill::before { opacity: 1; }
+.launcher-actions .round-btn-update { transition: scale .36s cubic-bezier(.4, 0, .6, 1), opacity .3s ease-out, transform .25s var(--eo-ease), color .2s var(--eo-ease); }
+.round-btn-update.is-exiting { scale: 0; opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .launcher-actions .round-btn-update { transition: none; }
+  .round-btn-update .upd-icon, .upd-pill, .upd-pill::before, .upd-status, .upd-rows, .upd-bar b { transition: none !important; }
+  .round-btn-update.is-updating .upd-spin { animation: pending-breathe 1.8s ease-in-out infinite; }
+  .upd-status::before { animation: none; }
+}
+
+/* A section is its label plus what it labels; the gap between sections is much wider than inside one. */
+.launcher-section { display: flex; flex-direction: column; gap: 8px; }
+.launcher-section:has(> .model-cards:empty) { display: none; }
+.launcher-label {
+  font: 600 9.5px var(--font-text);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+/* Model cards: a ring per provider (5h outside, the week inside) and its numbers underneath. */
+.model-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.model-card {
+  --agent: var(--text-secondary);
+  --usage-low: color-mix(in srgb, var(--agent) 85%, light-dark(black, white)); /* the stronger tint: lighter on dark, darker on light */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font: 500 10.5px var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.model-card-claude { --agent: var(--claude-color); }
+.model-card-codex { --agent: var(--codex-color); }
+.model-card-gemini { --agent: var(--gemini-color); }
+
+/* Halfway between the original 32px ring and the 63px one that filled the rail (47.5px box, so the drawn ring,
+   which is 33/36 of it, is about 43.5px). */
+.ring {
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 47.5px;
+  height: auto;
+  aspect-ratio: 1;
+}
+/* Only the ring itself starts at twelve o'clock; the provider mark inside stays upright. */
+.ring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring > svg :is(circle, path) { fill: none; stroke-width: 3; stroke-linecap: round; }
+.ring-track, .seg-track { stroke: rgb(var(--ink) / 0.07); }
+.ring-fill, .seg-fill {
+  /* The agent colour, desaturated toward grey: identifiable, not loud. */
+  stroke: color-mix(in srgb, var(--agent) 50%, #8e8e93);
+  stroke-dasharray: calc(var(--pct, 0) * 1px) 100px;
+  transition: stroke-dasharray 0.7s var(--eo-ease);
+}
+.ring-fill.is-low, .seg-fill.is-low { stroke: var(--usage-low); }
+/* A pool with one window (Argon has only a week) is one arc as thick as the 5h and week rings together (radius 12.5, 8 wide). */
+.ring > svg path.is-thick { stroke-width: 8; }
+
+/* Split: the Gemini circle cut into one arc per quota pool (media/ring-segments.js), a small gap between them. The two
+   concentric circles step aside; under the ring each arc has its own percentage and reset, sitting under its half. */
+.ring-split { display: none; }
+.model-card.is-split .ring-split { display: inline; }
+.model-card.is-split .ring > svg > circle { display: none; }
+.model-card-split { display: none; }
+.model-card.is-split:not(.is-faulty) .model-card-split { display: flex; justify-content: center; gap: 6px; max-width: 100%; }
+.model-cards:not(.is-loading) .model-card.is-split:not(.is-faulty) :is(.model-card-5h, .model-card-reset) { display: none; }
+.split-col { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
+.split-pct { font-size: 11px; font-weight: 600; color: var(--text-primary); }
+.split-pct::after { content: '%'; }
+.model-card-split.is-crowded .split-pct::after { content: none; }
+.split-col.is-low .split-pct { color: var(--usage-low); }
+.split-eta { font-size: 9.5px; color: var(--text-tertiary); white-space: nowrap; }
+.split-eta:empty { display: none; }
+.is-loading .model-card-split { display: none !important; }
+.ring-logo {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--agent);
+}
+.ring-logo .agent-logo { width: 33%; height: 33%; }
+
+/* Liquid glass (body.lg-on, see style.css): the ring becomes gel glass in a clear lens. The arcs are one SVG filter
+   (#ring-tube, launcher.js): a translucent body of the agent's colour, a soft highlight on the lit shoulder and a denser far
+   edge. No halo, no dark shading: light mode gets pastel gel, dark mode a calm tint. The lens is a faint fill and a lit rim
+   (static gradients and shadows, no blur, no animation), so it costs nothing while idle; the filter only repaints a 47px
+   square while an arc sweeps (0.7s) or the numbers change. High contrast and reduced transparency keep the flat ring. */
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring { isolation: isolate; }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--agent) 9%, transparent), transparent 70%),
+    radial-gradient(110% 90% at 28% 12%, rgb(var(--sheen) / 0.3), rgb(var(--sheen) / 0.05) 58%, transparent 78%);
+  box-shadow:
+    inset 1px 1.5px 1px -0.5px rgb(var(--sheen) / 0.55),
+    inset -1px -1.5px 1px -0.5px rgb(var(--sheen) / 0.16),
+    inset 0 0 0 1px rgb(var(--ink) / 0.045),
+    0 3px 8px -3px rgb(0 0 0 / calc(0.14 * var(--shadow-k)));
+}
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring > svg { overflow: visible; filter: url(#ring-tube); }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring-logo { filter: drop-shadow(0 1px 1px rgb(0 0 0 / calc(0.16 * var(--shadow-k)))); }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card:not(.is-faulty) :is(.ring-track, .seg-track) { stroke: rgb(var(--ink) / 0.055); }
+/* Light: pastel gel, the agent's colour lifted toward white so the arc is airy instead of heavy. */
+body.lg-on.vscode-light:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card:not(.is-faulty) :is(.ring-fill, .seg-fill) { stroke: color-mix(in srgb, var(--agent) 66%, white); }
+body.lg-on.vscode-light:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card:not(.is-faulty) :is(.ring-fill, .seg-fill).is-low { stroke: color-mix(in srgb, var(--agent) 90%, white); }
+body.lg-on.vscode-light:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring::after { box-shadow:
+    inset 1px 1.5px 1px -0.5px rgb(255 255 255 / 0.85),
+    inset -1px -1.5px 1px -0.5px rgb(255 255 255 / 0.4),
+    inset 0 0 0 1px rgb(var(--ink) / 0.05),
+    0 3px 8px -3px rgb(0 0 0 / calc(0.1 * var(--shadow-k))); }
+/* Dark: a quiet tint, a touch under full strength so the arc sits in the glass instead of burning on it. */
+body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .model-card:not(.is-faulty) .ring-fill:not(.is-low), body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .model-card:not(.is-faulty) .seg-fill:not(.is-low) { stroke: color-mix(in srgb, var(--agent) 68%, #8e8e93); }
+body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .ring > svg { opacity: 0.88; }
+body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .ring::after { opacity: 0.5; }
+body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .model-card-claude:not(.is-faulty) .ring-fill:not(.is-low) {
+  stroke: color-mix(in srgb, var(--agent) 90%, white);
+}
+
+/* Hover: the ring's circle grows leftward into a pill over the chat, out of the ring itself (one element, so it stays
+   fused), the mark stays put at its right end. It's absolute, so the rail never stretches. Inside: the 5h and the week
+   as bars, each with its exact % and time to reset. Un-hover runs the same motion backwards. */
+.rail:has(.ring:is(:hover, :focus-visible)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
+.ring:is(:hover, :focus-visible) { z-index: 3; }
+.ring:focus-visible { outline: 1px solid var(--agent); outline-offset: 3px; border-radius: 50%; }
+.ring-pill {
+  position: absolute;
+  inset: 0 0 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end; /* contents hang off the circle end, so while the pill is short they overflow leftward, never past the circle */
+  gap: 8px;
+  padding: 0 44px 0 6px; /* inset badge on the left, provider mark clear on the right */
+  pointer-events: none;
+  /* The left edge clips the overflowing contents while the pill grows; the other sides stay open for the shadow. It opens once grown. */
+  clip-path: inset(-60px -60px -60px 0);
+  transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s; /* eases in, so the circle is still visible while it starts to stretch */
+}
+.ring-pill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  /* The charcoal of the message bubbles, the composer and the model menu (--island in style.css), solid like them. */
+  background: linear-gradient(180deg, rgb(var(--sheen) / 0.05), rgb(var(--sheen) / 0) 28%), var(--charcoal);
+  border: 1px solid var(--eo-border);
+  box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.06);
+  opacity: 0;
+  transition: opacity 0.25s var(--eo-ease);
+}
+.ring > svg { position: relative; z-index: 1; transition: opacity 0.3s ease-out; } /* above the growing pill, so the circle dissolves into its end cap */
+.ring-row, .ring-burn, .ring-group-name {
+  position: relative; /* above the ::before fill */
+  opacity: 0;
+  transition: opacity 0.1s var(--eo-ease);
+}
+/* An inset pill shares the outer pill's curvature, with a 6px gutter. Brighter when the quota won't last. */
+.ring-burn {
+  --burn: color-mix(in srgb, var(--agent) 55%, #8e8e93);
+  display: flex;
+  flex-wrap: wrap; /* one line; wrapping only lets align-content centre it while the two texts share a baseline */
+  align-content: center;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 5px;
+  flex: none;
+  box-sizing: border-box;
+  height: calc(100% - 12px);
+  padding: 0 14px 0 12px;
+  border: 1px solid color-mix(in srgb, var(--burn) 42%, transparent);
+  border-radius: 999px;
+  /* A faint wash of the agent colour that fades toward the right, a lit top edge, and a soft glow under the value. The wash sits on
+     a mostly solid layer of the panel colour: only the background is translucent, and the transcript no longer ghosts behind the words. */
+  background: linear-gradient(100deg, color-mix(in srgb, var(--burn) 22%, transparent), color-mix(in srgb, var(--burn) 7%, transparent)),
+    color-mix(in srgb, var(--charcoal) 88%, transparent);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.09), 0 0 14px -4px color-mix(in srgb, var(--burn) 45%, transparent);
+  color: var(--text-primary);
+  white-space: nowrap;
+  line-height: 1;
+}
+/* Opaque text in the theme's own text colour with a touch of the agent colour: mixing with literal white vanished on light themes. */
+.ring-burn-val { font: 700 15px var(--font-text); letter-spacing: -0.015em; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--burn) 30%, var(--text-primary)); opacity: 1; }
+.ring-burn-label { font: 500 10px var(--font-text); letter-spacing: 0.005em; color: var(--text-primary); opacity: 1; }
+.ring-burn.is-spent .ring-burn-label { display: none; }
+.ring-burn.is-low { --burn: var(--usage-low); }
+.ring-burn.is-low .ring-burn-val { color: color-mix(in srgb, var(--burn) 55%, var(--text-primary)); }
+.ring-rows { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ring-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) 26px 36px;
+  align-items: center;
+  column-gap: 4px;
+  opacity: 0;
+  transition: opacity 0.1s var(--eo-ease);
+}
+.ring-row[hidden] { display: none; } /* display:grid above would otherwise win over the attribute (Copilot hides its 7d row) */
+.ring-row-name { color: var(--text-tertiary); }
+/* Copilot has one monthly allowance: "Month" is wider than the 12px "5h"/"7d" column, so the column takes what the word needs. */
+.model-card-copilot .ring-row { grid-template-columns: max-content minmax(0, 1fr) 30px 36px; column-gap: 8px; }
+.ring-row-pct { text-align: right; font-weight: 600; color: var(--text-primary); }
+.ring-row-eta { text-align: right; white-space: nowrap; color: var(--text-tertiary); }
+.ring-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgb(var(--ink) / 0.09);
+  overflow: hidden;
+}
+.ring-bar b {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--agent) 50%, #8e8e93);
+  transition: width 0.3s var(--eo-ease);
+}
+.ring-row.is-low .ring-bar b { background: var(--usage-low); }
+
+/* Antigravity's two quota pools grow together out of the same circle. */
+.rail-scroll:has(.model-card-gemini .ring:is(:hover, :focus-visible)) { margin-left: -600px; padding-left: 610px; }
+.model-card-gemini .ring-pill {
+  top: 50%;
+  bottom: auto;
+  height: 100%;
+  transform: translateY(-50%);
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 44px 8px 14px;
+  transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), height 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s;
+}
+.model-card-gemini .ring-burn { height: 48px; width: 130px; padding: 0 8px; }
+.model-card-gemini .ring-rows { gap: 4px; font-size: 9px; }
+.model-card-gemini .ring-row { grid-template-columns: 12px minmax(0, 1fr) 24px 32px; column-gap: 3px; }
+.ring-group-name { display: flex; align-items: center; height: 22px; color: var(--text-secondary); font-weight: 600; line-height: 11px; }
+.ring-rows-claude-gpt, .ring-rows-argon { border-left: 1px solid transparent; padding-left: 10px; } /* the divider shows only once the pill is open */
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) :is(.ring-rows-claude-gpt, .ring-rows-argon) { border-left-color: var(--eo-border); }
+.ring-rows[hidden] { display: none; }
+.ring-rows-argon { min-height: 54px; } /* one weekly row, but as tall as the two-row groups (54px) so its title stays level with theirs */
+.model-cards:not(.is-loading) .model-card-gemini .ring:is(:hover, :focus-visible) .ring-pill { width: min(600px, calc(100vw - 32px)); height: 76px; }
+/* The third pool (Gemini 4 Argon, Pro plans) makes the pill longer. */
+.rail-scroll:has(.model-card-gemini.has-argon .ring:is(:hover, :focus-visible)) { margin-left: -760px; padding-left: 770px; }
+.model-cards:not(.is-loading) .model-card-gemini.has-argon .ring:is(:hover, :focus-visible) .ring-pill { width: min(760px, calc(100vw - 32px)); }
+@media (max-width: 540px) {
+  .model-card-gemini .ring-burn { display: none; }
+  .model-card-gemini .ring-pill { gap: 8px; }
+  .ring-rows-claude-gpt, .ring-rows-argon { padding-left: 8px; }
+}
+@media (max-width: 380px) {
+  /* Three pools will not fit side by side with their reset times: each keeps its bar and percentage, the tooltip has the resets. */
+  .has-argon .ring-rows { flex: 1; }
+  .has-argon .ring-rows-argon { flex: 0.7; }
+  .has-argon .ring-row { grid-template-columns: 12px minmax(0, 1fr) 24px; }
+  .has-argon .ring-row-eta { display: none; }
+  .ring-rows-argon .ring-group-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; line-height: 22px; }
+}
+
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) > svg { opacity: 0; }
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill { width: min(356px, calc(100vw - 32px)); pointer-events: auto; }
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill { clip-path: inset(-60px); }
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill::before { opacity: 1; }
+/* The contents fade in once the pill is mostly open, so they appear grown out of the circle rather than beside it. */
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) :is(.ring-row, .ring-burn, .ring-group-name) { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.1s; }
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-bar b { width: calc(var(--pct, 0) * 1%); transition: width 0.7s var(--eo-ease) 0.2s; }
+.is-loading .ring-pill { display: none; }
+
+/* Not available (not signed in, damaged install, plan ended): a full red ring, "Not available" under it, and on hover the same
+   pill, taller, with the exit code, the reason and the button that fixes it. The pill is anchored on the ring's centre like
+   Antigravity's, so the mark stays put while it grows. */
+.model-card { --fault: #ff453a; }
+.model-card.is-faulty :is(.ring-track, .seg-track) { stroke: color-mix(in srgb, var(--fault) 22%, transparent); }
+.model-card.is-faulty :is(.ring-fill, .seg-fill) { stroke: var(--fault); transition: stroke 0.3s var(--eo-ease), stroke-dasharray 0.7s var(--eo-ease); }
+.model-card.is-faulty .ring-logo { color: var(--fault); }
+.model-card.is-faulty .model-card-5h { max-width: 100%; text-align: center; font-size: 9.5px; line-height: 1.15; color: var(--fault); }
+.ring-fault { display: none; }
+.model-card.is-faulty .ring-fault {
+  position: relative; /* above the ::before fill */
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  opacity: 0;
+  transition: opacity 0.1s var(--eo-ease);
+}
+.model-card.is-faulty :is(.ring-burn, .ring-rows, .ring-group-name) { display: none; }
+.model-card.is-faulty .ring-pill { top: 50%; bottom: auto; height: 100%; transform: translateY(-50%); padding: 8px 44px 8px 16px; transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), height 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s; }
+.model-card.is-faulty .ring-pill::before { border-color: color-mix(in srgb, var(--fault) 45%, var(--eo-border)); box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), 0 0 22px -6px color-mix(in srgb, var(--fault) 55%, transparent), inset 0 1px 0 rgb(var(--sheen) / 0.06); }
+.model-cards:not(.is-loading) .model-card.is-faulty .ring:is(:hover, :focus-visible, :focus-within) .ring-pill { width: min(380px, calc(100vw - 32px)); height: 92px; pointer-events: auto; }
+.model-cards:not(.is-loading) .model-card.is-faulty .ring:is(:hover, :focus-visible, :focus-within) .ring-pill::before { opacity: 1; }
+.model-cards:not(.is-loading) .model-card.is-faulty .ring:is(:hover, :focus-visible, :focus-within) > svg { opacity: 0; }
+.model-cards:not(.is-loading) .model-card.is-faulty .ring:is(:hover, :focus-visible, :focus-within) .ring-fault { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.1s; }
+.rail:has(.model-card.is-faulty .ring:focus-within) { z-index: 55; }
+.ring-fault-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ring-fault-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.ring-fault-title { font: 700 12px var(--font-text); letter-spacing: -0.01em; color: color-mix(in srgb, var(--fault) 45%, white); white-space: nowrap; }
+.ring-fault-code {
+  font: 600 9.5px var(--font-text);
+  font-style: normal;
+  letter-spacing: 0.01em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--fault) 40%, white);
+  background: color-mix(in srgb, var(--fault) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fault) 40%, transparent);
+}
+.ring-fault-code[hidden] { display: none; }
+.ring-fault-detail {
+  font: 400 10px/1.35 var(--font-text);
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ring-fault-btn {
+  flex: none;
+  align-self: center;
+  max-width: 112px;
+  padding: 8px 14px;
+  font: 600 11px var(--font-text);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+  color: #fff;
+  cursor: pointer;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--fault) 60%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--fault) 62%, #000), color-mix(in srgb, var(--fault) 42%, #000));
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.18), 0 0 14px -4px color-mix(in srgb, var(--fault) 60%, transparent);
+  transition: filter 0.2s var(--eo-ease), transform 0.2s var(--eo-ease);
+}
+.ring-fault-btn:hover { filter: brightness(1.18); }
+.ring-fault-btn:active { transform: scale(0.97); }
+.ring-fault-btn:focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
+
+.model-card-5h { font-size: 11px; font-weight: 600; color: var(--text-primary); }
+.model-card.is-empty .model-card-5h { color: var(--text-tertiary); }
+.model-card-7d { display: none; }
+.model-card-reset { font-size: 10px; color: var(--text-tertiary); white-space: nowrap; }
+.model-card-reset:empty { display: none; }
+
+/* Skeleton while the first quotas load: motion.dev's skeleton-shimmer (a 200%-wide 6%/12% white gradient sliding
+   across, 1.5s ease-in-out; the keyframes are in style.css). The two rings become shimmering shapes; the provider mark
+   stays, and nothing is drawn where the numbers will go. */
+.is-loading .ring > svg { visibility: hidden; }
+.is-loading .ring::before {
+  background: linear-gradient(90deg, rgb(var(--ink) / 0.06) 25%, rgb(var(--ink) / 0.12) 50%, rgb(var(--ink) / 0.06) 75%) 0 0 / 200% 100%;
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+/* Ring shapes cut from the shimmer: outer 13.5-16.5px, inner 8.5-11.5px (the live rings' radii 15 and 10, stroke 3). */
+.is-loading .ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  -webkit-mask: radial-gradient(circle closest-side, transparent 47%, #000 47.6% 63.6%, transparent 64.2% 74.4%, #000 75% 91.2%, transparent 91.8%);
+  mask: radial-gradient(circle closest-side, transparent 47%, #000 47.6% 63.6%, transparent 64.2% 74.4%, #000 75% 91.2%, transparent 91.8%);
+}
+.is-loading .model-card-5h { visibility: hidden; } /* no placeholder under the rings; it keeps its height so the rail does not jump when the numbers arrive */
+.is-loading .model-card-reset { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-fill, .seg-fill, .ring-pill, .ring-pill::before, .ring-row, .ring-burn, .ring-group-name, .ring-bar b, .ring > svg { transition: none !important; }
+  .is-loading .ring::before { animation: none; }
+}
+
+/* Recent: one glass pill holding a bubble tile per chat, just the provider's mark. Concentric corners: outer radius =
+   tile corner radius + margin (+ the 1px border). The pill hugs the tiles so the margin is the same 8px on all four
+   sides. --tile-r is the circular radius that best fits the tile's curvature-continuous (superellipse n=5) corner:
+   within 0.25px of an even margin around the whole corner. */
+.history-list {
+  --tile-r: 9px;
+  --pad: 8px;
+  flex: 0 1 auto;
+  align-self: center;
+  align-items: center;
+  min-height: 0;
+  overflow: visible; /* the hover preview of a chat reaches out over the chat; the rail scrolls when the window is short */
+  display: flex;
+  flex-direction: column;
+  gap: var(--pad);
+  padding: var(--pad);
+  border: 1px solid var(--eo-border);
+  border-radius: calc(var(--tile-r) + var(--pad) + 1px);
+  background: var(--rail-pill);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
+}
+.history-list:has(> .history-empty:only-child) { display: none; }
+
+/* Match the loaded project and recent tiles, using the chat/usage shimmer. */
+.rail-skeleton { pointer-events: none; }
+.rail-skeleton-tile { width: 40px; height: 40px; border-radius: 9px; clip-path: url(#squircle); }
+.rail-skeleton .history-row.skeleton { height: 46px; border-radius: 0; background: var(--skeleton-bg); cursor: default; }
+.rail-skeleton .history-row::before { content: none; }
+.rail-skeleton-mark { width: 26px; height: 26px; border-radius: 8px; }
+.rail-skeleton-time { width: 24px; height: 9px; margin-top: 3px; }
+
+/* A chat: its tile with the time under it. The label is wider than the 40px tile, so it overhangs into the pill's
+   8px padding on both sides. */
+.history-item {
+  flex: none;
+  width: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+/* The same colours as the times in Manage Chats: plain for an old chat, white for the one open here, blue for one that ran
+   lately, yellow for one waiting on you. Kept inside the 56px the tile and the pill's padding leave ("Yesterday" is the widest). */
+.history-time {
+  font: 500 10px var(--font-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.history-item:has(.is-selected) .history-time { color: var(--text-primary); }
+.history-item:has(.is-recent) .history-time { color: var(--fg-cyan); }
+.history-item:has(.is-waiting) .history-time { color: var(--fg-yellow); }
+
+/* Each chat is a chat-bubble tile: a squircle with a tail (#bubble, defined in launcher.js) and its provider's logo.
+   The rim is the tile's own background showing around the fill, which is the same shape with its outer 1px masked
+   away (--bubble-fill-mask, set in launcher.js; a border would be clipped to straight segments by the clip path). */
+.history-row {
+  --history-rim: rgb(var(--ink) / 0.14);
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 46px; /* the 40px squircle plus the 6px bubble tail */
+  padding: 0 0 6px;
+  background: var(--history-rim);
+  clip-path: url(#bubble);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s var(--eo-ease);
+}
+.history-row::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0; /* the mask already leaves the 1px rim */
+  background: var(--rail-tile);
+  mask: var(--bubble-fill-mask) center / 100% 100% no-repeat;
+  transition: background 0.15s var(--eo-ease);
+}
+.history-row:hover::before { background: var(--rail-tile-hover); }
+:is(.history-row, .history-peek).is-recent { --history-rim: rgba(100, 210, 255, 0.48); }
+:is(.history-row, .history-peek).is-selected { --history-rim: rgb(var(--ink) / 0.85); }
+.history-row.is-selected::before { background: var(--rail-tile-hover); }
+/* Waiting for you outranks the rest, as in Manage Chats: bright yellow, and the tile breathes (a glow on the item, since
+   the tile itself is clipped to its shape). */
+:is(.history-row, .history-peek).is-waiting { --history-rim: #ffd60a; }
+.history-item:has(.is-waiting) { animation: rail-waiting 2.2s ease-in-out infinite; }
+@keyframes rail-waiting {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 214, 10, 0)); }
+  50% { filter: drop-shadow(0 0 7px rgba(255, 214, 10, 0.55)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-item:has(.is-waiting) { animation: none; filter: drop-shadow(0 0 5px rgba(255, 214, 10, 0.4)); }
+}
+
+/* A running chat wears the chat's own "Thinking" orb (.pending-orb in style.css: a turning ring with a glass core) in
+   its provider's colour, on the tile's top-right corner. It lives on the item, not the tile, which is clipped to the
+   bubble. Its animation and reduced-motion rule are the chat's. */
+.history-item { position: relative; --agent: var(--auto-color); }
+.history-item[data-agent='claude'] { --agent: var(--claude-color); }
+.history-item[data-agent='codex'] { --agent: var(--codex-color); }
+.history-item[data-agent='gemini'] { --agent: var(--gemini-color); }
+.history-item .history-spinner {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 3;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+/* What the chat is working on now (a bundled icon from media/context-icons, chosen in lib/work-context.js): a small glass disc on
+   the tile's lower-left corner, in the provider's colour so the pair reads as one mark. The agent stays the main mark. It lives
+   on the item (the tile is clipped to the bubble), under the hover preview, which covers it while open. The shape carries the
+   meaning; the colour only ties it to its provider. */
+.history-context {
+  position: absolute;
+  z-index: 1;
+  left: -6px;
+  top: 28px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--charcoal);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent) 38%, rgb(var(--ink) / 0.1)), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k)));
+  color: var(--text-primary);
+  pointer-events: none;
+  /* Un-hover: back at once and fading in, as the preview (which fades out over 0.12s) lets go of it, so the two cross-fade with no bare moment. */
+  transition: transform 0.25s var(--eo-ease), box-shadow 0.25s var(--eo-ease), opacity 0.12s var(--eo-ease);
+}
+.history-context svg { width: 12px; height: 12px; display: block; }
+.history-item:has(.is-selected) .history-context { box-shadow: 0 0 0 1px rgb(var(--ink) / 0.7), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k))); }
+.history-item:is(:hover, :focus-within) .history-context {
+  transform: scale(0.85);
+  opacity: 0;
+  visibility: hidden;
+  /* Hover: stays until the preview (opacity 0.1s) is opaque over it, then fades out under it and is dropped. */
+  transition: transform 0.25s var(--eo-ease), box-shadow 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s;
+}
+
+/* A pinned chat: a small glass disc with a filled pushpin on the tile's top-left corner, in the blue the project pins use.
+   Like the work icon it sits on the item, and gives way to the hover preview. */
+.history-pin {
+  position: absolute;
+  z-index: 2;
+  left: -5px;
+  top: -4px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--charcoal);
+  box-shadow: 0 0 0 1px rgba(100, 210, 255, 0.5), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k)));
+  color: var(--fg-cyan);
+  pointer-events: none;
+  transition: transform 0.25s var(--eo-ease), opacity 0.12s var(--eo-ease);
+}
+.history-pin svg { width: 11px; height: 11px; display: block; }
+.history-pin .pin-head { fill: currentColor; fill-opacity: .85; }
+.history-item:is(:hover, :focus-within) .history-pin { transform: scale(0.85); opacity: 0; visibility: hidden; transition: transform 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s; }
+
+.history-lead { position: relative; z-index: 2; display: flex; }
+.agent-mark { display: inline-grid; place-items: center; vertical-align: middle; }
+.history-row .agent-logo { width: 22px; height: 22px; }
+/* A chat with no turn yet: a dashed ring around a dot, the size of a provider mark. It reads as an open slot waiting for
+   its first provider; selecting it brightens the ring. */
+.slot-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1.5px dashed rgb(var(--ink) / 0.28);
+  border-radius: 50%;
+  transition: border-color 0.15s var(--eo-ease);
+}
+.slot-mark::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: rgb(var(--ink) / 0.4); }
+.history-row:hover .slot-mark, .history-row.is-selected .slot-mark { border-color: rgb(var(--ink) / 0.5); }
+
+/* Hover: the tile's left edge is pulled out over the chat into a preview of the chat (its name, when it was last active, who
+   said what last), the way the usage rings grow into a pill. Same height and same tail, so only the left border moves, and
+   the two left corners keep their curvature (launcher.js redraws the outline at every width the transition passes). The
+   mark stays at the right end; closing runs the motion backwards. It sits over the tile, opaque, and takes over its click. */
+.rail:has(.history-item:is(:hover, :focus-within)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
+.history-peek {
+  --history-rim: rgb(var(--ink) / 0.14);
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2; /* over the tile, under the running orb */
+  width: min(356px, calc(100vw - 32px));
+  clip-path: inset(-24px -24px -24px calc(100% - 40px) round 20px);
+  height: 46px;
+  color: var(--text-primary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 0.24s var(--eo-ease), opacity 0.12s var(--eo-ease);
+}
+.history-item:is(:hover, :focus-within) .history-peek {
+  width: min(356px, calc(100vw - 32px));
+  opacity: 1;
+  pointer-events: auto;
+  filter: drop-shadow(var(--shadow-popover));
+  clip-path: inset(-24px round 20px);
+  transition: clip-path 0.24s var(--eo-ease), opacity 0.1s var(--eo-ease);
+}
+.history-peek-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.history-peek-fill { fill: var(--charcoal); } /* the charcoal of the message bubbles and the Manage Chats cards */
+.history-peek-rim { fill: none; stroke: var(--history-rim); stroke-width: 2; stroke-linejoin: round; } /* the outer half is clipped away: a 1px rim */
+.history-peek-text,
+.history-peek-title,
+.history-peek-last { transition: opacity 0.1s var(--eo-ease); }
+.history-peek-text {
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 40px; /* clear of the mark */
+  height: 40px; /* the body, not the tail */
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+.history-item:is(:hover, :focus-within) .history-peek-text { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.04s; }
+.history-peek-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.history-peek-title { flex: 0 1 auto; min-width: 0; font: 600 13px/1.3 var(--font-text); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The category spelled out, so recognition never rests on the icon's shape or colour alone. */
+.history-peek-context {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font: 500 10.5px/1.4 var(--font-text);
+  color: var(--text-secondary);
+}
+.history-peek-context[hidden] { display: none; }
+.history-peek-context svg { width: 12px; height: 12px; display: block; color: var(--text-primary); }
+.history-peek-meta { display: flex; align-items: baseline; gap: 6px; font: 400 11.5px/1.3 var(--font-text); white-space: nowrap; }
+.history-peek-icons { flex: none; align-self: center; display: inline-flex; margin-right: -1px; }
+.history-peek-icons:empty { display: none; }
+.history-peek-icons .history-project-icon { --card-fill: var(--charcoal); width: 16px; height: 16px; border-radius: 5px; }
+.history-peek-icons .history-project-icon + .history-project-icon { margin-left: -6px; }
+.history-peek-icons .project-mark { font-size: 7px; }
+.history-peek-icons .project-icon { width: 12px; height: 12px; border-radius: 3px; }
+.history-peek-icons .project-icon.is-dark { padding: 1.5px; }
+/* The project as a tile's main mark (and the peek's, at its right end): the same chip, at the size of a provider logo's footprint. */
+.history-project-icon.is-tile { --card-fill: transparent; width: 26px; height: 26px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12); }
+.history-project-icon.is-tile .project-mark { font-size: 11px; }
+.history-project-icon.is-tile .project-icon { width: 20px; height: 20px; border-radius: 5px; }
+.history-project-icon.is-tile .project-icon.is-dark { padding: 2.5px; }
+.history-peek-project { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text-primary); opacity: 0.88; }
+.history-peek-project:empty { display: none; }
+.history-peek-project::after { content: '\00b7'; margin-left: 6px; font-weight: 400; color: var(--text-tertiary); }
+.history-peek-last { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
+.history-peek-last b { font-weight: 600; color: var(--text-primary); opacity: 0.9; }
+.history-peek-mark { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; }
+.history-peek .agent-logo { width: 22px; height: 22px; }
+@media (prefers-reduced-motion: reduce) {
+  .history-peek, .history-peek-text, .history-context { transition: none !important; }
+}
+
+.history-empty { display: none; }
+
+/* Recent folders: iOS-style squircle tile with a 2x2 mini-grid of member chat marks.
+   Clicking expands it at the very top of Recent inside a soft glass tray with all member chats below. */
+.history-row.is-folder-tile {
+  --history-rim: rgb(var(--ink) / 0.18);
+  height: 40px;
+  padding: 0;
+  clip-path: url(#squircle);
+}
+.history-row.is-folder-tile::before {
+  mask: var(--squircle-fill-mask) center / 100% 100% no-repeat;
+  background: color-mix(in srgb, var(--rail-tile) 82%, rgb(var(--ink) / 0.08));
+}
+.history-row.is-folder-tile:hover::before,
+.history-row.is-folder-tile.is-expanded::before {
+  background: var(--rail-tile-hover);
+}
+.history-row.is-folder-tile.is-expanded {
+  --history-rim: color-mix(in srgb, var(--accent) 65%, rgb(var(--ink) / 0.3));
+}
+.history-peek.is-folder-peek { height: 40px; }
+.history-folder-label {
+  max-width: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 12px);
+  grid-template-rows: repeat(2, 12px);
+  gap: 3px;
+  align-items: center;
+  justify-items: center;
+}
+.folder-mini-cell {
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  border-radius: 3.5px;
+  overflow: hidden;
+  background: rgb(var(--ink) / 0.06);
+}
+.folder-mini-cell .history-project-icon.is-tile {
+  width: 12px;
+  height: 12px;
+  border-radius: 3.5px;
+  box-shadow: none;
+}
+.folder-mini-cell .history-project-icon.is-tile .project-mark { font-size: 6px; line-height: 1; }
+.folder-mini-cell .history-project-icon.is-tile .project-icon { width: 10px; height: 10px; border-radius: 2px; padding: 0; }
+.folder-mini-cell .agent-logo,
+.folder-mini-cell .agent-mark svg { width: 10px; height: 10px; }
+.folder-mini-cell .slot-mark { width: 10px; height: 10px; border-width: 1px; }
+.folder-mini-cell .slot-mark::before { width: 2.5px; height: 2.5px; }
+.folder-empty-mark,
+.folder-collapse-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--text-primary);
+}
+.folder-empty-mark { opacity: 0.72; }
+.folder-empty-mark svg,
+.folder-collapse-mark svg { width: 17px; height: 17px; display: block; }
+
+.history-folder-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 48px;
+  padding: 4px 4px 8px;
+  margin: -4px -4px 4px;
+  border-radius: 13px;
+  background: rgb(var(--ink) / 0.065);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.13);
+  overflow: visible;
+}
+.history-folder-contents {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+}
+.history-folder-contents.is-opening {
+  animation: folder-contents-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes folder-contents-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.history-folder-empty-rail {
+  font: 500 9.5px var(--font-text);
+  color: var(--text-tertiary);
+  padding: 2px 0 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-folder-contents.is-opening { animation: none; }
+}
+
+/* API value: a comparison figure, never a bill. It is the rail's own charcoal glass pill (like the Recent list) with
+   "not billed" under the number; on hover it grows leftward into a card over the chat, out of the pill itself (the same
+   motion as the usage rings). One element, so it stays fused: the card is revealed by a clip that starts as the pill's
+   exact rectangle (64 x 40) and opens to the card. */
+.api-value { position: relative; align-items: center; }
+.api-value[hidden] { display: none; }
+.rail:has(.api-value-figure:is(:hover, :focus-visible)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
+.api-value-figure {
+  position: relative;
+  z-index: 4; /* over the active chat spinner (z-index 3) and usage marks (z-index 1) when the card opens across them */
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 64px;
+  height: 40px;
+  border: 1px solid var(--eo-border);
+  border-radius: 14px;
+  background: var(--rail-pill);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
+  cursor: default;
+  transition: filter 0.25s var(--eo-ease);
+}
+.api-value-figure:focus-visible { outline: 1px solid var(--text-tertiary); outline-offset: 3px; }
+.api-value-figure:is(:hover, :focus-visible) { filter: drop-shadow(0 8px 24px rgb(0 0 0 / calc(0.35 * var(--shadow-k)))); }
+.api-value-amount, .api-value-note { transition: opacity 0.2s var(--eo-ease); }
+.api-value-amount { font: 600 12.5px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-primary); white-space: nowrap; }
+.api-value-note { font: 500 9px var(--font-text); letter-spacing: 0.02em; color: var(--text-tertiary); }
+.api-value-figure:is(:hover, :focus-visible) :is(.api-value-amount, .api-value-note) { opacity: 0; }
+
+.api-value-card {
+  position: absolute;
+  top: 50%;
+  right: -1px;
+  box-sizing: border-box;
+  width: 268px;
+  padding: 14px;
+  border: 1px solid var(--eo-border);
+  border-radius: 22px;
+  /* The charcoal of the message bubbles, the composer and the usage pill (--island in style.css). */
+  background: linear-gradient(180deg, rgb(var(--sheen) / 0.05), rgb(var(--sheen) / 0) 28%), var(--charcoal);
+  color: var(--text-secondary);
+  font: 400 11.5px/1.45 var(--font-text);
+  transform: translateY(-50%);
+  clip-path: inset(calc(50% - 20px) 0 calc(50% - 20px) calc(100% - 64px) round 14px);
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 0.6s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.25s var(--eo-ease);
+}
+.api-value-figure:is(:hover, :focus-visible) .api-value-card { clip-path: inset(0 0 0 0 round 22px); opacity: 1; pointer-events: auto; }
+.api-value-card > * { opacity: 0; transition: opacity 0.1s var(--eo-ease); }
+.api-value-figure:is(:hover, :focus-visible) .api-value-card > * { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.04s; }
+
+.api-value-card-head { display: flex; justify-content: space-between; align-items: baseline; }
+.api-value-card-head span { font: 600 9.5px var(--font-text); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-tertiary); }
+.api-value-card-head b { font: 600 15px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-primary); }
+/* The honest spread under the figure: the estimate plus and minus 20%. */
+.api-value-range { display: flex; justify-content: space-between; align-items: baseline; margin-top: 2px; font: 500 10.5px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
+.api-value-range i { font-style: normal; }
+.api-value-card-lead { margin: 8px 0 12px; }
+.api-value-rows { display: flex; flex-direction: column; gap: 8px; }
+.api-value-row { --agent: var(--text-secondary); display: grid; grid-template-columns: 14px 78px minmax(0, 1fr) 44px; align-items: center; column-gap: 8px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.api-value-row[data-agent='claude'] { --agent: var(--claude-color); }
+.api-value-row[data-agent='codex'] { --agent: var(--codex-color); }
+.api-value-row[data-agent='gemini'] { --agent: var(--gemini-color); }
+.api-value-mark { display: grid; place-items: center; }
+.api-value-mark .agent-logo, .api-value-mark svg { width: 14px; height: 14px; }
+.api-value-usd { text-align: right; color: var(--text-secondary); }
+/* The share of the total, drawn like the usage rings' bars: the agent colour, desaturated toward grey. */
+.api-value-bar { height: 5px; border-radius: 999px; background: rgb(var(--ink) / 0.09); overflow: hidden; }
+.api-value-bar b { display: block; width: 0; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--agent) 50%, #8e8e93); transition: width 0.3s var(--eo-ease); }
+.api-value-figure:is(:hover, :focus-visible) .api-value-bar b { width: calc(var(--pct, 0) * 1%); transition: width 0.7s var(--eo-ease) 0.2s; }
+.api-value-card-foot { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--eo-border); color: var(--text-tertiary); font-size: 10.5px; }
+@media (prefers-reduced-motion: reduce) { .api-value-figure, .api-value-card, .api-value-card > *, .api-value-amount, .api-value-note, .api-value-bar b { transition: none !important; } }

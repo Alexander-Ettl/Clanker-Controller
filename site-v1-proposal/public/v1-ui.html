@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="/real-ui/agent-icons.js"></script>
   <style>
     :root {
       --bg: #0f1014;
@@ -18,7 +19,7 @@
       --mute: #6d6c67;
       --hairline: rgba(255, 255, 255, 0.075);
       --hairline-strong: rgba(255, 255, 255, 0.14);
-      --claude: #d97757;
+      --claude: #ffa66b;
       --codex: #8f84ff;
       --gemini: #3ea8ec;
       --amber: #f0a24b;
@@ -36,6 +37,9 @@
       -webkit-font-smoothing: antialiased;
       overflow: hidden;
     }
+
+    /* Match Clanker Controller's dark-theme Claude mark color */
+    .agent-logo path[fill='#D97757'] { fill: var(--claude); }
 
     .app {
       position: relative;
@@ -70,6 +74,9 @@
     .ctx-dot {
       width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
       box-shadow: 0 0 8px rgba(63, 207, 142, 0.55);
+    }
+    .ctx-icon {
+      width: 15px; height: 15px; border-radius: 4px; display: block; object-fit: cover;
     }
     .ctx-branch { font: 400 11.5px var(--mono); color: var(--mute); }
     .ctx-clients { font: 400 11px var(--mono); color: var(--mute); }
@@ -115,7 +122,7 @@
     .chk-row.done { color: var(--ink-soft); }
     .chk-row.done .chk-dot { background: #9c9b94; }
     .chk-row.active { color: var(--ink); font-weight: 500; }
-    .chk-row.active .chk-dot { background: var(--claude); box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.22); }
+    .chk-row.active .chk-dot { background: var(--claude); box-shadow: 0 0 0 3px rgba(255, 166, 107, 0.22); }
     .chk-row.pending .chk-dot { border: 1.5px solid rgba(255, 255, 255, 0.24); }
 
     .steps-list {
@@ -130,10 +137,11 @@
     .ai-prose { padding-left: 23px; color: var(--ink-body); font-size: 14px; line-height: 1.6; }
     .ai-prose p { margin: 0 0 10px; }
     .ai-prose p:last-child { margin-bottom: 0; }
-    .ai-prose code {
+    .ai-prose code, .wc-mini-lines code {
       font: 400 12.5px var(--mono); background: rgba(255, 255, 255, 0.065);
       padding: 1.5px 5.5px; border-radius: 5px; color: #ecebe7;
     }
+    .wc-mini-lines code { font-size: 10px; padding: 1px 4px; }
     .ai-prose strong { color: var(--ink); font-weight: 600; }
 
     .flat-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12.5px; }
@@ -193,6 +201,13 @@
     }
     .model-pick:hover { background: rgba(255, 255, 255, 0.07); }
     .model-pick .chev { width: 11px; height: 11px; color: var(--ink-soft); }
+    .subagent-pick {
+      border: 0; background: transparent; color: var(--ink-soft); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 8px;
+      font: 500 12.5px var(--sans);
+    }
+    .subagent-pick:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink); }
+    .subagent-pick svg { width: 15px; height: 15px; }
     .perm-pick {
       border: 0; background: transparent; color: var(--amber); cursor: pointer;
       display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 8px;
@@ -200,14 +215,6 @@
     }
     .perm-pick:hover { background: rgba(240, 162, 75, 0.1); }
     .perm-pick svg { width: 14px; height: 14px; }
-    .send-circle {
-      width: 32px; height: 32px; border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.11); color: var(--ink); cursor: pointer;
-      display: grid; place-items: center;
-    }
-    .send-circle:hover { background: rgba(255, 255, 255, 0.18); }
-    .send-circle svg { width: 15px; height: 15px; }
 
     /* ============================================================
        RIGHT SIDE RAIL:
@@ -219,7 +226,7 @@
       position: relative;
       height: 100%;
       padding: 16px 6px 18px 2px;
-      display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 30px; /* the dock sits right under the gauges, reachable without scrolling */
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 30px;
       z-index: 30;
     }
 
@@ -241,7 +248,7 @@
       transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s;
       transform-origin: center right;
     }
-    .gauge svg { width: 15px; height: 15px; display: block; }
+    .gauge svg { width: 16px; height: 16px; display: block; }
     .gauge-slot:hover .gauge,
     .gauge-slot.is-preview .gauge {
       transform: scale(1.22);
@@ -264,7 +271,6 @@
       position: relative;
       width: 48px; height: 30px;
       display: flex; align-items: center; justify-content: center;
-      /* Invisible hover bridge to the left so cursor can glide into the Windows-style preview cards smoothly! */
     }
     .dock-slot::before {
       content: "";
@@ -278,8 +284,8 @@
       position: relative;
       width: 24px; height: 24px;
       border-radius: 7px;
-      border: 1px solid rgba(255, 255, 255, 0.09);
-      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      background: rgba(255, 255, 255, 0.04);
       color: var(--ink-soft);
       display: grid; place-items: center;
       font: 600 9.5px var(--mono);
@@ -288,8 +294,9 @@
       transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
     }
     .dock-icon svg { width: 12.5px; height: 12.5px; display: block; }
-    .dock-icon.fav-btn { padding: 0; overflow: hidden; background: transparent; }
-    .dock-icon.fav-btn svg.fav { width: 100%; height: 100%; display: block; }
+    .dock-icon.fav-btn { padding: 0; overflow: hidden; background: #181a22; }
+    .dock-icon.fav-btn img { width: 100%; height: 100%; display: block; object-fit: cover; }
+    .dock-icon.fav-btn.is-contain img { object-fit: contain; padding: 3px; }
 
     /* Tiny macOS running/active indicator dot on the outer right edge */
     .dock-slot[data-running="true"]::after {
@@ -306,7 +313,7 @@
       background: var(--ink);
     }
 
-    /* PURE CSS macOS DOCK MAGNIFICATION WAVE (hovered item enlarges + immediate neighbors gently swell!) */
+    /* PURE CSS macOS DOCK MAGNIFICATION WAVE */
     .dock-slot:hover .dock-icon,
     .dock-slot.is-preview .dock-icon {
       transform: scale(1.56);
@@ -316,7 +323,6 @@
       box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.2);
       z-index: 5;
     }
-    /* Immediate lower neighbor swells */
     .dock-slot:hover + .dock-slot .dock-icon,
     .dock-slot.is-preview + .dock-slot .dock-icon {
       transform: scale(1.2);
@@ -324,7 +330,6 @@
       color: var(--ink);
       z-index: 3;
     }
-    /* Immediate upper neighbor swells */
     .dock-slot:has(+ .dock-slot:hover) .dock-icon,
     .dock-slot:has(+ .dock-slot.is-preview) .dock-icon {
       transform: scale(1.2);
@@ -332,7 +337,6 @@
       color: var(--ink);
       z-index: 3;
     }
-    /* Second-degree neighbors subtle nudge */
     .dock-slot:hover + .dock-slot + .dock-slot .dock-icon,
     .dock-slot.is-preview + .dock-slot + .dock-slot .dock-icon,
     .dock-slot:has(+ .dock-slot + .dock-slot:hover) .dock-icon,
@@ -362,7 +366,6 @@
       pointer-events: auto;
     }
 
-    /* Simple crisp action pill for single-action icons (New Chat, Search, Settings) */
     .pop-pill {
       white-space: nowrap;
       padding: 6px 11px; border-radius: 9px;
@@ -377,7 +380,6 @@
       padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.06);
     }
 
-    /* Windows Taskbar Multi-Window Preview Strip (for Projects with multiple chats!) */
     .win-strip {
       display: flex; flex-direction: column; gap: 8px;
       padding: 10px 11px;
@@ -395,11 +397,9 @@
     }
     .win-strip-head strong { color: var(--ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
     .win-strip-head .branch { font: 400 10.5px var(--mono); color: var(--mute); }
-    .win-cards {
-      display: flex; gap: 8px;
-    }
+    .win-cards { display: flex; gap: 8px; }
     .win-card {
-      width: 176px;
+      width: 204px;
       padding: 9px 10px;
       border-radius: 9px;
       background: #12141a;
@@ -431,14 +431,14 @@
     }
     .wc-foot {
       margin-top: auto; padding-top: 5px; border-top: 1px solid var(--hairline);
-      display: flex; align-items: center; justify-content: space-between;
-      font: 400 10px var(--mono); color: var(--mute);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font: 400 10px var(--mono); color: var(--mute); white-space: nowrap;
     }
-
-    /* Single-chat preview card */
+    .wc-foot .wc-agent { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+    .wc-foot .wc-agent span { overflow: hidden; text-overflow: ellipsis; }
+    .wc-foot .agent-logo { width: 11px; height: 11px; }
     .win-card.solo { width: 214px; }
 
-    /* Quota instant breakdown card */
     .quota-pop {
       width: 196px;
       padding: 10px 12px; border-radius: 12px;
@@ -449,7 +449,6 @@
     }
     .qp-row { display: flex; justify-content: space-between; color: var(--ink-soft); }
     .qp-row b { color: var(--ink); font-family: var(--mono); font-weight: 500; font-size: 11px; }
-
 
     /* ============================================================
        WORST CASE, SAME SCENE: a long tool run, a long think, a full queue
@@ -473,14 +472,14 @@
     .tf-row.bad { color: #ff8a70; }
     .tf-row em { font-style: normal; font-size: 10.5px; }
     .think-flat { display: flex; align-items: center; gap: 10px; padding-left: 23px; color: var(--ink-soft); font-size: 12.5px; margin-top: 2px; cursor: default; }
-    .think-flat .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.5); animation: pulse 1.8s ease-out infinite; }
-    @keyframes pulse { 70% { box-shadow: 0 0 0 9px rgba(217, 119, 87, 0); } 100% { box-shadow: 0 0 0 0 rgba(217, 119, 87, 0); } }
+    .think-flat .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 rgba(255, 166, 107, 0.5); animation: pulse 1.8s ease-out infinite; }
+    @keyframes pulse { 70% { box-shadow: 0 0 0 9px rgba(255, 166, 107, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 166, 107, 0); } }
     .think-flat b { color: var(--ink); font-weight: 500; }
     .ctx-meter { width: 90px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
     .ctx-meter i { display: block; width: 34%; height: 100%; background: var(--claude); border-radius: 2px; transition: width 0.3s; }
     .think-flat:hover .ctx-meter i { width: 36%; }
 
-    .queue-flat { width: 100%; max-width: 820px; margin: 0 auto 6px; }
+    .queue-flat { width: 100%; max-width: 820px; margin: 0 auto 6px; padding: 0 24px; }
     .qf-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 4px; font: 500 11.5px var(--sans); color: var(--mute); border-top: 1px solid var(--hairline-strong); }
     .qf-head .pz { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--ink-soft); transition: background 0.14s, color 0.14s; }
     .qf-head .pz:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
@@ -488,14 +487,15 @@
     .qf-row:hover { background: rgba(255, 255, 255, 0.04); }
     .qf-row .n { font: 500 11px var(--mono); color: var(--mute); }
     .qf-row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .qf-row .m { font: 600 11.5px var(--sans); color: var(--amber); }
+    .qf-row .m { font: 600 11.5px var(--sans); color: var(--amber); display: inline-flex; align-items: center; gap: 5px; }
+    .qf-row .m .agent-logo { width: 12px; height: 12px; }
     .qf-row .ph { font-size: 11.5px; color: var(--mute); }
     .qf-row .acts { display: flex; gap: 10px; opacity: 0; transform: translateX(6px); transition: opacity 0.16s, transform 0.18s; }
     .qf-row:hover .acts { opacity: 1; transform: none; }
     .qf-row .acts svg { width: 14px; height: 14px; color: var(--ink-soft); transition: color 0.12s, transform 0.12s; }
     .qf-row .acts svg:hover { color: var(--ink); transform: scale(1.18); }
-    .qf-row:not(:hover) .acts { width: 0; }
-    .stop-circle { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); background: radial-gradient(circle at 35% 30%, #ff7a60, #e63a22); display: grid; place-items: center; box-shadow: 0 0 0 0 rgba(255, 90, 60, 0.45); transition: transform 0.14s, box-shadow 0.2s; }
+    .qf-row:not(:hover) .acts { width: 0; overflow: hidden; }
+    .stop-circle { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); background: radial-gradient(circle at 35% 30%, #ff7a60, #e63a22); display: grid; place-items: center; box-shadow: 0 0 0 0 rgba(255, 90, 60, 0.45); transition: transform 0.14s, box-shadow 0.2s; cursor: pointer; }
     .stop-circle:hover { transform: scale(1.07); box-shadow: 0 0 0 5px rgba(255, 90, 60, 0.2); }
     .stop-circle i { width: 10px; height: 10px; border-radius: 2px; background: #fff; display: block; }
 
@@ -506,149 +506,31 @@
       opacity: 0.55; transition: opacity 0.15s, color 0.15s;
     }
     .back-link:hover { opacity: 1; color: var(--ink); }
-    /* ?embed=1: the page runs inside the deck, so drop the way back to it */
     html.embed .back-link { display: none; }
   </style>
 </head>
 <body>
   <div class="app" id="app">
-    <!-- MAIN QUIET FLAT CANVAS -->
     <div class="stage">
       <div class="context-bar">
-        <div class="ctx-project">
+        <div class="ctx-project" id="ctxProject">
           <span class="ctx-dot"></span>
-          <span>Atlas API</span>
-          <span class="ctx-branch">wt/sync-retries</span>
+          <img class="ctx-icon" src="/img/projects/clanker.svg" alt="" />
+          <span id="ctxProjectName">Clanker Controller</span>
+          <span class="ctx-branch" id="ctxBranch">wt/sync-retries</span>
         </div>
-        <div class="ctx-clients">VS Code &middot; Android Studio</div>
+        <div class="ctx-clients" id="ctxClients">VS Code &middot; Android Studio</div>
       </div>
 
-      <div class="transcript">
-        <div class="thread-col">
-          <!-- Turn 1 -->
-          <div class="turn-user">
-            <div class="user-msg">The sync worker drops jobs when the API rate-limits. Add retries with backoff and cover it with tests.</div>
-          </div>
-
-          <div class="turn-ai">
-            <div class="ai-head">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
-              <span class="ai-name">Claude Opus 5.5</span>
-              <span class="ai-meta">
-                <span>3m</span>
-                <span class="sep">&middot;</span>
-                <button class="steps-trigger" type="button" id="stepsBtn" aria-expanded="false">
-                  2 steps
-                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>
-                </button>
-              </span>
-            </div>
-
-            <div class="steps-list" id="stepsList">
-              <div class="st-row"><span class="st-tool">Edit</span><span>src/sync/worker.ts (+42 &minus;7)</span><span class="st-ok">done</span></div>
-              <div class="st-row"><span class="st-tool">Bash</span><span>npm test -- sync (14 passed)</span><span class="st-ok">0.8s</span></div>
-            </div>
-
-            <div class="ai-prose">
-              <p>Retries now use exponential backoff with jitter, capped at 30 seconds. A 429 honours <code>Retry-After</code>, and a job that exhausts its attempts goes to the dead-letter queue instead of vanishing.</p>
-              <table class="flat-table" aria-label="Changed files">
-                <thead><tr><th>File</th><th>Change</th><th>Tests</th></tr></thead>
-                <tbody>
-                  <tr><td class="mono-td">src/sync/worker.ts</td><td>Capped backoff, <code>Retry-After</code> header &amp; DLQ handoff</td><td>14 / 14 pass</td></tr>
-                  <tr><td class="mono-td">test/sync-worker.test.ts</td><td>429 burst, jitter bounds &amp; exhaustion coverage</td><td>added</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="ai-foot">
-              <span>07:49</span>
-              <button class="foot-btn" type="button" title="Copy">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
-              </button>
-              <button class="foot-btn" type="button">Diff</button>
-              <button class="foot-btn" type="button">Undo</button>
-            </div>
-          </div>
-
-          <!-- Turn 2 -->
-          <div class="turn-user">
-            <div class="user-msg">Codex, review that diff before I merge.</div>
-          </div>
-
-          <div class="turn-ai">
-            <div class="ai-head">
-              <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" fill-rule="evenodd" clip-rule="evenodd" stroke-linejoin="round" stroke-miterlimit="2" class="agent-logo" aria-hidden="true"><g transform="scale(32)"><clipPath id="cx_a"><path d="M0 0h16v16H0z"/></clipPath><g clip-path="url(#cx_a)"><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388z" fill="#fff" transform="scale(.66667)"/><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388zm3.482 10.565a.64.64 0 00-.601.636.64.64 0 00.601.636h3.636l.036.001a.64.64 0 00.637-.637.64.64 0 00-.637-.637l-.036.001h-3.636zM8.462 9.23a.64.64 0 00-.543-.304.64.64 0 00-.563.935l1.272 2.224-1.266 2.136a.638.638 0 001.095.649l1.454-2.455a.637.637 0 00.005-.64L8.462 9.23z" fill="url(#cx_g)" fill-rule="nonzero" transform="scale(.66667)"/></g></g><defs><linearGradient id="cx_g" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0 18 -18 0 12 3)"><stop offset="0" stop-color="#b1a7ff"/><stop offset=".5" stop-color="#7a9dff"/><stop offset="1" stop-color="#3941ff"/></linearGradient></defs></svg>
-              <span class="ai-name">GPT-6.2-Sol</span>
-              <span class="ai-meta"><span>2m</span></span>
-            </div>
-            <div class="ai-prose">
-              <p>One real problem: the jitter is applied after the cap, so the last retry can wait 45 seconds. Move it before the cap. Everything else holds, and the new tests cover the 429 path.</p>
-            </div>
-            <div class="ai-foot">
-              <span>07:55</span>
-              <button class="foot-btn" type="button" title="Copy">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <!-- Turn 3 -->
-          <div class="turn-user">
-            <div class="user-msg">Gemini, move the jitter before the cap and draft the changelog entry.</div>
-          </div>
-
-          <div class="turn-ai">
-            <div class="ai-head">
-              <svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -0.25 25 25" class="agent-logo" aria-hidden="true"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#3186FF"/></svg>
-              <span class="ai-name">Gemini 4 Carbon</span>
-              <span class="ai-meta"><span>42s</span></span>
-            </div>
-
-            <div class="checklist">
-              <div class="chk-row done"><span class="chk-dot"></span>Clamp jitter inside the 30s backoff ceiling</div>
-              <div class="chk-row done"><span class="chk-dot"></span>Re-run sync worker unit suite</div>
-              <div class="chk-row active"><span class="chk-dot"></span>Draft release changelog entry</div>
-            </div>
-
-            <div class="ai-prose">
-              <p><strong>Fixed:</strong> the sync worker no longer drops jobs under API rate limits. Failed jobs retry with capped exponential backoff and land in the dead-letter queue after the last attempt.</p>
-            </div>
-
-            <div class="ai-foot">
-              <span>07:58</span>
-              <button class="foot-btn" type="button" title="Copy">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <!-- Turn 4: the worst case, still running -->
-          <div class="turn-user">
-            <div class="user-msg">Prove the retry timing with real numbers: simulate 500 jobs against a rate-limited API, chart the wait times, and add a regression test for the 45-second case.</div>
-          </div>
-
-          <div class="turn-ai">
-            <div class="ai-head">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
-              <span class="ai-name">Claude Sonnet 5.5</span>
-              <span class="ai-meta"><span>8m</span><span class="sep">&middot;</span><span>16 steps</span></span>
-            </div>
-            <div class="tool-fold" tabindex="0" id="toolFold">
-              <div class="tf-sum"><b>Ran 14 commands</b><span>&middot; looked at 2 pictures &middot; <span class="tf-fail">1 failed</span> &middot; 1m 52s</span><span class="tf-strip" id="tfStrip" aria-hidden="true"></span></div>
-              <div class="tf-list" id="tfList"></div>
-            </div>
-            <div class="think-flat"><span class="pulse"></span><b>Thinking</b><span>8m</span><span>&middot;</span><span>343k / 1.0M context</span><span class="ctx-meter"><i></i></span></div>
-          </div>
-        </div>
+      <div class="transcript" id="transcript">
+        <div class="thread-col" id="threadCol"></div>
       </div>
 
-      <!-- FOUR QUEUED PROMPTS: quiet rows, their actions appear when you point at one -->
-      <div class="queue-flat" aria-label="Queued turns">
-        <div class="qf-head"><span>4 queued &middot; sends after this turn</span><span class="pz"><svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><rect x="1.5" y="1" width="2.4" height="8" rx="0.8"/><rect x="6.1" y="1" width="2.4" height="8" rx="0.8"/></svg></span></div>
+      <div class="queue-flat" id="queueFlat" aria-label="Queued turns">
+        <div class="qf-head"><span id="qfCount">4 queued &middot; sends after this turn</span><span class="pz"><svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><rect x="1.5" y="1" width="2.4" height="8" rx="0.8"/><rect x="6.1" y="1" width="2.4" height="8" rx="0.8"/></svg></span></div>
         <div id="qfRows"></div>
       </div>
 
-      <!-- AUTHENTIC CURRENT CLANKER COMPOSER BAR -->
       <div class="composer-wrap">
         <div class="composer">
           <textarea class="composer-input" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
@@ -657,10 +539,14 @@
               <button class="icon-btn" type="button" title="Attach files">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
               </button>
-              <button class="model-pick" type="button">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
-                <span>Claude Sonnet High</span>
+              <button class="model-pick" type="button" id="modelPick">
+                <span id="modelPickIcon"></span>
+                <span id="modelPickLabel">Claude Sonnet High</span>
                 <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+              </button>
+              <button class="subagent-pick" type="button" id="subagentPick" title="Background agents">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/></svg>
+                <span id="subagentCount">2</span>
               </button>
               <button class="perm-pick" type="button">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.2" cy="10.8" r="2.6"/><path d="M7.1 8.9L13 3M10.8 5.2L12.4 6.8"/></svg>
@@ -684,259 +570,46 @@
       </div>
     </div>
 
-    <!-- ============================================================
-         RIGHT RAIL: PASSIVE USAGE GAUGES + macOS MAGNIFYING ICON DOCK
-         WITH WINDOWS TASKBAR-STYLE INSTANT HOVER PREVIEWS
-         ============================================================ -->
     <aside class="right-rail" aria-label="Passive usage dashboard and magnifying icon dock">
-      <!-- TOP: PASSIVE CAR-DASHBOARD USAGE GAUGES -->
-      <div class="usage-stack">
-        <div class="gauge-slot">
-          <div class="gauge" style="--gc:var(--claude);--gp:44%">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
-          </div>
-          <span class="gauge-pct">44%</span>
-          <span class="gauge-time">57m</span>
-          <div class="preview-pop">
-            <div class="quota-pop">
-              <strong style="color:var(--ink)">Claude Code</strong>
-              <div class="qp-row"><span>5-hour window</span><b>44% left</b></div>
-              <div class="qp-row"><span>Resets in</span><b>57m</b></div>
-              <div class="qp-row"><span>7-day pool</span><b>71% left</b></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="gauge-slot">
-          <div class="gauge" style="--gc:var(--codex);--gp:47%">
-            <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" fill-rule="evenodd" clip-rule="evenodd" stroke-linejoin="round" stroke-miterlimit="2" aria-hidden="true"><g transform="scale(32)"><clipPath id="cx_b"><path d="M0 0h16v16H0z"/></clipPath><g clip-path="url(#cx_b)"><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388z" fill="#fff" transform="scale(.66667)"/><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388zm3.482 10.565a.64.64 0 00-.601.636.64.64 0 00.601.636h3.636l.036.001a.64.64 0 00.637-.637.64.64 0 00-.637-.637l-.036.001h-3.636zM8.462 9.23a.64.64 0 00-.543-.304.64.64 0 00-.563.935l1.272 2.224-1.266 2.136a.638.638 0 001.095.649l1.454-2.455a.637.637 0 00.005-.64L8.462 9.23z" fill="url(#cx_g2)" fill-rule="nonzero" transform="scale(.66667)"/></g></g><defs><linearGradient id="cx_g2" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0 18 -18 0 12 3)"><stop offset="0" stop-color="#b1a7ff"/><stop offset=".5" stop-color="#7a9dff"/><stop offset="1" stop-color="#3941ff"/></linearGradient></defs></svg>
-          </div>
-          <span class="gauge-pct">47%</span>
-          <span class="gauge-time">1h 6m</span>
-          <div class="preview-pop">
-            <div class="quota-pop">
-              <strong style="color:var(--ink)">Codex (OpenAI)</strong>
-              <div class="qp-row"><span>5-hour window</span><b>47% left</b></div>
-              <div class="qp-row"><span>Resets in</span><b>1h 6m</b></div>
-              <div class="qp-row"><span>Weekly pool</span><b>63% left</b></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="gauge-slot">
-          <div class="gauge" style="--gc:var(--gemini);--gp:1%">
-            <svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -0.25 25 25" aria-hidden="true"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#3186FF"/></svg>
-          </div>
-          <span class="gauge-pct" style="color:var(--gemini)">1%</span>
-          <span class="gauge-time">1h 6m</span>
-          <div class="preview-pop">
-            <div class="quota-pop">
-              <strong style="color:var(--ink)">Antigravity</strong>
-              <div class="qp-row"><span>Gemini pool</span><b>1% left</b></div>
-              <div class="qp-row"><span>Claude / GPT pool</span><b>82% left</b></div>
-              <div class="qp-row"><span>Resets in</span><b>1h 6m</b></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- MIDDLE / LOWER: TINY ICON DOCK WITH macOS MAGNIFICATION + WINDOWS TASKBAR PREVIEWS -->
-      <nav class="dock" aria-label="Magnifying quick dock">
-        <!-- Projects (hovering shows Windows-style multi-chat preview cards!) -->
-        <div class="dock-slot" id="slotProjectAA" data-current="true">
-          <button class="dock-icon fav-btn" type="button" aria-label="Atlas API project"><svg class="fav" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="#3b5bdb"/><circle cx="12" cy="12" r="6.2" fill="none" stroke="#fff" stroke-width="1.5"/><path d="M5.8 12h12.4M12 5.8c2.6 2.2 2.6 10.2 0 12.4M12 5.8c-2.6 2.2-2.6 10.2 0 12.4" fill="none" stroke="#fff" stroke-width="1.2"/></svg></button>
-          <div class="preview-pop">
-            <div class="win-strip">
-              <div class="win-strip-head">
-                <strong>Atlas API <span class="wc-live"></span></strong>
-                <span class="branch">2 open chats &middot; wt/sync-retries</span>
-              </div>
-              <div class="win-cards">
-                <div class="win-card active">
-                  <div class="wc-top"><span class="title">Harden the sync worker</span><span class="wc-live"></span></div>
-                  <div class="wc-mini-lines">
-                    <div class="wc-mini-user">Gemini, move the jitter before...</div>
-                    <div>Fixed: sync worker retries with capped backoff and DLQ handoff.</div>
-                  </div>
-                  <div class="wc-foot"><span>Gemini 4</span><span>Now</span></div>
-                </div>
-                <div class="win-card">
-                  <div class="wc-top"><span class="title">Nightly exporter N+1</span></div>
-                  <div class="wc-mini-lines">
-                    <div class="wc-mini-user">Why is the nightly job slow?</div>
-                    <div>Two N+1 queries inside batchExport(). Batched fetch cuts 48s &rarr; 1.9s.</div>
-                  </div>
-                  <div class="wc-foot"><span>GPT-6.2-Sol</span><span>3h ago</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="dock-slot">
-          <button class="dock-icon fav-btn" type="button" aria-label="Storefront project"><svg class="fav" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="#12a15c"/><path d="M7 9h10l-.8 8.2a1 1 0 0 1-1 .8H8.8a1 1 0 0 1-1-.8z" fill="#fff"/><path d="M9.5 9V8a2.5 2.5 0 0 1 5 0v1" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-          <div class="preview-pop">
-            <div class="win-strip">
-              <div class="win-strip-head">
-                <strong>Storefront</strong>
-                <span class="branch">1 chat &middot; main</span>
-              </div>
-              <div class="win-cards">
-                <div class="win-card solo">
-                  <div class="wc-top"><span class="title">Checkout flow redesign</span></div>
-                  <div class="wc-mini-lines">
-                    <div class="wc-mini-user">Make the cart summary sticky on narrow viewports</div>
-                    <div>Cart summary now docks cleanly at &le;420px with zero layout shift.</div>
-                  </div>
-                  <div class="wc-foot"><span>Claude Opus 5.5</span><span>48m ago</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="dock-slot">
-          <button class="dock-icon fav-btn" type="button" aria-label="Docs site project"><svg class="fav" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="#e8a317"/><path d="M7 5.5h7l3 3V18a.8.8 0 0 1-.8.8H7.8A.8.8 0 0 1 7 18z" fill="#fff"/><path d="M9.5 12h5M9.5 14.5h5M9.5 9.5h2.5" stroke="#e8a317" stroke-width="1.3" stroke-linecap="round"/></svg></button>
-          <div class="preview-pop">
-            <div class="win-strip">
-              <div class="win-strip-head">
-                <strong>Docs site</strong>
-                <span class="branch">main &middot; idle</span>
-              </div>
-              <div class="win-cards">
-                <div class="win-card solo">
-                  <div class="wc-top"><span class="title">API migration guide</span></div>
-                  <div class="wc-mini-lines">
-                    <div>Updated code examples for v1.0 daemon sockets &amp; auth tokens.</div>
-                  </div>
-                  <div class="wc-foot"><span>Claude Sonnet</span><span>Yesterday</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="dock-sep"></div>
-
-        <!-- Background Agents (hover shows live step preview!) -->
-        <div class="dock-slot" data-running="true">
-          <button class="dock-icon" type="button" aria-label="Background agents">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/></svg>
-          </button>
-          <div class="preview-pop">
-            <div class="win-strip">
-              <div class="win-strip-head">
-                <strong>Background Agents</strong>
-                <span class="branch" style="color:var(--ok)">1 running</span>
-              </div>
-              <div class="win-cards">
-                <div class="win-card solo active">
-                  <div class="wc-top"><span class="title">Opus &middot; Diff Audit</span><span class="wc-live"></span></div>
-                  <div class="wc-mini-lines">
-                    <div>Reading <code>lib/stream-engine.js</code> &middot; verifying retry jitter bounds&hellip;</div>
-                  </div>
-                  <div class="wc-foot"><span>6 live steps</span><span>1m 18s</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="dock-sep"></div>
-
-        <!-- Quick Actions (tiny quiet icons -> enlarge + crisp instant pill) -->
-        <div class="dock-slot">
-          <button class="dock-icon" type="button" aria-label="New Chat">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
-          </button>
-          <div class="preview-pop"><div class="pop-pill">New Chat <kbd>N</kbd></div></div>
-        </div>
-
-        <div class="dock-slot">
-          <button class="dock-icon" type="button" aria-label="Find in Chat">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/></svg>
-          </button>
-          <div class="preview-pop"><div class="pop-pill">Find in Chat <kbd>Ctrl+F</kbd></div></div>
-        </div>
-
-        <div class="dock-slot">
-          <button class="dock-icon" type="button" aria-label="Settings">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>
-          </button>
-          <div class="preview-pop"><div class="pop-pill">Settings <kbd>,</kbd></div></div>
-        </div>
-      </nav>
-
+      <div class="usage-stack" id="usageStack"></div>
+      <nav class="dock" id="dock" aria-label="Magnifying quick dock"></nav>
       <a class="back-link" href="/" title="Return to v1.0 Architecture Brief">Brief</a>
     </aside>
   </div>
 
   <script>
-    // Expand/collapse flat tool steps
-    const stepsBtn = document.getElementById('stepsBtn');
-    const stepsList = document.getElementById('stepsList');
-    if (stepsBtn && stepsList) {
-      stepsBtn.addEventListener('click', () => {
-        const open = stepsList.classList.toggle('open');
-        stepsBtn.setAttribute('aria-expanded', String(open));
-      });
-    }
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const inlineMd = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    const agentIcon = (agent) => (window.AGENT_ICONS && window.AGENT_ICONS[agent]) || '';
+    const agentVar = (agent) => agent === 'claude' ? 'var(--claude)' : agent === 'codex' ? 'var(--codex)' : 'var(--gemini)';
 
-    // Data for the repeated rows of the worst-case scene.
-    const tfTools = [
-      ['Run', 'rg -n "retryAfter|jitter" src/sync test/sync | head -40', '1s'],
-      ['Run', "cat > /tmp/bench/backoff.mjs <<'EOF' import { backoff } from '../../src/sync/backoff.js'", '4s'],
-      ['Run', "node /tmp/bench/backoff.mjs | python3 -c 'import json,sys; w=json.load(sys.stdin); print(max(w))'", '2s'],
-      ['Run', 'cd /tmp/bench && python3 chart.py waits.json && python3 summary.py waits.json | column -t', '5s'],
-      ['View', 'waits-before.png /tmp/bench', '1s'],
-      ['Run', 'sed -n 40,95p src/sync/backoff.ts; sed -n 1,60p src/sync/worker.ts | cut -c1-120', '1s'],
-      ['Run', "python3 - <<'PYEOF' p=\"src/sync/backoff.ts\"; s=open(p,encoding=\"utf8\").read()", '4s'],
-      ['Run', 'npx tsc --noEmit -p . && npm test -- sync --reporter=dot 2>&1 | tail -30', '13s'],
-      ['Run', "cat > test/sync/backoff-45s.test.ts <<'EOF' import { describe, it, expect } from 'vitest'", '3s'],
-      ['Run', 'npm test -- sync/backoff-45s --reporter=verbose 2>&1 | tail -40', '6s'],
-      ['Run', 'npm run lint -- src/sync test/sync 2>&1 | tail -25', '9s', 'bad'],
-      ['Run', 'npx eslint --fix src/sync test/sync && git diff --stat', '8s'],
-      ['Run', 'cd /tmp/bench && node backoff.mjs > waits-after.json && python3 chart.py waits-after.json', '5s'],
-      ['View', 'waits-after.png /tmp/bench', '1s'],
-      ['Run', "cd /tmp/bench && python3 - <<'EOF' import json; a=json.load(open('waits-before.json'))", '2s'],
-      ['Run', 'git add -A && git commit -m "Cap jitter before the ceiling; add the 45s regression test"', '1s'],
-    ];
-    document.getElementById('tfList').innerHTML = tfTools.map(([k, c, d, cls]) => `<div class="tf-row ${cls || ''}"><span>${k}</span><code>${c.replace(/</g, '&lt;')}</code><em>${d}</em></div>`).join('');
-    document.getElementById('tfStrip').innerHTML = tfTools.map(([, , , cls]) => `<i class="${cls || 'ok'}"></i>`).join('');
-    const qfIc = {
+    const COPY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>';
+    const CHEV_SVG = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>';
+    const QF_IC = {
       del: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"/></svg>',
       edit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z"/></svg>',
       go: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/></svg>',
     };
-    const qf = [
-      ['Also chart the p99 wait per attempt, not just the maximum, and add it to the PR description.', ''],
-      ['Rebase on main once the sync tests pass, then open the pull request as a draft.', ''],
-      ['Check the dead-letter queue handoff once more with a real 429 burst from the staging API.', '3 photos'],
-      ['Write the changelog entry for the retry change in the same tone as the last release notes.', '1 photo'],
-    ];
-    document.getElementById('qfRows').innerHTML = qf.map(([t, ph], i) => `<div class="qf-row"><span class="n">#${i + 1}</span><span class="t">${t}</span><span class="m">Sonnet</span><span class="ph">${ph}</span><span class="acts" style="grid-column:auto">${qfIc.del}${qfIc.edit}${qfIc.go}</span></div>`).join('');
-    // The busiest moment is the one to look at: start at the bottom.
-    const trEl = document.querySelector('.transcript');
-    requestAnimationFrame(() => { trEl.scrollTop = trEl.scrollHeight; });
-    // Optional URL param ?preview=project for crisp screenshot capture of hover magnification + multi-window preview
-    if (new URLSearchParams(location.search).get('preview') === 'project') {
-      document.getElementById('slotProjectAA').classList.add('is-preview');
+
+    function fmtClock(nowMs, minutesAgo) {
+      const d = new Date(nowMs - minutesAgo * 60000);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     }
 
-    // Embedded in the deck: forward navigation keys so the slide still moves after a click in here.
-    if (new URLSearchParams(location.search).get('embed') === '1') {
-      document.documentElement.classList.add('embed');
-      const nav = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Escape'];
-      window.addEventListener('keydown', (e) => {
-        if (!nav.includes(e.key) || e.target.closest('input, textarea, [contenteditable]')) return;
-        e.preventDefault();
-        parent.postMessage({ deckKey: e.key }, location.origin);
-      });
+    function fmtDuration(totalSeconds) {
+      const m = Math.floor(totalSeconds / 60);
+      const s = totalSeconds % 60;
+      return m ? `${m}m ${s}s` : `${s}s`;
     }
 
-    // macOS-style continuous dock magnification: each icon scales with its distance from the pointer.
-    (() => {
-      const dock = document.querySelector('.dock');
+    function fmtTokens(tokens, limit) {
+      const k = Math.round(tokens / 1000);
+      const lim = (limit / 1000000).toFixed(1) + 'M';
+      return `${k}k / ${lim} context`;
+    }
+
+    function bindDockMagnification() {
+      const dock = document.getElementById('dock');
       if (!dock) return;
       const slots = [...dock.querySelectorAll('.dock-slot')];
       const icons = slots.map((s) => s.querySelector('.dock-icon'));
@@ -954,7 +627,243 @@
       dock.addEventListener('pointermove', (e) => set(e.clientY));
       dock.addEventListener('pointerleave', () => icons.forEach((i) => { i.style.transition = ''; i.style.transform = ''; }));
       window.addEventListener('resize', measure);
-    })();
+    }
+
+    async function renderScene() {
+      const scene = await (await fetch('/scenario.json')).json();
+      const now = Date.now();
+      const currentProject = scene.projects.find((p) => p.current) || scene.projects[0];
+
+      // Header context bar
+      const ctxIcon = document.querySelector('#ctxProject .ctx-icon');
+      if (ctxIcon && currentProject?.icon) ctxIcon.src = currentProject.icon;
+      document.getElementById('ctxProjectName').textContent = scene.project;
+      document.getElementById('ctxBranch').textContent = scene.branch;
+      if (scene.clients) document.getElementById('ctxClients').textContent = scene.clients;
+
+      // Transcript: completed turns + live turn
+      const parts = [];
+      scene.turns.forEach((t, idx) => {
+        const hasTools = Array.isArray(t.tools) && t.tools.length > 0;
+        const stepsMeta = hasTools
+          ? `<span class="sep">&middot;</span><button class="steps-trigger" type="button" data-steps="stepsList_${idx}" aria-expanded="false">${t.tools.length} steps ${CHEV_SVG}</button>`
+          : '';
+        const stepsList = hasTools
+          ? `<div class="steps-list" id="stepsList_${idx}">${t.tools.map(([tool, cmd, dur, detail, badge]) => `<div class="st-row"><span class="st-tool">${esc(tool)}</span><span>${esc(cmd)}${detail ? ' ' + esc(detail) : ''}</span><span class="st-ok">${esc(badge || dur)}</span></div>`).join('')}</div>`
+          : '';
+        const checklist = Array.isArray(t.checklist) && t.checklist.length
+          ? `<div class="checklist">${t.checklist.map((item) => `<div class="chk-row ${esc(item.state || 'done')}"><span class="chk-dot"></span>${esc(item.text)}</div>`).join('')}</div>`
+          : '';
+        const table = Array.isArray(t.table) && t.table.length
+          ? `<table class="flat-table" aria-label="Changed files"><thead><tr><th>File</th><th>Change</th><th>Tests</th></tr></thead><tbody>${t.table.map(([f, c, r]) => `<tr><td class="mono-td">${esc(f)}</td><td>${inlineMd(c)}</td><td>${esc(r)}</td></tr>`).join('')}</tbody></table>`
+          : '';
+        const extraFoot = idx === 0
+          ? '<button class="foot-btn" type="button">Diff</button><button class="foot-btn" type="button">Undo</button>'
+          : '';
+
+        parts.push(`
+          <div class="turn-user"><div class="user-msg">${esc(t.user)}</div></div>
+          <div class="turn-ai">
+            <div class="ai-head">
+              ${agentIcon(t.agent)}
+              <span class="ai-name">${esc(t.model)}</span>
+              <span class="ai-meta"><span>${esc(t.worked)}</span>${stepsMeta}</span>
+            </div>
+            ${stepsList}
+            ${checklist}
+            <div class="ai-prose"><p>${inlineMd(t.text)}</p>${table}</div>
+            <div class="ai-foot">
+              <span>${fmtClock(now, t.at)}</span>
+              <button class="foot-btn" type="button" title="Copy">${COPY_SVG}</button>
+              ${extraFoot}
+            </div>
+          </div>
+        `);
+      });
+
+      // Live turn
+      const live = scene.live;
+      const tools = live.tools || [];
+      let cmdCount = 0, viewCount = 0, failCount = 0, totalSec = 0;
+      const toolRows = tools.map(([tool, cmd, dur, fail]) => {
+        const isView = tool === 'View';
+        if (isView) viewCount++; else cmdCount++;
+        if (fail === 'fail') failCount++;
+        totalSec += parseInt(dur, 10) || 0;
+        const cls = fail === 'fail' ? 'bad' : '';
+        return `<div class="tf-row ${cls}"><span>${isView ? 'View' : 'Run'}</span><code>${esc(cmd)}</code><em>${esc(dur)}</em></div>`;
+      }).join('');
+      const stripBars = tools.map(([, , , fail]) => `<i class="${fail === 'fail' ? 'bad' : 'ok'}"></i>`).join('');
+      const pct = Math.min(100, Math.max(1, Math.round((live.contextTokens / live.contextLimit) * 100)));
+      const subBits = [];
+      if (viewCount) subBits.push(`looked at ${viewCount} picture${viewCount === 1 ? '' : 's'}`);
+      if (failCount) subBits.push(`<span class="tf-fail">${failCount} failed</span>`);
+      subBits.push(fmtDuration(totalSec));
+
+      parts.push(`
+        <div class="turn-user"><div class="user-msg">${esc(live.user)}</div></div>
+        <div class="turn-ai">
+          <div class="ai-head">
+            ${agentIcon(live.agent)}
+            <span class="ai-name">${esc(live.model)}</span>
+            <span class="ai-meta"><span>${esc(live.thinking)}</span><span class="sep">&middot;</span><span>${tools.length} steps</span></span>
+          </div>
+          <div class="tool-fold" tabindex="0" id="toolFold">
+            <div class="tf-sum"><b>Ran ${cmdCount} commands</b><span>&middot; ${subBits.join(' &middot; ')}</span><span class="tf-strip" aria-hidden="true">${stripBars}</span></div>
+            <div class="tf-list">${toolRows}</div>
+          </div>
+          <div class="think-flat"><span class="pulse"></span><b>Thinking</b><span>${esc(live.thinking)}</span><span>&middot;</span><span>${fmtTokens(live.contextTokens, live.contextLimit)}</span><span class="ctx-meter"><i style="width:${pct}%"></i></span></div>
+        </div>
+      `);
+
+      const threadCol = document.getElementById('threadCol');
+      threadCol.innerHTML = parts.join('');
+      threadCol.querySelectorAll('.steps-trigger').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const list = document.getElementById(btn.dataset.steps);
+          if (!list) return;
+          const open = list.classList.toggle('open');
+          btn.setAttribute('aria-expanded', String(open));
+        });
+      });
+
+      // Queue rows
+      const queue = scene.queue || [];
+      document.getElementById('qfCount').innerHTML = `${queue.length} queued &middot; sends after this turn`;
+      const shortModel = (live.model || 'Sonnet').includes('Sonnet') ? 'Sonnet' : live.model;
+      document.getElementById('qfRows').innerHTML = queue.map((q, i) => {
+        const ph = q.photos ? `${q.photos} photo${q.photos === 1 ? '' : 's'}` : '';
+        return `<div class="qf-row"><span class="n">#${i + 1}</span><span class="t">${esc(q.text)}</span><span class="m">${agentIcon(live.agent)}${esc(shortModel)}</span><span class="ph">${esc(ph)}</span><span class="acts">${QF_IC.del}${QF_IC.edit}${QF_IC.go}</span></div>`;
+      }).join('');
+
+      // Composer model & subagent badge
+      document.getElementById('modelPickIcon').innerHTML = agentIcon(live.agent);
+      document.getElementById('modelPickLabel').textContent = live.modelPicker || live.model;
+      const subagents = live.subagents || [];
+      document.getElementById('subagentCount').textContent = String(subagents.length);
+      document.getElementById('subagentPick').style.display = subagents.length ? '' : 'none';
+
+      // Right rail: usage gauges
+      document.getElementById('usageStack').innerHTML = (scene.quotas || []).map((q) => {
+        const pctStyle = q.left <= 5 ? ` style="color:${agentVar(q.agent)}"` : '';
+        return `
+          <div class="gauge-slot">
+            <div class="gauge" style="--gc:${agentVar(q.agent)};--gp:${q.left}%">${agentIcon(q.agent)}</div>
+            <span class="gauge-pct"${pctStyle}>${q.left}%</span>
+            <span class="gauge-time">${esc(q.reset)}</span>
+            <div class="preview-pop">
+              <div class="quota-pop">
+                <strong style="color:var(--ink)">${esc(q.name || q.agent)}</strong>
+                <div class="qp-row"><span>${esc(q.primaryLabel || '5-hour window')}</span><b>${q.left}% left</b></div>
+                <div class="qp-row"><span>Resets in</span><b>${esc(q.reset)}</b></div>
+                <div class="qp-row"><span>${esc(q.secondaryLabel || 'Weekly pool')}</span><b>${q.weekly}% left</b></div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Right rail: magnifying dock (real projects + background agents + quick actions)
+      const projectSlots = (scene.projects || []).map((p, idx) => {
+        const chats = (scene.recent || []).filter((r) => r.project === p.id);
+        const anyRunning = chats.some((c) => c.running);
+        const iconSrc = p.iconDark || p.icon;
+        const containCls = p.iconDark ? ' is-contain' : '';
+        const cards = chats.map((c) => `
+          <div class="win-card${chats.length === 1 ? ' solo' : ''}${c.running ? ' active' : ''}">
+            <div class="wc-top"><span class="title">${esc(c.title)}</span>${c.running ? '<span class="wc-live"></span>' : ''}</div>
+            <div class="wc-mini-lines">
+              ${c.user ? `<div class="wc-mini-user">${esc(c.user)}</div>` : ''}
+              <div>${esc(c.text)}</div>
+            </div>
+            <div class="wc-foot"><span class="wc-agent">${agentIcon(c.agent)}<span>${esc(c.model || c.agent)}</span></span><span>${esc(c.ago)}</span></div>
+          </div>
+        `).join('');
+        const countLabel = `${chats.length} ${chats.length === 1 ? 'chat' : 'open chats'}${p.branch ? ` &middot; ${esc(p.branch)}` : ''}`;
+        return `
+          <div class="dock-slot" id="slotProject_${esc(p.id)}"${p.current ? ' data-current="true"' : ''}${!p.current && anyRunning ? ' data-running="true"' : ''}>
+            <button class="dock-icon fav-btn${containCls}" type="button" aria-label="${esc(p.name)} project"><img src="${esc(iconSrc)}" alt="${esc(p.name)}" /></button>
+            <div class="preview-pop">
+              <div class="win-strip">
+                <div class="win-strip-head">
+                  <strong>${esc(p.name)}${anyRunning ? ' <span class="wc-live"></span>' : ''}</strong>
+                  <span class="branch">${countLabel}</span>
+                </div>
+                <div class="win-cards">${cards}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const bgCards = subagents.map((s) => `
+        <div class="win-card${subagents.length === 1 ? ' solo' : ''} active">
+          <div class="wc-top"><span class="title">${esc(s.title)}</span><span class="wc-live"></span></div>
+          <div class="wc-mini-lines"><div>${inlineMd(s.detail)}</div></div>
+          <div class="wc-foot"><span class="wc-agent">${agentIcon(s.agent || live.agent)}<span>${esc(s.steps)}</span></span><span>${esc(s.elapsed)}</span></div>
+        </div>
+      `).join('');
+
+      document.getElementById('dock').innerHTML = `
+        ${projectSlots}
+        <div class="dock-sep"></div>
+        <div class="dock-slot"${subagents.length ? ' data-running="true"' : ''}>
+          <button class="dock-icon" type="button" aria-label="Background agents">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/></svg>
+          </button>
+          <div class="preview-pop">
+            <div class="win-strip">
+              <div class="win-strip-head">
+                <strong>Background Agents</strong>
+                <span class="branch" style="color:var(--ok)">${subagents.length} running</span>
+              </div>
+              <div class="win-cards">${bgCards}</div>
+            </div>
+          </div>
+        </div>
+        <div class="dock-sep"></div>
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="New Chat">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          </button>
+          <div class="preview-pop"><div class="pop-pill">New Chat <kbd>N</kbd></div></div>
+        </div>
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="Find in Chat">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/></svg>
+          </button>
+          <div class="preview-pop"><div class="pop-pill">Find in Chat <kbd>Ctrl+F</kbd></div></div>
+        </div>
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="Settings">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>
+          </button>
+          <div class="preview-pop"><div class="pop-pill">Settings <kbd>,</kbd></div></div>
+        </div>
+      `;
+
+      bindDockMagnification();
+
+      const trEl = document.getElementById('transcript');
+      requestAnimationFrame(() => { trEl.scrollTop = trEl.scrollHeight; });
+
+      if (new URLSearchParams(location.search).get('preview') === 'project') {
+        const first = document.querySelector('.dock-slot[data-current="true"]');
+        if (first) first.classList.add('is-preview');
+      }
+    }
+
+    if (new URLSearchParams(location.search).get('embed') === '1') {
+      document.documentElement.classList.add('embed');
+      const nav = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Escape'];
+      window.addEventListener('keydown', (e) => {
+        if (!nav.includes(e.key) || e.target.closest('input, textarea, [contenteditable]')) return;
+        e.preventDefault();
+        parent.postMessage({ deckKey: e.key }, location.origin);
+      });
+    }
+
+    renderScene().catch((err) => console.error(err));
   </script>
 </body>
 </html>

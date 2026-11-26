@@ -1,0 +1,154 @@
+{
+  "_note": "One scene for both halves of the Now vs Goal slide: the left (real Clanker Controller UI, /real-ui/) and the right (v1.0 mockup, /v1-ui.html). Invented chat content, real project names and icons.",
+  "project": "Clanker Controller",
+  "branch": "wt/sync-retries",
+  "clients": "VS Code · Android Studio",
+  "turns": [
+    {
+      "user": "The sync worker drops jobs when the API rate-limits. Add retries with backoff and cover it with tests.",
+      "userAt": 14,
+      "agent": "claude",
+      "model": "Claude Opus 5.5",
+      "worked": "3m",
+      "at": 11,
+      "tools": [
+        ["Edit", "src/sync/worker.ts", "1s", "(+42 −7)", "done"],
+        ["Bash", "npm test -- sync", "1s", "(14 passed)", "0.8s"]
+      ],
+      "text": "Retries now use exponential backoff with jitter, capped at 30 seconds. A 429 honours `Retry-After`, and a job that exhausts its attempts goes to the dead-letter queue instead of vanishing.",
+      "table": [
+        ["src/sync/worker.ts", "Capped backoff, `Retry-After` header & DLQ handoff", "14 / 14 pass"],
+        ["test/sync-worker.test.ts", "429 burst, jitter bounds & exhaustion coverage", "added"]
+      ]
+    },
+    {
+      "user": "Codex, review that diff before I merge.",
+      "userAt": 8,
+      "agent": "codex",
+      "model": "GPT-6.1-Sol",
+      "worked": "3m",
+      "at": 5,
+      "text": "One real problem: the jitter is applied after the cap, so the last retry can wait 45 seconds. Move it before the cap. Everything else holds, and the new tests cover the 429 path."
+    },
+    {
+      "user": "Gemini, move the jitter before the cap and draft the changelog entry.",
+      "userAt": 3,
+      "agent": "gemini",
+      "model": "Gemini 3.8 Flash",
+      "worked": "1m",
+      "at": 2,
+      "checklist": [
+        { "text": "Clamp jitter inside the 30s backoff ceiling", "state": "done" },
+        { "text": "Re-run sync worker unit suite", "state": "done" },
+        { "text": "Draft release changelog entry", "state": "done" }
+      ],
+      "text": "**Fixed:** the sync worker no longer drops jobs under API rate limits. Failed jobs retry with capped exponential backoff and land in the dead-letter queue after the last attempt."
+    }
+  ],
+  "live": {
+    "user": "Prove the retry timing with real numbers: simulate 500 jobs against a rate-limited API, chart the wait times, and add a regression test for the 45-second case.",
+    "agent": "claude",
+    "model": "Claude Sonnet 5.5",
+    "modelId": "claude-sonnet-5-5-high",
+    "modelPicker": "Claude Sonnet High",
+    "thinking": "8m",
+    "contextTokens": 343000,
+    "contextLimit": 1000000,
+    "subagents": [
+      {
+        "id": "bg0",
+        "title": "Diff audit",
+        "agent": "claude",
+        "model": "Claude Sonnet 5.5",
+        "detail": "Reading `src/sync/worker.ts` · verifying retry jitter bounds…",
+        "steps": "6 live steps",
+        "elapsed": "1m 18s",
+        "startedAgoSec": 78
+      },
+      {
+        "id": "bg1",
+        "title": "Check the changelog tone",
+        "agent": "claude",
+        "model": "Claude Sonnet 5.5",
+        "detail": "Comparing `CHANGELOG.md` · matching release note voice…",
+        "steps": "3 live steps",
+        "elapsed": "42s",
+        "startedAgoSec": 42
+      }
+    ],
+    "tools": [
+      ["Bash", "rg -n \"retryAfter|jitter\" src/sync test/sync | head -40", "1s"],
+      ["Bash", "cat > /tmp/bench/backoff.mjs <<'EOF' import { backoff } from '../../src/sync/backoff.js'", "4s"],
+      ["Bash", "node /tmp/bench/backoff.mjs | python3 -c 'import json,sys; w=json.load(sys.stdin); print(max(w))'", "2s"],
+      ["Bash", "cd /tmp/bench && python3 chart.py waits.json && python3 summary.py waits.json | column -t", "5s"],
+      ["View", "waits-before.png /tmp/bench", "1s"],
+      ["Bash", "sed -n 40,95p src/sync/backoff.ts; sed -n 1,60p src/sync/worker.ts | cut -c1-120", "1s"],
+      ["Bash", "python3 - <<'PYEOF' p=\"src/sync/backoff.ts\"; s=open(p,encoding=\"utf8\").read()", "4s"],
+      ["Bash", "npx tsc --noEmit -p . && npm test -- sync --reporter=dot 2>&1 | tail -30", "13s"],
+      ["Bash", "cat > test/sync/backoff-45s.test.ts <<'EOF' import { describe, it, expect } from 'vitest'", "3s"],
+      ["Bash", "npm test -- sync/backoff-45s --reporter=verbose 2>&1 | tail -40", "6s"],
+      ["Bash", "npm run lint -- src/sync test/sync 2>&1 | tail -25", "9s", "fail"],
+      ["Bash", "npx eslint --fix src/sync test/sync && git diff --stat", "8s"],
+      ["Bash", "cd /tmp/bench && node backoff.mjs > waits-after.json && python3 chart.py waits-after.json", "5s"],
+      ["View", "waits-after.png /tmp/bench", "1s"],
+      ["Bash", "cd /tmp/bench && python3 - <<'EOF' import json; a=json.load(open('waits-before.json'))", "2s"],
+      ["Bash", "git add -A && git commit -m \"Cap jitter before the ceiling; add the 45s regression test\"", "1s"],
+      ["Bash", "npm test 2>&1 | tail -20; ls coverage | head", "28s"]
+    ]
+  },
+  "queue": [
+    { "text": "Also chart the p99 wait per attempt, not just the maximum, and add it to the PR description.", "photos": 0 },
+    { "text": "Rebase on main once the sync tests pass, then open the pull request as a draft.", "photos": 0 },
+    { "text": "Check the dead-letter queue handoff once more with a real 429 burst from the staging API. Screenshots attached.", "photos": 3 },
+    { "text": "Write the changelog entry for the retry change in the same tone as the last release notes.", "photos": 1 }
+  ],
+  "quotas": [
+    { "agent": "claude", "name": "Claude Code", "left": 44, "reset": "57m", "resetSeconds": 3420, "weekly": 71, "primaryLabel": "5-hour window", "secondaryLabel": "7-day pool" },
+    { "agent": "codex", "name": "Codex (OpenAI)", "left": 47, "reset": "1h 6m", "resetSeconds": 3960, "weekly": 63, "primaryLabel": "5-hour window", "secondaryLabel": "Weekly pool" },
+    { "agent": "gemini", "name": "Antigravity", "left": 1, "reset": "1h 6m", "resetSeconds": 3960, "weekly": 82, "primaryLabel": "Gemini pool", "secondaryLabel": "Claude / GPT pool" }
+  ],
+  "projects": [
+    { "id": "clanker", "name": "Clanker Controller", "icon": "/img/projects/clanker.svg", "branch": "wt/sync-retries", "current": true },
+    { "id": "visor", "name": "Visor", "icon": "/img/projects/visor.svg", "iconDark": "/img/projects/visor-dark.svg", "branch": "main" },
+    { "id": "portfolio", "name": "Portfolio 2026", "icon": "/img/projects/portfolio.svg", "branch": "main" }
+  ],
+  "recent": [
+    {
+      "project": "clanker",
+      "title": "Retry timing proof",
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "ago": "2 min ago",
+      "running": true,
+      "user": "Prove the retry timing with real numbers…",
+      "text": "Simulating 500 jobs against a rate-limited API…"
+    },
+    {
+      "project": "visor",
+      "title": "Overlay pin layout",
+      "agent": "codex",
+      "model": "GPT-6.1-Sol",
+      "ago": "15:31",
+      "user": "Keep pinned feedback cards inside the viewport",
+      "text": "Cards now clamp to viewport bounds with zero shift."
+    },
+    {
+      "project": "portfolio",
+      "title": "Case study layout",
+      "agent": "gemini",
+      "model": "Gemini 3.8 Flash",
+      "ago": "11:58",
+      "user": "Tighten the two-column project grid",
+      "text": "Two-column grid balanced, hero image leads cleanly."
+    },
+    {
+      "project": "clanker",
+      "title": "Worktree per chat",
+      "agent": "claude",
+      "model": "Claude Opus 5.5",
+      "ago": "Yesterday",
+      "user": "Isolate each active chat in its own git worktree",
+      "text": "Tests pass on three real repositories."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <circle cx="100" cy="100" r="100" fill="#ff5800" />
+  <text
+    x="100"
+    y="95"
+    text-anchor="middle"
+    dominant-baseline="central"
+    font-family="Arial Black, Helvetica Neue, Helvetica, Arial, sans-serif"
+    font-weight="900"
+    font-size="112"
+    letter-spacing="-4"
+    fill="#ffffff"
+  >AE</text>
+</svg>
