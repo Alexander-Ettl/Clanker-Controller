@@ -295,41 +295,39 @@
     .sync-btn[hidden] { display: none; }
 
     /* ============================================================
-       SLIDE 02 · v0.1 → v0.2 PROGRESS + ROADMAP
+       SLIDE 02 · v0.1 → v0.2: WHAT SHIPPED, AND EVERY COMMIT
        ============================================================ */
-    .s02-grid { height: 100%; min-height: 0; display: grid; grid-template-columns: 40% 1fr; gap: 3.4%; }
-    .s02-col { min-height: 0; display: flex; flex-direction: column; gap: 14px; }
-    .s02-lab { font: 600 clamp(9.5px, 0.8vw, 11px) var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
-    .s02-kpis { display: grid; grid-template-columns: 1fr 1fr; border-top: 2px solid var(--light); border-bottom: 1px solid var(--light-rule); }
-    .s02-kpi { padding: 12px 14px 12px 0; border-bottom: 1px solid var(--light-rule); cursor: default; }
-    .s02-kpi:nth-child(odd) { border-right: 1px solid var(--light-rule); }
-    .s02-kpi:nth-child(even) { padding-left: 14px; }
-    .s02-kpi:nth-last-child(-n+2) { border-bottom: 0; }
-    .s02-kpi b { display: block; font-size: clamp(22px, 2.5vw, 38px); font-weight: 900; letter-spacing: -0.05em; line-height: 1; }
-    .s02-kpi b i { font-style: normal; color: var(--light-soft); font-weight: 600; }
-    .s02-kpi b em { font-style: normal; color: var(--red); }
-    .s02-kpi span { display: block; margin-top: 5px; font: 500 clamp(9px, 0.74vw, 10.5px) var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--light-soft); }
-    .s02-ship { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; justify-content: space-between; }
-    .s02-ship-row { display: grid; grid-template-columns: 1fr; padding: 7px 0; border-top: 1px solid var(--light-rule); cursor: default; transition: background 0.14s, padding-left 0.15s; }
-    .s02-ship-row:hover { padding-left: 8px; background: rgba(242, 240, 232, 0.05); }
-    .s02-ship-row strong { font-size: clamp(12.5px, 1.05vw, 15px); font-weight: 700; letter-spacing: -0.015em; }
-    .s02-ship-row span { font-size: clamp(11px, 0.86vw, 12.5px); color: var(--light-soft); line-height: 1.35; }
-    .s02-next { display: flex; flex-direction: column; border: 1px solid var(--red); background: rgba(230, 57, 23, 0.07); padding: 14px 16px 12px; cursor: pointer; transition: background 0.14s; flex: 0 0 auto; }
-    .s02-next:hover { background: rgba(230, 57, 23, 0.12); }
-    .s02-next-head { display: flex; align-items: baseline; gap: 12px; }
-    .s02-next-head b { font-size: clamp(26px, 3vw, 44px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.95; color: var(--red); }
-    .s02-next-head span { font-size: clamp(13px, 1.15vw, 17px); font-weight: 700; }
-    .s02-next-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 10px; flex: 1 1 auto; min-height: 0; }
-    .s02-next-cols > div { border-top: 1px solid var(--light-rule-strong); padding-top: 8px; }
-    .s02-next-cols h4 { margin: 0 0 4px; font: 700 clamp(10px, 0.82vw, 11.5px) var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--light); }
-    .s02-next-cols p { margin: 0; font-size: clamp(11.5px, 0.95vw, 13.5px); line-height: 1.4; color: #cbc7be; }
-    .s02-road { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; justify-content: space-between; border-bottom: 1px solid var(--light-rule); }
-    .s02-step { flex: 1 1 0; align-items: center !important; display: grid; grid-template-columns: 74px 1fr; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--light-rule); cursor: pointer; transition: background 0.14s, padding-left 0.15s; }
-    .s02-step:hover { padding-left: 8px; background: rgba(242, 240, 232, 0.05); }
-    .s02-step b { font-size: clamp(16px, 1.55vw, 23px); font-weight: 900; letter-spacing: -0.04em; }
-    .s02-step strong { font-size: clamp(12.5px, 1.05vw, 15px); font-weight: 700; display: block; }
-    .s02-step p { margin: 1px 0 0; font-size: clamp(10.5px, 0.84vw, 12px); color: var(--light-soft); line-height: 1.35; }
-    .s02-step small { font: 500 clamp(9px, 0.72vw, 10.5px) var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--red); display: block; margin-top: 3px; line-height: 1.3; }
+    .rl-grid { height: 100%; min-height: 0; display: grid; grid-template-columns: 1fr 38%; gap: 3%; }
+    .rl-left { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+    .rl-kpis { flex: none; display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; border-top: 2px solid var(--light); border-bottom: 1px solid var(--light-rule); padding: 9px 0; }
+    .rl-kpis div { cursor: default; }
+    .rl-kpis b { display: block; font-size: clamp(18px, 2vw, 30px); font-weight: 900; letter-spacing: -0.045em; line-height: 1; white-space: nowrap; }
+    .rl-kpis b i { font-style: normal; color: var(--light-soft); font-weight: 600; }
+    .rl-kpis b em { font-style: normal; color: var(--red); }
+    .rl-kpis span { display: block; margin-top: 4px; font: 500 clamp(8.5px, 0.7vw, 10px) var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--light-soft); }
+    .rl-groups { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: auto; align-content: space-between; gap: 10px 22px; }
+    .rl-group { border-top: 1px solid var(--light-rule-strong); padding-top: 7px; }
+    .rl-group:last-child { grid-column: 1 / -1; }
+    .rl-wide ul { columns: 2; column-gap: 22px; }
+    .rl-wide li { break-inside: avoid; }
+    .rl-group:hover { border-top-color: var(--red); }
+    .rl-group h4 { margin: 0 0 4px; font: 700 clamp(10px, 0.82vw, 11.5px) var(--mono); letter-spacing: 0.09em; text-transform: uppercase; color: var(--red); }
+    .rl-group ul { margin: 0; padding: 0; list-style: none; }
+    .rl-group li { position: relative; padding-left: 11px; font-size: clamp(11px, 0.95vw, 13.8px); line-height: 1.38; color: #d9d6cd; margin-bottom: 3px; }
+    .rl-group li::before { content: ""; position: absolute; left: 0; top: 0.58em; width: 5px; height: 1px; background: var(--light-soft); }
+    .rl-group li code { color: #fff; }
+    .rl-right { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+    .rl-lab { flex: none; font: 600 clamp(9px, 0.76vw, 10.5px) var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
+    .rl-commits { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; border-top: 2px solid var(--light); border-bottom: 1px solid var(--light-rule); }
+    .rl-commit { display: grid; grid-template-columns: 38px 50px 1fr; gap: 6px; align-items: baseline; padding: 0 4px; flex: 1 1 0; min-height: 0; align-content: center; border-top: 1px solid var(--light-rule); cursor: pointer; transition: background 0.12s; }
+    .rl-commit:first-child { border-top: 0; }
+    .rl-commit:hover, .rl-commit:focus-visible { background: rgba(242, 240, 232, 0.07); outline: none; }
+    .rl-commit i { font: 500 9px var(--mono); font-style: normal; color: var(--light-soft); text-transform: uppercase; white-space: nowrap; }
+    .rl-commit b { font: 600 9.5px var(--mono); color: var(--red); }
+    .rl-commit span { font-size: clamp(10px, 0.8vw, 11.5px); color: #d9d6cd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .rl-commit:hover span { color: #fff; }
+    .rl-link { color: var(--light-soft); text-decoration: none; }
+    .rl-link:hover { color: var(--red); }
 
     /* ============================================================
        SLIDE 03 · ICON-ONLY 2x2 MATRICES
@@ -677,69 +675,73 @@
       </section>
 
       <!-- ============================================================
-           02 · PROGRESS: v0.1 → v0.2, WHAT v0.3 DELIVERS, ROADMAP TO v1.0
+           02 · WHAT SHIPPED: v0.1.1 → v0.2.0 (ONLY THIS STEP)
            ============================================================ -->
       <section class="slide theme-dark" data-title="v0.1 → v0.2" data-theme="dark">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">02 &middot; Progress &amp; Roadmap</div>
-              <h2 class="f-title">Seven days from v0.1 to v0.2<span class="dot-red">.</span></h2>
+              <div class="kicker">02 &middot; What shipped</div>
+              <h2 class="f-title">v0.1 to v0.2 in seven days<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">v0.1.1 &middot; 19 Nov &rarr; v0.2.0 &middot; 26 Nov 2026</span>
           </div>
 
           <div class="f-body">
-            <div class="s02-grid">
-              <div class="s02-col">
-                <div class="s02-lab">Shipped &middot; v0.1.1 &rarr; v0.2.0</div>
-                <div class="s02-kpis">
-                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · git v0.1.1..v0.2.0" data-tip-t="24 commits in 7 days" data-tip-b="217 files changed across ai-chat-panel, voice-router and the status-bar extension: +17,541 / −1,354 lines. Counted from the two release tags." data-tip-f="git diff --shortstat v0.1.1 v0.2.0"><b>24</b><span>commits &middot; 7 days</span></div>
-                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · git v0.1.1..v0.2.0" data-tip-t="+17.5k / −1.4k lines" data-tip-b="217 files changed. About 40% of the added lines (6,747) are in the test folder, including the UI tester." data-tip-f="git diff --shortstat v0.1.1 v0.2.0"><b>+17.5k</b><span>lines of code</span></div>
-                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · ai-chat-panel/lib" data-tip-t="98 → 125 runtime modules" data-tip-b="27 new modules: worktrees, headless runner, turn diff, loop command, find-in-chat, OOM guard, dictation socket, provider health and more." data-tip-f="git ls-tree v0.1.1 / v0.2.0"><b>98<i> &rarr; </i><em>125</em></b><span>runtime modules</span></div>
-                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · ai-chat-panel/test" data-tip-t="146 → 195 test files" data-tip-b="Windows and Ubuntu now both run the unit tests in CI. Browser and UI-tester scenarios run on top." data-tip-f="git ls-tree v0.1.1 / v0.2.0"><b>146<i> &rarr; </i><em>195</em></b><span>test files</span></div>
+            <div class="rl-grid">
+              <div class="rl-left">
+                <div class="rl-kpis">
+                  <div tabindex="0"><b>24</b><span>commits</span></div>
+                  <div tabindex="0"><b>269</b><span>files changed</span></div>
+                  <div tabindex="0"><b>+19.8k</b><span>lines added</span></div>
+                  <div tabindex="0"><b>98 <i>&rarr;</i> <em>125</em></b><span>runtime modules</span></div>
+                  <div tabindex="0"><b>146 <i>&rarr;</i> <em>195</em></b><span>test files</span></div>
                 </div>
-                <div class="s02-ship">
-                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Platform" data-tip-t="Linux and Kubuntu, with CI" data-tip-b="Dictation shortcut socket, Wayland-safe clipboard and keep-awake, Antigravity sign-in without the IDE, and an Ubuntu job next to the Windows one in CI." data-tip-f="docs/capabilities.md"><strong>Linux / Kubuntu support</strong><span>Dictation socket, sign-in without the IDE, Ubuntu CI</span></div>
-                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Agents" data-tip-t="A git worktree per chat" data-tip-b="/worktree new gives a chat its own branch, so two agents in one repository can no longer overwrite each other. Queued and scheduled turns follow it." data-tip-f="lib/chat-worktree.js"><strong>Worktree per chat</strong><span>Two agents, one repo, no overwrites</span></div>
-                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Scheduling" data-tip-t="Headless runner and /loop" data-tip-b="Due scheduled prompts run with the editor closed (opt-in timer, lock, project root kept). /loop 5m repeats a prompt on the scheduler queue with run and time bounds." data-tip-f="lib/headless-runner.js · lib/loop-command.js"><strong>Runs with the editor closed</strong><span>Headless scheduler plus <code>/loop 5m</code></span></div>
-                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Safety" data-tip-t="See and open what a turn changed" data-tip-b="Under each reply: N files changed +A −D, each opening the editor diff against the pre-turn copy. Undo turn was already there; now you can see what it would undo." data-tip-f="lib/turn-diff.js"><strong>Per-turn diff</strong><span>Every reply shows its changed files as a real diff</span></div>
-                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Polish & guards" data-tip-t="Halo look, find-in-chat, CLI drift guard" data-tip-b="Second appearance (Halo), windowed find-in-chat, a Linux out-of-memory guard that keeps VS Code alive, drag-and-drop, a weekly CLI flag check with fixture replay, and an off-by-default telemetry switch." data-tip-f="docs/capabilities.md"><strong>Halo look &middot; find-in-chat &middot; guards</strong><span>OOM guard, CLI-drift check, drag-and-drop</span></div>
+                <div class="rl-groups">
+                  <div class="rl-group" tabindex="0"><h4>Linux desktop</h4><ul><li>X11 + Wayland: notifications, chime, clipboard, mic</li><li>Kubuntu dev host, bash launchers, dictation shortcut</li><li>OOM guard keeps VS Code alive</li><li>No-Shift drag-and-drop; Agy sign-in without the IDE</li></ul></div>
+                  <div class="rl-group" tabindex="0"><h4>One repo, many agents</h4><ul><li>Git worktree per chat: <code>/worktree</code></li><li>Queued and headless turns follow its root</li><li>Signed-out CLI refuses cross-vendor tasks</li><li>Open Agy <code>/config</code>; deferred answers first</li></ul></div>
+                  <div class="rl-group" tabindex="0"><h4>Scheduling &amp; loops</h4><ul><li>Due prompts run with the editor closed</li><li><code>/loop 5m</code> repeats a prompt on the queue</li><li>Play button for a paused due queue</li><li>Old loop items parked for the redo</li></ul></div>
+                  <div class="rl-group" tabindex="0"><h4>Review &amp; safety</h4><ul><li>&ldquo;N files changed&rdquo; under each reply, as diffs</li><li>CLI drift guard: flags, weekly job, replay</li><li>A message for a silent turn</li><li>CLI telemetry switch, off by default</li></ul></div>
+                  <div class="rl-group" tabindex="0"><h4>Interface</h4><ul><li>Halo minimal theme</li><li>Find-in-chat that loads history on demand</li><li>Chat folders, context-reset dividers</li><li>Faster open: tool output loads on click</li></ul></div>
+                  <div class="rl-group" tabindex="0"><h4>Providers &amp; usage</h4><ul><li>Antigravity Claude/GPT quota parsing</li><li>Copilot usage, desktop-app updates</li><li>Claude update channel, local speech-to-text</li><li>Auto-router offline fallback fix</li></ul></div>
+                  <div class="rl-group rl-wide" tabindex="0"><h4>Tests &amp; docs</h4><ul><li>Ubuntu CI next to Windows</li><li>Stale browser tests refreshed</li><li>Capability list and Linux docs</li><li>Packaging audit, scrubbed fixtures</li></ul></div>
                 </div>
               </div>
-
-              <div class="s02-col">
-                <div class="s02-lab">Next &middot; what v0.3 delivers, then the road to v1.0</div>
-                <div class="s02-next" tabindex="0" data-jump="5" data-tip-k="v0.3 · Next release" data-tip-t="Whole UI, loops done right, tools to build v1" data-tip-b="The next release makes the product feel finished (UI + navigation that work), replaces today's loops with ones worth using, and adds what we need to build v1.0 with Clanker itself." data-tip-f="Click for UI comparison (Slide 05) →">
-                  <div class="s02-next-head"><b>v0.3</b><span>Working UI &middot; Loops v2 &middot; Dev tooling</span></div>
-                  <div class="s02-next-cols">
-                    <div>
-                      <h4>Whole UI</h4>
-                      <p>Flat chrome, right-edge magnifying dock, static report and tool cards, Codex thinking visible, non-code folders. Navigation must work.</p>
-                    </div>
-                    <div>
-                      <h4>Loops v2</h4>
-                      <p>Everyone talks about loops; nobody has got them right. Ours: reproduce before fixing, fix in a worktree, recheck, and always end on a stated outcome.</p>
-                    </div>
-                    <div>
-                      <h4>Dev features</h4>
-                      <p>A loop skill that drives v1 work, a parity spec of v0.3, and CLI replay tests. Clanker builds Clanker.</p>
-                    </div>
-                  </div>
-                </div>
-                <div class="s02-road">
-                  <div class="s02-step" tabindex="0" data-jump="8" data-tip-k="v0.4 · Proposed" data-tip-t="Rust clankerd core" data-tip-b="Move runs, queue and storage into a ~15 MB Rust daemon so chats, loops and schedules outlive the editor window. Loops v2 is designed to be window-free, which is why the core comes right after it." data-tip-f="Click for Rust stack (Slide 08) →"><b>v0.4</b><div><strong>Rust core</strong><p>Runs and loops survive closing the IDE</p><small>Gate: kill VS Code, run survives</small></div></div>
-                  <div class="s02-step" tabindex="0" data-jump="7" data-tip-k="v0.5 · Proposed" data-tip-t="Four clients on one core" data-tip-b="VS Code and Antigravity stay thin; add Android Studio (Kotlin + JCEF), Tauri v2 Standalone and a slim Phone Remote that talks to your PC's clankerd." data-tip-f="Click for architecture (Slide 07) →"><b>v0.5</b><div><strong>Four clients</strong><p>Android Studio, Tauri v2, Phone Remote</p><small>Gate: VS Code, JetBrains, phone in sync</small></div></div>
-                  <div class="s02-step" tabindex="0" data-jump="5" data-tip-k="v0.6 · Proposed" data-tip-t="Visual reports and polish" data-tip-b="Static, PowerPoint-style report components (KPI strip, bar chart, comparison table) rendered from fenced output, parsed tool cards for every provider, onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →"><b>v0.6</b><div><strong>Visual reports</strong><p>Static charts, tool cards, onboarding</p><small>Gate: same card on all 4 CLIs</small></div></div>
-                  <div class="s02-step" tabindex="0" data-jump="11" data-tip-k="v1.0 · Ship" data-tip-t="Real-hardware QA and release" data-tip-b="Human verification AI can't fake: KDE Wayland hotkey and mic, JCEF keyboard and paste, Windows named pipes, mobile reconnect, crash drills, ship-check." data-tip-f="Click for timeline (Slide 11) →"><b>v1.0</b><div><strong>QA &amp; ship</strong><p>Real hardware, crash drills, release</p><small>Gate: VS Code &middot; JB &middot; Tauri &middot; phone</small></div></div>
+              <div class="rl-right">
+                <div class="rl-lab">All 24 commits &middot; click one to open it</div>
+                <div class="rl-commits">
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/7ae564a" data-tip-k="7ae564a · 22 Nov" data-tip-t="Add Linux desktop support (X11/Wayland) and chat recovery" data-tip-b="Implements and verifies Linux counterparts for notifications, chimes, keep-awake (systemd-inhibit --what=sleep), X11/Wayland image and file clipboard (xclip/wl-copy), ffmpeg image shrinking, PulseAudio/PipeWire mic capture, MPRIS media pause, process-tree cleanup, /proc+ss Antigravity discovery (cha" data-tip-f="Click to open on GitHub ↗"><i>22 Nov</i><b>7ae564a</b><span>Add Linux desktop support (X11/Wayland) and chat recovery</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/3c6857c" data-tip-k="3c6857c · 24 Nov" data-tip-t="Plan the next work in TODO.md and add LINUX-01 for the Kubuntu move" data-tip-b="Adds the 2026-11-24 plan (DOCS-01, CI-01, PROVIDER-02, DIFF-01, WORKTREE-01, SCHED-01, deferred items) and a LINUX-01 item for making Linux the dev host." data-tip-f="Click to open on GitHub ↗"><i>24 Nov</i><b>3c6857c</b><span>Plan the next work in TODO.md and add LINUX-01 for the Kubuntu move</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/08d8a7c" data-tip-k="08d8a7c · 25 Nov" data-tip-t="Sign in to Antigravity without the IDE and open chats faster on Linux" data-tip-b="- Antigravity: the setup terminal runs bare `agy`, picks &quot;Google OAuth&quot; so the browser opens, watches `agy models` and closes itself once signed in. Adds the official Linux install line. The rail, popup and chat banner now offer the button. - Chat open: long tool output is sent as a preview and fetc" data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>08d8a7c</b><span>Sign in to Antigravity without the IDE and open chats faster on Linux</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/cf3aec4" data-tip-k="cf3aec4 · 25 Nov" data-tip-t="Find voice-router and Visor from the real path of a linked install" data-tip-b="A linked VS Code install runs from a symlink under ~/.vscode/extensions, so the sibling voice-router folder was never found and voice input failed." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>cf3aec4</b><span>Find voice-router and Visor from the real path of a linked install</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/a300bf8" data-tip-k="a300bf8 · 25 Nov" data-tip-t="Port launchers to bash, add a Linux dictation shortcut socket and Linux scratch paths" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>a300bf8</b><span>Port launchers to bash, add a Linux dictation shortcut socket and Linux scratch paths</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/27aa645" data-tip-k="27aa645 · 25 Nov" data-tip-t="Rewrite AGENTS.md and the publishing and development docs for Linux" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>27aa645</b><span>Rewrite AGENTS.md and the publishing and development docs for Linux</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/8660e08" data-tip-k="8660e08 · 25 Nov" data-tip-t="Adopt the Linux check scripts from the VM harness and run them against the real desktop" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>8660e08</b><span>Adopt the Linux check scripts from the VM harness and run them against the real desktop</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/cc787ca" data-tip-k="cc787ca · 25 Nov" data-tip-t="Run CI on Ubuntu too, show why tests skip, update the backlog" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>cc787ca</b><span>Run CI on Ubuntu too, show why tests skip, update the backlog</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/7031b65" data-tip-k="7031b65 · 25 Nov" data-tip-t="Document what Clanker already does and fix stale platform claims" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>7031b65</b><span>Document what Clanker already does and fix stale platform claims</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/688c463" data-tip-k="688c463 · 25 Nov" data-tip-t="Show what a turn changed under its reply and open each file as a diff" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>688c463</b><span>Show what a turn changed under its reply and open each file as a diff</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/06eba9e" data-tip-k="06eba9e · 25 Nov" data-tip-t="Add /loop to repeat a prompt on the scheduler queue" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>06eba9e</b><span>Add /loop to repeat a prompt on the scheduler queue</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/e2393ea" data-tip-k="e2393ea · 25 Nov" data-tip-t="Guard against CLI drift: flag check and weekly job, fixture replay harness, a message for a silent turn" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>e2393ea</b><span>Guard against CLI drift: flag check and weekly job, fixture replay harness, a message for a silent turn</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/bca335b" data-tip-k="bca335b · 25 Nov" data-tip-t="Add the git side of a worktree per chat, tested on real repositories" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>bca335b</b><span>Add the git side of a worktree per chat, tested on real repositories</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/ba34310" data-tip-k="ba34310 · 25 Nov" data-tip-t="Park the loop items until the loop redo" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>ba34310</b><span>Park the loop items until the loop redo</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/82fe217" data-tip-k="82fe217 · 25 Nov" data-tip-t="Run due scheduled prompts with the editor closed: headless runner, lock, opt-in timer" data-tip-b="The runner reads the same queue and chat store, runs each due turn through the stream engine in the chat&#x27;s project root and leaves the reply in the chat. An editor window and the runner take turns through small lock files. The timer (systemd --user or Task Scheduler) is installed only from a Command" data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>82fe217</b><span>Run due scheduled prompts with the editor closed: headless runner, lock, opt-in timer</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/2b0b307" data-tip-k="2b0b307 · 25 Nov" data-tip-t="Put a chat in its own git worktree: /worktree, a chip, one place that decides the working root" data-tip-b="The chat keeps its worktree record and ProjectRegistry.context turns it into the working root for turns, queued and scheduled prompts, the headless runner and the project terminal. New, status, diff, open and remove; a hint when another chat is running in the same project; clean worktrees go with a " data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>2b0b307</b><span>Put a chat in its own git worktree: /worktree, a chip, one place that decides the working root</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/b142742" data-tip-k="b142742 · 25 Nov" data-tip-t="Refuse a cross-vendor task for a signed-out CLI at once, using the sidebar&#x27;s own fault text" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>b142742</b><span>Refuse a cross-vendor task for a signed-out CLI at once, using the sidebar&#x27;s own fault text</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/3c5c1d2" data-tip-k="3c5c1d2 · 25 Nov" data-tip-t="Ship the Linux dictation shortcut script with the package; record the packaging audit" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>3c5c1d2</b><span>Ship the Linux dictation shortcut script with the package; record the packaging audit</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/34240b9" data-tip-k="34240b9 · 25 Nov" data-tip-t="Bring stale browser tests back in line with the current UI; make the interface tester survive a scenario that cannot be set up" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>34240b9</b><span>Bring stale browser tests back in line with the current UI; make the interface tester survive a scenario that cannot be set up</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/fbecd51" data-tip-k="fbecd51 · 25 Nov" data-tip-t="Add an off-by-default CLI telemetry switch" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>25 Nov</i><b>fbecd51</b><span>Add an off-by-default CLI telemetry switch</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/83feb0d" data-tip-k="83feb0d · 26 Nov" data-tip-t="Add Halo theme, windowed find-in-chat, Linux OOM guard, drag-and-drop, and quota/update fixes" data-tip-b="- Halo minimal theme, chat folders, context reset dividers, desktop app updates, Copilot usage, and Local STT - Windowed find-in-chat with on-demand history loading and reveal fixes - Linux OOM guard (systemd drop-ins, oom_score_adj shielding, memory wait) - Linux drag-and-drop without Shift (Dolphi" data-tip-f="Click to open on GitHub ↗"><i>26 Nov</i><b>83feb0d</b><span>Add Halo theme, windowed find-in-chat, Linux OOM guard, drag-and-drop, and quota/update fixes</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/68a91a6" data-tip-k="68a91a6 · 26 Nov" data-tip-t="Add Open Agy /config button, prioritize deferred question answers, and fix Windows CI" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>26 Nov</i><b>68a91a6</b><span>Add Open Agy /config button, prioritize deferred question answers, and fix Windows CI</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/9330b13" data-tip-k="9330b13 · 26 Nov" data-tip-t="Release v0.2.0" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>26 Nov</i><b>9330b13</b><span>Release v0.2.0</span></div>
+                    <div class="rl-commit" tabindex="0" data-url="https://github.com/Alexander-Ettl/Clanker-Controller/commit/002399f" data-tip-k="002399f · 26 Nov" data-tip-t="Fix VS Code Marketplace usage package name and document CI release wait rule" data-tip-b="No further description in the commit." data-tip-f="Click to open on GitHub ↗"><i>26 Nov</i><b>002399f</b><span>Fix VS Code Marketplace usage package name and document CI release wait rule</span></div>
                 </div>
               </div>
             </div>
           </div>
 
           <div class="f-foot">
-            <span>v0.4&ndash;v0.6 are a proposal for Jonas to push on</span>
-            <span>Numbers from git tags v0.1.1 and v0.2.0</span>
+            <span>Source: git tags v0.1.1 and v0.2.0</span>
+            <a class="rl-link" href="https://github.com/Alexander-Ettl/Clanker-Controller/compare/v0.1.1...v0.2.0" target="_blank" rel="noopener">Full changelog on GitHub &nearr;</a>
           </div>
         </div>
       </section>
