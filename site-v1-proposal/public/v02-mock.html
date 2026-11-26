@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker Controller v0.2 — static mock (worst case)</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <!--
+    A STATIC MOCK of how Clanker Controller v0.2 looks in a busy session. It is not the product's code: plain HTML and CSS drawn
+    to resemble it, with invented content. Every hover works; nothing happens on click.
+  -->
+  <style>
+    :root {
+      --bg: #0e0f13; --charcoal: #1a1b21; --ink: #ecebe7; --soft: #a5a5a9; --mute: #6c6d72;
+      --line: rgba(255, 255, 255, 0.1); --line2: rgba(255, 255, 255, 0.18);
+      --claude: #d97757; --codex: #8f84ff; --gemini: #3ea8ec; --amber: #f0a24b; --red: #ff5a3c; --ok: #3fcf8e;
+      --sans: "Noto Sans", "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.5 var(--sans); overflow: hidden; -webkit-font-smoothing: antialiased; }
+    .app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 92px; }
+    .chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+
+    /* ---------- transcript ---------- */
+    .transcript { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 18px 14px 40px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent; position: relative; }
+    .turn { position: relative; padding-bottom: 20px; }
+    .turn::before { content: ""; position: absolute; left: -26px; top: 6px; bottom: -6px; width: 2px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), var(--tl, rgba(255, 255, 255, 0.16))); border-radius: 2px; }
+    .turn::after { content: ""; position: absolute; left: -31px; top: 0; width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.38); background: var(--bg); }
+    .turn .end { position: absolute; left: -31px; bottom: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--tl, #888); }
+    .t-claude { --tl: #8b5d4a; } .t-codex { --tl: #5b4d96; } .t-gemini { --tl: #2c6b94; }
+
+    .user { display: flex; justify-content: flex-end; margin-bottom: 18px; position: relative; }
+    .bubble { position: relative; max-width: 86%; padding: 8px 12px; border-radius: 12px; background: #17181e; border: 1px solid var(--line2); color: #d8d8da; font-size: 12.5px; line-height: 1.45; transition: border-color 0.16s, background 0.16s; }
+    .bubble::after { content: ""; position: absolute; right: 12px; bottom: -6px; width: 10px; height: 10px; background: #17181e; border-right: 1px solid var(--line2); border-bottom: 1px solid var(--line2); transform: rotate(45deg) skew(10deg, 10deg); transition: border-color 0.16s; }
+    .user:hover .bubble { border-color: rgba(255, 255, 255, 0.34); background: #1c1d24; }
+    .user:hover .bubble::after { border-color: rgba(255, 255, 255, 0.34); background: #1c1d24; }
+    /* time / copy / revert dock that drips out from under your message on hover */
+    .udock { position: absolute; right: 18px; top: calc(100% - 4px); display: flex; gap: 10px; align-items: center; padding: 4px 10px 4px; border-radius: 0 0 11px 11px; background: #1c1d24; border: 1px solid rgba(255, 255, 255, 0.34); border-top: 0; font-size: 10.5px; color: var(--soft); opacity: 0; transform: translateY(-6px) scaleY(0.6); transform-origin: top; pointer-events: none; transition: opacity 0.16s, transform 0.2s cubic-bezier(0.34, 1.36, 0.64, 1); z-index: 3; }
+    .user:hover .udock { opacity: 1; transform: none; pointer-events: auto; }
+    .udock svg { width: 12px; height: 12px; }
+
+    .who { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 600; color: #c9c9cc; margin-bottom: 5px; }
+    .who img { width: 13px; height: 13px; display: block; }
+    .who .worked { font-weight: 400; color: var(--mute); }
+    .meta-line { color: var(--soft); font-size: 11.5px; margin: 6px 0; }
+    .steps { display: inline-flex; align-items: center; gap: 4px; color: var(--soft); cursor: default; padding: 2px 6px 2px 0; border-radius: 6px; transition: color 0.14s; }
+    .steps:hover { color: var(--ink); }
+    .steps svg { width: 9px; height: 9px; transition: transform 0.16s; }
+    .steps:hover svg { transform: translateX(2px); }
+    .prose { color: #dcdce0; font-size: 12.5px; line-height: 1.55; }
+    .prose p { margin: 0 0 8px; }
+    .prose code { font: 11.5px var(--mono); background: rgba(255, 255, 255, 0.07); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+    .foot { display: flex; align-items: center; gap: 10px; color: var(--mute); font-size: 10.5px; margin-top: 4px; }
+    .foot svg { width: 12px; height: 12px; transition: color 0.14s; }
+    .foot span.ic:hover svg, .foot span.tx:hover { color: var(--ink); }
+    .foot .tx { transition: color 0.14s; }
+
+    /* ---------- the long tool list of a worst-case turn ---------- */
+    .tools { margin: 8px 0 12px; border: 1px solid var(--line2); border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.015); }
+    .tool { display: grid; grid-template-columns: 24px auto minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 0 12px 0 8px; min-height: 36px; border-top: 1px solid var(--line); color: var(--soft); font-size: 12px; transition: background 0.14s; cursor: default; position: relative; }
+    .tool:first-child { border-top: 0; }
+    .tool:hover { background: rgba(255, 255, 255, 0.055); }
+    .tool i { width: 22px; height: 22px; border-radius: 5px; background: rgba(255, 255, 255, 0.06); display: grid; place-items: center; color: var(--soft); font-style: normal; }
+    .tool i svg { width: 12px; height: 12px; }
+    .tool b { color: #e2e2e5; font-weight: 700; }
+    .tool code { font: 11.5px var(--mono); color: #b8b8be; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
+    .tool em { font-style: normal; color: var(--mute); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    .tool:hover code { color: #e6e6e9; }
+    .tool.fail i { background: rgba(255, 90, 60, 0.16); color: var(--red); }
+    .tool.fail em::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 8px rgba(255, 90, 60, 0.7); margin-right: 8px; }
+    .tool.fail { background: rgba(255, 90, 60, 0.045); }
+    /* the full command shows in a tip under the row on hover */
+    .tool .full { position: absolute; left: 36px; right: 8px; top: calc(100% - 2px); z-index: 6; padding: 8px 10px; border-radius: 8px; background: #14151a; border: 1px solid var(--line2); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6); font: 11px/1.5 var(--mono); color: #d6d6da; white-space: pre-wrap; word-break: break-all; opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity 0.14s, transform 0.16s; }
+    .tool:hover .full { opacity: 1; transform: none; }
+    .tool:nth-last-child(-n+3) .full { top: auto; bottom: calc(100% - 2px); }
+
+    .thinking { display: inline-flex; align-items: center; gap: 10px; margin: 2px 0 8px; padding: 6px 16px 6px 8px; border-radius: 999px; border: 1px solid var(--line2); background: rgba(255, 255, 255, 0.03); color: var(--soft); font-size: 12.5px; transition: border-color 0.16s, background 0.16s; cursor: default; }
+    .thinking:hover { border-color: rgba(255, 255, 255, 0.32); background: rgba(255, 255, 255, 0.06); }
+    .orb { width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle at 36% 32%, #fff4ec 0%, #e98a64 28%, #7c3a24 62%, #2a1a14 100%); box-shadow: 0 0 14px rgba(233, 138, 100, 0.55); animation: orb 2.6s ease-in-out infinite; }
+    @keyframes orb { 50% { transform: scale(1.14); box-shadow: 0 0 20px rgba(233, 138, 100, 0.8); } }
+    .thinking b { font-weight: 500; color: #cfcfd3; }
+    .thinking small { font-size: 12px; color: var(--mute); }
+
+    /* ---------- queue + composer (the dock) ---------- */
+    .dockzone { flex: none; padding: 0 12px 12px 12px; position: relative; }
+    .qstrip { border-radius: 18px; background: linear-gradient(180deg, rgba(46, 48, 56, 0.55), rgba(26, 27, 33, 0.9)); border: 1px solid var(--line2); padding: 8px 10px 10px; margin-bottom: -10px; padding-bottom: 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); max-height: 188px; overflow-y: auto; scrollbar-width: thin; }
+    .qhead { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px 7px; font: 600 11px var(--sans); color: var(--soft); }
+    .qhead .pause { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 6px; transition: background 0.14s, color 0.14s; }
+    .qhead .pause:hover { background: rgba(255, 255, 255, 0.1); color: var(--ink); }
+    .qrow { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 6px; padding: 7px 8px 6px 4px; margin-bottom: 6px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.035); transition: border-color 0.14s, background 0.14s; cursor: default; }
+    .qrow:hover { border-color: rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.07); }
+    .qrow .n { grid-row: 1 / 3; align-self: center; text-align: center; font: 600 10px var(--sans); color: var(--mute); line-height: 1.2; }
+    .qrow .n u { display: block; text-decoration: none; opacity: 0.7; font-size: 9px; }
+    .qtext { font-size: 12.5px; color: #dcdce0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .qmeta { display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--soft); }
+    .qmeta .model { color: var(--amber); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+    .qmeta .model img { width: 13px; }
+    .qmeta .acts { margin-left: auto; display: flex; gap: 14px; }
+    .qmeta .acts svg { width: 14px; height: 14px; color: #8f8f95; transition: color 0.14s, transform 0.14s; }
+    .qmeta .acts svg:hover { color: var(--ink); transform: scale(1.18); }
+    .qmeta .acts .go { color: #3ea8ec; }
+    .composer { position: relative; z-index: 2; border-radius: 22px; background: linear-gradient(180deg, rgba(48, 50, 58, 0.78), rgba(28, 29, 36, 0.92)); border: 1px solid var(--line2); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2); padding: 12px 14px 9px 16px; }
+    .composer .ph { color: #8c8c90; font-size: 13.5px; }
+    .cbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+    .cl, .cr { display: flex; align-items: center; gap: 4px; }
+    .cbtn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 9px; color: var(--soft); font-size: 12px; transition: background 0.14s, color 0.14s; cursor: default; white-space: nowrap; }
+    .cbtn:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+    .cbtn img { width: 14px; }
+    .cbtn svg { width: 15px; height: 15px; }
+    .cbtn.perm { color: var(--amber); }
+    .cbtn.perm:hover { background: rgba(240, 162, 75, 0.12); color: var(--amber); }
+    .stop { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff7a60, #e63a22); border: 1px solid rgba(255, 255, 255, 0.35); display: grid; place-items: center; box-shadow: 0 0 0 0 rgba(255, 90, 60, 0.5); transition: transform 0.14s, box-shadow 0.2s; }
+    .stop:hover { transform: scale(1.08); box-shadow: 0 0 0 5px rgba(255, 90, 60, 0.22); }
+    .stop i { width: 11px; height: 11px; border-radius: 2px; background: #fff; display: block; }
+
+    /* ---------- the right rail ---------- */
+    .rail { position: relative; border-left: 1px solid var(--line); padding: 10px 0 14px; display: flex; flex-direction: column; align-items: center; gap: 7px; overflow-y: auto; overflow-x: visible; scrollbar-width: none; z-index: 4; }
+    .rail::-webkit-scrollbar { display: none; }
+    .rbtn { width: 38px; height: 38px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.22); background: radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02) 60%), #14151a; box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.16); display: grid; place-items: center; color: #c8c8cc; position: relative; flex: none; transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s, color 0.16s, box-shadow 0.16s; cursor: default; }
+    .rbtn svg { width: 17px; height: 17px; }
+    .rbtn:hover { transform: translateY(-1px) scale(1.1); border-color: rgba(255, 255, 255, 0.5); color: #fff; box-shadow: 0 10px 22px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+    .rbtn.update { color: #ff7a45; }
+    .rlab { font: 700 9px var(--sans); letter-spacing: 0.16em; text-transform: uppercase; color: #c9c9cc; margin: 8px 0 2px; }
+
+    .ring { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; cursor: default; }
+    .ring svg.arc { width: 46px; height: 46px; transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
+    .ring:hover svg.arc { transform: scale(1.12); }
+    .ring .mark { position: absolute; top: 12px; width: 22px; height: 22px; display: grid; place-items: center; }
+    .ring .mark img { width: 15px; }
+    .ring b { font: 700 10.5px var(--sans); color: #e9e9ec; }
+    .ring small { font: 400 9.5px var(--sans); color: #8d8e94; }
+    .ring.low b { color: #5ec8ff; }
+    /* hover: the ring opens into a pill of rows toward the chat */
+    .pill { position: fixed; right: 100px; top: 50%; width: 214px; padding: 10px 12px; border-radius: 13px; background: rgba(22, 23, 29, 0.97); border: 1px solid var(--line2); box-shadow: -14px 14px 36px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12); font-size: 11.5px; color: var(--soft); opacity: 0; transform: translate(10px, -50%) scale(0.94); transform-origin: right center; pointer-events: none; transition: opacity 0.14s, transform 0.2s cubic-bezier(0.34, 1.36, 0.64, 1); z-index: 20; }
+    .ring:hover .pill { opacity: 1; transform: translate(0, -50%); }
+    .pill strong { color: var(--ink); display: block; margin-bottom: 6px; }
+    .pill .row { display: flex; justify-content: space-between; padding: 2px 0; }
+    .pill .row b { font: 500 11px var(--mono); color: var(--ink); }
+    .pill .meter { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); margin: 4px 0 7px; overflow: hidden; }
+    .pill .meter i { display: block; height: 100%; border-radius: 2px; background: var(--c, var(--claude)); }
+
+    .pgroup { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 5px; border-radius: 22px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07); flex: none; }
+    .ptile { width: 40px; height: 40px; border-radius: 12px; background: #14151a; border: 1px solid rgba(255, 255, 255, 0.2); display: grid; place-items: center; font: 700 14px var(--sans); position: relative; transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s, box-shadow 0.16s; cursor: default; }
+    .ptile:hover { transform: scale(1.12); border-color: rgba(255, 255, 255, 0.5); box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55); }
+    .ptile.cur { border: 2px solid #f2f0e8; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.1), 0 0 18px rgba(177, 156, 255, 0.35); background: #0b0b0e; }
+    .ptile img { width: 22px; }
+    .ptile.fr { color: #b79bff; } .ptile.ls { color: #5ec8ff; }
+    .ptile svg { width: 17px; height: 17px; color: #bdbdc2; }
+    .tip { position: fixed; right: 100px; top: 50%; white-space: nowrap; padding: 6px 11px; border-radius: 9px; background: rgba(22, 23, 29, 0.97); border: 1px solid var(--line2); font: 500 11.5px var(--sans); color: var(--ink); box-shadow: -10px 12px 28px rgba(0, 0, 0, 0.6); opacity: 0; transform: translate(8px, -50%); pointer-events: none; transition: opacity 0.12s, transform 0.16s; z-index: 20; }
+    .ptile:hover .tip, .rbtn:hover .tip, .recent:hover .tip { opacity: 1; transform: translate(0, -50%); }
+    .rbtn .tip { right: 48px; }
+
+    .recent { position: relative; width: 52px; display: flex; flex-direction: column; align-items: center; gap: 3px; flex: none; cursor: default; }
+    .rtile { width: 44px; height: 44px; border-radius: 13px 13px 13px 4px; background: #14151a; border: 1px solid rgba(255, 255, 255, 0.2); display: grid; place-items: center; font: 700 13px var(--sans); position: relative; transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s, box-shadow 0.16s; }
+    .recent:hover .rtile { transform: scale(1.1); border-color: rgba(255, 255, 255, 0.5); box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55); }
+    .rtile img { width: 22px; }
+    .rtile .badge { position: absolute; left: -5px; bottom: -5px; width: 17px; height: 17px; border-radius: 50%; background: #1b1c22; border: 1px solid var(--line2); display: grid; place-items: center; color: #cfcfd3; }
+    .rtile .badge svg { width: 10px; height: 10px; }
+    .rtile .dot { position: absolute; right: -4px; top: -4px; width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff9a7a, #d9472b); border: 2px solid var(--bg); }
+    .recent small { font: 400 10px var(--sans); color: #8d8e94; }
+    .peek { position: fixed; right: 100px; top: 0; width: 232px; padding: 10px 12px; border-radius: 14px 14px 4px 14px; background: rgba(22, 23, 29, 0.97); border: 1px solid var(--line2); box-shadow: -14px 14px 36px rgba(0, 0, 0, 0.65); opacity: 0; transform: translateX(14px) scale(0.96); transform-origin: right top; pointer-events: none; transition: opacity 0.14s, transform 0.2s cubic-bezier(0.34, 1.36, 0.64, 1); z-index: 20; }
+    .recent:hover .peek { opacity: 1; transform: none; }
+    .peek strong { display: block; font-size: 12px; color: var(--ink); margin-bottom: 4px; }
+    .peek p { margin: 0; font-size: 11px; line-height: 1.4; color: var(--soft); }
+    .peek .pf { margin-top: 6px; font: 400 10px var(--mono); color: var(--mute); display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <main class="chat">
+      <div class="transcript" id="tr">
+
+        <!-- turn 1 -->
+        <section class="turn t-claude">
+          <div class="user"><div class="bubble">The sync worker drops jobs when the API rate-limits. Add retries with backoff and cover it with tests.</div>
+            <div class="udock"><span>07:46</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H7"/></svg></div></div>
+          <div class="who"><img src="/img/logos/claude.svg" alt="" />Claude Opus 5.5</div>
+          <div class="meta-line">Worked for 3m</div>
+          <div class="meta-line"><span class="steps">2 steps <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg></span></div>
+          <div class="prose"><p>Retries now use exponential backoff with jitter, capped at 30 seconds. A 429 honours <code>Retry-After</code>, and a job that exhausts its attempts goes to the dead-letter queue instead of vanishing.</p></div>
+          <div class="foot"><span class="tx">07:49</span><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg></span></div>
+          <i class="end"></i>
+        </section>
+
+        <!-- turn 2 -->
+        <section class="turn t-codex">
+          <div class="user"><div class="bubble">Codex, review that diff before I merge.</div>
+            <div class="udock"><span>07:52</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H7"/></svg></div></div>
+          <div class="who"><img src="/img/logos/codex.svg" alt="" />GPT-6.1-Sol</div>
+          <div class="meta-line">Worked for 3m</div>
+          <div class="prose"><p>One real problem: the jitter is applied after the cap, so the last retry can wait 45 seconds. Move it before the cap. Everything else holds, and the new tests cover the 429 path.</p></div>
+          <div class="foot"><span class="tx">07:55</span><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg></span></div>
+          <i class="end"></i>
+        </section>
+
+        <!-- turn 3 -->
+        <section class="turn t-gemini">
+          <div class="user"><div class="bubble">Gemini, write the changelog entry.</div>
+            <div class="udock"><span>07:56</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H7"/></svg></div></div>
+          <div class="who"><img src="/img/logos/antigravity.svg" alt="" />Gemini 3.8 Flash</div>
+          <div class="meta-line">Worked for 1m</div>
+          <div class="prose"><p><b>Fixed:</b> the sync worker no longer drops jobs under API rate limits. Failed jobs retry with capped exponential backoff and land in the dead-letter queue after the last attempt.</p></div>
+          <div class="foot"><span class="tx">07:58</span><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg></span></div>
+          <i class="end"></i>
+        </section>
+
+        <!-- turn 4: the worst case, still running -->
+        <section class="turn t-claude" style="padding-bottom: 6px">
+          <div class="user"><div class="bubble">Prove the retry timing with real numbers: simulate 500 jobs against a rate-limited API, chart the wait times, and add a regression test for the 45-second case.</div>
+            <div class="udock"><span>08:03</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H7"/></svg></div></div>
+          <div class="who"><img src="/img/logos/claude.svg" alt="" />Claude Sonnet 5.5 <span class="worked">· working</span></div>
+          <div class="tools" id="tools"></div>
+          <div class="thinking"><span class="orb"></span><b>Thinking</b><small>8m</small><small>·&nbsp; 343k / 1.0M Token Context</small></div>
+        </section>
+      </div>
+
+      <div class="dockzone">
+        <div class="qstrip">
+          <div class="qhead"><span>4 queued · sends after this turn</span><span class="pause"><svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><rect x="1.5" y="1" width="2.4" height="8" rx="0.8"/><rect x="6.1" y="1" width="2.4" height="8" rx="0.8"/></svg></span></div>
+          <div id="queue"></div>
+        </div>
+        <div class="composer">
+          <div class="ph">Ask anything, @ to mention, / for actions</div>
+          <div class="cbar">
+            <div class="cl">
+              <span class="cbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg></span>
+              <span class="cbtn"><img src="/img/logos/claude.svg" alt="" />Claude Sonnet High<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="width:9px"><path d="M2.5 7.5 6 4l3.5 3.5"/></svg></span>
+              <span class="cbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5.2" width="10" height="7.2" rx="2.2"/><path d="M8 2.6v2.6M6 8.5h.01M10 8.5h.01"/></svg>2</span>
+              <span class="cbtn perm"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.2" cy="10.8" r="2.4"/><path d="M7 9 13 3M11 5l1.6 1.6"/></svg>Full Access</span>
+            </div>
+            <div class="cr">
+              <span class="cbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.3"/></svg></span>
+              <span class="cbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h7M2.5 12h5M12 9.5v4M10 11.5h4"/></svg></span>
+              <span class="cbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="6" y="2" width="4" height="8" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2"/></svg></span>
+              <span class="stop"><i></i></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <aside class="rail">
+      <span class="rbtn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5a2.5 2.5 0 0 1 2.5-2.5h4M16.5 11v2.5a2.5 2.5 0 0 1-2.5 2.5H8l-3 2.5V16"/><path d="M14.5 2.5v5M12 5h5"/></svg><span class="tip">New chat</span></span>
+      <span class="rbtn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.5H5.5A1.5 1.5 0 0 0 4 6v8.5A1.5 1.5 0 0 0 5.5 16H14a1.5 1.5 0 0 0 1.5-1.5V12"/><path d="M11 4h5v5M16 4l-6.5 6.5"/></svg><span class="tip">Open in editor</span></span>
+      <span class="rbtn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10a6.5 6.5 0 1 0 2-4.7L3.5 7.3"/><path d="M3.5 3.5v3.8h3.8M10 6.5V10l2.5 1.5"/></svg><span class="tip">Scheduled prompts</span></span>
+      <span class="rbtn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9" cy="9" r="5.2"/><path d="m13 13 3.5 3.5"/></svg><span class="tip">Find in chat</span></span>
+      <span class="rbtn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 8.5A6.5 6.5 0 0 0 4.7 6M4 11.5A6.5 6.5 0 0 0 15.3 14"/><path d="M4.5 3v3.2h3.2M15.5 17v-3.2h-3.2"/></svg><span class="tip">Update CLIs</span></span>
+      <span class="rbtn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M5 5l1.4 1.4M13.6 13.6 15 15M15 5l-1.4 1.4M6.4 13.6 5 15"/></svg><span class="tip">Settings</span></span>
+      <span class="rbtn update"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16V4M5 9l5-5 5 5"/></svg><span class="tip">Update available</span></span>
+
+      <div class="rlab">Usage</div>
+      <div class="ring">
+        <svg class="arc" viewBox="0 0 46 46"><circle cx="23" cy="23" r="19" fill="#14151a"/><circle cx="23" cy="23" r="19" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="4"/><circle cx="23" cy="23" r="19" fill="none" stroke="#d9794f" stroke-width="4" stroke-linecap="round" stroke-dasharray="52.5 119.4" transform="rotate(-90 23 23)"/><circle cx="23" cy="23" r="13" fill="none" stroke="rgba(217,121,79,.35)" stroke-width="2" stroke-dasharray="30 82" transform="rotate(-90 23 23)"/></svg>
+        <span class="mark"><img src="/img/logos/claude.svg" alt="" /></span><b>44%</b><small>57m</small>
+        <div class="pill"><strong>Claude Code</strong><div class="row"><span>5-hour window</span><b>44% left</b></div><div class="meter"><i style="width:44%"></i></div><div class="row"><span>Weekly</span><b>71% left</b></div><div class="meter"><i style="width:71%"></i></div><div class="row"><span>Resets in</span><b>57m</b></div></div>
+      </div>
+      <div class="ring">
+        <svg class="arc" viewBox="0 0 46 46"><circle cx="23" cy="23" r="19" fill="#14151a"/><circle cx="23" cy="23" r="19" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="4"/><circle cx="23" cy="23" r="19" fill="none" stroke="#8f84ff" stroke-width="4" stroke-linecap="round" stroke-dasharray="56 119.4" transform="rotate(-90 23 23)"/><circle cx="23" cy="23" r="13" fill="none" stroke="rgba(143,132,255,.35)" stroke-width="2" stroke-dasharray="35 82" transform="rotate(-90 23 23)"/></svg>
+        <span class="mark"><img src="/img/logos/codex.svg" alt="" /></span><b>47%</b><small>1h 6m</small>
+        <div class="pill"><strong>Codex</strong><div class="row"><span>5-hour window</span><b>47% left</b></div><div class="meter"><i style="width:47%;--c:#8f84ff"></i></div><div class="row"><span>Weekly</span><b>63% left</b></div><div class="meter"><i style="width:63%;--c:#8f84ff"></i></div><div class="row"><span>Resets in</span><b>1h 6m</b></div></div>
+      </div>
+      <div class="ring low">
+        <svg class="arc" viewBox="0 0 46 46"><circle cx="23" cy="23" r="19" fill="#14151a"/><circle cx="23" cy="23" r="19" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="4"/><circle cx="23" cy="23" r="19" fill="none" stroke="#3ea8ec" stroke-width="4" stroke-linecap="round" stroke-dasharray="1.6 119.4" transform="rotate(-90 23 23)"/><circle cx="23" cy="23" r="13" fill="none" stroke="rgba(62,168,236,.35)" stroke-width="2" stroke-dasharray="48 82" transform="rotate(-90 23 23)"/></svg>
+        <span class="mark"><img src="/img/logos/antigravity.svg" alt="" /></span><b>1%</b><small>1h 6m</small>
+        <div class="pill"><strong>Antigravity</strong><div class="row"><span>Gemini pool</span><b>1% left</b></div><div class="meter"><i style="width:1%;--c:#3ea8ec"></i></div><div class="row"><span>Claude / GPT pool</span><b>82% left</b></div><div class="meter"><i style="width:82%;--c:#3ea8ec"></i></div><div class="row"><span>Resets in</span><b>1h 6m</b></div></div>
+      </div>
+
+      <div class="rlab">Project</div>
+      <div class="pgroup">
+        <span class="ptile cur"><img src="/img/logos/clanker.svg" alt="" /><span class="tip">Clanker Controller</span></span>
+        <span class="ptile fr">FR<span class="tip">Freelance Rebuild</span></span>
+        <span class="ptile ls">LS<span class="tip">Lisbon Trip (non-code)</span></span>
+        <span class="ptile"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg><span class="tip">All projects</span></span>
+      </div>
+
+      <div class="rlab">Recent</div>
+      <div class="recent"><span class="rtile"><img src="/img/logos/clanker.svg" alt="" /><span class="badge"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/></svg></span><span class="dot"></span></span><small>2 min ago</small>
+        <div class="peek"><strong>Retry timing proof</strong><p>Simulating 500 jobs against a rate-limited API…</p><div class="pf"><span>Claude Sonnet 5.5</span><span>working</span></div></div></div>
+      <div class="recent"><span class="rtile" style="color:#b79bff">FR</span><small>15:31</small>
+        <div class="peek"><strong>Landing page copy</strong><p>Three headline options, shortest first.</p><div class="pf"><span>GPT-6.1-Sol</span><span>15:31</span></div></div></div>
+      <div class="recent"><span class="rtile" style="color:#5ec8ff">LS</span><small>11:58</small>
+        <div class="peek"><strong>Flights to Lisbon</strong><p>Three options, cheapest €142, fastest 2h 50m.</p><div class="pf"><span>Gemini 3.8 Flash</span><span>11:58</span></div></div></div>
+      <div class="recent"><span class="rtile"><img src="/img/logos/clanker.svg" alt="" /></span><small>Yesterday</small>
+        <div class="peek"><strong>Worktree per chat</strong><p>Tests pass on three real repositories.</p><div class="pf"><span>Claude Opus 5.5</span><span>Yesterday</span></div></div></div>
+    </aside>
+  </div>
+
+  <script>
+    // Data for the repeated rows (kept here so the markup above stays readable).
+    const play = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 4.5 3.5 3.5-3.5 3.5M8.5 12h4"/></svg>';
+    const eye = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>';
+    const tools = [
+      ['Run', "rg -n \"retryAfter|jitter\" src/sync test/sync | head -40", '1s', 'rg -n "retryAfter|jitter" src/sync test/sync | head -40'],
+      ['Run', "cat > /tmp/bench/backoff.mjs <<'EOF' import { backoff } from '../../src/sync/back…", '4s', "cat > /tmp/bench/backoff.mjs <<'EOF'\nimport { backoff } from '../../src/sync/backoff.js';\nconst waits = Array.from({ length: 500 }, (_, i) => backoff(i % 7, { cap: 30_000, jitter: 'full' }));\nconsole.log(JSON.stringify(waits.sort((a, b) => a - b).filter((_, i) => i % 50 === 0)));\nEOF"],
+      ['Run', "node /tmp/bench/backoff.mjs | python3 -c 'import json,sys; w=json.load(sys.stdin); print(max(w))'", '2s', ''],
+      ['Run', "cd /tmp/bench && python3 chart.py waits.json && python3 summary.py waits.json | column -t", '5s', ''],
+      ['View', 'waits-before.png /tmp/bench', '1s', ''],
+      ['Run', "sed -n 40,95p src/sync/backoff.ts; sed -n 1,60p src/sync/worker.ts | cut -c1-120", '1s', ''],
+      ['Run', "python3 - <<'PYEOF' p=\"src/sync/backoff.ts\"; s=open(p,encoding=\"utf8\").read() … ", '4s', ''],
+      ['Run', "npx tsc --noEmit -p . && npm test -- sync --reporter=dot 2>&1 | tail -30", '13s', ''],
+      ['Run', "cat > test/sync/backoff-45s.test.ts <<'EOF' import { describe, it, expect } from 'vit…", '3s', ''],
+      ['Run', "npm test -- sync/backoff-45s --reporter=verbose 2>&1 | tail -40", '6s', ''],
+      ['Run', "npm run lint -- src/sync test/sync 2>&1 | tail -25", '9s', '', 'fail'],
+      ['Run', "npx eslint --fix src/sync test/sync && git diff --stat", '8s', ''],
+      ['Run', "cd /tmp/bench && node backoff.mjs > waits-after.json && python3 chart.py waits-after.json", '5s', ''],
+      ['View', 'waits-after.png /tmp/bench', '1s', ''],
+      ['Run', "cd /tmp/bench && python3 - <<'EOF' import json; a=json.load(open('waits-before.json')); b=json.l…", '2s', ''],
+      ['Run', "git add -A && git commit -m \"Cap jitter before the ceiling; add the 45s regression test\"", '1s', ''],
+      ['Run', "npm test 2>&1 | tail -20; ls coverage | head", '28s', ''],
+    ];
+    document.getElementById('tools').innerHTML = tools.map(([kind, cmd, dur, full, cls]) => {
+      const detail = full || cmd.replace(/…$/, '');
+      return `<div class="tool ${cls || ''}"><i>${kind === 'View' ? eye : play}</i><b>${kind}</b><code>${cmd.replace(/</g, '&lt;')}</code><em>${dur}</em><div class="full">${detail.replace(/</g, '&lt;')}</div></div>`;
+    }).join('');
+
+    const copy = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.4"/><path d="M6 12.5h5.5A1.5 1.5 0 0 0 13 11V5.5"/></svg>';
+    const trash = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M7 7v4M9 7v4"/></svg>';
+    const pencil = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z"/></svg>';
+    const go = '<svg class="go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/></svg>';
+    const photo = '<span style="display:inline-flex;align-items:center;gap:5px"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.6"/><circle cx="5.8" cy="6.5" r="1.1"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/></svg>';
+    const queue = [
+      ['Also chart the p99 wait per attempt, not just the maximum, and add it to the PR description.', ''],
+      ['Rebase on main once the sync tests pass, then open the pull request as a draft.', ''],
+      ['Check the dead-letter queue handoff once more with a real 429 burst from the staging API. Screenshots attached.', `${photo}3 photos</span>`],
+      ['Write the changelog entry for the retry change in the same tone as the last release notes.', `${photo}1 photo</span>`],
+    ];
+    document.getElementById('queue').innerHTML = queue.map(([text, extra], i) => `<div class="qrow"><span class="n">${i ? '<u>▲</u>' : ''}#${i + 1}${i < queue.length - 1 ? '<u>▼</u>' : ''}</span><div class="qtext">${text}</div><div class="qmeta"><span class="model"><img src="/img/logos/claude.svg" alt="">Sonnet</span>${extra}<span class="acts">${trash}${pencil}${go}</span></div></div>`).join('');
+
+    // Hover popups are fixed-position so the scrolling rail cannot clip them; they are placed beside whatever is hovered.
+    document.querySelectorAll('.ring, .rbtn, .ptile, .recent').forEach((el) => {
+      const pop = el.querySelector(':scope > .pill, :scope > .tip, :scope > .peek');
+      if (!pop) return;
+      el.addEventListener('mouseenter', () => {
+        const r = el.getBoundingClientRect();
+        pop.style.top = `${pop.classList.contains('peek') ? r.top : r.top + r.height / 2}px`;
+        pop.style.right = `${window.innerWidth - r.left + 10}px`;
+      });
+    });
+    // The busiest moment is the one to look at: start at the bottom.
+    const tr = document.getElementById('tr');
+    requestAnimationFrame(() => { tr.scrollTop = tr.scrollHeight; });
+    // Embedded in the deck: navigation keys still drive the slides.
+    if (new URLSearchParams(location.search).get('embed') === '1') {
+      const nav = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Escape'];
+      window.addEventListener('keydown', (e) => { if (!nav.includes(e.key)) return; e.preventDefault(); parent.postMessage({ deckKey: e.key }, location.origin); });
+    }
+  </script>
+</body>
+</html>

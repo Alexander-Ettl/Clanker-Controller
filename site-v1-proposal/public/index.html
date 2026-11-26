@@ -279,7 +279,7 @@
     .nv-split { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; background: #0f1014; }
     .nv-pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
     .nv-shot { display: flex; align-items: center; justify-content: center; border-right: 1px solid rgba(255, 255, 255, 0.14); }
-    .nv-shot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .nv-shot iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #0e0f13; }
     .nv-live iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #0f1014; }
 
     /* Live sync toggle: small, bottom-right, always on top */
@@ -917,7 +917,7 @@
            ============================================================ -->
       <section class="slide theme-dark" data-title="Now vs Goal" data-theme="dark" data-bare="true">
         <div class="nv-split">
-          <div class="nv-pane nv-shot"><img src="/img/hero-chat.png" alt="Clanker Controller v0.2 screenshot" /></div>
+          <div class="nv-pane nv-shot"><iframe id="mockFrame" src="/v02-mock.html?embed=1" title="Clanker Controller v0.2: a static mock of a busy session" loading="eager"></iframe></div>
           <div class="nv-pane nv-live"><iframe id="liveFrame" src="/v1-ui.html?embed=1" title="Clanker Controller v0.3 live mockup" loading="eager"></iframe></div>
         </div>
       </section>
