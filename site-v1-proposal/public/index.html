@@ -1718,39 +1718,39 @@
       </section>
 
       <!-- ============================================================
-           11 · IDEA: YOUR OWN SERVER
+           11 · HOST-ANYWHERE SERVER (PI / DOCKER / HOME PC / CLOUDFLARE)
            ============================================================ -->
-      <section class="slide theme-dark" data-title="Own server (idea)" data-theme="dark">
+      <section class="slide theme-dark" data-title="Host-Anywhere Server" data-theme="dark">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">11 &middot; Idea for v1 &middot; not designed yet</div>
-              <h2 class="f-title">Close the lid. The agents keep working<span class="dot-red">.</span></h2>
+              <div class="kicker">11 &middot; Host-Anywhere Server &middot; Sleek &amp; Self-Owned</div>
+              <h2 class="f-title">Run it anywhere. Pi to Docker to Home PC<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Your own server &middot; architecture comes later</span>
+            <span class="f-meta">~8&ndash;15 MB static Rust &middot; Zero Postgres &middot; You own the host</span>
           </div>
 
           <div class="f-body">
             <div class="sv-wrap">
               <div class="sv-flow">
-                <div class="sv-node" tabindex="0" data-tip-k="Your computer" data-tip-t="Start the work, then walk away" data-tip-b="You queue work and set agents going from VS Code, Android Studio or the standalone app, exactly as today. Then you can close the lid or shut the PC down."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2 19h20"/></svg></i><b>Your PC</b><span>Start the work, then close the lid.</span></div>
+                <div class="sv-node" tabindex="0" data-tip-k="Any Client · Instant UI" data-tip-t="Optimistic Local Mirror (<16ms)" data-tip-b="VS Code, Android Studio, Tauri, and Phone each keep a local SQLite/IndexedDB mirror so switching chats, editing queues, and typing feel 100% client-side instant even over remote links."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2 19h20"/></svg></i><b>Any Client</b><span>Local mirror feels instant. Start work, then close the lid.</span></div>
                 <div class="sv-arrow" aria-hidden="true"><em>link once</em><u></u></div>
-                <div class="sv-node sv-hot" tabindex="0" data-tip-k="Your own server" data-tip-t="A box you run, with our image on it" data-tip-b="Not hosted by us. You run a Docker image (or something similar) on a machine you own: a home server, a NAS, a rented box. It holds the project clones, the queue and the running agents, and keeps going while your PC is off. How it signs in to the CLIs, how it reaches git and how it is updated are open questions for the architecture phase."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6.5" rx="1.6"/><rect x="3" y="13.5" width="18" height="6.5" rx="1.6"/><path d="M7 7.25h.01M7 16.75h.01M11 7.25h6M11 16.75h6"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.5h16.5c1.2 0 2-.6 2.5-1.7-.9-.3-1.8-.3-2.3.2-.3-1-1.1-1.6-1.9-1.8-.2 1-.1 1.5 0 1.8"/><path d="M4 13.5c.3 3.5 3.2 5.5 7 5.5 4 0 6.7-2.2 7.4-5.5"/><path d="M5.5 11.5h2.6v-2.4H5.5zM8.6 11.5h2.6V9.1H8.6zM11.7 11.5h2.6V9.1h-2.6zM8.6 8.6h2.6V6.2H8.6zM11.7 8.6h2.6V6.2h-2.6z"/></svg></i><b>Your server</b><span>A Docker image you run yourself. Agents, queue and project copies live here.</span></div>
+                <div class="sv-node sv-hot" tabindex="0" data-tip-k="Two Clean Server Roles" data-tip-t="Sync Hub (~8 MB) vs. Execution Host (~15 MB + CLIs)" data-tip-b="Role 1 (Sync/Relay Hub): ~8 MB static Rust binary or Cloudflare Worker/DO storing encrypted event logs—runs effortlessly on a $15 Raspberry Pi Zero 2 W. Role 2 (Execution Host): runs clankerd + your 4 CLIs on a Home PC, Pi 4/5, NAS, VPS, or <20 MB scratch Docker container. ESP32 (~520 KB SRAM) is our zero-bloat north star, not a TLS+blob host."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6.5" rx="1.6"/><rect x="3" y="13.5" width="18" height="6.5" rx="1.6"/><path d="M7 7.25h.01M7 16.75h.01M11 7.25h6M11 16.75h6"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.5h16.5c1.2 0 2-.6 2.5-1.7-.9-.3-1.8-.3-2.3.2-.3-1-1.1-1.6-1.9-1.8-.2 1-.1 1.5 0 1.8"/><path d="M4 13.5c.3 3.5 3.2 5.5 7 5.5 4 0 6.7-2.2 7.4-5.5"/><path d="M5.5 11.5h2.6v-2.4H5.5zM8.6 11.5h2.6V9.1H8.6zM11.7 11.5h2.6V9.1h-2.6zM8.6 8.6h2.6V6.2H8.6zM11.7 8.6h2.6V6.2h-2.6z"/></svg></i><b>Your Server / Hub</b><span>Single static Rust binary or &lt;20 MB Docker. Home PC, Raspberry Pi, NAS, or Cloudflare DO relay.</span></div>
                 <div class="sv-arrow" aria-hidden="true"><em>watch &amp; steer</em><u></u></div>
-                <div class="sv-node" tabindex="0" data-tip-k="Your phone" data-tip-t="Check in from anywhere" data-tip-b="The slim phone remote talks to the same server, so you can watch progress, approve actions and steer while the PC is off."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.4"/><path d="M10.5 18.5h3"/></svg></i><b>Your phone</b><span>Watch progress and steer from anywhere.</span></div>
+                <div class="sv-node" tabindex="0" data-tip-k="Phone & Other Devices" data-tip-t="Check in from anywhere" data-tip-b="Windows desktop, work MacBook, or slim phone remote reconnect to the same host or pull the latest encrypted journal—replaying missed events and pending approvals cleanly."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.4"/><path d="M10.5 18.5h3"/></svg></i><b>Any Device</b><span>Reconnect from desktop, MacBook, or phone.</span></div>
               </div>
               <div class="sv-points">
-                <div class="sv-pt" tabindex="0" data-tip-k="Principle" data-tip-t="We never host servers" data-tip-b="This is the line between Clanker and the cloud versions from the model vendors (Claude Code on the web, Codex cloud): their agents run on their machines. Ours run on yours. No hosted VMs, no accounts with us, no markup."><b>We do not host. You do.</b><span>Like the vendors&rsquo; cloud agents, but on a server you own. No hosted VMs, nothing of yours on ours.</span></div>
-                <div class="sv-pt" tabindex="0" data-tip-k="Setup" data-tip-t="Link it once, then it just works" data-tip-b="The ideal is a one-time link between the app and the server. After that, switching the server on is all it takes: your projects keep working with the lid closed."><b>Link once. Switch it on.</b><span>Then close the PC at any time. The work carries on.</span></div>
+                <div class="sv-pt" tabindex="0" data-tip-k="Two Resource Tiers" data-tip-t="Tiny Sync Hub vs. Full Execution Host" data-tip-b="A Sync/Relay Hub only routes WebSockets and appends encrypted deltas (~8 MB RAM—runs on a Pi Zero 2 W or Cloudflare DO). Running actual CLIs + compilers needs a Home PC, Pi 4/5 (4–8 GB), VPS, or optional Cloudflare Container."><b>Two clean roles.</b><span>Sync hub (~8 MB) runs on a Pi Zero 2 W or Cloudflare DO; execution host runs CLIs on Home PC, Pi 4/5, or Docker.</span></div>
+                <div class="sv-pt" tabindex="0" data-tip-k="Storage Strategy" data-tip-t="Store Encrypted Chat Log + Tiered Blobs" data-tip-b="Pure ephemeral relays fail when your laptop sleeps before the desktop wakes. Storing 2,000 Zstd-compressed encrypted chats takes only ~30–60 MB; screenshots, PDFs, and WIP diffs stay separate as content-addressed SHA-256 blobs with GC/retention."><b>Store chats, tier blobs.</b><span>2,000 compressed chats are only ~30&ndash;60 MB; heavy screenshots &amp; WIP diffs live as separate GC&rsquo;d blobs.</span></div>
                 <div class="sv-pt" tabindex="0" data-tip-k="Coming back" data-tip-t="Host worktree or verified local copy" data-tip-b="Reopen the server worktree directly over the paired connection, or restore a verified checkpoint into a fresh local worktree—leaving any dirty local checkout untouched."><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7.5v9M18 11c0 4-6 3-11 5.5"/></svg></i><b>Back at your desk, rejoin cleanly.</b><span>Reopen the server worktree, or restore a verified copy into a fresh local worktree.</span></div>
               </div>
-              <div class="sv-band" tabindex="0" data-tip-k="Honest status" data-tip-t="An idea, not a plan" data-tip-b="This is the shape of the idea only. Sign-in for the CLIs on the server, git access, limits, security and updates are all still to be worked out."><b>Not decided yet:</b><span>how the server signs in to the CLIs, how it reaches git, security, updates. We design the architecture after v0.3.</span></div>
+              <div class="sv-band" tabindex="0" data-tip-k="Hardware Discipline" data-tip-t="ESP32-Level Discipline, Pi-Ready Reality" data-tip-b="ESP32's ~520 KB SRAM cannot realistically run TLS 1.3 + multi-client WebSockets + 2 MB attachment blobs or vendor CLIs—so we treat it as our zero-bloat north star while targeting real Raspberry Pi, Docker, Home PC, and Cloudflare Workers/DO."><b>Design discipline:</b><span>ESP32-level zero-bloat protocol, practical on Raspberry Pi, &lt;20 MB Docker, Home PC, or Cloudflare Workers &mdash; never vendor-locked to one CLI&rsquo;s cloud.</span></div>
             </div>
           </div>
 
           <div class="f-foot">
-            <span>The same <code>clankerd</code> core, running on a machine you own</span>
-            <span>Idea for v1 &middot; needs its own design pass</span>
+            <span>The same <code>clankerd</code> core &amp; wire protocol across local, Pi, Docker &amp; Cloudflare relay</span>
+            <span>Self-hosted first &middot; zero hosted VMs by default</span>
           </div>
         </div>
       </section>
@@ -1797,23 +1797,25 @@
                     <b>Reconnect live</b>
                     <p>Start the turn on your home desktop or self-hosted box. Reconnect from Linux, Windows, macOS, or phone to review host files, edit diffs, and answer pending approvals &mdash; one run ID, single-host dispatch.</p>
                     <div class="sy-chips">
+                      <span>Optimistic local mirror (&lt;16ms)</span>
                       <span>Host sequence + replay cursor</span>
                       <span>Host-side file &amp; diff view</span>
                       <span>No duplicate CLI dispatch</span>
                     </div>
                   </div>
 
-                  <div class="sy-path" tabindex="0" data-tip-k="Path 02 · Switching Execution Hosts" data-tip-t="Verified Checkpoint While Awake + Fresh-Session Brief" data-tip-b="Sleep hooks can't guarantee network uploads, and rewriting internal CLI transcripts is brittle. Instead, local work publishes filtered tracked edits + immutable blobs continuously while awake (excluding .env, secrets, and external symlinks). On another host, restore into a fresh worktree and start a fresh provider session with a structured handoff brief.">
+                  <div class="sy-path" tabindex="0" data-tip-k="Path 02 · Switching Execution Hosts" data-tip-t="Verified Checkpoint While Awake + Fresh-Session Brief" data-tip-b="Sleep hooks can't guarantee network uploads, and rewriting internal CLI transcripts is brittle. Instead, local work keeps a full local SQLite mirror and publishes filtered tracked edits + immutable blobs continuously while awake (excluding .env, secrets, and external symlinks). On another host, restore into a fresh worktree and start a fresh provider session with a structured handoff brief.">
                     <div class="sy-path-top">
                       <span class="sy-path-tag">Path 02 &middot; Switching Hosts / Offline Local Work</span>
                       <span class="sy-path-meta">Verified while awake &middot; fresh worktree</span>
                     </div>
                     <b>Continue from a verified checkpoint</b>
-                    <p>Open the last acknowledged chat and saved changes in a fresh isolated worktree (never overwriting a dirty checkout), then start the next turn on any of the 4 CLIs with a structured handoff brief.</p>
+                    <p>Every device keeps a full local mirror while the server holds the compact encrypted event log. Restore saved changes into a fresh isolated worktree and continue on any of the 4 CLIs with a handoff brief.</p>
                     <div class="sy-chips">
                       <span>Immutable project UUIDs</span>
-                      <span>Filtered edits (no .env / symlink leaks)</span>
-                      <span>Provider-neutral handoff brief</span>
+                      <span>Compact server log + GC&rsquo;d blobs</span>
+                      <span>No .env / symlink leaks</span>
+                      <span>Provider-neutral brief</span>
                     </div>
                   </div>
                 </div>
@@ -1834,7 +1836,7 @@
           </div>
 
           <div class="f-foot">
-            <span>v0.4 (UUIDs + transactional event journal) &rarr; v0.5 (paired host + replay) &rarr; v1.0 (host file view + verified checkpoints)</span>
+            <span>v0.4 (UUIDs, event journal &amp; <code>actor_id</code> hooks) &rarr; v0.5 (paired host + optimistic mirror) &rarr; v1.0 (host file view + verified checkpoints)</span>
             <span>Cross-OS continuity &middot; Linux &middot; Windows &middot; macOS</span>
           </div>
         </div>
@@ -1968,25 +1970,25 @@
                 </div>
                 <div class="tl-gate"><b>Gate</b>4-CLI suite + JCEF</div>
               </div>
-              <div class="tl-col" tabindex="0" data-jump="9" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core" data-tip-b="Frontier swarm (Opus, Neon, Astra) builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity and plugs the proven v0.3 UI straight onto it." data-tip-f="Click for Rust Stack →">
+              <div class="tl-col" tabindex="0" data-jump="9" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core + Event Journal" data-tip-b="Builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity: preserves immutable project UUIDs, adds workspace & execution-host IDs, transactional event journal, replay cursors, and v1.1 actor/role hooks." data-tip-f="Click for Rust Stack →">
                 <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-core-clear.png" data-zoom-title="v0.4 · the Rust core, clankerd"><img src="/img/step/step-core-clear.png" alt="clankerd Rust core, ~15 MB, zero Node" loading="lazy" /></div>
                 <div>
                   <div class="tl-day">Sat AM</div>
                   <div class="tl-ver">v0.4</div>
                   <div class="tl-name">Rust Core</div>
-                  <p class="tl-desc">Rebuild core into ~15 MB Rust <code>clankerd</code> &amp; mount the proven v0.3 UI directly on top.</p>
+                  <p class="tl-desc">~15 MB Rust <code>clankerd</code> with UUIDs, transactional event journal &amp; replay cursors.</p>
                 </div>
-                <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; survives</div>
+                <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; zero double-run</div>
               </div>
-              <div class="tl-col" tabindex="0" data-jump="8" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — Android Studio, Tauri v2 & Phone Remote" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for 4-Client Architecture →">
+              <div class="tl-col" tabindex="0" data-jump="12" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — 4 Clients + Paired Host & Instant Mirror" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and Phone Remote with <16ms optimistic local mirror, revocable project-scoped host pairing, and missed-event/approval replay." data-tip-f="Click for Continuity Architecture (Slide 12) →">
                 <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-clients-clear.png" data-zoom-title="v0.5 · four clients on one core"><img src="/img/step/step-clients-clear.png" alt="One core powering VS Code, Android Studio, Standalone and Phone" loading="lazy" /></div>
                 <div>
                   <div class="tl-day">Sat PM&ndash;Sun</div>
                   <div class="tl-ver">v0.5</div>
-                  <div class="tl-name">4 Clients Live</div>
-                  <p class="tl-desc">Android Studio (JCEF), Tauri v2 Standalone &amp; slim Phone Remote.</p>
+                  <div class="tl-name">4 Clients + Sync</div>
+                  <p class="tl-desc">Android Studio, Tauri v2 &amp; Phone paired to one host with instant local-mirror UI.</p>
                 </div>
-                <div class="tl-gate"><b>Demo</b>VSC + JB + Phone sync</div>
+                <div class="tl-gate"><b>Demo</b>Kubuntu &rarr; Win &rarr; Mac</div>
               </div>
               <div class="tl-col" tabindex="0" data-jump="5" data-tip-k="Step 5 · Monday" data-tip-t="v0.6 — Visual Reports &amp; Polish" data-tip-b="Static PowerPoint-style report components (KPI strip, bar chart, comparison table) and parsed tool cards, identical on all 4 CLIs, plus onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →">
                 <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-report-clear.png" data-zoom-title="v0.6 · static visual reports"><img src="/img/step/step-report-clear.png" alt="Static KPI cards and price comparison bars" loading="lazy" /></div>
@@ -1998,15 +2000,15 @@
                 </div>
                 <div class="tl-gate"><b>Gate</b>Same card on all 4 CLIs</div>
               </div>
-              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Real-Hardware QA & Ship" data-tip-b="Human verification AI can't fake: KDE Wayland F9 + mic, JCEF keyboard/paste/drop, Windows Named Pipes, mobile reconnect, crash drills & ship-check release." data-tip-f="Click for Anti-Slop Playbook →">
+              <div class="tl-col" tabindex="0" data-jump="12" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Host File View, Checkpoints & Real QA" data-tip-b="Host-side file/diff viewing & editing, verified checkpoint restore into fresh worktrees, plus real hardware QA: KDE Wayland F9 + mic, JCEF paste, Windows Named Pipes, cross-OS reconnect & crash drills." data-tip-f="Click for Continuity Release Gate →">
                 <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ship-clear.png" data-zoom-title="v1.0 · hardware QA and release"><img src="/img/step/step-ship-clear.png" alt="Hardware QA checklist: KDE Wayland, Windows, Android Studio, Phone" loading="lazy" /></div>
                 <div>
                   <div class="tl-day">Tue&ndash;Wed</div>
                   <div class="tl-ver">v1.0</div>
-                  <div class="tl-name">Real QA &amp; Ship</div>
-                  <p class="tl-desc">Linux/Windows hardware QA, mobile reconnect, crash drills &amp; <code>ship-check</code>.</p>
+                  <div class="tl-name">Checkpoints &amp; QA</div>
+                  <p class="tl-desc">Host diff view, verified checkpoints, cross-OS hardware QA &amp; <code>ship-check</code>.</p>
                 </div>
-                <div class="tl-gate"><b>Ship</b>VSC &middot; JB &middot; Tauri &middot; Mobile</div>
+                <div class="tl-gate"><b>Ship</b>Linux &middot; Win &middot; Mac &middot; Phone</div>
               </div>
             </div>
           </div>
@@ -2105,9 +2107,9 @@
                 </div>
               </div>
 
-              <div class="v11-band" tabindex="0" data-tip-k="Why this scales" data-tip-t="One protocol, community-extensible like Obsidian" data-tip-b="v1.0 proves the 4 foundational rooms (VS Code, Android Studio, Standalone, Phone) and locks the typed clankerd socket. Every v1.1 host is just a thin ~300-line adapter—so a tiny team (and eventually community authors) can ship Clanker anywhere." data-tip-f="Architecture on Slide 08 →" data-jump="8">
-                <b>Why this stays achievable:</b>
-                <span>v1.0 locks one typed <code>clankerd</code> protocol and one portable UI. Every v1.1 host is a thin ~300-line adapter&mdash;easy for us or community authors to build, just like Obsidian plugins.</span>
+              <div class="v11-band" style="display:grid;grid-template-columns:1.15fr 1fr;gap:18px;align-items:start" tabindex="0" data-tip-k="v1.1 · Team Layer & Ecosystem" data-tip-t="Company Co-Working + Obsidian-Style Thin Adapters" data-tip-b="Because v0.4 bakes in actor_id and role-aware auth (Observer / Steerer / Operator) plus ephemeral presence, v1.1 adds T3-style colleague visibility, live thread watching, and shared team hosts (company box or Cloudflare Container) without rewriting the core—while every new app room above stays a ~300-line thin adapter." data-tip-f="Continuity & Server (Slides 11–12) →" data-jump="12">
+                <div><b>v1.1 Company Co-Working:</b> <span>Colleague presence, live thread watching &amp; safe roles (<code>Observer</code> / <code>Steerer</code> / <code>Operator</code>) on shared team hosts or Cloudflare Containers &mdash; enabled by <code>actor_id</code> hooks baked into v0.4.</span></div>
+                <div><b>Why every room scales:</b> <span>v1.0 locks one typed <code>clankerd</code> protocol &amp; portable UI, so every host above is a thin ~300-line adapter &mdash; plus optional Cloudflare DO relay &amp; S3/R2 cold-blob offload.</span></div>
               </div>
             </div>
           </div>
