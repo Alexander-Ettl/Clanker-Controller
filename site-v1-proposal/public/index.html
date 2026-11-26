@@ -1,0 +1,1729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker Controller — v1.0</title>
+  <meta name="description" content="Clanker Controller v0.2 to v1.0 — Swiss/Keynote presentation for Alex & Jonas." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #f2f0e8;
+      --paper-2: #e7e4da;
+      --ink: #0b0b0c;
+      --ink-soft: #4e4d48;
+      --ink-rule: rgba(11, 11, 12, 0.16);
+      --ink-rule-strong: rgba(11, 11, 12, 0.34);
+
+      --dark: #09090b;
+      --dark-2: #121216;
+      --light: #f2f0e8;
+      --light-soft: #a09d95;
+      --light-rule: rgba(242, 240, 232, 0.16);
+      --light-rule-strong: rgba(242, 240, 232, 0.32);
+
+      --red: #e63917;
+      --sans: "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden;
+      background: #050506;
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    ::selection { background: var(--red); color: #fff; }
+    a { color: inherit; }
+    code { font-family: var(--mono); font-size: 0.88em; }
+
+    /* ============================================================
+       STRICT 16:9 STAGE & LOCKED SWISS MASTER GRID
+       ============================================================ */
+    .viewport {
+      position: relative; width: 100vw; height: 100dvh;
+      display: grid; place-items: center; background: #050506; overflow: hidden;
+    }
+    .stage {
+      position: relative;
+      width: min(100vw, calc(100dvh * 16 / 9));
+      height: min(100dvh, calc(100vw * 9 / 16));
+      overflow: hidden; background: var(--paper);
+    }
+
+    .progress-line {
+      position: absolute; top: 0; left: 0; height: 3px; width: 0;
+      background: var(--red); z-index: 50; pointer-events: none;
+      transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .folio-btn {
+      position: absolute; top: 3.8%; right: 5.2%; z-index: 45;
+      border: 1px solid currentColor; background: transparent; color: var(--ink);
+      font: 600 clamp(10px, 0.82vw, 12px) var(--mono); letter-spacing: 0.08em;
+      padding: 4px 9px; cursor: pointer;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
+    }
+    .folio-btn:hover { background: var(--red); border-color: var(--red); color: #fff !important; }
+    .stage[data-theme="dark"] .folio-btn { color: var(--light); border-color: rgba(242, 240, 232, 0.35); background: rgba(9, 9, 11, 0.55); }
+    .stage[data-theme="light"] .folio-btn { color: var(--ink); border-color: rgba(11, 11, 12, 0.28); background: rgba(242, 240, 232, 0.82); }
+
+    .index-drawer {
+      position: absolute; top: calc(3.8% + 34px); right: 5.2%; z-index: 60;
+      width: min(300px, 42%);
+      background: var(--dark); color: var(--light);
+      border: 1px solid rgba(242, 240, 232, 0.24);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      opacity: 0; pointer-events: none; visibility: hidden;
+      transform: translateY(-6px); transition: opacity 0.14s, transform 0.16s;
+    }
+    .index-drawer.is-open { opacity: 1; pointer-events: auto; visibility: visible; transform: translateY(0); }
+    .idx-row {
+      width: 100%; display: flex; align-items: center; gap: 12px;
+      border: 0; border-bottom: 1px solid rgba(242, 240, 232, 0.1);
+      background: transparent; color: var(--light-soft);
+      padding: 8px 12px; cursor: pointer; text-align: left; font: 500 12.5px var(--sans);
+      transition: background 0.12s, color 0.12s;
+    }
+    .idx-row:last-child { border-bottom: 0; }
+    .idx-row:hover { background: rgba(242, 240, 232, 0.08); color: #fff; }
+    .idx-row.is-cur { background: var(--red); color: #fff; }
+    .idx-row span { font: 600 10px var(--mono); opacity: 0.75; width: 20px; }
+
+    /* ============================================================
+       SLIDE MASTER FRAME — IDENTICAL SAFE MARGINS & HEADER ANCHOR
+       ============================================================ */
+    .slide {
+      position: absolute; inset: 0;
+      opacity: 0; transform: translateY(18px); pointer-events: none;
+      transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1), transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow: hidden;
+    }
+    .slide.is-past { opacity: 0; transform: translateY(-18px); }
+    .slide.is-active { opacity: 1; transform: translateY(0); pointer-events: auto; z-index: 2; }
+    .slide.theme-paper { background: var(--paper); color: var(--ink); }
+    .slide.theme-dark { background: var(--dark); color: var(--light); }
+
+    /* Universal Swiss Frame: keeps title at exact same (x, y) across Slides 03–13 */
+    .frame {
+      height: 100%;
+      padding: 3.8% 5.2% 3.8% 5.2%;
+      display: flex; flex-direction: column; gap: 2.2%;
+    }
+    .f-head {
+      flex: none;
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+      padding-right: 92px;
+      padding-bottom: 1.4%;
+      border-bottom: 1px solid var(--ink-rule-strong);
+    }
+    .theme-dark .f-head { border-bottom-color: var(--light-rule-strong); }
+    .kicker {
+      font: 600 clamp(10px, 0.8vw, 11.5px) var(--mono);
+      letter-spacing: 0.1em; text-transform: uppercase; color: var(--red);
+    }
+    .f-title {
+      margin: 4px 0 0;
+      font-size: clamp(24px, 3vw, 44px);
+      font-weight: 800; line-height: 1.02; letter-spacing: -0.042em;
+    }
+    .f-meta {
+      font: 500 clamp(9.5px, 0.78vw, 11px) var(--mono);
+      text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--ink-soft); white-space: nowrap;
+    }
+    .theme-dark .f-meta { color: var(--light-soft); }
+    .f-body {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column; justify-content: center;
+    }
+    .f-foot {
+      flex: none;
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      padding-top: 1.2%;
+      border-top: 1px solid var(--ink-rule);
+      font: 500 clamp(9.5px, 0.78vw, 11px) var(--mono);
+      text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-soft);
+    }
+    .theme-dark .f-foot { border-top-color: var(--light-rule); color: var(--light-soft); }
+    .dot-red { color: var(--red); }
+
+    /* Shared Left-Text / Right-Visual Editorial Split (Slides 03, 06, 07, 13) */
+    .ed-split {
+      height: 100%; min-height: 0;
+      display: grid; grid-template-columns: 50% 47%; gap: 3%;
+      align-items: stretch;
+    }
+    .ed-split.wide-left { grid-template-columns: 54% 43%; }
+    .ed-left {
+      display: flex; flex-direction: column; justify-content: center; min-height: 0;
+    }
+    .ed-right {
+      position: relative; min-height: 0; overflow: hidden;
+      border: 1px solid var(--ink-rule-strong); background: #09090b;
+    }
+    .theme-dark .ed-right { border-color: var(--light-rule-strong); }
+    .ed-right img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .img-cap {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      padding: 8px 12px;
+      background: linear-gradient(180deg, transparent, rgba(9, 9, 11, 0.82));
+      font: 500 9.5px var(--mono); text-transform: uppercase; letter-spacing: 0.08em;
+      color: rgba(242, 240, 232, 0.85);
+    }
+
+    /* Clean Stacked Left-Side List (used on Slides 03, 06, 13) */
+    .left-rows { display: flex; flex-direction: column; }
+    .l-row {
+      display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: baseline;
+      padding: 15px 6px 15px 0;
+      border-top: 1px solid var(--ink-rule-strong);
+      text-decoration: none; cursor: pointer;
+      transition: padding-left 0.15s, background 0.14s, color 0.14s;
+    }
+    .l-row:last-child { border-bottom: 1px solid var(--ink-rule-strong); }
+    .l-row:hover { padding-left: 8px; background: rgba(11, 11, 12, 0.04); }
+    .l-row:hover strong { color: var(--red); }
+    .l-row .n { font: 700 11px var(--mono); color: var(--red); }
+    .l-row strong { font-size: clamp(16px, 1.55vw, 22px); font-weight: 800; letter-spacing: -0.03em; display: block; line-height: 1.15; }
+    .l-row p { margin: 4px 0 0; font-size: clamp(12px, 0.98vw, 14px); color: var(--ink-soft); line-height: 1.4; }
+    .l-row.compact { padding: 11px 6px 11px 0; }
+    .l-row.compact strong { font-size: clamp(14.5px, 1.32vw, 18.5px); }
+    .l-row.compact p { margin-top: 2px; font-size: clamp(11.5px, 0.92vw, 13px); }
+
+    /* ============================================================
+       FLOATING INSPECTOR CARD
+       ============================================================ */
+    .hover-card {
+      position: fixed; top: 0; left: 0; z-index: 90;
+      width: min(360px, calc(100vw - 24px));
+      padding: 16px 18px; background: #0d0d10; color: var(--light);
+      border: 1px solid rgba(242, 240, 232, 0.28);
+      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.65);
+      pointer-events: none; opacity: 0; visibility: hidden;
+      transform: translateY(5px); transition: opacity 0.12s ease, transform 0.14s ease;
+    }
+    .hover-card.is-open { opacity: 1; visibility: visible; transform: translateY(0); }
+    .hc-head { display: flex; align-items: center; gap: 11px; margin-bottom: 10px; }
+    .hc-logo {
+      width: 30px; height: 30px; background: #1a1a20; border: 1px solid rgba(255,255,255,0.16);
+      display: grid; place-items: center; padding: 4px; flex: none; overflow: hidden;
+    }
+    .hc-logo.full-bleed { padding: 0; }
+    .hc-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .hc-logo.full-bleed img { object-fit: cover; }
+    .hc-kicker { font: 600 9.5px var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.09em; }
+    .hc-title { font-size: 16px; font-weight: 700; color: #fff; line-height: 1.2; margin-top: 2px; }
+    .hc-domain { margin-left: auto; font: 500 10px var(--mono); color: var(--light-soft); white-space: nowrap; }
+    .hc-body { margin: 0; font-size: 12.8px; line-height: 1.5; color: #cbc7be; }
+    .hc-grid {
+      display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 7px 10px;
+      margin: 10px 0 0; padding-top: 10px; border-top: 1px solid rgba(242, 240, 232, 0.14);
+      font-size: 12px; line-height: 1.42;
+    }
+    .hc-grid dt { margin: 0; font: 600 9.5px var(--mono); color: #8c8982; text-transform: uppercase; padding-top: 2px; }
+    .hc-grid dd { margin: 0; color: #d7d4cc; }
+    .hc-grid dd strong { color: #fff; }
+    .hc-foot {
+      margin-top: 11px; padding-top: 9px; border-top: 1px solid rgba(242, 240, 232, 0.14);
+      font: 600 10px var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.06em;
+    }
+
+    /* ============================================================
+       SLIDE 01 · FULL-BLEED COVER (ALIGNED TO SAME 5.2% LEFT RAIL)
+       ============================================================ */
+    .s01-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .s01-overlay {
+      position: relative; z-index: 2; height: 100%;
+      padding: 3.8% 5.2%;
+      display: flex; flex-direction: column; justify-content: space-between;
+      background: linear-gradient(90deg, rgba(236, 234, 226, 0.88) 0%, rgba(236, 234, 226, 0.48) 44%, rgba(236, 234, 226, 0) 68%);
+    }
+    .s01-mark { width: clamp(38px, 3.5vw, 52px); height: auto; display: block; }
+    .s01-h1 {
+      margin: 0; font-size: clamp(40px, 5.4vw, 80px);
+      font-weight: 800; line-height: 0.94; letter-spacing: -0.048em;
+    }
+    .s01-sub { margin: 16px 0 0; font: 600 clamp(14px, 1.3vw, 19px) var(--sans); color: #2b2b29; }
+    .s01-stats {
+      display: flex; gap: 36px; align-items: flex-end;
+      border-top: 1px solid rgba(11, 11, 12, 0.25); padding-top: 14px; max-width: 56%;
+    }
+    .s01-stat {
+      border: 0; background: transparent; padding: 4px 0; text-align: left; cursor: pointer;
+      color: var(--ink); font: inherit; transition: transform 0.14s, color 0.14s;
+    }
+    .s01-stat:hover { transform: translateY(-2px); color: var(--red); }
+    .s01-stat b { display: block; font-size: clamp(20px, 2.1vw, 32px); font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+    .s01-stat span { display: block; margin-top: 4px; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); }
+
+    /* Live sync toggle: small, bottom-right, always on top */
+    .sync-btn {
+      position: fixed; right: 12px; bottom: 10px; z-index: 120;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px; border-radius: 999px; cursor: pointer;
+      border: 1px solid rgba(242, 240, 232, 0.28); background: rgba(11, 11, 12, 0.78); color: #f2f0e8;
+      font: 600 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+      opacity: 0.72; transition: opacity 0.14s, background 0.14s;
+    }
+    .sync-btn:hover, .sync-btn:focus-visible { opacity: 1; background: rgba(11, 11, 12, 0.94); outline: none; }
+    .sync-btn i { width: 7px; height: 7px; border-radius: 50%; background: #8a8a86; display: block; }
+    .sync-btn[data-state="synced"] i { background: #3ddc84; box-shadow: 0 0 6px rgba(61, 220, 132, 0.7); }
+    .sync-btn[data-state="connecting"] i { background: #f5a524; }
+    .sync-btn[hidden] { display: none; }
+
+    /* ============================================================
+       SLIDE 02 · v0.1 → v0.2 PROGRESS + ROADMAP
+       ============================================================ */
+    .s02-grid { height: 100%; min-height: 0; display: grid; grid-template-columns: 40% 1fr; gap: 3.4%; }
+    .s02-col { min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+    .s02-lab { font: 600 clamp(9.5px, 0.8vw, 11px) var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--red); }
+    .s02-kpis { display: grid; grid-template-columns: 1fr 1fr; border-top: 2px solid var(--light); border-bottom: 1px solid var(--light-rule); }
+    .s02-kpi { padding: 12px 14px 12px 0; border-bottom: 1px solid var(--light-rule); cursor: default; }
+    .s02-kpi:nth-child(odd) { border-right: 1px solid var(--light-rule); }
+    .s02-kpi:nth-child(even) { padding-left: 14px; }
+    .s02-kpi:nth-last-child(-n+2) { border-bottom: 0; }
+    .s02-kpi b { display: block; font-size: clamp(22px, 2.5vw, 38px); font-weight: 900; letter-spacing: -0.05em; line-height: 1; }
+    .s02-kpi b i { font-style: normal; color: var(--light-soft); font-weight: 600; }
+    .s02-kpi b em { font-style: normal; color: var(--red); }
+    .s02-kpi span { display: block; margin-top: 5px; font: 500 clamp(9px, 0.74vw, 10.5px) var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--light-soft); }
+    .s02-ship { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; justify-content: space-between; }
+    .s02-ship-row { display: grid; grid-template-columns: 1fr; padding: 7px 0; border-top: 1px solid var(--light-rule); cursor: default; transition: background 0.14s, padding-left 0.15s; }
+    .s02-ship-row:hover { padding-left: 8px; background: rgba(242, 240, 232, 0.05); }
+    .s02-ship-row strong { font-size: clamp(12.5px, 1.05vw, 15px); font-weight: 700; letter-spacing: -0.015em; }
+    .s02-ship-row span { font-size: clamp(11px, 0.86vw, 12.5px); color: var(--light-soft); line-height: 1.35; }
+    .s02-next { display: flex; flex-direction: column; border: 1px solid var(--red); background: rgba(230, 57, 23, 0.07); padding: 14px 16px 12px; cursor: pointer; transition: background 0.14s; flex: 0 0 auto; }
+    .s02-next:hover { background: rgba(230, 57, 23, 0.12); }
+    .s02-next-head { display: flex; align-items: baseline; gap: 12px; }
+    .s02-next-head b { font-size: clamp(26px, 3vw, 44px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.95; color: var(--red); }
+    .s02-next-head span { font-size: clamp(13px, 1.15vw, 17px); font-weight: 700; }
+    .s02-next-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 10px; flex: 1 1 auto; min-height: 0; }
+    .s02-next-cols > div { border-top: 1px solid var(--light-rule-strong); padding-top: 8px; }
+    .s02-next-cols h4 { margin: 0 0 4px; font: 700 clamp(10px, 0.82vw, 11.5px) var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--light); }
+    .s02-next-cols p { margin: 0; font-size: clamp(11.5px, 0.95vw, 13.5px); line-height: 1.4; color: #cbc7be; }
+    .s02-road { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; justify-content: space-between; border-bottom: 1px solid var(--light-rule); }
+    .s02-step { flex: 1 1 0; align-items: center !important; display: grid; grid-template-columns: 74px 1fr; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--light-rule); cursor: pointer; transition: background 0.14s, padding-left 0.15s; }
+    .s02-step:hover { padding-left: 8px; background: rgba(242, 240, 232, 0.05); }
+    .s02-step b { font-size: clamp(16px, 1.55vw, 23px); font-weight: 900; letter-spacing: -0.04em; }
+    .s02-step strong { font-size: clamp(12.5px, 1.05vw, 15px); font-weight: 700; display: block; }
+    .s02-step p { margin: 1px 0 0; font-size: clamp(10.5px, 0.84vw, 12px); color: var(--light-soft); line-height: 1.35; }
+    .s02-step small { font: 500 clamp(9px, 0.72vw, 10.5px) var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--red); display: block; margin-top: 3px; line-height: 1.3; }
+
+    /* ============================================================
+       SLIDE 03 · ICON-ONLY 2x2 MATRICES
+       ============================================================ */
+    .mat-grid { flex: 1 1 auto; min-height: 0; height: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 2.8%; }
+    .mat-col { display: flex; flex-direction: column; min-height: 0; padding-top: 4px; }
+    .mat-col-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex: none; }
+    .mat-col-head b { font-size: clamp(14px, 1.25vw, 18px); font-weight: 700; letter-spacing: -0.02em; }
+    .mat-col-head span { font: 600 10px var(--mono); color: var(--light-soft); text-transform: uppercase; letter-spacing: 0.08em; }
+    .mat-col.goal .mat-col-head span { color: var(--red); }
+    .mat-stage-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
+    .mat-stage { position: relative; width: 100%; max-height: 100%; aspect-ratio: 560 / 390; }
+    .mat-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+    .mat-icons { position: absolute; inset: 0; }
+    .comp-node {
+      position: absolute; left: var(--x); top: var(--y); transform: translate(-50%, -50%);
+      width: clamp(28px, 2.5vw, 36px); height: clamp(28px, 2.5vw, 36px);
+      background: #17171c; border: 1px solid rgba(242, 240, 232, 0.28);
+      display: grid; place-items: center; padding: 5px; text-decoration: none; z-index: 2;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s, background 0.14s, box-shadow 0.14s;
+    }
+    .comp-node.full-bleed { padding: 0; overflow: hidden; }
+    .comp-node img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+    .comp-node.full-bleed img { object-fit: cover; }
+    .comp-node:hover, .comp-node:focus-visible, .comp-node.is-linked {
+      transform: translate(-50%, -50%) scale(1.34); border-color: #fff; background: #26262e;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.8), 0 0 0 2px #fff; z-index: 12; outline: none;
+    }
+    .comp-node.is-clanker {
+      width: clamp(34px, 2.9vw, 42px); height: clamp(34px, 2.9vw, 42px);
+      background: var(--red); border: 2px solid #fff; padding: 7px; z-index: 4;
+    }
+    .comp-node.is-ghost {
+      width: clamp(22px, 1.85vw, 26px); height: clamp(22px, 1.85vw, 26px);
+      border: 1px dashed var(--red); background: rgba(230, 57, 23, 0.14); opacity: 0.72; padding: 4px;
+    }
+    .comp-node .badge-tag {
+      position: absolute; bottom: -15px; left: 50%; transform: translateX(-50%);
+      font: 700 8.5px var(--mono); color: #fff; letter-spacing: 0.06em; white-space: nowrap; pointer-events: none;
+    }
+
+    /* ============================================================
+       SLIDE 04 · UI COMPARISON
+       ============================================================ */
+    .s04-tools { display: flex; align-items: center; gap: 6px; }
+    .sw-btn {
+      border: 1px solid rgba(242, 240, 232, 0.28); background: transparent; color: var(--light-soft);
+      font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.08em;
+      padding: 6px 10px; cursor: pointer; text-decoration: none;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
+    }
+    .sw-btn[aria-pressed="true"], .sw-btn:hover { background: var(--light); color: var(--dark); border-color: var(--light); }
+    .sw-btn.red { background: var(--red); border-color: var(--red); color: #fff; }
+    .sw-btn.red:hover { background: #ff4b28; color: #fff; }
+    .s04-shots { flex: 1 1 auto; min-height: 0; height: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 2.2%; }
+    .s04-col { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+    .s04-label { display: flex; justify-content: space-between; font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--light-soft); }
+    .s04-label b { color: var(--light); }
+    .s04-col.goal .s04-label b { color: var(--red); }
+    .shot-frame {
+      flex: 1 1 auto; min-height: 0; border: 1px solid var(--light-rule); background: #0d0e12;
+      display: flex; align-items: center; justify-content: center; cursor: zoom-in; overflow: hidden;
+      transition: border-color 0.16s;
+    }
+    .shot-frame:hover { border-color: #fff; }
+    .s04-col.goal .shot-frame { border-color: rgba(230, 57, 23, 0.6); }
+    .shot-frame img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
+    .shot-frame[data-v1="rest"] img:not(.s-rest) { display: none; }
+    .shot-frame[data-v1="dock"] img:not(.s-dock) { display: none; }
+    .shot-frame[data-v1="visual"] img:not(.s-vis) { display: none; }
+
+    /* Slide 06 — 4 Vertical Swiss Columns (Pictures Top Row | Text Bottom Row) */
+    .s05-cols {
+      height: 100%; min-height: 0;
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .s05-card {
+      display: grid; grid-template-rows: 68% 1fr;
+      min-height: 0; text-decoration: none; cursor: pointer;
+      border-top: 2px solid var(--ink);
+      border-bottom: 1px solid var(--ink-rule-strong);
+      transition: border-top-color 0.14s, background 0.14s, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .s05-card:hover, .s05-card:focus-visible {
+      border-top-color: var(--red);
+      background: rgba(11, 11, 12, 0.04);
+      transform: translateY(-3px);
+      outline: none;
+    }
+    .s05-pic {
+      position: relative; min-height: 0; overflow: hidden;
+      border-left: 1px solid var(--ink-rule-strong);
+      border-right: 1px solid var(--ink-rule-strong);
+      border-bottom: 1px solid var(--ink-rule-strong);
+      background: #0b0b0c;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .s05-pic img.dock-photo { object-position: 45% 50%; }
+    .s05-pic img.cover { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .s05-pic.dock-tile { background: #14151a; padding: 0; }
+    .s05-pic.dock-tile img { width: 100%; height: auto; object-fit: contain; display: block; filter: drop-shadow(0 8px 18px rgba(0,0,0,0.55)); }
+    .s05-pic.duo-tile { background: #ffffff; padding: 8px; }
+    .s05-pic.duo-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .s05-pic.astro-tile {
+      background: radial-gradient(220px 160px at 50% 45%, rgba(230, 57, 23, 0.2), transparent 72%), #0b0b0c;
+    }
+    .s05-pic.astro-tile img { width: 38%; height: auto; max-height: 54%; object-fit: contain; display: block; }
+    .s05-txt {
+      padding: 16px 6px 12px 2px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .s05-txt .n { font: 700 11px var(--mono); color: var(--red); }
+    .s05-txt h3 { margin: 0; font-size: clamp(16px, 1.45vw, 21px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.12; color: var(--ink); }
+    .s05-card:hover .s05-txt h3 { color: var(--red); }
+    .s05-txt p { margin: 0; font-size: clamp(12px, 0.96vw, 13.8px); color: var(--ink-soft); line-height: 1.42; }
+
+    /* ============================================================
+       SLIDE 06 · ARCHITECTURE SCHEMATIC (LEFT) + PHOTO (RIGHT)
+       ============================================================ */
+    .arch-svg { width: 100%; height: auto; display: block; }
+    .arch-node { cursor: pointer; }
+    .arch-node:hover rect, .arch-node:focus-visible rect { stroke: #fff !important; stroke-width: 1.8px; }
+    .s06-diff {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 20px;
+      border-top: 1px solid var(--light-rule); padding-top: 14px; margin-top: 18px;
+    }
+    .s06-diff div b { display: block; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+    .s06-diff div p { margin: 0; font-size: clamp(12px, 0.95vw, 13.5px); color: var(--light-soft); line-height: 1.4; }
+
+    /* ============================================================
+       SLIDE 08 · STACK DECISION: TODAY vs OPTIONS A–D + OPTION A PERIODS
+       ============================================================ */
+    .st-wrap { display: flex; flex-direction: column; gap: 16px; height: 100%; justify-content: center; }
+    .st-table { display: flex; flex-direction: column; }
+    .st-row {
+      display: grid; grid-template-columns: 23% 20% 1fr 10% 13%; gap: 14px; align-items: center;
+      padding: 9px 12px 9px 12px; border-top: 1px solid var(--ink-rule-strong); cursor: pointer;
+      transition: background 0.14s;
+    }
+    .st-row:hover { background: rgba(11, 11, 12, 0.045); }
+    .st-row.st-head { cursor: default; padding-top: 0; padding-bottom: 6px; border-top: 0; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink-soft); }
+    .st-row.st-head:hover { background: transparent; }
+    .st-row.st-now { background: rgba(11, 11, 12, 0.035); }
+    .st-row.st-a { border-top: 2px solid var(--ink); border-left: 5px solid var(--red); padding-left: 8px; background: rgba(230, 57, 23, 0.06); }
+    .st-row:last-child { border-bottom: 1px solid var(--ink-rule-strong); }
+    .st-opt strong { display: block; font-size: clamp(14px, 1.3vw, 19px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+    .st-opt small { display: block; margin-top: 3px; font: 700 9.5px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); }
+    .st-a .st-opt small { color: var(--red); }
+    .st-ico { display: flex; gap: 7px; align-items: center; flex-wrap: nowrap; }
+    .st-ico img { width: clamp(22px, 2vw, 29px); height: clamp(22px, 2vw, 29px); object-fit: contain; display: block; }
+    .st-ico img[alt^="GPUI"] { background: #0b0b0c; padding: 4px; border-radius: 5px; }
+    .st-verdict { font-size: clamp(11.5px, 0.95vw, 13.5px); color: #2b2b28; line-height: 1.38; }
+    .st-a .st-verdict { font-weight: 600; color: var(--ink); }
+    .st-eta { font: 600 clamp(10.5px, 0.85vw, 12px) var(--mono); }
+    .st-ram { font-size: clamp(15px, 1.4vw, 20px); font-weight: 800; letter-spacing: -0.035em; white-space: nowrap; }
+    .st-a .st-ram { color: var(--red); }
+    .st-phases { border: 2px solid var(--ink); border-left: 6px solid var(--red); background: #eae7dd; padding: 11px 16px 12px; }
+    .st-ph-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 8px; }
+    .st-ph-top h3 { margin: 0; font-size: clamp(15px, 1.4vw, 20px); font-weight: 800; letter-spacing: -0.03em; }
+    .st-ph-top span { font: 700 clamp(9.5px, 0.8vw, 11.5px) var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.07em; }
+    .st-ph-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; }
+    .st-ph { padding: 4px 14px 4px 14px; border-left: 1px solid var(--ink-rule-strong); cursor: pointer; transition: background 0.14s; position: relative; }
+    .st-ph:first-child { border-left: 0; padding-left: 0; }
+    .st-ph:hover { background: rgba(11, 11, 12, 0.05); }
+    .st-ph .k { font: 700 10px var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.08em; }
+    .st-ph h4 { margin: 3px 0 5px; font-size: clamp(13px, 1.12vw, 16px); font-weight: 800; letter-spacing: -0.02em; }
+    .st-ph p { margin: 6px 0 0; font-size: clamp(11px, 0.88vw, 12.6px); color: #2b2b28; line-height: 1.38; }
+    .st-ph .st-ico img { width: clamp(18px, 1.55vw, 23px); height: clamp(18px, 1.55vw, 23px); }
+
+    /* ============================================================
+       SLIDE 08 · WEIGHT CONTRAST (FRAMED INSIDE SAFE SWISS GRID)
+       ============================================================ */
+    .s08-stage {
+      position: relative; flex: 1 1 auto; min-height: 0; height: 100%;
+      border: 1px solid var(--ink-rule-strong); overflow: hidden;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .s08-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 46%; }
+    .s08-callouts {
+      position: relative; z-index: 2;
+      display: grid; grid-template-columns: 1fr 1fr;
+      padding: 2.5% 4%;
+    }
+    .s08-big { cursor: pointer; width: fit-content; }
+    .s08-big.right { justify-self: end; text-align: right; }
+    .s08-big b { display: block; font-size: clamp(36px, 4.4vw, 66px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.94; color: var(--ink); }
+    .s08-big.right b { color: var(--red); }
+    .s08-big span { display: block; margin-top: 4px; font: 600 clamp(9.5px, 0.85vw, 12px) var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: #2f2f2c; }
+    .s08-strip {
+      position: relative; z-index: 2;
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      background: rgba(9, 9, 11, 0.92); color: var(--light);
+      border-top: 2px solid var(--red);
+    }
+    .s08-m { padding: 12px 16px; border-right: 1px solid rgba(242, 240, 232, 0.14); cursor: pointer; transition: background 0.14s; }
+    .s08-m:last-child { border-right: 0; }
+    .s08-m:hover { background: rgba(255, 255, 255, 0.08); }
+    .s08-m b { display: block; font-size: clamp(16px, 1.65vw, 24px); font-weight: 800; letter-spacing: -0.03em; }
+    .s08-m b em { font-style: normal; color: var(--red); }
+    .s08-m span { display: block; margin-top: 2px; font: 500 9.5px var(--mono); text-transform: uppercase; letter-spacing: 0.07em; color: var(--light-soft); }
+
+    /* ============================================================
+       SLIDE 09 · MUSEUM-WALL BOOK GALLERY
+       ============================================================ */
+    .gallery-grid {
+      flex: 1 1 auto; min-height: 0; height: 100%;
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 14px 24px;
+    }
+    .g-book {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+      border: 0; background: transparent; padding: 2px; cursor: pointer; color: inherit; font: inherit; min-height: 0;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .g-book:hover, .g-book:focus-visible { transform: translateY(-5px); outline: none; }
+    .g-book .cov-wrap { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+    .g-book img {
+      max-height: 100%; max-width: 100%; width: auto; height: 100%; aspect-ratio: 2 / 3; object-fit: cover;
+      box-shadow: 0 12px 24px rgba(11, 11, 12, 0.22); border: 1px solid rgba(11, 11, 12, 0.12); display: block;
+    }
+    .g-book .bt { flex: none; text-align: center; font-size: clamp(11px, 0.9vw, 12.5px); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .g-book .by { font: 500 9.5px var(--mono); color: var(--ink-soft); }
+
+    /* ============================================================
+       SLIDE 11 · TIMELINE (v0.3 WORKING UI FIRST → v1.0)
+       ============================================================ */
+    .tl-grid {
+      display: grid; grid-template-columns: repeat(6, 1fr);
+      border-top: 2px solid var(--light); border-bottom: 1px solid var(--light-rule);
+    }
+    .tl-col {
+      padding: 22px 16px; border-right: 1px solid var(--light-rule);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+      cursor: pointer; transition: background 0.14s;
+    }
+    .tl-col:first-child { padding-left: 0; }
+    .tl-col:last-child { border-right: 0; padding-right: 0; }
+    .tl-col:hover { background: rgba(242, 240, 232, 0.05); }
+    .tl-col.now { border-top: 4px solid var(--red); margin-top: -2px; background: rgba(230, 57, 23, 0.07); padding-left: 14px; }
+    .tl-day { font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--red); }
+    .tl-ver { font-size: clamp(28px, 3.2vw, 46px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.95; margin-top: 6px; }
+    .tl-name { font-size: clamp(14px, 1.2vw, 17px); font-weight: 700; margin-top: 8px; }
+    .tl-desc { font-size: clamp(11.5px, 0.92vw, 13px); color: var(--light-soft); line-height: 1.42; margin: 6px 0 0; }
+    .tl-gate { padding-top: 12px; border-top: 1px solid var(--light-rule); font: 500 clamp(10.5px, 0.86vw, 12px) var(--mono); color: var(--light-soft); line-height: 1.38; }
+    .tl-gate b { display: block; color: var(--light); margin-bottom: 2px; font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; }
+
+    /* ============================================================
+       SLIDE 11 · THREE CALLS FOR JONAS
+       ============================================================ */
+    .calls-grid { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink-rule-strong); }
+    .call-col {
+      padding: 26px 22px; border-right: 1px solid var(--ink-rule-strong);
+      text-decoration: none; cursor: pointer; display: flex; flex-direction: column; gap: 10px;
+      transition: background 0.14s;
+    }
+    .call-col:first-child { padding-left: 0; }
+    .call-col:last-child { border-right: 0; padding-right: 0; }
+    .call-col:hover { background: rgba(11, 11, 12, 0.05); }
+    .call-num { font-size: clamp(42px, 4.6vw, 66px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.9; color: var(--red); }
+    .call-q { font-size: clamp(18px, 1.85vw, 27px); font-weight: 800; letter-spacing: -0.035em; line-height: 1.1; margin: 0; }
+    .call-sub { font: 500 11px var(--mono); color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.06em; }
+    .s11-split { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 22px; }
+    .owners { display: flex; gap: 36px; }
+    .owners div b { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--red); display: block; }
+    .owners div span { font-size: clamp(13px, 1.05vw, 15px); font-weight: 600; color: var(--ink); }
+    .cta-black {
+      background: var(--ink); color: var(--paper); text-decoration: none;
+      padding: 11px 18px; font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.1em;
+      transition: background 0.14s;
+    }
+    .cta-black:hover { background: var(--red); color: #fff; }
+
+    /* ============================================================
+       MODALS
+       ============================================================ */
+    dialog.sw-dlg {
+      max-width: 600px; width: calc(100% - 32px); padding: 26px;
+      border: 2px solid var(--ink); background: var(--paper); color: var(--ink);
+      box-shadow: 0 32px 80px rgba(0, 0, 0, 0.65);
+    }
+    dialog.sw-dlg::backdrop { background: rgba(5, 5, 6, 0.8); backdrop-filter: blur(6px); }
+    .bd-grid { display: grid; grid-template-columns: 120px 1fr; gap: 22px; align-items: start; }
+    .bd-grid img { width: 120px; aspect-ratio: 2 / 3; object-fit: cover; border: 1px solid rgba(11,11,12,0.2); }
+    .bd-grid h3 { margin: 5px 0 3px; font-size: 22px; font-weight: 800; letter-spacing: -0.03em; }
+    .bd-grid .author { font: 600 11px var(--mono); text-transform: uppercase; color: var(--ink-soft); margin-bottom: 12px; }
+    .bd-grid p { margin: 0; font-size: 14px; color: #2b2b29; line-height: 1.55; }
+    .bd-actions { margin-top: 20px; display: flex; justify-content: space-between; align-items: center; }
+    .dlg-btn {
+      border: 1px solid var(--ink); background: transparent; color: var(--ink);
+      padding: 8px 15px; cursor: pointer; text-decoration: none;
+      font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .dlg-btn:hover { background: var(--ink); color: var(--paper); }
+    .dlg-btn.red { background: var(--red); border-color: var(--red); color: #fff; }
+
+    dialog.shot-dlg {
+      max-width: min(94vw, 1120px); max-height: 94vh; padding: 14px;
+      border: 1px solid rgba(242, 240, 232, 0.25); background: #09090b; color: var(--light);
+    }
+    dialog.shot-dlg::backdrop { background: rgba(0, 0, 0, 0.88); backdrop-filter: blur(8px); }
+    .sd-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .sd-top strong { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.07em; }
+    .sd-img { max-width: 100%; max-height: calc(90vh - 54px); display: block; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <div class="viewport">
+    <div class="stage" id="stage" data-theme="light">
+      <div class="progress-line" id="progressLine"></div>
+      <button class="folio-btn" id="folioBtn" type="button" title="Jump to slide" aria-expanded="false">01 / 13</button>
+      <div class="index-drawer" id="indexDrawer" role="menu" aria-label="Slide index"></div>
+
+      <!-- ============================================================
+           01 · COVER
+           ============================================================ -->
+      <section class="slide theme-paper is-active" data-title="Overview" data-theme="light">
+        <img class="s01-bg" src="/img/art/cover-workshop.jpg" alt="" />
+        <div class="s01-overlay">
+          <svg class="s01-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 374.78 296.77" fill="#0b0b0c" aria-label="Clanker Controller">
+            <path fill-rule="evenodd" d="M294.4,258.9l-14.83-21.98-11.92-17.18c-3.31-4.77-8.94-8.16-15.05-8.17l-130.21-.08c-6.12.46-11.61,3.01-15.08,8.06l-14.18,20.6-22.55,33.33c-4.46,6.6-13.31,17.34-19.76,21.29-5.85,3.59-14.06,1.67-19.94-1.7-7.03-4.03-13.25-9.34-18.23-15.78C3.66,265.7.41,249.46.05,234.98c-.44-17.56,2.36-38.84,5.42-56.35,2.35-13.4,4.93-26.6,8.16-39.81l8.76-35.87,6.5-23.72,5.65-18.6c2.35-7.73,5.29-15.01,9.1-22.12,4.7-8.78,13.13-16.6,21.55-21.93C79.86,7.3,96.57,1.64,113.86.1c6.63-.59,11.53,1.52,15.29,6.84.25.35.79.65,1.4.65h113.64c.66,0,1.2-.4,1.48-.8,3.27-4.73,8.37-7.18,14.24-6.75,17,1.25,33.49,6.62,48.05,15.47,4.45,2.7,8.43,5.68,12.26,9.15,5.23,4.72,9.27,10.35,12.34,16.68,2.36,4.87,4.48,9.6,6.12,14.75l5.04,15.82,3.22,10.99,10.75,41.3,9.91,44.81c2.82,14.36,4.99,28.62,6.22,43.18l.93,18.76c.06,15.99-2.52,33.05-12.22,46.07-4.86,6.52-11,11.73-17.97,15.85-3.6,2.13-7.42,3.35-11.54,3.8-3.66.4-7.07-.55-10.02-2.68-6.15-4.43-14.5-14.31-18.86-20.73l-9.78-14.37ZM289.89,178.84c4.41-2.14,8.16-4.6,11.92-7.45,17.27-13.06,27.8-33.76,27.85-55.39l.05-18.27c.04-16.43-4.99-32.63-15.1-45.63-5.96-7.66-13.29-13.79-21.7-18.64-11.41-6.58-24.43-9.75-37.65-9.75l-131.94.04c-11.18-.35-22.27,1.27-32.63,5.43-18.47,7.42-33.75,22.36-40.7,41.11-2.98,8.04-4.94,16.18-4.95,24.82l-.03,20.9c.21,11.28,3.09,22.28,8.34,32.25,12.54,23.81,38.33,38.31,65.17,38.31h137.46c11.74,0,23.34-2.61,33.91-7.74Z"/>
+            <polygon points="247.93 135.7 225.69 135.73 225.67 129.79 219.72 129.76 219.72 124.52 214.18 124.48 214.15 118.35 208.41 118.3 208.41 96.74 214.06 96.71 214.2 90.39 219.74 90.31 219.83 85.05 225.68 85 225.74 78.95 247.94 78.93 248.02 85 253.78 85.01 253.81 90.22 259.49 90.31 259.6 96.44 265.38 96.51 265.33 118.13 259.57 118.11 259.56 124.17 253.91 124.16 253.83 129.61 247.98 129.62 247.93 135.7"/>
+            <polygon points="140.48 135.21 123.78 135.19 123.74 129.86 118.16 129.8 118.09 124.55 112.89 124.49 112.89 107.23 118.15 107.24 118.17 101.79 123.68 101.78 123.72 96.4 140.53 96.38 140.54 101.84 145.8 101.84 145.79 107.23 151.12 107.28 151.12 124.56 145.93 124.58 145.82 129.8 140.49 129.82 140.48 135.21"/>
+            <polygon points="272.16 74.13 255.05 57.3 216.17 60.18 215.11 49.48 258.94 46.27 279.64 66.68 272.16 74.13"/>
+            <polygon points="111.71 85.86 98.81 98.59 91.08 91.02 106.88 75.42 152.6 75.43 152.62 85.86 111.71 85.86"/>
+          </svg>
+
+          <div>
+            <h1 class="s01-h1">Clanker<br/>Controller<span class="dot-red">.</span></h1>
+            <p class="s01-sub">v0.3 UI First &rarr; v1.0 Rust Core</p>
+          </div>
+
+          <div class="s01-stats">
+            <button type="button" class="s01-stat" data-jump="11" data-tip-k="First Milestone" data-tip-t="v0.3 Working UI on Current Stack" data-tip-b="First priority: get the new flat UI, magnifying dock, and navigation working right inside our current version—even if rough under the hood—then rebuild the core cleanly." data-tip-f="Click for Timeline (Slide 11) →">
+              <b>v0.3</b><span>UI First</span>
+            </button>
+            <button type="button" class="s01-stat" data-jump="9" data-tip-k="Target Footprint" data-tip-t="~15 MB Rust Static Core" data-tip-b="Single Tokio + rusqlite binary with zero Node runtime. ~90× lighter than T3 Code's measured 1,370 MB idle Electron footprint." data-tip-f="Click for Footprint (Slide 09) →">
+              <b>~15 MB</b><span>Rust Core</span>
+            </button>
+            <button type="button" class="s01-stat" data-jump="7" data-tip-k="Multi-Client Reach" data-tip-t="1 Core → 4 Clients (Incl. Phone Remote)" data-tip-b="VS Code, Android Studio (Kotlin + JCEF), Tauri v2 Standalone, and a slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for Architecture (Slide 07) →">
+              <b>4 Clients</b><span>Desk + Phone</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           02 · PROGRESS: v0.1 → v0.2, WHAT v0.3 DELIVERS, ROADMAP TO v1.0
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="v0.1 → v0.2" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">02 &middot; Progress &amp; Roadmap</div>
+              <h2 class="f-title">Seven days from v0.1 to v0.2<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">v0.1.1 &middot; 19 Nov &rarr; v0.2.0 &middot; 26 Nov 2026</span>
+          </div>
+
+          <div class="f-body">
+            <div class="s02-grid">
+              <div class="s02-col">
+                <div class="s02-lab">Shipped &middot; v0.1.1 &rarr; v0.2.0</div>
+                <div class="s02-kpis">
+                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · git v0.1.1..v0.2.0" data-tip-t="24 commits in 7 days" data-tip-b="217 files changed across ai-chat-panel, voice-router and the status-bar extension: +17,541 / −1,354 lines. Counted from the two release tags." data-tip-f="git diff --shortstat v0.1.1 v0.2.0"><b>24</b><span>commits &middot; 7 days</span></div>
+                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · git v0.1.1..v0.2.0" data-tip-t="+17.5k / −1.4k lines" data-tip-b="217 files changed. About 40% of the added lines (6,747) are in the test folder, including the UI tester." data-tip-f="git diff --shortstat v0.1.1 v0.2.0"><b>+17.5k</b><span>lines of code</span></div>
+                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · ai-chat-panel/lib" data-tip-t="98 → 125 runtime modules" data-tip-b="27 new modules: worktrees, headless runner, turn diff, loop command, find-in-chat, OOM guard, dictation socket, provider health and more." data-tip-f="git ls-tree v0.1.1 / v0.2.0"><b>98<i> &rarr; </i><em>125</em></b><span>runtime modules</span></div>
+                  <div class="s02-kpi" tabindex="0" data-tip-k="Measured · ai-chat-panel/test" data-tip-t="146 → 195 test files" data-tip-b="Windows and Ubuntu now both run the unit tests in CI. Browser and UI-tester scenarios run on top." data-tip-f="git ls-tree v0.1.1 / v0.2.0"><b>146<i> &rarr; </i><em>195</em></b><span>test files</span></div>
+                </div>
+                <div class="s02-ship">
+                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Platform" data-tip-t="Linux and Kubuntu, with CI" data-tip-b="Dictation shortcut socket, Wayland-safe clipboard and keep-awake, Antigravity sign-in without the IDE, and an Ubuntu job next to the Windows one in CI." data-tip-f="docs/capabilities.md"><strong>Linux / Kubuntu support</strong><span>Dictation socket, sign-in without the IDE, Ubuntu CI</span></div>
+                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Agents" data-tip-t="A git worktree per chat" data-tip-b="/worktree new gives a chat its own branch, so two agents in one repository can no longer overwrite each other. Queued and scheduled turns follow it." data-tip-f="lib/chat-worktree.js"><strong>Worktree per chat</strong><span>Two agents, one repo, no overwrites</span></div>
+                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Scheduling" data-tip-t="Headless runner and /loop" data-tip-b="Due scheduled prompts run with the editor closed (opt-in timer, lock, project root kept). /loop 5m repeats a prompt on the scheduler queue with run and time bounds." data-tip-f="lib/headless-runner.js · lib/loop-command.js"><strong>Runs with the editor closed</strong><span>Headless scheduler plus <code>/loop 5m</code></span></div>
+                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Safety" data-tip-t="See and open what a turn changed" data-tip-b="Under each reply: N files changed +A −D, each opening the editor diff against the pre-turn copy. Undo turn was already there; now you can see what it would undo." data-tip-f="lib/turn-diff.js"><strong>Per-turn diff</strong><span>Every reply shows its changed files as a real diff</span></div>
+                  <div class="s02-ship-row" tabindex="0" data-tip-k="v0.2 · Polish & guards" data-tip-t="Halo look, find-in-chat, CLI drift guard" data-tip-b="Second appearance (Halo), windowed find-in-chat, a Linux out-of-memory guard that keeps VS Code alive, drag-and-drop, a weekly CLI flag check with fixture replay, and an off-by-default telemetry switch." data-tip-f="docs/capabilities.md"><strong>Halo look &middot; find-in-chat &middot; guards</strong><span>OOM guard, CLI-drift check, drag-and-drop</span></div>
+                </div>
+              </div>
+
+              <div class="s02-col">
+                <div class="s02-lab">Next &middot; what v0.3 delivers, then the road to v1.0</div>
+                <div class="s02-next" tabindex="0" data-jump="5" data-tip-k="v0.3 · Next release" data-tip-t="Whole UI, loops done right, tools to build v1" data-tip-b="The next release makes the product feel finished (UI + navigation that work), replaces today's loops with ones worth using, and adds what we need to build v1.0 with Clanker itself." data-tip-f="Click for UI comparison (Slide 05) →">
+                  <div class="s02-next-head"><b>v0.3</b><span>Working UI &middot; Loops v2 &middot; Dev tooling</span></div>
+                  <div class="s02-next-cols">
+                    <div>
+                      <h4>Whole UI</h4>
+                      <p>Flat chrome, right-edge magnifying dock, static report and tool cards, Codex thinking visible, non-code folders. Navigation must work.</p>
+                    </div>
+                    <div>
+                      <h4>Loops v2</h4>
+                      <p>Everyone talks about loops; nobody has got them right. Ours: reproduce before fixing, fix in a worktree, recheck, and always end on a stated outcome.</p>
+                    </div>
+                    <div>
+                      <h4>Dev features</h4>
+                      <p>A loop skill that drives v1 work, a parity spec of v0.3, and CLI replay tests. Clanker builds Clanker.</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="s02-road">
+                  <div class="s02-step" tabindex="0" data-jump="8" data-tip-k="v0.4 · Proposed" data-tip-t="Rust clankerd core" data-tip-b="Move runs, queue and storage into a ~15 MB Rust daemon so chats, loops and schedules outlive the editor window. Loops v2 is designed to be window-free, which is why the core comes right after it." data-tip-f="Click for Rust stack (Slide 08) →"><b>v0.4</b><div><strong>Rust core</strong><p>Runs and loops survive closing the IDE</p><small>Gate: kill VS Code, run survives</small></div></div>
+                  <div class="s02-step" tabindex="0" data-jump="7" data-tip-k="v0.5 · Proposed" data-tip-t="Four clients on one core" data-tip-b="VS Code and Antigravity stay thin; add Android Studio (Kotlin + JCEF), Tauri v2 Standalone and a slim Phone Remote that talks to your PC's clankerd." data-tip-f="Click for architecture (Slide 07) →"><b>v0.5</b><div><strong>Four clients</strong><p>Android Studio, Tauri v2, Phone Remote</p><small>Gate: VS Code, JetBrains, phone in sync</small></div></div>
+                  <div class="s02-step" tabindex="0" data-jump="5" data-tip-k="v0.6 · Proposed" data-tip-t="Visual reports and polish" data-tip-b="Static, PowerPoint-style report components (KPI strip, bar chart, comparison table) rendered from fenced output, parsed tool cards for every provider, onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →"><b>v0.6</b><div><strong>Visual reports</strong><p>Static charts, tool cards, onboarding</p><small>Gate: same card on all 4 CLIs</small></div></div>
+                  <div class="s02-step" tabindex="0" data-jump="11" data-tip-k="v1.0 · Ship" data-tip-t="Real-hardware QA and release" data-tip-b="Human verification AI can't fake: KDE Wayland hotkey and mic, JCEF keyboard and paste, Windows named pipes, mobile reconnect, crash drills, ship-check." data-tip-f="Click for timeline (Slide 11) →"><b>v1.0</b><div><strong>QA &amp; ship</strong><p>Real hardware, crash drills, release</p><small>Gate: VS Code &middot; JB &middot; Tauri &middot; phone</small></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>v0.4&ndash;v0.6 are a proposal for Jonas to push on</span>
+            <span>Numbers from git tags v0.1.1 and v0.2.0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           03 · NICHE (LEFT TEXT | RIGHT REAL OPTICAL REVERSE-PRISM PHOTO)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Niche" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">03 &middot; Definition</div>
+              <h2 class="f-title">Wrapper, not a harness<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Obsidian Playbook &middot; Anti-Pivot</span>
+          </div>
+
+          <div class="f-body">
+            <div class="ed-split wide-left">
+              <div class="ed-left">
+                <div class="left-rows">
+                  <a class="l-row" href="#slide-04" data-jump="4" data-tip-k="BYOS · Code & Life Folders" data-tip-t="Official CLIs Across Code & Real Life" data-tip-b="Claude Code, Codex, Antigravity & Copilot run on your own flat-rate subscriptions. When a folder isn't a git repo (law, politics, study, travel), git chrome hides automatically." data-tip-f="Click for Competitor Map →">
+                    <span class="n">01</span>
+                    <div><strong>Your CLIs. Code &amp; life.</strong><p>Claude, Codex, Antigravity &amp; Copilot converging into one calm cockpit.</p></div>
+                  </a>
+                  <a class="l-row" href="#slide-07" data-jump="7" data-tip-k="v1.0 Multi-Client + Slim Phone Remote" data-tip-t="IDEs + Direct iOS/Android Remote" data-tip-b="VS Code, Android Studio, Tauri v2, plus a featherweight Phone Remote talking directly to your PC's clankerd—replacing clunky Telegram bots permanently." data-tip-f="Click for Architecture →">
+                    <span class="n">02</span>
+                    <div><strong>Your IDEs + Phone Remote.</strong><p>Live inside real editors, plus slim iOS/Android remote control to your PC.</p></div>
+                  </a>
+                  <a class="l-row" href="#slide-09" data-jump="9" data-tip-k="Anti-Pivot Charter · What We Refuse" data-tip-t="Never a Consumer Cloud-VM ChatGPT Clone" data-tip-b="We will never dumb Clanker down into a generic chatbot we wouldn't use, host multi-tenant cloud VMs, or ship 1.37 GB Electron + telemetry bloat." data-tip-f="Click for Footprint →">
+                    <span class="n">03</span>
+                    <div><strong>No consumer pivot. Zero bloat.</strong><p>No cloud VMs, no forked IDEs, no Telegram duct tape, no telemetry.</p></div>
+                  </a>
+                </div>
+              </div>
+              <div class="ed-right" style="background:#000">
+                <img src="/img/art/reverse-prism.png" alt="Four colored light beams converging through a glass prism into one pure white beam" style="object-fit:contain;object-position:center" />
+                <div class="img-cap">Reverse Prism &middot; 4 Harnesses Converging Into Pure White Light</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Reverse prism: many frontier models &rarr; one pure beam</span>
+            <span>Hover any row for details</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           04 · LANDSCAPE (LOCKED TOP-LEFT HEADER + DUAL ICON MATRICES)
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="Landscape" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">04 &middot; Landscape</div>
+              <h2 class="f-title">Today vs. v1.0<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Hover icon for profile &middot; Click to visit</span>
+          </div>
+
+          <div class="f-body">
+            <div class="mat-grid">
+              <div class="mat-col">
+                <div class="mat-col-head"><b>Now &middot; v0.2</b><span>Honest Baseline</span></div>
+                <div class="mat-stage-wrap">
+                  <div class="mat-stage">
+                    <svg viewBox="0 0 560 390" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <rect x="48" y="16" width="492" height="324" fill="#0f0f13" stroke="rgba(242,240,232,0.18)"/>
+                      <rect x="294" y="16" width="246" height="162" fill="rgba(230,57,23,0.05)"/>
+                      <line x1="294" y1="16" x2="294" y2="340" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
+                      <line x1="48" y1="178" x2="540" y2="178" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
+                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">WALLED GARDENS</text>
+                      <text x="528" y="33" text-anchor="end" fill="#a86d5f" font-family="JetBrains Mono, monospace" font-size="8.5">SOVEREIGN &amp; CRAFTED</text>
+                      <text x="294" y="366" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5">SOVEREIGNTY &amp; REACH &rarr;</text>
+                      <text x="18" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5" transform="rotate(-90 18 178)">CRAFT, SPEED &amp; FLOW &rarr;</text>
+                    </svg>
+                    <div class="mat-icons" id="matrixNow"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mat-col goal">
+                <div class="mat-col-head"><b>Target &middot; v1.0</b><span>Top-Right Aim</span></div>
+                <div class="mat-stage-wrap">
+                  <div class="mat-stage">
+                    <svg viewBox="0 0 560 390" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                      <rect x="48" y="16" width="492" height="324" fill="#0f0f13" stroke="rgba(230,57,23,0.45)"/>
+                      <rect x="294" y="16" width="246" height="162" fill="rgba(230,57,23,0.1)"/>
+                      <line x1="294" y1="16" x2="294" y2="340" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
+                      <line x1="48" y1="178" x2="540" y2="178" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
+                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">WALLED GARDENS</text>
+                      <text x="528" y="33" text-anchor="end" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.5">V1.0 TARGET</text>
+                      <text x="294" y="366" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5">SOVEREIGNTY &amp; REACH &rarr;</text>
+                      <text x="18" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9.5" transform="rotate(-90 18 178)">CRAFT, SPEED &amp; FLOW &rarr;</text>
+                      <path d="M342 150 Q 412 104 468 68" stroke="#e63917" stroke-width="2.2" stroke-dasharray="5 4"/>
+                      <polygon points="471,66 460,68 467,76" fill="#e63917"/>
+                    </svg>
+                    <div class="mat-icons" id="matrixGoal"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>9 late-2026 alternatives mapped &middot; Conductor acquired by Meta Nov 2026</span>
+            <span>Clanker v0.2 &rarr; v1.0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           05 · TRACK A: UI / UX (NOW VS GOAL)
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="UI Now vs Goal" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">05 &middot; Track A &middot; UI / UX</div>
+              <h2 class="f-title">Now vs. Goal<span class="dot-red">.</span></h2>
+            </div>
+            <div class="s04-tools">
+              <button type="button" class="sw-btn" data-v1-btn="rest" aria-pressed="true">At Rest</button>
+              <button type="button" class="sw-btn" data-v1-btn="dock" aria-pressed="false">Magnify + Preview</button>
+              <button type="button" class="sw-btn" data-v1-btn="visual" aria-pressed="false">Static Reports</button>
+              <a class="sw-btn" href="/v1-visuals.html" target="_blank" rel="noopener">Report View &nearr;</a>
+              <a class="sw-btn red" href="/v1-ui" target="_blank" rel="noopener">Live UI &nearr;</a>
+            </div>
+          </div>
+
+          <div class="f-body">
+            <div class="s04-shots">
+              <div class="s04-col">
+                <div class="s04-label"><b>Now &middot; v0.2</b><span>Click to zoom</span></div>
+                <div class="shot-frame" role="button" tabindex="0" data-zoom-src="/img/hero-chat.png" data-zoom-title="Current Clanker Controller v0.2" data-tip-k="Current · v0.2" data-tip-t="Busy Rail & Outlined Chrome" data-tip-b="Fixed rail mixes utilities, rings, and projects; raw JSON tool dumps and missing Codex thinking hide useful context." data-tip-f="Click to inspect full-size">
+                  <img src="/img/hero-chat.png" alt="Clanker Controller v0.2" />
+                </div>
+              </div>
+              <div class="s04-col goal">
+                <div class="s04-label"><b>Goal &middot; v0.3 First &rarr; v1.0</b><span>Flat UI + Static Visual Reports &amp; Tool Cards</span></div>
+                <div class="shot-frame" id="v1ShotBox" data-v1="rest" role="button" tabindex="0" data-zoom-v1="true" data-tip-k="Target · v0.3 → v1.0" data-tip-t="Clean Tool Cards + Static PowerPoint-Style Reports" data-tip-b="Zero microapps: surface full provider thinking (incl. Codex), turn raw JSON tool dumps into clean status cards, and render answers as static bar charts & comparison reports." data-tip-f="Click to zoom · or open Report View ↗">
+                  <img class="s-rest" src="/img/v1-ui-rest.png" alt="Clanker Controller v1.0 at rest" />
+                  <img class="s-dock" src="/img/v1-ui-dock.png" alt="Clanker Controller v1.0 magnifying dock" />
+                  <img class="s-vis" src="/img/v1-static-report.png" alt="Clanker Controller v1.0 static visual report with Codex thinking and clean subagent card" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           06 · INTERFACE CRAFT (LEFT RULES | RIGHT DUO + DIAL PHOTO)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="UI Craft" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">06 &middot; Track A Rules</div>
+              <h2 class="f-title">Folded or unfolded<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Spatial &amp; Frontend Principles</span>
+          </div>
+
+          <div class="f-body">
+            <div class="s05-cols">
+              <a class="s05-card" href="/v1-ui" target="_blank" rel="noopener" data-tip-k="01 · Peripheral Telemetry" data-tip-t="Car-Gauge Usage Rings" data-tip-b="Always visible in top-right peripheral vision—just like analog car gauges: never blocking reading flow, zero clicks required to read quota." data-tip-f="Open live in /v1-ui ↗">
+                <div class="s05-pic">
+                  <img class="cover" src="/img/art/car-gauges.jpg" alt="Analog Porsche car gauges" />
+                </div>
+                <div class="s05-txt">
+                  <span class="n">01</span>
+                  <h3>Car-gauge usage rings</h3>
+                  <p>Peripheral quota top-right. Always glanceable, zero clicks.</p>
+                </div>
+              </a>
+
+              <a class="s05-card" href="/v1-ui" target="_blank" rel="noopener" data-tip-k="02 · Zero-JS Motion" data-tip-t="Apple Dock Magnification + Previews" data-tip-b="Quiet 24 px right-edge icons enlarge on hover like Apple's macOS Dock using a pure CSS :has() wave and pop instant multi-chat thumbnails." data-tip-f="Test live dock in /v1-ui ↗">
+                <div class="s05-pic">
+                  <img class="cover dock-photo" src="/img/art/macos-dock-photo.jpg" alt="macOS Dock icon magnified on hover with an app-name tooltip" />
+                </div>
+                <div class="s05-txt">
+                  <span class="n">02</span>
+                  <h3>Magnifying dock + previews</h3>
+                  <p>Apple Dock magnification + instant multi-chat thumbnails in pure CSS.</p>
+                </div>
+              </a>
+
+              <a class="s05-card" href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries" target="_blank" rel="noopener" data-tip-k="03 · One Adaptive Surface" data-tip-t="The iPhone Duo Test" data-tip-b="Folded = narrow IDE sidebar (~340 px). Unfolded = standalone desktop (~1100 px). One CSS @container query adapts Settings & composer seamlessly." data-tip-f="MDN CSS Container Queries ↗">
+                <div class="s05-pic duo-tile">
+                  <img src="/img/art/iphone-duo.webp" alt="Apple iPhone Duo folded and unfolded display sizes" />
+                </div>
+                <div class="s05-txt">
+                  <span class="n">03</span>
+                  <h3>iPhone Duo test</h3>
+                  <p>One <code>@container</code> query adapts folded sidebar &harr; unfolded desktop.</p>
+                </div>
+              </a>
+
+              <a class="s05-card" href="https://astro.build" target="_blank" rel="noopener" data-tip-k="04 · Rule of Least Power" data-tip-t="Astro Proof: HTML & CSS First" data-tip-b="Astro proves how far zero-JS HTML/CSS goes for layout, motion, dialogs & static reports. Reserve compiled TS strictly for 33 ms live streaming & state." data-tip-f="Visit astro.build ↗">
+                <div class="s05-pic astro-tile">
+                  <img src="/img/logos/astro.svg" alt="Astro emblem" />
+                </div>
+                <div class="s05-txt">
+                  <span class="n">04</span>
+                  <h3>HTML / CSS first</h3>
+                  <p>Astro-style restraint: TS only for 33 ms streaming, state &amp; static reports.</p>
+                </div>
+              </a>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Every view passes folded (IDE panel) and unfolded (Standalone)</span>
+            <span>Hover or click any rule</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           07 · ARCHITECTURE (LEFT SCHEMATIC | RIGHT ATRIUM PHOTO)
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="Architecture" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">07 &middot; Track B &middot; Architecture</div>
+              <h2 class="f-title">One core. Four rooms<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Hover any box for specs &middot; Click for docs</span>
+          </div>
+
+          <div class="f-body">
+            <div class="ed-split wide-left">
+              <div class="ed-left">
+                <svg class="arch-svg" viewBox="0 0 540 230" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <g class="arch-node" tabindex="0" data-url="https://code.visualstudio.com/api" data-tip-k="Client #1" data-tip-t="VS Code & Antigravity Host" data-tip-b="Thin TS bridge mounting shared UI + Visor API, active selection, and native diff editor over Unix Domain Socket." data-tip-f="VS Code API docs ↗">
+                    <rect x="4" y="6" width="125" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
+                    <text x="13" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">VS Code</text>
+                    <text x="13" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Thin TS Bridge</text>
+                    <text x="13" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Visor + Diff</text>
+                  </g>
+                  <g class="arch-node" tabindex="0" data-url="https://plugins.jetbrains.com/docs/intellij/jcef.html" data-tip-k="Client #2" data-tip-t="Android Studio / JetBrains" data-tip-b="Thin Kotlin + JCEF tool window mounting the exact same shared UI—zero Node runtime bundled inside Android Studio." data-tip-f="JetBrains JCEF docs ↗">
+                    <rect x="139" y="6" width="126" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
+                    <text x="148" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">Android Studio</text>
+                    <text x="148" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Kotlin + JCEF</text>
+                    <text x="148" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Zero Node</text>
+                  </g>
+                  <g class="arch-node" tabindex="0" data-url="https://v2.tauri.app" data-tip-k="Client #3" data-tip-t="Tauri v2 Standalone" data-tip-b="Shares the Rust workspace with clankerd. Native OS WebView (~40–60 MB), tray icon, and global F9 dictation." data-tip-f="Tauri v2 docs ↗">
+                    <rect x="275" y="6" width="126" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
+                    <text x="284" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">Standalone</text>
+                    <text x="284" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Tauri v2 Shell</text>
+                    <text x="284" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Shared Rust</text>
+                  </g>
+                  <g class="arch-node" tabindex="0" data-url="/v1-visuals.html?scene=phone" data-tip-k="Client #4 · v1.0 Must-Have" data-tip-t="Slim Phone Remote (iOS / Android)" data-tip-b="Talks directly to your PC's clankerd over Tailscale / encrypted relay—like Claude Code Remote Control across ALL 4 providers. Replaces clunky Telegram bots permanently." data-tip-f="Click to preview Phone Remote ↗">
+                    <rect x="411" y="6" width="125" height="64" fill="#181212" stroke="#e63917"/>
+                    <text x="420" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="12">Phone Remote</text>
+                    <text x="420" y="43" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="8.4">iOS &amp; Android</text>
+                    <text x="420" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Direct to PC</text>
+                  </g>
+
+                  <path d="M66 70 V100 M202 70 V100 M338 70 V100 M473 70 V100" stroke="#e63917" stroke-width="1.6"/>
+                  <text x="270" y="92" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.3">UDS / NAMED PIPE &middot; TAILSCALE / E2E RELAY &middot; STRICT-ORIGIN WS</text>
+
+                  <g class="arch-node" tabindex="0" data-url="https://tokio.rs" data-tip-k="Sovereign Core · clankerd" data-tip-t="Static Rust Daemon (~15 MB)" data-tip-b="Runs in its own systemd/Windows cgroup so IDE crashes never kill turns. Owns SQLite WAL (rusqlite), blobs, ts-rs protocol codegen, ChatRun, auto-continue, worktrees, keychain & F9 STT." data-tip-f="Tokio Rust docs ↗">
+                    <rect x="4" y="102" width="532" height="78" fill="#181212" stroke="#e63917" stroke-width="1.6"/>
+                    <text x="18" y="124" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="800" font-size="14">clankerd &mdash; Rust (Tokio) Static Binary (~15 MB)</text>
+                    <text x="18" y="143" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="9">ts-rs -> TS &amp; Kotlin &middot; Cursors &middot; Idempotent Approvals</text>
+                    <text x="18" y="159" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="9">Own cgroup &middot; SQLite WAL &middot; Auto-Continue &middot; Worktrees &middot; F9 STT</text>
+                  </g>
+
+                  <path d="M270 180 V196" stroke="#a09d95" stroke-width="1.5"/>
+                  <g class="arch-node" tabindex="0" data-jump="4" data-tip-k="Provider Adapters" data-tip-t="4 Official CLIs + Two-Way Codex Sync" data-tip-b="Normalized adapters over Claude Code, Codex (with two-way native sync), Antigravity, and Copilot." data-tip-f="Click for Landscape (Slide 04) →">
+                    <rect x="4" y="196" width="532" height="28" fill="#111115" stroke="rgba(242,240,232,0.2)"/>
+                    <text x="270" y="214" text-anchor="middle" fill="#d0cdc4" font-family="JetBrains Mono, monospace" font-size="9.5">CLAUDE CODE &middot; CODEX (+ SYNC) &middot; ANTIGRAVITY &middot; COPILOT</text>
+                  </g>
+                </svg>
+
+                <div class="s06-diff">
+                  <div><b style="color:#a09d95">Now &middot; v0.2</b><p>5.2k LOC untyped VS Code monolith. Editor crash kills active overnight turns.</p></div>
+                  <div><b style="color:var(--red)">Goal &middot; v1.0</b><p>Own cgroup survives crashes. Watch &amp; steer one live turn across IDEs and Phone.</p></div>
+                </div>
+              </div>
+
+              <div class="ed-right">
+                <img src="/img/art/arch-core.jpg" alt="Monolithic black cube anchored inside raw concrete atrium" />
+                <div class="img-cap">One Sovereign Core &middot; Thin Bridges Outward</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           08 · FULL TECH STACK — WHY OPTION A (DEEP DIVE FOR JONAS)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Tech Stack" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">08 &middot; Stack Decision</div>
+              <h2 class="f-title">Today vs four options: Option A wins<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Hover any row for the engineering trade-off</span>
+          </div>
+
+          <div class="f-body">
+            <div class="st-wrap">
+              <div class="st-table">
+                <div class="st-row st-head"><span>Option</span><span>Stack</span><span>Verdict</span><span>ETA</span><span>Daemon RAM</span></div>
+
+                <div class="st-row st-now" tabindex="0" data-tip-k="Baseline · v0.2 today" data-tip-t="Node extension host inside VS Code" data-tip-b="~53k lines of plain JavaScript, zero runtime dependencies, five mega-files (up to 8,293 lines), 199 untyped message shapes between host and webview. Chats die with the editor window; only VS Code and Antigravity are supported." data-tip-f="Measured on v0.2.0">
+                  <div class="st-opt"><strong>Today &middot; v0.2</strong><small>Node extension host</small></div>
+                  <div class="st-ico"><img src="/img/logos/javascript.svg" alt="JavaScript" title="JavaScript" /><img src="/img/logos/nodedotjs.svg" alt="Node.js" title="Node.js" /><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /></div>
+                  <div class="st-verdict">Dies with the editor window &middot; untyped JS &middot; VS Code / Antigravity only</div>
+                  <div class="st-eta">shipped</div>
+                  <div class="st-ram">~50&ndash;100 MB</div>
+                </div>
+
+                <div class="st-row st-a" tabindex="0" data-url="https://tokio.rs" data-tip-k="Option A · Recommended" data-tip-t="Rust clankerd + Tauri v2 + shared thin UI" data-tip-b="Static Tokio binary in its own systemd / Windows Service cgroup: zero V8 heap, zero GC pauses, zero bundled Node in Android Studio. One Cargo workspace shared with Tauri v2, and serde + ts-rs generate the wire types for TypeScript and Kotlin." data-tip-f="tokio.rs ↗">
+                  <div class="st-opt"><strong>A &middot; Rust + Tauri v2</strong><small>Recommended target</small></div>
+                  <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /><img src="/img/logos/sqlite.svg" alt="SQLite" title="SQLite" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
+                  <div class="st-verdict">Static binary &middot; zero Node in Android Studio &middot; compiler-checked contracts &middot; survives the IDE</div>
+                  <div class="st-eta">1 wknd + QA</div>
+                  <div class="st-ram">~15 MB</div>
+                </div>
+
+                <div class="st-row" tabindex="0" data-url="https://www.typescriptlang.org" data-tip-k="Option B · Fallback only" data-tip-t="Strict TypeScript daemon (~65 MB)" data-tip-b="Easy to port today's JS modules directly, but forces a pinned Node runtime inside the Android Studio plugin forever and keeps higher daemon memory." data-tip-f="typescriptlang.org ↗">
+                  <div class="st-opt"><strong>B &middot; Strict TS daemon</strong><small>Fallback only</small></div>
+                  <div class="st-ico"><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/nodedotjs.svg" alt="Node.js" title="Node.js" /></div>
+                  <div class="st-verdict">Forces a bundled Node runtime inside Android Studio</div>
+                  <div class="st-eta">1 wknd + QA</div>
+                  <div class="st-ram">~65 MB</div>
+                </div>
+
+                <div class="st-row" tabindex="0" data-url="https://go.dev" data-tip-k="Option C · 4th language" data-tip-t="Go static daemon (~20 MB)" data-tip-b="Clean static binary, but splits the workspace from Tauri v2 (Rust) and lacks serde / ts-rs schema codegen ergonomics." data-tip-f="go.dev ↗">
+                  <div class="st-opt"><strong>C &middot; Go daemon</strong><small>4th language</small></div>
+                  <div class="st-ico"><img src="/img/logos/go.svg" alt="Go" title="Go" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /></div>
+                  <div class="st-verdict">No Tauri crate sharing &middot; weaker schema codegen</div>
+                  <div class="st-eta">1 wknd + QA</div>
+                  <div class="st-ram">~20 MB</div>
+                </div>
+
+                <div class="st-row" tabindex="0" data-url="https://www.gpui.rs" data-tip-k="Option D · Ruled out" data-tip-t="Native Rust UI (GPUI / Iced)" data-tip-b="Standalone-only dead end: cannot embed inside VS Code webviews or JetBrains JCEF tool windows, and reinvents Markdown, code blocks and selection from scratch." data-tip-f="gpui.rs ↗">
+                  <div class="st-opt"><strong>D &middot; Native Rust UI</strong><small>Dead end</small></div>
+                  <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/zed.svg" alt="GPUI (Zed)" title="GPUI (Zed)" /></div>
+                  <div class="st-verdict">Cannot embed inside VS Code or Android Studio</div>
+                  <div class="st-eta">2&ndash;3 wks</div>
+                  <div class="st-ram">~45 MB</div>
+                </div>
+              </div>
+
+              <div class="st-phases">
+                <div class="st-ph-top">
+                  <h3>Option A, step by step &mdash; nothing thrown away</h3>
+                  <span>~15 MB RAM &middot; zero bundled Node &middot; 100% compile-time typed</span>
+                </div>
+                <div class="st-ph-grid">
+                  <div class="st-ph" tabindex="0" data-jump="5" data-tip-k="Period 1 · v0.3" data-tip-t="Prove the UI on today's stack" data-tip-b="Ship the flat UI, dock and navigation on the current Node extension. Define the message protocol once in TypeScript and keep every existing test green, so the Rust core later has an exact parity target." data-tip-f="Click for UI comparison (Slide 05) →">
+                    <div class="k">Period 1 &middot; v0.3</div>
+                    <h4>Prove the UI</h4>
+                    <div class="st-ico"><img src="/img/logos/javascript.svg" alt="JavaScript" title="JavaScript" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /></div>
+                    <p>Flat UI on today&rsquo;s stack; typed protocol; all tests stay green.</p>
+                  </div>
+                  <div class="st-ph" tabindex="0" data-url="https://tokio.rs" data-tip-k="Period 2 · v0.4 · Layers 1 + 2" data-tip-t="Rust clankerd + typed wire protocol" data-tip-b="Tokio daemon (~12–18 MB RSS) with rusqlite WAL, immutable blobs and exact Ctrl+F, window-free ChatRun, auto-continue, worktrees, keychain and local whisper.cpp. serde + ts-rs generate TS and Kotlin types; local UDS (0700) / Windows Named Pipe ACL." data-tip-f="tokio.rs ↗">
+                    <div class="k">Period 2 &middot; v0.4</div>
+                    <h4>Rust core</h4>
+                    <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/sqlite.svg" alt="SQLite" title="SQLite" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /></div>
+                    <p><code>clankerd</code> + SQLite WAL; <code>serde</code> + <code>ts-rs</code> types; survives the IDE.</p>
+                  </div>
+                  <div class="st-ph" tabindex="0" data-jump="7" data-tip-k="Period 3 · v0.5 · Layer 3" data-tip-t="One UI mounted on four clients" data-tip-b="VS Code / Antigravity: thin TS bridge + Visor API + native diff. Android Studio: Kotlin + JCEF with zero bundled Node. Tauri v2 Standalone in a shared Cargo workspace. Slim iOS / Android Remote over Tailscale / E2E WebSocket." data-tip-f="Click for architecture (Slide 07) →">
+                    <div class="k">Period 3 &middot; v0.5</div>
+                    <h4>Four clients</h4>
+                    <div class="st-ico"><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /><img src="/img/logos/androidstudio.svg" alt="Android Studio" title="Android Studio" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
+                    <p>VS Code, Android Studio (Kotlin + JCEF), Tauri v2, Phone Remote.</p>
+                  </div>
+                  <div class="st-ph" tabindex="0" data-jump="11" data-tip-k="Period 4 · v0.6 → v1.0" data-tip-t="Reports, real hardware QA, ship" data-tip-b="Static report components and tool cards on all four CLIs (v0.6), then human verification AI can't fake: Wayland hotkey and mic, JCEF paste, Windows named pipes, mobile reconnect, crash drills (v1.0)." data-tip-f="Click for timeline (Slide 11) →">
+                    <div class="k">Period 4 &middot; v0.6 &rarr; v1.0</div>
+                    <h4>Reports &amp; ship</h4>
+                    <div class="st-ico"><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /></div>
+                    <p>Static report cards on every CLI, then real-hardware QA and release.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Why now: AI swarms collapse Rust coding cost &rarr; optimize for the long-term ceiling</span>
+            <span>First: prove UI in v0.3 &rarr; then rebuild core in v0.4</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           09 · MEASURED NUMBERS (LOCKED TOP-LEFT HEADER + IRON VS TITANIUM)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Numbers" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">09 &middot; Measured Baselines</div>
+              <h2 class="f-title">90&times; lighter than Electron<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Real Kubuntu ps Snapshot vs. v1.0 Target</span>
+          </div>
+
+          <div class="f-body">
+            <div class="s08-stage">
+              <img class="s08-photo" src="/img/art/weight-contrast.jpg" alt="Massive rough-cast iron block beside tiny titanium cube" />
+              <div class="s08-callouts">
+                <div class="s08-big" tabindex="0" data-tip-k="Measured Live · Kubuntu" data-tip-t="T3 Code v0.1.12 Idle: 1,370.1 MB RSS" data-tip-b="Fresh launch across 10 Electron/Node processes: main 341 MB + Node server 376 MB + renderer 185 MB + process-launcher 103 MB + helpers." data-tip-f="Real machine ps measurement">
+                  <b>1,370 MB</b>
+                  <span>T3 Code &middot; Electron Idle (10 Procs)</span>
+                </div>
+                <div class="s08-big right" tabindex="0" data-tip-k="v1.0 Target · Rust Static" data-tip-t="clankerd: ~15 MB RSS" data-tip-b="External CLIs still dominate total laptop RAM—our job is making the wrapper itself vanish (~90× lighter than Electron)." data-tip-f="Tokio + embedded SQLite WAL">
+                  <b>~15 MB</b>
+                  <span>Clanker v1.0 &middot; Rust Static Core</span>
+                </div>
+              </div>
+
+              <div class="s08-strip">
+                <div class="s08-m" tabindex="0" data-tip-k="Footprint Ratio" data-tip-t="~90× Lighter Wrapper" data-tip-b="Drops Electron & Node overhead completely compared to T3 Code (1,370 MB) and cuts v0.2's ~90 MB VS Code host footprint by ~6×.">
+                  <b><em>90&times;</em></b><span>Lighter than Electron</span>
+                </div>
+                <div class="s08-m" tabindex="0" data-tip-k="Static Safety" data-tip-t="2 / 148 JS → 100% Typed" data-tip-b="Replaces 199 untyped ad-hoc IPC shapes with compile-time Rust serde + ts-rs contracts across TS and Kotlin.">
+                  <b>1.4 &rarr; <em>100%</em></b><span>Compile-Time Typed</span>
+                </div>
+                <div class="s08-m" tabindex="0" data-tip-k="Code Surface" data-tip-t="16,900 → ~7,000 UI LOC" data-tip-b="Drops dual Classic + Halo theme stylesheets (6.2k CSS lines) and imperative DOM glue for one flat CSS-first UI.">
+                  <b><em>&minus;58%</em></b><span>UI Code Surface</span>
+                </div>
+                <div class="s08-m" tabindex="0" data-tip-k="Overnight Reliability" data-tip-t="0% → 100% Crash Survival" data-tip-b="Running clankerd in its own cgroup ensures VS Code updates, reloads, or OOMs never kill active overnight turns.">
+                  <b><em>100%</em></b><span>Crash Survival</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           10 · TEN BOOKS (LOCKED TOP-LEFT HEADER + MUSEUM GALLERY)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Lineage" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">10 &middot; Philosophy &amp; Lineage</div>
+              <h2 class="f-title">Ten books<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">1790 &mdash; 2023 &middot; Click any cover</span>
+          </div>
+          <div class="f-body">
+            <div class="gallery-grid" id="bookGrid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           11 · TIMELINE (v0.3 WORKING UI FIRST → v1.0)
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="Timeline" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">11 &middot; Execution Timeline</div>
+              <h2 class="f-title">Ship v0.3 UI first, then rebuild the core<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Hover any phase for full deliverables</span>
+          </div>
+
+          <div class="f-body">
+            <div class="tl-grid">
+              <div class="tl-col now" tabindex="0" data-jump="5" data-tip-k="Step 1 · Current Stack (Immediate Priority)" data-tip-t="Clanker Controller v0.3 — Working UI & Navigation" data-tip-b="Main focus right now: build the new flat UI, magnifying right dock + previews, non-code folders, and solid navigation directly inside our current version. Even if slightly sloppy underneath, prove the product experience first." data-tip-f="Click for UI Comparison (Slide 05) →">
+                <div>
+                  <div class="tl-day">Step 1 &middot; Now</div>
+                  <div class="tl-ver" style="color:var(--red)">v0.3</div>
+                  <div class="tl-name">UI &amp; Features</div>
+                  <p class="tl-desc">New flat UI &amp; working navigation on today&rsquo;s stack. Sloppy under the hood is fine&mdash;it must work.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>Daily-driver UX locked</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Run the proven reverse-engineer-everything skill over v0.3, lock Rust ts-rs protocol, build 4-CLI duplex test harness, and run Jonas's Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
+                <div>
+                  <div class="tl-day">Fri Eve</div>
+                  <div class="tl-ver">M0</div>
+                  <div class="tl-name">Spec &amp; Probes</div>
+                  <p class="tl-desc">Reverse-engineer v0.3 parity spec, lock <code>ts-rs</code> protocol &amp; Android Studio JCEF probe.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>4-CLI suite + JCEF</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="8" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core" data-tip-b="Frontier swarm (Opus, Neon, Astra) builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity and plugs the proven v0.3 UI straight onto it." data-tip-f="Click for Rust Stack →">
+                <div>
+                  <div class="tl-day">Sat AM</div>
+                  <div class="tl-ver">v0.4</div>
+                  <div class="tl-name">Rust Core</div>
+                  <p class="tl-desc">Rebuild core into ~15 MB Rust <code>clankerd</code> &amp; mount the proven v0.3 UI directly on top.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; survives</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="7" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — Android Studio, Tauri v2 & Phone Remote" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for 4-Client Architecture →">
+                <div>
+                  <div class="tl-day">Sat PM&ndash;Sun</div>
+                  <div class="tl-ver">v0.5</div>
+                  <div class="tl-name">4 Clients Live</div>
+                  <p class="tl-desc">Android Studio (JCEF), Tauri v2 Standalone &amp; slim Phone Remote.</p>
+                </div>
+                <div class="tl-gate"><b>Demo</b>VSC + JB + Phone sync</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="5" data-tip-k="Step 5 · Monday" data-tip-t="v0.6 — Visual Reports &amp; Polish" data-tip-b="Static PowerPoint-style report components (KPI strip, bar chart, comparison table) and parsed tool cards, identical on all 4 CLIs, plus onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →">
+                <div>
+                  <div class="tl-day">Mon</div>
+                  <div class="tl-ver">v0.6</div>
+                  <div class="tl-name">Visual Reports</div>
+                  <p class="tl-desc">Static report &amp; tool cards on every provider, onboarding &amp; polish.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>Same card on all 4 CLIs</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Real-Hardware QA & Ship" data-tip-b="Human verification AI can't fake: KDE Wayland F9 + mic, JCEF keyboard/paste/drop, Windows Named Pipes, mobile reconnect, crash drills & ship-check release." data-tip-f="Click for Anti-Slop Playbook →">
+                <div>
+                  <div class="tl-day">Tue&ndash;Wed</div>
+                  <div class="tl-ver">v1.0</div>
+                  <div class="tl-name">Real QA &amp; Ship</div>
+                  <p class="tl-desc">Linux/Windows hardware QA, mobile reconnect, crash drills &amp; <code>ship-check</code>.</p>
+                </div>
+                <div class="tl-gate"><b>Ship</b>VSC &middot; JB &middot; Tauri &middot; Mobile</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>De-risks UX immediately before investing in the Rust rewrite</span>
+            <span>Weekend build holds up on flat-rate subscriptions</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           12 · THREE CALLS FOR JONAS
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Three Calls" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">12 &middot; Kickoff Alignment</div>
+              <h2 class="f-title">Three calls to lock<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Click any call to jump to supporting slide</span>
+          </div>
+
+          <div class="f-body">
+            <div>
+              <div class="calls-grid">
+                <a class="call-col" href="#slide-11" data-jump="11" data-tip-k="Call 01 · Immediate Focus" data-tip-t="Ship v0.3 Working UI on Current Stack First?" data-tip-b="Focus first on getting the new flat UI, magnifying dock, and navigation working cleanly in today's codebase—even if rough internally—so we validate daily-driver flow before rebuilding." data-tip-f="Click for Timeline (Slide 11) →">
+                  <div class="call-num">01</div>
+                  <h3 class="call-q">Ship v0.3 UI &amp; navigation first?</h3>
+                  <span class="call-sub">Prove UX on Current Stack</span>
+                </a>
+                <a class="call-col" href="#slide-08" data-jump="8" data-tip-k="Call 02 · Target Core" data-tip-t="Commit to Option A (Rust clankerd + Tauri v2)?" data-tip-b="Zero Node in Android Studio, ~15 MB RSS, Tauri v2 crate sharing, and ts-rs compile-time contracts across TS & Kotlin." data-tip-f="Click for Full Stack (Slide 08) →">
+                  <div class="call-num">02</div>
+                  <h3 class="call-q">Commit to Option A Rust <code>clankerd</code>?</h3>
+                  <span class="call-sub">Zero Node in Android Studio</span>
+                </a>
+                <a class="call-col" href="#slide-07" data-jump="7" data-tip-k="Call 03 · Friday Probe" data-tip-t="Pin Android Studio & JBR Target" data-tip-b="Lock the exact Android Studio version & JetBrains Runtime to validate JCEF focus, shortcuts, paste, drag-drop, and UDS before the weekend sprint." data-tip-f="Click for Architecture (Slide 07) →">
+                  <div class="call-num">03</div>
+                  <h3 class="call-q">Which Android Studio + JBR?</h3>
+                  <span class="call-sub">Friday JCEF Probe</span>
+                </a>
+              </div>
+
+              <div class="s11-split">
+                <div class="owners">
+                  <div><b>Jonas</b><span>Android Studio JCEF &middot; Protocol &middot; Daemon</span></div>
+                  <div><b>Alex</b><span>v0.3 UI Craft &middot; VS Code &middot; Tauri &middot; Visual QA</span></div>
+                </div>
+                <div style="display:flex;gap:10px">
+                  <a class="cta-black" href="/v1-visuals.html" target="_blank" rel="noopener" style="background:transparent;color:var(--ink);border:1px solid var(--ink)">Visual Lab &nearr;</a>
+                  <a class="cta-black" href="/v1-ui" target="_blank" rel="noopener">Open Live UI &nearr;</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           13 · REVERSE-ENGINEERING PLAYBOOK (LEFT TEXT | RIGHT KNOLLING)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Reverse-Engineering" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">13 &middot; Execution Playbook</div>
+              <h2 class="f-title">Reverse-engineer everything. Zero slop<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Frontier-Only &middot; Lean Code &middot; Weekend Subs</span>
+          </div>
+
+          <div class="f-body">
+            <div class="ed-split wide-left">
+              <div class="ed-left">
+                <div class="left-rows">
+                  <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 01 · v0.3 First" data-tip-t="Working UI & Navigation on Today's Stack" data-tip-b="Implement the full UI and navigation inside our existing codebase first—even if rough underneath—so real daily usage proves every interaction before we rebuild." data-tip-f="Click for Timeline →">
+                    <span class="n">01</span>
+                    <div><strong>v0.3 UI first</strong><p>Prove UI &amp; navigation on our current stack before rewriting the core.</p></div>
+                  </div>
+                  <div class="l-row compact" tabindex="0" data-jump="7" data-tip-k="Step 02 · Proven Skill" data-tip-t="reverse-engineer-everything → Lean Parity" data-tip-b="Use a proven reverse-engineering skill to extract exact behavior & parity tests—then synthesize the leanest, most optimized code possible with zero legacy cruft." data-tip-f="Click for Architecture →">
+                    <span class="n">02</span>
+                    <div><strong>Proven reverse-engineer skill</strong><p>Exact behavioral parity rewritten with minimal, optimized code.</p></div>
+                  </div>
+                  <div class="l-row compact" tabindex="0" data-jump="8" data-tip-k="Step 03 · Frontier Models Only" data-tip-t="Opus &middot; Neon &middot; Astra — Native Harnesses" data-tip-b="Only frontier models touch core work. Play to each harness's native strengths instead of forcing models into unnatural workflows." data-tip-f="Click for Stack →">
+                    <span class="n">03</span>
+                    <div><strong>Frontier only: Opus, Neon, Astra</strong><p>Trust only top-tier models; respect each harness&rsquo;s native strengths.</p></div>
+                  </div>
+                  <div class="l-row compact" tabindex="0" data-jump="9" data-tip-k="Step 04 · Anti-Slop Bar" data-tip-t="Enforce AGENTS.md + ship-check Automatically" data-tip-b="Package clear rules, runnable ship-check & clanker-ui skills, and strict CI/type/parity gates so contributors easily hit our high bar—while zero AI slop ever merges." data-tip-f="Click for Quality Targets →">
+                    <span class="n">04</span>
+                    <div><strong>Zero-slop contributor bar</strong><p>Enforce <code>AGENTS.md</code> + <code>ship-check</code> + CI so quality is easy &amp; non-negotiable.</p></div>
+                  </div>
+                  <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 05 · Subscription Budget" data-tip-t="Spend to Get It Right — Fit Weekend Subs" data-tip-b="Prefer investing more tokens upfront for clean specs and lean refactors over cheap rework, bounded by phase limits so the entire build holds up on flat-rate weekend subscriptions." data-tip-f="Click for Timeline →">
+                    <span class="n">05</span>
+                    <div><strong>Token discipline &amp; weekend cap</strong><p>Spend tokens to get it right, bounded to hold up on flat-rate subscriptions.</p></div>
+                  </div>
+                </div>
+              </div>
+              <div class="ed-right">
+                <img src="/img/art/reverse-knolling.jpg" alt="Disassembled Leica precision instrument arranged in Swiss cross grid" />
+                <div class="img-cap">Minimal Parts &middot; Maximum Precision &middot; Zero Bloat</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Clanker Controller &middot; v0.3 &rarr; v1.0 Proposal</span>
+            <span>Press Home to restart &middot; Click 13 / 13 to jump</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- UNIFIED FLOATING INSPECTOR CARD -->
+  <div class="hover-card" id="hoverCard" role="tooltip" aria-hidden="true"></div>
+
+  <!-- BOOK MODAL -->
+  <dialog class="sw-dlg" id="bookDialog">
+    <div class="bd-grid">
+      <img id="bdCover" src="" alt="" />
+      <div>
+        <div class="kicker" id="bdLayer"></div>
+        <h3 id="bdTitle"></h3>
+        <div class="author" id="bdAuthor"></div>
+        <p id="bdBody"></p>
+      </div>
+    </div>
+    <div class="bd-actions">
+      <a class="dlg-btn red" id="bdLink" href="#" target="_blank" rel="noopener">Explore Book &nearr;</a>
+      <button class="dlg-btn" id="bdClose" type="button">Close</button>
+    </div>
+  </dialog>
+
+  <!-- SCREENSHOT ZOOM LIGHTBOX -->
+  <dialog class="shot-dlg" id="shotDialog">
+    <div class="sd-top">
+      <strong id="sdTitle"></strong>
+      <button class="sw-btn" id="sdClose" type="button">Close</button>
+    </div>
+    <img class="sd-img" id="sdImg" src="" alt="" />
+  </dialog>
+
+  <button class="sync-btn" id="syncBtn" type="button" aria-pressed="true" data-state="connecting" title="Synced: slide changes follow everyone in this room. Click to browse on your own."><i></i><span>Synced</span></button>
+  <script>
+    const COMPETITORS = [
+      { id: 'cursor', name: 'Cursor', logo: '/img/logos/cursor.svg', url: 'https://cursor.com', domain: 'cursor.com', x: 22.8, y: 20.5, company: 'Anysphere — AI dev-tools company building AI-native software creation environments.', tool: 'Forked VS Code IDE with predictive Tab edits, inline diffs, and multi-file Composer agents.', why: 'Reimagine the code editor from first principles around AI instead of bolting chat onto a legacy IDE.', creator: 'Michael Truell, Sualeh Asif, Aman Sanger & Arvid Lunnemark (MIT, 2022).' },
+      { id: 'claude', name: 'Claude Code', logo: '/img/logos/claude.svg', url: 'https://claude.com/product/claude-code', domain: 'claude.com', x: 30.2, y: 29.5, company: 'Anthropic — Frontier AI safety & research lab behind the Claude model family.', tool: 'First-party agentic coding CLI, IDE extension, and desktop app powered exclusively by Claude.', why: 'Give developers a deeply tuned, direct agent harness for Claude without third-party middleware.', creator: 'Anthropic (Dario & Daniela Amodei; Claude Code led by Boris Cherny).' },
+      { id: 'codex', name: 'Codex', logo: '/img/logos/codex.svg', url: 'https://openai.com/codex', domain: 'openai.com/codex', x: 26.2, y: 41.2, company: 'OpenAI — Frontier AI research lab behind ChatGPT and the GPT / reasoning model line.', tool: 'Official coding CLI, app-server, and desktop agent environment tied to ChatGPT plans.', why: 'Turn ChatGPT subscriptions into sandboxed local & cloud coding agents for multi-step repo tasks.', creator: 'OpenAI (Sam Altman, Greg Brockman & team).' },
+      { id: 'antigravity', name: 'Antigravity IDE', logo: '/img/logos/antigravity.svg', url: 'https://antigravity.google', domain: 'antigravity.google', x: 44.2, y: 36.8, company: 'Google DeepMind — Google’s unified frontier AI research and product lab.', tool: 'Agent-first IDE and CLI built around Gemini models, browser actuation, and autonomous subagents.', why: 'Shift engineering from line-by-line editing to supervising asynchronous agent missions end-to-end.', creator: 'Google DeepMind (project led by Varun Mohan, former co-founder & CEO of Windsurf).' },
+      { id: 'zed', name: 'Zed (ACP)', logo: '/img/logos/zed.svg', url: 'https://zed.dev', domain: 'zed.dev', x: 48.8, y: 16.2, company: 'Zed Industries — Independent company crafting ultra-fast collaborative tools in Rust.', tool: 'GPU-accelerated open-source Rust code editor with native Agent Client Protocol (ACP) support.', why: 'Eliminate Electron sluggishness with a native Rust editor fast enough for multiplayer & AI coding.', creator: 'Nathan Sobo, Antonio Scandurra & Max Brunsfeld (creators of Atom & Tree-sitter).' },
+      { id: 'conductor', name: 'Conductor', logo: '/img/logos/conductor.png', fullBleed: true, url: 'https://www.conductor.build', domain: 'conductor.build', x: 63.2, y: 26.5, company: 'Melty Labs (YC S24) — Acquired by Meta on Nov 4, 2026; standalone service winding down.', tool: 'macOS desktop orchestrator for running parallel Claude Code & Codex agents in git worktrees.', why: 'Let engineers supervise multiple parallel coding agents side-by-side without terminal chaos.', creator: 'Charlie Holtz & Jackson de Campos.' },
+      { id: 't3code', name: 'T3 Code', logo: '/img/logos/t3code.png', fullBleed: true, url: 'https://github.com/pingdotgg/t3code', domain: 'github.com/pingdotgg', x: 77.8, y: 45.6, company: 'Ping Labs (Ping.gg) — Dev-tools & media studio behind UploadThing, T3 Chat & T3 Stack.', tool: 'Open-source Electron desktop GUI wrapping Claude Code & Codex over a local Node server.', why: 'Provide a clean, opinionated standalone desktop UI for CLI coding agents without API markups.', creator: 'Theo Browne & the Ping.gg team (Julius Marminge, Mark & contributors).' },
+      { id: 'copilot', name: 'GitHub Copilot', logo: '/img/logos/copilot.svg', url: 'https://github.com/features/copilot', domain: 'github.com/copilot', x: 52.5, y: 54.0, company: 'GitHub (Microsoft) — World’s largest code-hosting and software collaboration platform.', tool: 'Multi-IDE AI autocomplete, chat, CLI, and coding-agent suite across VS Code, JetBrains & GitHub.', why: 'Embed AI assistance natively into enterprise repositories, PR reviews, and Microsoft seats.', creator: 'GitHub (originally built with OpenAI; evolved by GitHub Next & Microsoft).' },
+      { id: 'opencode', name: 'OpenCode', logo: '/img/logos/opencode.svg', fullBleed: true, url: 'https://opencode.ai', domain: 'opencode.ai', x: 68.0, y: 61.2, company: 'Anomaly / SST — Open-source developer infrastructure team behind Serverless Stack (SST).', tool: 'Open-source, terminal-first AI coding agent supporting 75+ frontier and local model providers.', why: 'Deliver a fast, hackable, vendor-neutral open-source alternative to closed first-party CLIs.', creator: 'Dax Raad, Frank Wang & Jay V (creators of SST).' }
+    ];
+
+    const CLANKER_NOW = {
+      id: 'clanker', name: 'Clanker Controller v0.2', logo: '/img/logos/clanker.svg', url: '/v1-ui', domain: 'Current Build',
+      x: 57.8, y: 40.8,
+      company: 'Independent Open-Source Project — Local-first, zero-telemetry, zero VC lock-in.',
+      tool: 'Multi-vendor VS Code agent controller with F9 dictation, usage rings, and overnight auto-continue.',
+      why: 'Unify your BYOS coding CLIs inside one calm cockpit—today coupled to VS Code’s process lifetime.',
+      creator: 'Alex Ettl & Jonas.'
+    };
+    const CLANKER_GOAL = {
+      id: 'clanker', name: 'Clanker Controller v1.0', logo: '/img/logos/clanker.svg', url: '/v1-ui', domain: '/v1-ui Demo',
+      x: 86.8, y: 15.0,
+      company: 'Independent Open-Source Project — Local-first, zero-telemetry, zero VC lock-in.',
+      tool: 'Shared ~15 MB Rust daemon (clankerd) powering VS Code, Android Studio, Tauri v2 & slim Phone Remote.',
+      why: 'Combine multi-vendor reach, voice-first craft, inline visuals, and crash-proof autonomy in the top-right.',
+      creator: 'Alex Ettl & Jonas.'
+    };
+
+    function createCompNode(item, opts = {}) {
+      const a = document.createElement('a');
+      a.className = 'comp-node' + (item.fullBleed ? ' full-bleed' : '') + (opts.isClanker ? ' is-clanker' : '') + (opts.isGhost ? ' is-ghost' : '');
+      a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.style.setProperty('--x', item.x + '%'); a.style.setProperty('--y', item.y + '%');
+      a.dataset.compId = item.id;
+      a.setAttribute('aria-label', `${item.name} — ${item.domain}`);
+      a.innerHTML = `<img src="${item.logo}" alt="${item.name}" />${opts.tag ? `<span class="badge-tag">${opts.tag}</span>` : ''}`;
+      const show = () => { highlightLinkedComp(item.id, true); openHoverCard(a, { type: 'competitor', item }); };
+      const hide = () => { highlightLinkedComp(item.id, false); closeHoverCard(); };
+      a.addEventListener('mouseenter', show); a.addEventListener('mouseleave', hide);
+      a.addEventListener('focus', show); a.addEventListener('blur', hide);
+      return a;
+    }
+    function highlightLinkedComp(id, on) {
+      document.querySelectorAll(`.comp-node[data-comp-id="${id}"]`).forEach((el) => el.classList.toggle('is-linked', on));
+    }
+
+    const matrixNow = document.getElementById('matrixNow');
+    const matrixGoal = document.getElementById('matrixGoal');
+    COMPETITORS.forEach((c) => { matrixNow.appendChild(createCompNode(c)); matrixGoal.appendChild(createCompNode(c)); });
+    matrixNow.appendChild(createCompNode(CLANKER_NOW, { isClanker: true, tag: 'v0.2' }));
+    matrixGoal.appendChild(createCompNode(CLANKER_NOW, { isGhost: true, tag: 'v0.2' }));
+    matrixGoal.appendChild(createCompNode(CLANKER_GOAL, { isClanker: true, tag: 'v1.0' }));
+
+    const hoverCard = document.getElementById('hoverCard');
+    function openHoverCard(el, payload) {
+      if (payload.type === 'competitor') {
+        const it = payload.item;
+        hoverCard.innerHTML = `
+          <div class="hc-head">
+            <div class="hc-logo${it.fullBleed ? ' full-bleed' : ''}"><img src="${it.logo}" alt="" /></div>
+            <div><div class="hc-kicker">${it.id === 'clanker' ? 'Clanker Controller' : 'Competitor'}</div><div class="hc-title">${it.name}</div></div>
+            <span class="hc-domain">${it.domain} &nearr;</span>
+          </div>
+          <dl class="hc-grid">
+            <dt>Company</dt><dd>${it.company}</dd>
+            <dt>Tool</dt><dd>${it.tool}</dd>
+            <dt>Why</dt><dd>${it.why}</dd>
+            <dt>Creators</dt><dd><strong>${it.creator}</strong></dd>
+          </dl>
+          <div class="hc-foot">Click icon to open ${it.domain} &nearr;</div>`;
+      } else {
+        hoverCard.innerHTML = `
+          <div class="hc-kicker">${payload.kicker || ''}</div>
+          <div class="hc-title" style="margin-bottom:7px">${payload.title || ''}</div>
+          <p class="hc-body">${payload.body || ''}</p>
+          ${payload.foot ? `<div class="hc-foot">${payload.foot}</div>` : ''}`;
+      }
+      hoverCard.classList.add('is-open');
+      hoverCard.setAttribute('aria-hidden', 'false');
+      const r = el.getBoundingClientRect();
+      const cw = hoverCard.offsetWidth || 350;
+      const ch = hoverCard.offsetHeight || 180;
+      const pad = 14, gap = 12;
+      let left = Math.max(pad, Math.min(window.innerWidth - cw - pad, r.left + r.width / 2 - cw / 2));
+      let top = r.top - ch - gap;
+      if (top < pad) top = r.bottom + gap;
+      if (top + ch > window.innerHeight - pad) {
+        top = Math.max(pad, Math.min(window.innerHeight - ch - pad, r.top + r.height / 2 - ch / 2));
+        if (r.right + gap + cw <= window.innerWidth - pad) left = r.right + gap;
+        else if (r.left - gap - cw >= pad) left = r.left - gap - cw;
+      }
+      hoverCard.style.left = Math.round(left) + 'px';
+      hoverCard.style.top = Math.round(top) + 'px';
+    }
+    function closeHoverCard() {
+      hoverCard.classList.remove('is-open');
+      hoverCard.setAttribute('aria-hidden', 'true');
+    }
+
+    document.querySelectorAll('[data-tip-t]').forEach((el) => {
+      const linkRef = (on) => {
+        if (!el.dataset.ref) return;
+        document.querySelectorAll(`[data-ref="${el.dataset.ref}"]`).forEach((n) => n.classList.toggle('is-linked', on));
+      };
+      const show = () => { linkRef(true); openHoverCard(el, { kicker: el.dataset.tipK, title: el.dataset.tipT, body: el.dataset.tipB, foot: el.dataset.tipF }); };
+      const hide = () => { linkRef(false); closeHoverCard(); };
+      el.addEventListener('mouseenter', show); el.addEventListener('mouseleave', hide);
+      el.addEventListener('focus', show); el.addEventListener('blur', hide);
+    });
+    document.querySelectorAll('[data-jump]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (el.tagName === 'A') e.preventDefault();
+        closeHoverCard();
+        goTo(parseInt(el.dataset.jump, 10) - 1);
+      });
+    });
+    document.querySelectorAll('[data-url]').forEach((el) => {
+      const openUrl = () => window.open(el.dataset.url, '_blank', 'noopener,noreferrer');
+      el.addEventListener('click', openUrl);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openUrl(); } });
+    });
+
+    const v1ShotBox = document.getElementById('v1ShotBox');
+    document.querySelectorAll('[data-v1-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        v1ShotBox.setAttribute('data-v1', btn.getAttribute('data-v1-btn'));
+        document.querySelectorAll('[data-v1-btn]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      });
+    });
+    const shotDialog = document.getElementById('shotDialog');
+    document.querySelectorAll('[data-zoom-src], [data-zoom-v1]').forEach((box) => {
+      const zoom = () => {
+        closeHoverCard();
+        if (box.dataset.zoomV1) {
+          const mode = v1ShotBox.getAttribute('data-v1');
+          const map = {
+            rest: ['/img/v1-ui-rest.png', 'v1.0 — At Rest'],
+            dock: ['/img/v1-ui-dock.png', 'v1.0 — Magnify + Preview'],
+            visual: ['/img/v1-static-report.png', 'v1.0 — Static Visual Report + Clean Tool Cards']
+          };
+          const [src, title] = map[mode] || map.rest;
+          document.getElementById('sdImg').src = src;
+          document.getElementById('sdTitle').textContent = title;
+        } else {
+          document.getElementById('sdImg').src = box.dataset.zoomSrc;
+          document.getElementById('sdTitle').textContent = box.dataset.zoomTitle || '';
+        }
+        shotDialog.showModal();
+      };
+      box.addEventListener('click', zoom);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); zoom(); } });
+    });
+    document.getElementById('sdClose').addEventListener('click', () => shotDialog.close());
+    shotDialog.addEventListener('click', (e) => { if (e.target === shotDialog) shotDialog.close(); });
+
+    const BOOKS = [
+      { slug: 'kant', year: '1790', layer: '01 · Philosophy · 1790', title: 'Critique of Judgment', author: 'Immanuel Kant', url: 'https://en.wikipedia.org/wiki/Critique_of_Judgment', body: 'Kant\u2019s third Critique bridges pure logic and aesthetic feeling, arguing that mature human judgment cannot live on reason or emotion alone. Low-level architectural rigor and immediate creative feel belong in the exact same room.' },
+      { slug: 'qualityland', year: '2017', layer: '02 · Satire · 2017', title: 'QualityLand', author: 'Marc-Uwe Kling', url: 'https://en.wikipedia.org/wiki/QualityLand', body: 'A sharp, absurdly funny dystopia where algorithms optimize every human choice and elect an AI president. Our comedic counterexample: automate friction, never automate away human agency or taste.' },
+      { slug: 'player-of-games', year: '1988', layer: '03 · Sci-Fi · 1988', title: 'The Player of Games', author: 'Iain M. Banks', url: 'https://en.wikipedia.org/wiki/The_Player_of_Games', body: 'In Banks\u2019s Culture, vastly capable Minds run logistics with dry humor and warmth\u2014freeing humans to pursue art, curiosity, and mastery of intricate games.' },
+      { slug: 'earthsea', year: '1968', layer: '04 · Fantasy · 1968', title: 'A Wizard of Earthsea', author: 'Ursula K. Le Guin', url: 'https://en.wikipedia.org/wiki/A_Wizard_of_Earthsea', body: 'Magic is not blind incantation; it is knowing the true name of things, respecting equilibrium, and taking quiet responsibility for what you summon.' },
+      { slug: 'tanizaki', year: '1933', layer: '05 · Aesthetics · 1933', title: 'In Praise of Shadows', author: 'Jun\u2019ichir\u014d Tanizaki', url: 'https://en.wikipedia.org/wiki/In_Praise_of_Shadows', body: 'Visual grace comes from deep matte darkness and restraint rather than fluorescent glare. Strip away frames and let one deliberate gleam carry presence.' },
+      { slug: 'borges', year: '1944', layer: '06 · Literature · 1944', title: 'Ficciones', author: 'Jorge Luis Borges', url: 'https://en.wikipedia.org/wiki/Ficciones', body: 'The Library of Babel holds every book humanity could conceive\u2014overwhelming as a labyrinth, intoxicating with a calm compass.' },
+      { slug: 'pirsig', year: '1974', layer: '07 · Narrative · 1974', title: 'Zen & Motorcycle', author: 'Robert M. Pirsig', url: 'https://en.wikipedia.org/wiki/Zen_and_the_Art_of_Motorcycle_Maintenance', body: 'Pirsig heals the rift between Classical precision (blueprints, tolerances, engines) and Romantic immediacy (the feeling of the ride). Genuine Quality unites both.' },
+      { slug: 'designing-design', year: '2007', layer: '08 · Craft · 2007', title: 'Designing Design', author: 'Kenya Hara', url: 'https://www.ndc.co.jp/hara/en/books/designing-design/', body: 'Emptiness as a receptive vessel rather than sterile absence\u2014tactile craft that stays quietly alive over ten-hour sessions.' },
+      { slug: 'exhalation', year: '2019', layer: '09 · Sci-Fi · 2019', title: 'Exhalation', author: 'Ted Chiang', url: 'https://en.wikipedia.org/wiki/Exhalation:_Stories', body: 'Looks past hype and panic at synthetic minds and perfect memory\u2014asking with tenderness what remains unmistakably human.' },
+      { slug: 'creative-act', year: '2023', layer: '10 · Art · 2023', title: 'The Creative Act', author: 'Rick Rubin', url: 'https://en.wikipedia.org/wiki/The_Creative_Act:_A_Way_of_Being', body: 'When execution becomes abundant, taste, curiosity, and noticing what feels slightly off become the defining craft.' }
+    ];
+    const bookGrid = document.getElementById('bookGrid');
+    const bookDialog = document.getElementById('bookDialog');
+    BOOKS.forEach((b) => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'g-book';
+      btn.innerHTML = `<div class="cov-wrap"><img src="/img/books/${b.slug}.jpg" alt="${b.title}" loading="lazy" /></div><span class="bt">${b.title}</span><span class="by">${b.year}</span>`;
+      const show = () => openHoverCard(btn, { kicker: b.layer, title: `${b.title} — ${b.author}`, body: b.body, foot: 'Click cover to open modal & link →' });
+      btn.addEventListener('mouseenter', show); btn.addEventListener('mouseleave', closeHoverCard);
+      btn.addEventListener('focus', show); btn.addEventListener('blur', closeHoverCard);
+      btn.addEventListener('click', () => {
+        closeHoverCard();
+        document.getElementById('bdCover').src = `/img/books/${b.slug}.jpg`;
+        document.getElementById('bdLayer').textContent = b.layer;
+        document.getElementById('bdTitle').textContent = b.title;
+        document.getElementById('bdAuthor').textContent = b.author;
+        document.getElementById('bdBody').textContent = b.body;
+        document.getElementById('bdLink').href = b.url;
+        bookDialog.showModal();
+      });
+      bookGrid.appendChild(btn);
+    });
+    document.getElementById('bdClose').addEventListener('click', () => bookDialog.close());
+    bookDialog.addEventListener('click', (e) => { if (e.target === bookDialog) bookDialog.close(); });
+
+    const stage = document.getElementById('stage');
+    const slides = [...document.querySelectorAll('.slide')];
+    const progressLine = document.getElementById('progressLine');
+    const folioBtn = document.getElementById('folioBtn');
+    const indexDrawer = document.getElementById('indexDrawer');
+    let current = 0, wheelLocked = false, touchStartY = null;
+
+    slides.forEach((s, i) => {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'idx-row'; row.setAttribute('role', 'menuitem');
+      row.innerHTML = `<span>${String(i + 1).padStart(2, '0')}</span>${s.dataset.title || ''}`;
+      row.addEventListener('click', () => { toggleIndex(false); goTo(i); });
+      indexDrawer.appendChild(row);
+    });
+
+    function toggleIndex(force) {
+      const open = typeof force === 'boolean' ? force : !indexDrawer.classList.contains('is-open');
+      indexDrawer.classList.toggle('is-open', open);
+      folioBtn.setAttribute('aria-expanded', String(open));
+    }
+    folioBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleIndex(); });
+    document.addEventListener('click', (e) => { if (!indexDrawer.contains(e.target) && e.target !== folioBtn) toggleIndex(false); });
+
+    function isModalOpen() { return bookDialog.open || shotDialog.open; }
+
+    let deckSync = null;
+    function goTo(index, updateHash = true) {
+      closeHoverCard(); toggleIndex(false);
+      current = Math.max(0, Math.min(slides.length - 1, index));
+      slides.forEach((s, i) => {
+        s.classList.toggle('is-active', i === current);
+        s.classList.toggle('is-past', i < current);
+      });
+      stage.setAttribute('data-theme', slides[current].dataset.theme || 'light');
+      progressLine.style.width = `${((current + 1) / slides.length) * 100}%`;
+      folioBtn.textContent = `${String(current + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')}`;
+      indexDrawer.querySelectorAll('.idx-row').forEach((r, i) => r.classList.toggle('is-cur', i === current));
+      if (updateHash) history.replaceState(null, '', `#slide-${String(current + 1).padStart(2, '0')}`);
+      if (deckSync) deckSync.local(current);
+    }
+
+    function step(d) { if (!isModalOpen()) goTo(current + d); }
+
+    window.addEventListener('wheel', (e) => {
+      if (isModalOpen()) return;
+      e.preventDefault();
+      if (wheelLocked || Math.abs(e.deltaY) < 12) return;
+      wheelLocked = true; step(e.deltaY > 0 ? 1 : -1);
+      setTimeout(() => { wheelLocked = false; }, 520);
+    }, { passive: false });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { closeHoverCard(); toggleIndex(false); return; }
+      if (isModalOpen()) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); step(1); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
+      else if (e.key === 'Home') { e.preventDefault(); goTo(0); }
+      else if (e.key === 'End') { e.preventDefault(); goTo(slides.length - 1); }
+    });
+
+    window.addEventListener('touchstart', (e) => { touchStartY = e.touches[0].clientY; }, { passive: true });
+    window.addEventListener('touchend', (e) => {
+      if (touchStartY == null || isModalOpen()) return;
+      const dy = touchStartY - e.changedTouches[0].clientY; touchStartY = null;
+      if (Math.abs(dy) > 36) step(dy > 0 ? 1 : -1);
+    }, { passive: true });
+
+    // Live sync: one WebSocket room (Durable Object) carries only the slide number.
+    // Synced by default; "Unsynced" browses locally; clicking again rejoins the room's slide.
+    deckSync = (() => {
+      const btn = document.getElementById('syncBtn');
+      if (location.protocol === 'file:' || !('WebSocket' in window)) { btn.hidden = true; return null; }
+      const room = new URLSearchParams(location.search).get('r') || 'main';
+      let ws = null, synced = true, online = false, joined = false;
+      let peers = 1, remote = null, applying = false, retry = 0, retryTimer = null;
+
+      function render() {
+        btn.dataset.state = !synced ? 'unsynced' : online ? 'synced' : 'connecting';
+        btn.setAttribute('aria-pressed', String(synced));
+        btn.querySelector('span').textContent = !synced ? 'Unsynced' : online ? (peers > 1 ? `Synced · ${peers}` : 'Synced') : 'Connecting';
+        btn.title = !synced
+          ? 'Unsynced: you browse on your own. Click to follow the shared slide again.'
+          : online ? `Synced with ${peers} in this room. Click to browse on your own.` : 'Connecting to the sync room…';
+      }
+      function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+      function apply(i) { applying = true; try { goTo(i); } finally { applying = false; } }
+
+      function connect() {
+        clearTimeout(retryTimer);
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const sock = new WebSocket(`${proto}://${location.host}/sync?r=${encodeURIComponent(room)}`);
+        ws = sock;
+        sock.addEventListener('open', () => { online = true; retry = 0; render(); });
+        sock.addEventListener('message', (e) => {
+          let m; try { m = JSON.parse(e.data); } catch { return; }
+          if (m.type === 'state') {
+            joined = true; peers = m.others + 1; remote = m.slide;
+            if (synced) { if (m.others > 0 && Number.isInteger(m.slide)) apply(m.slide); else send({ type: 'go', slide: current }); }
+          } else if (m.type === 'go' && Number.isInteger(m.slide)) {
+            remote = m.slide; if (synced) apply(m.slide);
+          } else if (m.type === 'peers') { peers = m.n; }
+          render();
+        });
+        sock.addEventListener('close', () => {
+          if (ws !== sock) return;
+          online = false; joined = false; peers = 1; render();
+          retryTimer = setTimeout(connect, Math.min(8000, 700 * 2 ** retry++));
+        });
+        sock.addEventListener('error', () => { try { sock.close(); } catch { /* ignore */ } });
+      }
+      setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 25000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && (!ws || ws.readyState > 1)) connect();
+      });
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        synced = !synced;
+        if (synced && joined) {
+          if (peers > 1 && Number.isInteger(remote)) apply(remote); else send({ type: 'go', slide: current });
+        }
+        render();
+        btn.blur();
+      });
+      render(); connect();
+      return { local(i) { if (!applying && synced && joined) send({ type: 'go', slide: i }); } };
+    })();
+
+    function syncFromHash() {
+      const m = /^#slide-(\d+)$/.exec(location.hash);
+      goTo(m ? parseInt(m[1], 10) - 1 : 0, false);
+    }
+    window.addEventListener('hashchange', syncFromHash);
+    syncFromHash();
+  </script>
+</body>
+</html>

@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker Controller v1.0 — Static Visual Reports & Tool Cards</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0f1014;
+      --surface-user: rgba(255, 255, 255, 0.045);
+      --panel: #14161c;
+      --ink: #ecebe7;
+      --ink-body: #d9d8d2;
+      --ink-soft: #9c9b94;
+      --mute: #6d6c67;
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-strong: rgba(255, 255, 255, 0.15);
+      --claude: #d97757;
+      --codex: #8f84ff;
+      --gemini: #3ea8ec;
+      --ok: #3fcf8e;
+      --warn: #f0b44c;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--ink);
+      font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+    .app { width: 100%; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 68px; background: var(--bg); }
+    .stage { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+    .context-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 28px 6px 36px; font-size: 12px; color: var(--mute); flex: none;
+    }
+    .ctx-project { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); font-weight: 500; }
+    .ctx-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px rgba(63,207,142,0.55); }
+    .mode-tabs { display: inline-flex; gap: 4px; background: rgba(255,255,255,0.03); padding: 3px; border-radius: 8px; border: 1px solid var(--hairline); }
+    .mode-tab {
+      border: 0; background: transparent; color: var(--ink-soft); cursor: pointer;
+      padding: 4px 10px; border-radius: 6px; font: 500 11.5px var(--sans);
+      transition: background 0.14s, color 0.14s;
+    }
+    .mode-tab[aria-selected="true"] { background: rgba(255,255,255,0.1); color: var(--ink); }
+
+    .transcript {
+      flex: 1 1 auto; min-height: 0; overflow-y: auto;
+      padding: 10px 28px 14px 36px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .thread-col { width: 100%; max-width: 780px; margin-inline: auto; display: flex; flex-direction: column; gap: 16px; }
+    .scene { display: none; flex-direction: column; gap: 16px; }
+    .scene.is-active { display: flex; }
+
+    .turn-user { display: flex; justify-content: flex-end; }
+    .user-msg {
+      max-width: 76%; padding: 9px 14px; border-radius: 14px;
+      background: var(--surface-user); color: var(--ink); font-size: 13.5px; line-height: 1.48;
+    }
+    .turn-ai { display: flex; flex-direction: column; gap: 9px; }
+    .ai-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .agent-logo { width: 15px; height: 15px; display: block; flex: none; }
+    .ai-name { font-weight: 600; color: var(--ink); }
+    .ai-meta { color: var(--mute); font-size: 12px; }
+    .ai-prose { padding-left: 23px; color: var(--ink-body); font-size: 13.75px; line-height: 1.55; }
+    .ai-prose p { margin: 0; }
+    .ai-foot { padding-left: 23px; display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--mute); }
+    .foot-tag { font: 500 10px var(--mono); color: var(--ink-soft); border: 1px solid var(--hairline); padding: 2px 7px; border-radius: 5px; }
+
+    /* ============================================================
+       BEAUTIFUL THINKING BUBBLE + CLEAN TOOL CARDS (NO RAW JSON!)
+       ============================================================ */
+    .thought-strip {
+      margin-left: 23px;
+      border-left: 2px solid rgba(143, 132, 255, 0.45);
+      padding: 4px 0 4px 12px;
+      color: var(--ink-soft); font-size: 12.5px; line-height: 1.45;
+    }
+    .thought-strip b {
+      display: block; font: 600 10px var(--mono); text-transform: uppercase;
+      letter-spacing: 0.07em; color: var(--codex); margin-bottom: 2px;
+    }
+
+    .tool-card {
+      margin-left: 23px;
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      background: #13151b;
+      padding: 10px 13px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .tool-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font: 500 11.5px var(--mono); color: var(--ink-soft);
+    }
+    .tool-head strong { color: var(--ink); font-weight: 600; }
+    .tool-head span { font-size: 10.5px; color: var(--ok); }
+    .subagent-rows { display: flex; flex-direction: column; gap: 6px; }
+    .sa-row {
+      display: grid; grid-template-columns: 10px 1fr auto auto; gap: 10px; align-items: center;
+      padding: 6px 9px; border-radius: 7px; background: rgba(255,255,255,0.025);
+      font-size: 12px;
+    }
+    .sa-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .sa-dot.idle { background: var(--mute); }
+    .sa-role { color: var(--ink); font-weight: 500; }
+    .sa-type { font: 500 10.5px var(--mono); color: var(--ink-soft); }
+    .sa-state { font: 600 10px var(--mono); color: var(--ok); text-transform: uppercase; }
+    .sa-state.idle { color: var(--mute); }
+
+    /* ============================================================
+       STATIC POWERPOINT-STYLE VISUAL REPORT (PURE HTML/CSS — 0 JS!)
+       ============================================================ */
+    .report-card {
+      margin-left: 23px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 12px;
+      background: #13151b;
+      padding: 15px 18px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .rep-head {
+      display: flex; justify-content: space-between; align-items: baseline;
+      padding-bottom: 10px; border-bottom: 1px solid var(--hairline);
+    }
+    .rep-head strong { font-size: 14px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
+    .rep-head span { font: 500 10px var(--mono); color: var(--mute); text-transform: uppercase; letter-spacing: 0.06em; }
+
+    /* Static KPI Callout Row */
+    .kpi-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .kpi-cell {
+      padding: 9px 11px; border-radius: 8px;
+      background: rgba(255,255,255,0.025); border: 1px solid var(--hairline);
+    }
+    .kpi-cell.win { border-color: rgba(63, 207, 142, 0.45); background: rgba(63, 207, 142, 0.05); }
+    .kpi-cell small { display: block; font: 600 9.5px var(--mono); text-transform: uppercase; color: var(--mute); letter-spacing: 0.06em; }
+    .kpi-cell.win small { color: var(--ok); }
+    .kpi-cell b { display: block; font-size: 17px; font-weight: 700; color: var(--ink); margin-top: 2px; letter-spacing: -0.02em; }
+    .kpi-cell span { display: block; font-size: 11px; color: var(--ink-soft); }
+
+    /* Pure-CSS Static Comparison Bar Charts (Cheaper / Faster) */
+    .bar-section { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .bar-col { display: flex; flex-direction: column; gap: 7px; }
+    .bar-col-h {
+      font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.07em;
+      color: var(--ink-soft); margin-bottom: 2px;
+    }
+    .bar-row { display: grid; grid-template-columns: 82px 1fr 56px; gap: 9px; align-items: center; font-size: 11.5px; }
+    .bar-row .lbl { color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-row.best .lbl { color: var(--ink); font-weight: 600; }
+    .bar-track { height: 9px; border-radius: 999px; background: rgba(255,255,255,0.06); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: rgba(236,235,231,0.28); }
+    .bar-row.best .bar-fill { background: var(--ok); }
+    .bar-row.fast .bar-fill { background: var(--gemini); }
+    .bar-row .val { text-align: right; font: 600 11px var(--mono); color: var(--ink-soft); }
+    .bar-row.best .val { color: var(--ok); }
+    .bar-row.fast .val { color: var(--gemini); }
+
+    /* Static Recommendation Verdict Bar */
+    .rep-verdict {
+      padding-top: 10px; border-top: 1px solid var(--hairline);
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; color: var(--ink-soft);
+    }
+    .rep-verdict strong { color: var(--ink); }
+    .rep-verdict code { font: 500 10.5px var(--mono); color: var(--ok); }
+
+    /* Slim Mobile Remote Preview */
+    .phone-stage { display: flex; align-items: center; justify-content: center; gap: 36px; padding: 12px 0; }
+    .phone-frame {
+      width: 312px; border-radius: 34px; padding: 14px;
+      background: #0c0d11; border: 1.5px solid rgba(255,255,255,0.18);
+      box-shadow: 0 26px 64px rgba(0,0,0,0.7);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .ph-top { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px; font: 600 11px var(--mono); color: var(--ink-soft); }
+    .ph-live { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); }
+    .ph-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .ph-card { padding: 11px 12px; border-radius: 12px; background: #14161d; border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 6px; }
+    .ph-card.wait { border-color: rgba(217,119,87,0.55); }
+    .ph-c-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
+    .ph-c-head span { font: 500 10px var(--mono); color: var(--mute); }
+    .ph-c-sub { font-size: 11.5px; color: var(--ink-soft); line-height: 1.38; }
+    .ph-actions { display: flex; gap: 6px; margin-top: 3px; }
+    .ph-btn { flex: 1; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--hairline-strong); background: rgba(255,255,255,0.04); color: var(--ink); font: 600 11px var(--sans); cursor: pointer; }
+    .ph-btn.ok { background: var(--claude); border-color: var(--claude); color: #fff; }
+    .ph-mic { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 999px; background: #181a22; border: 1px solid var(--hairline-strong); font-size: 12px; color: var(--ink-soft); }
+    .ph-mic b { width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-size: 12px; }
+    .phone-notes { max-width: 340px; display: flex; flex-direction: column; gap: 12px; }
+    .phone-notes h3 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+    .phone-notes p { margin: 0; font-size: 13px; color: var(--ink-soft); line-height: 1.5; }
+
+    /* Composer Bar */
+    .composer-wrap { flex: none; padding: 6px 24px 16px 24px; }
+    .composer {
+      width: 100%; max-width: 820px; margin-inline: auto; border-radius: 22px;
+      background: linear-gradient(180deg, rgba(46,48,56,0.72) 0%, rgba(28,30,36,0.86) 100%);
+      border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22);
+      padding: 13px 14px 10px 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .composer-input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font: 400 14.5px var(--sans); }
+    .composer-bar { display: flex; justify-content: space-between; align-items: center; }
+    .comp-left, .comp-right { display: flex; align-items: center; gap: 8px; }
+    .icon-btn { width: 28px; height: 28px; border-radius: 50%; border: 0; background: transparent; color: #a7a7ac; display: grid; place-items: center; cursor: pointer; }
+    .model-pick { border: 0; background: transparent; color: var(--ink); display: inline-flex; align-items: center; gap: 7px; font: 500 13px var(--sans); padding: 4px 8px; }
+    .send-circle { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.11); color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+
+    /* Right Rail */
+    .right-rail { padding: 16px 6px 18px 2px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }
+    .usage-stack { display: flex; flex-direction: column; align-items: center; gap: 11px; }
+    .gauge-slot { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+    .gauge { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(closest-side, #14161d 76%, transparent 78%), conic-gradient(var(--gc) var(--gp), rgba(255,255,255,0.085) 0); }
+    .gauge-pct { font: 600 10.5px/1 var(--sans); color: var(--ink-soft); }
+    .gauge-time { font: 400 9.5px/1 var(--sans); color: var(--mute); }
+    .dock { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+    .dock-icon { width: 24px; height: 24px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.09); background: rgba(255,255,255,0.035); color: var(--ink-soft); display: grid; place-items: center; font: 600 9.5px var(--mono); cursor: pointer; }
+    .dock-icon.active { border-color: rgba(255,255,255,0.34); color: var(--ink); background: rgba(255,255,255,0.1); }
+    .back-link { font: 500 9.5px var(--mono); color: var(--mute); text-decoration: none; writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 0.08em; text-transform: uppercase; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="stage">
+      <div class="context-bar">
+        <div class="ctx-project">
+          <span class="ctx-dot"></span>
+          <span id="ctxFolder">Lisbon Trip</span>
+          <span id="ctxSub" style="font:400 11.5px var(--mono);color:var(--mute)">Static Report &middot; Zero Microapps</span>
+        </div>
+        <div class="mode-tabs" role="tablist">
+          <button class="mode-tab" role="tab" data-scene="report" aria-selected="true">Static Report + Tools</button>
+          <button class="mode-tab" role="tab" data-scene="phone" aria-selected="false">Phone Remote (v1.0)</button>
+        </div>
+      </div>
+
+      <div class="transcript">
+        <div class="thread-col">
+          <!-- SCENE 1: STATIC POWERPOINT-STYLE REPORT + BEAUTIFUL CODEX THINKING & TOOL CARDS -->
+          <div class="scene is-active" id="scene-report">
+            <div class="turn-user">
+              <div class="user-msg">Compare our three October flight options (cheapest vs. fastest) and check if the subagents finished.</div>
+            </div>
+            <div class="turn-ai">
+              <div class="ai-head">
+                <img class="agent-logo" src="/img/logos/codex.svg" alt="" />
+                <span class="ai-name">GPT-6.2-Sol</span>
+                <span class="ai-meta">4s &middot; 2 steps</span>
+              </div>
+
+              <!-- Surfaced Codex Thinking Bubble (no longer hidden!) -->
+              <div class="thought-strip">
+                <b>Codex Thinking</b>
+                Checking active subagents first, then comparing MUC &rarr; LIS fares by total door-to-door time vs. ticket price so the trade-off reads at a glance.
+              </div>
+
+              <!-- Clean Parsed Tool Usage (replaces ugly raw JSON array!) -->
+              <div class="tool-card">
+                <div class="tool-head">
+                  <strong>Subagents &middot; 2 active</strong>
+                  <span>Parsed cleanly (no raw JSON)</span>
+                </div>
+                <div class="subagent-rows">
+                  <div class="sa-row"><span class="sa-dot idle"></span><span class="sa-role">UI Mockup Artist (Life Visual)</span><span class="sa-type">image-generator</span><span class="sa-state idle">idle</span></div>
+                  <div class="sa-row"><span class="sa-dot"></span><span class="sa-role">UI Mockup Artist (Code Visual)</span><span class="sa-type">image-generator</span><span class="sa-state">done</span></div>
+                </div>
+              </div>
+
+              <!-- Purely Static PowerPoint-Style Comparison Report (0 JS microapps!) -->
+              <div class="report-card">
+                <div class="rep-head">
+                  <strong>MUC &rarr; LIS Flight Comparison (Oct 14&ndash;19)</strong>
+                  <span>Pure Static HTML/CSS Report</span>
+                </div>
+
+                <div class="kpi-strip">
+                  <div class="kpi-cell win"><small>Best Overall</small><b>LH 1166 &middot; &euro;184</b><span>2h 50m direct &middot; 07:15</span></div>
+                  <div class="kpi-cell"><small>Cheapest</small><b>IB 3191 &middot; &euro;142</b><span>Saves &euro;42 &middot; +1h 55m stop</span></div>
+                  <div class="kpi-cell"><small>Midday Direct</small><b>TP 553 &middot; &euro;219</b><span>2h 50m direct &middot; 11:40</span></div>
+                </div>
+
+                <div class="bar-section">
+                  <div class="bar-col">
+                    <div class="bar-col-h">Price (Lower = Cheaper)</div>
+                    <div class="bar-row best"><span class="lbl">IB 3191</span><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div><span class="val">&euro;142</span></div>
+                    <div class="bar-row"><span class="lbl">LH 1166</span><div class="bar-track"><div class="bar-fill" style="width:84%"></div></div><span class="val">&euro;184</span></div>
+                    <div class="bar-row"><span class="lbl">TP 553</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="val">&euro;219</span></div>
+                  </div>
+                  <div class="bar-col">
+                    <div class="bar-col-h">Flight Time (Lower = Faster)</div>
+                    <div class="bar-row fast"><span class="lbl">LH 1166</span><div class="bar-track"><div class="bar-fill" style="width:59%"></div></div><span class="val">2h 50m</span></div>
+                    <div class="bar-row fast"><span class="lbl">TP 553</span><div class="bar-track"><div class="bar-fill" style="width:59%"></div></div><span class="val">2h 50m</span></div>
+                    <div class="bar-row"><span class="lbl">IB 3191</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="val">4h 45m</span></div>
+                  </div>
+                </div>
+
+                <div class="rep-verdict">
+                  <span><strong>Takeaway:</strong> LH 1166 cuts nearly 2 hours for &euro;42 more than the 1-stop Iberia fare.</span>
+                  <code>0 JS &middot; 100% Static</code>
+                </div>
+              </div>
+
+              <div class="ai-foot">
+                <span>18:04</span>
+                <span class="foot-tag">Stock static components &middot; works across all 4 harnesses</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- SCENE 2: SLIM iOS / ANDROID REMOTE CONTROL (v1.0 CLIENT #4) -->
+          <div class="scene" id="scene-phone">
+            <div class="phone-stage">
+              <div class="phone-frame">
+                <div class="ph-top">
+                  <span>clankerd &middot; Alex-PC</span>
+                  <span class="ph-live">3 Live</span>
+                </div>
+                <div class="ph-card wait">
+                  <div class="ph-c-head"><span>Atlas API &middot; Claude Opus</span><span>Needs OK</span></div>
+                  <div class="ph-c-sub">Ready to apply migration + run 42 sync worker tests on <code>wt/sync-retries</code>.</div>
+                  <div class="ph-actions">
+                    <button type="button" class="ph-btn ok" id="approveBtn">Approve</button>
+                    <button type="button" class="ph-btn">Diff</button>
+                  </div>
+                </div>
+                <div class="ph-card">
+                  <div class="ph-c-head"><span>Android App &middot; Codex</span><span>Step 7/9</span></div>
+                  <div class="ph-c-sub">Verifying JCEF Unix socket reconnect on Android Studio&hellip;</div>
+                </div>
+                <div class="ph-card">
+                  <div class="ph-c-head"><span>Lisbon Trip &middot; Gemini</span><span>Done</span></div>
+                  <div class="ph-c-sub">Saved 3-flight comparison report to <code>itinerary.md</code>.</div>
+                </div>
+                <div class="ph-mic">
+                  <span>Hold to steer any agent&hellip;</span>
+                  <b>&#127908;</b>
+                </div>
+              </div>
+              <div class="phone-notes">
+                <h3>Slim Mobile Remote (v1.0)</h3>
+                <p>Replaces clunky Telegram bots with a slim companion talking <strong>directly to your PC&rsquo;s <code>clankerd</code></strong> over Tailscale or an encrypted relay.</p>
+                <p>See live progress across <strong>Claude, Codex, Antigravity &amp; Copilot</strong>, approve actions in one tap, and steer by voice from anywhere.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <input class="composer-input" type="text" placeholder="Ask anything, @ to mention, / for actions" />
+          <div class="composer-bar">
+            <div class="comp-left">
+              <button class="icon-btn" type="button">+</button>
+              <button class="model-pick" type="button"><img class="agent-logo" src="/img/logos/codex.svg" alt="" /><span>GPT-6.2-Sol</span></button>
+            </div>
+            <div class="comp-right">
+              <button class="icon-btn" type="button">&#127908;</button>
+              <button class="send-circle" type="button">&rarr;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="right-rail">
+      <div class="usage-stack">
+        <div class="gauge-slot"><div class="gauge" style="--gc:var(--claude);--gp:72%"><img src="/img/logos/claude.svg" width="15" height="15" alt="" /></div><span class="gauge-pct">72%</span><span class="gauge-time">1h 50m</span></div>
+        <div class="gauge-slot"><div class="gauge" style="--gc:var(--codex);--gp:91%"><img src="/img/logos/codex.svg" width="15" height="15" alt="" /></div><span class="gauge-pct">91%</span><span class="gauge-time">3h 22m</span></div>
+        <div class="gauge-slot"><div class="gauge" style="--gc:var(--gemini);--gp:38%"><img src="/img/logos/antigravity.svg" width="15" height="15" alt="" /></div><span class="gauge-pct">38%</span><span class="gauge-time">52m</span></div>
+      </div>
+      <div class="dock">
+        <button class="dock-icon active" type="button" data-scene="report" title="Static Report">LT</button>
+        <button class="dock-icon" type="button" data-scene="phone" title="Phone Remote">&#9742;</button>
+      </div>
+      <a class="back-link" href="/">Deck</a>
+    </aside>
+  </div>
+
+  <script>
+    const meta = {
+      report: ['Lisbon Trip', 'Static Report · Zero Microapps'],
+      phone: ['Remote Control', 'Tailscale / Relay → clankerd (Alex-PC)']
+    };
+    function setScene(key) {
+      document.querySelectorAll('.scene').forEach((s) => s.classList.toggle('is-active', s.id === `scene-${key}`));
+      document.querySelectorAll('.mode-tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.scene === key)));
+      document.querySelectorAll('.dock-icon[data-scene]').forEach((d) => d.classList.toggle('active', d.dataset.scene === key));
+      document.getElementById('ctxFolder').textContent = meta[key][0];
+      document.getElementById('ctxSub').textContent = meta[key][1];
+    }
+    document.querySelectorAll('[data-scene]').forEach((el) => el.addEventListener('click', () => setScene(el.dataset.scene)));
+    document.getElementById('approveBtn').addEventListener('click', (e) => {
+      e.target.textContent = 'Approved ✓'; e.target.style.background = '#3fcf8e'; e.target.style.borderColor = '#3fcf8e'; e.target.style.color = '#09090b';
+    });
+    const p = new URLSearchParams(location.search).get('scene');
+    if (p && meta[p]) setScene(p);
+  </script>
+</body>
+</html>

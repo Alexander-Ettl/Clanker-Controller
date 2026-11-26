@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker Controller v1.0 — Interactive UI Mockup</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0f1014;
+      --surface-user: rgba(255, 255, 255, 0.045);
+      --ink: #ecebe7;
+      --ink-body: #d9d8d2;
+      --ink-soft: #9c9b94;
+      --mute: #6d6c67;
+      --hairline: rgba(255, 255, 255, 0.075);
+      --hairline-strong: rgba(255, 255, 255, 0.14);
+      --claude: #d97757;
+      --codex: #8f84ff;
+      --gemini: #3ea8ec;
+      --amber: #f0a24b;
+      --ok: #3fcf8e;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px/1.58 var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    .app {
+      position: relative;
+      width: 100%; height: 100%;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 68px;
+      background:
+        radial-gradient(900px 420px at 32% -10%, rgba(255, 255, 255, 0.018), transparent 65%),
+        var(--bg);
+    }
+
+    /* ============================================================
+       MAIN QUIET CANVAS (CONTAINERLESS FLAT TYPOGRAPHY)
+       ============================================================ */
+    .stage {
+      display: flex; flex-direction: column;
+      height: 100%; min-height: 0; min-width: 0;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .context-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 28px 4px 36px;
+      font-size: 12px; color: var(--mute);
+      flex: none;
+    }
+    .ctx-project {
+      display: inline-flex; align-items: center; gap: 8px;
+      color: var(--ink-soft); font-weight: 500;
+    }
+    .ctx-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+      box-shadow: 0 0 8px rgba(63, 207, 142, 0.55);
+    }
+    .ctx-branch { font: 400 11.5px var(--mono); color: var(--mute); }
+    .ctx-clients { font: 400 11px var(--mono); color: var(--mute); }
+
+    .transcript {
+      flex: 1 1 auto; min-height: 0;
+      overflow-y: auto;
+      padding: 10px 28px 14px 36px;
+      display: flex; flex-direction: column; gap: 18px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,0.12) transparent;
+    }
+    .thread-col {
+      width: 100%; max-width: 780px; margin-inline: auto;
+      display: flex; flex-direction: column; gap: 18px;
+    }
+
+    .turn-user { display: flex; justify-content: flex-end; }
+    .user-msg {
+      max-width: 76%; padding: 10px 15px; border-radius: 14px;
+      background: var(--surface-user); color: var(--ink);
+      font-size: 13.75px; line-height: 1.5;
+    }
+
+    .turn-ai { display: flex; flex-direction: column; gap: 8px; }
+    .ai-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .agent-logo { width: 15px; height: 15px; display: block; flex: none; }
+    .ai-name { font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
+    .ai-meta { color: var(--mute); font-size: 12px; display: inline-flex; align-items: center; gap: 7px; }
+    .ai-meta .sep { opacity: 0.45; }
+    .steps-trigger {
+      border: 0; background: transparent; padding: 0; cursor: pointer;
+      color: var(--ink-soft); font: 400 12px var(--sans);
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .steps-trigger:hover { color: var(--ink); }
+    .steps-trigger svg { width: 11px; height: 11px; transition: transform 0.16s; }
+    .steps-trigger[aria-expanded="true"] svg { transform: rotate(90deg); }
+
+    .checklist { display: flex; flex-direction: column; gap: 5px; padding: 3px 0 4px 23px; }
+    .chk-row { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--mute); line-height: 1.4; }
+    .chk-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+    .chk-row.done { color: var(--ink-soft); }
+    .chk-row.done .chk-dot { background: #9c9b94; }
+    .chk-row.active { color: var(--ink); font-weight: 500; }
+    .chk-row.active .chk-dot { background: var(--claude); box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.22); }
+    .chk-row.pending .chk-dot { border: 1.5px solid rgba(255, 255, 255, 0.24); }
+
+    .steps-list {
+      display: none; flex-direction: column; gap: 3px;
+      padding: 2px 0 6px 23px; font: 400 12px/1.45 var(--mono); color: var(--mute);
+    }
+    .steps-list.open { display: flex; }
+    .steps-list .st-row { display: flex; align-items: center; gap: 10px; }
+    .steps-list .st-tool { color: var(--ink-soft); min-width: 38px; }
+    .steps-list .st-ok { color: var(--ok); font-size: 11px; margin-left: auto; }
+
+    .ai-prose { padding-left: 23px; color: var(--ink-body); font-size: 14px; line-height: 1.6; }
+    .ai-prose p { margin: 0 0 10px; }
+    .ai-prose p:last-child { margin-bottom: 0; }
+    .ai-prose code {
+      font: 400 12.5px var(--mono); background: rgba(255, 255, 255, 0.065);
+      padding: 1.5px 5.5px; border-radius: 5px; color: #ecebe7;
+    }
+    .ai-prose strong { color: var(--ink); font-weight: 600; }
+
+    .flat-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12.5px; }
+    .flat-table th {
+      text-align: left; font-weight: 500; color: var(--mute);
+      padding: 4px 14px 6px 0; border-bottom: 1px solid var(--hairline-strong); font-size: 11.5px;
+    }
+    .flat-table td {
+      padding: 6px 14px 6px 0; color: var(--ink-soft); border-bottom: 1px solid var(--hairline);
+    }
+    .flat-table tr:last-child td { border-bottom: 0; }
+    .flat-table td.mono-td { font-family: var(--mono); font-size: 11.5px; color: var(--ink); }
+
+    .ai-foot {
+      padding-left: 23px; display: flex; align-items: center; gap: 10px;
+      font-size: 11.5px; color: var(--mute);
+    }
+    .foot-btn {
+      border: 0; background: transparent; color: var(--mute); cursor: pointer;
+      padding: 2px; display: inline-flex; align-items: center; gap: 4px;
+      font: 400 11.5px var(--sans); transition: color 0.14s;
+    }
+    .foot-btn:hover { color: var(--ink); }
+    .foot-btn svg { width: 13px; height: 13px; }
+
+    /* ============================================================
+       AUTHENTIC CURRENT CLANKER COMPOSER BAR
+       ============================================================ */
+    .composer-wrap { flex: none; padding: 6px 24px 16px 24px; }
+    .composer {
+      width: 100%; max-width: 820px; margin-inline: auto;
+      border-radius: 22px;
+      background: linear-gradient(180deg, rgba(46, 48, 56, 0.72) 0%, rgba(28, 30, 36, 0.86) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      padding: 13px 14px 10px 16px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .composer-input {
+      width: 100%; border: 0; outline: 0; background: transparent;
+      color: var(--ink); font: 400 14.5px/1.45 var(--sans); resize: none; min-height: 22px;
+    }
+    .composer-input::placeholder { color: #8c8c90; }
+    .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .comp-left, .comp-right { display: flex; align-items: center; gap: 8px; }
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 50%; border: 0;
+      background: transparent; color: #a7a7ac; cursor: pointer;
+      display: grid; place-items: center; transition: background 0.14s, color 0.14s;
+    }
+    .icon-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+    .icon-btn svg { width: 16px; height: 16px; }
+    .model-pick {
+      border: 0; background: transparent; color: var(--ink); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 8px;
+      font: 500 13px var(--sans);
+    }
+    .model-pick:hover { background: rgba(255, 255, 255, 0.07); }
+    .model-pick .chev { width: 11px; height: 11px; color: var(--ink-soft); }
+    .perm-pick {
+      border: 0; background: transparent; color: var(--amber); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 8px;
+      font: 500 12.5px var(--sans);
+    }
+    .perm-pick:hover { background: rgba(240, 162, 75, 0.1); }
+    .perm-pick svg { width: 14px; height: 14px; }
+    .send-circle {
+      width: 32px; height: 32px; border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.11); color: var(--ink); cursor: pointer;
+      display: grid; place-items: center;
+    }
+    .send-circle:hover { background: rgba(255, 255, 255, 0.18); }
+    .send-circle svg { width: 15px; height: 15px; }
+
+    /* ============================================================
+       RIGHT SIDE RAIL:
+       1. TOP = PASSIVE USAGE GAUGES (always visible, hover -> instant breakdown)
+       2. MIDDLE/LOWER = macOS-STYLE TINY ICON DOCK (enlarges on hover)
+          + WINDOWS TASKBAR INSTANT PREVIEW RIGHT BESIDE HOVERED ICON
+       ============================================================ */
+    .right-rail {
+      position: relative;
+      height: 100%;
+      padding: 16px 6px 18px 2px;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      z-index: 30;
+    }
+
+    /* Passive Usage Dashboard (top right) */
+    .usage-stack {
+      display: flex; flex-direction: column; align-items: center; gap: 11px;
+    }
+    .gauge-slot {
+      position: relative;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      cursor: pointer;
+    }
+    .gauge {
+      width: 38px; height: 38px; border-radius: 50%;
+      display: grid; place-items: center;
+      background:
+        radial-gradient(closest-side, #14161d 76%, transparent 78%),
+        conic-gradient(var(--gc) var(--gp), rgba(255, 255, 255, 0.085) 0);
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s;
+      transform-origin: center right;
+    }
+    .gauge svg { width: 15px; height: 15px; display: block; }
+    .gauge-slot:hover .gauge,
+    .gauge-slot.is-preview .gauge {
+      transform: scale(1.22);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+    .gauge-pct { font: 600 10.5px/1 var(--sans); color: var(--ink-soft); }
+    .gauge-time { font: 400 9.5px/1 var(--sans); color: var(--mute); }
+
+    /* macOS-Style Right-Side Tiny Icon Dock */
+    .dock {
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+      padding: 8px 0;
+    }
+    .dock-sep {
+      width: 16px; height: 1px; background: rgba(255, 255, 255, 0.1);
+      margin: 4px 0;
+    }
+
+    .dock-slot {
+      position: relative;
+      width: 48px; height: 30px;
+      display: flex; align-items: center; justify-content: center;
+      /* Invisible hover bridge to the left so cursor can glide into the Windows-style preview cards smoothly! */
+    }
+    .dock-slot::before {
+      content: "";
+      position: absolute; top: -4px; bottom: -4px; right: 24px; width: 28px;
+      pointer-events: none;
+    }
+    .dock-slot:hover::before,
+    .dock-slot.is-preview::before { pointer-events: auto; }
+
+    .dock-icon {
+      position: relative;
+      width: 24px; height: 24px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--ink-soft);
+      display: grid; place-items: center;
+      font: 600 9.5px var(--mono);
+      cursor: pointer;
+      transform-origin: center right;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
+    }
+    .dock-icon svg { width: 12.5px; height: 12.5px; display: block; }
+
+    /* Tiny macOS running/active indicator dot on the outer right edge */
+    .dock-slot[data-running="true"]::after {
+      content: "";
+      position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+      width: 3.5px; height: 3.5px; border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 6px rgba(63, 207, 142, 0.75);
+    }
+    .dock-slot[data-current="true"]::after {
+      content: "";
+      position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+      width: 3.5px; height: 10px; border-radius: 999px;
+      background: var(--ink);
+    }
+
+    /* PURE CSS macOS DOCK MAGNIFICATION WAVE (hovered item enlarges + immediate neighbors gently swell!) */
+    .dock-slot:hover .dock-icon,
+    .dock-slot.is-preview .dock-icon {
+      transform: scale(1.56);
+      background: #232631;
+      border-color: rgba(255, 255, 255, 0.28);
+      color: var(--ink);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+      z-index: 5;
+    }
+    /* Immediate lower neighbor swells */
+    .dock-slot:hover + .dock-slot .dock-icon,
+    .dock-slot.is-preview + .dock-slot .dock-icon {
+      transform: scale(1.2);
+      background: rgba(255, 255, 255, 0.065);
+      color: var(--ink);
+      z-index: 3;
+    }
+    /* Immediate upper neighbor swells */
+    .dock-slot:has(+ .dock-slot:hover) .dock-icon,
+    .dock-slot:has(+ .dock-slot.is-preview) .dock-icon {
+      transform: scale(1.2);
+      background: rgba(255, 255, 255, 0.065);
+      color: var(--ink);
+      z-index: 3;
+    }
+    /* Second-degree neighbors subtle nudge */
+    .dock-slot:hover + .dock-slot + .dock-slot .dock-icon,
+    .dock-slot.is-preview + .dock-slot + .dock-slot .dock-icon,
+    .dock-slot:has(+ .dock-slot + .dock-slot:hover) .dock-icon,
+    .dock-slot:has(+ .dock-slot + .dock-slot.is-preview) .dock-icon {
+      transform: scale(1.07);
+    }
+
+    /* ============================================================
+       WINDOWS TASKBAR-STYLE INSTANT HOVER PREVIEWS (SIDE-BY-SIDE!)
+       ============================================================ */
+    .preview-pop {
+      position: absolute;
+      right: 54px;
+      top: 50%;
+      transform: translateY(-50%) translateX(4px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.1s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 40;
+    }
+    .dock-slot:hover .preview-pop,
+    .dock-slot.is-preview .preview-pop,
+    .gauge-slot:hover .preview-pop,
+    .gauge-slot.is-preview .preview-pop {
+      opacity: 1;
+      transform: translateY(-50%) translateX(0);
+      pointer-events: auto;
+    }
+
+    /* Simple crisp action pill for single-action icons (New Chat, Search, Settings) */
+    .pop-pill {
+      white-space: nowrap;
+      padding: 6px 11px; border-radius: 9px;
+      background: rgba(22, 24, 31, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+      font-size: 12px; color: var(--ink); font-weight: 500;
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .pop-pill kbd {
+      font: 500 10px var(--mono); color: var(--mute);
+      padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.06);
+    }
+
+    /* Windows Taskbar Multi-Window Preview Strip (for Projects with multiple chats!) */
+    .win-strip {
+      display: flex; flex-direction: column; gap: 8px;
+      padding: 10px 11px;
+      border-radius: 13px;
+      background: rgba(20, 22, 29, 0.96);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: -14px 16px 40px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .win-strip-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 0 2px;
+      font-size: 11.5px;
+    }
+    .win-strip-head strong { color: var(--ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+    .win-strip-head .branch { font: 400 10.5px var(--mono); color: var(--mute); }
+    .win-cards {
+      display: flex; gap: 8px;
+    }
+    .win-card {
+      width: 176px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      background: #12141a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      cursor: pointer;
+      display: flex; flex-direction: column; gap: 6px;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .win-card:hover { border-color: rgba(255, 255, 255, 0.28); background: #171a23; }
+    .win-card.active { border-color: rgba(63, 207, 142, 0.45); }
+    .wc-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 11.5px; font-weight: 600; color: var(--ink);
+    }
+    .wc-top .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wc-live {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--ok);
+      box-shadow: 0 0 7px rgba(63, 207, 142, 0.75); flex: none;
+    }
+    .wc-mini-lines {
+      display: flex; flex-direction: column; gap: 4px;
+      font-size: 10.5px; line-height: 1.38; color: var(--ink-soft);
+    }
+    .wc-mini-user {
+      align-self: flex-end; max-width: 88%;
+      padding: 3px 6px; border-radius: 6px;
+      background: rgba(255, 255, 255, 0.055); color: var(--ink); font-size: 10px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .wc-foot {
+      margin-top: auto; padding-top: 5px; border-top: 1px solid var(--hairline);
+      display: flex; align-items: center; justify-content: space-between;
+      font: 400 10px var(--mono); color: var(--mute);
+    }
+
+    /* Single-chat preview card */
+    .win-card.solo { width: 214px; }
+
+    /* Quota instant breakdown card */
+    .quota-pop {
+      width: 196px;
+      padding: 10px 12px; border-radius: 12px;
+      background: rgba(20, 22, 29, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: -12px 14px 32px rgba(0, 0, 0, 0.64);
+      display: flex; flex-direction: column; gap: 6px; font-size: 11.5px;
+    }
+    .qp-row { display: flex; justify-content: space-between; color: var(--ink-soft); }
+    .qp-row b { color: var(--ink); font-family: var(--mono); font-weight: 500; font-size: 11px; }
+
+    .back-link {
+      font: 500 9.5px var(--mono); color: var(--mute); text-decoration: none;
+      writing-mode: vertical-rl; transform: rotate(180deg);
+      letter-spacing: 0.08em; text-transform: uppercase;
+      opacity: 0.55; transition: opacity 0.15s, color 0.15s;
+    }
+    .back-link:hover { opacity: 1; color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- MAIN QUIET FLAT CANVAS -->
+    <div class="stage">
+      <div class="context-bar">
+        <div class="ctx-project">
+          <span class="ctx-dot"></span>
+          <span>Atlas API</span>
+          <span class="ctx-branch">wt/sync-retries</span>
+        </div>
+        <div class="ctx-clients">VS Code &middot; Android Studio</div>
+      </div>
+
+      <div class="transcript">
+        <div class="thread-col">
+          <!-- Turn 1 -->
+          <div class="turn-user">
+            <div class="user-msg">The sync worker drops jobs when the API rate-limits. Add retries with backoff and cover it with tests.</div>
+          </div>
+
+          <div class="turn-ai">
+            <div class="ai-head">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
+              <span class="ai-name">Claude Opus 5.5</span>
+              <span class="ai-meta">
+                <span>3m</span>
+                <span class="sep">&middot;</span>
+                <button class="steps-trigger" type="button" id="stepsBtn" aria-expanded="false">
+                  2 steps
+                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>
+                </button>
+              </span>
+            </div>
+
+            <div class="steps-list" id="stepsList">
+              <div class="st-row"><span class="st-tool">Edit</span><span>src/sync/worker.ts (+42 &minus;7)</span><span class="st-ok">done</span></div>
+              <div class="st-row"><span class="st-tool">Bash</span><span>npm test -- sync (14 passed)</span><span class="st-ok">0.8s</span></div>
+            </div>
+
+            <div class="ai-prose">
+              <p>Retries now use exponential backoff with jitter, capped at 30 seconds. A 429 honours <code>Retry-After</code>, and a job that exhausts its attempts goes to the dead-letter queue instead of vanishing.</p>
+              <table class="flat-table" aria-label="Changed files">
+                <thead><tr><th>File</th><th>Change</th><th>Tests</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono-td">src/sync/worker.ts</td><td>Capped backoff, <code>Retry-After</code> header &amp; DLQ handoff</td><td>14 / 14 pass</td></tr>
+                  <tr><td class="mono-td">test/sync-worker.test.ts</td><td>429 burst, jitter bounds &amp; exhaustion coverage</td><td>added</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="ai-foot">
+              <span>07:49</span>
+              <button class="foot-btn" type="button" title="Copy">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
+              </button>
+              <button class="foot-btn" type="button">Diff</button>
+              <button class="foot-btn" type="button">Undo</button>
+            </div>
+          </div>
+
+          <!-- Turn 2 -->
+          <div class="turn-user">
+            <div class="user-msg">Codex, review that diff before I merge.</div>
+          </div>
+
+          <div class="turn-ai">
+            <div class="ai-head">
+              <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" fill-rule="evenodd" clip-rule="evenodd" stroke-linejoin="round" stroke-miterlimit="2" class="agent-logo" aria-hidden="true"><g transform="scale(32)"><clipPath id="cx_a"><path d="M0 0h16v16H0z"/></clipPath><g clip-path="url(#cx_a)"><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388z" fill="#fff" transform="scale(.66667)"/><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388zm3.482 10.565a.64.64 0 00-.601.636.64.64 0 00.601.636h3.636l.036.001a.64.64 0 00.637-.637.64.64 0 00-.637-.637l-.036.001h-3.636zM8.462 9.23a.64.64 0 00-.543-.304.64.64 0 00-.563.935l1.272 2.224-1.266 2.136a.638.638 0 001.095.649l1.454-2.455a.637.637 0 00.005-.64L8.462 9.23z" fill="url(#cx_g)" fill-rule="nonzero" transform="scale(.66667)"/></g></g><defs><linearGradient id="cx_g" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0 18 -18 0 12 3)"><stop offset="0" stop-color="#b1a7ff"/><stop offset=".5" stop-color="#7a9dff"/><stop offset="1" stop-color="#3941ff"/></linearGradient></defs></svg>
+              <span class="ai-name">GPT-6.2-Sol</span>
+              <span class="ai-meta"><span>2m</span></span>
+            </div>
+            <div class="ai-prose">
+              <p>One real problem: the jitter is applied after the cap, so the last retry can wait 45 seconds. Move it before the cap. Everything else holds, and the new tests cover the 429 path.</p>
+            </div>
+            <div class="ai-foot">
+              <span>07:55</span>
+              <button class="foot-btn" type="button" title="Copy">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Turn 3 -->
+          <div class="turn-user">
+            <div class="user-msg">Gemini, move the jitter before the cap and draft the changelog entry.</div>
+          </div>
+
+          <div class="turn-ai">
+            <div class="ai-head">
+              <svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -0.25 25 25" class="agent-logo" aria-hidden="true"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#3186FF"/></svg>
+              <span class="ai-name">Gemini 4 Carbon</span>
+              <span class="ai-meta"><span>42s</span></span>
+            </div>
+
+            <div class="checklist">
+              <div class="chk-row done"><span class="chk-dot"></span>Clamp jitter inside the 30s backoff ceiling</div>
+              <div class="chk-row done"><span class="chk-dot"></span>Re-run sync worker unit suite</div>
+              <div class="chk-row active"><span class="chk-dot"></span>Draft release changelog entry</div>
+            </div>
+
+            <div class="ai-prose">
+              <p><strong>Fixed:</strong> the sync worker no longer drops jobs under API rate limits. Failed jobs retry with capped exponential backoff and land in the dead-letter queue after the last attempt.</p>
+            </div>
+
+            <div class="ai-foot">
+              <span>07:58</span>
+              <button class="foot-btn" type="button" title="Copy">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- AUTHENTIC CURRENT CLANKER COMPOSER BAR -->
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea class="composer-input" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
+          <div class="composer-bar">
+            <div class="comp-left">
+              <button class="icon-btn" type="button" title="Attach files">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+              </button>
+              <button class="model-pick" type="button">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
+                <span>Claude Opus 5.5 Medium</span>
+                <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+              </button>
+              <button class="perm-pick" type="button">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.2" cy="10.8" r="2.6"/><path d="M7.1 8.9L13 3M10.8 5.2L12.4 6.8"/></svg>
+                <span>Full Access</span>
+              </button>
+            </div>
+            <div class="comp-right">
+              <button class="icon-btn" type="button" title="Schedule prompt">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3.2l2.1 1.3"/></svg>
+              </button>
+              <button class="icon-btn" type="button" title="Queue">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M3 4.5h10M3 8h7M3 11.5h5"/><path d="M11.5 9.5l2 2-2 2"/></svg>
+              </button>
+              <button class="icon-btn" type="button" title="Dictate (F9)">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="6" y="2.5" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/></svg>
+              </button>
+              <button class="send-circle" type="button" title="Send">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h9M8.8 4.2L12.5 8l-3.7 3.8"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         RIGHT RAIL: PASSIVE USAGE GAUGES + macOS MAGNIFYING ICON DOCK
+         WITH WINDOWS TASKBAR-STYLE INSTANT HOVER PREVIEWS
+         ============================================================ -->
+    <aside class="right-rail" aria-label="Passive usage dashboard and magnifying icon dock">
+      <!-- TOP: PASSIVE CAR-DASHBOARD USAGE GAUGES -->
+      <div class="usage-stack">
+        <div class="gauge-slot">
+          <div class="gauge" style="--gc:var(--claude);--gp:72%">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>
+          </div>
+          <span class="gauge-pct">72%</span>
+          <span class="gauge-time">1h 50m</span>
+          <div class="preview-pop">
+            <div class="quota-pop">
+              <strong style="color:var(--ink)">Claude Code</strong>
+              <div class="qp-row"><span>5-hour window</span><b>72% left</b></div>
+              <div class="qp-row"><span>Resets in</span><b>1h 50m</b></div>
+              <div class="qp-row"><span>7-day pool</span><b>81% left</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="gauge-slot">
+          <div class="gauge" style="--gc:var(--codex);--gp:91%">
+            <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" fill-rule="evenodd" clip-rule="evenodd" stroke-linejoin="round" stroke-miterlimit="2" aria-hidden="true"><g transform="scale(32)"><clipPath id="cx_b"><path d="M0 0h16v16H0z"/></clipPath><g clip-path="url(#cx_b)"><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388z" fill="#fff" transform="scale(.66667)"/><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.104.104 0 00.043 0 4.556 4.556 0 013.046.275l.047.022.116.057a4.585 4.585 0 012.188 2.399c.209.51.313 1.041.315 1.595.015.412-.03.824-.134 1.223a.124.124 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.12.12 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.109.109 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.438 4.438 0 01-1.945-.466 4.553 4.553 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.797 5.797 0 01-.37-.961 4.575 4.575 0 01-.014-2.298.133.133 0 00.006-.056.083.083 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.898 3.898 0 01-.251-1.192 5.193 5.193 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33a6.29 6.29 0 01.646-.227.1.1 0 00.065-.066 4.512 4.512 0 01.829-1.615 4.54 4.54 0 011.837-1.388zm3.482 10.565a.64.64 0 00-.601.636.64.64 0 00.601.636h3.636l.036.001a.64.64 0 00.637-.637.64.64 0 00-.637-.637l-.036.001h-3.636zM8.462 9.23a.64.64 0 00-.543-.304.64.64 0 00-.563.935l1.272 2.224-1.266 2.136a.638.638 0 001.095.649l1.454-2.455a.637.637 0 00.005-.64L8.462 9.23z" fill="url(#cx_g2)" fill-rule="nonzero" transform="scale(.66667)"/></g></g><defs><linearGradient id="cx_g2" x1="0" y1="0" x2="1" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="matrix(0 18 -18 0 12 3)"><stop offset="0" stop-color="#b1a7ff"/><stop offset=".5" stop-color="#7a9dff"/><stop offset="1" stop-color="#3941ff"/></linearGradient></defs></svg>
+          </div>
+          <span class="gauge-pct">91%</span>
+          <span class="gauge-time">3h 22m</span>
+          <div class="preview-pop">
+            <div class="quota-pop">
+              <strong style="color:var(--ink)">Codex (OpenAI)</strong>
+              <div class="qp-row"><span>5-hour window</span><b>91% left</b></div>
+              <div class="qp-row"><span>Resets in</span><b>3h 22m</b></div>
+              <div class="qp-row"><span>Weekly pool</span><b>64% left</b></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="gauge-slot">
+          <div class="gauge" style="--gc:var(--gemini);--gp:38%">
+            <svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -0.25 25 25" aria-hidden="true"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#3186FF"/></svg>
+          </div>
+          <span class="gauge-pct">38%</span>
+          <span class="gauge-time">52m</span>
+          <div class="preview-pop">
+            <div class="quota-pop">
+              <strong style="color:var(--ink)">Antigravity</strong>
+              <div class="qp-row"><span>Gemini pool</span><b>38% left</b></div>
+              <div class="qp-row"><span>Claude / GPT pool</span><b>84% left</b></div>
+              <div class="qp-row"><span>Resets in</span><b>52m</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MIDDLE / LOWER: TINY ICON DOCK WITH macOS MAGNIFICATION + WINDOWS TASKBAR PREVIEWS -->
+      <nav class="dock" aria-label="Magnifying quick dock">
+        <!-- Projects (hovering shows Windows-style multi-chat preview cards!) -->
+        <div class="dock-slot" id="slotProjectAA" data-current="true">
+          <button class="dock-icon" type="button" aria-label="Atlas API project">AA</button>
+          <div class="preview-pop">
+            <div class="win-strip">
+              <div class="win-strip-head">
+                <strong>Atlas API <span class="wc-live"></span></strong>
+                <span class="branch">2 open chats &middot; wt/sync-retries</span>
+              </div>
+              <div class="win-cards">
+                <div class="win-card active">
+                  <div class="wc-top"><span class="title">Harden the sync worker</span><span class="wc-live"></span></div>
+                  <div class="wc-mini-lines">
+                    <div class="wc-mini-user">Gemini, move the jitter before...</div>
+                    <div>Fixed: sync worker retries with capped backoff and DLQ handoff.</div>
+                  </div>
+                  <div class="wc-foot"><span>Gemini 4</span><span>Now</span></div>
+                </div>
+                <div class="win-card">
+                  <div class="wc-top"><span class="title">Nightly exporter N+1</span></div>
+                  <div class="wc-mini-lines">
+                    <div class="wc-mini-user">Why is the nightly job slow?</div>
+                    <div>Two N+1 queries inside batchExport(). Batched fetch cuts 48s &rarr; 1.9s.</div>
+                  </div>
+                  <div class="wc-foot"><span>GPT-6.2-Sol</span><span>3h ago</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="Storefront project">St</button>
+          <div class="preview-pop">
+            <div class="win-strip">
+              <div class="win-strip-head">
+                <strong>Storefront</strong>
+                <span class="branch">1 chat &middot; main</span>
+              </div>
+              <div class="win-cards">
+                <div class="win-card solo">
+                  <div class="wc-top"><span class="title">Checkout flow redesign</span></div>
+                  <div class="wc-mini-lines">
+                    <div class="wc-mini-user">Make the cart summary sticky on narrow viewports</div>
+                    <div>Cart summary now docks cleanly at &le;420px with zero layout shift.</div>
+                  </div>
+                  <div class="wc-foot"><span>Claude Opus 5.5</span><span>48m ago</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="Docs site project">Ds</button>
+          <div class="preview-pop">
+            <div class="win-strip">
+              <div class="win-strip-head">
+                <strong>Docs site</strong>
+                <span class="branch">main &middot; idle</span>
+              </div>
+              <div class="win-cards">
+                <div class="win-card solo">
+                  <div class="wc-top"><span class="title">API migration guide</span></div>
+                  <div class="wc-mini-lines">
+                    <div>Updated code examples for v1.0 daemon sockets &amp; auth tokens.</div>
+                  </div>
+                  <div class="wc-foot"><span>Claude Sonnet</span><span>Yesterday</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-sep"></div>
+
+        <!-- Background Agents (hover shows live step preview!) -->
+        <div class="dock-slot" data-running="true">
+          <button class="dock-icon" type="button" aria-label="Background agents">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/></svg>
+          </button>
+          <div class="preview-pop">
+            <div class="win-strip">
+              <div class="win-strip-head">
+                <strong>Background Agents</strong>
+                <span class="branch" style="color:var(--ok)">1 running</span>
+              </div>
+              <div class="win-cards">
+                <div class="win-card solo active">
+                  <div class="wc-top"><span class="title">Opus &middot; Diff Audit</span><span class="wc-live"></span></div>
+                  <div class="wc-mini-lines">
+                    <div>Reading <code>lib/stream-engine.js</code> &middot; verifying retry jitter bounds&hellip;</div>
+                  </div>
+                  <div class="wc-foot"><span>6 live steps</span><span>1m 18s</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-sep"></div>
+
+        <!-- Quick Actions (tiny quiet icons -> enlarge + crisp instant pill) -->
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="New Chat">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          </button>
+          <div class="preview-pop"><div class="pop-pill">New Chat <kbd>N</kbd></div></div>
+        </div>
+
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="Find in Chat">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/></svg>
+          </button>
+          <div class="preview-pop"><div class="pop-pill">Find in Chat <kbd>Ctrl+F</kbd></div></div>
+        </div>
+
+        <div class="dock-slot">
+          <button class="dock-icon" type="button" aria-label="Settings">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>
+          </button>
+          <div class="preview-pop"><div class="pop-pill">Settings <kbd>,</kbd></div></div>
+        </div>
+      </nav>
+
+      <a class="back-link" href="/" title="Return to v1.0 Architecture Brief">Brief</a>
+    </aside>
+  </div>
+
+  <script>
+    // Expand/collapse flat tool steps
+    const stepsBtn = document.getElementById('stepsBtn');
+    const stepsList = document.getElementById('stepsList');
+    if (stepsBtn && stepsList) {
+      stepsBtn.addEventListener('click', () => {
+        const open = stepsList.classList.toggle('open');
+        stepsBtn.setAttribute('aria-expanded', String(open));
+      });
+    }
+    // Optional URL param ?preview=project for crisp screenshot capture of hover magnification + multi-window preview
+    if (new URLSearchParams(location.search).get('preview') === 'project') {
+      document.getElementById('slotProjectAA').classList.add('is-preview');
+    }
+  </script>
+</body>
+</html>
