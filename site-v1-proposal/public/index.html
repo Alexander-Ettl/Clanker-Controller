@@ -922,13 +922,13 @@
           </div>
 
           <div class="s01-stats">
-            <button type="button" class="s01-stat" data-jump="11" data-tip-k="First Milestone" data-tip-t="v0.3 Working UI on Current Stack" data-tip-b="First priority: get the new flat UI, magnifying dock, and navigation working right inside our current version—even if rough under the hood—then rebuild the core cleanly." data-tip-f="Click for Timeline (Slide 11) →">
+            <button type="button" class="s01-stat" data-jump="13" data-tip-k="First Milestone" data-tip-t="v0.3 Working UI on Current Stack" data-tip-b="First priority: get the new flat UI, magnifying dock, and navigation working right inside our current version—even if rough under the hood—then rebuild the core cleanly." data-tip-f="Click for Timeline (Slide 13) →">
               <b>v0.3</b><span>UI First</span>
             </button>
-            <button type="button" class="s01-stat" data-jump="9" data-tip-k="Target Footprint" data-tip-t="~15 MB Rust Static Core" data-tip-b="Single Tokio + rusqlite binary with zero Node runtime. ~90× lighter than T3 Code's measured 1,370 MB idle Electron footprint." data-tip-f="Click for Footprint (Slide 09) →">
+            <button type="button" class="s01-stat" data-jump="10" data-tip-k="Target Footprint" data-tip-t="~15 MB Rust Static Core" data-tip-b="Single Tokio + rusqlite binary with zero Node runtime. ~90× lighter than T3 Code's measured 1,370 MB idle Electron footprint." data-tip-f="Click for Footprint (Slide 10) →">
               <b>~15 MB</b><span>Rust Core</span>
             </button>
-            <button type="button" class="s01-stat" data-jump="7" data-tip-k="Multi-Client Reach" data-tip-t="1 Core → 4 Clients (Incl. Phone Remote)" data-tip-b="VS Code, Android Studio (Kotlin + JCEF), Tauri v2 Standalone, and a slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for Architecture (Slide 07) →">
+            <button type="button" class="s01-stat" data-jump="8" data-tip-k="Multi-Client Reach" data-tip-t="1 Core → 4 Clients (Incl. Phone Remote)" data-tip-b="VS Code, Android Studio (Kotlin + JCEF), Tauri v2 Standalone, and a slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for Architecture (Slide 08) →">
               <b>4 Clients</b><span>Desk + Phone</span>
             </button>
           </div>
@@ -1231,13 +1231,31 @@
       </section>
 
       <!-- ============================================================
-           07 · ARCHITECTURE (SIDE-BY-SIDE: NOW v0.2 | GOAL v1.0)
+           07 · TEN BOOKS (LOCKED TOP-LEFT HEADER + MUSEUM GALLERY)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Lineage" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">07 &middot; Philosophy &amp; Lineage</div>
+              <h2 class="f-title">Our Philosophy<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">1790 &mdash; 2023 &middot; Click any cover</span>
+          </div>
+          <div class="f-body">
+            <div class="gallery-grid" id="bookGrid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           08 · ARCHITECTURE (SIDE-BY-SIDE: NOW v0.2 | GOAL v1.0)
            ============================================================ -->
       <section class="slide theme-dark" data-title="Architecture" data-theme="dark">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">07 &middot; Track B &middot; Architecture</div>
+              <div class="kicker">08 &middot; Track B &middot; Architecture</div>
               <h2 class="f-title">One core. Four rooms<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">v0.2 monolith vs. v1.0 daemon &middot; Hover any box for specs</span>
@@ -1350,7 +1368,7 @@
 
                   <path d="M372 148 H396" stroke="rgba(242,240,232,0.4)" stroke-width="1.3" stroke-dasharray="3 3"/>
 
-                  <g class="arch-node" tabindex="0" data-jump="12" data-tip-k="Optional · Self-Hosted" data-tip-t="Your Own Server (Home / NAS / VPS)" data-tip-b="Optional Docker image running the same clankerd on a machine you own—never hosted by us. Keeps chats, queues, and agents running even when your PC lid is closed." data-tip-f="Click for Own Server (Slide 12) →">
+                  <g class="arch-node" tabindex="0" data-jump="11" data-tip-k="Optional · Self-Hosted" data-tip-t="Your Own Server (Home / NAS / VPS)" data-tip-b="Optional Docker image running the same clankerd on a machine you own—never hosted by us. Keeps chats, queues, and agents running even when your PC lid is closed." data-tip-f="Click for Own Server (Slide 11) →">
                     <rect x="396" y="108" width="140" height="80" fill="#13141a" stroke="rgba(242,240,232,0.34)" stroke-width="1.3" stroke-dasharray="4 3"/>
                     <text x="407" y="129" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">Your Server</text>
                     <text x="407" y="146" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.1">Optional &middot; Docker</text>
@@ -1383,13 +1401,13 @@
       </section>
 
       <!-- ============================================================
-           08 · FULL TECH STACK — WHY OPTION A (DEEP DIVE FOR JONAS)
+           09 · FULL TECH STACK — WHY OPTION A (DEEP DIVE FOR JONAS)
            ============================================================ -->
       <section class="slide theme-paper" data-title="Tech Stack" data-theme="light">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">08 &middot; Stack Decision</div>
+              <div class="kicker">09 &middot; Stack Decision</div>
               <h2 class="f-title">Today vs four options: Option A wins<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">Hover any row for the engineering trade-off</span>
@@ -1475,7 +1493,7 @@
 
                   <div class="st-ph-arrow" aria-hidden="true">&rarr;</div>
 
-                  <div class="st-ph" tabindex="0" data-jump="7" data-tip-k="Step 3 · v0.5 · Layer 3" data-tip-t="Mount one UI on all four rooms" data-tip-b="VS Code / Antigravity: thin TS bridge + Visor API + native diff. Android Studio: Kotlin + JCEF with zero bundled Node. Tauri v2 Standalone in a shared Cargo workspace. Slim iOS / Android Remote over Tailscale / E2E WebSocket." data-tip-f="Click for architecture (Slide 07) →">
+                  <div class="st-ph" tabindex="0" data-jump="8" data-tip-k="Step 3 · v0.5 · Layer 3" data-tip-t="Mount one UI on all four rooms" data-tip-b="VS Code / Antigravity: thin TS bridge + Visor API + native diff. Android Studio: Kotlin + JCEF with zero bundled Node. Tauri v2 Standalone in a shared Cargo workspace. Slim iOS / Android Remote over Tailscale / E2E WebSocket." data-tip-f="Click for architecture (Slide 08) →">
                     <div class="st-ph-head">
                       <span class="st-ph-step"><span class="st-ph-num">3</span><span class="k">v0.5</span></span>
                       <div class="st-ico"><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /><img src="/img/logos/androidstudio.svg" alt="Android Studio" title="Android Studio" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
@@ -1487,7 +1505,7 @@
 
                   <div class="st-ph-arrow" aria-hidden="true">&rarr;</div>
 
-                  <div class="st-ph is-final" tabindex="0" data-jump="11" data-tip-k="Step 4 · v0.6 → v1.0" data-tip-t="Reports, real hardware QA, ship" data-tip-b="Static report components and tool cards on all four CLIs (v0.6), then human verification AI can't fake: Wayland hotkey and mic, JCEF paste, Windows named pipes, mobile reconnect, crash drills (v1.0)." data-tip-f="Click for timeline (Slide 11) →">
+                  <div class="st-ph is-final" tabindex="0" data-jump="13" data-tip-k="Step 4 · v0.6 → v1.0" data-tip-t="Reports, real hardware QA, ship" data-tip-b="Static report components and tool cards on all four CLIs (v0.6), then human verification AI can't fake: Wayland hotkey and mic, JCEF paste, Windows named pipes, mobile reconnect, crash drills (v1.0)." data-tip-f="Click for timeline (Slide 13) →">
                     <div class="st-ph-head">
                       <span class="st-ph-step"><span class="st-ph-num">4</span><span class="k">v0.6 &rarr; v1.0</span></span>
                       <div class="st-ico"><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /></div>
@@ -1509,13 +1527,13 @@
       </section>
 
       <!-- ============================================================
-           09 · MEASURED NUMBERS (LOCKED TOP-LEFT HEADER + IRON VS TITANIUM)
+           10 · MEASURED NUMBERS (LOCKED TOP-LEFT HEADER + IRON VS TITANIUM)
            ============================================================ -->
       <section class="slide theme-paper" data-title="Numbers" data-theme="light">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">09 &middot; Measured Baselines</div>
+              <div class="kicker">10 &middot; Measured Baselines</div>
               <h2 class="f-title">90&times; lighter than Electron<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">Real Kubuntu ps Snapshot vs. v1.0 Target</span>
@@ -1557,116 +1575,13 @@
       </section>
 
       <!-- ============================================================
-           10 · TEN BOOKS (LOCKED TOP-LEFT HEADER + MUSEUM GALLERY)
-           ============================================================ -->
-      <section class="slide theme-paper" data-title="Lineage" data-theme="light">
-        <div class="frame">
-          <div class="f-head">
-            <div>
-              <div class="kicker">10 &middot; Philosophy &amp; Lineage</div>
-              <h2 class="f-title">Our Philosophy<span class="dot-red">.</span></h2>
-            </div>
-            <span class="f-meta">1790 &mdash; 2023 &middot; Click any cover</span>
-          </div>
-          <div class="f-body">
-            <div class="gallery-grid" id="bookGrid"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ============================================================
-           11 · TIMELINE (v0.3 WORKING UI FIRST → v1.0)
-           ============================================================ -->
-      <section class="slide theme-dark" data-title="Timeline" data-theme="dark">
-        <div class="frame">
-          <div class="f-head">
-            <div>
-              <div class="kicker">11 &middot; Execution Timeline</div>
-              <h2 class="f-title">Ship v0.3 UI first, then rebuild the core<span class="dot-red">.</span></h2>
-            </div>
-            <span class="f-meta">Hover any phase for full deliverables</span>
-          </div>
-
-          <div class="f-body">
-            <div class="tl-grid">
-              <div class="tl-col now" tabindex="0" data-jump="5" data-tip-k="Step 1 · Current Stack (Immediate Priority)" data-tip-t="Clanker Controller v0.3 — Working UI & Navigation" data-tip-b="Main focus right now: build the new flat UI, magnifying right dock + previews, non-code folders, and solid navigation directly inside our current version. Even if slightly sloppy underneath, prove the product experience first." data-tip-f="Click for UI Comparison (Slide 05) →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ui-clear.png" data-zoom-title="v0.3 · the UI we ship"><img src="/img/step/step-ui-clear.png" alt="Target v0.3 interface: passive usage rings and magnifying project dock" loading="lazy" /></div>
-                <div>
-                  <div class="tl-day">Step 1 &middot; Now</div>
-                  <div class="tl-ver" style="color:var(--red)">v0.3</div>
-                  <div class="tl-name">UI &amp; Features</div>
-                  <p class="tl-desc">New flat UI &amp; working navigation on today&rsquo;s stack. Sloppy under the hood is fine&mdash;it must work.</p>
-                </div>
-                <div class="tl-gate"><b>Gate</b>Daily-driver UX locked</div>
-              </div>
-              <div class="tl-col" tabindex="0" data-jump="14" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Before any Rust is written, an AI pass reads the working v0.3 app and records what it really does (every message, state and edge case) as a written spec with tests. The Rust core then has to pass those tests, so nothing the current app does gets lost. Same method as OpenTTD, ReactOS and OpenRCT2, and as teams rebuilding Photoshop-scale software. Their targets are far more complex than ours: Clanker only carries information between you and the harnesses, so this is the easy version. Also locks the ts-rs protocol and runs the Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-m0-clear.png" data-zoom-title="M0 · reverse-engineering method"><img src="/img/step/step-m0-clear.png" alt="Read v0.3, lock spec and tests, prove 100% parity" loading="lazy" /></div>
-                <div>
-                  <div class="tl-day">Fri Eve</div>
-                  <div class="tl-ver">M0</div>
-                  <div class="tl-name">Reverse-engineer</div>
-                  <p class="tl-desc">Milestone 0: AI reads v0.3 and writes every behaviour down as a test. That spec is what the Rust core must match.</p>
-                </div>
-                <div class="tl-gate"><b>Gate</b>4-CLI suite + JCEF</div>
-              </div>
-              <div class="tl-col" tabindex="0" data-jump="8" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core" data-tip-b="Frontier swarm (Opus, Neon, Astra) builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity and plugs the proven v0.3 UI straight onto it." data-tip-f="Click for Rust Stack →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-core-clear.png" data-zoom-title="v0.4 · the Rust core, clankerd"><img src="/img/step/step-core-clear.png" alt="clankerd Rust core, ~15 MB, zero Node" loading="lazy" /></div>
-                <div>
-                  <div class="tl-day">Sat AM</div>
-                  <div class="tl-ver">v0.4</div>
-                  <div class="tl-name">Rust Core</div>
-                  <p class="tl-desc">Rebuild core into ~15 MB Rust <code>clankerd</code> &amp; mount the proven v0.3 UI directly on top.</p>
-                </div>
-                <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; survives</div>
-              </div>
-              <div class="tl-col" tabindex="0" data-jump="7" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — Android Studio, Tauri v2 & Phone Remote" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for 4-Client Architecture →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-clients-clear.png" data-zoom-title="v0.5 · four clients on one core"><img src="/img/step/step-clients-clear.png" alt="One core powering VS Code, Android Studio, Standalone and Phone" loading="lazy" /></div>
-                <div>
-                  <div class="tl-day">Sat PM&ndash;Sun</div>
-                  <div class="tl-ver">v0.5</div>
-                  <div class="tl-name">4 Clients Live</div>
-                  <p class="tl-desc">Android Studio (JCEF), Tauri v2 Standalone &amp; slim Phone Remote.</p>
-                </div>
-                <div class="tl-gate"><b>Demo</b>VSC + JB + Phone sync</div>
-              </div>
-              <div class="tl-col" tabindex="0" data-jump="5" data-tip-k="Step 5 · Monday" data-tip-t="v0.6 — Visual Reports &amp; Polish" data-tip-b="Static PowerPoint-style report components (KPI strip, bar chart, comparison table) and parsed tool cards, identical on all 4 CLIs, plus onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-report-clear.png" data-zoom-title="v0.6 · static visual reports"><img src="/img/step/step-report-clear.png" alt="Static KPI cards and price comparison bars" loading="lazy" /></div>
-                <div>
-                  <div class="tl-day">Mon</div>
-                  <div class="tl-ver">v0.6</div>
-                  <div class="tl-name">Visual Reports</div>
-                  <p class="tl-desc">Static report &amp; tool cards on every provider, onboarding &amp; polish.</p>
-                </div>
-                <div class="tl-gate"><b>Gate</b>Same card on all 4 CLIs</div>
-              </div>
-              <div class="tl-col" tabindex="0" data-jump="14" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Real-Hardware QA & Ship" data-tip-b="Human verification AI can't fake: KDE Wayland F9 + mic, JCEF keyboard/paste/drop, Windows Named Pipes, mobile reconnect, crash drills & ship-check release." data-tip-f="Click for Anti-Slop Playbook →">
-                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ship-clear.png" data-zoom-title="v1.0 · hardware QA and release"><img src="/img/step/step-ship-clear.png" alt="Hardware QA checklist: KDE Wayland, Windows, Android Studio, Phone" loading="lazy" /></div>
-                <div>
-                  <div class="tl-day">Tue&ndash;Wed</div>
-                  <div class="tl-ver">v1.0</div>
-                  <div class="tl-name">Real QA &amp; Ship</div>
-                  <p class="tl-desc">Linux/Windows hardware QA, mobile reconnect, crash drills &amp; <code>ship-check</code>.</p>
-                </div>
-                <div class="tl-gate"><b>Ship</b>VSC &middot; JB &middot; Tauri &middot; Mobile</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="f-foot">
-            <span>Reverse-engineering rebuilds far bigger software than ours: we only carry information</span>
-            <span>Weekend build holds up on flat-rate subscriptions</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- ============================================================
-           12 · IDEA: YOUR OWN SERVER
+           11 · IDEA: YOUR OWN SERVER
            ============================================================ -->
       <section class="slide theme-dark" data-title="Own server (idea)" data-theme="dark">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">12 &middot; Idea for v1 &middot; not designed yet</div>
+              <div class="kicker">11 &middot; Idea for v1 &middot; not designed yet</div>
               <h2 class="f-title">Close the lid. The agents keep working<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">Your own server &middot; architecture comes later</span>
@@ -1698,61 +1613,13 @@
       </section>
 
       <!-- ============================================================
-           13 · THREE CALLS FOR JONAS
-           ============================================================ -->
-      <section class="slide theme-paper" data-title="Three Calls" data-theme="light">
-        <div class="frame">
-          <div class="f-head">
-            <div>
-              <div class="kicker">13 &middot; Kickoff Alignment</div>
-              <h2 class="f-title">Three calls to lock<span class="dot-red">.</span></h2>
-            </div>
-            <span class="f-meta">Click any call to jump to supporting slide</span>
-          </div>
-
-          <div class="f-body">
-            <div>
-              <div class="calls-grid">
-                <a class="call-col" href="#slide-11" data-jump="11" data-tip-k="Call 01 · Immediate Focus" data-tip-t="Ship v0.3 Working UI on Current Stack First?" data-tip-b="Focus first on getting the new flat UI, magnifying dock, and navigation working cleanly in today's codebase—even if rough internally—so we validate daily-driver flow before rebuilding." data-tip-f="Click for Timeline (Slide 11) →">
-                  <div class="call-num">01</div>
-                  <h3 class="call-q">Ship v0.3 UI &amp; navigation first?</h3>
-                  <span class="call-sub">Prove UX on Current Stack</span>
-                </a>
-                <a class="call-col" href="#slide-08" data-jump="8" data-tip-k="Call 02 · Target Core" data-tip-t="Commit to Option A (Rust clankerd + Tauri v2)?" data-tip-b="Zero Node in Android Studio, ~15 MB RSS, Tauri v2 crate sharing, and ts-rs compile-time contracts across TS & Kotlin." data-tip-f="Click for Full Stack (Slide 08) →">
-                  <div class="call-num">02</div>
-                  <h3 class="call-q">Commit to Option A Rust <code>clankerd</code>?</h3>
-                  <span class="call-sub">Zero Node in Android Studio</span>
-                </a>
-                <a class="call-col" href="#slide-07" data-jump="7" data-tip-k="Call 03 · Friday Probe" data-tip-t="Pin Android Studio & JBR Target" data-tip-b="Lock the exact Android Studio version & JetBrains Runtime to validate JCEF focus, shortcuts, paste, drag-drop, and UDS before the weekend sprint." data-tip-f="Click for Architecture (Slide 07) →">
-                  <div class="call-num">03</div>
-                  <h3 class="call-q">Which Android Studio + JBR?</h3>
-                  <span class="call-sub">Friday JCEF Probe</span>
-                </a>
-              </div>
-
-              <div class="s11-split">
-                <div class="owners">
-                  <div><b>Jonas</b><span>Android Studio JCEF &middot; Protocol &middot; Daemon</span></div>
-                  <div><b>Alex</b><span>v0.3 UI Craft &middot; VS Code &middot; Tauri &middot; Visual QA</span></div>
-                </div>
-                <div style="display:flex;gap:10px">
-                  <a class="cta-black" href="/v1-visuals.html" target="_blank" rel="noopener" style="background:transparent;color:var(--ink);border:1px solid var(--ink)">Visual Lab &nearr;</a>
-                  <a class="cta-black" href="/v1-ui" target="_blank" rel="noopener">Open Live UI &nearr;</a>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ============================================================
-           14 · REVERSE-ENGINEERING PLAYBOOK (LEFT TEXT | RIGHT KNOLLING)
+           12 · REVERSE-ENGINEERING PLAYBOOK (LEFT TEXT | RIGHT KNOLLING)
            ============================================================ -->
       <section class="slide theme-paper" data-title="Reverse-Engineering" data-theme="light">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">14 &middot; Execution Playbook</div>
+              <div class="kicker">12 &middot; Execution Playbook</div>
               <h2 class="f-title">Reverse-engineer everything. Zero slop<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">Frontier-Only &middot; Lean Code &middot; Weekend Subs</span>
@@ -1763,27 +1630,27 @@
               <div class="ed-left">
                 <div class="re-note" tabindex="0" data-tip-k="Why this is realistic" data-tip-t="People rebuild far harder software this way" data-tip-b="Reverse-engineering teams are already rebuilding products as complex as Photoshop: huge codebases, many contributors, many broken parts, because the core is hard. Clanker's core is not hard. The harnesses do the work and we move information between you and them. If the hard version is achievable, ours is the easy version."><b>If they can rebuild Photoshop, we can rebuild this.</b><span>Same method, far harder target: millions of lines of image logic, many contributors, many broken parts. Ours is a thin middleman that carries information, with almost no logic of its own.</span></div>
                 <div class="left-rows">
-                  <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 01 · v0.3 First" data-tip-t="Working UI & Navigation on Today's Stack" data-tip-b="Implement the full UI and navigation inside our existing codebase first—even if rough underneath—so real daily usage proves every interaction before we rebuild." data-tip-f="Click for Timeline →">
+                  <div class="l-row compact" tabindex="0" data-jump="13" data-tip-k="Step 01 · v0.3 First" data-tip-t="Working UI & Navigation on Today's Stack" data-tip-b="Implement the full UI and navigation inside our existing codebase first—even if rough underneath—so real daily usage proves every interaction before we rebuild." data-tip-f="Click for Timeline →">
                     <span class="n">01</span>
                     <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg></span>
                     <div><strong>v0.3 UI first</strong><p>Prove UI &amp; navigation on our current stack before rewriting the core.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="7" data-tip-k="Step 02 · Software Factory" data-tip-t="reverse-engineer-everything → Lean Parity" data-tip-b="Extract exact behavior, holdout scenarios, and parity tests first—then synthesize the leanest, most optimized code possible with zero legacy cruft." data-tip-f="Click for Architecture →">
+                  <div class="l-row compact" tabindex="0" data-jump="8" data-tip-k="Step 02 · Software Factory" data-tip-t="reverse-engineer-everything → Lean Parity" data-tip-b="Extract exact behavior, holdout scenarios, and parity tests first—then synthesize the leanest, most optimized code possible with zero legacy cruft." data-tip-f="Click for Architecture →">
                     <span class="n">02</span>
                     <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></span>
                     <div><strong>Proven reverse-engineer skill</strong><p>Exact behavioral parity &amp; holdout scenarios rewritten with minimal, optimized code.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="8" data-tip-k="Step 03 · Frontier Models Only" data-tip-t="Opus · Neon · Astra — Native Harnesses" data-tip-b="Only frontier models touch core work. Play to each harness's native strengths instead of forcing models into unnatural workflows." data-tip-f="Click for Stack →">
+                  <div class="l-row compact" tabindex="0" data-jump="9" data-tip-k="Step 03 · Frontier Models Only" data-tip-t="Opus · Neon · Astra — Native Harnesses" data-tip-b="Only frontier models touch core work. Play to each harness's native strengths instead of forcing models into unnatural workflows." data-tip-f="Click for Stack →">
                     <span class="n">03</span>
                     <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></span>
                     <div><strong>Frontier only: Opus, Neon, Astra</strong><p>Trust only top-tier models; respect each harness&rsquo;s native strengths.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="9" data-tip-k="Step 04 · Anti-Slop Bar" data-tip-t="Enforce AGENTS.md + ship-check Automatically" data-tip-b="Package a concise AGENTS.md map (not a 1,000-page manual), runnable ship-check & clanker-ui skills, and strict CI/type/parity gates so zero AI slop ever merges." data-tip-f="Click for Quality Targets →">
+                  <div class="l-row compact" tabindex="0" data-jump="10" data-tip-k="Step 04 · Anti-Slop Bar" data-tip-t="Enforce AGENTS.md + ship-check Automatically" data-tip-b="Package a concise AGENTS.md map (not a 1,000-page manual), runnable ship-check & clanker-ui skills, and strict CI/type/parity gates so zero AI slop ever merges." data-tip-f="Click for Quality Targets →">
                     <span class="n">04</span>
                     <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 5-3.5 8.5-7 9.8C8.5 20.5 5 17 5 12V6l7-3z"/><path d="M9 12.2l2 2 4-4.2"/></svg></span>
                     <div><strong>Zero-slop contributor bar</strong><p>Enforce <code>AGENTS.md</code> + <code>ship-check</code> + CI so quality is easy &amp; non-negotiable.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 05 · Subscription Budget" data-tip-t="Spend to Get It Right — Fit Weekend Subs" data-tip-b="Prefer investing more tokens upfront for clean specs and lean refactors over cheap rework, bounded by phase limits so the entire build holds up on flat-rate weekend subscriptions." data-tip-f="Click for Timeline →">
+                  <div class="l-row compact" tabindex="0" data-jump="13" data-tip-k="Step 05 · Subscription Budget" data-tip-t="Spend to Get It Right — Fit Weekend Subs" data-tip-b="Prefer investing more tokens upfront for clean specs and lean refactors over cheap rework, bounded by phase limits so the entire build holds up on flat-rate weekend subscriptions." data-tip-f="Click for Timeline →">
                     <span class="n">05</span>
                     <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
                     <div><strong>Token discipline &amp; weekend cap</strong><p>Spend tokens to get it right, bounded to hold up on flat-rate subscriptions.</p></div>
@@ -1827,6 +1694,144 @@
               <div class="ed-right">
                 <img src="/img/art/reverse-knolling.jpg" alt="Disassembled Leica precision instrument arranged in Swiss cross grid" />
                 <div class="img-cap">Minimal Parts &middot; Maximum Precision &middot; Zero Bloat</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Software Factory &middot; frontier-only execution, zero AI slop</span>
+            <span>Next: how it maps onto the weekend timeline &rarr;</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           13 · TIMELINE (v0.3 WORKING UI FIRST → v1.0)
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="Timeline" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">13 &middot; Execution Timeline</div>
+              <h2 class="f-title">Ship v0.3 UI first, then rebuild the core<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Hover any phase for full deliverables</span>
+          </div>
+
+          <div class="f-body">
+            <div class="tl-grid">
+              <div class="tl-col now" tabindex="0" data-jump="5" data-tip-k="Step 1 · Current Stack (Immediate Priority)" data-tip-t="Clanker Controller v0.3 — Working UI & Navigation" data-tip-b="Main focus right now: build the new flat UI, magnifying right dock + previews, non-code folders, and solid navigation directly inside our current version. Even if slightly sloppy underneath, prove the product experience first." data-tip-f="Click for UI Comparison (Slide 05) →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ui-clear.png" data-zoom-title="v0.3 · the UI we ship"><img src="/img/step/step-ui-clear.png" alt="Target v0.3 interface: passive usage rings and magnifying project dock" loading="lazy" /></div>
+                <div>
+                  <div class="tl-day">Step 1 &middot; Now</div>
+                  <div class="tl-ver" style="color:var(--red)">v0.3</div>
+                  <div class="tl-name">UI &amp; Features</div>
+                  <p class="tl-desc">New flat UI &amp; working navigation on today&rsquo;s stack. Sloppy under the hood is fine&mdash;it must work.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>Daily-driver UX locked</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="12" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Before any Rust is written, an AI pass reads the working v0.3 app and records what it really does (every message, state and edge case) as a written spec with tests. The Rust core then has to pass those tests, so nothing the current app does gets lost. Same method as OpenTTD, ReactOS and OpenRCT2, and as teams rebuilding Photoshop-scale software. Their targets are far more complex than ours: Clanker only carries information between you and the harnesses, so this is the easy version. Also locks the ts-rs protocol and runs the Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-m0-clear.png" data-zoom-title="M0 · reverse-engineering method"><img src="/img/step/step-m0-clear.png" alt="Read v0.3, lock spec and tests, prove 100% parity" loading="lazy" /></div>
+                <div>
+                  <div class="tl-day">Fri Eve</div>
+                  <div class="tl-ver">M0</div>
+                  <div class="tl-name">Reverse-engineer</div>
+                  <p class="tl-desc">Milestone 0: AI reads v0.3 and writes every behaviour down as a test. That spec is what the Rust core must match.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>4-CLI suite + JCEF</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="9" data-tip-k="Step 3 · Saturday AM" data-tip-t="v0.4 — Rust clankerd Core" data-tip-b="Frontier swarm (Opus, Neon, Astra) builds the lean ~15 MB Tokio + SQLite WAL daemon with full v0.3 parity and plugs the proven v0.3 UI straight onto it." data-tip-f="Click for Rust Stack →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-core-clear.png" data-zoom-title="v0.4 · the Rust core, clankerd"><img src="/img/step/step-core-clear.png" alt="clankerd Rust core, ~15 MB, zero Node" loading="lazy" /></div>
+                <div>
+                  <div class="tl-day">Sat AM</div>
+                  <div class="tl-ver">v0.4</div>
+                  <div class="tl-name">Rust Core</div>
+                  <p class="tl-desc">Rebuild core into ~15 MB Rust <code>clankerd</code> &amp; mount the proven v0.3 UI directly on top.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>Kill VSC &rarr; survives</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="8" data-tip-k="Step 4 · Sat PM – Sunday" data-tip-t="v0.5 — Android Studio, Tauri v2 & Phone Remote" data-tip-b="Ship Kotlin + JCEF Android Studio plugin, Tauri v2 Standalone, and slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for 4-Client Architecture →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-clients-clear.png" data-zoom-title="v0.5 · four clients on one core"><img src="/img/step/step-clients-clear.png" alt="One core powering VS Code, Android Studio, Standalone and Phone" loading="lazy" /></div>
+                <div>
+                  <div class="tl-day">Sat PM&ndash;Sun</div>
+                  <div class="tl-ver">v0.5</div>
+                  <div class="tl-name">4 Clients Live</div>
+                  <p class="tl-desc">Android Studio (JCEF), Tauri v2 Standalone &amp; slim Phone Remote.</p>
+                </div>
+                <div class="tl-gate"><b>Demo</b>VSC + JB + Phone sync</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="5" data-tip-k="Step 5 · Monday" data-tip-t="v0.6 — Visual Reports &amp; Polish" data-tip-b="Static PowerPoint-style report components (KPI strip, bar chart, comparison table) and parsed tool cards, identical on all 4 CLIs, plus onboarding. No interactive microapps." data-tip-f="Click for UI direction (Slide 05) →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-report-clear.png" data-zoom-title="v0.6 · static visual reports"><img src="/img/step/step-report-clear.png" alt="Static KPI cards and price comparison bars" loading="lazy" /></div>
+                <div>
+                  <div class="tl-day">Mon</div>
+                  <div class="tl-ver">v0.6</div>
+                  <div class="tl-name">Visual Reports</div>
+                  <p class="tl-desc">Static report &amp; tool cards on every provider, onboarding &amp; polish.</p>
+                </div>
+                <div class="tl-gate"><b>Gate</b>Same card on all 4 CLIs</div>
+              </div>
+              <div class="tl-col" tabindex="0" data-jump="12" data-tip-k="Step 6 · Tue–Wed" data-tip-t="v1.0 — Real-Hardware QA & Ship" data-tip-b="Human verification AI can't fake: KDE Wayland F9 + mic, JCEF keyboard/paste/drop, Windows Named Pipes, mobile reconnect, crash drills & ship-check release." data-tip-f="Click for Anti-Slop Playbook →">
+                <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step/step-ship-clear.png" data-zoom-title="v1.0 · hardware QA and release"><img src="/img/step/step-ship-clear.png" alt="Hardware QA checklist: KDE Wayland, Windows, Android Studio, Phone" loading="lazy" /></div>
+                <div>
+                  <div class="tl-day">Tue&ndash;Wed</div>
+                  <div class="tl-ver">v1.0</div>
+                  <div class="tl-name">Real QA &amp; Ship</div>
+                  <p class="tl-desc">Linux/Windows hardware QA, mobile reconnect, crash drills &amp; <code>ship-check</code>.</p>
+                </div>
+                <div class="tl-gate"><b>Ship</b>VSC &middot; JB &middot; Tauri &middot; Mobile</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Reverse-engineering rebuilds far bigger software than ours: we only carry information</span>
+            <span>Weekend build holds up on flat-rate subscriptions</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           14 · THREE CALLS FOR JONAS
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Three Calls" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">14 &middot; Kickoff Alignment</div>
+              <h2 class="f-title">Three calls to lock<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Click any call to jump to supporting slide</span>
+          </div>
+
+          <div class="f-body">
+            <div>
+              <div class="calls-grid">
+                <a class="call-col" href="#slide-13" data-jump="13" data-tip-k="Call 01 · Immediate Focus" data-tip-t="Ship v0.3 Working UI on Current Stack First?" data-tip-b="Focus first on getting the new flat UI, magnifying dock, and navigation working cleanly in today's codebase—even if rough internally—so we validate daily-driver flow before rebuilding." data-tip-f="Click for Timeline (Slide 13) →">
+                  <div class="call-num">01</div>
+                  <h3 class="call-q">Ship v0.3 UI &amp; navigation first?</h3>
+                  <span class="call-sub">Prove UX on Current Stack</span>
+                </a>
+                <a class="call-col" href="#slide-09" data-jump="9" data-tip-k="Call 02 · Target Core" data-tip-t="Commit to Option A (Rust clankerd + Tauri v2)?" data-tip-b="Zero Node in Android Studio, ~15 MB RSS, Tauri v2 crate sharing, and ts-rs compile-time contracts across TS & Kotlin." data-tip-f="Click for Full Stack (Slide 09) →">
+                  <div class="call-num">02</div>
+                  <h3 class="call-q">Commit to Option A Rust <code>clankerd</code>?</h3>
+                  <span class="call-sub">Zero Node in Android Studio</span>
+                </a>
+                <a class="call-col" href="#slide-08" data-jump="8" data-tip-k="Call 03 · Friday Probe" data-tip-t="Pin Android Studio & JBR Target" data-tip-b="Lock the exact Android Studio version & JetBrains Runtime to validate JCEF focus, shortcuts, paste, drag-drop, and UDS before the weekend sprint." data-tip-f="Click for Architecture (Slide 08) →">
+                  <div class="call-num">03</div>
+                  <h3 class="call-q">Which Android Studio + JBR?</h3>
+                  <span class="call-sub">Friday JCEF Probe</span>
+                </a>
+              </div>
+
+              <div class="s11-split">
+                <div class="owners">
+                  <div><b>Jonas</b><span>Android Studio JCEF &middot; Protocol &middot; Daemon</span></div>
+                  <div><b>Alex</b><span>v0.3 UI Craft &middot; VS Code &middot; Tauri &middot; Visual QA</span></div>
+                </div>
+                <div style="display:flex;gap:10px">
+                  <a class="cta-black" href="/v1-visuals.html" target="_blank" rel="noopener" style="background:transparent;color:var(--ink);border:1px solid var(--ink)">Visual Lab &nearr;</a>
+                  <a class="cta-black" href="/v1-ui" target="_blank" rel="noopener">Open Live UI &nearr;</a>
+                </div>
               </div>
             </div>
           </div>
