@@ -199,12 +199,49 @@
     .def-rows .def-row.not .n { color: var(--ink); }
     .def-rows .def-row strong { font-size: clamp(20px, 2.2vw, 32px); letter-spacing: -0.04em; line-height: 1.1; }
     .def-rows .def-row p { margin-top: 10px; font-size: clamp(13px, 1.1vw, 16px); line-height: 1.5; }
-    .re-note { margin-bottom: 14px; padding: 14px 18px; border-left: 6px solid var(--red); background: #eae7dd; cursor: default; }
-    .re-note b { display: block; font-size: clamp(16px, 1.55vw, 23px); font-weight: 900; letter-spacing: -0.035em; line-height: 1.12; }
-    .re-note span { display: block; margin-top: 6px; font-size: clamp(11px, 0.92vw, 13.4px); line-height: 1.42; color: var(--ink-soft); }
-    .l-row.compact { padding: 11px 6px 11px 0; }
-    .l-row.compact strong { font-size: clamp(14.5px, 1.32vw, 18.5px); }
-    .l-row.compact p { margin-top: 2px; font-size: clamp(11.5px, 0.92vw, 13px); }
+    .re-note { margin-bottom: 12px; padding: 12px 16px; border: 1px solid var(--ink-rule); border-left: 4px solid var(--red); background: #eae7dd; cursor: default; }
+    .re-note b { display: block; font-size: clamp(15px, 1.4vw, 20px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; }
+    .re-note span { display: block; margin-top: 5px; font-size: clamp(11px, 0.9vw, 13px); line-height: 1.4; color: var(--ink-soft); }
+    .l-row.compact { grid-template-columns: 24px 32px 1fr; gap: 10px; align-items: center; padding: 9px 6px 9px 0; }
+    .l-row.compact .l-ico {
+      width: 30px; height: 30px; border-radius: 7px;
+      background: rgba(11, 11, 12, 0.055);
+      border: 1px solid rgba(11, 11, 12, 0.1);
+      color: var(--ink);
+      display: grid; place-items: center; flex: none;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
+    }
+    .l-row.compact:hover .l-ico { background: rgba(230, 57, 23, 0.1); border-color: rgba(230, 57, 23, 0.35); color: var(--red); }
+    .l-row.compact .l-ico svg { width: 16px; height: 16px; display: block; }
+    .l-row.compact strong { font-size: clamp(14px, 1.24vw, 17.5px); font-weight: 700; }
+    .l-row.compact p { margin-top: 2px; font-size: clamp(11px, 0.88vw, 12.6px); }
+    .re-sources {
+      margin-top: 14px;
+      padding-top: 11px;
+      border-top: 1px solid var(--ink-rule-strong);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .re-src-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font: 700 10px var(--mono); letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink-soft);
+    }
+    .re-src-head em { font-style: normal; color: var(--red); }
+    .re-src-list { display: flex; flex-wrap: wrap; gap: 7px; }
+    .re-src {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 9px;
+      background: #fbfaf6;
+      border: 1px solid rgba(11, 11, 12, 0.16);
+      color: var(--ink); text-decoration: none;
+      font: 600 clamp(10.5px, 0.84vw, 12px)/1.1 var(--sans);
+      transition: border-color 0.14s, background 0.14s, color 0.14s, transform 0.14s;
+    }
+    .re-src:hover, .re-src:focus-visible {
+      border-color: var(--red); background: #fff; color: var(--red); transform: translateY(-1px); outline: none;
+    }
+    .re-src svg { width: 13px; height: 13px; flex: none; color: var(--red); }
+    .re-src small { font: 500 9.5px var(--mono); color: var(--ink-soft); letter-spacing: 0.02em; }
+    .re-src:hover small { color: var(--ink); }
 
     /* ============================================================
        FLOATING INSPECTOR CARD
@@ -1711,23 +1748,62 @@
                 <div class="left-rows">
                   <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 01 · v0.3 First" data-tip-t="Working UI & Navigation on Today's Stack" data-tip-b="Implement the full UI and navigation inside our existing codebase first—even if rough underneath—so real daily usage proves every interaction before we rebuild." data-tip-f="Click for Timeline →">
                     <span class="n">01</span>
+                    <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg></span>
                     <div><strong>v0.3 UI first</strong><p>Prove UI &amp; navigation on our current stack before rewriting the core.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="7" data-tip-k="Step 02 · Proven Skill" data-tip-t="reverse-engineer-everything → Lean Parity" data-tip-b="Use a proven reverse-engineering skill to extract exact behavior & parity tests—then synthesize the leanest, most optimized code possible with zero legacy cruft." data-tip-f="Click for Architecture →">
+                  <div class="l-row compact" tabindex="0" data-jump="7" data-tip-k="Step 02 · Software Factory" data-tip-t="reverse-engineer-everything → Lean Parity" data-tip-b="Extract exact behavior, holdout scenarios, and parity tests first—then synthesize the leanest, most optimized code possible with zero legacy cruft." data-tip-f="Click for Architecture →">
                     <span class="n">02</span>
-                    <div><strong>Proven reverse-engineer skill</strong><p>Exact behavioral parity rewritten with minimal, optimized code.</p></div>
+                    <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></span>
+                    <div><strong>Proven reverse-engineer skill</strong><p>Exact behavioral parity &amp; holdout scenarios rewritten with minimal, optimized code.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="8" data-tip-k="Step 03 · Frontier Models Only" data-tip-t="Opus &middot; Neon &middot; Astra — Native Harnesses" data-tip-b="Only frontier models touch core work. Play to each harness's native strengths instead of forcing models into unnatural workflows." data-tip-f="Click for Stack →">
+                  <div class="l-row compact" tabindex="0" data-jump="8" data-tip-k="Step 03 · Frontier Models Only" data-tip-t="Opus · Neon · Astra — Native Harnesses" data-tip-b="Only frontier models touch core work. Play to each harness's native strengths instead of forcing models into unnatural workflows." data-tip-f="Click for Stack →">
                     <span class="n">03</span>
+                    <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></span>
                     <div><strong>Frontier only: Opus, Neon, Astra</strong><p>Trust only top-tier models; respect each harness&rsquo;s native strengths.</p></div>
                   </div>
-                  <div class="l-row compact" tabindex="0" data-jump="9" data-tip-k="Step 04 · Anti-Slop Bar" data-tip-t="Enforce AGENTS.md + ship-check Automatically" data-tip-b="Package clear rules, runnable ship-check & clanker-ui skills, and strict CI/type/parity gates so contributors easily hit our high bar—while zero AI slop ever merges." data-tip-f="Click for Quality Targets →">
+                  <div class="l-row compact" tabindex="0" data-jump="9" data-tip-k="Step 04 · Anti-Slop Bar" data-tip-t="Enforce AGENTS.md + ship-check Automatically" data-tip-b="Package a concise AGENTS.md map (not a 1,000-page manual), runnable ship-check & clanker-ui skills, and strict CI/type/parity gates so zero AI slop ever merges." data-tip-f="Click for Quality Targets →">
                     <span class="n">04</span>
+                    <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 5-3.5 8.5-7 9.8C8.5 20.5 5 17 5 12V6l7-3z"/><path d="M9 12.2l2 2 4-4.2"/></svg></span>
                     <div><strong>Zero-slop contributor bar</strong><p>Enforce <code>AGENTS.md</code> + <code>ship-check</code> + CI so quality is easy &amp; non-negotiable.</p></div>
                   </div>
                   <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 05 · Subscription Budget" data-tip-t="Spend to Get It Right — Fit Weekend Subs" data-tip-b="Prefer investing more tokens upfront for clean specs and lean refactors over cheap rework, bounded by phase limits so the entire build holds up on flat-rate weekend subscriptions." data-tip-f="Click for Timeline →">
                     <span class="n">05</span>
+                    <span class="l-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
                     <div><strong>Token discipline &amp; weekend cap</strong><p>Spend tokens to get it right, bounded to hold up on flat-rate subscriptions.</p></div>
+                  </div>
+                </div>
+
+                <div class="re-sources">
+                  <div class="re-src-head">
+                    <span>Sources &middot; <em>Software Factory</em> &amp; Harness Best Practices</span>
+                    <span>Click to read &nearr;</span>
+                  </div>
+                  <div class="re-src-list">
+                    <a class="re-src" href="https://factory.strongdm.ai/" target="_blank" rel="noopener" data-tip-k="Source · StrongDM (Feb 2026)" data-tip-t="Software Factories (factory.strongdm.ai)" data-tip-b="StrongDM's blueprint for non-interactive agent convergence loops, holdout scenario validation, and a Digital Twin Universe—proving software via automated behavioral tests rather than manual line review." data-tip-f="Open factory.strongdm.ai ↗">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20M4 20V10l6 3V10l6 3V6l4 2v12"/></svg>
+                      <span>StrongDM Software Factory</span>
+                      <small>factory.strongdm.ai</small>
+                    </a>
+                    <a class="re-src" href="https://openai.com/index/harness-engineering/" target="_blank" rel="noopener" data-tip-k="Source · OpenAI (Feb 2026)" data-tip-t="Harness Engineering" data-tip-b="OpenAI's field report on shipping ~1M LOC with zero manual code: concise AGENTS.md maps, application legibility (CDP/logs/worktrees), and deterministic feedback loops." data-tip-f="Open openai.com ↗">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+                      <span>OpenAI Harness Engineering</span>
+                      <small>openai.com</small>
+                    </a>
+                    <a class="re-src" href="https://www.anthropic.com/engineering/claude-code-best-practices" target="_blank" rel="noopener" data-tip-k="Source · Anthropic Engineering" data-tip-t="Claude Code Best Practices" data-tip-b="Give agents verifiable checks to run, keep instructions concise and concrete, enforce non-negotiable rules technically via hooks/CI, and reset context cleanly between tasks." data-tip-f="Open anthropic.com ↗">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                      <span>Anthropic Best Practices</span>
+                      <small>anthropic.com</small>
+                    </a>
+                    <a class="re-src" href="https://agents.md/" target="_blank" rel="noopener" data-tip-k="Source · Open Standard" data-tip-t="AGENTS.md Specification" data-tip-b="Cross-harness repository map standard read by Claude Code, Codex, Antigravity, and Copilot—exact build/test commands, architectural boundaries, and guardrails in one place." data-tip-f="Open agents.md ↗">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
+                      <span>AGENTS.md Spec</span>
+                      <small>agents.md</small>
+                    </a>
+                    <a class="re-src" href="https://simonwillison.net/2026/Feb/7/software-factory/" target="_blank" rel="noopener" data-tip-k="Source · Simon Willison (Feb 2026)" data-tip-t="Software Factory Field Analysis" data-tip-b="Deep breakdown of StrongDM's Dark Factory model, scenario-based satisfaction harnesses, and why disciplined token spend beats cheap iteration." data-tip-f="Open simonwillison.net ↗">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                      <span>Willison on Software Factories</span>
+                      <small>simonwillison.net</small>
+                    </a>
                   </div>
                 </div>
               </div>
