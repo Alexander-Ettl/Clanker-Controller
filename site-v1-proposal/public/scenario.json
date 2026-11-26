@@ -112,9 +112,15 @@
     { "id": "visor", "name": "Visor", "icon": "/img/projects/visor.svg", "iconDark": "/img/projects/visor-dark.svg", "branch": "main" },
     { "id": "portfolio", "name": "Portfolio 2026", "icon": "/img/projects/portfolio.svg", "branch": "main" }
   ],
+  "folders": [
+    { "id": "v1-launch", "name": "v1.0 Launch", "color": "#ffa66b" },
+    { "id": "design", "name": "UI & Design", "color": "#3ea8ec" }
+  ],
   "recent": [
     {
+      "id": "live",
       "project": "clanker",
+      "folder": "v1-launch",
       "title": "Retry timing proof",
       "agent": "claude",
       "model": "Claude Sonnet 5.5",
@@ -124,7 +130,9 @@
       "text": "Simulating 500 jobs against a rate-limited API…"
     },
     {
+      "id": "r1",
       "project": "visor",
+      "folder": "design",
       "title": "Overlay pin layout",
       "agent": "codex",
       "model": "GPT-6.1-Sol",
@@ -133,7 +141,9 @@
       "text": "Cards now clamp to viewport bounds with zero shift."
     },
     {
+      "id": "r2",
       "project": "portfolio",
+      "folder": null,
       "title": "Case study layout",
       "agent": "gemini",
       "model": "Gemini 3.8 Flash",
@@ -142,7 +152,9 @@
       "text": "Two-column grid balanced, hero image leads cleanly."
     },
     {
+      "id": "r3",
       "project": "clanker",
+      "folder": "v1-launch",
       "title": "Worktree per chat",
       "agent": "claude",
       "model": "Claude Opus 5.5",

@@ -5,9 +5,18 @@
   let state = {};
   window.acquireVsCodeApi = () => ({ postMessage(message) { sent.push(message); }, getState: () => state, setState(next) { state = next; return next; } });
 
-  // Match VS Code's dark webview class so theme-gated rules match the real IDE panel.
-  const applyTheme = () => document.body?.classList.add('vscode-dark');
-  if (document.body) applyTheme(); else document.addEventListener('DOMContentLoaded', applyTheme, { once: true });
+  // Match VS Code's dark/light webview class so theme-gated rules match the real IDE panel.
+  let currentTheme = new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark';
+  const applyTheme = (mode = currentTheme) => {
+    currentTheme = mode === 'light' ? 'light' : 'dark';
+    if (!document.body) return;
+    document.body.classList.toggle('vscode-light', currentTheme === 'light');
+    document.body.classList.toggle('vscode-dark', currentTheme !== 'light');
+  };
+  if (document.body) applyTheme(); else document.addEventListener('DOMContentLoaded', () => applyTheme(), { once: true });
+  window.addEventListener('message', (event) => {
+    if (event.data && (event.data.deckTheme === 'light' || event.data.deckTheme === 'dark')) applyTheme(event.data.deckTheme);
+  });
 
   // Hover is the demo; a click does nothing.
   const swallow = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };

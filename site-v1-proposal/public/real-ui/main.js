@@ -4842,6 +4842,8 @@
     if (!handoff?.from?.label || !handoff?.to?.label || turn.previousElementSibling?.classList.contains('model-handoff-divider')) return;
     const divider = document.createElement('div');
     divider.className = 'model-handoff-divider';
+    if (handoff.from.agent) divider.dataset.fromAgent = handoff.from.agent;
+    if (handoff.to.agent) divider.dataset.toAgent = handoff.to.agent;
     divider.setAttribute('role', 'note');
     divider.setAttribute('aria-label', `Context handoff from ${handoff.from.label} to ${handoff.to.label}`);
     const capsule = document.createElement('div');
@@ -4851,19 +4853,32 @@
     title.textContent = 'Context handoff';
     const route = document.createElement('span');
     route.className = 'model-handoff-route';
-    const model = ({ agent, label }) => {
+    const model = ({ agent, label }, side) => {
       const node = document.createElement('span');
-      node.className = 'model-handoff-model';
+      node.className = `model-handoff-model is-${side}`;
       node.dataset.agent = agent;
-      node.textContent = label;
       node.title = label;
+      const svg = (window.AGENT_ICONS && window.AGENT_ICONS[agent]) || '';
+      if (svg) {
+        const icon = document.createElement('span');
+        icon.className = 'model-handoff-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = svg;
+        node.append(icon);
+      } else {
+        node.classList.add('is-fallback');
+      }
+      const name = document.createElement('span');
+      name.className = 'model-handoff-label';
+      name.textContent = label;
+      node.append(name);
       return node;
     };
     const arrow = document.createElement('span');
     arrow.className = 'model-handoff-arrow';
     arrow.setAttribute('aria-hidden', 'true');
-    arrow.textContent = '→';
-    route.append(model(handoff.from), arrow, model(handoff.to));
+    arrow.innerHTML = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h7.5M6.75 3l3 3-3 3"/></svg>';
+    route.append(model(handoff.from, 'from'), arrow, model(handoff.to, 'to'));
     capsule.append(title, route);
     divider.append(capsule);
     turn.before(divider);
@@ -6579,8 +6594,13 @@
   function appendNotice(text) {
     clearEmptyState();
     const note = document.createElement('div');
-    note.className = 'chat-notice';
-    note.textContent = text;
+    const isSchedule = /when usage resets|scheduled/i.test(text);
+    note.className = isSchedule ? 'chat-notice is-schedule' : 'chat-notice';
+    if (isSchedule) note.insertAdjacentHTML('afterbegin', CLOCK_SVG);
+    const label = document.createElement('span');
+    label.className = 'chat-notice-text';
+    label.textContent = text;
+    note.append(label);
     turnHost().appendChild(note);
     scrollTranscriptToEnd();
   }

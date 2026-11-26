@@ -2477,37 +2477,110 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, :has(.msg-acti
 .compact-divider svg { width: 14px; height: 14px; }
 .compact-divider small { flex-basis: 100%; order: 2; font-weight: 500; opacity: 0.8; }
 
-.model-handoff-divider { flex-wrap: nowrap; margin: 2px 0; }
-.model-handoff-divider::before, .model-handoff-divider::after { flex-basis: 12px; }
+.model-handoff-divider {
+  container-type: inline-size;
+  flex-wrap: nowrap;
+  margin: 2px 0;
+  gap: 0 10px;
+}
+.model-handoff-divider[data-from-agent='claude'] { --from-agent: var(--claude-color); }
+.model-handoff-divider[data-from-agent='codex'] { --from-agent: var(--codex-color); }
+.model-handoff-divider[data-from-agent='gemini'] { --from-agent: var(--gemini-color); }
+.model-handoff-divider[data-to-agent='claude'] { --to-agent: var(--claude-color); }
+.model-handoff-divider[data-to-agent='codex'] { --to-agent: var(--codex-color); }
+.model-handoff-divider[data-to-agent='gemini'] { --to-agent: var(--gemini-color); }
+.model-handoff-divider::before {
+  flex-basis: 12px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--from-agent, var(--eo-border)) 34%, var(--eo-border)));
+}
+.model-handoff-divider::after {
+  flex-basis: 12px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--to-agent, var(--eo-border)) 34%, var(--eo-border)), transparent);
+}
 .model-handoff-status {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 3px 8px;
+  gap: 4px 10px;
   min-width: 0;
-  padding: 4px 9px;
-  border: 1px solid var(--eo-border);
-  border-radius: var(--pill);
-  background: var(--eo-surface);
+  padding: 5px 13px 5px 12px;
+  border: 1px solid rgb(var(--ink) / 0.11);
+  border-radius: 16px;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--from-agent, transparent) 10%, transparent), transparent 44%, color-mix(in srgb, var(--to-agent, transparent) 11%, transparent)),
+    linear-gradient(180deg, rgb(var(--sheen) / 0.065), transparent 68%),
+    var(--eo-surface);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.11), 0 2px 10px rgb(0 0 0 / 0.18);
 }
-.model-handoff-route { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.model-handoff-title, .model-handoff-arrow { flex-shrink: 0; }
+.model-handoff-title {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 500 11px/1 var(--font-text);
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+.model-handoff-title::after {
+  content: '';
+  width: 1px;
+  height: 11px;
+  background: rgb(var(--ink) / 0.14);
+}
+.model-handoff-route { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; }
+.model-handoff-arrow {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  color: rgb(var(--ink) / 0.38);
+}
+.model-handoff-arrow svg { width: 12px; height: 12px; display: block; }
 .model-handoff-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+  font: 600 11.5px/1.25 var(--font-text);
   color: var(--text-primary);
 }
-.model-handoff-model::before {
+.model-handoff-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-handoff-model.is-from { font-weight: 500; color: var(--text-secondary); }
+.model-handoff-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.model-handoff-icon .agent-logo { width: 13px; height: 13px; display: block; }
+.model-handoff-model.is-from .model-handoff-icon { opacity: 0.85; }
+.model-handoff-model[data-agent='claude'] { --agent: var(--claude-color); }
+.model-handoff-model[data-agent='codex'] { --agent: var(--codex-color); }
+.model-handoff-model[data-agent='gemini'] { --agent: var(--gemini-color); }
+.model-handoff-model.is-fallback::before {
   content: '';
   display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-inline-end: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--agent, currentColor);
-  vertical-align: 0.15em;
+  flex-shrink: 0;
+}
+@container (max-width: 420px) {
+  .model-handoff-status {
+    padding: 4px 9px;
+    gap: 2px 6px;
+    border-radius: 12px;
+  }
+  .model-handoff-title {
+    flex-basis: 100%;
+    justify-content: center;
+    font-size: 10px;
+    line-height: 1.1;
+  }
+  .model-handoff-title::after { display: none; }
+  .model-handoff-route {
+    flex-wrap: wrap;
+    gap: 2px 5px;
+  }
+  .model-handoff-model { font-size: 10.5px; line-height: 1.2; gap: 4px; }
+  .model-handoff-icon .agent-logo { width: 11px; height: 11px; }
+  .model-handoff-arrow svg { width: 11px; height: 11px; }
 }
 
 /* The same quiet divider thinks while the context is compressed, then rests. */
@@ -3745,11 +3818,14 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
   align-self: flex-start;
   max-width: 100%;
   padding: 2px 6px;
+  border: 0;
   border-radius: 0;
   background: none;
+  box-shadow: none;
   color: var(--fg-red);
   font: 500 13.5px/1.5 var(--font-text);
   text-align: left;
+  animation: none;
 }
 
 .chat-notice.is-interrupted svg {
@@ -4782,14 +4858,38 @@ body.vscode-light .tv, body.vscode-high-contrast-light .tv { --tv-blue: #0b5cad;
 
 .chat-notice {
   align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   max-width: 92%;
-  padding: 6px 12px;
+  padding: 5px 13px;
+  border: 1px solid rgb(var(--ink) / 0.09);
   border-radius: var(--pill);
-  background: rgb(var(--ink) / 0.05);
+  background:
+    linear-gradient(180deg, rgb(var(--sheen) / 0.055), transparent 68%),
+    rgb(var(--ink) / 0.036);
+  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.08), 0 1px 4px rgb(0 0 0 / 0.14);
   color: var(--text-secondary);
-  font: 11.5px/1.4 var(--font-text);
+  font: 500 11.5px/1.4 var(--font-text);
+  letter-spacing: -0.005em;
   text-align: center;
+  animation: msg-in 0.24s var(--eo-ease);
 }
+.chat-notice svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--fg-cyan) 78%, var(--text-secondary));
+}
+.chat-notice.is-schedule {
+  border-color: color-mix(in srgb, var(--fg-cyan) 22%, rgb(var(--ink) / 0.09));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--fg-cyan) 7%, rgb(var(--sheen) / 0.05)), transparent 72%),
+    rgb(var(--ink) / 0.036);
+  color: color-mix(in srgb, var(--text-primary) 78%, var(--text-secondary));
+}
+.chat-notice + .chat-notice { margin-top: -2px; }
 .msg-continued { margin-top: -4px; }
 
 @media (prefers-reduced-motion: reduce) {
