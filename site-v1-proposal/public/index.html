@@ -1615,7 +1615,6 @@
     deckSync = (() => {
       const btn = document.getElementById('syncBtn');
       if (location.protocol === 'file:' || !('WebSocket' in window)) { btn.hidden = true; return null; }
-      const room = new URLSearchParams(location.search).get('r') || 'main';
       let ws = null, synced = true, online = false, joined = false;
       let peers = 1, remote = null, applying = false, retry = 0, retryTimer = null;
 
@@ -1633,7 +1632,7 @@
       function connect() {
         clearTimeout(retryTimer);
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-        const sock = new WebSocket(`${proto}://${location.host}/sync?r=${encodeURIComponent(room)}`);
+        const sock = new WebSocket(`${proto}://${location.host}/sync`);
         ws = sock;
         sock.addEventListener('open', () => { online = true; retry = 0; render(); });
         sock.addEventListener('message', (e) => {

@@ -1,6 +1,6 @@
 // Clanker v1 proposal deck: static assets plus one tiny live-sync room.
 //
-// /sync?r=<room> upgrades to a WebSocket handled by a Durable Object. The room
+// /sync upgrades to a WebSocket handled by one Durable Object room. The room
 // only remembers the current slide number and relays "go" messages, so a
 // presenter and a viewer who are both "synced" always see the same slide while
 // each browser renders the deck itself (no video stream, no quality loss).
@@ -66,8 +66,8 @@ export default {
     if (url.pathname === '/sync') {
       const origin = request.headers.get('Origin');
       if (origin && new URL(origin).host !== url.host) return new Response('Forbidden', { status: 403 });
-      const room = (url.searchParams.get('r') || 'main').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'main';
-      return env.ROOM.get(env.ROOM.idFromName(room)).fetch(request);
+      // One room for everyone: there is a single link, and anyone who opens it (with or without a query string) is in the same room.
+      return env.ROOM.get(env.ROOM.idFromName('main')).fetch(request);
     }
     return env.ASSETS.fetch(request);
   },
