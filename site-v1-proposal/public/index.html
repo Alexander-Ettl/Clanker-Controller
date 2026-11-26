@@ -701,6 +701,41 @@
     .s08-big b { display: block; font-size: clamp(36px, 4.4vw, 66px); font-weight: 900; letter-spacing: -0.05em; line-height: 0.94; color: var(--ink); }
     .s08-big.right b { color: var(--red); }
     .s08-big span { display: block; margin-top: 4px; font: 600 clamp(9.5px, 0.85vw, 12px) var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: #2f2f2c; }
+    .s08-tag {
+      position: absolute; z-index: 3;
+      transform: translate(-50%, -100%);
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px 4px 5px;
+      border-radius: 999px;
+      background: rgba(251, 250, 246, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(11, 11, 12, 0.14);
+      box-shadow: 0 4px 14px rgba(11, 11, 12, 0.09);
+      font: 600 clamp(10.5px, 0.82vw, 12px)/1 var(--sans);
+      color: rgba(11, 11, 12, 0.82);
+      letter-spacing: -0.01em;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .s08-tag::after {
+      content: "";
+      position: absolute; left: 50%; top: 100%;
+      transform: translateX(-50%);
+      width: 0; height: 0;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-top: 5px solid rgba(11, 11, 12, 0.22);
+    }
+    .s08-tag img {
+      width: clamp(16px, 1.35vw, 20px);
+      height: clamp(16px, 1.35vw, 20px);
+      border-radius: 5px;
+      display: block; object-fit: cover;
+    }
+    .s08-tag.is-t3 { left: 31.4%; top: 17.5%; }
+    .s08-tag.is-clanker { left: 70.0%; top: 62.5%; border-color: rgba(230, 57, 23, 0.28); }
+    .s08-tag.is-clanker::after { border-top-color: rgba(230, 57, 23, 0.45); }
     .s08-strip {
       position: relative; z-index: 2;
       display: grid; grid-template-columns: repeat(4, 1fr);
@@ -1435,6 +1470,8 @@
           <div class="f-body">
             <div class="s08-stage">
               <img class="s08-photo" src="/img/art/weight-contrast.jpg" alt="Massive rough-cast iron block beside tiny titanium cube" />
+              <div class="s08-tag is-t3" aria-hidden="true"><img src="/img/logos/t3code.png" alt="" /><span>T3 Code</span></div>
+              <div class="s08-tag is-clanker" aria-hidden="true"><img src="/img/projects/clanker.svg" alt="" /><span>Clanker</span></div>
               <div class="s08-callouts">
                 <div class="s08-big" tabindex="0" data-tip-k="Measured Live · Kubuntu" data-tip-t="T3 Code v0.1.12 Idle: 1,370.1 MB RSS" data-tip-b="Fresh launch across 10 Electron/Node processes: main 341 MB + Node server 376 MB + renderer 185 MB + process-launcher 103 MB + helpers." data-tip-f="Real machine ps measurement">
                   <b>1,370 MB</b>
