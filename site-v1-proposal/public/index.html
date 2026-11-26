@@ -199,6 +199,9 @@
     .def-rows .def-row.not .n { color: var(--ink); }
     .def-rows .def-row strong { font-size: clamp(20px, 2.2vw, 32px); letter-spacing: -0.04em; line-height: 1.1; }
     .def-rows .def-row p { margin-top: 10px; font-size: clamp(13px, 1.1vw, 16px); line-height: 1.5; }
+    .re-note { margin-bottom: 14px; padding: 14px 18px; border-left: 6px solid var(--red); background: #eae7dd; cursor: default; }
+    .re-note b { display: block; font-size: clamp(16px, 1.55vw, 23px); font-weight: 900; letter-spacing: -0.035em; line-height: 1.12; }
+    .re-note span { display: block; margin-top: 6px; font-size: clamp(11px, 0.92vw, 13.4px); line-height: 1.42; color: var(--ink-soft); }
     .l-row.compact { padding: 11px 6px 11px 0; }
     .l-row.compact strong { font-size: clamp(14.5px, 1.32vw, 18.5px); }
     .l-row.compact p { margin-top: 2px; font-size: clamp(11.5px, 0.92vw, 13px); }
@@ -404,6 +407,12 @@
     .shot-frame[data-v1="visual"] img:not(.s-vis) { display: none; }
 
     /* Slide 03: what we are / what we are not, three lines each, filling the slide */
+    .wn-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+    .wn-wrap .wn-grid { flex: 1 1 auto; height: auto; }
+    .wn-band { flex: none; display: flex; align-items: center; gap: 22px; padding: 12px 22px; background: var(--red); color: #fff; cursor: default; }
+    .wn-band b { flex: none; font-size: clamp(20px, 2.3vw, 36px); font-weight: 900; letter-spacing: -0.04em; line-height: 1; }
+    .wn-band span { font-size: clamp(12px, 1.12vw, 17px); line-height: 1.35; font-weight: 500; }
+    .wn-row strong { font-size: clamp(22px, min(3.3vw, 5.7vh), 58px); }
     .wn-grid { height: 100%; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--ink); }
     .wn-col { display: flex; flex-direction: column; min-height: 0; background: var(--paper); color: var(--ink); }
     .wn-col.wn-dark { background: #0b0b0c; color: var(--light); }
@@ -783,6 +792,7 @@
           </div>
 
           <div class="f-body">
+            <div class="wn-wrap">
             <div class="wn-grid">
               <div class="wn-col">
                 <div class="wn-head">We are</div>
@@ -796,6 +806,8 @@
                 <div class="wn-row wn-not" tabindex="0" data-tip-k="We are not · 02" data-tip-t="Not a one-size chatbot" data-tip-b="We will never dumb Clanker down into a general consumer chat app. Depth stays one layer below a calm surface."><span class="wn-n">02 &middot; Who</span><strong>Not a generic, one-size utility.</strong></div>
                 <div class="wn-row wn-not" tabindex="0" data-tip-k="We are not · 03" data-tip-t="Not only for code" data-tip-b="Coding harnesses already work on local files and persist overnight. That power is not specific to software, so neither is the product."><span class="wn-n">03 &middot; Where</span><strong>Not locked to one domain.</strong></div>
               </div>
+            </div>
+            <div class="wn-band" tabindex="0" data-tip-k="Why this matters" data-tip-t="Simple at the core, so it is achievable" data-tip-b="Clanker has almost no functionality of its own. The harnesses (Claude Code, Codex, Antigravity, Copilot) do the hard work; we pass information between you and them and make it calm to read. Compare a Photoshop clone: millions of lines of image logic, many contributors, many broken parts. Our core is a thin middleman, which is what makes it both useful and realistic to build well."><b>Simple at the core.</b><span>The harnesses do the work. We are the middleman that carries information. Little functionality of our own, so it is achievable and still very useful.</span></div>
             </div>
           </div>
 
@@ -1212,7 +1224,7 @@
                 </div>
                 <div class="tl-gate"><b>Gate</b>Daily-driver UX locked</div>
               </div>
-              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Before any Rust is written, an AI pass reads the working v0.3 app and records what it really does (every message, state and edge case) as a written spec with tests. The Rust core then has to pass those tests, so nothing the current app does gets lost. Same method as OpenTTD, ReactOS and OpenRCT2. Also locks the ts-rs protocol and runs the Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
+              <div class="tl-col" tabindex="0" data-jump="13" data-tip-k="Step 2 · Friday Evening" data-tip-t="M0 — Reverse-Engineer Spec & JCEF Probe" data-tip-b="Before any Rust is written, an AI pass reads the working v0.3 app and records what it really does (every message, state and edge case) as a written spec with tests. The Rust core then has to pass those tests, so nothing the current app does gets lost. Same method as OpenTTD, ReactOS and OpenRCT2, and as teams rebuilding Photoshop-scale software. Their targets are far more complex than ours: Clanker only carries information between you and the harnesses, so this is the easy version. Also locks the ts-rs protocol and runs the Android Studio JCEF probe." data-tip-f="Click for Reverse-Eng Playbook →">
                 <div class="tl-pic" role="button" tabindex="0" data-zoom-src="/img/step-m0.webp" data-zoom-title="M0 · reverse-engineering success stories"><img src="/img/step-m0.webp" alt="Reverse-engineering success stories: OpenTTD, ReactOS, OpenRCT2" loading="lazy" style="" /></div>
                 <div>
                   <div class="tl-day">Fri Eve</div>
@@ -1266,7 +1278,7 @@
           </div>
 
           <div class="f-foot">
-            <span>De-risks UX immediately before investing in the Rust rewrite</span>
+            <span>Reverse-engineering rebuilds far bigger software than ours: we only carry information</span>
             <span>Weekend build holds up on flat-rate subscriptions</span>
           </div>
         </div>
@@ -1336,6 +1348,7 @@
           <div class="f-body">
             <div class="ed-split wide-left">
               <div class="ed-left">
+                <div class="re-note" tabindex="0" data-tip-k="Why this is realistic" data-tip-t="People rebuild far harder software this way" data-tip-b="Reverse-engineering teams are already rebuilding products as complex as Photoshop: huge codebases, many contributors, many broken parts, because the core is hard. Clanker's core is not hard. The harnesses do the work and we move information between you and them. If the hard version is achievable, ours is the easy version."><b>If they can rebuild Photoshop, we can rebuild this.</b><span>Same method, far harder target: millions of lines of image logic, many contributors, many broken parts. Ours is a thin middleman that carries information, with almost no logic of its own.</span></div>
                 <div class="left-rows">
                   <div class="l-row compact" tabindex="0" data-jump="11" data-tip-k="Step 01 · v0.3 First" data-tip-t="Working UI & Navigation on Today's Stack" data-tip-b="Implement the full UI and navigation inside our existing codebase first—even if rough underneath—so real daily usage proves every interaction before we rebuild." data-tip-f="Click for Timeline →">
                     <span class="n">01</span>
