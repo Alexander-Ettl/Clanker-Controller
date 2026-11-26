@@ -194,6 +194,11 @@
     .l-row .n { font: 700 11px var(--mono); color: var(--red); }
     .l-row strong { font-size: clamp(16px, 1.55vw, 22px); font-weight: 800; letter-spacing: -0.03em; display: block; line-height: 1.15; }
     .l-row p { margin: 4px 0 0; font-size: clamp(12px, 0.98vw, 14px); color: var(--ink-soft); line-height: 1.4; }
+    .def-rows .def-row { grid-template-columns: 110px 1fr; padding: 28px 6px 28px 0; align-items: start; }
+    .def-rows .def-row .n { font: 700 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; padding-top: 7px; }
+    .def-rows .def-row.not .n { color: var(--ink); }
+    .def-rows .def-row strong { font-size: clamp(20px, 2.2vw, 32px); letter-spacing: -0.04em; line-height: 1.1; }
+    .def-rows .def-row p { margin-top: 10px; font-size: clamp(13px, 1.1vw, 16px); line-height: 1.5; }
     .l-row.compact { padding: 11px 6px 11px 0; }
     .l-row.compact strong { font-size: clamp(14.5px, 1.32vw, 18.5px); }
     .l-row.compact p { margin-top: 2px; font-size: clamp(11.5px, 0.92vw, 13px); }
@@ -755,18 +760,14 @@
           <div class="f-body">
             <div class="ed-split wide-left">
               <div class="ed-left">
-                <div class="left-rows">
-                  <a class="l-row" href="#slide-04" data-jump="4" data-tip-k="BYOS · Code & Life Folders" data-tip-t="Official CLIs Across Code & Real Life" data-tip-b="Claude Code, Codex, Antigravity & Copilot run on your own flat-rate subscriptions. When a folder isn't a git repo (law, politics, study, travel), git chrome hides automatically." data-tip-f="Click for Competitor Map →">
-                    <span class="n">01</span>
-                    <div><strong>Your CLIs. Code &amp; life.</strong><p>Claude, Codex, Antigravity &amp; Copilot converging into one calm cockpit.</p></div>
+                <div class="left-rows def-rows">
+                  <a class="l-row def-row" href="#slide-04" data-jump="4" data-tip-k="What we are" data-tip-t="A calm cockpit over the CLIs you already pay for" data-tip-b="Claude Code, Codex, Antigravity and Copilot run on your own flat-rate subscriptions inside one chat. The core survives IDE crashes, runs overnight in isolated worktrees, and the same cockpit works in non-code folders (law, study, travel) because git chrome hides itself." data-tip-f="Click for the competitor map →">
+                    <span class="n">We are</span>
+                    <div><strong>One calm cockpit over the official AI CLIs you already pay for.</strong><p>Claude, Codex, Antigravity &amp; Copilot in one chat, inside your editors and on your phone. Crash-proof overnight, for code and for life&rsquo;s local folders.</p></div>
                   </a>
-                  <a class="l-row" href="#slide-07" data-jump="7" data-tip-k="v1.0 Multi-Client + Slim Phone Remote" data-tip-t="IDEs + Direct iOS/Android Remote" data-tip-b="VS Code, Android Studio, Tauri v2, plus a featherweight Phone Remote talking directly to your PC's clankerd—replacing clunky Telegram bots permanently." data-tip-f="Click for Architecture →">
-                    <span class="n">02</span>
-                    <div><strong>Your IDEs + Phone Remote.</strong><p>Live inside real editors, plus slim iOS/Android remote control to your PC.</p></div>
-                  </a>
-                  <a class="l-row" href="#slide-09" data-jump="9" data-tip-k="Anti-Pivot Charter · What We Refuse" data-tip-t="Never a Consumer Cloud-VM ChatGPT Clone" data-tip-b="We will never dumb Clanker down into a generic chatbot we wouldn't use, host multi-tenant cloud VMs, or ship 1.37 GB Electron + telemetry bloat." data-tip-f="Click for Footprint →">
-                    <span class="n">03</span>
-                    <div><strong>No consumer pivot. Zero bloat.</strong><p>No cloud VMs, no forked IDEs, no Telegram duct tape, no telemetry.</p></div>
+                  <a class="l-row def-row not" href="#slide-09" data-jump="9" data-tip-k="What we are not (anti-pivot charter)" data-tip-t="No harness, no forked IDE, no cloud chatbot" data-tip-b="We never build a custom model harness, fork an IDE or ship Electron bloat. We never host multi-tenant cloud VMs or compete with the labs for consumer chat. No Telegram-bot duct tape for remote steering and no telemetry." data-tip-f="Click for the footprint numbers →">
+                    <span class="n">We are not</span>
+                    <div><strong>Not a harness, a forked IDE or a cloud ChatGPT clone.</strong><p>No Electron bloat, no Telegram-bot duct tape, no hosted VMs, no telemetry. We wrap the tools; we don&rsquo;t replace them.</p></div>
                   </a>
                 </div>
               </div>
