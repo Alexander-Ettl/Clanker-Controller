@@ -837,6 +837,61 @@
     .tl-gate b { display: block; color: var(--light); margin-bottom: 2px; font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; }
 
     /* ============================================================
+       SLIDE 14 · v1.1 OUTLOOK (MORE DEV HOSTS | BEYOND CODE)
+       ============================================================ */
+    .v11-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+    .v11-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: clamp(18px, 2vw, 28px); }
+    .v11-col {
+      display: flex; flex-direction: column; min-height: 0;
+      background: #fbfaf6;
+      border: 1px solid rgba(11, 11, 12, 0.16);
+      border-top: 2px solid var(--ink);
+      padding: 14px 18px 10px;
+    }
+    .v11-col.is-noncode { border-top-color: var(--red); }
+    .v11-head {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+      padding-bottom: 10px; border-bottom: 1px solid var(--ink-rule-strong);
+      margin-bottom: 4px; flex: none;
+    }
+    .v11-head b { font: 700 clamp(10.5px, 0.88vw, 12.5px) var(--mono); letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink); }
+    .v11-col.is-noncode .v11-head b { color: var(--red); }
+    .v11-head span { font: 500 clamp(10.5px, 0.86vw, 12px) var(--mono); color: var(--ink-soft); }
+    .v11-list { flex: 1 1 auto; display: flex; flex-direction: column; }
+    .v11-item {
+      flex: 1 1 0;
+      display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+      padding: 6px 6px; border-top: 1px solid var(--ink-rule);
+      cursor: default; transition: background 0.14s, padding-left 0.14s;
+    }
+    .v11-item:first-child { border-top: 0; }
+    .v11-item:hover { background: rgba(11, 11, 12, 0.04); padding-left: 10px; }
+    .v11-ico {
+      width: 32px; height: 32px; border-radius: 7px;
+      background: rgba(11, 11, 12, 0.055); border: 1px solid rgba(11, 11, 12, 0.1);
+      color: var(--ink); display: grid; place-items: center; flex: none;
+      transition: background 0.14s, color 0.14s, border-color 0.14s;
+    }
+    .v11-col.is-noncode .v11-ico { background: rgba(230, 57, 23, 0.06); border-color: rgba(230, 57, 23, 0.18); color: var(--red); }
+    .v11-item:hover .v11-ico { background: rgba(230, 57, 23, 0.12); border-color: rgba(230, 57, 23, 0.35); color: var(--red); }
+    .v11-ico svg { width: 17px; height: 17px; display: block; }
+    .v11-txt strong { display: block; font-size: clamp(13.5px, 1.15vw, 16px); font-weight: 700; letter-spacing: -0.02em; color: var(--ink); line-height: 1.2; }
+    .v11-item:hover .v11-txt strong { color: var(--red); }
+    .v11-txt p { margin: 2px 0 0; font-size: clamp(11px, 0.88vw, 12.5px); color: var(--ink-soft); line-height: 1.35; }
+    .v11-tag {
+      font: 600 clamp(9px, 0.74vw, 10.5px) var(--mono); letter-spacing: 0.04em;
+      padding: 3px 7px; background: rgba(11, 11, 12, 0.055);
+      border: 1px solid rgba(11, 11, 12, 0.11); color: var(--ink-soft); white-space: nowrap;
+    }
+    .v11-band {
+      flex: none; display: flex; align-items: center; gap: 18px;
+      padding: 12px 20px; background: #141518; color: var(--light);
+      border-left: 4px solid var(--red); cursor: default;
+    }
+    .v11-band b { flex: none; font: 700 clamp(12px, 1.05vw, 15px) var(--sans); color: var(--red); letter-spacing: -0.01em; }
+    .v11-band span { font-size: clamp(11.5px, 0.94vw, 13.8px); line-height: 1.38; color: #d8d5cc; }
+
+    /* ============================================================
        SLIDE 11 · THREE CALLS FOR JONAS
        ============================================================ */
     .calls-grid { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px solid var(--ink); border-bottom: 1px solid var(--ink-rule-strong); }
@@ -899,7 +954,7 @@
   <div class="viewport">
     <div class="stage" id="stage" data-theme="light">
       <div class="progress-line" id="progressLine"></div>
-      <button class="folio-btn" id="folioBtn" type="button" title="Jump to slide" aria-expanded="false">01 / 14</button>
+      <button class="folio-btn" id="folioBtn" type="button" title="Jump to slide" aria-expanded="false">01 / 15</button>
       <div class="index-drawer" id="indexDrawer" role="menu" aria-label="Slide index"></div>
 
       <!-- ============================================================
@@ -1791,13 +1846,114 @@
       </section>
 
       <!-- ============================================================
-           14 · THREE CALLS FOR JONAS
+           14 · v1.1 OUTLOOK — BEYOND FOUR ROOMS (DEV HOSTS | BEYOND CODE)
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="v1.1 Outlook" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">14 &middot; v1.1 Outlook &middot; Post-Launch Ecosystem</div>
+              <h2 class="f-title">Beyond v1.0: every room<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Thin adapters over the same clankerd socket &middot; Hover for details</span>
+          </div>
+
+          <div class="f-body">
+            <div class="v11-wrap">
+              <div class="v11-grid">
+                <!-- LEFT: MORE DEV & TECHNICAL HOSTS -->
+                <div class="v11-col">
+                  <div class="v11-head">
+                    <b>More Dev &amp; Technical Hosts</b>
+                    <span>Same socket, every editor</span>
+                  </div>
+                  <div class="v11-list">
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · JetBrains Family" data-tip-t="Every JetBrains IDE from one plugin" data-tip-b="The Android Studio Kotlin + JCEF plugin already targets IntelliJ Platform—unlocking IntelliJ IDEA, PyCharm, WebStorm, CLion, Rider, GoLand, and RustRover with zero extra runtime." data-tip-f="1 plugin → 8+ IDEs">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></svg></span>
+                      <div class="v11-txt"><strong>Full JetBrains Suite</strong><p>IntelliJ, PyCharm, WebStorm, CLion, Rider, GoLand &amp; RustRover.</p></div>
+                      <span class="v11-tag">Kotlin + JCEF</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · VS Code Ecosystem" data-tip-t="All VS Code Forks" data-tip-b="One thin VSIX bridge works across VS Code, Antigravity, VSCodium, Cursor, Windsurf, and Positron—all sharing the same local clankerd history and live turns." data-tip-f="1 VSIX → all forks">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+                      <div class="v11-txt"><strong>All VS Code Forks</strong><p>Antigravity, VSCodium, Cursor, Windsurf &amp; Positron via one thin bridge.</p></div>
+                      <span class="v11-tag">Thin VSIX</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Keyboard-First" data-tip-t="Terminal TUI & Neovim" data-tip-b="A fast Rust TUI or tiny Neovim plugin talking straight over clankerd's Unix socket—queue turns, inspect diffs, and steer agents without leaving tmux." data-tip-f="Direct Unix socket">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+                      <div class="v11-txt"><strong>Terminal TUI &amp; Neovim</strong><p>Keyboard-first tmux / Neovim bridge talking straight to <code>clankerd</code>.</p></div>
+                      <span class="v11-tag">Unix socket</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Science & Data" data-tip-t="JupyterLab Sidebar" data-tip-b="For data scientists and simulation engineers working in notebooks: inspect dataframes, debug Python/MATLAB scripts, and generate clean static visual reports alongside cells." data-tip-f="Notebook extension">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3"/><path d="M8.5 14h7"/></svg></span>
+                      <div class="v11-txt"><strong>JupyterLab &amp; Notebooks</strong><p>Data science, plotting &amp; engineering simulation beside notebook cells.</p></div>
+                      <span class="v11-tag">Lab sidebar</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Restricted IDEs" data-tip-t="Xcode, Zed & Visual Studio" data-tip-b="Where host IDEs block embedded webviews, a lightweight floating Tauri companion attaches to the active repo with a global hotkey—zero friction, same live state." data-tip-f="Floating companion">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M13 10h6v6h-6z"/></svg></span>
+                      <div class="v11-txt"><strong>Xcode, Zed &amp; Visual Studio</strong><p>Floating Tauri companion bound to the active repo + global hotkey.</p></div>
+                      <span class="v11-tag">Sidecar</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- RIGHT: NON-SOFTWARE-ENGINEERING APPS & DOMAINS -->
+                <div class="v11-col is-noncode">
+                  <div class="v11-head">
+                    <b>Knowledge Work &amp; Beyond Code</b>
+                    <span>Git chrome auto-hides</span>
+                  </div>
+                  <div class="v11-list">
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Natural Fit" data-tip-t="Obsidian Community Plugin" data-tip-b="Same local-file philosophy as Slide 03: mount Clanker's UI right inside an Obsidian vault to synthesize notes, cross-link research, and draft long-form writing on your own subscriptions." data-tip-f="Vault sidebar plugin">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 20 8.5 16.5 21 7.5 21 4 8.5 12 2"/><path d="M12 2v19M4 8.5l8 4 8-4"/></svg></span>
+                      <div class="v11-txt"><strong>Obsidian Plugin</strong><p>Multi-model research, vault synthesis &amp; writing directly on local Markdown.</p></div>
+                      <span class="v11-tag">Plugin</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Web Workflows" data-tip-t="Browser Side Panel (Chrome / Firefox)" data-tip-b="A browser sidebar talking to local clankerd while you work in Notion, Linear, Overleaf, or Google Docs—clip context into local folders and queue overnight research." data-tip-f="WebExtension">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+                      <div class="v11-txt"><strong>Browser Side Panel</strong><p>Work beside Notion, Linear, Overleaf &amp; web docs; save outputs locally.</p></div>
+                      <span class="v11-tag">Extension</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Law, Finance & Consulting" data-tip-t="Office Task Pane & PDF Data Rooms" data-tip-b="Word & Excel WebView2 task pane (plus Standalone folder mode) for comparing contracts, auditing 200-PDF data rooms, cleaning spreadsheets, and producing structured briefs." data-tip-f="WebView2 add-in">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span>
+                      <div class="v11-txt"><strong>Word, Excel &amp; PDF Rooms</strong><p>Contract review, financial spreadsheets &amp; briefings for law and consulting.</p></div>
+                      <span class="v11-tag">Office add-in</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Creative & 3D" data-tip-t="Blender, Figma & Media Pipelines" data-tip-b="Drive Blender Python scripts, FFmpeg video/audio batch pipelines, Figma token audits, and local asset organization from the exact same calm chat cockpit." data-tip-f="Asset workflows">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7l8.7 5 8.7-5M12 22V12"/></svg></span>
+                      <div class="v11-txt"><strong>Blender, Figma &amp; Media</strong><p>3D scripting, FFmpeg pipelines, design audits &amp; local asset folders.</p></div>
+                      <span class="v11-tag">Bridge</span>
+                    </div>
+                    <div class="v11-item" tabindex="0" data-tip-k="v1.1 · Everyday Mastery" data-tip-t="Academia, Ops & Personal Projects" data-tip-b="LaTeX papers, literature reviews, event planning, home servers, and travel folders—powered on day one by Tauri Standalone + Phone Remote without ever opening an IDE." data-tip-f="Zero-IDE workflows">
+                      <span class="v11-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+                      <div class="v11-txt"><strong>Research, Ops &amp; Personal Folders</strong><p>LaTeX, PDF libraries, event planning &amp; admin—zero IDE needed.</p></div>
+                      <span class="v11-tag">Standalone</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="v11-band" tabindex="0" data-tip-k="Why this scales" data-tip-t="One protocol, community-extensible like Obsidian" data-tip-b="v1.0 proves the 4 foundational rooms (VS Code, Android Studio, Standalone, Phone) and locks the typed clankerd socket. Every v1.1 host is just a thin ~300-line adapter—so a tiny team (and eventually community authors) can ship Clanker anywhere." data-tip-f="Architecture on Slide 08 →" data-jump="8">
+                <b>Why this stays achievable:</b>
+                <span>v1.0 locks one typed <code>clankerd</code> protocol and one portable UI. Every v1.1 host is a thin ~300-line adapter&mdash;easy for us or community authors to build, just like Obsidian plugins.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>v1.0 ships 4 core rooms &rarr; v1.1 turns Clanker into a universal cockpit across software &amp; knowledge work</span>
+            <span>Hover any host for how it connects</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           15 · THREE CALLS FOR JONAS
            ============================================================ -->
       <section class="slide theme-paper" data-title="Three Calls" data-theme="light">
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">14 &middot; Kickoff Alignment</div>
+              <div class="kicker">15 &middot; Kickoff Alignment</div>
               <h2 class="f-title">Three calls to lock<span class="dot-red">.</span></h2>
             </div>
             <span class="f-meta">Click any call to jump to supporting slide</span>
@@ -1838,7 +1994,7 @@
 
           <div class="f-foot">
             <span>Clanker Controller &middot; v0.3 &rarr; v1.0 Proposal</span>
-            <span>Press Home to restart &middot; Click 14 / 14 to jump</span>
+            <span>Press Home to restart &middot; Click 15 / 15 to jump</span>
           </div>
         </div>
       </section>
