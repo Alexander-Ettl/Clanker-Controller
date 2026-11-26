@@ -616,18 +616,71 @@
     .st-eta { font: 600 clamp(10.5px, 0.85vw, 12px) var(--mono); }
     .st-ram { font-size: clamp(15px, 1.4vw, 20px); font-weight: 800; letter-spacing: -0.035em; white-space: nowrap; }
     .st-a .st-ram { color: var(--red); }
-    .st-phases { border: 2px solid var(--ink); border-left: 6px solid var(--red); background: #eae7dd; padding: 11px 16px 12px; }
-    .st-ph-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 8px; }
-    .st-ph-top h3 { margin: 0; font-size: clamp(15px, 1.4vw, 20px); font-weight: 800; letter-spacing: -0.03em; }
-    .st-ph-top span { font: 700 clamp(9.5px, 0.8vw, 11.5px) var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.07em; }
-    .st-ph-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; }
-    .st-ph { padding: 4px 14px 4px 14px; border-left: 1px solid var(--ink-rule-strong); cursor: pointer; transition: background 0.14s; position: relative; }
-    .st-ph:first-child { border-left: 0; padding-left: 0; }
-    .st-ph:hover { background: rgba(11, 11, 12, 0.05); }
-    .st-ph .k { font: 700 10px var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.08em; }
-    .st-ph h4 { margin: 3px 0 5px; font-size: clamp(13px, 1.12vw, 16px); font-weight: 800; letter-spacing: -0.02em; }
-    .st-ph p { margin: 6px 0 0; font-size: clamp(11px, 0.88vw, 12.6px); color: #2b2b28; line-height: 1.38; }
-    .st-ph .st-ico img { width: clamp(18px, 1.55vw, 23px); height: clamp(18px, 1.55vw, 23px); }
+    .st-phases {
+      background: #fbfaf6;
+      border: 1px solid rgba(11, 11, 12, 0.16);
+      border-top: 2px solid var(--red);
+      padding: 12px 16px 14px;
+      display: flex; flex-direction: column; gap: 11px;
+    }
+    .st-ph-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .st-ph-top h3 { margin: 0; font-size: clamp(14px, 1.25vw, 17.5px); font-weight: 700; letter-spacing: -0.025em; color: var(--ink); }
+    .st-ph-top h3 em { font-style: normal; color: var(--ink-soft); font-weight: 500; }
+    .st-ph-pills { display: flex; gap: 7px; align-items: center; flex-wrap: nowrap; }
+    .st-ph-pills span {
+      font: 600 clamp(9.5px, 0.76vw, 11px) var(--mono);
+      color: var(--ink);
+      background: rgba(11, 11, 12, 0.055);
+      border: 1px solid rgba(11, 11, 12, 0.12);
+      padding: 3px 8px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .st-ph-pills span.accent { color: var(--red); background: rgba(230, 57, 23, 0.07); border-color: rgba(230, 57, 23, 0.24); }
+    .st-ph-grid {
+      display: grid;
+      grid-template-columns: 1fr 18px 1fr 18px 1fr 18px 1fr;
+      align-items: stretch;
+      gap: 0;
+    }
+    .st-ph-arrow {
+      display: grid; place-items: center;
+      color: rgba(11, 11, 12, 0.32);
+      font: 600 14px var(--mono);
+      user-select: none;
+    }
+    .st-ph {
+      display: flex; flex-direction: column; gap: 6px;
+      padding: 10px 12px;
+      background: var(--paper);
+      border: 1px solid rgba(11, 11, 12, 0.12);
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s, transform 0.14s;
+    }
+    .st-ph:hover { border-color: var(--red); background: #fff; transform: translateY(-1px); }
+    .st-ph.is-final { border-color: rgba(230, 57, 23, 0.35); background: rgba(230, 57, 23, 0.035); }
+    .st-ph-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .st-ph-step { display: inline-flex; align-items: center; gap: 6px; }
+    .st-ph-num {
+      width: 18px; height: 18px; border-radius: 50%;
+      background: var(--ink); color: #fff;
+      font: 700 10px/1 var(--mono);
+      display: grid; place-items: center; flex: none;
+    }
+    .st-ph.is-final .st-ph-num { background: var(--red); }
+    .st-ph .k { font: 600 10px var(--mono); color: var(--ink-soft); letter-spacing: 0.06em; text-transform: uppercase; }
+    .st-ph.is-final .k { color: var(--red); }
+    .st-ph .st-ico { gap: 5px; }
+    .st-ph .st-ico img { width: clamp(15px, 1.25vw, 18px); height: clamp(15px, 1.25vw, 18px); }
+    .st-ph h4 { margin: 2px 0 0; font-size: clamp(13px, 1.05vw, 15px); font-weight: 700; letter-spacing: -0.02em; color: var(--ink); line-height: 1.2; }
+    .st-ph p { margin: 0; font-size: clamp(11px, 0.86vw, 12.4px); color: #3a3a36; line-height: 1.42; }
+    .st-ph-keep {
+      margin-top: auto; padding-top: 6px;
+      border-top: 1px solid rgba(11, 11, 12, 0.08);
+      font: 600 clamp(9.5px, 0.74vw, 10.5px) var(--mono);
+      color: var(--ink-soft); letter-spacing: 0.03em;
+    }
+    .st-ph.is-final .st-ph-keep { color: var(--red); border-top-color: rgba(230, 57, 23, 0.18); }
 
     /* ============================================================
        SLIDE 08 · WEIGHT CONTRAST (FRAMED INSIDE SAFE SWISS GRID)
@@ -1301,33 +1354,58 @@
 
               <div class="st-phases">
                 <div class="st-ph-top">
-                  <h3>Option A, step by step &mdash; nothing thrown away</h3>
-                  <span>~15 MB RAM &middot; zero bundled Node &middot; 100% compile-time typed</span>
+                  <h3>How Option A rolls out <em>&mdash; step by step, nothing thrown away</em></h3>
+                  <div class="st-ph-pills">
+                    <span class="accent">~15 MB RAM</span>
+                    <span>Zero bundled Node</span>
+                    <span>100% typed</span>
+                  </div>
                 </div>
                 <div class="st-ph-grid">
-                  <div class="st-ph" tabindex="0" data-jump="5" data-tip-k="Period 1 · v0.3" data-tip-t="Prove the UI on today's stack" data-tip-b="Ship the flat UI, dock and navigation on the current Node extension. Define the message protocol once in TypeScript and keep every existing test green, so the Rust core later has an exact parity target." data-tip-f="Click for UI comparison (Slide 05) →">
-                    <div class="k">Period 1 &middot; v0.3</div>
-                    <h4>Prove the UI</h4>
-                    <div class="st-ico"><img src="/img/logos/javascript.svg" alt="JavaScript" title="JavaScript" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /></div>
-                    <p>Flat UI on today&rsquo;s stack; typed protocol; all tests stay green.</p>
+                  <div class="st-ph" tabindex="0" data-jump="5" data-tip-k="Step 1 · v0.3" data-tip-t="Prove the new UI on today's stack" data-tip-b="Ship the flat UI, dock and navigation on the current Node extension. Define the message protocol once in TypeScript and keep every existing test green, so the Rust core later has an exact parity target." data-tip-f="Click for UI comparison (Slide 05) →">
+                    <div class="st-ph-head">
+                      <span class="st-ph-step"><span class="st-ph-num">1</span><span class="k">v0.3</span></span>
+                      <div class="st-ico"><img src="/img/logos/javascript.svg" alt="JavaScript" title="JavaScript" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /></div>
+                    </div>
+                    <h4>New UI on today&rsquo;s stack</h4>
+                    <p>Ship the flat UI and typed message contract first. Every existing test stays green.</p>
+                    <div class="st-ph-keep">Keeps current Node host</div>
                   </div>
-                  <div class="st-ph" tabindex="0" data-url="https://tokio.rs" data-tip-k="Period 2 · v0.4 · Layers 1 + 2" data-tip-t="Rust clankerd + typed wire protocol" data-tip-b="Tokio daemon (~12–18 MB RSS) with rusqlite WAL, immutable blobs and exact Ctrl+F, window-free ChatRun, auto-continue, worktrees, keychain and local whisper.cpp. serde + ts-rs generate TS and Kotlin types; local UDS (0700) / Windows Named Pipe ACL." data-tip-f="tokio.rs ↗">
-                    <div class="k">Period 2 &middot; v0.4</div>
-                    <h4>Rust core</h4>
-                    <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/sqlite.svg" alt="SQLite" title="SQLite" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /></div>
-                    <p><code>clankerd</code> + SQLite WAL; <code>serde</code> + <code>ts-rs</code> types; survives the IDE.</p>
+
+                  <div class="st-ph-arrow" aria-hidden="true">&rarr;</div>
+
+                  <div class="st-ph" tabindex="0" data-url="https://tokio.rs" data-tip-k="Step 2 · v0.4 · Layers 1 + 2" data-tip-t="Swap in the Rust clankerd daemon" data-tip-b="Tokio daemon (~12–18 MB RSS) with rusqlite WAL, immutable blobs and exact Ctrl+F, window-free ChatRun, auto-continue, worktrees, keychain and local whisper.cpp. serde + ts-rs generate TS and Kotlin types; local UDS (0700) / Windows Named Pipe ACL." data-tip-f="tokio.rs ↗">
+                    <div class="st-ph-head">
+                      <span class="st-ph-step"><span class="st-ph-num">2</span><span class="k">v0.4</span></span>
+                      <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/sqlite.svg" alt="SQLite" title="SQLite" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /></div>
+                    </div>
+                    <h4>Swap in the Rust core</h4>
+                    <p>Move runs &amp; SQLite into <code>clankerd</code>. Chats now survive IDE crashes and reloads.</p>
+                    <div class="st-ph-keep">Reuses v0.3 UI unchanged</div>
                   </div>
-                  <div class="st-ph" tabindex="0" data-jump="7" data-tip-k="Period 3 · v0.5 · Layer 3" data-tip-t="One UI mounted on four clients" data-tip-b="VS Code / Antigravity: thin TS bridge + Visor API + native diff. Android Studio: Kotlin + JCEF with zero bundled Node. Tauri v2 Standalone in a shared Cargo workspace. Slim iOS / Android Remote over Tailscale / E2E WebSocket." data-tip-f="Click for architecture (Slide 07) →">
-                    <div class="k">Period 3 &middot; v0.5</div>
-                    <h4>Four clients</h4>
-                    <div class="st-ico"><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /><img src="/img/logos/androidstudio.svg" alt="Android Studio" title="Android Studio" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
-                    <p>VS Code, Android Studio (Kotlin + JCEF), Tauri v2, Phone Remote.</p>
+
+                  <div class="st-ph-arrow" aria-hidden="true">&rarr;</div>
+
+                  <div class="st-ph" tabindex="0" data-jump="7" data-tip-k="Step 3 · v0.5 · Layer 3" data-tip-t="Mount one UI on all four rooms" data-tip-b="VS Code / Antigravity: thin TS bridge + Visor API + native diff. Android Studio: Kotlin + JCEF with zero bundled Node. Tauri v2 Standalone in a shared Cargo workspace. Slim iOS / Android Remote over Tailscale / E2E WebSocket." data-tip-f="Click for architecture (Slide 07) →">
+                    <div class="st-ph-head">
+                      <span class="st-ph-step"><span class="st-ph-num">3</span><span class="k">v0.5</span></span>
+                      <div class="st-ico"><img src="/img/logos/visualstudiocode.svg" alt="VS Code" title="VS Code" /><img src="/img/logos/androidstudio.svg" alt="Android Studio" title="Android Studio" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
+                    </div>
+                    <h4>Add the other 3 rooms</h4>
+                    <p>Mount the same UI on VS Code, Android Studio, Tauri standalone, and Phone Remote.</p>
+                    <div class="st-ph-keep">100% shared UI + daemon</div>
                   </div>
-                  <div class="st-ph" tabindex="0" data-jump="11" data-tip-k="Period 4 · v0.6 → v1.0" data-tip-t="Reports, real hardware QA, ship" data-tip-b="Static report components and tool cards on all four CLIs (v0.6), then human verification AI can't fake: Wayland hotkey and mic, JCEF paste, Windows named pipes, mobile reconnect, crash drills (v1.0)." data-tip-f="Click for timeline (Slide 11) →">
-                    <div class="k">Period 4 &middot; v0.6 &rarr; v1.0</div>
-                    <h4>Reports &amp; ship</h4>
-                    <div class="st-ico"><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /></div>
-                    <p>Static report cards on every CLI, then real-hardware QA and release.</p>
+
+                  <div class="st-ph-arrow" aria-hidden="true">&rarr;</div>
+
+                  <div class="st-ph is-final" tabindex="0" data-jump="11" data-tip-k="Step 4 · v0.6 → v1.0" data-tip-t="Reports, real hardware QA, ship" data-tip-b="Static report components and tool cards on all four CLIs (v0.6), then human verification AI can't fake: Wayland hotkey and mic, JCEF paste, Windows named pipes, mobile reconnect, crash drills (v1.0)." data-tip-f="Click for timeline (Slide 11) →">
+                    <div class="st-ph-head">
+                      <span class="st-ph-step"><span class="st-ph-num">4</span><span class="k">v0.6 &rarr; v1.0</span></span>
+                      <div class="st-ico"><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /></div>
+                    </div>
+                    <h4>Reports, QA &amp; ship</h4>
+                    <p>Static report cards on every CLI, then real-hardware verification and v1.0 release.</p>
+                    <div class="st-ph-keep">Ships v1.0 end-to-end</div>
                   </div>
                 </div>
               </div>
