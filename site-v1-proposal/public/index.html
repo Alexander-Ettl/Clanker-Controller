@@ -77,7 +77,7 @@
 
     .index-drawer {
       position: absolute; top: calc(3.8% + 34px); right: 5.2%; z-index: 60;
-      width: min(300px, 42%);
+      width: min(310px, 42%); max-height: 80%; overflow-y: auto;
       background: var(--dark); color: var(--light);
       border: 1px solid rgba(242, 240, 232, 0.24);
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
@@ -1036,6 +1036,120 @@
     .sd-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
     .sd-top strong { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.07em; }
     .sd-img { max-width: 100%; max-height: calc(90vh - 54px); display: block; margin: 0 auto; }
+
+    /* ============================================================
+       SLIDES 17–22 · NEW PRESENTATION (VISUAL WISPR FLOW & CHAMELEON)
+       ============================================================ */
+    .np-divider {
+      height: 100%; padding: 6% 6.5%;
+      display: flex; flex-direction: column; justify-content: space-between;
+      background: radial-gradient(62% 72% at 86% 24%, rgba(230, 57, 23, 0.16), transparent 65%), var(--dark);
+    }
+    .np-h1 {
+      margin: 10px 0 0;
+      font-size: clamp(40px, 6.2vw, 88px);
+      font-weight: 900; line-height: 0.95; letter-spacing: -0.048em; color: var(--light);
+    }
+    .np-lead {
+      margin: 16px 0 0; max-width: 56ch;
+      font-size: clamp(13px, 1.32vw, 19px); line-height: 1.45; color: var(--light-soft);
+    }
+    .np-chips {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;
+      padding-top: 2.2%; border-top: 1px solid var(--light-rule-strong);
+    }
+    .np-chip {
+      border: 1px solid var(--light-rule); background: rgba(242, 240, 232, 0.03);
+      color: var(--light); padding: 10px 12px; text-align: left; cursor: pointer;
+      display: flex; flex-direction: column; gap: 4px;
+      transition: border-color 0.14s, background 0.14s, transform 0.14s;
+    }
+    .np-chip:hover { border-color: var(--red); background: rgba(230, 57, 23, 0.1); transform: translateY(-2px); }
+    .np-chip span { font: 600 9.5px var(--mono); color: var(--red); letter-spacing: 0.08em; }
+    .np-chip b { font-size: clamp(11px, 0.95vw, 13.5px); font-weight: 700; letter-spacing: -0.015em; }
+
+    .np-split {
+      height: 100%; min-height: 0;
+      display: grid; grid-template-columns: 49% 48%; gap: 3%; align-items: stretch;
+    }
+    .np-col { display: flex; flex-direction: column; justify-content: center; gap: 12px; min-height: 0; }
+    .np-quote {
+      border-left: 3px solid var(--red); padding: 4px 0 4px 14px;
+      font-size: clamp(13px, 1.24vw, 17.5px); font-weight: 600; line-height: 1.38; letter-spacing: -0.02em;
+    }
+    .np-steps { display: flex; flex-direction: column; gap: 8px; }
+    .np-step {
+      border: 1px solid var(--ink-rule-strong); background: rgba(11, 11, 12, 0.025);
+      padding: 10px 12px; display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .np-step:hover { border-color: var(--red); background: rgba(230, 57, 23, 0.05); }
+    .theme-dark .np-step { border-color: var(--light-rule); background: rgba(242, 240, 232, 0.03); }
+    .theme-dark .np-step:hover { border-color: var(--red); background: rgba(230, 57, 23, 0.09); }
+    .np-num { font: 700 11px var(--mono); color: var(--red); padding-top: 2px; }
+    .np-step strong { display: block; font-size: clamp(11.5px, 1vw, 14px); font-weight: 700; margin-bottom: 2px; }
+    .np-step p { margin: 0; font-size: clamp(10.5px, 0.86vw, 12.2px); line-height: 1.42; color: var(--ink-soft); }
+    .theme-dark .np-step p { color: var(--light-soft); }
+
+    .np-shot {
+      position: relative; min-height: 0; height: 100%;
+      border: 1px solid var(--ink-rule-strong); background: #0c0d11;
+      overflow: hidden; cursor: zoom-in; display: flex; align-items: center; justify-content: center;
+    }
+    .theme-dark .np-shot { border-color: var(--light-rule-strong); }
+    .np-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; transition: transform 0.24s ease; }
+    .np-shot.is-contain img { object-fit: contain; background: #0c0d11; }
+    .np-shot:hover img { transform: scale(1.015); }
+    .np-shot-stack { height: 100%; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .np-layers { display: flex; flex-direction: column; gap: 6px; }
+    .np-layer {
+      display: grid; grid-template-columns: 32px 92px 1fr; gap: 10px; align-items: center;
+      padding: 8px 11px; border: 1px solid var(--light-rule); background: rgba(242, 240, 232, 0.03);
+      font-size: clamp(10.5px, 0.88vw, 12.5px); cursor: default; transition: border-color 0.14s, background 0.14s;
+    }
+    .np-layer:hover { border-color: var(--red); background: rgba(230, 57, 23, 0.09); }
+    .np-layer.is-def { border-color: rgba(230, 57, 23, 0.6); background: rgba(230, 57, 23, 0.11); }
+    .np-lvl {
+      width: 24px; height: 24px; display: grid; place-items: center;
+      font: 700 11px var(--mono); background: var(--red); color: #fff;
+    }
+    .np-layer:not(.is-def) .np-lvl { background: rgba(242, 240, 232, 0.14); color: var(--light); }
+    .np-layer b { font-weight: 700; color: var(--light); }
+    .np-layer span { color: var(--light-soft); line-height: 1.32; }
+
+    .np-chameleon-grid {
+      height: 100%; min-height: 0;
+      display: grid; grid-template-columns: 1.45fr 1fr; grid-template-rows: 1fr 1fr; gap: 10px;
+    }
+    .np-ch-tile.is-lead { grid-row: span 2; }
+    .np-ch-tile {
+      position: relative; min-height: 0; overflow: hidden;
+      border: 1px solid var(--light-rule-strong); background: #0c0d11; cursor: zoom-in;
+    }
+    .np-ch-tile img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; transition: transform 0.24s ease; }
+    .np-ch-tile:hover img { transform: scale(1.02); }
+    .np-ch-tile .img-cap { background: linear-gradient(180deg, rgba(9, 9, 11, 0) 0%, rgba(9, 9, 11, 0.88) 45%, rgba(9, 9, 11, 0.96) 100%); color: #f2f0e8; }
+
+    .np-craft-grid {
+      height: 100%; min-height: 0;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 1fr 1fr; gap: 11px;
+    }
+    .np-craft-card {
+      border: 1px solid var(--ink-rule-strong); background: rgba(11, 11, 12, 0.025);
+      padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+      transition: border-color 0.14s, background 0.14s, transform 0.14s;
+    }
+    .np-craft-card:hover { border-color: var(--red); background: rgba(230, 57, 23, 0.045); transform: translateY(-2px); }
+    .np-craft-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .np-craft-top strong { font-size: clamp(12.5px, 1.05vw, 15px); font-weight: 800; letter-spacing: -0.02em; }
+    .np-craft-tag { font: 600 9.5px var(--mono); text-transform: uppercase; letter-spacing: 0.07em; color: var(--red); }
+    .np-craft-keep { font-size: clamp(10.5px, 0.86vw, 12.2px); line-height: 1.38; color: var(--ink); font-weight: 600; }
+    .np-craft-kill { font-size: clamp(10px, 0.82vw, 11.6px); line-height: 1.38; color: var(--ink-soft); }
+    .np-craft-chip {
+      margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--ink-rule);
+      font: 500 9.5px var(--mono); color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
   </style>
 </head>
 <body>
@@ -2169,7 +2283,296 @@
 
           <div class="f-foot">
             <span>Clanker Controller &middot; v0.3 &rarr; v1.0 Proposal</span>
-            <span>Press Home to restart &middot; Click 16 / 16 to jump</span>
+            <span>Press &rarr; for New Presentation &middot; Click folio to jump</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           17 · CHAPTER DIVIDER — NEW PRESENTATION
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="New presentation" data-theme="dark">
+        <div class="np-divider">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-right:92px">
+            <span class="kicker">Part II &middot; Live Breakthroughs &amp; Product Vision</span>
+            <span class="f-meta">Alex &amp; Jonas &middot; Added Today</span>
+          </div>
+
+          <div>
+            <h2 class="np-h1">New presentation<span class="dot-red">.</span></h2>
+            <p class="np-lead">Beyond chat text: a <strong style="color:var(--light)">Visual Wispr Flow</strong> where pointing, drawing, and spraying directly on AI-generated outputs creates an upward quality spiral &mdash; natively inside every professional tool.</p>
+          </div>
+
+          <div class="np-chips">
+            <button type="button" class="np-chip" data-jump="18"><span>18 &middot; THESIS</span><b>Visual Wispr Flow</b></button>
+            <button type="button" class="np-chip" data-jump="19"><span>19 &middot; SHIPPED</span><b>5-Level Detail &amp; Media</b></button>
+            <button type="button" class="np-chip" data-jump="20"><span>20 &middot; 3D + IDE</span><b>CAD Spray &amp; Native Hooks</b></button>
+            <button type="button" class="np-chip" data-jump="21"><span>21 &middot; SKINS</span><b>Chameleon Native UI</b></button>
+            <button type="button" class="np-chip" data-jump="22"><span>22 &middot; CRAFT</span><b>Winning AI Skeptics</b></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           18 · VISUAL WISPR FLOW & THE UPWARD SPIRAL
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Visual Wispr Flow" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">18 &middot; Interaction Thesis &middot; Shipped in v0.2 Today</div>
+              <h2 class="f-title">Visual Wispr Flow<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Point + Circle + Hold F9 &rarr; Click image to zoom</span>
+          </div>
+
+          <div class="f-body">
+            <div class="np-split">
+              <div class="np-col">
+                <div class="np-quote">Wispr Flow removed the friction of typing. Clanker removes the friction of explaining &mdash; without touching a single CLI harness.</div>
+                <div class="np-steps">
+                  <div class="np-step" tabindex="0" data-tip-k="Shipped Today · Quote-Reply" data-tip-t="Highlight Any Text → Right-Click Answer" data-tip-b="Select any sentence, code block, or paragraph — even 20 messages up — right-click Answer, and it docks into a Dynamic Island reply bud above the composer. Sends clean Markdown quotes understood by Claude, Codex, Gemini, and Copilot." data-tip-f="Zero copy-paste across all 4 providers">
+                    <span class="np-num">01</span>
+                    <div><strong>Highlight &rarr; Answer (Social-Style Quote Reply)</strong><p>Drag across any part of an AI wall of text, right-click <b>Answer</b>, and reply directly to that exact snippet.</p></div>
+                  </div>
+                  <div class="np-step" tabindex="0" data-tip-k="Shipped Today · Image Round-Trip" data-tip-t="Draw on Any AI Picture → <name>-edited.png" data-tip-b="Click the pen on any AI-sent picture, draw or type directly on it, and hit Done. Clanker attaches hero-card-edited.png without overwriting the original, plus a sidecar telling every agent the exact % bounding-box coordinates and original file path." data-tip-f="Before + After + % coords automatically">
+                    <span class="np-num">02</span>
+                    <div><strong>Draw on AI Pictures &rarr; <code>-edited.png</code> + Original Context</strong><p>Circle what’s wrong in 2 seconds. Every CLI automatically gets the edited file, unmarked original path, and exact <code>%</code> mark coordinates.</p></div>
+                  </div>
+                  <div class="np-step" tabindex="0" data-tip-k="Emergent Effect · Zero Harness Changes" data-tip-t="The Upward Input–Output Spiral" data-tip-b="LLMs mirror the precision of their inputs in-context. Sending marked-up pictures, exact quotes, and spoken 6-word F9 directions causes models to respond with tighter diffs and clearer visual renders — elevating output quality automatically." data-tip-f="Higher-signal input → better output">
+                    <span class="np-num">03</span>
+                    <div><strong>The Upward Spiral (Models Adapt In-Context)</strong><p>Better visual inputs make the model mirror that precision on the next turn &mdash; dramatically higher output quality with less user effort.</p></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="np-shot is-contain" style="background:#0d0e12;padding-bottom:26px" tabindex="0" data-zoom-src="/img/deck/quote-markup.png" data-zoom-title="Live v0.2 — Highlight-to-Answer Bud + hero-card-edited.png Markup Chip">
+                <img src="/img/deck/quote-markup.png" alt="Clanker Controller live quote-reply bud and hero-card-edited.png markup chip" style="object-position:center center" />
+                <div class="img-cap">Live Build &middot; Quote Bud + Marked-Up Image + Composer &middot; Click to Zoom</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Point at the artifact + hold F9 + speak 6 words &rarr; replaces 200 words of typing</span>
+            <span>Works identically across Claude, Codex, Gemini &amp; Copilot</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           19 · 5-LEVEL DETAIL CUTOFF, INLINE MEDIA & PROVIDER WIKI
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="5-Level Detail & Media" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">19 &middot; Information Density &amp; Rich Playback &middot; Shipped Today</div>
+              <h2 class="f-title">Every output, your cutoff<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Draggable 5-level rail + Living Provider Wiki &middot; Click shots to zoom</span>
+          </div>
+
+          <div class="f-body">
+            <div class="np-split">
+              <div class="np-col">
+                <div class="np-layers">
+                  <div class="np-layer" tabindex="0" data-tip-k="Level 1 · Minimal" data-tip-t="Pure Answer View (50-Message Scroll Mode)" data-tip-b="Hides all thoughts, tool rows, work bundles, and metadata. Keeps prose, code, inline images/audio/video/PDF/CSV players, blocking Approvals, and errors." data-tip-f="Drag rail to bottom (1)">
+                    <span class="np-lvl">1</span><b>Minimal</b><span>Answers, inline media players, approvals &amp; errors only.</span>
+                  </div>
+                  <div class="np-layer" tabindex="0" data-tip-k="Level 2 · Clean" data-tip-t="Milestones Without Tool Noise" data-tip-b="Adds collapsible Update Steps checklists and compact 1-line 'N steps' summary pills while keeping loose tool cards tucked away." data-tip-f="~28px per milestone">
+                    <span class="np-lvl">2</span><b>Clean</b><span>+ Update Steps checklists &amp; collapsed step counts.</span>
+                  </div>
+                  <div class="np-layer is-def" tabindex="0" data-tip-k="Level 3 · Balanced (Default)" data-tip-t="Clanker’s Default Cadence" data-tip-b="Adds calm Thought cards, syntax-tuned tool cards (dual-surface WCAG contrast), subagents, and Reveal-in-Dolphin file badges." data-tip-f="Default cutoff">
+                    <span class="np-lvl">3</span><b>Balanced</b><span>+ thoughts, tool cards, subagents &amp; inline diffs.</span>
+                  </div>
+                  <div class="np-layer" tabindex="0" data-tip-k="Level 4 · Detailed" data-tip-t="Auto-Unfold Every Work Bundle" data-tip-b="Automatically unfolds collapsed step bundles and reveals full tool durations, line counts, and timestamps — then re-folds cleanly when you slide back to 3." data-tip-f="Instant audit mode">
+                    <span class="np-lvl">4</span><b>Detailed</b><span>Unfolds step bundles + full durations &amp; metadata.</span>
+                  </div>
+                  <div class="np-layer" tabindex="0" data-tip-k="Level 5 · Everything" data-tip-t="Zero Information Lost + Living Wiki" data-tip-b="Reveals raw/flagged unrendered CLI events. Every unseen harness schema auto-syncs (keys & types only, zero secrets) into docs/provider-outputs-wiki.md." data-tip-f="Auto-tracked in provider-outputs-wiki.md">
+                    <span class="np-lvl">5</span><b>Everything</b><span>+ raw harness flags synced to <code>provider-outputs-wiki.md</code>.</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="np-shot-stack">
+                <div class="np-shot" tabindex="0" data-zoom-src="/img/deck/detail-rail.png" data-zoom-title="Live Right-Rail Draggable 5-Level Detail Slider (Level 5 · Everything)">
+                  <img src="/img/deck/detail-rail.png" alt="Live right-rail draggable 5-level detail slider" style="object-position:right center" />
+                  <div class="img-cap">Draggable 1&ndash;5 Rail &middot; Live CSS Filter</div>
+                </div>
+                <div class="np-shot is-contain" style="background:#0e1014;padding-bottom:24px" tabindex="0" data-zoom-src="/img/deck/inline-media.png" data-zoom-title="Live Inline Audio, Video, PDF & CSV Players inside Chat and Tool Cards">
+                  <img src="/img/deck/inline-media.png" alt="Inline audio, video, PDF, and CSV players in chat" />
+                  <div class="img-cap">Audio &middot; Video &middot; PDF &middot; CSV Inline</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Zero-copy media streaming via <code>asWebviewUri</code> + real-time CSS detail cutoff (&lt;1 ms)</span>
+            <span>Settings &amp; right-rail slider stay live-synced</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           20 · 3D CAD SPRAY BRUSH & NATIVE IDE HOOKS
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="CAD Spray & IDE Hooks" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">20 &middot; Hardware + Software &middot; Zero Tokens While Inspecting</div>
+              <h2 class="f-title">Painter to mechanic<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">3D Surface Brush Protocol + Native VS Code Surfaces</span>
+          </div>
+
+          <div class="f-body">
+            <div class="np-split">
+              <div class="np-col">
+                <div class="np-quote">Spray-paint the faulty rib on a 3D motor chassis &mdash; hand exact geometry + visuals back to the AI mechanic.</div>
+                <div class="np-steps">
+                  <div class="np-step" tabindex="0" data-tip-k="Channel 1 · Zero-Token Local Viewer" data-tip-t="100% Client-Side WebGL / WASM" data-tip-b="Orbit, section-cut, measure, inspect PCB layers, and paint strokes locally using Three.js + occt-import-js (OpenCASCADE WASM). Zero tokens spent until you hit Send." data-tip-f="0 idle token burn">
+                    <span class="np-num">01</span>
+                    <div><strong>Zero-Token Local 3D / PCB Inspection</strong><p>Orbit <code>.step</code> CAD assemblies, toggle <code>.kicad_pcb</code> layers, or inspect Lean 4 proofs locally before spending a single token.</p></div>
+                  </div>
+                  <div class="np-step" tabindex="0" data-tip-k="Channel 2 & 3 · Optimal AI Context Packet" data-tip-t="Multi-View Snapshots + Exact B-Rep Sidecar" data-tip-b="On Send, Clanker attaches: (1) your orbit view + auto face-normal close-up (zero occlusion), plus (2) exact B-Rep Face IDs, millimeter bounding box, surface normal, and nearest CAD script line (e.g. cad/chassis.py:L118)." data-tip-f="Vision intuition + exact CAD coordinates">
+                    <span class="np-num">02</span>
+                    <div><strong>4-Channel 3D Spray Context Packet</strong><p>Combines <code>iso_spray.png</code> + auto face-normal close-up with exact B-Rep Face IDs, <code>mm</code> bounds, and linked CAD script line.</p></div>
+                  </div>
+                  <div class="np-step" tabindex="0" data-tip-k="Core Audience · Software Engineers" data-tip-t="Native VS Code Surfaces (Zero Copy-Paste)" data-tip-b="Highlight code → right-click 'Add to Clanker Controller' (Ctrl+Alt+Shift+L) drops file:42–68 into the reply bud; Ctrl+. Quick Fix on red squiggles; right-click terminal stack traces & Git diffs." data-tip-f="Same Point → Direct loop for code">
+                    <span class="np-num">03</span>
+                    <div><strong>Native VS Code Editor Integration (Core Demographic)</strong><p>Code selection (<code>file:42–68</code>), <code>Ctrl+.</code> squiggle Quick Fix, terminal stack traces, and Git diff review land straight in the composer.</p></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="np-shot" style="background:#fff" tabindex="0" data-zoom-src="/img/hosts/onshape.png" data-zoom-title="Clanker Controller in Onshape: selected parts in, a feature out">
+                <img src="/img/hosts/onshape.png" alt="Onshape Part Studio with a Clanker Controller panel reading two selected parts" style="object-position:100% 0" />
+                <div class="img-cap" style="background:linear-gradient(180deg,transparent,rgba(9,9,11,0.9))">Select the parts, ask in one line &middot; Click to zoom</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>One single chat for CAD, PCB, firmware, FEA stress, Lean proofs, and documentation</span>
+            <span>Same spray/select pattern generalizes to KiCad nets &amp; PDF blueprints</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           21 · CHAMELEON NATIVE UI ACROSS HOST ENVIRONMENTS
+           ============================================================ -->
+      <section class="slide theme-dark" data-title="Chameleon Native UI" data-theme="dark">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">21 &middot; Beyond code editors</div>
+              <h2 class="f-title">Native in every room<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">Real host apps &middot; Click any to zoom</span>
+          </div>
+
+          <div class="f-body">
+            <div class="np-chameleon-grid">
+              <div class="np-ch-tile is-lead" tabindex="0" data-zoom-src="/img/hosts/blender.png" data-zoom-title="Clanker Controller in Blender 5.0: a sidebar add-on built from Blender's own widgets">
+                <img src="/img/hosts/blender.png" alt="Real Blender 5.0 window with a Clanker Controller sidebar tab" style="object-position:72% 20%" />
+                <div class="img-cap">Blender 5.0 &middot; real add-on in the sidebar, the answer lands as a modifier</div>
+              </div>
+              <div class="np-ch-tile" tabindex="0" data-zoom-src="/img/hosts/onshape.png" data-zoom-title="Clanker Controller in Onshape: a right-hand panel that reads the selected parts">
+                <img src="/img/hosts/onshape-crop.png" alt="Onshape Part Studio with a Clanker Controller panel" style="object-position:100% 0" />
+                <div class="img-cap">Onshape &middot; reads the selected parts, answers with a feature</div>
+              </div>
+              <div class="np-ch-tile" tabindex="0" data-zoom-src="/img/hosts/ableton.png" data-zoom-title="Clanker Controller in Ableton Live 12: a Max for Live device on the selected track">
+                <img src="/img/hosts/ableton-crop.png" alt="Ableton Live 12 with a Clanker Controller Max for Live device" style="object-position:0 100%" />
+                <div class="img-cap">Ableton Live 12 &middot; a device on the track, locked stems stay untouched</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Each host gets Clanker in its own controls, fonts and colours</span>
+            <span>Same loop everywhere: point at it, say what you want</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================
+           22 · CRAFT OVER SLOP — WINNING AI-SKEPTICAL PROFESSIONALS
+           ============================================================ -->
+      <section class="slide theme-paper" data-title="Craft Over Slop" data-theme="light">
+        <div class="frame">
+          <div class="f-head">
+            <div>
+              <div class="kicker">22 &middot; Positioning &amp; Go-To-Market &middot; Everyone, Not Just Coders</div>
+              <h2 class="f-title">Keep the taste. Kill the drudgery<span class="dot-red">.</span></h2>
+            </div>
+            <span class="f-meta">How Clanker wins people who hate AI slop &middot; Hover any field</span>
+          </div>
+
+          <div class="f-body">
+            <div class="np-craft-grid">
+              <div class="np-craft-card" tabindex="0" data-tip-k="DJ / Music Producer · Anti-AI-Music" data-tip-t="Zero AI-Generated Music — Pure Studio Assistant" data-tip-b="A DJ who hates AI music keeps 100% of the synth design, swing, and track selection. Drag-select 1:14–1:22 on the waveform to cut 48 Hz sub mud, de-ess vocal transients, and batch-tag 42 club WAVs with Rekordbox 8-bar intro cues." data-tip-f="Ableton / REAPER / Rekordbox MCP">
+                <div>
+                  <div class="np-craft-top"><strong>DJ &amp; Music Producer</strong><span class="np-craft-tag">0% AI Music</span></div>
+                  <p class="np-craft-keep">You own the groove, synth &amp; rebellion.</p>
+                  <p class="np-craft-kill">Controller cleans 48 Hz mud, de-esses takes &amp; preps Rekordbox cues.</p>
+                </div>
+                <div class="np-craft-chip">Waveform 1:14&ndash;1:22 &middot; Synth LOCKED</div>
+              </div>
+
+              <div class="np-craft-card" tabindex="0" data-tip-k="Product Design Engineer" data-tip-t="Whole Product in One Chat" data-tip-b="CAD assembly, 4-layer PCB, embedded C firmware, FEA stress table, industrial design CMF, and datasheet PDF — inspected locally at zero tokens, directed with the 3D surface spray brush." data-tip-f="FreeCAD / Blender / KiCad MCP">
+                <div>
+                  <div class="np-craft-top"><strong>Product Designer</strong><span class="np-craft-tag">CAD &middot; PCB</span></div>
+                  <p class="np-craft-keep">You own ergonomics, form &amp; architecture.</p>
+                  <p class="np-craft-kill">Controller thickens sprayed ribs, rebuilds STEP &amp; re-runs FEA.</p>
+                </div>
+                <div class="np-craft-chip">Faces #14&ndash;15 sprayed &middot; SF 1.63 &rarr; 2.4</div>
+              </div>
+
+              <div class="np-craft-card" tabindex="0" data-tip-k="Corporate & Litigation Lawyer" data-tip-t="Zero Swivel-Chair Between Redlines & Exhibits" data-tip-b="Highlights buried semantic shifts inside opposing counsel's DOCX redline, anchors directly to Bates-stamped PDF exhibits, and outputs clean Track Changes without breaking Word formatting." data-tip-f="Word Task Pane + PDF.js">
+                <div>
+                  <div class="np-craft-top"><strong>Trial &amp; Deal Lawyer</strong><span class="np-craft-tag">DOCX &middot; Bates</span></div>
+                  <p class="np-craft-keep">You own legal strategy &amp; negotiation.</p>
+                  <p class="np-craft-kill">Controller catches buried carve-outs &amp; verifies every Bates cite.</p>
+                </div>
+                <div class="np-craft-chip">&sect;8.2(b) diff &middot; DEF001234 p.14</div>
+              </div>
+
+              <div class="np-craft-card" tabindex="0" data-tip-k="Mathematician · Lean 4" data-tip-t="Visual Proof Trees Over Raw ASCII InfoView" data-tip-b="Paperproof-style nested KaTeX branches show where hypotheses enter and which subgoal still has 'sorry'. Click any open branch to delegate simp/linarith boilerplate while keeping the mathematical insight." data-tip-f="Lean 4 + KaTeX Proof Card">
+                <div>
+                  <div class="np-craft-top"><strong>Mathematician</strong><span class="np-craft-tag">Lean 4</span></div>
+                  <p class="np-craft-keep">You supply the theorem idea &amp; intuition.</p>
+                  <p class="np-craft-kill">Controller grinds 40 lines of <code>simp</code> / <code>linarith</code> boilerplate.</p>
+                </div>
+                <div class="np-craft-chip">Inductive branch &middot; 1 sorry &rarr; Answer</div>
+              </div>
+
+              <div class="np-craft-card" tabindex="0" data-tip-k="Architect & Civil Engineer" data-tip-t="Bluebeam-Style Markup Directly in Chat" data-tip-b="Circle a stair bulkhead directly on a blueprint PDF page using Clanker's bundled PDF.js + markup canvas; Controller checks egress width, updates door schedules, and generates the RFI packet." data-tip-f="Blueprint PDF + CSV Schedules">
+                <div>
+                  <div class="np-craft-top"><strong>Architect (AEC)</strong><span class="np-craft-tag">Blueprint</span></div>
+                  <p class="np-craft-keep">You shape the space, light &amp; material.</p>
+                  <p class="np-craft-kill">Controller turns redline clouds into RFIs &amp; synced schedules.</p>
+                </div>
+                <div class="np-craft-chip">Sheet A-204 cloud &middot; Egress 1.62 m</div>
+              </div>
+
+              <div class="np-craft-card" tabindex="0" data-tip-k="Policy Advisor & Journalist" data-tip-t="Structured Amendments, Maps & Hearing Quotes" data-tip-b="Diffs Akoma Ntoso legislative amendments against base law by section hierarchy, highlights impacted districts on GeoJSON maps, and pulls timestamped committee hearing quotes." data-tip-f="Akoma Ntoso XML + Audio + GeoJSON">
+                <div>
+                  <div class="np-craft-top"><strong>Policy &amp; Press</strong><span class="np-craft-tag">Statutes</span></div>
+                  <p class="np-craft-keep">You set the editorial &amp; political line.</p>
+                  <p class="np-craft-kill">Controller diffs every amendment, map district &amp; hearing quote.</p>
+                </div>
+                <div class="np-craft-chip">Amendment 19 &sect;14(3) &middot; 42:18 verified</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="f-foot">
+            <span>Clanker Controller &middot; Visual Wispr Flow for Software, Hardware &amp; Every Craft</span>
+            <span>Interactive Atlas: <code>npm run ui:atlas</code> &middot; Press Home to restart</span>
           </div>
         </div>
       </section>
