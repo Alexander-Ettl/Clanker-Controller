@@ -499,6 +499,53 @@
     .mm .comp-pop-item.is-active { background: var(--sel); }
     .mm .comp-pop-item .chk { margin-left: auto; color: var(--ink-soft); }
     .mm-sub { display: block; font-size: 11px; color: var(--mute); }
+
+    /* Composer taskbar (matches v0.2, 2026-11-29): + fixed left, send fixed right, two ends of pins between them.
+       The left end takes the free room; the right end hugs send. Each scrolls under faded edges; nothing wraps. */
+    .composer-bar { position: relative; justify-content: flex-start; gap: 4px; }
+    .composer-bar > #plusBtn, .composer-bar > .stop-circle { flex: none; }
+    .comp-strip { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 1 0; padding: 3px; margin: -3px -1px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+      mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l, 0px), #000 calc(100% - var(--fade-r, 0px)), transparent 100%); }
+    .comp-strip::-webkit-scrollbar { display: none; }
+    .comp-strip.fade-start { --fade-l: 18px; }
+    .comp-strip.fade-end { --fade-r: 18px; }
+    .comp-strip-end { flex: 0 1 auto; max-width: 60%; }
+    .composer-bar:not(.has-end):not(.is-reordering) .comp-strip-end { display: none; }
+    .composer-bar.is-reordering .comp-strip-end { min-width: 40px; min-height: 30px; border-radius: 15px; background: var(--hover-bg); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+    .comp-strip [data-pin] { flex: none; }
+    .comp-strip .is-unpinned { display: none !important; }
+    .comp-strip .is-dragging { transform: scale(1.08); background: var(--hover-bg); color: var(--ink); z-index: 1; }
+    .composer-bar.is-reordering, .composer-bar.is-reordering * { cursor: grabbing; }
+    .composer-bar > .comp-pop { left: var(--pop-x, 0px); }
+    .composer-bar > .subagent-pop { left: var(--pop-x, 0px); }
+    .subagent-pop.is-shown { opacity: 1; transform: none; pointer-events: auto; }
+    #polishBtn.is-busy svg { animation: pulse-polish 0.6s ease-in-out infinite alternate; }
+    @keyframes pulse-polish { to { opacity: 0.45; transform: scale(0.9); } }
+
+    /* Pinned skills: their icon, or a two-letter abbreviation, in the same circle as every tool; names optional. */
+    .skill-mark { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
+    .skill-mark svg { width: 15px; height: 15px; }
+    .skill-mark.is-mono { width: 18px; height: 15px; border: 1.3px solid currentColor; border-radius: 5px; font: 700 7.5px/1 var(--sans); letter-spacing: 0.02em; }
+    .pin-skill { width: auto; min-width: 28px; padding: 0 6px; border-radius: 14px; gap: 6px; display: inline-flex; align-items: center; justify-content: center; }
+    .pin-skill .pin-name { display: none; font: 500 12.5px var(--sans); white-space: nowrap; }
+    .composer-bar.show-names .pin-skill { padding: 0 10px 0 7px; }
+    .composer-bar.show-names .pin-skill .pin-name { display: inline; }
+    .pin-skill[aria-pressed="true"] { background: color-mix(in srgb, var(--claude) 18%, transparent); color: var(--ink); }
+
+    /* + menu: the directory of everything, each row with the project pushpin; pinned is filled cyan. */
+    .plus-pop { min-width: 296px; max-height: min(460px, 70vh); overflow-y: auto; }
+    .plus-row { position: relative; }
+    .plus-row > .comp-pop-item { padding-right: 38px; }
+    .plus-row .pi-ic { width: 16px; display: grid; place-items: center; color: var(--ink-soft); flex: none; }
+    .plus-row .pi-ic svg { width: 14px; height: 14px; }
+    .plus-row .pi-sub { margin-left: 6px; font-weight: 400; color: var(--mute); }
+    .plus-pin { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--mute); opacity: 0.55; display: grid; place-items: center; cursor: pointer; transition: opacity 0.14s, background 0.14s, color 0.14s; }
+    .plus-pin svg { width: 14px; height: 14px; }
+    .plus-row:hover .plus-pin { opacity: 1; color: var(--ink-soft); }
+    .plus-pin:hover { background: var(--hover-bg); color: var(--ink); }
+    .plus-pin[aria-pressed="true"] { opacity: 1; color: #64d2ff; background: rgba(100, 210, 255, 0.14); }
+    html.theme-light .plus-pin[aria-pressed="true"] { color: #007dad; background: rgba(0, 125, 173, 0.1); }
+    .plus-pin[aria-pressed="true"] .pin-head { fill: currentColor; fill-opacity: 0.85; }
     .mm-verify { display: flex; align-items: center; gap: 10px; padding: 8px 9px 5px; border-top: 1px solid var(--hairline); margin-top: 4px; font-size: 12.5px; }
     .mm-verify small { display: block; color: var(--mute); font-size: 11px; }
 
@@ -825,59 +872,48 @@
           <div class="comp-quote" id="compQuote" hidden></div>
           <div class="comp-chips" id="composerChips" hidden></div>
           <textarea class="composer-input" id="composerInput" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
-          <div class="composer-bar">
-            <div class="comp-left">
-              <div class="comp-pop-anchor">
-                <button class="icon-btn" id="plusBtn" type="button" title="Skills, files and MCP" aria-haspopup="menu" aria-expanded="false">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
-                </button>
-                <div class="comp-pop" id="plusPop" role="menu" hidden>
-                  <div class="comp-pop-head">Favorite skills</div>
-                  <button class="comp-pop-item" type="button" data-skill="web-frontend-design" data-skill-label="Front-End Design"><span>Front-End Design</span><small>Skill</small></button>
-                  <button class="comp-pop-item" type="button" data-skill="cad-review" data-skill-label="3D CAD Review"><span>3D CAD Review</span><small>Skill</small></button>
-                  <button class="comp-pop-item" type="button" data-skill="ship-check" data-skill-label="Ship Check"><span>Ship Check</span><small>Skill</small></button>
-                  <div class="comp-pop-sep"></div>
-                  <button class="comp-pop-item" type="button" data-plus-act="attach-obj"><span>Attach takt-r1-enclosure.obj</span><small>3D OBJ</small></button>
-                  <button class="comp-pop-item" type="button" data-plus-act="mcp"><span>Add MCP server…</span><small>Tools</small></button>
-                  <button class="comp-pop-item" type="button" data-plus-act="plugins"><span>Plugins &amp; MCPs…</span><small>All CLIs</small></button>
-                </div>
-              </div>
-              <div class="comp-pop-anchor">
-                <button class="model-pick" type="button" id="modelPick" aria-haspopup="listbox" aria-expanded="false">
-                  <span id="modelPickIcon"></span>
-                  <span id="modelPickLabel">Claude Sonnet High</span>
-                  <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg>
-                </button>
-                <div class="comp-pop mm" id="modelPop" role="listbox" hidden></div>
-              </div>
-              <div class="subagent-wrap" id="subagentWrap">
+          <div class="composer-bar" id="composerBar">
+            <button class="icon-btn" id="plusBtn" type="button" title="Tools, skills and files" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            </button>
+            <!-- The bar is a taskbar: pins gather at two ends, from + rightwards and against send. Drag across the gap to switch ends. -->
+            <div class="comp-strip" id="stripLeft" role="toolbar" aria-label="Pinned tools. Drag, or Alt+Arrow keys, to reorder">
+              <button class="model-pick" type="button" id="modelPick" data-pin="model" aria-haspopup="listbox" aria-expanded="false">
+                <span id="modelPickIcon"></span>
+                <span id="modelPickLabel">Claude Sonnet High</span>
+                <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg>
+              </button>
+              <div class="subagent-wrap" id="subagentWrap" data-pin="agents">
                 <button class="subagent-pick" type="button" id="subagentPick" title="Background agents">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/></svg>
                   <span id="subagentCount">2</span>
                   <span class="sa-dot" aria-hidden="true"></span>
                 </button>
-                <div class="subagent-pop" id="subagentPop"></div>
               </div>
-              <div class="comp-pop-anchor">
-                <button class="perm-chip" type="button" id="permPick" title="Permissions" aria-haspopup="listbox">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5.5" cy="10.5" r="3"/><path d="M7.7 8.3 13 3M11 5l1.6 1.6M9.6 6.4l1.2 1.2"/></svg>
-                  <span id="permLabel">Full Access</span>
-                </button>
-                <div class="comp-pop" id="permPop" role="listbox" hidden style="min-width:220px"></div>
-              </div>
-            </div>
-            <div class="comp-right">
-              <button class="icon-btn" type="button" id="schedBtn" title="Send at the next usage reset" aria-pressed="false">
+              <button class="perm-chip" type="button" id="permPick" data-pin="perm" title="Permissions" aria-haspopup="listbox">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5.5" cy="10.5" r="3"/><path d="M7.7 8.3 13 3M11 5l1.6 1.6M9.6 6.4l1.2 1.2"/></svg>
+                <span id="permLabel">Full Access</span>
+              </button>
+              <button class="icon-btn" type="button" id="schedBtn" data-pin="schedule" title="Send at the next usage reset" aria-pressed="false">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8.5" r="5.2"/><path d="M8 5.6v3l2 1.3"/></svg>
               </button>
-              <button class="icon-btn" type="button" id="queueBtn" title="Queue instead of steering (Shift+Enter)" aria-pressed="false">
+              <button class="icon-btn" type="button" id="polishBtn" data-pin="polish" title="Format with LLM">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 3.75h11M2.5 7.75h7M2.5 11.75h4"/><path d="M12 8.5c.84 2.16.84 2.16 3 3-2.16.84-2.16.84-3 3-.84-2.16-.84-2.16-3-3 2.16-.84 2.16-.84 3-3z" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <button class="icon-btn" type="button" id="queueBtn" data-pin="queue" title="Queue instead of steering (Shift+Enter)" aria-pressed="false">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 4h8M2.5 8h8M2.5 12h5M12.5 9.5v4M10.5 11.5h4"/></svg>
               </button>
-              <button class="icon-btn" type="button" id="micBtn" title="Dictate (F9)">
+              <button class="icon-btn" type="button" id="micBtn" data-pin="mic" title="Dictate (F9)">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="6" y="2.5" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/></svg>
               </button>
-              <button class="stop-circle" type="button" title="Stop"><i></i></button>
             </div>
+            <div class="comp-strip comp-strip-end" id="stripRight" role="toolbar" aria-label="Pinned tools next to send"></div>
+            <button class="stop-circle" type="button" title="Stop"><i></i></button>
+            <!-- Menus live on the bar, outside the scrolling strips, so nothing clips them. -->
+            <div class="comp-pop plus-pop" id="plusPop" role="menu" hidden></div>
+            <div class="comp-pop mm" id="modelPop" role="listbox" hidden></div>
+            <div class="comp-pop" id="permPop" role="listbox" hidden style="min-width:220px"></div>
+            <div class="subagent-pop" id="subagentPop"></div>
           </div>
         </div>
       </div>
@@ -1327,6 +1363,7 @@
     function renderComposerChips() {
       const wrap = $('composerChips');
       wrap.hidden = !composerAttachments.length;
+      document.querySelectorAll('#composerBar .pin-skill').forEach((el) => el.setAttribute('aria-pressed', String(composerAttachments.some((c) => c.skill === el.dataset.pin.slice(6)))));
       wrap.innerHTML = composerAttachments.map((item, i) => `<span class="comp-chip${item.file ? ' is-file' : ''}"${item.cadUrl ? ` data-open-cad="${i}" style="cursor:pointer"` : ''}>${item.thumb ? `<img src="${esc(item.thumb)}" alt="" />` : ''}<span>${esc(item.label)}${item.note ? ` <small>${esc(item.note)}</small>` : ''}</span><button type="button" data-rm-chip="${i}" aria-label="Remove">&times;</button></span>`).join('');
       wrap.querySelectorAll('[data-rm-chip]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); composerAttachments.splice(Number(b.dataset.rmChip), 1); renderComposerChips(); }));
       wrap.querySelectorAll('[data-open-cad]').forEach((chip) => chip.addEventListener('click', () => { const it = composerAttachments[Number(chip.dataset.openCad)]; if (it?.cadUrl) openCadLightbox(it.cadUrl, it.name || it.label); }));
@@ -1341,6 +1378,15 @@
 
     function closePops() {
       for (const [pop, btn] of [['plusPop', 'plusBtn'], ['modelPop', 'modelPick'], ['permPop', 'permPick']]) { $(pop).hidden = true; $(btn).setAttribute('aria-expanded', 'false'); }
+    }
+    // A menu opens over its button; with the button unpinned or scrolled out of view, over +.
+    function placePop(pop, btn) {
+      const bar = $('composerBar').getBoundingClientRect();
+      let anchor = btn;
+      const box = btn.getBoundingClientRect(), strip = btn.parentElement.getBoundingClientRect();
+      if (!btn.offsetParent || (btn.closest('.comp-strip') && (box.right <= strip.left + 4 || box.left >= strip.right - 4))) anchor = $('plusBtn');
+      const left = anchor.getBoundingClientRect().left - bar.left;
+      pop.style.setProperty('--pop-x', `${Math.max(0, Math.min(left, bar.width - pop.offsetWidth))}px`);
     }
     function renderModelPop() {
       const pop = $('modelPop');
@@ -1372,29 +1418,15 @@
       if (!willOpen) return;
       render?.();
       $(pop).hidden = false;
+      placePop($(pop), $(btn));
       $(btn).setAttribute('aria-expanded', 'true');
     }
     function wireComposer() {
       const input = $('composerInput');
-      $('plusBtn').addEventListener('click', (e) => { e.stopPropagation(); togglePop('plusPop', 'plusBtn'); });
+      $('plusBtn').addEventListener('click', (e) => { e.stopPropagation(); togglePop('plusPop', 'plusBtn', renderPlusPop); });
       $('modelPick').addEventListener('click', (e) => { e.stopPropagation(); togglePop('modelPop', 'modelPick', renderModelPop); });
       $('permPick').addEventListener('click', (e) => { e.stopPropagation(); togglePop('permPop', 'permPick', renderPermPop); });
       for (const id of ['schedBtn', 'queueBtn']) $(id).addEventListener('click', (e) => { const b = e.currentTarget; b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); });
-      $('plusPop').querySelectorAll('[data-skill]').forEach((b) => b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const prefix = `/${b.dataset.skill} `;
-        if (!input.value.startsWith(prefix)) input.value = prefix + input.value.trimStart();
-        addComposerChip({ label: `Skill · ${b.dataset.skillLabel}` });
-        closePops();
-      }));
-      $('plusPop').querySelectorAll('[data-plus-act]').forEach((b) => b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const act = b.dataset.plusAct;
-        if (act === 'attach-obj') addComposerChip({ label: 'takt-r1-enclosure.obj', name: 'takt-r1-enclosure.obj', cadUrl: '/assets/takt-r1-enclosure.obj' });
-        else if (act === 'mcp') addComposerChip({ label: 'MCP · figma-mcp + kicad-mcp' });
-        else addComposerChip({ label: 'Plugins · cad-export' });
-        closePops();
-      }));
       const send = () => {
         const text = input.value.trim();
         if (!text && !composerAttachments.length) return;
@@ -1423,8 +1455,184 @@
       });
       document.querySelector('.stop-circle').addEventListener('click', (e) => { e.stopPropagation(); send(); });
       $('subagentPick').addEventListener('click', (e) => { e.stopPropagation(); openSheet('agents'); });
-      document.addEventListener('click', (e) => { if (!e.target.closest('.comp-pop-anchor')) closePops(); });
+      document.addEventListener('click', (e) => { if (!e.target.closest('.comp-pop, #plusBtn, #modelPick, #permPick')) closePops(); });
+      $('polishBtn').addEventListener('click', () => {
+        const b = $('polishBtn');
+        if (!input.value.trim() || b.classList.contains('is-busy')) return;
+        b.classList.add('is-busy');
+        setTimeout(() => { input.value = input.value.replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase()); b.classList.remove('is-busy'); }, 700);
+      });
+      // Background agents: hover shows the list (the popover sits on the bar, so the scrolling strip cannot clip it).
+      let saTimer = 0;
+      const saShow = () => { clearTimeout(saTimer); const pop = $('subagentPop'); if (!pop.innerHTML) return; pop.classList.add('is-shown'); placePop(pop, $('subagentPick')); };
+      const saHide = () => { saTimer = setTimeout(() => $('subagentPop').classList.remove('is-shown'), 220); };
+      for (const el of [$('subagentWrap'), $('subagentPop')]) { el.addEventListener('mouseenter', saShow); el.addEventListener('mouseleave', saHide); }
+      wireTaskbar();
     }
+
+    // ---------- Composer taskbar (the same model as v0.2's composer) ----------
+    // The + menu lists every composer control, action and skill with a pin; pins sit at the left end (from +) or the right end
+    // (against send). Drag an item across the gap, or Alt+Left/Right past an end, to move it. Kept in localStorage.
+    const PIN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>';
+    const TB_ICONS = {
+      file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5H4.8A1.3 1.3 0 0 0 3.5 3.8v8.4a1.3 1.3 0 0 0 1.3 1.3h6.4a1.3 1.3 0 0 0 1.3-1.3V5.5z"/><path d="M9.5 2.5v3h3"/></svg>',
+      mcp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/></svg>',
+      plugin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.25 9v4.5M9 11.25h4.5"/></svg>',
+      frontend: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="2.2"/><path d="M2.2 5.8h11.6M6.2 5.8v7.6"/><circle cx="10.1" cy="9.6" r="1.4"/></svg>',
+      testing: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 13 4.3v3.8c0 3-2 5.1-5 6-3-.9-5-3-5-6V4.3z"/><path d="m5.8 8.2 1.6 1.6 3-3.2"/></svg>',
+    };
+    const TB_ACTIONS = [
+      { id: 'attach-obj', label: 'Attach takt-r1-enclosure.obj', icon: TB_ICONS.file, run: () => addComposerChip({ label: 'takt-r1-enclosure.obj', name: 'takt-r1-enclosure.obj', cadUrl: '/assets/takt-r1-enclosure.obj' }) },
+      { id: 'mcp', label: 'Add MCP server…', icon: TB_ICONS.mcp, run: () => addComposerChip({ label: 'MCP · figma-mcp + kicad-mcp' }) },
+      { id: 'plugins', label: 'Plugins & MCPs…', sub: '2 MCP · 1 plugin', icon: TB_ICONS.plugin, run: () => addComposerChip({ label: 'Plugins · cad-export' }) },
+    ];
+    const TB_SKILLS = [
+      { name: 'web-frontend-design', icon: TB_ICONS.frontend },
+      { name: 'cad-review' },
+      { name: 'ship-check', icon: TB_ICONS.testing },
+      { name: 'anki-deck-builder' },
+    ];
+    const TB_CONTROLS = { model: 'modelPick', agents: 'subagentWrap', perm: 'permPick', schedule: 'schedBtn', polish: 'polishBtn', queue: 'queueBtn', mic: 'micBtn' };
+    const TB_DEFAULT = { left: ['model', 'agents', 'skill:web-frontend-design'], right: ['mic'], names: false };
+    let tb = (() => { try { const v = JSON.parse(localStorage.getItem('atlas.composerLayout') || 'null'); if (Array.isArray(v?.left) && Array.isArray(v?.right)) return v; } catch {} return structuredClone(TB_DEFAULT); })();
+    const tbSave = () => { try { localStorage.setItem('atlas.composerLayout', JSON.stringify(tb)); } catch {} };
+    const tbPinned = (id) => tb.left.includes(id) || tb.right.includes(id);
+    const tbAbbr = (name) => { const w = name.split(/[-_\s.]+/).filter((x) => x && !/^\d+$/.test(x)); return w.length > 1 ? (w[0][0] + w[1][0]).toUpperCase() : (w[0] || '?').slice(0, 2).replace(/^./, (c) => c.toUpperCase()); };
+    const tbMark = (name) => { const sk = TB_SKILLS.find((x) => x.name === name); return sk?.icon ? `<span class="skill-mark">${sk.icon}</span>` : `<span class="skill-mark is-mono">${esc(tbAbbr(name))}</span>`; };
+    const tbHas = (name) => composerAttachments.some((c) => c.skill === name);
+    function tbElement(id) {
+      if (TB_CONTROLS[id]) return $(TB_CONTROLS[id]);
+      let el = [...document.querySelectorAll('#composerBar .tb-made')].find((x) => x.dataset.pin === id);
+      if (el) return el;
+      el = document.createElement('button');
+      el.type = 'button'; el.className = 'icon-btn tb-made'; el.dataset.pin = id;
+      if (id.startsWith('skill:')) {
+        const name = id.slice(6);
+        el.classList.add('pin-skill');
+        el.innerHTML = `${tbMark(name)}<span class="pin-name">${esc(name)}</span>`;
+        el.title = `Use skill ${name}`;
+        el.addEventListener('click', () => {
+          if (tbHas(name)) { composerAttachments.splice(composerAttachments.findIndex((c) => c.skill === name), 1); renderComposerChips(); }
+          else addComposerChip({ label: `Skill · ${name}`, skill: name });
+        });
+      } else {
+        const act = TB_ACTIONS.find((a) => a.id === id);
+        if (!act) return null;
+        el.innerHTML = act.icon; el.title = act.label.replace(/…$/, ''); el.setAttribute('aria-label', el.title);
+        el.addEventListener('click', act.run);
+      }
+      return el;
+    }
+    function tbApply() {
+      const all = [...tb.left, ...tb.right];
+      document.querySelectorAll('#composerBar .tb-made').forEach((el) => { if (!all.includes(el.dataset.pin)) el.remove(); });
+      const put = (strip, id) => { const el = tbElement(id); if (!el) return; el.classList.toggle('is-unpinned', !all.includes(id)); strip.append(el); };
+      tb.left.forEach((id) => put($('stripLeft'), id));
+      Object.keys(TB_CONTROLS).filter((id) => !all.includes(id)).forEach((id) => put($('stripLeft'), id));
+      tb.right.forEach((id) => put($('stripRight'), id));
+      $('composerBar').classList.toggle('has-end', tb.right.length > 0);
+      $('composerBar').classList.toggle('show-names', Boolean(tb.names));
+      document.querySelectorAll('#plusPop .plus-pin').forEach((p) => p.setAttribute('aria-pressed', String(tbPinned(p.dataset.pin))));
+      tbFades();
+    }
+    function tbFades() {
+      for (const strip of [$('stripLeft'), $('stripRight')]) {
+        const max = strip.scrollWidth - strip.clientWidth;
+        strip.classList.toggle('fade-start', max > 1 && strip.scrollLeft > 1);
+        strip.classList.toggle('fade-end', max > 1 && strip.scrollLeft < max - 1);
+      }
+    }
+    function tbSetPinned(id, on) {
+      tb.left = tb.left.filter((x) => x !== id); tb.right = tb.right.filter((x) => x !== id);
+      if (on) tb.left.push(id);
+      tbApply(); tbSave();
+    }
+    function renderPlusPop() {
+      const pin = (id, label) => `<button class="plus-pin" type="button" data-pin="${esc(id)}" aria-pressed="${tbPinned(id)}" title="${tbPinned(id) ? 'Unpin' : 'Pin'} ${esc(label)} ${tbPinned(id) ? 'from' : 'to'} the composer" aria-label="Pin ${esc(label)}">${PIN_SVG}</button>`;
+      const row = (id, icon, label, sub, data) => `<div class="plus-row"><button class="comp-pop-item" type="button" ${data}><span class="pi-ic">${icon}</span><span>${esc(label)}${sub ? `<span class="pi-sub">${esc(sub)}</span>` : ''}</span></button>${pin(id, label)}</div>`;
+      const svgOf = (id) => $(TB_CONTROLS[id]).querySelector('svg')?.outerHTML || '';
+      const count = (ids) => { const n = ids.filter(tbPinned).length; return n ? `<span style="float:right;text-transform:none;letter-spacing:0">${n} pinned</span>` : ''; };
+      const controls = [
+        ['model', $('modelPickIcon').innerHTML || '✦', 'Model', $('modelPickLabel').textContent],
+        ['perm', svgOf('perm'), 'Permissions', $('permLabel').textContent],
+        ['schedule', svgOf('schedule'), 'Schedule send', $('schedBtn').getAttribute('aria-pressed') === 'true' ? 'At reset' : ''],
+        ['polish', svgOf('polish'), 'Format with LLM', ''],
+        ['queue', svgOf('queue'), 'Queue instead of steering', ''],
+        ['mic', svgOf('mic'), 'Dictate', ''],
+        ['agents', svgOf('agents'), 'Agents', `${$('subagentCount').textContent} running`],
+      ];
+      $('plusPop').innerHTML = `<div class="comp-pop-head">Composer${count(controls.map((c) => c[0]))}</div>`
+        + controls.map(([id, icon, label, sub]) => row(id, icon, label, sub, `data-run-control="${id}"`)).join('')
+        + `<div class="comp-pop-sep"></div><div class="comp-pop-head">Attach &amp; CLI tools${count(TB_ACTIONS.map((a) => a.id))}</div>`
+        + TB_ACTIONS.map((a) => row(a.id, a.icon, a.label, a.sub, `data-run-action="${a.id}"`)).join('')
+        + `<div class="comp-pop-sep"></div><div class="comp-pop-head">Skills${count(TB_SKILLS.map((k) => `skill:${k.name}`))}</div>`
+        + [...TB_SKILLS].sort((a, b) => tbPinned(`skill:${b.name}`) - tbPinned(`skill:${a.name}`)).map((k) => row(`skill:${k.name}`, tbMark(k.name), k.name, '', `data-run-skill="${esc(k.name)}"`)).join('');
+      $('plusPop').querySelectorAll('.plus-pin').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); tbSetPinned(b.dataset.pin, !tbPinned(b.dataset.pin)); renderPlusPop(); }));
+      $('plusPop').querySelectorAll('[data-run-control]').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation(); closePops();
+        const id = b.dataset.runControl;
+        if (id === 'model') togglePop('modelPop', 'modelPick', renderModelPop);
+        else if (id === 'perm') togglePop('permPop', 'permPick', renderPermPop);
+        else if (id === 'agents') openSheet('agents');
+        else $(TB_CONTROLS[id]).click();
+      }));
+      $('plusPop').querySelectorAll('[data-run-action]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); closePops(); TB_ACTIONS.find((a) => a.id === b.dataset.runAction).run(); }));
+      $('plusPop').querySelectorAll('[data-run-skill]').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation(); closePops();
+        const name = b.dataset.runSkill;
+        if (!tbHas(name)) addComposerChip({ label: `Skill · ${name}`, skill: name });
+      }));
+    }
+    function wireTaskbar() {
+      const bar = $('composerBar'), L = $('stripLeft'), R = $('stripRight');
+      let drag = null, swallow = 0;
+      const shown = (strip) => [...strip.children].filter((el) => el.dataset.pin && el.offsetParent && tbPinned(el.dataset.pin));
+      function reorder(left, right) {
+        const before = new Map([...shown(L), ...shown(R)].map((el) => [el, el.getBoundingClientRect().left]));
+        const vis = new Set([...left, ...right]);
+        const hidden = (list) => list.filter((id) => !vis.has(id));
+        tb.left = [...left, ...hidden(tb.left)]; tb.right = [...right, ...hidden(tb.right)];
+        const focused = document.activeElement;
+        tbApply();
+        if (focused?.isConnected) focused.focus({ preventScroll: true });
+        for (const [el, x] of before) { const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5 && !el.classList.contains('is-dragging')) el.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }); }
+      }
+      for (const strip of [L, R]) {
+        strip.addEventListener('pointerdown', (e) => { const item = e.button === 0 && e.target.closest('[data-pin]'); if (item && tbPinned(item.dataset.pin)) drag = { item, id: item.dataset.pin, x: e.clientX, pid: e.pointerId, moved: false }; });
+        strip.addEventListener('click', (e) => { if (performance.now() < swallow) { e.stopImmediatePropagation(); e.preventDefault(); swallow = 0; } }, true);
+        strip.addEventListener('wheel', (e) => { if (strip.scrollWidth <= strip.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; e.preventDefault(); strip.scrollLeft += e.deltaY; }, { passive: false });
+        strip.addEventListener('scroll', tbFades, { passive: true });
+      }
+      window.addEventListener('pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.pid) return;
+        if (!drag.moved) { if (Math.abs(e.clientX - drag.x) < 6) return; drag.moved = true; drag.item.classList.add('is-dragging'); bar.classList.add('is-reordering'); try { drag.item.setPointerCapture(e.pointerId); } catch {} }
+        const toRight = e.clientX >= R.getBoundingClientRect().left - 6;
+        const strip = toRight ? R : L;
+        const others = shown(strip).filter((el) => el !== drag.item);
+        let i = others.findIndex((el) => { const r = el.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
+        if (i < 0) i = others.length;
+        const ids = others.map((el) => el.dataset.pin); ids.splice(i, 0, drag.id);
+        const rest = (s) => shown(s).map((el) => el.dataset.pin).filter((id) => id !== drag.id);
+        const [left, right] = toRight ? [rest(L), ids] : [ids, rest(R)];
+        if ([...left, '|', ...right].join() !== [...shown(L), '|', ...shown(R)].map((x) => x.dataset?.pin ?? x).join()) reorder(left, right);
+      });
+      const end = (e) => { if (!drag || e.pointerId !== drag.pid) return; const moved = drag.moved; drag.item.classList.remove('is-dragging'); drag = null; if (!moved) return; bar.classList.remove('is-reordering'); swallow = performance.now() + 400; tbApply(); tbSave(); };
+      window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+      bar.addEventListener('keydown', (e) => {
+        const item = e.target.closest?.('[data-pin]');
+        if (!e.altKey || !item || !tbPinned(item.dataset.pin) || !['ArrowLeft', 'ArrowRight'].includes(e.key) || item.closest('#plusPop')) return;
+        e.preventDefault();
+        const seq = [...shown(L).map((x) => x.dataset.pin), '|', ...shown(R).map((x) => x.dataset.pin)];
+        const from = seq.indexOf(item.dataset.pin), to = Math.max(0, Math.min(seq.length - 1, from + (e.key === 'ArrowLeft' ? -1 : 1)));
+        if (from === to) return;
+        seq.splice(to, 0, ...seq.splice(from, 1));
+        const g = seq.indexOf('|');
+        reorder(seq.slice(0, g), seq.slice(g + 1)); item.focus(); tbSave();
+      });
+      window.addEventListener('resize', tbFades);
+      tbApply();
+    }
+    window.setSkillNames = (on) => { tb.names = Boolean(on); tbApply(); tbSave(); };
     function syncComposer(scene) {
       const live = VIEW === 'empty' || VIEW === 'media' ? null : scene.live;
       const stop = document.querySelector('.stop-circle');
@@ -1679,7 +1887,8 @@
         ]),
         grp('Behaviour', [
           row('System prompt', 'Added to every turn, for every model', S.btn('Edit')),
-          row('Skills', '12 installed · 4 favorites in the + menu', S.btn('Manage')),
+          row('Skills', '12 installed · pin any of them from the + menu', S.btn('Manage')),
+          row('Show skill names in composer', 'Icon only, like a taskbar, or icon and name', `<button class="tg" type="button" role="switch" data-skill-names aria-checked="${Boolean(tb.names)}" aria-label="Show skill names in composer"></button>`),
           row('Used today', 'Claude 2h 14m · Codex 48m · Gemini 12m', ''),
         ]),
       ],
@@ -1739,6 +1948,7 @@
       sheet.addEventListener('click', (e) => {
         const tg = e.target.closest('.tg');
         if (tg) tg.setAttribute('aria-checked', String(tg.getAttribute('aria-checked') !== 'true'));
+        if (tg?.hasAttribute('data-skill-names')) window.setSkillNames(tg.getAttribute('aria-checked') === 'true');
         const segBtn = e.target.closest('.seg button');
         if (segBtn) segBtn.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === segBtn)));
         if (segBtn?.dataset.themePick) { if ((segBtn.dataset.themePick === 'light') !== isLight) toggleTheme(); }
