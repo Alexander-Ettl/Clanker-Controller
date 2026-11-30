@@ -1,7 +1,7 @@
 'use strict';
 
 const { MODEL_CATALOG, quotaFor: catalogQuotaFor } = require('./model-catalog.js');
-const { categoryFitScore } = require('./model-benchmarks.js');
+const { benchmarkFocus, categoryFitScore } = require('./model-benchmarks.js');
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const quotaFor = (model, quotas) => catalogQuotaFor(quotas, model);
 function lowQuota(entry) {
@@ -37,9 +37,10 @@ function inferCategory(prompt) {
 // falling back to effort-distance for unknown models.
 function fallback(prompt, models, quotas) {
   const { purpose, difficulty } = inferCategory(prompt);
+  const focus = benchmarkFocus(prompt, purpose);
   const scored = models.map((model) => ({
     model,
-    score: categoryFitScore(model, { purpose, difficulty, quotaPct: minQuotaPct(model, quotas) }),
+    score: categoryFitScore(model, { purpose, focus, difficulty, quotaPct: minQuotaPct(model, quotas) }),
   }));
   if (scored.some((entry) => entry.score != null)) {
     return scored.sort((a, b) => (b.score ?? -1) - (a.score ?? -1)
