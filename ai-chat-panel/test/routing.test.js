@@ -462,3 +462,29 @@ test('the fallback session ceiling uses the reported window when the harness can
   assert.deepEqual(continuity(known, sonnet, { continuation: true }, c), { action: 'continue', reason: 'session compatible', context_pct: 17, cache_break: false });
   assert.equal(continuity({ ...known, context_tokens: 850000 }, sonnet, { continuation: true }, c).reason, 'target context threshold', 'a genuinely full window still starts a new session');
 });
+
+test('runtime refreshes benchmark feeds once through the injected fetcher and never in tests that opt out', async t => {
+  const { runtime } = require('../lib/routing-runtime');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'routing-runtime-feeds-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw Error('network must not be used'); };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const values = {};
+  const context = { globalState: { get: (key, fallback) => values[key] ?? fallback, update: async (key, value) => { values[key] = value; } }, secrets: { get: async () => '' } };
+  const models = [{ id: 'gemini-4-neon-high', model: 'gemini-4-neon-high', agent: 'gemini' }];
+  const calls = [];
+  const cache = { fetchedAt: Date.now(), families: ['gemini-4-neon'], sources: { epoch: { at: 1, models: { 'gemini-4-neon': { metrics: { science: { v: 96, s: 100 } } } } } } };
+  const rt = runtime(context, () => models, dir, { refreshFeeds: async (args) => { calls.push(args); return cache; } });
+  rt.router.getBenchmarks();
+  rt.router.getBenchmarks();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1, 'one refresh while the first is running and the cache is fresh');
+  assert.deepEqual(calls[0].models, models);
+  assert.equal(rt.router.getBenchmarks()['gemini-4-neon'].metrics.science.v, 96);
+  assert.equal(values.routingBenchmarkFeeds, cache);
+
+  const off = runtime({ globalState: { get: (_k, d) => d, update: async () => {} }, secrets: { get: async () => '' } }, () => models, dir, { refreshFeeds: null });
+  assert.deepEqual(off.router.getBenchmarks(), {});
+});
