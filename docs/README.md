@@ -59,7 +59,7 @@ Files in `archive/` preserve design history. Their approval labels, old reposito
 
 ## Visual references and generated files
 
-[Mascot preview](clanker-preview.html), [routing explainer](model-router-explained.html) and the [voice-router presentation](../voice-router/presentation.html) are standalone visual references. They aren't runtime entry points or task lists. `clanker-frames/` contains reviewed mascot reference images; runtime artwork remains in `ai-chat-panel/media/`, and `assets/` holds the master logo.
+[Mascot preview](clanker-preview.html), [routing explainer](model-router-explained.html), [Auto model selection flowchart](model-selector-flow.html) and the [voice-router presentation](../voice-router/presentation.html) are standalone visual references. They aren't runtime entry points or task lists. `clanker-frames/` contains reviewed mascot reference images; runtime artwork remains in `ai-chat-panel/media/`, and `assets/` holds the master logo.
 
 Use `out/` for generated reports and `out/screenshots/` for ad hoc screenshots. The microphone and project-rail checks now default there regardless of the shell's working directory; explicit screenshot overrides still work. Cleanup on 2026-10-22 moved five loose screenshots there and removed the empty tracked `ai-chat-panel/pipe` artifact after checking references. The ignored PDF.js extraction cache remains at `out/pdfjs-package/`.
 

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Auto picks a model · Clanker Controller</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --surface: #ffffff;
+    --ink: #1d1d1f;
+    --muted: #6e6e73;
+    --line: #d2d2d7;
+    --accent: #0071e3;
+    --accent-soft: #e8f1fc;
+    --win: #1d7d3f;
+    --text-heading: 1.75rem;
+    --text-body: 1.0625rem;
+    --text-sm: 0.875rem;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    color-scheme: light dark;
+  }
+  /* Follows the system; the Atlas forces a theme with ?theme=light|dark or a { deckTheme } message. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #000000;
+      --surface: #1c1c1e;
+      --ink: #f5f5f7;
+      --muted: #a1a1a6;
+      --line: #3a3a3c;
+      --accent: #2997ff;
+      --accent-soft: #0a2540;
+      --win: #30d158;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --ink: #f5f5f7;
+    --muted: #a1a1a6;
+    --line: #3a3a3c;
+    --accent: #2997ff;
+    --accent-soft: #0a2540;
+    --win: #30d158;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 400 var(--text-body)/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  header { text-align: center; padding: 96px 24px 56px; }
+  h1 {
+    font: 700 clamp(2.75rem, 6.5vw, 4.75rem)/1.02 -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+    letter-spacing: -0.035em;
+  }
+  header p { color: var(--muted); font-size: 1.3125rem; margin: 16px auto 0; max-width: 44ch; }
+
+  main { max-width: 760px; margin: 0 auto; padding: 0 24px 120px; }
+
+  .flow { list-style: none; padding: 0; }
+  .step { position: relative; display: grid; grid-template-columns: 48px 1fr; gap: 20px; padding-bottom: 44px; }
+  .step:not(:last-child)::before {
+    content: ""; position: absolute; left: 23px; top: 52px; bottom: 6px; width: 2px;
+    background: var(--line); border-radius: 1px;
+  }
+  .dot {
+    width: 48px; height: 48px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--surface); color: var(--accent);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .step:last-child .dot { background: var(--accent); color: #fff; box-shadow: none; }
+  .dot svg { width: 22px; height: 22px; }
+  h2 { font-size: var(--text-heading); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; padding-top: 8px; }
+  .step p { color: var(--muted); margin-top: 6px; max-width: 58ch; }
+
+  .example {
+    margin-top: 16px; background: var(--surface); border-radius: 18px; padding: 18px 20px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.05);
+  }
+  .example q { quotes: "“" "”"; font-weight: 500; }
+  .arrow { color: var(--accent); font-weight: 600; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; color: var(--ink); font-size: var(--text-sm); }
+  .filters span { display: inline-flex; align-items: center; gap: 6px; }
+  .filters svg { width: 16px; height: 16px; color: var(--win); flex: none; }
+
+  table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 8px 8px 0; }
+  td { padding: 9px 8px 9px 0; border-top: 1px solid var(--line); }
+  th:not(:first-child), td:not(:first-child) { text-align: right; }
+  tr.win td { color: var(--win); font-weight: 600; }
+
+  .feeds {
+    position: relative;
+    margin: 0 0 44px 68px; padding: 18px 20px; border-radius: 18px;
+    background: var(--accent-soft); font-size: var(--text-sm);
+  }
+  .feeds::before {
+    content: ""; position: absolute; left: -45px; top: -6px; bottom: -44px; width: 2px;
+    background: var(--line); border-radius: 1px;
+  }
+  .feeds strong { display: block; font-size: var(--text-body); font-weight: 600; margin-bottom: 4px; }
+  .feeds ul { list-style: none; padding: 0; margin-top: 10px; display: grid; gap: 6px; }
+  .feeds li b { font-weight: 600; }
+
+  footer { text-align: center; color: var(--muted); font-size: var(--text-sm); padding: 0 24px 64px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .step, .feeds { animation: rise 600ms var(--ease) both; }
+    .step:nth-child(2) { animation-delay: 80ms; }
+    .feeds { animation-delay: 160ms; }
+    .step:nth-child(4) { animation-delay: 240ms; }
+    .step:nth-child(5) { animation-delay: 320ms; }
+    .step:nth-child(6) { animation-delay: 400ms; }
+    @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+  }
+  @media (max-width: 560px) {
+    header { padding: 64px 20px 40px; }
+    header p { font-size: var(--text-body); }
+    main { padding: 0 16px 80px; }
+    .step { grid-template-columns: 40px 1fr; gap: 14px; }
+    .dot { width: 40px; height: 40px; }
+    .step:not(:last-child)::before { left: 19px; top: 44px; }
+    .feeds { margin-left: 54px; }
+    .feeds::before { left: -35px; }
+  }
+</style>
+<script>
+  const applyTheme = (t) => { if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; };
+  applyTheme(new URLSearchParams(location.search).get('theme'));
+  addEventListener('message', (e) => { if (e.origin === location.origin) applyTheme(e.data?.deckTheme); });
+</script>
+</head>
+<body>
+<header>
+  <h1>How Auto picks a model</h1>
+  <p>Every prompt goes to the model that is best at that kind of work, judged by public benchmarks.</p>
+</header>
+
+<main>
+  <ol class="flow">
+    <li class="step">
+      <div class="dot" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/></svg>
+      </div>
+      <div>
+        <h2>You send a prompt</h2>
+        <div class="example"><q>Draft an email to the client about the delay</q></div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="dot" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h6"/></svg>
+      </div>
+      <div>
+        <h2>Clanker spots the kind of work</h2>
+        <p>One of 16 kinds, like design, debugging, writing, math, legal or translation.</p>
+        <div class="example"><q>Draft an email</q> <span class="arrow">→</span> Writing</div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="dot" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>
+      </div>
+      <div>
+        <h2>Only your models stay in</h2>
+        <p>Models you can't use right now are dropped before anything is compared.</p>
+        <div class="filters">
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Enabled for Auto</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Usage left</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Can see images, if you attached one</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Big enough for the prompt</span>
+        </div>
+      </div>
+    </li>
+
+    <li class="feeds">
+      <strong>Updated daily in the background</strong>
+      Free public benchmarks, kept only for models you have.
+      <ul>
+        <li><b>LMArena</b> · millions of human votes, per category</li>
+        <li><b>Epoch AI</b> · science, math, facts and coding tests</li>
+        <li><b>Artificial Analysis</b> · overall intelligence and speed</li>
+      </ul>
+    </li>
+
+    <li class="step">
+      <div class="dot" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>
+      </div>
+      <div>
+        <h2>The right benchmarks are compared</h2>
+        <p>Only the scores that matter for this kind of work. Writing looks at writing, not at coding tests.</p>
+        <div class="example">
+          <table>
+            <thead><tr><th>Model</th><th>Writing</th><th>Instructions</th><th>Usage left</th></tr></thead>
+            <tbody>
+              <tr class="win"><td>Claude Opus 5.5</td><td>1532</td><td>1533</td><td>72%</td></tr>
+              <tr><td>Gemini 4 Neon</td><td>1521</td><td>1535</td><td>88%</td></tr>
+              <tr><td>Claude Sonnet 5.5</td><td>1465</td><td>1483</td><td>72%</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="dot" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M9 12l2 2 4-4"/></svg>
+      </div>
+      <div>
+        <h2>Clef picks the winner</h2>
+        <p>Clef, a small AI model, reads the table and chooses. If it can't be reached, Clanker ranks the same scores itself.</p>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="dot" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+      </div>
+      <div>
+        <h2>Your prompt runs</h2>
+        <div class="example">Claude Opus 5.5 drafts the email.</div>
+      </div>
+    </li>
+  </ol>
+</main>
+
+<footer>Clanker Controller · Auto model selection · Scores shown are LMArena Elo ratings from November 2026.</footer>
+</body>
+</html>

@@ -10,20 +10,24 @@ Claude Code, Codex, Antigravity and Copilot manage their own compaction threshol
 
 Example request: “Add a translation profile and assign it to my new favorite model. Give Gemini twice the target task share of the other providers. Keep my confidence threshold.”
 
-## Third-party benchmark table
+## Third-party benchmarks
 
-Every Auto routing request automatically hands Clef (and Groq) an objective, compact benchmark table (`state.benchmarks`) plus per-candidate benchmark summaries alongside remaining quota percentages, built from [model-benchmarks.js](../ai-chat-panel/lib/model-benchmarks.js):
+Every Auto routing request detects the **kind of work** (`benchmarkFocus` in [model-benchmarks.js](../ai-chat-panel/lib/model-benchmarks.js)) and hands Clef (and Groq) a compact table (`state.benchmarks`) with only the 3–5 benchmarks that matter for it, most important first, for the **eligible candidates only** (disabled, manual-only, no-vision, too-small-context and exhausted models never appear), plus speed and remaining quota. `state.benchmarks.focus` names the detected focus; `-` means no published result, not zero.
 
-- **Artificial Analysis Intelligence Index v5** (`AA-Intelligence`) and speed tier (`fast` / `medium` / `slow`)
-- **Coding Agent / CursorBench / SWE-bench** (`Coding`, 0–100)
-- **Terminal-Bench 4.1** (`Terminal-Bench`, %)
-- **WebDev Arena (LMArena)** (`WebDev-Arena`, Elo)
+Focuses: visual design, backend/debugging, new builds, build/deploy/setup, security, research, planning/ideas, writing, language/translation, math, studying/science, legal, medicine, finance/business, data analysis and general. Domain words (for example GDPR, invoice, integral, übersetzen) take precedence over the task profiles; otherwise the matched task profile decides (`visual`, `backend`, `build`, `information` → research), and softer cues refine an unspecified request. A custom task profile whose ID equals a focus ID uses that focus. The same weights drive the local fallback ranking (`categoryFitScore`).
 
-Task categories weight the matching benchmark axes (for example, `Coding` + `Terminal-Bench` for backend/debugging/builds, `WebDev-Arena` + `Coding` for visual UI work, `Speed` + `AA-Intelligence` for quick docs/research) while accounting for remaining quota so exhausted or low-quota pools are avoided.
+Sources, refreshed daily by [benchmark-feeds.js](../ai-chat-panel/lib/benchmark-feeds.js) and **kept only for model families in your catalog** (a new family triggers a refresh within an hour):
 
-To update scores immediately when a new model drops without waiting for an extension update:
-- Drop overrides into `<session>/routing-benchmarks.json` (keyed by model family id, e.g. `"gemini-4-neon": { "intelligence": 61, "coding": 94, "terminal": 65.2, "frontend": 1765, "speed": "fast" }`), or
-- Set a free `ARTIFICIAL_ANALYSIS_API_KEY` (cached daily from `https://artificialanalysis.ai/api/v2/language/models`).
+| Source | Access | Used for |
+|---|---|---|
+| [LMArena leaderboard dataset](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) | free, no key, CC-BY-4.0 | Text categories (overall, coding, math, creative writing, instruction following, hard prompts, expert, multi-turn, longer query, your editor language, legal, medicine, business, science), WebDev and image-to-WebDev, Vision, Search, Document |
+| [Epoch AI Benchmarking Hub](https://epoch.ai/benchmarks/use-this-data) | free, no key, CC-BY | GPQA Diamond, FrontierMath (tiers 1–3), SimpleQA Verified, CursorBench, ARC-AGI-2 |
+| [Artificial Analysis](https://artificialanalysis.ai/data-api) free tier | free key (`ARTIFICIAL_ANALYSIS_API_KEY`), internal use with attribution | Intelligence, Coding and Agentic indexes; legal, healthcare, finance, engineering, economics and strategy indexes; output speed. Pro keys also add Terminal-Bench, the cyber, long-context and multilingual indexes |
+| Bundled table (verified 2026-11-25) | built in | AA Intelligence, Coding, Terminal-Bench 4.1, WebDev Arena, speed tier; stands in when a live value is missing |
+
+Arena and Epoch requests only ask for the organisations you have models from; the Hugging Face row API is often briefly unavailable, so it is retried and a failed feed or arena keeps yesterday's values. Live values are stored with a 0–100 score relative to the fetched population (0 = median, 100 = leader) for the local ranking; Clef sees the published value (Elo or %).
+
+To update scores immediately when a new model drops without waiting for an extension update, drop overrides into `<session>/routing-benchmarks.json` (keyed by model family id). Bundled axes take raw values; live metrics take a 0–100 score: `"gemini-4-neon": { "intelligence": 61, "coding": 94, "terminal": 65.2, "frontend": 1765, "speed": "fast", "metrics": { "writing": 80 } }`.
 
 ## Editable fields
 
