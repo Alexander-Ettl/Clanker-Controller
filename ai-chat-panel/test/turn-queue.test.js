@@ -454,7 +454,7 @@ test('real routing runtime dispatches manual, Auto and queued turns without summ
           get: (key, fallback) => values[key] ?? fallback,
           update: async (key, value) => { values[key] = value; },
         }, secrets: { get: async () => '' } };
-        run.deps.routing = runtime(context, () => MODEL_CATALOG, f.deps.sessionDir);
+        run.deps.routing = runtime(context, () => MODEL_CATALOG, f.deps.sessionDir, { refreshFeeds: null });
         let summaryCalls = 0;
         if (hook === 'missing') delete run.deps.routing.prepareSummary;
         else run.deps.routing.prepareSummary = () => { summaryCalls++; throw Error('Obsolete summary hook'); };

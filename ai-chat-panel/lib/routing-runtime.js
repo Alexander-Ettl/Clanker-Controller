@@ -22,7 +22,8 @@ function compactSource(chat) {
   const constraints=messages.filter(m=>m.role==='user').slice(-3).map(m=>String(m.text||'').slice(0,700)).join('\n');
   return `Goal: ${goal.slice(0,1000)}\nDecisions and open problems: ${decisions}\nFiles: ${files.join(', ')}\nConstraints and latest requests: ${constraints}`.slice(0,7500);
 }
-function runtime(context, getModels, dir) {
+// `refreshFeeds` fetches the public benchmark feeds; tests pass a stub or null so they never reach the network.
+function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFeeds } = {}) {
   let savedConfig=context.globalState.get('routingConfig',{});
   // Adopt the calibrated default once. Preserve custom thresholds and later edits.
   if(!context.globalState.get('routingConfidenceCalibrated',false)) {
@@ -49,7 +50,7 @@ function runtime(context, getModels, dir) {
   const editorLanguage = () => { try { return require('vscode').env.language || ''; } catch { return ''; } };
   const refreshLiveBenchmarks = () => {
     const models = getModels() || [];
-    if (refreshing || !models.length) return;
+    if (!fetchFeeds || refreshing || !models.length) return;
     const families = catalogFamilies(models);
     const stale = !liveBenchmarks?.fetchedAt || Date.now() - liveBenchmarks.fetchedAt >= FEED_MAX_AGE_MS;
     const known = new Set(liveBenchmarks?.families || []);
@@ -59,7 +60,7 @@ function runtime(context, getModels, dir) {
     refreshing = (async () => {
       try {
         const aaKey = await secrets.get('routingArtificialAnalysisKey');
-        liveBenchmarks = await refreshFeeds({ models, language: editorLanguage(), aaKey, previous: liveBenchmarks });
+        liveBenchmarks = await fetchFeeds({ models, language: editorLanguage(), aaKey, previous: liveBenchmarks });
         void context.globalState.update('routingBenchmarkFeeds', liveBenchmarks);
         void context.globalState.update('routingLiveBenchmarks', undefined);
         const failed = Object.entries(liveBenchmarks.sources).filter(([, v]) => v?.error).map(([k, v]) => `${k}: ${v.error}`);
