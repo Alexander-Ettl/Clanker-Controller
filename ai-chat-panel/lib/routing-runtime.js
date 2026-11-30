@@ -4,7 +4,8 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { Router, config, redact, windowOf, privateProject } = require('./routing');
 const { NeuronLedger, WorkContextClassifier } = require('./work-context');
-const { SOURCES: BENCHMARK_SOURCES, VERIFIED: BENCHMARKS_VERIFIED, FEED_MAX_AGE_MS, fetchArtificialAnalysis, loadOverrideFile } = require('./model-benchmarks');
+const { SOURCES: BENCHMARK_SOURCES, VERIFIED: BENCHMARKS_VERIFIED, FEED_MAX_AGE_MS, loadOverrideFile } = require('./model-benchmarks');
+const { catalogFamilies, feedModels, mergeFeeds, refreshFeeds } = require('./benchmark-feeds');
 
 // Native image copy (PowerShell on Windows, ffmpeg elsewhere). The destination receives the original attachment.
 function imageCopy(state, c) {
@@ -40,21 +41,39 @@ function runtime(context, getModels, dir) {
   const secretEnv={groqApiKey:'GROQ_API_KEY',routingCloudflareAccount:'CLOUDFLARE_ACCOUNT_ID',routingCloudflareToken:'CLOUDFLARE_API_TOKEN',routingArtificialAnalysisKey:'ARTIFICIAL_ANALYSIS_API_KEY'};
   const secrets={get:async key=>await context.secrets.get(key)||process.env[secretEnv[key]]||''};
   const benchmarksFile = path.join(dir, 'routing-benchmarks.json');
-  let liveBenchmarks = context.globalState.get('routingLiveBenchmarks', null);
-  const refreshLiveBenchmarks = async () => {
-    try {
-      const apiKey = await secrets.get('routingArtificialAnalysisKey');
-      if (!apiKey) return;
-      if (liveBenchmarks?.fetchedAt && Date.now() - liveBenchmarks.fetchedAt < FEED_MAX_AGE_MS) return;
-      const models = await fetchArtificialAnalysis(apiKey);
-      if (models && Object.keys(models).length) {
-        liveBenchmarks = { fetchedAt: Date.now(), models };
-        void context.globalState.update('routingLiveBenchmarks', liveBenchmarks);
-      }
-    } catch { /* bundled table and custom overrides remain active */ }
+  // Free benchmark feeds (LMArena, Epoch AI, Artificial Analysis free tier), cached daily and kept only for model
+  // families in the catalog. Refreshed lazily from routing so the catalog is loaded, and again when a new family appears.
+  let liveBenchmarks = context.globalState.get('routingBenchmarkFeeds', null);
+  let refreshing = null;
+  let lastAttempt = 0;
+  const editorLanguage = () => { try { return require('vscode').env.language || ''; } catch { return ''; } };
+  const refreshLiveBenchmarks = () => {
+    const models = getModels() || [];
+    if (refreshing || !models.length) return;
+    const families = catalogFamilies(models);
+    const stale = !liveBenchmarks?.fetchedAt || Date.now() - liveBenchmarks.fetchedAt >= FEED_MAX_AGE_MS;
+    const known = new Set(liveBenchmarks?.families || []);
+    const newFamily = [...families].some((f) => !known.has(f));
+    if (!stale && !(newFamily && Date.now() - lastAttempt >= 60 * 60 * 1000)) return;
+    lastAttempt = Date.now();
+    refreshing = (async () => {
+      try {
+        const aaKey = await secrets.get('routingArtificialAnalysisKey');
+        liveBenchmarks = await refreshFeeds({ models, language: editorLanguage(), aaKey, previous: liveBenchmarks });
+        void context.globalState.update('routingBenchmarkFeeds', liveBenchmarks);
+        void context.globalState.update('routingLiveBenchmarks', undefined);
+        const failed = Object.entries(liveBenchmarks.sources).filter(([, v]) => v?.error).map(([k, v]) => `${k}: ${v.error}`);
+        if (failed.length) console.warn(`[ai-chat-panel] benchmark feeds partly failed (${failed.join('; ')}); previous values kept.`);
+      } catch { /* bundled table and custom overrides remain active */ }
+      finally { refreshing = null; }
+    })();
   };
-  void refreshLiveBenchmarks();
-  const getBenchmarks = () => ({ ...(liveBenchmarks?.models || {}), ...loadOverrideFile(benchmarksFile) });
+  setTimeout(refreshLiveBenchmarks, 30000).unref?.();
+  const getBenchmarks = () => {
+    refreshLiveBenchmarks();
+    const file = loadOverrideFile(benchmarksFile);
+    return mergeFeeds(feedModels(liveBenchmarks), file);
+  };
   const router=new Router({getConfig,getBenchmarks,secrets,store:{get:()=>context.globalState.get('routingUsage',{}),set:u=>void context.globalState.update('routingUsage',u)},image:imageCopy,log});
   // Off until the extension confirms the free-plan setting (extension.js wires enabled/isLive/onChange).
   const workContext=new WorkContextClassifier({router,ledger:new NeuronLedger(path.join(dir,'work-context-usage.json')),enabled:()=>false});
@@ -89,7 +108,7 @@ function runtime(context, getModels, dir) {
     async mode(){return {mode:getConfig().router_mode,connected:await connected()};},
     async setMode(mode){settings.save({...getConfig(),router_mode:mode});changed();return this.mode();},
     onDidChange(listener){listeners.add(listener);return {dispose:()=>listeners.delete(listener)};},
-    async snapshot(){return {config:getConfig(),configFile:settings.file,configError:settings.error,benchmarks:{verified:BENCHMARKS_VERIFIED,sources:[...BENCHMARK_SOURCES],file:benchmarksFile,liveAt:liveBenchmarks?.fetchedAt?new Date(liveBenchmarks.fetchedAt).toISOString():null},usage:router.usage(),models:getModels(),connected:await connected(),reset:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()};},
+    async snapshot(){return {config:getConfig(),configFile:settings.file,configError:settings.error,benchmarks:{verified:BENCHMARKS_VERIFIED,sources:[...BENCHMARK_SOURCES],file:benchmarksFile,liveAt:liveBenchmarks?.fetchedAt?new Date(liveBenchmarks.fetchedAt).toISOString():null,feeds:Object.fromEntries(Object.entries(liveBenchmarks?.sources||{}).map(([k,v])=>[k,{at:v?.at?new Date(v.at).toISOString():null,models:Object.keys(v?.models||{}).length,error:v?.error||null}]))},usage:router.usage(),models:getModels(),connected:await connected(),reset:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()};},
     async handle(message){
       if(message.type==='routingSave'){settings.save(message.config);changed();return {ok:true};}
       if(message.type==='routingReset'){settings.save(config({}));changed();return {ok:true};}

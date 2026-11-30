@@ -69,10 +69,12 @@ test('Clef and Groq both receive an objective benchmark + quota table and enrich
   assert.equal(cfCalls.length, 1);
   const { state, questions } = cfCalls[0];
   assert.ok(state.benchmarks && typeof state.benchmarks.table === 'string');
-  assert.match(state.benchmarks.table, /Model \| AA-Intelligence \| Coding \| Terminal-Bench \| WebDev-Arena \| Speed \| Quota-Left/);
+  // Unspecified work: general focus, bundled columns only (no live feeds in this test).
+  assert.equal(state.benchmarks.focus, 'General');
+  assert.match(state.benchmarks.table, /^Model \| AA-Intelligence \| Coding \| Speed \| Quota-Left/);
   assert.match(state.benchmarks.table, /gemini-4-neon-high \| .* \| 88%/);
   assert.match(state.benchmarks.table, /claude-opus-5-5-max \| .* \| 65%/);
-  assert.match(questions.pick.criteria['gemini-4-neon-high'], /Benchmarks: AA-Int .* Coding .* Terminal .* WebDev .* quota 88% left/);
+  assert.match(questions.pick.criteria['gemini-4-neon-high'], /Benchmarks: AA-Intelligence .* Coding .* quota 88% left/);
   assert.doesNotMatch(Object.values(questions.pick.criteria).join(' '), /capacity/i);
 });
 
@@ -133,6 +135,7 @@ test('Artificial Analysis API parser and routing-benchmarks.json override file u
 
   const live = await fetchArtificialAnalysis('aa-test-key', async (url, opts) => {
     assert.match(url, /artificialanalysis\.ai\/api\/v2\/language\/models/);
+    assert.match(url, /\/language\/models\/free/, 'free keys must use the free endpoint');
     assert.equal(opts.headers['x-api-key'], 'aa-test-key');
     return { ok: true, status: 200, json: async () => ({ data: [{ slug: 'brand-new-model', evaluations: { intelligence_index: 70, coding_index: 99 }, median_output_tokens_per_second: 110 }] }) };
   });
@@ -152,4 +155,108 @@ test('Artificial Analysis API parser and routing-benchmarks.json override file u
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('benchmarkFocus picks domain focuses first, then the task profile, then softer cues', () => {
+  const { benchmarkFocus } = require('../lib/model-benchmarks.js');
+  assert.equal(benchmarkFocus('Check the GDPR wording of our privacy policy', 'backend'), 'legal');
+  assert.equal(benchmarkFocus('Übersetze die Release Notes ins Englische'), 'language');
+  assert.equal(benchmarkFocus('Solve this integral and explain the proof steps'), 'math');
+  assert.equal(benchmarkFocus('Fix the layout of the settings page', 'visual'), 'visual');
+  assert.equal(benchmarkFocus('Look up the docs', 'information'), 'research');
+  assert.equal(benchmarkFocus('Draft an email to the client about the delay'), 'writing');
+  assert.equal(benchmarkFocus('Deploy the worker with wrangler'), 'devops');
+  assert.equal(benchmarkFocus('write a function that adds numbers'), 'general');
+  assert.equal(benchmarkFocus('Check the health endpoint'), 'general', 'a health check is not medicine');
+});
+
+test('live metrics: the table shows only focus benchmarks, falls back to bundled axes, and ranks by the focus', () => {
+  const overrides = {
+    'gemini-4-neon': { metrics: { writing: { v: 1450, s: 40 }, instructions: { v: 1460, s: 50 }, science: { v: 96.3, s: 80 } } },
+    'claude-opus-5-5': { metrics: { writing: { v: 1532, s: 100 }, instructions: { v: 1533, s: 100 } } },
+  };
+  const models = [FLEET[0], FLEET[2]];
+  const writing = benchmarkTable(models, { overrides, focus: 'writing', quotaPctFor: () => 50 });
+  assert.equal(writing.focus, 'Writing and documentation');
+  assert.match(writing.table, /^Model \| Arena-CreativeWriting \| Arena-InstructionFollowing \| AA-Intelligence \| Speed \| Quota-Left/);
+  assert.match(writing.table, /gemini-4-neon-high \| 1450 \| 1460 \|/);
+  assert.doesNotMatch(writing.table, /GPQA|Terminal-Bench/, 'benchmarks for other kinds of work stay out of the prompt');
+  assert.deepEqual(writing.sources, ['LMArena', 'Artificial Analysis Intelligence Index']);
+  const opus = categoryFitScore(FLEET[2], { focus: 'writing', overrides });
+  const neon = categoryFitScore(FLEET[0], { focus: 'writing', overrides });
+  assert.ok(opus > neon, `Opus (${opus}) leads the writing arenas over Neon (${neon})`);
+
+  // A model with no live data still scores on its bundled fallback axes.
+  assert.ok(categoryFitScore(FLEET[1], { focus: 'writing', overrides }) != null);
+  // Missing values print as "-", never as zero.
+  const research = benchmarkTable(models, { overrides, focus: 'research' });
+  assert.match(research.table, /claude-opus-5-5-max \| - \|/);
+});
+
+test('Artificial Analysis free tier: domain indexes become metrics, performance_v3 drives speed, pages are followed', async () => {
+  const parsed = parseArtificialAnalysisResponse({ data: [
+    { slug: 'claude-opus-5-5', evaluations: { artificial_analysis_intelligence_index: 60, artificial_analysis_legal_index: 70, artificial_analysis_agentic_index: 55 }, performance_v3: { mean_output_tokens_per_second: 30 } },
+    { slug: 'gpt-6-luna', evaluations: { artificial_analysis_intelligence_index: 40, artificial_analysis_legal_index: 40, artificial_analysis_agentic_index: 30 }, performance_v3: { mean_output_tokens_per_second: 140 } },
+  ] });
+  assert.equal(parsed['claude-opus-5-5'].speed, 'slow');
+  assert.equal(parsed['gpt-6-luna'].speed, 'fast');
+  assert.deepEqual(parsed['claude-opus-5-5'].metrics.legal, { v: 70, s: 100 });
+  assert.equal(parsed['gpt-6-luna'].metrics.legal.s, 0);
+
+  const urls = [];
+  await fetchArtificialAnalysis('k', async (url) => {
+    urls.push(url);
+    const page = urls.length;
+    return { ok: true, status: 200, json: async () => ({ data: [{ slug: `m-${page}`, evaluations: { artificial_analysis_intelligence_index: 50 } }], pagination: { has_more: page < 2 } }) };
+  });
+  assert.deepEqual(urls.map((u) => u.replace(/^.*\/models\/free/, '')), ['', '?page=2']);
+});
+
+test('benchmark feeds: Epoch zip/CSV and LMArena rows are scored, filtered to catalog families, and survive failures', async () => {
+  const zlib = require('node:zlib');
+  const feeds = require('../lib/benchmark-feeds.js');
+
+  // Build a one-file deflate zip in memory.
+  const csv = 'Model version,mean_score,Notes\n"gemini-4-neon_high",0.96,"a, b"\nclaude-opus-5-5_max,0.90,\nclaude-opus-5-5_low,0.70,\nsome-other-model_high,0.50,\n';
+  const name = Buffer.from('gpqa_diamond.csv');
+  const data = zlib.deflateRawSync(Buffer.from(csv));
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8); local.writeUInt32LE(data.length, 18); local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(8, 10); central.writeUInt32LE(data.length, 20); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(0, 42);
+  const cdOffset = local.length + name.length + data.length;
+  const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 10); eocd.writeUInt32LE(central.length + name.length, 12); eocd.writeUInt32LE(cdOffset, 16);
+  const zip = Buffer.concat([local, name, data, central, name, eocd]);
+
+  assert.equal(feeds.parseCsv(csv)[0].Notes, 'a, b');
+  const catalog = [{ id: 'gemini-4-neon-high', model: 'gemini-4-neon-high' }, { id: 'claude-opus-5-5-max', model: 'claude-opus-5-5' }];
+  const families = feeds.catalogFamilies(catalog);
+  const epoch = await feeds.fetchEpoch({ families, fetchImpl: async () => ({ ok: true, arrayBuffer: async () => zip }) });
+  assert.deepEqual(Object.keys(epoch).sort(), ['claude-opus-5-5', 'gemini-4-neon'], 'models the user does not have are dropped');
+  assert.equal(epoch['claude-opus-5-5'].metrics.science.v, 90, 'best effort variant wins');
+  assert.equal(epoch['gemini-4-neon'].metrics.science.s, 100);
+
+  const arenaUrls = [];
+  const arenaFetch = async (url) => {
+    arenaUrls.push(decodeURIComponent(url));
+    if (/config=document/.test(url)) return { ok: false, status: 400 };
+    const rows = /config=text/.test(url)
+      ? [{ row: { model_name: 'Claude Opus 5.5 (High)', category: 'creative_writing', rating: 1532 } }, { row: { model_name: 'Gemini 4 Neon (High)', category: 'creative_writing', rating: 1521 } }, { row: { model_name: 'GPT-5.5', category: 'creative_writing', rating: 1400 } }, { row: { model_name: 'Claude Opus 5.5 (High)', category: 'german', rating: 1525 } }]
+      : [];
+    return { ok: true, status: 200, json: async () => ({ rows, num_rows_total: rows.length }) };
+  };
+  const arena = await feeds.fetchArena({ families, language: 'de-DE', fetchImpl: arenaFetch, delayMs: 0 });
+  assert.equal(arena['claude-opus-5-5'].metrics.writing.v, 1532);
+  assert.equal(arena['claude-opus-5-5'].metrics.language.v, 1525, 'the editor language picks the Arena language category');
+  assert.equal(arena['gpt-5.5'], undefined);
+  assert.ok(arenaUrls.some((u) => /"organization"='google' OR "organization"='anthropic'/.test(u)), 'only organisations the user has models from are requested');
+  assert.ok(!arenaUrls.some((u) => /'openai'/.test(u)));
+
+  // A failing feed keeps its previous data; others refresh.
+  const previous = { sources: { epoch: { at: 1, models: { 'claude-opus-5-5': { metrics: { math: { v: 91, s: 90 } } } } } } };
+  const cache = await feeds.refreshFeeds({ models: catalog, previous, now: 5, fetchImpl: async (url) => (/epoch/.test(url) ? { ok: false, status: 503 } : arenaFetch(url)) });
+  assert.equal(cache.sources.epoch.error, 'Epoch AI HTTP 503');
+  assert.equal(cache.sources.epoch.models['claude-opus-5-5'].metrics.math.v, 91);
+  assert.equal(cache.sources.aa, null, 'no key, no Artificial Analysis call');
+  const merged = feeds.feedModels(cache);
+  assert.equal(merged['claude-opus-5-5'].metrics.math.v, 91);
+  assert.equal(merged['claude-opus-5-5'].metrics.writing.v, 1532);
 });

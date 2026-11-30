@@ -2,15 +2,19 @@
 
 // Objective third-party benchmark data for the Auto model router (routing.js, auto-router.js).
 //
-// Sources (verified 2026-11-25):
+// Bundled table (verified 2026-11-25):
 //   - Artificial Analysis Intelligence Index v5 (intelligence, 0..100; speed tier)
 //   - Artificial Analysis Coding Agent Index / CursorBench 4.1 / SWE-bench composite (coding, 0..100)
 //   - Terminal-Bench 4.1 (terminal, % accuracy on CLI & multi-step terminal engineering)
 //   - WebDev Arena / LMArena (frontend, Elo rating for visual UI & web application builds)
 //
+// Live feeds (benchmark-feeds.js, refreshed daily, only for model families in the user's catalog) add `metrics`:
+//   LMArena categories, Epoch AI (GPQA Diamond, FrontierMath, SimpleQA Verified, CursorBench, ARC-AGI-2) and the
+//   Artificial Analysis free tier (Intelligence, Coding, Agentic and domain indexes, speed).
+//
 // Resolution order (best first):
 //   1. User/AI-edited overrides in `routing-config.json` (`benchmarks`) or `<session>/routing-benchmarks.json`
-//   2. Optional daily refresh from the free Artificial Analysis Data API (`GET /api/v2/language/models`)
+//   2. Live feeds
 //   3. Bundled verified table below (BENCHMARKS)
 
 const fs = require('node:fs');
@@ -21,8 +25,11 @@ const SOURCES = Object.freeze([
   'Coding Agent / CursorBench / SWE-bench',
   'Terminal-Bench 4.1',
   'WebDev Arena (LMArena)',
+  'LMArena leaderboard dataset (CC-BY-4.0)',
+  'Epoch AI Benchmarking Hub (CC-BY)',
 ]);
-const AA_API_URL = 'https://artificialanalysis.ai/api/v2/language/models';
+// Free tier endpoint; `/api/v2/language/models` is Pro+ only.
+const AA_API_URL = 'https://artificialanalysis.ai/api/v2/language/models/free';
 const FEED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
@@ -34,6 +41,7 @@ const BENCHMARKS = Object.freeze({
   // Google / Antigravity
   'gemini-4-neon':   { intelligence: 61, coding: 94, terminal: 65.2, frontend: 1765, speed: 'fast',   summary: 'Frontier coding, agentic tool use & reasoning with fast efficiency (1M ctx)' },
   'gemini-4-carbon': { intelligence: 60, coding: 91, terminal: 63.5, frontend: 1769, speed: 'medium', summary: 'Frontier generalist & strong UI/long-context reasoning (1M ctx)' },
+  'gemini-4-hydrogen':{ intelligence: 56, coding: 86, terminal: 60.0, frontend: 1735, speed: 'fast',   summary: 'Fast mid-tier Gemini 4 for everyday coding and research (1M ctx)' },
   'gemini-4-argon':  { intelligence: 52, coding: 82, terminal: 56.0, frontend: 1710, speed: 'fast',   summary: 'Solid long-context engineering workhorse (1M ctx)' },
   'gemini-3.8-flash':{ intelligence: 44, coding: 74, terminal: 48.0, frontend: 1660, speed: 'fast',   summary: 'Very fast, low-cost model for docs, research & quick edits' },
   'gemini-3.7-flash':{ intelligence: 42, coding: 71, terminal: 45.0, frontend: 1640, speed: 'fast',   summary: 'Fast model for quick lookups & lightweight tasks' },
@@ -77,6 +85,7 @@ const ALIASES = Object.freeze({
   'gemini-neon': 'gemini-4-neon',
   'gemini-carbon': 'gemini-4-carbon',
   'gemini-argon': 'gemini-4-argon',
+  'gemini-hydrogen': 'gemini-4-hydrogen',
   'gpt-sol': 'gpt-6.2-sol',
   'gpt-astra': 'gpt-6.2-astra',
   'gpt-luna': 'gpt-6-luna',
@@ -110,17 +119,142 @@ function normalizeBenchmarkId(modelOrEntry) {
   return ALIASES[id] || id;
 }
 
+const num = (v, min, max) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : null);
+
 function sanitizeRow(row) {
   if (!row || typeof row !== 'object') return null;
-  const num = (v, min, max) => (Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : null);
   const intelligence = num(row.intelligence, 0, 100);
   const coding = num(row.coding, 0, 100);
   const terminal = num(row.terminal, 0, 100);
   const frontend = num(row.frontend, 800, 2600);
   if (intelligence == null && coding == null && terminal == null && frontend == null) return null;
-  const speed = ['fast', 'medium', 'slow'].includes(row.speed) ? row.speed : 'medium';
-  const summary = typeof row.summary === 'string' ? row.summary.slice(0, 140) : '';
-  return { intelligence, coding, terminal, frontend, speed, summary };
+  const out = { intelligence, coding, terminal, frontend };
+  if (['fast', 'medium', 'slow'].includes(row.speed)) out.speed = row.speed;
+  if (typeof row.summary === 'string' && row.summary) out.summary = row.summary.slice(0, 140);
+  return out;
+}
+
+// Live metric registry. `s` (0..100) is relative to the fetched population: 0 = median, 100 = leader.
+const METRICS = Object.freeze({
+  intelligence:     { label: 'AA-Intelligence', unit: '', source: 'Artificial Analysis Intelligence Index' },
+  coding:           { label: 'Coding', unit: '', source: 'Artificial Analysis Coding Index / CursorBench / SWE-bench' },
+  terminal:         { label: 'Terminal-Bench', unit: '%', source: 'Terminal-Bench' },
+  frontend:         { label: 'WebDev-Arena', unit: '', source: 'WebDev Arena (bundled)' },
+  agentic:          { label: 'AA-Agentic', unit: '', source: 'Artificial Analysis Agentic Index' },
+  legal:            { label: 'AA-Legal', unit: '', source: 'Artificial Analysis Legal Index' },
+  medical:          { label: 'AA-Healthcare', unit: '', source: 'Artificial Analysis Healthcare & Medical Index' },
+  finance:          { label: 'AA-Finance', unit: '', source: 'Artificial Analysis Finance & Accounting Index' },
+  engineering:      { label: 'AA-Engineering', unit: '', source: 'Artificial Analysis Engineering Index' },
+  economics:        { label: 'AA-Economics', unit: '', source: 'Artificial Analysis Economics Index' },
+  strategy:         { label: 'AA-Strategy', unit: '', source: 'Artificial Analysis Strategy & Ops Index' },
+  security:         { label: 'AA-Cyber', unit: '', source: 'Artificial Analysis Cyber Index' },
+  long_context:     { label: 'AA-LongContext', unit: '%', source: 'Artificial Analysis Long Context Reasoning' },
+  multilingual:     { label: 'AA-Multilingual', unit: '', source: 'Artificial Analysis Multilingual Index' },
+  arena_overall:    { label: 'Arena-Text', unit: '', source: 'LMArena' },
+  arena_coding:     { label: 'Arena-Coding', unit: '', source: 'LMArena' },
+  arena_math:       { label: 'Arena-Math', unit: '', source: 'LMArena' },
+  writing:          { label: 'Arena-CreativeWriting', unit: '', source: 'LMArena' },
+  instructions:     { label: 'Arena-InstructionFollowing', unit: '', source: 'LMArena' },
+  hard_prompts:     { label: 'Arena-HardPrompts', unit: '', source: 'LMArena' },
+  expert:           { label: 'Arena-Expert', unit: '', source: 'LMArena' },
+  multi_turn:       { label: 'Arena-MultiTurn', unit: '', source: 'LMArena' },
+  long_query:       { label: 'Arena-LongerQuery', unit: '', source: 'LMArena' },
+  language:         { label: 'Arena-YourLanguage', unit: '', source: 'LMArena' },
+  arena_legal:      { label: 'Arena-Legal', unit: '', source: 'LMArena' },
+  arena_medical:    { label: 'Arena-Medicine', unit: '', source: 'LMArena' },
+  arena_business:   { label: 'Arena-Business', unit: '', source: 'LMArena' },
+  arena_science:    { label: 'Arena-Science', unit: '', source: 'LMArena' },
+  webdev:           { label: 'Arena-WebDev', unit: '', source: 'LMArena' },
+  screenshot_to_ui: { label: 'Arena-ImageToWebDev', unit: '', source: 'LMArena' },
+  vision:           { label: 'Arena-Vision', unit: '', source: 'LMArena' },
+  search:           { label: 'Arena-Search', unit: '', source: 'LMArena' },
+  documents:        { label: 'Arena-Document', unit: '', source: 'LMArena' },
+  science:          { label: 'GPQA-Diamond', unit: '%', source: 'Epoch AI' },
+  math:             { label: 'FrontierMath', unit: '%', source: 'Epoch AI' },
+  factuality:       { label: 'SimpleQA-Verified', unit: '%', source: 'Epoch AI' },
+  cursorbench:      { label: 'CursorBench', unit: '%', source: 'Epoch AI' },
+  arc_agi_2:        { label: 'ARC-AGI-2', unit: '%', source: 'Epoch AI' },
+});
+
+// A live axis nobody has data for falls back to the closest bundled axis.
+const FALLBACK = Object.freeze({
+  webdev: 'frontend', cursorbench: 'coding', arena_coding: 'coding', agentic: 'terminal',
+  arena_overall: 'intelligence', hard_prompts: 'intelligence', expert: 'intelligence',
+});
+
+// Task focus -> benchmark weights. Missing axes are skipped and the remaining weights renormalized.
+const FOCUS = Object.freeze({
+  visual:   { label: 'Visual design and UI', weights: { webdev: 0.40, coding: 0.20, arena_coding: 0.05, intelligence: 0.15, vision: 0.10, speed: 0.10 } },
+  backend:  { label: 'Backend and debugging', weights: { terminal: 0.30, coding: 0.25, cursorbench: 0.15, arena_coding: 0.10, agentic: 0.05, intelligence: 0.10, speed: 0.05 } },
+  build:    { label: 'New builds and features', weights: { coding: 0.25, cursorbench: 0.15, intelligence: 0.20, arc_agi_2: 0.10, terminal: 0.10, agentic: 0.10, webdev: 0.10 } },
+  devops:   { label: 'Build, deploy and setup', weights: { terminal: 0.40, agentic: 0.20, coding: 0.15, cursorbench: 0.10, intelligence: 0.10, speed: 0.05 } },
+  security: { label: 'Security', weights: { security: 0.30, terminal: 0.20, coding: 0.15, hard_prompts: 0.15, intelligence: 0.15, cursorbench: 0.05 } },
+  research: { label: 'Research and lookup', weights: { search: 0.25, factuality: 0.20, science: 0.15, expert: 0.10, intelligence: 0.10, speed: 0.20 } },
+  planning: { label: 'Planning and ideas', weights: { hard_prompts: 0.25, arc_agi_2: 0.15, intelligence: 0.20, strategy: 0.15, expert: 0.10, multi_turn: 0.10, speed: 0.05 } },
+  writing:  { label: 'Writing and documentation', weights: { writing: 0.30, instructions: 0.25, long_query: 0.10, documents: 0.10, arena_overall: 0.10, speed: 0.15 } },
+  language: { label: 'Language and translation', weights: { language: 0.40, multilingual: 0.15, writing: 0.15, instructions: 0.15, speed: 0.15 } },
+  math:     { label: 'Math', weights: { math: 0.35, arena_math: 0.25, science: 0.15, intelligence: 0.15, arc_agi_2: 0.10 } },
+  study:    { label: 'Studying and science', weights: { science: 0.25, expert: 0.20, arena_science: 0.15, factuality: 0.15, instructions: 0.10, intelligence: 0.15 } },
+  legal:    { label: 'Legal', weights: { legal: 0.35, arena_legal: 0.30, factuality: 0.15, instructions: 0.10, intelligence: 0.10 } },
+  medical:  { label: 'Medicine and health', weights: { medical: 0.35, arena_medical: 0.30, factuality: 0.15, science: 0.10, intelligence: 0.10 } },
+  finance:  { label: 'Finance and business', weights: { finance: 0.25, arena_business: 0.25, economics: 0.10, strategy: 0.10, math: 0.10, factuality: 0.10, intelligence: 0.10 } },
+  data:     { label: 'Data analysis', weights: { coding: 0.25, intelligence: 0.25, arena_math: 0.15, math: 0.10, cursorbench: 0.10, speed: 0.15 } },
+  general:  { label: 'General', weights: { arena_overall: 0.30, intelligence: 0.20, coding: 0.15, instructions: 0.10, speed: 0.25 } },
+});
+const CATEGORY_WEIGHTS = Object.freeze(Object.fromEntries(Object.entries(FOCUS).map(([id, f]) => [id, f.weights])));
+
+// Router task-profile purpose -> focus. Custom profiles whose id is a focus id map to it directly.
+const PURPOSE_FOCUS = Object.freeze({ visual: 'visual', backend: 'backend', build: 'build', information: 'research', unspecified: 'general' });
+
+// `word*` matches a prefix. Domain focuses beat task profiles; secondary focuses only refine an unspecified purpose.
+const kw = (words) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.map((w) => w.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*$/, '[\\p{L}\\p{N}]*')).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+const DOMAIN_FOCUS = Object.freeze([
+  ['security', kw(['security', 'vulnerab*', 'exploit*', 'cve', 'xss', 'csrf', 'sql injection', 'pentest*', 'malware', 'threat model', 'sicherheitslücke*', 'schwachstelle*'])],
+  ['legal', kw(['legal', 'lawyer', 'law firm', 'court', 'gdpr', 'dsgvo', 'terms of service', 'privacy policy', 'impressum', 'datenschutzerklärung', 'vertrag*', 'anwalt', 'rechtlich*'])],
+  ['medical', kw(['medical', 'medicine', 'healthcare', 'diagnos*', 'symptom*', 'clinical', 'patient*', 'medizin*', 'arzt', 'krankheit*'])],
+  ['finance', kw(['finance', 'financial', 'accounting', 'invoice*', 'budget*', 'tax', 'taxes', 'bookkeeping', 'revenue', 'steuer*', 'rechnung*', 'buchhaltung', 'finanz*'])],
+  ['math', kw(['math', 'maths', 'mathematics', 'equation*', 'integral*', 'derivative*', 'theorem*', 'probability', 'statistics', 'statistical', 'algebra', 'calculus', 'mathe', 'gleichung*', 'beweis*'])],
+  ['language', kw(['translate', 'translation*', 'übersetz*', 'grammar', 'grammatik', 'proofread*', 'rechtschreib*'])],
+  ['data', kw(['spreadsheet*', 'csv', 'excel', 'pandas', 'dataframe*', 'data analysis', 'datenanalyse', 'pivot table'])],
+]);
+const SECONDARY_FOCUS = Object.freeze([
+  ['devops', kw(['deploy*', 'docker*', 'kubernetes', 'github actions', 'ci pipeline', 'wrangler', 'nginx', 'shell script', 'bash script', 'install*', 'setup', 'set up'])],
+  ['writing', kw(['draft', 'email', 'e-mail', 'blog', 'article', 'readme', 'documentation', 'summarize', 'summary', 'meeting notes', 'minutes', 'protokoll', 'cover letter', 'anschreiben', 'essay', 'newsletter', 'zusammenfass*'])],
+  ['study', kw(['study', 'exam', 'lecture', 'flashcard*', 'anki', 'homework', 'physics', 'chemistry', 'biology', 'lernen', 'prüfung', 'klausur', 'vorlesung'])],
+  ['planning', kw(['plan', 'planning', 'roadmap', 'strategy', 'brainstorm*', 'idea', 'ideas', 'proposal', 'konzept', 'ideen', 'strategie'])],
+  ['research', kw(['research', 'look up', 'find out', 'compare', 'sources', 'recherch*', 'vergleich*'])],
+]);
+
+/** Picks the benchmark focus for a request: specific domains first, then the task profile, then softer cues. */
+function benchmarkFocus(prompt, purpose = 'unspecified') {
+  const text = String(prompt || '');
+  const domain = DOMAIN_FOCUS.find(([, re]) => re.test(text));
+  if (domain) return domain[0];
+  if (FOCUS[purpose]) return purpose;
+  if (PURPOSE_FOCUS[purpose] && purpose !== 'unspecified') return PURPOSE_FOCUS[purpose];
+  return SECONDARY_FOCUS.find(([, re]) => re.test(text))?.[0] || 'general';
+}
+
+const focusOf = (focus, purpose) => (FOCUS[focus] ? focus : FOCUS[purpose] ? purpose : PURPOSE_FOCUS[purpose] || 'general');
+
+function focusWeights(focus, { screenshot = false, difficulty = 0.5 } = {}) {
+  const weights = { ...(FOCUS[focus] || FOCUS.general).weights };
+  if (screenshot) { weights.screenshot_to_ui = (weights.screenshot_to_ui || 0) + 0.15; weights.vision = (weights.vision || 0) + 0.10; }
+  // Trivial requests prefer fast models.
+  if (difficulty <= 0.3 && focus !== 'research') weights.speed = (weights.speed || 0) + 0.25;
+  return weights;
+}
+
+function sanitizeMetrics(metrics) {
+  if (!metrics || typeof metrics !== 'object') return null;
+  const out = {};
+  for (const [key, raw] of Object.entries(metrics)) {
+    if (!METRICS[key]) continue;
+    const v = num(typeof raw === 'object' ? raw?.v : raw, -1e6, 1e6);
+    const s = num(typeof raw === 'object' ? raw?.s ?? raw?.v : raw, 0, 100);
+    if (v != null && s != null) out[key] = { v, s };
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /**
@@ -136,30 +270,28 @@ function benchmarkFor(modelOrEntry, overrides = null) {
   let base = null;
   let source = 'bundled';
   let matchedKey = norm;
-
+  let metrics = null;
+  for (const key of candidates) {
+    if (BENCHMARKS[key]) { base = { ...BENCHMARKS[key] }; matchedKey = key; break; }
+  }
   if (overrides && typeof overrides === 'object') {
     for (const key of candidates) {
-      if (overrides[key]) {
-        const clean = sanitizeRow(overrides[key]);
-        if (clean) {
-          base = { ...(BENCHMARKS[norm] || BENCHMARKS[labelNorm] || {}), ...clean };
-          source = overrides[key].source || 'override';
-          matchedKey = key;
-          break;
-        }
+      const row = overrides[key];
+      if (!row || typeof row !== 'object') continue;
+      const clean = sanitizeRow(row);
+      const live = sanitizeMetrics(row.metrics);
+      if (!clean && !live) continue;
+      if (clean) {
+        base = { ...(base || {}), ...Object.fromEntries(Object.entries(clean).filter(([, v]) => v != null)) };
+        source = row.source || 'override';
       }
+      metrics = live;
+      matchedKey = key;
+      break;
     }
   }
-  if (!base) {
-    for (const key of candidates) {
-      if (BENCHMARKS[key]) {
-        base = { ...BENCHMARKS[key] };
-        matchedKey = key;
-        break;
-      }
-    }
-  }
-  if (!base) return null;
+  if (!base && !metrics) return null;
+  base ||= {};
 
   const effort = extractEffort(modelOrEntry);
   const delta = effort ? (EFFORT_DELTA[effort] ?? 0) : 0;
@@ -172,21 +304,55 @@ function benchmarkFor(modelOrEntry, overrides = null) {
     coding: nudge(base.coding, 0.8, 100),
     terminal: nudge(base.terminal, 0.6, 100),
     frontend: base.frontend == null ? null : Math.round(base.frontend + delta * 5),
-    speed: base.speed || 'medium',
+    speed: base.speed || (Object.keys(base).length ? 'medium' : null),
     summary: base.summary || '',
+    metrics: metrics || {},
   };
 }
 
+// Normalize the bundled scales onto 0..100 for category weighting.
+const LEGACY_NORM = Object.freeze({
+  intelligence: (v) => Math.max(0, Math.min(100, ((v - 30) / 40) * 100)),
+  coding: (v) => Math.max(0, Math.min(100, v)),
+  terminal: (v) => Math.max(0, Math.min(100, ((v - 30) / 42) * 100)),
+  frontend: (v) => Math.max(0, Math.min(100, ((v - 1500) / 360) * 100)),
+});
+
+/** `{ value, score }` for one axis, without fallback. */
+function axisValue(b, axis) {
+  if (!b) return null;
+  if (axis === 'speed') return b.speed ? { value: b.speed, score: SPEED_SCORE[b.speed] ?? SPEED_SCORE.medium } : null;
+  if (LEGACY_NORM[axis]) return b[axis] == null ? null : { value: b[axis], score: LEGACY_NORM[axis](b[axis]) };
+  const m = b.metrics?.[axis];
+  return m ? { value: m.v, score: m.s } : null;
+}
+const resolveAxis = (b, axis) => axisValue(b, axis) || (FALLBACK[axis] ? axisValue(b, FALLBACK[axis]) : null);
+
+const formatValue = (axis, value) => {
+  if (axis === 'speed') return value;
+  const unit = METRICS[axis]?.unit || '';
+  return `${unit === '%' ? Number(value).toFixed(1) : Math.round(value)}${unit}`;
+};
+
+/** Focus axes (heaviest first) that at least one model has data for; a fallback axis stands in when nobody has the live one. */
+function tableAxes(benches, weights, max) {
+  const axes = [];
+  for (const [axis] of Object.entries(weights).filter(([a, w]) => a !== 'speed' && w > 0).sort((x, y) => y[1] - x[1])) {
+    const direct = benches.some((b) => axisValue(b, axis));
+    const use = direct ? axis : FALLBACK[axis] && benches.some((b) => axisValue(b, FALLBACK[axis])) ? FALLBACK[axis] : null;
+    if (use && !axes.includes(use)) axes.push(use);
+    if (axes.length >= max) break;
+  }
+  return axes;
+}
+
 /** Compact one-line benchmark summary for a single candidate's description sent to Clef/Groq. */
-function benchmarkBrief(model, { quotaPct = null, overrides = null } = {}) {
+function benchmarkBrief(model, { quotaPct = null, overrides = null, focus = 'general', screenshot = false } = {}) {
   const b = benchmarkFor(model, overrides);
   const parts = [];
   if (b) {
-    const scores = [];
-    if (b.intelligence != null) scores.push(`AA-Int ${b.intelligence}`);
-    if (b.coding != null) scores.push(`Coding ${b.coding}`);
-    if (b.terminal != null) scores.push(`Terminal ${b.terminal}%`);
-    if (b.frontend != null) scores.push(`WebDev ${b.frontend}`);
+    const axes = tableAxes([b], focusWeights(focusOf(focus), { screenshot }), 4);
+    const scores = axes.map((a) => `${METRICS[a].label} ${formatValue(a, axisValue(b, a).value)}`);
     if (scores.length) parts.push(`Benchmarks: ${scores.join(', ')}`);
     if (b.speed) parts.push(`speed ${b.speed}`);
   }
@@ -195,79 +361,44 @@ function benchmarkBrief(model, { quotaPct = null, overrides = null } = {}) {
 }
 
 /**
- * Objective, easy-to-read table handed to Clef / Groq so the decision model compares eligible candidates
- * directly on third-party category benchmarks alongside real remaining quota.
- * Returns null if none of the eligible candidates have benchmark entries.
+ * Objective, easy-to-read table handed to Clef / Groq: only eligible candidates, only the benchmarks that matter for
+ * the request's focus, plus real remaining quota. Returns null if no candidate has benchmark entries.
  */
-function benchmarkTable(models, { quotaPctFor = () => null, overrides = null } = {}) {
-  const rows = [];
-  let hasAny = false;
-  for (const m of models || []) {
-    const b = benchmarkFor(m, overrides);
-    if (b) hasAny = true;
+function benchmarkTable(models, { quotaPctFor = () => null, overrides = null, focus = 'general', screenshot = false, maxColumns = 5 } = {}) {
+  const list = models || [];
+  const id = focusOf(focus);
+  const benches = list.map((m) => benchmarkFor(m, overrides));
+  if (!benches.some(Boolean)) return null;
+  const axes = tableAxes(benches, focusWeights(id, { screenshot }), maxColumns);
+  const header = ['Model', ...axes.map((a) => METRICS[a].label), 'Speed', 'Quota-Left'].join(' | ');
+  const lines = list.map((m, i) => {
+    const b = benches[i];
     const q = quotaPctFor(m);
-    rows.push({
-      id: m.id,
-      intelligence: b?.intelligence ?? '-',
-      coding: b?.coding ?? '-',
-      terminal: b?.terminal != null ? `${b.terminal}%` : '-',
-      frontend: b?.frontend ?? '-',
-      speed: b?.speed ?? '-',
-      quota: Number.isFinite(q) ? `${Math.round(q)}%` : 'unknown',
-    });
-  }
-  if (!hasAny) return null;
-  const header = 'Model | AA-Intelligence | Coding | Terminal-Bench | WebDev-Arena | Speed | Quota-Left';
-  const lines = rows.map((r) => `${r.id} | ${r.intelligence} | ${r.coding} | ${r.terminal} | ${r.frontend} | ${r.speed} | ${r.quota}`);
+    const cells = axes.map((a) => { const r = axisValue(b, a); return r ? formatValue(a, r.value) : '-'; });
+    return [m.id, ...cells, b?.speed || '-', Number.isFinite(q) ? `${Math.round(q)}%` : 'unknown'].join(' | ');
+  });
   return {
     verified: VERIFIED,
-    sources: [...SOURCES],
+    focus: FOCUS[id].label,
+    sources: [...new Set(axes.map((a) => METRICS[a].source))],
+    note: 'Higher is better; "-" means no published result, not zero. Arena columns are Elo ratings, % columns are accuracy.',
     table: [header, ...lines].join('\n'),
   };
 }
 
-// Normalize heterogeneous third-party scales onto a clean 0..100 basis for category weighting.
-const normIntelligence = (v) => Math.max(0, Math.min(100, ((v - 30) / 40) * 100));
-const normCoding = (v) => Math.max(0, Math.min(100, v));
-const normTerminal = (v) => Math.max(0, Math.min(100, ((v - 30) / 42) * 100));
-const normFrontend = (v) => Math.max(0, Math.min(100, ((v - 1500) / 360) * 100));
-
-const CATEGORY_WEIGHTS = Object.freeze({
-  visual:      { frontend: 0.50, coding: 0.25, intelligence: 0.15, terminal: 0.00, speed: 0.10 },
-  backend:     { terminal: 0.40, coding: 0.35, intelligence: 0.20, frontend: 0.00, speed: 0.05 },
-  build:       { coding: 0.40, intelligence: 0.35, terminal: 0.20, frontend: 0.05, speed: 0.00 },
-  information: { speed: 0.45, intelligence: 0.35, coding: 0.15, terminal: 0.00, frontend: 0.05 },
-  unspecified: { coding: 0.35, intelligence: 0.30, terminal: 0.15, frontend: 0.10, speed: 0.10 },
-});
-
 /**
- * Objective 0..100 fit score for a model on a given task category, difficulty (0..1), and remaining quota (%).
+ * Objective 0..100 fit score for a model on a given task focus (or router purpose), difficulty (0..1), and remaining quota (%).
  * Returns null if the model has no benchmark data.
  */
-function categoryFitScore(model, { purpose = 'unspecified', difficulty = 0.5, quotaPct = null, overrides = null } = {}) {
+function categoryFitScore(model, { purpose = 'unspecified', focus = null, difficulty = 0.5, quotaPct = null, overrides = null, screenshot = false } = {}) {
   const b = benchmarkFor(model, overrides);
   if (!b) return null;
-  const baseWeights = CATEGORY_WEIGHTS[purpose] || CATEGORY_WEIGHTS.unspecified;
-  // For trivial/low-complexity tasks (<= 0.3), boost speed weight so quick questions prefer fast models.
-  const weights = difficulty <= 0.3 && purpose !== 'information'
-    ? { ...baseWeights, speed: baseWeights.speed + 0.25 }
-    : baseWeights;
-
-  const scores = {
-    intelligence: b.intelligence != null ? normIntelligence(b.intelligence) : null,
-    coding: b.coding != null ? normCoding(b.coding) : null,
-    terminal: b.terminal != null ? normTerminal(b.terminal) : null,
-    frontend: b.frontend != null ? normFrontend(b.frontend) : null,
-    speed: SPEED_SCORE[b.speed] ?? SPEED_SCORE.medium,
-  };
-
+  const id = focusOf(focus, purpose);
   let weighted = 0;
   let totalWeight = 0;
-  for (const [axis, w] of Object.entries(weights)) {
-    if (w > 0 && scores[axis] != null) {
-      weighted += scores[axis] * w;
-      totalWeight += w;
-    }
+  for (const [axis, w] of Object.entries(focusWeights(id, { screenshot, difficulty }))) {
+    const r = w > 0 ? resolveAxis(b, axis) : null;
+    if (r) { weighted += r.score * w; totalWeight += w; }
   }
   if (!totalWeight) return null;
   let score = weighted / totalWeight;
@@ -281,42 +412,100 @@ function categoryFitScore(model, { purpose = 'unspecified', difficulty = 0.5, qu
   return Number(score.toFixed(2));
 }
 
-/** Parses Artificial Analysis Data API v2 response (`{ data: [...] }`) into Clanker's normalized override map. */
+/** Collapses `[{ family, metric, value }]` to the best variant per family, then scores each metric against its population. */
+function scorePopulation(entries) {
+  const best = new Map();
+  for (const e of entries) {
+    if (!e.family || !Number.isFinite(e.value) || /fallback/.test(e.family)) continue;
+    const key = `${e.metric}\u0000${e.family}`;
+    if (!best.has(key) || best.get(key).value < e.value) best.set(key, e);
+  }
+  const byMetric = new Map();
+  for (const e of best.values()) {
+    if (!byMetric.has(e.metric)) byMetric.set(e.metric, []);
+    byMetric.get(e.metric).push(e);
+  }
+  const out = {};
+  for (const [metric, list] of byMetric) {
+    const sorted = list.map((e) => e.value).sort((a, b) => a - b);
+    const median = sorted[Math.floor((sorted.length - 1) / 2)];
+    const max = sorted[sorted.length - 1];
+    for (const e of list) {
+      const s = max > median ? Math.max(0, Math.min(100, ((e.value - median) / (max - median)) * 100)) : 100;
+      out[e.family] ||= { metrics: {} };
+      out[e.family].metrics[metric] = { v: Number(e.value.toFixed(3)), s: Math.round(s) };
+    }
+  }
+  return out;
+}
+
+const AA_METRICS = Object.freeze({
+  agentic: 'artificial_analysis_agentic_index',
+  legal: 'artificial_analysis_legal_index',
+  medical: 'artificial_analysis_healthcare_and_medical_index',
+  finance: 'artificial_analysis_finance_and_accounting_index',
+  engineering: 'artificial_analysis_engineering_index',
+  economics: 'artificial_analysis_economics_index',
+  strategy: 'artificial_analysis_strategy_and_ops_index',
+  // Pro tier only; used when the key has them.
+  security: 'artificial_analysis_cyber_index',
+  long_context: 'aa_lcr',
+  multilingual: 'artificial_analysis_multilingual_index',
+});
+const pct = (v) => (v != null && Number(v) <= 1 ? Number(v) * 100 : v);
+
+/** Parses Artificial Analysis Data API v2 responses (`{ data: [...] }`) into Clanker's override map. */
 function parseArtificialAnalysisResponse(payload) {
   const list = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
-  const out = {};
+  const rows = {};
+  const entries = [];
   for (const item of list) {
     const slug = normalizeBenchmarkId(item?.slug || item?.name || '');
     if (!slug) continue;
     const evals = item?.evaluations || {};
     const intelligence = evals.artificial_analysis_intelligence_index ?? evals.intelligence_index;
     const coding = evals.artificial_analysis_coding_index ?? evals.coding_index;
-    const terminal = evals.terminal_bench_hard ?? evals.terminal_bench;
-    const tps = Number(item?.median_output_tokens_per_second);
-    const speed = Number.isFinite(tps) ? (tps >= 85 ? 'fast' : tps >= 40 ? 'medium' : 'slow') : undefined;
+    const terminal = evals.terminalbench_hard ?? evals.terminal_bench_hard ?? evals.terminal_bench;
+    const tps = Number(item?.performance_v3?.mean_output_tokens_per_second ?? item?.performance?.median_output_tokens_per_second ?? item?.median_output_tokens_per_second);
+    const speed = Number.isFinite(tps) && tps > 0 ? (tps >= 85 ? 'fast' : tps >= 40 ? 'medium' : 'slow') : undefined;
     const existing = BENCHMARKS[slug] || {};
     const row = sanitizeRow({
       intelligence: intelligence ?? existing.intelligence,
-      coding: coding != null ? (coding <= 1 ? coding * 100 : coding) : existing.coding,
-      terminal: terminal != null ? (terminal <= 1 ? terminal * 100 : terminal) : existing.terminal,
+      coding: coding != null ? pct(coding) : existing.coding,
+      terminal: terminal != null ? pct(terminal) : existing.terminal,
       frontend: existing.frontend,
       speed: speed || existing.speed,
       summary: existing.summary,
     });
-    if (row) out[slug] = { ...row, source: 'artificial-analysis-live' };
+    // Several AA variants (e.g. reasoning on/off) share a family; keep the strongest.
+    if (row && (!rows[slug] || (row.intelligence ?? 0) > (rows[slug].intelligence ?? 0))) rows[slug] = { ...row, source: 'artificial-analysis-live' };
+    for (const [metric, field] of Object.entries(AA_METRICS)) {
+      const value = Number(metric === 'long_context' ? pct(evals[field]) : evals[field]);
+      if (evals[field] != null && Number.isFinite(value)) entries.push({ family: slug, metric, value });
+    }
   }
-  return out;
+  const scored = scorePopulation(entries);
+  for (const [slug, { metrics }] of Object.entries(scored)) rows[slug] = { ...(rows[slug] || {}), metrics };
+  return rows;
 }
 
 async function fetchArtificialAnalysis(apiKey, fetchImpl = globalThis.fetch) {
   if (!apiKey || typeof fetchImpl !== 'function') return null;
-  const response = await fetchImpl(AA_API_URL, {
-    headers: { 'x-api-key': apiKey, Accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error(`Artificial Analysis API HTTP ${response.status}`);
-  const payload = await response.json();
-  return parseArtificialAnalysisResponse(payload);
+  const data = [];
+  for (let page = 1; page <= 5; page++) {
+    const response = await fetchImpl(page === 1 ? AA_API_URL : `${AA_API_URL}?page=${page}`, {
+      headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`Artificial Analysis API HTTP ${response.status}`);
+    const payload = await response.json();
+    const items = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
+    data.push(...items);
+    const p = payload?.pagination || payload?.meta || {};
+    const more = p.has_more === true || p.has_next === true || Boolean(p.next_page || p.next) || Number(p.total_pages) > page;
+    if (!more || !items.length) break;
+  }
+  return parseArtificialAnalysisResponse({ data });
 }
 
 /** Reads an optional user/AI-edited JSON override file (`<session>/routing-benchmarks.json`). */
@@ -329,7 +518,8 @@ function loadOverrideFile(file) {
     const out = {};
     for (const [id, row] of Object.entries(entries)) {
       const clean = sanitizeRow(row);
-      if (clean) out[normalizeBenchmarkId(id) || id] = { ...clean, source: 'custom' };
+      const metrics = sanitizeMetrics(row?.metrics);
+      if (clean || metrics) out[normalizeBenchmarkId(id) || id] = { ...(clean || {}), ...(metrics ? { metrics } : {}), source: 'custom' };
     }
     return out;
   } catch {
@@ -342,9 +532,12 @@ module.exports = {
   BENCHMARKS,
   CATEGORY_WEIGHTS,
   FEED_MAX_AGE_MS,
+  FOCUS,
+  METRICS,
   SOURCES,
   VERIFIED,
   benchmarkBrief,
+  benchmarkFocus,
   benchmarkFor,
   benchmarkTable,
   categoryFitScore,
@@ -352,4 +545,5 @@ module.exports = {
   loadOverrideFile,
   normalizeBenchmarkId,
   parseArtificialAnalysisResponse,
+  scorePopulation,
 };

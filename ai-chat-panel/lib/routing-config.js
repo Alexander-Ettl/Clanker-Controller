@@ -1,7 +1,9 @@
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
-const {config}=require('./routing');
+const {config,PROMPTS}=require('./routing');
+// Only customised prompts are written, so improved default prompts reach existing installs.
+const stored=c=>({...c,prompts:Object.fromEntries(Object.entries(c.prompts||{}).filter(([k,v])=>v!==PROMPTS[k]))});
 
 // Legacy assignments are migration data only. Runtime decisions never inspect model IDs.
 function migrate(input={}) {
@@ -19,7 +21,7 @@ function configFile(dir,initial,onSave=()=>{}) {
     const next=config(value);
     fs.mkdirSync(dir,{recursive:true});
     const temporary=file+'.tmp';
-    fs.writeFileSync(temporary,JSON.stringify(next,null,2)+'\n');
+    fs.writeFileSync(temporary,JSON.stringify(stored(next),null,2)+'\n');
     fs.renameSync(temporary,file);
     current=next;error='';onSave(next);return next;
   }
