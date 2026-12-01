@@ -356,7 +356,7 @@ body.vscode-light #settingsModal .pill-track::before {
   overflow: hidden;
 }
 body.vscode-light .cs-card {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgb(var(--sheen) / 0.72);
   border-color: rgba(15, 23, 42, 0.09);
 }
 .cs-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; min-height: 46px; box-sizing: border-box; }
@@ -442,7 +442,7 @@ body.vscode-light .cs-card {
   container: providers / inline-size;
 }
 body.vscode-light .cs-providers {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgb(var(--sheen) / 0.72);
   border-color: rgba(15, 23, 42, 0.09);
 }
 .cs-providers > .cs-provider {

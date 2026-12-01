@@ -112,6 +112,7 @@ body {
 body.vscode-light,
 body.vscode-high-contrast-light {
   --popup-rgb: var(--panel);
+  --popup-surface: rgb(var(--popup-rgb));
   --ink: 22 24 30;
   --eo-surface: rgba(255, 255, 255, 0.86);
   --eo-surface-solid: #ffffff;
