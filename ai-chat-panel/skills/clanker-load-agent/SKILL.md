@@ -1,6 +1,7 @@
 ---
 name: clanker-load-agent
 description: Delegate a task to another model through Clanker Controller. Use when the user asks for a second opinion, cross-vendor research or a task delegated to Claude, Codex, Antigravity or GitHub Copilot.
+author: Alexander Ettl
 ---
 
 Use Clanker's `clanker-agent.js` launcher in `~/.clanker/` (`$HOME/.clanker/` in PowerShell). The editor writes it on activation. Pass the chat's project root explicitly as `--cwd`.

@@ -20,66 +20,79 @@ const rgb = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return hex(x.map((v, i) => v + (y[i] - v) * t)); };
 const lum = (h) => { const [r, g, b] = rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
 export const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + .05) / (lo + .05); };
-/** Moves `c` toward `toward` in small steps until it reads at `min`:1 on `bg`. Colours that already pass are returned unchanged. */
-const readable = (c, bg, toward, min = 4.6) => { for (let t = 0; t <= 1.0001; t += .02) { const m = mix(c, toward, t); if (contrast(m, bg) >= min) return m; } return toward; };
+/** Moves `c` toward `toward` in small steps until it reads at `min`:1 on every background in `bgs`. Colours that already pass are returned unchanged. */
+const readable = (c, bgs, toward, min = 4.6) => {
+  const list = Array.isArray(bgs) ? bgs : [bgs];
+  for (let t = 0; t <= 1.0001; t += .01) {
+    const m = mix(c, toward, t);
+    if (list.every(b => contrast(m, b) >= min)) return m;
+  }
+  return toward;
+};
 const alpha = (h, a) => `${h}${Math.round(a * 255).toString(16).padStart(2, '0')}`;
 
 function palette(kind) {
   const light = kind === 'paper';
   const bg = light ? SITE.paper : SITE.ink;
   const fg = light ? SITE.ink : SITE.paper;
+  const soft = light ? mix(SITE.paper, SITE.ink, .08) : mix(SITE.ink, SITE.paper, .07); // a tint of the page for inactive tabs, hovers, active line and code blocks
   const pull = fg; // direction that raises contrast
-  const hue = (c) => readable(c, bg, pull);
+  const hue = (c, min = 4.6) => readable(c, [bg, soft], pull, min);
+  const green = hue(light ? '#2f8a5b' : '#4cc38a');
+  const red = hue(light ? '#d03a1a' : '#ff6b4a');
+  const yellow = hue(light ? '#b07a00' : '#e0b040');
+  const cyan = hue(light ? '#0e8a94' : '#3cc7d1');
   return {
     light, bg, fg,
-    mute: light ? SITE.mute : BAND.label,
-    soft: light ? mix(SITE.paper, SITE.ink, .08) : mix(SITE.ink, SITE.paper, .07), // a tint of the page for inactive tabs, hovers and the list selection
+    mute: readable(light ? SITE.mute : BAND.label, [bg, soft], pull, 4.5),
+    soft,
     deep: light ? mix(SITE.paper, SITE.ink, .14) : mix(SITE.ink, SITE.paper, .13),
     rule: light ? SITE.ink : BAND.label,
     hair: light ? alpha(SITE.ink, .2) : alpha(SITE.paper, .2), // site.css --rule
     accent: SITE.accent,
-    onAccent: SITE.ink,
-    // syntax: the site's accent and three agent hues
-    keyword: hue(SITE.accent), string: hue(SITE.claude), func: hue(SITE.codex), type: hue(SITE.agy),
-    number: hue(mix(SITE.accent, SITE.claude, .5)),
-    comment: light ? SITE.mute : BAND.label,
-    green: hue(light ? '#2f8a5b' : '#4cc38a'), red: hue(light ? '#d03a1a' : '#ff6b4a'), yellow: hue(light ? '#b07a00' : '#e0b040'), cyan: hue(light ? '#0e8a94' : '#3cc7d1'),
+    accentFill: readable(SITE.accent, '#ffffff', '#000000', 4.6),
+    accentHover: readable(mix(SITE.accent, '#000000', .12), '#ffffff', '#000000', 4.6),
+    onAccent: '#ffffff',
+    // syntax: site accent + agent & semantic hues, all verified on both editor.background and textCodeBlock.background
+    keyword: hue(SITE.accent), string: green, func: hue(SITE.codex), type: hue(SITE.agy),
+    number: yellow, property: hue(SITE.claude), regex: cyan,
+    comment: readable(light ? SITE.mute : BAND.label, [bg, soft], pull, 4.5),
+    green, red, yellow, cyan,
   };
 }
 
 function theme(kind) {
   const p = palette(kind);
-  const { bg, fg, mute, soft, deep, rule, hair, accent, onAccent } = p;
+  const { bg, fg, mute, soft, deep, rule, hair, accent, accentFill, accentHover, onAccent } = p;
   const sel = alpha(accent, p.light ? .32 : .38);
   const colors = {
     focusBorder: accent, foreground: fg, descriptionForeground: mute, errorForeground: p.red, 'icon.foreground': fg,
     'selection.background': sel, 'textLink.foreground': p.light ? p.keyword : accent, 'textLink.activeForeground': accent,
     'textCodeBlock.background': soft, 'textBlockQuote.border': accent, 'textSeparator.foreground': rule, 'widget.shadow': '#00000000',
-    // buttons: the site's .btn.primary (accent fill, ink text, ink hairline)
-    'button.background': accent, 'button.foreground': onAccent, 'button.border': p.light ? SITE.ink : accent, 'button.hoverBackground': mix(accent, p.light ? '#ffffff' : '#ffffff', .15),
+    'button.background': accentFill, 'button.foreground': onAccent, 'button.border': p.light ? SITE.ink : accentFill, 'button.hoverBackground': accentHover,
     'button.secondaryBackground': soft, 'button.secondaryForeground': fg, 'button.secondaryHoverBackground': deep,
-    'badge.background': accent, 'badge.foreground': onAccent, 'progressBar.background': accent,
+    'badge.background': accentFill, 'badge.foreground': onAccent, 'progressBar.background': accent,
     // inputs
     'input.background': p.light ? '#f7f5f0' : '#1b1b1b', 'input.foreground': fg, 'input.border': rule, 'input.placeholderForeground': mute,
     'inputOption.activeBorder': accent, 'inputOption.activeBackground': alpha(accent, .25), 'inputValidation.errorBorder': p.red, 'inputValidation.warningBorder': p.yellow, 'inputValidation.infoBorder': p.type,
     'dropdown.background': bg, 'dropdown.foreground': fg, 'dropdown.border': rule, 'dropdown.listBackground': bg,
     'checkbox.background': bg, 'checkbox.border': rule, 'checkbox.foreground': fg,
     // lists and trees
-    'list.activeSelectionBackground': accent, 'list.activeSelectionForeground': onAccent, 'list.activeSelectionIconForeground': onAccent,
+    'list.activeSelectionBackground': accentFill, 'list.activeSelectionForeground': onAccent, 'list.activeSelectionIconForeground': onAccent,
     'list.inactiveSelectionBackground': deep, 'list.inactiveSelectionForeground': fg,
     'list.hoverBackground': soft, 'list.hoverForeground': fg, 'list.focusBackground': deep, 'list.focusOutline': accent,
     'list.highlightForeground': p.keyword, 'list.errorForeground': p.red, 'list.warningForeground': p.yellow, 'list.dropBackground': alpha(accent, .2),
     'tree.indentGuidesStroke': hair,
     // window chrome: ink bars, as the site's dark band and code blocks
     'titleBar.activeBackground': SITE.ink, 'titleBar.activeForeground': SITE.paper, 'titleBar.inactiveBackground': SITE.ink, 'titleBar.inactiveForeground': BAND.label, 'titleBar.border': SITE.ink,
-    'menubar.selectionBackground': accent, 'menubar.selectionForeground': onAccent,
-    'menu.background': bg, 'menu.foreground': fg, 'menu.selectionBackground': accent, 'menu.selectionForeground': onAccent, 'menu.separatorBackground': rule, 'menu.border': rule,
+    'menubar.selectionBackground': accentFill, 'menubar.selectionForeground': onAccent,
+    'menu.background': bg, 'menu.foreground': fg, 'menu.selectionBackground': accentFill, 'menu.selectionForeground': onAccent, 'menu.separatorBackground': rule, 'menu.border': rule,
     'statusBar.background': SITE.ink, 'statusBar.foreground': SITE.paper, 'statusBar.border': SITE.ink, 'statusBar.noFolderBackground': SITE.ink, 'statusBar.noFolderForeground': SITE.paper,
-    'statusBar.debuggingBackground': accent, 'statusBar.debuggingForeground': onAccent,
-    'statusBarItem.hoverBackground': '#ffffff22', 'statusBarItem.remoteBackground': accent, 'statusBarItem.remoteForeground': onAccent, 'statusBarItem.prominentBackground': accent, 'statusBarItem.prominentForeground': onAccent,
+    'statusBar.debuggingBackground': accentFill, 'statusBar.debuggingForeground': onAccent,
+    'statusBarItem.hoverBackground': '#ffffff22', 'statusBarItem.remoteBackground': accentFill, 'statusBarItem.remoteForeground': onAccent, 'statusBarItem.prominentBackground': accentFill, 'statusBarItem.prominentForeground': onAccent,
     // activity bar and side bar
     'activityBar.background': bg, 'activityBar.foreground': fg, 'activityBar.inactiveForeground': mute, 'activityBar.border': rule,
-    'activityBar.activeBorder': accent, 'activityBar.activeBackground': soft, 'activityBarBadge.background': accent, 'activityBarBadge.foreground': onAccent,
+    'activityBar.activeBorder': accent, 'activityBar.activeBackground': soft, 'activityBarBadge.background': accentFill, 'activityBarBadge.foreground': onAccent,
     'sideBar.background': bg, 'sideBar.foreground': fg, 'sideBar.border': rule, 'sideBarTitle.foreground': fg,
     'sideBarSectionHeader.background': soft, 'sideBarSectionHeader.foreground': fg, 'sideBarSectionHeader.border': rule,
     // editor groups and tabs
@@ -99,10 +112,10 @@ function theme(kind) {
     'editorError.foreground': p.red, 'editorWarning.foreground': p.yellow, 'editorInfo.foreground': p.type, 'editorHint.foreground': p.green,
     'editorOverviewRuler.border': rule, 'editorOverviewRuler.errorForeground': p.red, 'editorOverviewRuler.warningForeground': p.yellow,
     'editorWidget.background': bg, 'editorWidget.foreground': fg, 'editorWidget.border': rule, 'editorSuggestWidget.background': bg, 'editorSuggestWidget.border': rule,
-    'editorSuggestWidget.foreground': fg, 'editorSuggestWidget.selectedBackground': accent, 'editorSuggestWidget.selectedForeground': onAccent, 'editorSuggestWidget.highlightForeground': p.keyword,
+    'editorSuggestWidget.foreground': fg, 'editorSuggestWidget.selectedBackground': accentFill, 'editorSuggestWidget.selectedForeground': onAccent, 'editorSuggestWidget.highlightForeground': p.keyword,
     'editorHoverWidget.background': bg, 'editorHoverWidget.border': rule, 'editorHoverWidget.statusBarBackground': soft,
     'peekView.border': accent, 'peekViewEditor.background': soft, 'peekViewResult.background': bg, 'peekViewTitle.background': soft, 'peekViewTitleLabel.foreground': fg,
-    'peekViewResult.selectionBackground': accent, 'peekViewResult.selectionForeground': onAccent,
+    'peekViewResult.selectionBackground': accentFill, 'peekViewResult.selectionForeground': onAccent,
     'breadcrumb.foreground': mute, 'breadcrumb.focusForeground': fg, 'breadcrumb.activeSelectionForeground': fg, 'breadcrumbPicker.background': bg,
     'scrollbar.shadow': '#00000000', 'scrollbarSlider.background': alpha(p.light ? SITE.ink : SITE.paper, .22), 'scrollbarSlider.hoverBackground': alpha(p.light ? SITE.ink : SITE.paper, .38), 'scrollbarSlider.activeBackground': alpha(accent, .7),
     'minimap.background': bg, 'minimap.selectionHighlight': accent, 'minimap.findMatchHighlight': accent,
@@ -117,10 +130,10 @@ function theme(kind) {
     'terminal.ansiBlack': SITE.ink, 'terminal.ansiRed': p.red, 'terminal.ansiGreen': p.green, 'terminal.ansiYellow': p.yellow, 'terminal.ansiBlue': p.type, 'terminal.ansiMagenta': p.func, 'terminal.ansiCyan': p.cyan, 'terminal.ansiWhite': p.light ? SITE.mute : SITE.paper,
     'terminal.ansiBrightBlack': p.light ? SITE.mute : BAND.label, 'terminal.ansiBrightRed': p.red, 'terminal.ansiBrightGreen': p.green, 'terminal.ansiBrightYellow': p.yellow, 'terminal.ansiBrightBlue': p.type, 'terminal.ansiBrightMagenta': p.func, 'terminal.ansiBrightCyan': p.cyan, 'terminal.ansiBrightWhite': p.light ? SITE.ink : '#ffffff',
     'notifications.background': bg, 'notifications.foreground': fg, 'notifications.border': rule, 'notificationCenterHeader.background': soft, 'notificationLink.foreground': p.light ? p.keyword : accent,
-    'quickInput.background': bg, 'quickInput.foreground': fg, 'quickInputList.focusBackground': accent, 'quickInputList.focusForeground': onAccent, 'quickInputTitle.background': soft,
+    'quickInput.background': bg, 'quickInput.foreground': fg, 'quickInputList.focusBackground': accentFill, 'quickInputList.focusForeground': onAccent, 'quickInputTitle.background': soft,
     'pickerGroup.foreground': p.keyword, 'pickerGroup.border': rule,
     'settings.headerForeground': fg, 'settings.modifiedItemIndicator': accent, 'settings.checkboxBackground': bg, 'settings.checkboxBorder': rule, 'settings.textInputBackground': p.light ? '#f7f5f0' : '#1b1b1b', 'settings.textInputBorder': rule,
-    'extensionButton.prominentBackground': accent, 'extensionButton.prominentForeground': onAccent, 'extensionButton.prominentHoverBackground': mix(accent, '#ffffff', .15),
+    'extensionButton.prominentBackground': accentFill, 'extensionButton.prominentForeground': onAccent, 'extensionButton.prominentHoverBackground': accentHover,
     'banner.background': soft, 'banner.foreground': fg, 'banner.iconForeground': accent,
   };
   const t = (name, scope, foreground, fontStyle) => ({ name, scope, settings: { foreground, ...(fontStyle ? { fontStyle } : {}) } });
@@ -134,12 +147,12 @@ function theme(kind) {
     t('Type and class', ['entity.name.type', 'entity.name.class', 'support.type', 'support.class', 'entity.other.inherited-class', 'entity.name.namespace', 'meta.type.annotation'], p.type),
     t('Variable', ['variable', 'variable.other', 'meta.definition.variable'], fg),
     t('Parameter', ['variable.parameter'], fg, 'italic'),
-    t('Property', ['variable.other.property', 'variable.other.object.property', 'support.variable.property', 'meta.object-literal.key'], fg),
+    t('Property', ['variable.other.property', 'variable.other.object.property', 'support.variable.property', 'meta.object-literal.key'], p.property),
     t('JSON key', ['support.type.property-name', 'support.type.property-name.json'], p.type),
     t('Tag', ['entity.name.tag', 'meta.tag', 'punctuation.definition.tag'], p.keyword),
-    t('Attribute', ['entity.other.attribute-name'], p.func),
-    t('Regex', ['string.regexp'], p.number),
-    t('Escape', ['constant.character.escape'], p.keyword),
+    t('Attribute', ['entity.other.attribute-name'], p.property),
+    t('Regex', ['string.regexp'], p.regex),
+    t('Escape', ['constant.character.escape'], p.regex),
     t('Decorator', ['meta.decorator', 'entity.name.function.decorator', 'punctuation.decorator'], p.func),
     t('Markdown heading', ['markup.heading', 'entity.name.section'], p.keyword, 'bold'),
     t('Markdown bold', ['markup.bold'], fg, 'bold'), t('Markdown italic', ['markup.italic'], fg, 'italic'),
@@ -150,14 +163,16 @@ function theme(kind) {
   ];
   const semanticTokenColors = {
     function: p.func, method: p.func, class: p.type, interface: p.type, type: p.type, enum: p.type, namespace: p.type, typeParameter: p.type,
-    parameter: { foreground: fg, italic: true }, property: fg, variable: fg, 'variable.readonly': p.number, enumMember: p.number, keyword: p.keyword, comment: { foreground: p.comment, italic: true },
+    parameter: { foreground: fg, italic: true }, property: p.property, variable: fg, 'variable.readonly': p.number, enumMember: p.number, keyword: p.keyword, comment: { foreground: p.comment, italic: true },
   };
-  // Every text colour in the syntax set must read on the editor background.
-  for (const [name, c] of Object.entries({ keyword: p.keyword, string: p.string, func: p.func, type: p.type, number: p.number, comment: p.comment, green: p.green, red: p.red, yellow: p.yellow, cyan: p.cyan, mute })) {
-    const ratio = contrast(c, bg);
-    if (ratio < 4.5) throw new Error(`${kind}: ${name} ${c} is ${ratio.toFixed(2)}:1 on ${bg}`);
+  // Every text colour in the syntax set must read on both the editor background and code-block/active-line surface.
+  for (const [name, c] of Object.entries({ keyword: p.keyword, string: p.string, func: p.func, type: p.type, number: p.number, property: p.property, regex: p.regex, comment: p.comment, green: p.green, red: p.red, yellow: p.yellow, cyan: p.cyan, mute })) {
+    for (const [surface, bgHex] of [['bg', bg], ['soft', soft]]) {
+      const ratio = contrast(c, bgHex);
+      if (ratio < 4.5) throw new Error(`${kind}: ${name} ${c} is ${ratio.toFixed(2)}:1 on ${surface} (${bgHex})`);
+    }
   }
-  for (const [name, [a, b]] of Object.entries({ 'selected list row': [onAccent, accent], 'button': [onAccent, accent], 'status bar': [SITE.paper, SITE.ink], 'inactive tab': [mute, soft] })) {
+  for (const [name, [a, b]] of Object.entries({ 'selected list row': [onAccent, accentFill], 'button': [onAccent, accentFill], 'button hover': [onAccent, accentHover], 'status bar': [SITE.paper, SITE.ink], 'inactive tab': [mute, soft] })) {
     const ratio = contrast(a, b);
     if (ratio < 4.5) throw new Error(`${kind}: ${name} is ${ratio.toFixed(2)}:1`);
   }

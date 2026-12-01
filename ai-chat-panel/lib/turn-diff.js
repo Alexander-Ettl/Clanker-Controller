@@ -94,4 +94,64 @@ function parseSnapshotQuery(query) {
   return data;
 }
 
-module.exports = { SCHEME, summarizeTurn, publicSummary, parseNumstat, countLines, snapshotText, snapshotQuery, parseSnapshotQuery };
+/** Parses unified diff hunks for one file against `snapshot` so individual hunks can be reviewed or reverted. */
+function fileHunks(root, snapshot, file) {
+  let raw = '';
+  try {
+    raw = git(['diff', '-U3', '--no-color', '--no-ext-diff', snapshot, '--', file], root);
+  } catch { return []; }
+  if (!raw.trim()) return [];
+  const allLines = raw.split(/\r?\n/);
+  const headerLines = [];
+  const hunks = [];
+  let current = null;
+  for (const line of allLines) {
+    if (line.startsWith('@@ ')) {
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(line);
+      current = {
+        index: hunks.length,
+        header: line,
+        oldStart: m ? Number(m[1]) : 1,
+        oldLines: m && m[2] !== undefined ? Number(m[2]) : 1,
+        newStart: m ? Number(m[3]) : 1,
+        newLines: m && m[4] !== undefined ? Number(m[4]) : 1,
+        context: m ? m[5].trim() : '',
+        lines: [],
+      };
+      hunks.push(current);
+    } else if (current) {
+      if (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ') || line.startsWith('\\')) current.lines.push(line);
+    } else {
+      headerLines.push(line);
+    }
+  }
+  const fileHeader = headerLines.join('\n');
+  for (const hunk of hunks) {
+    hunk.add = hunk.lines.filter((l) => l.startsWith('+')).length;
+    hunk.del = hunk.lines.filter((l) => l.startsWith('-')).length;
+    hunk.patch = `${fileHeader}\n${hunk.header}\n${hunk.lines.join('\n')}\n`;
+  }
+  return hunks;
+}
+
+/** Reverts one hunk of a file back toward its pre-turn `snapshot` using `git apply --reverse`. */
+function revertFileHunk(root, snapshot, file, hunkIndex) {
+  const hunks = fileHunks(root, snapshot, file);
+  const target = hunks[Number(hunkIndex)];
+  if (!target) return { ok: false, error: 'That hunk is no longer present.' };
+  try {
+    execFileSync('git', ['apply', '--reverse', '--unidiff-zero', '--recount', '-'], {
+      cwd: root,
+      input: target.patch,
+      encoding: 'utf8',
+      timeout: 20000,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    return { ok: true, remaining: fileHunks(root, snapshot, file).length };
+  } catch (error) {
+    return { ok: false, error: String(error.stderr || error.message || error).trim().split('\n')[0] };
+  }
+}
+
+module.exports = { SCHEME, summarizeTurn, publicSummary, parseNumstat, countLines, snapshotText, snapshotQuery, parseSnapshotQuery, fileHunks, revertFileHunk };

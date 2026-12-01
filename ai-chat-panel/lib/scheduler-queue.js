@@ -4,11 +4,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const providers = require('./providers');
+const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./attachments');
 
 const MAX_QUEUE_SIZE = 50;
 const RETRY_BACKOFF_MS = 60000;
-const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-const MODELS = { has: (agent) => providers.has(agent) }; // any registered provider (lib/providers)
+const MODELS = { has: (agent) => agent === 'auto' || providers.has(agent) }; // Auto or any registered provider (lib/providers)
 // Statuses still shown in the Scheduled tab and counted against MAX_QUEUE_SIZE.
 const ACTIVE = new Set(['pending', 'dispatched', 'interrupted']);
 const MIN_REPEAT_MINUTES = 1;
@@ -91,6 +91,8 @@ class SchedulerQueue {
         task.interruptedReason = 'Execution interrupted by system restart, shutdown, or window reload';
         changed = true;
       }
+      // Storage cleanup removes the staged copies of done and cancelled prompts; that is not a missing attachment.
+      if (task.status === 'done' || task.status === 'cancelled') continue;
       for (const attachment of task.attachments) {
         // Staged copies live in this queue's own folder (session/scheduler), outside the workspace: both are allowed.
         // Checking the workspace alone marked every scheduled prompt with an image as missing on the next reload.
@@ -116,11 +118,18 @@ class SchedulerQueue {
     return this.withWrite(async () => {
       if (isContinue(task)) {
         const existing = this.tasks.find(item => item.chatId === task.chatId && item.model === task.model && ACTIVE.has(item.status) && isContinue(item));
+        if (existing?.status === 'interrupted') {
+          // A new limit is a new request to continue: the interrupted copy is put back instead of silently standing in for it.
+          existing.status = 'pending'; existing.retryCount = 0;
+          delete existing.error; delete existing.retryAfter; delete existing.interruptedAt; delete existing.interruptedReason; delete existing.notBefore;
+          if (Number.isFinite(Date.parse(task.notBefore || ''))) existing.notBefore = new Date(task.notBefore).toISOString();
+          await this.persist();
+        }
         if (existing) return copyTask(existing);
       }
       const active = this.tasks.filter((item) => ACTIVE.has(item.status));
       if (active.length >= MAX_QUEUE_SIZE) throw new Error(`Scheduler queue is full (maximum ${MAX_QUEUE_SIZE} active tasks).`);
-      if (!MODELS.has(task?.model)) throw new Error(`Scheduled task must target ${providers.ids().join(', ')}.`);
+      if (!MODELS.has(task?.model)) throw new Error(`Scheduled task must target auto or ${providers.ids().join(', ')}.`);
       if (!String(task?.prompt || '').trim()) throw new Error('Scheduled task prompt is required.');
       if (!['quota-reset', 'fixed-time'].includes(task?.dispatchTrigger)) throw new Error('Scheduled task has an invalid dispatch trigger.');
       if (task.dispatchTrigger === 'fixed-time' && Number.isNaN(Date.parse(task.dispatchTime || ''))) throw new Error('Fixed-time tasks require an ISO dispatchTime.');
@@ -131,13 +140,15 @@ class SchedulerQueue {
       const id = taskId();
       const attachmentDir = path.join(this.stagingDir, id, 'attachments');
       const attachments = await this.stageAttachments(rawAttachments, attachmentDir);
+      const isAuto = task.model === 'auto' || task.modelId === 'auto';
       const scheduled = {
         id,
-        model: task.model,
+        model: isAuto ? 'auto' : task.model,
         ...(task.dispatchTrigger === 'quota-reset' && task.resetWindow === '7d' ? { resetWindow: '7d' } : {}),
+        ...(task.dispatchTrigger === 'quota-reset' && isAuto && providers.has(task.resetAgent) ? { resetAgent: task.resetAgent } : {}),
         ...(task.projectId ? { projectId: String(task.projectId) } : {}),
         ...(task.workspaceDir ? { workspaceDir: String(task.workspaceDir) } : {}),
-        ...(task.modelId && task.modelId !== 'auto' ? { modelId: String(task.modelId) } : {}), // P17-X: exact tier for badges
+        ...(isAuto ? { modelId: 'auto' } : task.modelId ? { modelId: String(task.modelId) } : {}), // P17-X: exact tier for badges
         prompt: String(task.prompt),
         ...(task.chatId ? { chatId: String(task.chatId) } : {}), // resumes in that chat when it fires
         attachments,
@@ -286,7 +297,7 @@ class SchedulerQueue {
         const sourcePath = path.resolve(String(source));
         const stat = await fs.stat(sourcePath);
         if (!stat.isFile()) throw new Error(`Attachment is not a file: ${sourcePath}`);
-        if (stat.size >= MAX_ATTACHMENT_BYTES) throw new Error(`Attachment ${path.basename(sourcePath)} must be smaller than 20 MB.`);
+        if (stat.size > MAX_ATTACHMENT_BYTES) throw new Error(`Attachment ${path.basename(sourcePath)} exceeds ${ATTACHMENT_LIMIT_MIB} MiB.`);
         let name = safeName(path.basename(sourcePath));
         let destination = path.join(targetDir, name);
         let suffix = 1;
@@ -322,7 +333,8 @@ class SchedulerQueue {
     });
   }
   async saveDraft(id, turn, files, editing, { clearReset = false, schedule = null } = {}) {
-    return this.update(id, async task => {
+    let applied = false;
+    await this.update(id, async task => {
       if (task.status !== 'pending') return;
       // Stage into a fresh folder before replacing the original attachment list.
       const signature = JSON.stringify(files);
@@ -332,35 +344,54 @@ class SchedulerQueue {
       task.prompt = String(turn?.text || '');
       task.attachments = attachments;
       const previousModelId = task.modelId;
-      if (turn?.modelId && turn.modelId !== 'auto') task.modelId = String(turn.modelId);
-      const model = require('./model-catalog').modelOption(task.modelId)?.agent;
-      if (MODELS.has(model)) {
-        const modelChanged = Boolean(previousModelId && task.modelId !== previousModelId);
-        // Antigravity models span separate quota pools and individual model caps, so switching to another Antigravity model drops the old reset wait too.
-        if (!schedule && task.dispatchTrigger === 'quota-reset' && (clearReset || model !== task.model || (model === 'gemini' && modelChanged))) {
-          // A reset deadline belongs to the exhausted provider (or Antigravity model), not the prompt.
+      const previousModel = task.model;
+      if (turn?.modelId === 'auto') {
+        task.modelId = 'auto';
+        if (!schedule && task.dispatchTrigger === 'quota-reset' && (clearReset || previousModel !== 'auto')) {
           task.dispatchTrigger = 'fixed-time';
           task.dispatchTime = new Date().toISOString();
           delete task.notBefore;
           delete task.resetWindow;
+          delete task.resetAgent;
           delete task.retryAfter;
         }
-        task.model = model;
+        task.model = 'auto';
+      } else {
+        if (turn?.modelId) task.modelId = String(turn.modelId);
+        const model = require('./model-catalog').modelOption(task.modelId)?.agent;
+        if (MODELS.has(model)) {
+          const modelChanged = Boolean(previousModelId && task.modelId !== previousModelId);
+          // Antigravity models span separate quota pools and individual model caps, so switching to another Antigravity model drops the old reset wait too.
+          if (!schedule && task.dispatchTrigger === 'quota-reset' && (clearReset || model !== task.model || (model === 'gemini' && modelChanged))) {
+            // A reset deadline belongs to the exhausted provider (or Antigravity model), not the prompt.
+            task.dispatchTrigger = 'fixed-time';
+            task.dispatchTime = new Date().toISOString();
+            delete task.notBefore;
+            delete task.resetWindow;
+            delete task.resetAgent;
+            delete task.retryAfter;
+          }
+          task.model = model;
+          delete task.resetAgent;
+        }
       }
       if (!editing && schedule) {
         if (schedule.dispatchTrigger === 'fixed-time' && Number.isFinite(Date.parse(schedule.dispatchTime || ''))) {
           task.dispatchTrigger = 'fixed-time';
           task.dispatchTime = new Date(schedule.dispatchTime).toISOString();
-          delete task.resetWindow; delete task.notBefore; delete task.retryAfter;
+          delete task.resetWindow; delete task.resetAgent; delete task.notBefore; delete task.retryAfter;
         } else if (schedule.dispatchTrigger === 'quota-reset') {
           task.dispatchTrigger = 'quota-reset';
           if (schedule.resetWindow === '7d') task.resetWindow = '7d'; else delete task.resetWindow;
+          if (task.model === 'auto' && providers.has(schedule.resetAgent)) task.resetAgent = schedule.resetAgent; else delete task.resetAgent;
           if (Number.isFinite(Date.parse(schedule.notBefore || ''))) task.notBefore = new Date(schedule.notBefore).toISOString(); else delete task.notBefore;
           delete task.dispatchTime; delete task.retryAfter;
         }
       }
       task.editing = editing === true;
+      applied = true;
     });
+    return applied;
   }
 
   async withWrite(operation) {
@@ -388,7 +419,7 @@ class SchedulerQueue {
 
   syncAwake() {
     const needed = !this.disposed && this.tasks.some(task => ['pending', 'dispatched'].includes(task.status));
-    if (needed && !this.awake && this.keepAwake) this.awake = this.keepAwake();
+    if (needed && !this.awake && this.keepAwake) this.awake = this.keepAwake({ reason: 'Scheduled task waiting' });
     else if (!needed && this.awake) { this.awake.release(); this.awake = null; }
   }
 

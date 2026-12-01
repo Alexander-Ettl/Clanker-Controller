@@ -2,8 +2,12 @@
 
 const { MODEL_CATALOG, quotaFor: catalogQuotaFor } = require('./model-catalog.js');
 const { benchmarkFocus, categoryFitScore } = require('./model-benchmarks.js');
+const { splitQuote } = require('./routing.js');
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const quotaFor = (model, quotas) => catalogQuotaFor(quotas, model);
+function favoriteAgents(enabled) {
+  return [...new Set(MODEL_CATALOG.map(model => model.agent))].filter(agent => !enabled || enabled.includes(agent));
+}
 function lowQuota(entry) {
   return [entry, entry?.secondary].some(window => typeof window?.remaining === 'number' && window.remaining < 15);
 }
@@ -36,8 +40,9 @@ function inferCategory(prompt) {
 // Offline fallback uses objective third-party category benchmarks + quota health when available,
 // falling back to effort-distance for unknown models.
 function fallback(prompt, models, quotas) {
-  const { purpose, difficulty } = inferCategory(prompt);
-  const focus = benchmarkFocus(prompt, purpose);
+  const own = splitQuote(prompt).own; // a quoted answer's words are not the request
+  const { purpose, difficulty } = inferCategory(own);
+  const focus = benchmarkFocus(own, purpose);
   const scored = models.map((model) => ({
     model,
     score: categoryFitScore(model, { purpose, focus, difficulty, quotaPct: minQuotaPct(model, quotas) }),
@@ -81,4 +86,4 @@ async function routeBest(prompt, quotas = {}, available, choose) {
   return dispatch(prompt, selected || fallback(prompt, candidates(quotas, available), quotas));
 }
 
-module.exports = { route, routeBest, lowQuota };
+module.exports = { route, routeBest, lowQuota, favoriteAgents };

@@ -8,13 +8,14 @@
 const fs = require('node:fs');
 const { locate } = require('./binary-locator');
 const { cliTelemetry } = require('./cli-telemetry.js');
+const { accountEnv } = require('./gemini-accounts.js');
 const { processOutput, usageTotal, extractJson, cliHelp } = require('./investigation-runner');
 const { shimmed } = require('./loop-exec');
 
 function withShim(agent, found, args, input) {
   const telemetry = cliTelemetry(agent);
   const spec = shimmed(found, [...telemetry.args, ...args]);
-  return { ...spec, env: { ...spec.env, ...telemetry.env }, input };
+  return { ...spec, env: { ...spec.env, ...telemetry.env, ...accountEnv(agent) }, input };
 }
 
 // Claude takes the level as a flag and Codex as a config key; Antigravity has it in the model id.

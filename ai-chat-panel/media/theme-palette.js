@@ -22,17 +22,66 @@
   const solid = (colour, background) => mix(background, colour, colour[3] ?? 1);
   const rgb = c => `rgb(${c.slice(0, 3).join(', ')})`;
   const rgba = (c, a) => `rgba(${c.slice(0, 3).join(', ')}, ${a})`;
+  const hex = c => `#${c.slice(0, 3).map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
   const luminance = c => c.slice(0, 3).map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
     .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
   const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + .05) / (Math.min(luminance(a), luminance(b)) + .05);
-  function readable(colour, background) {
-    if (contrast(colour, background) >= 4.5) return colour;
+  function readable(colour, background, min = 4.5, steps = 20) {
+    if (contrast(colour, background) >= min) return colour;
     const target = contrast([255, 255, 255], background) > contrast([0, 0, 0], background) ? [255, 255, 255] : [0, 0, 0];
-    for (let n = 1; n <= 20; n++) {
-      const candidate = mix(colour, target, n / 20);
-      if (contrast(candidate, background) >= 4.5) return candidate;
+    for (let n = 1; n <= steps; n++) {
+      const candidate = mix(colour, target, n / steps);
+      if (contrast(candidate, background) >= min) return candidate;
     }
     return target;
+  }
+
+  // Keep native IDE syntax tokens intact when they already read clearly on --code-bg,
+  // lifting only tokens that dip below readable contrast against the chat's code surface.
+  function tuneSyntaxTheme(theme, codeBgCss) {
+    if (!theme || typeof theme !== 'object') return theme;
+    const rawBg = parse(codeBgCss) || parse(theme.bg) || (theme.type === 'light' ? [244, 245, 248, 1] : [17, 19, 24, 1]);
+    const bg = solid(rawBg, luminance(rawBg) > .5 ? [255, 255, 255] : [0, 0, 0]);
+    const fallbackFg = luminance(bg) > .45 ? [29, 29, 31] : [238, 235, 227];
+    const parsedFg = parse(theme.fg);
+    const fg = hex(readable(parsedFg ? solid(parsedFg, bg) : fallbackFg, bg, 4.6, 40));
+    const tokenColors = Array.isArray(theme.tokenColors) ? theme.tokenColors.map(rule => {
+      const raw = rule?.settings?.foreground;
+      if (!raw) return rule;
+      const parsed = parse(raw);
+      if (!parsed) return rule;
+      const scopes = Array.isArray(rule.scope) ? rule.scope : typeof rule.scope === 'string' ? rule.scope.split(',') : [];
+      const isComment = scopes.length > 0 && scopes.every(s => /(?:^|\.)comment(?:\.|$)/i.test(s.trim()));
+      const min = isComment ? 4.0 : 4.6;
+      const flat = solid(parsed, bg);
+      if (contrast(flat, bg) >= min) return rule;
+      return { ...rule, settings: { ...rule.settings, foreground: hex(readable(flat, bg, min, 40)) } };
+    }) : [];
+    return { ...theme, fg, tokenColors };
+  }
+
+  function fallbackSyntaxTheme(light = false) {
+    const p = light
+      ? { bg: '#f4f5f8', fg: '#121212', comment: '#55524b', keyword: '#b83c0f', string: '#1d6e43', number: '#7d5600', func: '#4a3ec4', type: '#0f659e', prop: '#944428', regex: '#086972', red: '#b52e12' }
+      : { bg: '#111318', fg: '#eeebe3', comment: '#9d998e', keyword: '#ff703d', string: '#4cc38a', number: '#e0b040', func: '#958af3', type: '#4fb0eb', prop: '#e09579', regex: '#4fd1db', red: '#ff6b4a' };
+    const r = (scope, foreground, fontStyle) => ({ scope, settings: { foreground, ...(fontStyle ? { fontStyle } : {}) } });
+    return {
+      type: light ? 'light' : 'dark', bg: p.bg, fg: p.fg,
+      tokenColors: [
+        r(['comment', 'punctuation.definition.comment'], p.comment, 'italic'),
+        r(['keyword', 'storage', 'storage.type', 'keyword.control', 'keyword.operator.new', 'keyword.operator.expression', 'variable.language.this'], p.keyword),
+        r(['string', 'punctuation.definition.string', 'string.template', 'markup.inline.raw'], p.string),
+        r(['constant.numeric', 'constant.language', 'constant.character', 'support.constant'], p.number),
+        r(['entity.name.function', 'support.function', 'meta.function-call entity.name.function', 'meta.method-call'], p.func),
+        r(['entity.name.type', 'entity.name.class', 'support.type', 'support.class', 'entity.other.inherited-class', 'entity.name.namespace', 'support.type.property-name'], p.type),
+        r(['variable.other.property', 'variable.other.object.property', 'support.variable.property', 'meta.object-literal.key', 'entity.other.attribute-name'], p.prop),
+        r(['entity.name.tag', 'punctuation.definition.tag'], p.keyword),
+        r(['string.regexp', 'constant.character.escape'], p.regex),
+        r(['variable.parameter'], p.fg, 'italic'),
+        r(['markup.heading', 'entity.name.section'], p.keyword, 'bold'),
+        r(['markup.inserted'], p.string), r(['markup.deleted', 'invalid', 'invalid.illegal'], p.red), r(['markup.changed'], p.number),
+      ],
+    };
   }
 
   function palette(values, highContrast = false, lightMode = null) {
@@ -84,7 +133,9 @@
     result['--fg-cyan'] = rgb(info);
     return result;
   }
-  if (typeof module !== 'undefined') module.exports = { parse, palette, contrast };
+  const api = { parse, palette, contrast, tuneSyntaxTheme, fallbackSyntaxTheme };
+  if (typeof module !== 'undefined') module.exports = api;
+  if (typeof window !== 'undefined') window.themePalette = api;
   if (typeof document === 'undefined') return;
 
   let signature = '', owned = [], applied = {}, queued = false;

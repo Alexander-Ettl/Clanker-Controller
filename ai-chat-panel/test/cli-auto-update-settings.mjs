@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless: true, channel: process.platfor
 try {
   for (const width of [320, 900]) {
     const { page, problems } = await openChat(browser, { width, height: 1400 });
-    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings', tab: 'general' } })));
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings', tab: 'usage' } })));
     const toggle = page.getByRole('switch', { name: 'Automatically update idle CLIs', exact: true });
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     await toggle.click();

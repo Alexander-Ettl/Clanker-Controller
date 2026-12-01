@@ -11,6 +11,8 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { fetchQuotaSummary } = require('./antigravity-quota.js');
 const { readCopilotUsage } = require('./copilot-usage.js');
+const { readCodexLiveUsage } = require('./codex-live-usage.js');
+const { accountEnv } = require('./provider-accounts.js');
 
 const POLL_INTERVAL_MS = 5_000;
 const CODEX_TAIL_BYTES = 512 * 1024;
@@ -18,8 +20,17 @@ const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const CLAUDE_FETCH_MS = 60_000;
 const CLAUDE_BACKOFF_MS = 5 * 60_000;
 
-const claudeConfigPath = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), 'Nextcloud', 'ClaudeConfig');
-const codexSessionsPath = () => path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+// Claude Code keeps `.claude.json` beside its config folder (`~/.claude.json`) unless CLAUDE_CONFIG_DIR moves everything
+// into one folder. The synced Nextcloud folder is only the fallback for machines that have no home-folder install.
+function claudeFiles(home = os.homedir(), configDir = process.env.CLAUDE_CONFIG_DIR) {
+  const inDir = (dir) => ({ dir, state: path.join(dir, '.claude.json'), credentials: path.join(dir, '.credentials.json') });
+  if (configDir) return inDir(configDir);
+  const dir = path.join(home, '.claude');
+  if (fs.existsSync(path.join(home, '.claude.json'))) return { dir, state: path.join(home, '.claude.json'), credentials: path.join(dir, '.credentials.json') };
+  return inDir(path.join(home, 'Nextcloud', 'ClaudeConfig'));
+}
+const claudeConfigPath = () => claudeFiles().dir;
+const codexSessionsPath = () => path.join(accountEnv('codex').CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
 const stripBom = (text) => text.replace(/^﻿/, '');
 
 // ---- Parsers (pure) -------------------------------------------------------------------------------------
@@ -196,6 +207,26 @@ function parseAntigravityQuota(data, groupName = 'Gemini Models') {
   };
 }
 
+/**
+ * Banked resets in Antigravity's quota summary (`QuotaSummary.bankedResets`; field names from the agy binary's schema, and
+ * absent from the reply while you hold none). One row per remaining count. null when the summary was not read.
+ */
+function parseAntigravityResets(data) {
+  const summary = data?.response ?? data;
+  if (!summary || typeof summary !== 'object') return null;
+  const rows = [];
+  for (const reset of Array.isArray(summary.bankedResets) ? summary.bankedResets : []) {
+    const id = String(reset?.resetId ?? reset?.reset_id ?? '');
+    const expires = Date.parse(reset?.expireTime ?? reset?.expire_time ?? '');
+    const count = Math.min(10, Math.max(1, finiteNumber(reset?.remainingCount ?? reset?.remaining_count) ?? 1));
+    if (!id) continue;
+    for (let index = 0; index < count; index += 1) {
+      rows.push({ id: `${id}#${index}`, title: String(reset.displayLabel ?? reset.display_label ?? '') || 'Antigravity usage reset', description: '', grantedAt: null, expiresAt: Number.isFinite(expires) ? Math.floor(expires / 1000) : null });
+    }
+  }
+  return rows;
+}
+
 // ---- Readers (disk and network) ---------------------------------------------------------------------------
 
 async function readAntigravityUsage() {
@@ -205,7 +236,7 @@ async function readAntigravityUsage() {
       const parsed = summary?.data ? parseAntigravityQuota(summary.data, name) : null;
       return parsed && { ...parsed, source: `Antigravity Language Server (127.0.0.1:${summary.port})` };
     };
-    return { gemini: group('Gemini Models'), antigravityClaudeGpt: group('Claude and GPT models'), antigravityArgon: group('Gemini 4 Argon') };
+    return { gemini: group('Gemini Models'), antigravityClaudeGpt: group('Claude and GPT models'), antigravityArgon: group('Gemini 4 Argon'), account: summary?.account, resets: summary?.data ? parseAntigravityResets(summary.data) : null };
   } catch {
     return {};
   }
@@ -221,7 +252,7 @@ async function fetchLiveClaudeUsage(now = Date.now()) {
   if (now < nextClaudeFetch) return liveClaudeUsage;
   nextClaudeFetch = now + CLAUDE_FETCH_MS;
   try {
-    const content = await fs.promises.readFile(path.join(claudeConfigPath(), '.credentials.json'), 'utf8');
+    const content = await fs.promises.readFile(claudeFiles().credentials, 'utf8');
     const oauth = JSON.parse(stripBom(content)).claudeAiOauth;
     // Expired: check the file again on every poll, so the first fetch follows Claude Code's own refresh.
     if (!oauth?.accessToken || !(oauth.expiresAt > now + 30_000)) { nextClaudeFetch = 0; return liveClaudeUsage; }
@@ -239,7 +270,7 @@ async function fetchLiveClaudeUsage(now = Date.now()) {
 
 async function readClaudeState() {
   const [state, live] = await Promise.all([
-    fs.promises.readFile(path.join(claudeConfigPath(), '.claude.json'), 'utf8')
+    fs.promises.readFile(claudeFiles().state, 'utf8')
       .then((content) => JSON.parse(stripBom(content)))
       .catch(() => null),
     fetchLiveClaudeUsage(),
@@ -264,7 +295,7 @@ async function readClaudeUsage(claudeState) {
     // The cache may not exist yet or be locked for a moment.
   }
   const parsedState = claudeState && parseClaudeFiveHourState(claudeState);
-  const stateUsage = parsedState && { ...parsedState, source: path.join(claudeConfigPath(), '.claude.json') };
+  const stateUsage = parsedState && { ...parsedState, source: claudeFiles().state };
 
   if (cacheUsage && stateUsage) {
     if ((stateUsage.updatedAt || 0) > (cacheUsage.updatedAt || 0) + 5_000) {
@@ -358,10 +389,12 @@ function withRefills(usage, nowMs) {
  * Live Antigravity model pools, Claude Code and Codex readings.
  * @param {{ readAntigravity?: () => Promise<object>, readGemini?: () => Promise<object|null> }} [sources] swap the language-server read (tests).
  */
-async function getQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage } = {}) {
-  const [antigravity, claudeState, codexUsage, copilotUsage] = await Promise.all([
-    readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCopilot().catch(() => null),
+async function getQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage } = {}) {
+  const [antigravity, claudeState, codexLogged, codexLive, copilotUsage] = await Promise.all([
+    readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null),
   ]);
+  // The logs only move while a turn runs; the live read sees a reset redeemed elsewhere. The newer reading wins.
+  const codexUsage = codexLive && !((codexLogged?.observedAtMs || 0) > codexLive.observedAtMs) ? codexLive : codexLogged;
   const claudeUsage = await readClaudeUsage(claudeState);
   const now = Date.now();
   // A weekly snapshot from before its reset is simply unknown (the 5h window carries the "waiting" state).
@@ -373,22 +406,36 @@ async function getQuotas({ readAntigravity = readAntigravityUsage, readGemini, r
     gemini: withRefills(antigravity.gemini, now),
     antigravityClaudeGpt: withRefills(antigravity.antigravityClaudeGpt, now),
     antigravityArgon: withRefills(antigravity.antigravityArgon, now),
+    antigravityAccount: antigravity.account,
     claude: claudeWindow(claudeUsage, now),
     claudeWeekly: weekly('seven_day'),
     claudeOpus: weekly('seven_day_opus'),
     codex: withRefills(codexUsage, now),
     copilot: copilotUsage,
+    resetCredits: { codex: codexLive ? codexLive.resetCredits : null, antigravity: antigravity.resets ?? null },
   };
 }
 
 // One shared poll for every listener, running only while somebody listens.
 const quotaEvents = new EventEmitter();
+let lastPolledQuotas = {};
+function republishQuotas() {
+  quotaEvents.emit('change', lastPolledQuotas);
+}
 let timer = null;
 let polling = false;
+let pollAgain = false;
+/** A poll asked for while one runs (an account switch) follows it rather than being dropped. */
 async function poll() {
-  if (polling) return;
+  if (polling) { pollAgain = true; return; }
   polling = true;
-  try { quotaEvents.emit('change', await getQuotas()); } catch { /* the next tick tries again */ } finally { polling = false; }
+  try {
+    lastPolledQuotas = { ...(await getQuotas()), polledAt: Date.now() };
+    republishQuotas();
+  } catch { /* the next tick tries again */ } finally {
+    polling = false;
+    if (pollAgain) { pollAgain = false; void poll(); }
+  }
 }
 
 /** @returns {{dispose: () => void}} */
@@ -409,10 +456,14 @@ function onDidChangeQuotas(listener) {
 module.exports = {
   getQuotas,
   onDidChangeQuotas,
+  republishQuotas,
+  pollQuotas: poll,
   parseAntigravityQuota,
+  parseAntigravityResets,
   parseClaudeCache,
   parseClaudeFiveHourState,
   parseClaudeWeeklyState,
   findLatestCodexRateLimit,
+  claudeFiles,
   refilled,
 };

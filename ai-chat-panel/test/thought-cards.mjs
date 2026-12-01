@@ -15,19 +15,20 @@ try {
   for (const theme of ['dark', 'light']) {
     const { page, problems } = await openChat(browser, { width: 560, height: 760 });
     if (theme === 'light') await page.evaluate(() => { document.body.classList.remove('vscode-dark'); document.body.classList.add('vscode-light'); });
+    await page.evaluate(() => { document.body.dataset.detailLevel = '4'; }); // this test drives the fold mechanics, which Level 3 hides once a step expires
     await page.clock.resume();
     await send(page, { type: 'userMessage', text: 'Why does the bench hang?' });
     await send(page, { type: 'routing', agentId: 'gemini', modelLabel: 'Gemini' });
     const cards = page.locator('.thought-fold');
 
-    // 1. A thought is open from its first word, renders Markdown, shows the digital brain icon with no "Thinking" flash,
+    // 1. A thought is open from its first word, renders Markdown, shows the brain icon with no "Thinking" flash,
     //    and has no top-edge mask fading the first line when un-scrolled.
     await send(page, { type: 'thought', text: '**First** I will inspect `REG_FINGER` and `omgrant-ft9201.c`. ', agent: 'gemini' });
     await page.waitForTimeout(150);
     assert.equal(await cards.count(), 1);
     assert.equal(await cards.first().evaluate((el) => el.open), true, 'open at the start');
     assert.equal(await cards.first().locator('.thought-label').isVisible(), false, 'no "Thinking" flash while live');
-    assert.equal(await cards.first().locator('.thought-icon circle').count(), 4, 'digital circuit brain icon rendered');
+    assert.equal(await cards.first().locator('.thought-icon svg').isVisible(), true, 'brain icon rendered');
     assert.equal(await cards.first().locator('.thought-body strong').textContent(), 'First', 'Markdown bold renders inside thought');
     assert.ok(await cards.first().locator('.thought-body code').count() >= 1, 'Markdown inline code renders inside thought');
     assert.equal(await cards.first().locator('.thought-body').evaluate((el) => getComputedStyle(el).maskImage), 'none', 'first line is never masked when un-scrolled');
@@ -92,38 +93,71 @@ try {
     assert.equal(await todoCard.locator('.tool-name').isVisible(), false, 'Update Steps prefix label is hidden when step text is present');
     await page.screenshot({ path: `${out}/thought-update-steps-${theme}.png` });
 
-    // A third thought auto-collapses Update Steps and bundles the tool step after it.
+    // A third thought does NOT collapse the latest Update Steps checklist; it only bundles trailing tool steps.
     await send(page, { type: 'thought', text: 'Applying the reset fix and verifying.', agent: 'gemini' });
     await send(page, { type: 'tool_start', toolId: 'c1', name: 'bash', command: 'make test', agent: 'gemini' });
     await send(page, { type: 'tool_end', toolId: 'c1', output: 'ok', agent: 'gemini' });
     await page.waitForTimeout(550);
-    assert.equal(await todoCard.evaluate((el) => el.open), false, 'a new thought collapses Update Steps');
+    assert.equal(await todoCard.evaluate((el) => el.open), true, 'a new thought never collapses Update Steps');
     assert.deepEqual(await cards.evaluateAll((els) => els.map((el) => el.open)), [false, false, true], 'only the latest thought stays open across tools');
     assert.deepEqual(await page.locator('.work-summary.is-thought-steps > summary .work-label').allTextContents(), ['2 steps', '3 steps', '1 step']);
     await page.screenshot({ path: `${out}/thought-midturn-${theme}.png` });
 
-    // 5. Final reply text closes all thoughts and bundles all thoughts, Update Steps, and tool groups into ONE collapsed summary above the answer.
+    // A newer Update Steps supersedes and collapses the earlier checklist, while staying open itself across another thought & tool.
+    await send(page, { type: 'tool_start', toolId: 'plan2', name: 'update_steps', command: 'Verify rendered screens in Chromium (4/4)', agent: 'gemini' });
+    await send(page, { type: 'tool_end', toolId: 'plan2', output: '✓ Update thought and tool bundling logic\n✓ Refine nested thought-step styles\n✓ Update and add UI verification tests\n▸ Verify rendered screens in Chromium', agent: 'gemini' });
+    await send(page, { type: 'thought', text: 'Running final verification pass.', agent: 'gemini' });
+    await send(page, { type: 'tool_start', toolId: 'c2', name: 'bash', command: 'npm run check', agent: 'gemini' });
+    await send(page, { type: 'tool_end', toolId: 'c2', output: 'ok', agent: 'gemini' });
+    await page.waitForTimeout(550);
+    const finalTodo = page.locator('.tool-card.tool-todo').last();
+    assert.equal(await todoCard.evaluate((el) => el.open), false, 'a newer Update Steps collapses the superseded checklist');
+    assert.equal(await finalTodo.evaluate((el) => el.open), true, 'the latest Update Steps stays open even after a thinking step and tool');
+    if (theme === 'dark') {
+      const turnBox = await page.locator('.turn').last().boundingBox();
+      await page.screenshot({
+        path: `${out}/update-steps-live-crop.png`,
+        clip: { x: 0, y: Math.max(0, Math.floor(turnBox.y - 4)), width: 560, height: Math.min(760, Math.ceil(turnBox.height + 16)) },
+      });
+    }
+
+    // 5. Final reply text collapses thoughts & earlier steps, while keeping the final Update Steps visible and open above the answer.
     await send(page, { type: 'delta', text: 'The hang happens because REG_FINGER is read before reset completes.', model: 'gemini', agent: 'gemini' });
     await page.waitForTimeout(300);
-    assert.equal(await page.locator('.thought-fold[open], .tool-todo[open]').count(), 0, 'all thoughts and checklists collapse when the final answer arrives');
+    assert.equal(await page.locator('.thought-fold[open]').count(), 0, 'all thoughts collapse when the final answer arrives');
+    assert.equal(await page.locator('.turn > .tool-todo').count(), 1, 'final Update Steps remains directly visible outside collapsed summaries');
+    assert.equal(await page.locator('.turn > .tool-todo').evaluate((el) => el.open), true, 'final Update Steps remains open when the final answer arrives');
     const outerSummaries = page.locator('.turn > .work-summary:not(.is-empty)');
-    assert.equal(await outerSummaries.count(), 1, 'all thoughts, checklists and tool bundles collapse into one outer summary');
+    assert.equal(await outerSummaries.count(), 2, 'steps before and after the final Update Steps fold into collapsed summaries');
     assert.equal(await outerSummaries.first().evaluate((el) => el.open), false);
-    assert.equal(await outerSummaries.first().locator('> summary .work-label').textContent(), '11 steps', '3 thoughts + 1 update_steps + 2 + 3 + 1 + 1 tools = 11 steps');
 
-    // Expanding the outer summary shows the tidy "Thought process / Update Steps -> N steps" cadence inside.
+    // Expanding the first outer summary shows the superseded thoughts, earlier Update Steps, and bundled tools inside.
     await outerSummaries.first().locator('> summary').click();
     assert.equal(await outerSummaries.first().locator('> .work-steps > .thought-fold').count(), 3);
     assert.equal(await outerSummaries.first().locator('> .work-steps > .tool-todo').count(), 1);
-    assert.deepEqual(await outerSummaries.first().locator('> .work-steps > .work-summary.is-thought-steps > summary .work-label').allTextContents(), ['2 steps', '3 steps', '1 step', '1 step']);
     const first = outerSummaries.first().locator('.thought-fold').first();
     await first.locator('summary').click();
     await page.waitForTimeout(250);
     assert.equal(await first.evaluate((el) => el.open), true);
     assert.match(await first.locator('.thought-body').textContent(), /inspect REG_FINGER/);
+
+    // The visible final Update Steps can still be collapsed manually via its corner chevron or checklist body and re-opened.
+    const visibleFinalTodo = page.locator('.turn > .tool-todo').first();
+    assert.equal(await visibleFinalTodo.locator('> .todo-close').isVisible(), true, 'subtle corner chevron is available when checklist is open');
+    await visibleFinalTodo.locator('> .todo-close').click();
+    await page.waitForTimeout(480);
+    assert.equal(await visibleFinalTodo.evaluate((el) => el.open), false, 'clicking corner chevron collapses Update Steps');
+    await visibleFinalTodo.locator('> summary').click();
+    assert.equal(await visibleFinalTodo.evaluate((el) => el.open), true);
+    await visibleFinalTodo.locator('.todo-steps').click();
+    await page.waitForTimeout(480);
+    assert.equal(await visibleFinalTodo.evaluate((el) => el.open), false, 'clicking open checklist body also collapses Update Steps');
+    await visibleFinalTodo.locator('> summary').click();
+    assert.equal(await visibleFinalTodo.evaluate((el) => el.open), true);
+
     await page.screenshot({ path: `${out}/thought-after-${theme}.png` });
 
-    // 6. The end of the turn closes a thought that was still open; an empty thought leaves nothing behind and does not close an open thought.
+    // 6. The end of the turn closes a thought that was still open, while keeping the final Update Steps open.
     await send(page, { type: 'thought', text: 'Still thinking when it ends.', agent: 'gemini' });
     await send(page, { type: 'thought', text: '   ', agent: 'gemini' });
     assert.equal(await page.locator('.thought-fold.is-live').count(), 1);
@@ -131,6 +165,17 @@ try {
     await page.waitForTimeout(400);
     assert.equal(await page.locator('.thought-fold.is-live').count(), 0);
     assert.equal(await page.locator('.thought-fold[open]').evaluateAll((els) => els.filter((el) => el.querySelector('.thought-body').textContent.includes('Still thinking')).length), 0);
+    assert.equal(await visibleFinalTodo.evaluate((el) => el.open), true, 'turn_complete keeps the final Update Steps open');
+    if (theme === 'dark') {
+      await page.evaluate(() => document.body.setAttribute('data-detail-level', '2'));
+      await page.waitForTimeout(120);
+      assert.equal(await visibleFinalTodo.isVisible(), true, 'final Update Steps stays visible at Detail Level 2');
+      const doneTurnBox = await page.locator('.turn').last().boundingBox();
+      await page.screenshot({
+        path: `${out}/update-steps-done-crop.png`,
+        clip: { x: 0, y: Math.max(0, Math.floor(doneTurnBox.y - 4)), width: 560, height: Math.min(760, Math.ceil(doneTurnBox.height + 16)) },
+      });
+    }
     assert.deepEqual(problems, []);
     await page.context().close();
   }

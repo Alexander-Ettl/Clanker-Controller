@@ -14,7 +14,7 @@ try {
   }
   await page.evaluate(() => {
     const settings = window.initChatSettings({ body: document.querySelector('#settings'), vscode: { postMessage() {} } });
-    settings.showTab('general');
+    settings.showTab('models');
     settings.cliStatus({ versions: {}, updating: {}, notes: {}, favorites: [], catalog: [], prompts: {}, modelsBusy: false, fetched: [
       { id: 'claude-future-medium', model: 'claude-future', label: 'Claude Future Medium', agent: 'claude', company: 'Anthropic' },
       { id: 'gemini:claude-future-medium', model: 'claude-future-medium', label: 'Claude Future Medium', agent: 'gemini', company: 'Anthropic' },

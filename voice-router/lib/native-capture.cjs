@@ -21,15 +21,14 @@ const path = require('node:path');
 const { MediaPause } = require('./media-pause.cjs');
 
 // "Recording" is declared when ffmpeg delivers its first audio, which is when the device is really open and the start
-// cue is honest. A device that opens but never delivers is let through after this long rather than hanging the button.
+// cue is honest. A device that opens but never delivers rejects after this long so the UI never fakes a live mic.
 const STARTUP_TIMEOUT_MS = 2500;
 // DirectShow's default device buffer is ~500 ms and delays the first sample by that much; 50 ms lets it through at once.
 const DSHOW_BUFFER_MS = 50;
-// The PulseAudio/PipeWire equivalent: ffmpeg's default 4096-byte fragment delays the first sample. 2048 got the first audio in ~120 ms
-// instead of ~200 ms (median of 10 starts); 1024 was no faster and wakes the process twice as often.
-const PULSE_FRAGMENT_BYTES = '2048';
-// The media pause may trail the device opening, but the start cue should not play over music for long.
-const MEDIA_PAUSE_GRACE_MS = 250;
+// The PulseAudio/PipeWire equivalent: smaller fragments reduce first-sample latency and deliver 60 Hz meter updates.
+const PULSE_FRAGMENT_BYTES = '1024';
+// On Windows the media pause helper may trail the device opening slightly; Linux runs MPRIS pause concurrently without stalling capture.
+const MEDIA_PAUSE_GRACE_MS = 80;
 // A recording is written as consecutive WAV files of this length, so there is no length limit. 16 kHz mono 16-bit is
 // 32 KB/s, so 5 minutes is ~9.6 MB: well under Groq's 25 MB upload cap, and a hard crash costs at most the
 // segment being written (every finished segment is a complete file).
@@ -124,7 +123,7 @@ function perceptualMicLevel({ rms = 0, peak = 0 } = {}) {
   return Math.min(1, ((energy - noiseFloor) / (speechCeiling - noiseFloor)) ** 0.58);
 }
 
-const VOLUME_INTERVAL_MS = 40;
+const VOLUME_INTERVAL_MS = 16;
 // With no device list (pactl missing) ffmpeg's own default input is still worth a try.
 const SYSTEM_DEFAULT = 'default';
 
@@ -147,14 +146,15 @@ class AudioCaptureError extends Error {
 }
 
 class VoiceCapture {
-  constructor({ config, spawnImpl, onVolume, mediaControl, defaultMicImpl, platform = process.platform, stopGraceMs = 5000, killGraceMs = 2000 } = {}) {
+  constructor({ config, spawnImpl, onVolume, mediaControl, defaultMicImpl, platform = process.platform, stopGraceMs = 5000, killGraceMs = 2000, startupTimeoutMs = STARTUP_TIMEOUT_MS } = {}) {
     this.platform = platform;
     this.stopGraceMs = stopGraceMs; // 'q' gets this long before SIGTERM, which gets killGraceMs before SIGKILL
     this.killGraceMs = killGraceMs;
+    this.startupTimeoutMs = startupTimeoutMs;
     this.ids = new Map(); // label shown to the user -> the id ffmpeg opens (Linux and macOS only)
     this.config = config || loadVoiceRouterConfig();
     this.spawn = spawnImpl || spawn;
-    this.onVolume = onVolume || null; // ({ rms, peak }) about every 40ms while recording
+    this.onVolume = onVolume || null; // ({ rms, peak }) about every 16ms while recording
     this.process = null;
     this.dir = null; // folder of the current recording
     this.ownsDir = false; // true when start() made a temp folder itself, so dispose() may delete it
@@ -165,6 +165,7 @@ class VoiceCapture {
     this.preferred = ''; // the microphone chosen in Settings > Voice; empty falls back to daemon.config.json, then the first device
     this.exit = null; // { code, stderr } once the current ffmpeg process has exited
     this.media = mediaControl || new MediaPause({ platform });
+    this.customDefaultMic = Boolean(defaultMicImpl);
     this.readDefaultMic = defaultMicImpl || (platform === 'linux' ? () => this.readPulseDefault() : spawnImpl ? async () => '' : readWindowsDefaultMic); // pactl goes through the injected spawn; a faked ffmpeg means no real Windows to ask
   }
 
@@ -200,9 +201,14 @@ class VoiceCapture {
     return [...this.ids.keys()];
   }
 
+  /** Raw PulseAudio/PipeWire default source id, or '' when pactl cannot be read. */
+  async readPulseDefaultRaw() {
+    return (await this.capture('pactl', ['get-default-source'])).out.trim();
+  }
+
   /** The label of the PulseAudio/PipeWire default input, or '' when it can't be read. */
   async readPulseDefault() {
-    const name = (await this.capture('pactl', ['get-default-source'])).out.trim();
+    const name = await this.readPulseDefaultRaw();
     return name ? [...this.ids].find(([, id]) => id === name)?.[0] || '' : '';
   }
 
@@ -233,9 +239,17 @@ class VoiceCapture {
 
   /** The capture devices, and which one Automatic means: the Windows default, else daemon.config.json's, else the first. */
   async probe() {
-    const devices = await this.listAudioDevices(); // first: on Linux the system default is looked up among these
-    const windowsDefault = await Promise.resolve(this.readDefaultMic()).catch(() => '');
-    const name = String(windowsDefault || '').trim(); // DirectShow cuts long names, so one starting the other counts
+    let devices;
+    let defaultName;
+    if (this.platform === 'linux' && !this.customDefaultMic) {
+      let rawDefault;
+      [devices, rawDefault] = await Promise.all([this.listAudioDevices(), this.readPulseDefaultRaw().catch(() => '')]);
+      defaultName = rawDefault ? [...this.ids].find(([, id]) => id === rawDefault)?.[0] || '' : '';
+    } else {
+      devices = await this.listAudioDevices();
+      defaultName = await Promise.resolve(this.readDefaultMic()).catch(() => '');
+    }
+    const name = String(defaultName || '').trim(); // DirectShow cuts long names, so one starting the other counts
     const system = devices.find((device) => device === name) || (name && devices.find((device) => name.startsWith(device) || device.startsWith(name)));
     if (this.platform !== 'win32') return { devices, automatic: system || devices[0] || SYSTEM_DEFAULT }; // daemon.config.json's micDevice is a Windows name
     return { devices, automatic: system || (devices.includes(this.config.micDevice) ? this.config.micDevice : devices[0] || this.config.micDevice || null) };
@@ -261,37 +275,29 @@ class VoiceCapture {
       // Booting the pause helper takes as long as opening the device, so the two run side by side.
       const paused = pauseMedia ? this.media.pause() : null;
       const device = await this.doStart(dir);
-      if (paused) await Promise.race([paused, new Promise(resolve => setTimeout(resolve, MEDIA_PAUSE_GRACE_MS))]);
+      if (paused && this.platform !== 'linux') await Promise.race([paused, new Promise(resolve => setTimeout(resolve, MEDIA_PAUSE_GRACE_MS))]);
       return device;
     })().catch(error => { this.media.resume(); throw error; }).finally(() => { this.starting = null; });
     return this.starting;
   }
 
-  async doStart(dir) {
-    const device = await this.resolveDevice();
-    if (!device) {
-      throw new AudioCaptureError('No microphone found on this workstation.', { devices: this.devices || [] });
-    }
-    this.ownsDir = !dir;
-    this.dir = dir || path.join(os.tmpdir(), 'ai-chat-panel', `rec-${Date.now()}`);
-    fs.mkdirSync(this.dir, { recursive: true });
+  async spawnCapture(device) {
     this.exit = null;
-
     let stderr = '';
     const proc = this.spawn(
       this.ffmpeg(),
       // P17-ZA: a second output taps raw PCM to stdout for the composer's level meter.
-      ['-y', '-loglevel', 'error', ...this.inputArgs(device), '-ar', '16000', '-ac', '1', '-f', 'segment', '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'wav', path.join(this.dir, 'seg-%03d.wav'), '-f', 's16le', '-ar', '16000', '-ac', '1', 'pipe:1'],
+      ['-y', '-loglevel', 'error', ...this.inputArgs(device), '-ar', '16000', '-ac', '1', '-f', 'segment', '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'wav', path.join(this.dir, 'seg-%03d.wav'), '-f', 's16le', '-ar', '16000', '-ac', '1', '-flush_packets', '1', 'pipe:1'],
       { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
     );
     this.process = proc;
     proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000); });
-    // Always drained (a full pipe would stall ffmpeg); levels go out at most every 40ms.
+    // Always drained (a full pipe would stall ffmpeg); levels go out at up to 60 Hz.
     let pending = Buffer.alloc(0);
     let lastEmit = 0;
     let onFirstAudio = null;
     proc.stdout?.on('data', (chunk) => {
-      onFirstAudio?.();
+      if (chunk && chunk.length > 0) onFirstAudio?.();
       if (!this.onVolume) return;
       pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
       const now = Date.now();
@@ -305,22 +311,63 @@ class VoiceCapture {
     proc.stdin?.on('error', () => {});
 
     const failure = (reason) => new AudioCaptureError(`Could not open microphone "${device}": ${reason}`, { device, devices: this.devices || [], stderr: stderr.trim() });
+    const killHung = () => {
+      try { if (proc.exitCode === null && proc.signalCode === null) proc.kill(); } catch {}
+      const hard = setTimeout(() => {
+        try { if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL'); } catch {}
+      }, Math.min(500, this.killGraceMs));
+      hard.unref?.();
+    };
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, STARTUP_TIMEOUT_MS);
-      onFirstAudio = () => { onFirstAudio = null; clearTimeout(timer); resolve(); };
-      proc.once('error', (error) => { this.media.resume(); clearTimeout(timer); reject(failure(error.message)); });
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        onFirstAudio = null;
+        clearTimeout(timer);
+        fn(arg);
+      };
+      const timer = setTimeout(() => {
+        killHung();
+        done(reject, failure(`no audio received within ${this.startupTimeoutMs}ms`));
+      }, this.startupTimeoutMs);
+      onFirstAudio = () => done(resolve);
+      proc.once('error', (error) => { this.media.resume(); done(reject, failure(error.message)); });
       proc.once('exit', (code) => {
         this.media.resume();
         this.exit = { code, stderr: stderr.trim() };
-        clearTimeout(timer);
-        reject(failure(stderr.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}`));
+        done(reject, failure(stderr.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}`));
       });
     }).catch((error) => {
-      this.process = null;
-      this.device = null; // re-probe next time: the device may have been unplugged
+      if (this.process === proc) this.process = null;
       throw error;
     });
-    return device;
+  }
+
+  async doStart(dir) {
+    const device = await this.resolveDevice();
+    if (!device) {
+      throw new AudioCaptureError('No microphone found on this workstation.', { devices: this.devices || [] });
+    }
+    this.ownsDir = !dir;
+    this.dir = dir || path.join(os.tmpdir(), 'ai-chat-panel', `rec-${Date.now()}`);
+    fs.mkdirSync(this.dir, { recursive: true });
+
+    try {
+      await this.spawnCapture(device);
+      return device;
+    } catch (error) {
+      // On Linux a cached or freshly disconnected Pulse/PipeWire source can fail or stall; fall back once to `default`.
+      if (this.platform === 'linux' && device !== SYSTEM_DEFAULT) {
+        try {
+          await this.spawnCapture(SYSTEM_DEFAULT);
+          this.device = SYSTEM_DEFAULT;
+          return SYSTEM_DEFAULT;
+        } catch { /* report the original failure */ }
+      }
+      this.device = null; // re-probe next time: the device may have been unplugged
+      throw error;
+    }
   }
 
   /** Stops ffmpeg gracefully (writes 'q' to its stdin) and resolves with the segment files, in order. */

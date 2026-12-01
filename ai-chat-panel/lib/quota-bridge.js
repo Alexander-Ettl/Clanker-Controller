@@ -3,7 +3,9 @@
 // Shapes the raw readings from lib/quota-sources.js (Gemini, Claude, Codex) into the windows the
 // launcher gauges, chat headers and scheduler read, and keeps the last-known store on disk.
 
-const { getQuotas, onDidChangeQuotas: onRawQuotas } = require('./quota-sources.js');
+const { getQuotas, onDidChangeQuotas: onRawQuotas, republishQuotas, pollQuotas } = require('./quota-sources.js');
+const { DEFAULT: DEFAULT_ACCOUNT, accountId, accountLabel } = require('./gemini-accounts.js');
+const { resetsInMs } = require('../media/limit-notice.js');
 
 // Our own reset clock. A provider's usage file only updates when that CLI runs,
 // so after a limit it can say "0% left, resets 18:30" (or nothing at all) long
@@ -66,6 +68,59 @@ function withClaudeLive(quotas) {
   };
 }
 
+// Antigravity readings are remembered per account, so a switch shows that account's last numbers at once.
+const lastAntigravityWindows = new Map();
+const scopedKey = (base, account) => (account === DEFAULT_ACCOUNT ? base : `${base}@${account}`);
+const agyKey = (pool, account = accountId('gemini')) => scopedKey(pool, account);
+
+function recordAntigravityLimit(pool, detail) {
+  if (!['gemini', 'antigravityClaudeGpt', 'antigravityArgon'].includes(pool) || !/\b(?:individual|third-party) quota reached\b/i.test(detail)) return;
+  const delay = resetsInMs(detail);
+  if (!(delay > 0) || !Number.isFinite(delay)) return;
+  const resetsAt = (Date.now() + delay) / 1000;
+  const { primary, secondary } = lastAntigravityWindows.get(agyKey(pool)) || {};
+  const distance = (window) => window?.resetsAt == null ? Infinity : Math.abs(window.resetsAt - resetsAt);
+  // The error names the reset but not the window. Use the provider's bucket clocks when they identify it.
+  const weekly = pool === 'antigravityArgon' || primary?.windowMinutes === 10080 || delay > 5 * 3600_000
+    || (distance(secondary) <= 120 && distance(secondary) < distance(primary));
+  const windowMinutes = weekly ? 10080 : 300;
+  remember(`agyLimit:${agyKey(pool)}`, { remaining: 0, used: 100, resetsAt, windowMinutes, windowLabel: weekly ? '7d' : '5h' });
+  republishQuotas();
+}
+
+/**
+ * Any CLI's own "you've hit your limit" ends that pool's usage now, even while its usage file still reads the last
+ * number (Claude's status cache, a Codex file written before the error): Auto then routes past it at once instead of
+ * trying it again. Held until the reset the notice or the reading names, else UNKNOWN_RESET_HOLD_MS, then re-read.
+ */
+const UNKNOWN_RESET_HOLD_MS = 30 * 60 * 1000;
+const AGENT_OF_POOL = { claude: 'claude', opus: 'claude', codex: 'codex', copilot: 'copilot' };
+const limitKey = (pool) => (Object.hasOwn(AGENT_OF_POOL, pool) ? `usageLimit:${scopedKey(pool, pool === 'codex' || pool === 'copilot' ? accountId(pool) : DEFAULT_ACCOUNT)}` : `agyLimit:${agyKey(pool)}`);
+function recordUsageLimit(pool, { resetsAtMs = null, weekly = false } = {}) {
+  if (!Object.hasOwn(AGENT_OF_POOL, pool) && !['gemini', 'antigravityClaudeGpt', 'antigravityArgon'].includes(pool)) return;
+  const until = Number.isFinite(resetsAtMs) && resetsAtMs > Date.now() ? resetsAtMs : Date.now() + UNKNOWN_RESET_HOLD_MS;
+  remember(limitKey(pool), { remaining: 0, used: 100, resetsAt: until / 1000, windowMinutes: weekly ? 10080 : 300, windowLabel: weekly ? '7d' : '5h', fromNotice: true });
+  republishQuotas();
+}
+function withUsageLimit(pool, window) {
+  const limit = cache()[limitKey(pool)];
+  if (!limit || resetPassed(limit)) return window;
+  // A reading whose window ends well after the noted reset is a new window (reset early, by hand or by the provider).
+  const later = (w) => typeof w?.resetsAt === 'number' && w.resetsAt > limit.resetsAt + 120 && w.remaining > 0;
+  if (limit.windowMinutes === 10080) return later(window?.secondary) ? window : { ...(window || {}), secondary: { ...(window?.secondary || {}), ...limit } };
+  return later(window) ? window : { ...(window || {}), ...limit, secondary: window?.secondary ?? null };
+}
+
+function withAntigravityLimit(pool, primary, secondary) {
+  if (primary) lastAntigravityWindows.set(agyKey(pool), { primary, secondary });
+  const limit = cache()[`agyLimit:${agyKey(pool)}`];
+  if (!limit || resetPassed(limit)) return primary && { ...primary, secondary };
+  if (primary && primary.windowMinutes !== 10080 && limit.windowMinutes === 10080) {
+    return { ...primary, secondary: { ...secondary, ...limit } };
+  }
+  return { ...primary, ...limit, secondary };
+}
+
 // P16-M: the full window objects (used, remaining, resetsAt, windowMinutes),
 // not just a percentage, so the launcher can draw 5h and 7d gauges with
 // reset countdowns. `remaining`/`windowLabel` stay for the chat header.
@@ -89,26 +144,31 @@ function windowOf(raw, windowLabel, key) {
 // Claude's; its 7d gauge is the account's Opus-only weekly cap when one is
 // reported, else the all-models week.
 function shapeQuotas(raw) {
-  const quotas = withClaudeLive(raw || {});
+  const account = accountId('gemini');
+  // A reading taken for the previous account is dropped; the active account's remembered one stands in.
+  const stale = raw?.antigravityAccount && raw.antigravityAccount !== account;
+  const quotas = withClaudeLive(stale ? { ...raw, gemini: null, antigravityClaudeGpt: null, antigravityArgon: null } : raw || {});
   const claude = windowOf(quotas.claude, '5h', 'claude');
   // Remembered only for the 5h windows that gate scheduled tasks; a missing weekly/Opus cap means "none on this plan".
   const claudeWeekly = windowOf(quotas.claudeWeekly, '7d');
   const claudeOpus = windowOf(quotas.claudeOpus, '7d');
-  const codex = windowOf(quotas.codex, '5h', 'codex');
-  const gemini = windowOf(quotas.gemini, '5h', 'gemini');
-  const copilot = windowOf(quotas.copilot, 'month', 'copilot'); // a monthly allowance; its reset is remembered like the 5h windows
-  const antigravityClaudeGpt = windowOf(quotas.antigravityClaudeGpt, quotas.antigravityClaudeGpt?.windowMinutes === 10080 ? '7d' : '5h', 'antigravityClaudeGpt');
+  const codex = windowOf(quotas.codex, '5h', scopedKey('codex', accountId('codex')));
+  const gemini = windowOf(quotas.gemini, '5h', agyKey('gemini', account));
+  const copilot = windowOf(quotas.copilot, 'month', scopedKey('copilot', accountId('copilot')));
+  const antigravityClaudeGpt = windowOf(quotas.antigravityClaudeGpt, quotas.antigravityClaudeGpt?.windowMinutes === 10080 ? '7d' : '5h', agyKey('antigravityClaudeGpt', account));
   const antigravityArgon = windowOf(quotas.antigravityArgon, quotas.antigravityArgon?.windowMinutes === 10080 ? '7d' : '5h');
   return {
-    claude: claude && { ...claude, secondary: claudeWeekly },
+    claude: withUsageLimit('claude', claude && { ...claude, secondary: claudeWeekly }),
     claudeWeekly,
     claudeOpus,
-    opus: claude && { ...claude, secondary: claudeOpus || claudeWeekly },
-    codex: codex && { ...codex, secondary: windowOf(quotas.codex?.secondary, '7d') },
-    gemini: gemini && { ...gemini, secondary: windowOf(quotas.gemini?.secondary, '7d') },
-    copilot,
-    antigravityClaudeGpt: antigravityClaudeGpt && { ...antigravityClaudeGpt, secondary: windowOf(quotas.antigravityClaudeGpt?.secondary, '7d') },
-    antigravityArgon: antigravityArgon && { ...antigravityArgon, secondary: windowOf(quotas.antigravityArgon?.secondary, '7d') },
+    opus: withUsageLimit('opus', claude && { ...claude, secondary: claudeOpus || claudeWeekly }),
+    codex: withUsageLimit('codex', codex && { ...codex, secondary: windowOf(quotas.codex?.secondary, '7d') }),
+    gemini: withAntigravityLimit('gemini', gemini, windowOf(quotas.gemini?.secondary, '7d')),
+    copilot: withUsageLimit('copilot', copilot),
+    antigravityClaudeGpt: withAntigravityLimit('antigravityClaudeGpt', antigravityClaudeGpt, windowOf(quotas.antigravityClaudeGpt?.secondary, '7d')),
+    antigravityArgon: withAntigravityLimit('antigravityArgon', antigravityArgon, windowOf(quotas.antigravityArgon?.secondary, '7d')),
+    antigravityAccount: { id: account, label: accountLabel() },
+    ...(raw?.resetCredits ? { resetCredits: raw.resetCredits } : {}),
   };
 }
 
@@ -119,7 +179,10 @@ async function readQuotas(sources) {
 
 /** Live updates from one shared poll, so gauges move as tokens are spent. */
 function onDidChangeQuotas(listener) {
-  return onRawQuotas((quotas) => listener(shapeQuotas(quotas)));
+  return onRawQuotas((quotas) => listener(shapeQuotas(quotas), quotas));
 }
 
-module.exports = { readQuotas, onDidChangeQuotas, shapeQuotas, recordClaudeUsage, claudeUsageAge };
+/** Redraw every gauge from what is known now, then fetch fresh readings; used right after an account switch. */
+function refreshQuotas() { republishQuotas(); void pollQuotas(); }
+
+module.exports = { readQuotas, onDidChangeQuotas, shapeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas };

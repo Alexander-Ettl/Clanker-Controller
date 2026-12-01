@@ -7,11 +7,19 @@ const { NeuronLedger, WorkContextClassifier } = require('./work-context');
 const { SOURCES: BENCHMARK_SOURCES, VERIFIED: BENCHMARKS_VERIFIED, FEED_MAX_AGE_MS, loadOverrideFile } = require('./model-benchmarks');
 const { catalogFamilies, feedModels, mergeFeeds, refreshFeeds } = require('./benchmark-feeds');
 
+// The image types every vision CLI reads. Any of them marks a turn as needing vision, for live chats and scheduled tasks alike.
+const IMAGE_FILE=/\.(png|jpe?g|webp|gif)$/i;
+const routedImages=files=>(files||[]).filter(f=>IMAGE_FILE.test(String(f||'')));
+// A bare "continue" has nothing to classify: Auto weighs the last real prompt it carries on (a usage limit may hand it to another CLI).
+const CONTINUE_PROMPT=/^\s*(?:continue|keep going|go on|carry on|weiter(?:machen)?)\s*[.!]?\s*$/i;
+const continuedPrompt=(messages,text)=>CONTINUE_PROMPT.test(text)?(messages||[]).findLast(m=>m.role==='user'&&!m.compact&&String(m.text||'').trim()&&!CONTINUE_PROMPT.test(m.text))?.text||text:text;
 // Native image copy (PowerShell on Windows, ffmpeg elsewhere). The destination receives the original attachment.
+// ffmpeg reads all four types (a GIF gives its first frame). System.Drawing has no WebP decoder, so Windows hands WebP to
+// ffmpeg too, which is null when ffmpeg is missing.
 function imageCopy(state, c) {
-  const file=(state.attachments||[]).find(f=>/\.(png|jpe?g|webp)$/i.test(f) && fs.existsSync(f));
-  if (!file || !/\.(png|jpe?g)$/i.test(file)) return Promise.resolve(null);
-  if (process.platform!=='win32') return require('./image-shrink').shrinkImage(file,{width:c.image_width,maxBytes:c.image_bytes});
+  const file=routedImages(state.attachments).find(f=>fs.existsSync(f));
+  if (!file) return Promise.resolve(null);
+  if (process.platform!=='win32' || /\.webp$/i.test(file)) return require('./image-shrink').shrinkImage(file,{width:c.image_width,maxBytes:c.image_bytes});
   return new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-File',path.join(__dirname,'routing-image.ps1'),'-Source',file,'-Width',String(c.image_width),'-MaxBytes',String(c.image_bytes)],{windowsHide:true,timeout:4500,maxBuffer:300000},(err,out)=>resolve(err?null:out.trim())));
 }
 function compactSource(chat) {
@@ -42,8 +50,9 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
   const secretEnv={groqApiKey:'GROQ_API_KEY',routingCloudflareAccount:'CLOUDFLARE_ACCOUNT_ID',routingCloudflareToken:'CLOUDFLARE_API_TOKEN',routingArtificialAnalysisKey:'ARTIFICIAL_ANALYSIS_API_KEY'};
   const secrets={get:async key=>await context.secrets.get(key)||process.env[secretEnv[key]]||''};
   const benchmarksFile = path.join(dir, 'routing-benchmarks.json');
-  // Free benchmark feeds (LMArena, Epoch AI, Artificial Analysis free tier), cached daily and kept only for model
-  // families in the catalog. Refreshed lazily from routing so the catalog is loaded, and again when a new family appears.
+  // Two-tier free benchmark feeds: daily (BenchLeader, Epoch AI, LMArena, Artificial Analysis free tier) and weekly
+  // (BenchCAD 2.1, EEBench, PCBBench, Spline Arena, Design Arena via llm.ing), kept only for model families in the
+  // catalog. Refreshed lazily from routing so the catalog is loaded, and again when a new family appears.
   let liveBenchmarks = context.globalState.get('routingBenchmarkFeeds', null);
   let refreshing = null;
   let lastAttempt = 0;
@@ -81,7 +90,8 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
   const summaryPending=new WeakSet();
   const listeners=new Set();
   const changed=()=>{for(const listener of listeners)listener();};
-  const connected=async()=>({cloudflare:!!await secrets.get('routingCloudflareToken')&&!!await secrets.get('routingCloudflareAccount'),groq:!!await secrets.get('groqApiKey')});
+  let groqAccountRef = null;
+  const connected=async()=>({cloudflare:!!await secrets.get('routingCloudflareToken')&&!!await secrets.get('routingCloudflareAccount'),groq:!!(groqAccountRef ? await groqAccountRef.getKey() : await secrets.get('groqApiKey'))});
   // The voice router's chat calls (dictation cleanup, titles) read these to move to Cloudflare when Groq is nearly spent.
   const exportCloudflare=async()=>{const [account,token]=await Promise.all([context.secrets.get('routingCloudflareAccount'),context.secrets.get('routingCloudflareToken')]);if(account&&token){process.env.CLOUDFLARE_ACCOUNT_ID=account;process.env.CLOUDFLARE_API_TOKEN=token;}};
   void exportCloudflare();
@@ -101,15 +111,15 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
     } catch { /* local compact handoff remains available */ }
     finally { chat.routingSummaryAt=chat.messages?.length; summaryPending.delete(chat); }
   }
-  return {router,workContext,getConfig,attachVoice(client){
+  return {router,workContext,getConfig,attachGroqAccount(account){groqAccountRef=account;},notifyChange:changed,attachVoice(client){
     router.onGroqResponse=response=>client.reportRateLimit?.({kind:'chat',status:response.status,headers:response.headers});
-    client.setChatSpill({callChat:(body,{timeoutMs}={})=>router.call('groq',{messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,timeout_ms:timeoutMs})});
+    client.setChatSpill({callChat:(body,{timeoutMs,signal}={})=>router.call('groq',{messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,timeout_ms:timeoutMs,signal})});
   },configFile:settings.file,prepareSummary,
     /** The composer's switch (and Visor's): the mode, and whether a service is connected to act on it. */
     async mode(){return {mode:getConfig().router_mode,connected:await connected()};},
     async setMode(mode){settings.save({...getConfig(),router_mode:mode});changed();return this.mode();},
     onDidChange(listener){listeners.add(listener);return {dispose:()=>listeners.delete(listener)};},
-    async snapshot(){return {config:getConfig(),configFile:settings.file,configError:settings.error,benchmarks:{verified:BENCHMARKS_VERIFIED,sources:[...BENCHMARK_SOURCES],file:benchmarksFile,liveAt:liveBenchmarks?.fetchedAt?new Date(liveBenchmarks.fetchedAt).toISOString():null,feeds:Object.fromEntries(Object.entries(liveBenchmarks?.sources||{}).map(([k,v])=>[k,{at:v?.at?new Date(v.at).toISOString():null,models:Object.keys(v?.models||{}).length,error:v?.error||null}]))},usage:router.usage(),models:getModels(),connected:await connected(),reset:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()};},
+    async snapshot(){return {config:getConfig(),configFile:settings.file,configError:settings.error,benchmarks:{verified:BENCHMARKS_VERIFIED,sources:[...BENCHMARK_SOURCES],file:benchmarksFile,liveAt:liveBenchmarks?.fetchedAt?new Date(liveBenchmarks.fetchedAt).toISOString():null,feeds:Object.fromEntries(Object.entries(liveBenchmarks?.sources||{}).map(([k,v])=>[k,{at:v?.at?new Date(v.at).toISOString():null,models:Object.keys(v?.models||{}).length,stale:Boolean(v?.stale),error:v?.error||null}]))},usage:router.usage(),models:getModels(),connected:await connected(),reset:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()};},
     async handle(message){
       if(message.type==='routingSave'){settings.save(message.config);changed();return {ok:true};}
       if(message.type==='routingReset'){settings.save(config({}));changed();return {ok:true};}
@@ -119,7 +129,16 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
           await context.secrets.store('routingCloudflareAccount',message.account);
           if(message.key) await context.secrets.store('routingCloudflareToken',message.key.trim());
           await exportCloudflare();
-        } else if(message.provider==='groq' && message.key) await context.secrets.store('groqApiKey',message.key.trim());
+        } else if(message.provider==='groq' && message.key) {
+          if (groqAccountRef) {
+            const res = await groqAccountRef.save(message.key);
+            if (!res.ok) throw Error(res.error || 'Groq rejected this key.');
+          } else {
+            const trimmed = message.key.trim();
+            await context.secrets.store('groqApiKey', trimmed);
+            process.env.GROQ_API_KEY = trimmed;
+          }
+        }
         changed();
         return {ok:true};
       }
@@ -134,4 +153,4 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
 function projectStack(root) {
   try { const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));return Object.keys({...pkg.dependencies,...pkg.devDependencies}).filter(n=>/astro|react|vue|typescript|svelte|next|electron/.test(n)).slice(0,8).join(', ') || 'JavaScript / Node'; } catch { return ''; }
 }
-module.exports={runtime,imageCopy,compactSource,projectStack};
+module.exports={runtime,imageCopy,routedImages,continuedPrompt,compactSource,projectStack};

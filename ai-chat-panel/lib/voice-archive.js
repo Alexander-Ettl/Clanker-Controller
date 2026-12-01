@@ -74,7 +74,7 @@ const segmentFiles = (dir) => {
   try { return fs.readdirSync(dir).filter((name) => /^seg-\d{3,}\.wav$/.test(name)).sort().map((name) => path.join(dir, name)); } catch { return []; }
 };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { setTimeout: sleep } = require('node:timers/promises');
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
 
 /**
@@ -84,7 +84,8 @@ const clock = (seconds) => `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
  * @returns {{ text: string, total: number, failed: number[], lastError: string }} `failed` are segment numbers (1-based)
  *   that stayed untranscribed; the text has a visible marker in their place.
  */
-async function transcribeRecording(dir, transcribe, { delays = DEFAULT_RETRY_DELAYS_MS, segmentSeconds = SEGMENT_SECONDS, onSegment, skipLast = false } = {}) {
+async function transcribeRecording(dir, transcribe, { delays = DEFAULT_RETRY_DELAYS_MS, segmentSeconds = SEGMENT_SECONDS, onSegment, skipLast = false, signal } = {}) {
+  signal?.throwIfAborted();
   const files = segmentFiles(dir).slice(0, skipLast ? -1 : undefined); // skipLast: the newest part is still being written
   const failed = [];
   let lastError = '';
@@ -94,10 +95,15 @@ async function transcribeRecording(dir, transcribe, { delays = DEFAULT_RETRY_DEL
     if (!fs.existsSync(txt)) {
       let text = null;
       for (let attempt = 0; text === null; attempt++) {
-        try { text = String(await transcribe(wav)).trim(); } catch (error) {
+        try {
+          signal?.throwIfAborted();
+          text = String(await transcribe(wav, signal)).trim();
+          signal?.throwIfAborted();
+        } catch (error) {
+          signal?.throwIfAborted();
           lastError = error?.message || String(error);
           if (attempt >= delays.length) break;
-          await sleep(delays[attempt]);
+          await sleep(delays[attempt], undefined, { signal });
         }
       }
       if (text === null) failed.push(index + 1);
@@ -131,7 +137,7 @@ const SILENT_SECONDS = 0.4; // less than this is left of a part that was only si
  * Resolves `{ file, temp }` (send `file`, then delete it if `temp`), `{ silent: true }` when nothing
  * but silence is left, or the original WAV if ffmpeg can't do it: sending more is safe.
  */
-function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRIM_MIN_BYTES, format = 'flac' } = {}) {
+function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRIM_MIN_BYTES, format = 'flac', signal } = {}) {
   const original = { file: wav, temp: false };
   try { if (fs.statSync(wav).size < minBytes) return Promise.resolve(original); } catch { return Promise.resolve(original); }
   const isWav = format === 'wav';
@@ -142,7 +148,7 @@ function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRI
     const fail = () => { fs.rm(out, { force: true }, () => {}); resolve(original); };
     let child;
     try {
-      child = spawnImpl(ffmpeg, ['-y', '-loglevel', 'error', '-stats', '-i', wav, '-af', SILENCE_FILTER, '-ar', '16000', '-ac', '1', ...codecArgs, out], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+      child = spawnImpl(ffmpeg, ['-y', '-loglevel', 'error', '-stats', '-i', wav, '-af', SILENCE_FILTER, '-ar', '16000', '-ac', '1', ...codecArgs, out], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
     } catch { return fail(); }
     let report = '';
     child.stderr?.on('data', (chunk) => { report = (report + chunk.toString('utf8')).slice(-1000); });
@@ -163,15 +169,15 @@ function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRI
 
 /** Wraps a `transcribe(file)` so each part is silence-trimmed first; a part that is only silence costs no request. */
 function withSilenceTrim(transcribe, options = {}) {
-  return async (wav) => {
-    const trimmed = await trimSilence(wav, options);
+  return async (wav, signal) => {
+    const trimmed = await trimSilence(wav, { ...options, signal });
     if (trimmed.silent) return '';
-    try { return await transcribe(trimmed.file); } finally { if (trimmed.temp) fs.rm(trimmed.file, { force: true }, () => {}); }
+    try { signal?.throwIfAborted(); return await transcribe(trimmed.file, signal); } finally { if (trimmed.temp) fs.rm(trimmed.file, { force: true }, () => {}); }
   };
 }
 
 const budgetError = (message) => /budget|rate.?limit|\b429\b|quota|tokens per minute/i.test(message || '');
-const CLEAN_DELAYS_MS = [6000, 20000, 45000]; // Groq's token allowance is per minute: waiting a minute in total usually clears it
+const CLEAN_DELAYS_MS = [2000, 8000, 20000]; // quick retries first so short prompts never stall for minutes
 const CLEAN_CONCURRENCY = 2;
 
 /**
@@ -194,6 +200,7 @@ class DictationPipeline {
     this.timer = null;
     this.retryAt = 0;
     this.stopped = false;
+    this.controller = new AbortController();
     this.lastCleanError = '';
     this.gaveUp = false; // one chunk that could not be cleaned even after waiting: the rest get a single try
   }
@@ -213,7 +220,7 @@ class DictationPipeline {
     this.polling = true;
     this.queue = this.queue.then(async () => {
       try {
-        const result = await transcribeRecording(this.dir, this.transcribe, { delays: this.delays, segmentSeconds: this.segmentSeconds, skipLast: true });
+        const result = await transcribeRecording(this.dir, this.transcribe, { delays: this.delays, segmentSeconds: this.segmentSeconds, skipLast: true, signal: this.controller.signal });
         if (result.failed.length) this.retryAt = this.now() + 60000; // asked again at the end, and in a minute if still recording
         await this.cleanChunks(result.text, false);
         if (this.hasUncleanedStable) this.retryAt = this.now() + 60000;
@@ -233,6 +240,7 @@ class DictationPipeline {
       while (next < todo.length) {
         const { chunk, number, multi } = todo[next++];
         const cleaned = await this.cleanOne(chunk, { number, multi }, final);
+        this.controller.signal.throwIfAborted();
         if (cleaned !== null) this.cleaned.set(chunk, cleaned);
         else this.hasUncleanedStable = true; // retried by the next poll's end-of-recording pass
       }
@@ -245,10 +253,13 @@ class DictationPipeline {
   async cleanOne(chunk, info, final) {
     const delays = this.gaveUp ? [] : this.cleanDelays;
     for (let attempt = 0; ; attempt++) {
-      try { return String(await this.clean(chunk, info)).trim() || chunk; } catch (error) {
+      const { signal } = this.controller;
+      signal.throwIfAborted();
+      try { return String(await this.clean(chunk, info, signal)).trim() || chunk; } catch (error) {
+        signal.throwIfAborted();
         this.lastCleanError = error?.message || String(error);
         if (attempt >= delays.length || (!budgetError(this.lastCleanError) && attempt >= 1)) break; // a real outage is not waited out minute after minute
-        await sleep(delays[attempt]);
+        await sleep(delays[attempt], undefined, { signal });
       }
     }
     if (final) this.gaveUp = true;
@@ -261,8 +272,9 @@ class DictationPipeline {
     clearInterval(this.timer);
     await this.queue;
     const startedAt = this.now();
-    const result = await transcribeRecording(this.dir, this.transcribe, { delays: this.delays, segmentSeconds: this.segmentSeconds });
+    const result = await transcribeRecording(this.dir, this.transcribe, { delays: this.delays, segmentSeconds: this.segmentSeconds, signal: this.controller.signal });
     const chunks = result.text.trim() ? await this.cleanChunks(result.text, true) : [];
+    this.controller.signal.throwIfAborted();
     const failedChunks = chunks.filter((chunk) => !this.cleaned.has(chunk)).length;
     const cleaned = chunks.map((chunk) => this.cleaned.get(chunk) ?? chunk).join('\n\n');
     updateMeta(this.dir, { finishMs: this.now() - startedAt, chunks: chunks.length, cleanFailedChunks: failedChunks, lastCleanError: failedChunks ? this.lastCleanError : '' });
@@ -271,6 +283,7 @@ class DictationPipeline {
 
   /** Esc: the recording is thrown away, so stop working on it. */
   cancel() {
+    this.controller.abort();
     this.stopped = true;
     clearInterval(this.timer);
   }
@@ -279,7 +292,7 @@ class DictationPipeline {
 /** Saves the text that went to the composer and closes the recording. `partial` keeps it listed as needing attention. */
 function finishRecording(dir, { cleaned, raw, partial = false, cleanupFailed = false }) {
   try { writeAtomic(path.join(dir, 'transcript.txt'), cleaned || raw || ''); } catch { /* see updateMeta */ }
-  updateMeta(dir, { status: partial ? 'partial' : 'done', cleanupFailed });
+  updateMeta(dir, { status: partial || cleanupFailed ? 'partial' : 'done', cleanupFailed });
 }
 
 const NEEDS_ATTENTION = new Set(['recording', 'transcribing', 'partial', 'failed', 'transcribed']);
@@ -293,7 +306,7 @@ function listRecordings(root) {
     const meta = readMeta(dir);
     const files = segmentFiles(dir);
     const bytes = files.reduce((sum, file) => { try { return sum + fs.statSync(file).size; } catch { return sum; } }, 0);
-    return { dir, name, meta, segments: files.length, seconds: Math.round(bytes / 32000), status: meta.status || 'unknown', needsAttention: files.length > 0 && NEEDS_ATTENTION.has(meta.status || 'recording') };
+    return { dir, name, meta, segments: files.length, seconds: Math.round(bytes / 32000), status: meta.status || 'unknown', needsAttention: files.length > 0 && (meta.cleanupFailed === true || NEEDS_ATTENTION.has(meta.status || 'recording')) };
   });
 }
 

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 // URLs in agent replies (bare, in backticks, or as [label](url)) render as links and open through the host.
+// The anchors carry data-external-url, not href, so a click can never navigate the webview itself.
 const require = createRequire(import.meta.url);
 require('./model-fixture').seedModels();
 const uri = file => ({ fsPath: file, toString: () => file });
@@ -48,7 +49,7 @@ try {
   await page.locator('.topbar-actions').waitFor();
   await page.evaluate(text => window.postMessage({ type: 'chatLoaded', chat: { id: 'c1', messages: [{ role: 'user', text: 'link?' }, { role: 'assistant', text }] } }, '*'), reply);
   await page.locator('.msg-assistant a').first().waitFor();
-  const links = await page.locator('.msg-assistant a').evaluateAll(list => list.map(a => ({ href: a.getAttribute('href'), code: Boolean(a.querySelector('code')) })));
+  const links = await page.locator('.msg-assistant a').evaluateAll(list => list.map(a => ({ href: a.dataset.externalUrl ?? null, code: Boolean(a.querySelector('code')) })));
   assert.deepEqual(links, [
     { href: 'http://192.168.1.50:5180/glass/index.html', code: true },
     { href: 'http://127.0.0.1:5180/glass/index.html', code: true },

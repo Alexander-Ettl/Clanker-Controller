@@ -225,6 +225,7 @@ class ChatStore {
   /** @param {string} sessionDir @param {import('./chat-recovery').ChatRecovery} [recovery] */
   constructor(sessionDir, recovery) {
     this.dir = path.join(sessionDir, 'chats');
+    this.trashDir = path.join(this.dir, 'trash');
     this.recovery = recovery;
     /** @type {Map<string, PendingCheckpoint>} */
     this.checkpoints = new Map();
@@ -569,22 +570,172 @@ class ChatStore {
   }
 
   /** @param {string} id */
-  delete(id) {
+  trashMetaFile(id) { return path.join(this.trashDir, `${safeId(id)}.meta.json`); }
+
+  /** @param {string} id @param {number} [now] */
+  delete(id, now = Date.now()) {
     const file = this.fileFor(id);
-    if (ownedByAnotherHost(this.load(id) || {})) throw new Error('This chat is running in another IDE window. Stop it there before deleting it.');
+    const snapshot = this.readSnapshot(file);
+    if (ownedByAnotherHost(snapshot || {})) throw new Error('This chat is running in another IDE window. Stop it there before deleting it.');
     this.cancelCheckpoint(id);
-    const exists = fs.existsSync(file) || fs.existsSync(file + '.bak');
+    const source = fs.existsSync(file) ? file : fs.existsSync(file + '.bak') ? file + '.bak' : null;
+    const exists = Boolean(source);
+    if (source && snapshot) {
+      try {
+        fs.mkdirSync(this.trashDir, { recursive: true });
+        const fileName = path.basename(file);
+        const trashFile = path.join(this.trashDir, fileName);
+        fs.copyFileSync(source, trashFile);
+        const { summary, files } = this.cacheSummary(file, snapshot);
+        const meta = {
+          id: snapshot.id,
+          fileName,
+          deletedAt: new Date(now).toISOString(),
+          expiresAt: new Date(now + DELETED_RETENTION_MS).toISOString(),
+          summary,
+          files,
+        };
+        const metaFile = this.trashMetaFile(snapshot.id);
+        const temp = `${metaFile}.${crypto.randomUUID()}.tmp`;
+        try {
+          fs.writeFileSync(temp, JSON.stringify(meta), 'utf8');
+          fs.renameSync(temp, metaFile);
+        } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
+      } catch (error) {
+        require('./log.js').error('chat trash', 'Could not archive deleted chat:', error);
+      }
+    }
     if (exists) this.recovery?.delete(file);
     for (const target of [file, file + '.bak', this.transcriptFile(id)]) if (fs.existsSync(target)) fs.unlinkSync(target);
     this.summaries.delete(file);
     this.transcripts.delete(id);
     this.paths.delete(id);
     this.stamps.delete(file);
+    this.indexDirty = true;
+    this.scheduleIndex();
     return exists;
+  }
+
+  /**
+   * Drops trashed chats past the 7-day recovery window.
+   * @param {number} [now]
+   */
+  pruneDeleted(now = Date.now()) {
+    if (!fs.existsSync(this.trashDir)) return 0;
+    let removed = 0;
+    const referenced = new Set();
+    for (const name of fs.readdirSync(this.trashDir)) {
+      if (!name.endsWith('.meta.json')) continue;
+      const metaFile = path.join(this.trashDir, name);
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+        const deletedMs = Date.parse(meta?.deletedAt || '');
+        const expiresMs = Date.parse(meta?.expiresAt || '') || (Number.isFinite(deletedMs) ? deletedMs + DELETED_RETENTION_MS : 0);
+        const fileName = typeof meta?.fileName === 'string' ? path.basename(meta.fileName) : '';
+        const trashFile = fileName ? path.join(this.trashDir, fileName) : '';
+        if (!fileName || !fs.existsSync(trashFile) || !Number.isFinite(expiresMs) || now >= expiresMs) {
+          for (const target of [metaFile, trashFile]) if (target && fs.existsSync(target)) fs.unlinkSync(target);
+          removed++;
+        } else {
+          referenced.add(fileName);
+        }
+      } catch {
+        try { fs.unlinkSync(metaFile); removed++; } catch { /* ignore */ }
+      }
+    }
+    for (const name of fs.readdirSync(this.trashDir)) {
+      if (name.endsWith('.meta.json') || referenced.has(name)) continue;
+      try { fs.unlinkSync(path.join(this.trashDir, name)); } catch { /* ignore */ }
+    }
+    return removed;
+  }
+
+  /**
+   * Lists recoverable deleted chats (newest deletion first) after pruning expired ones.
+   * @param {((file: string) => string | null | undefined) | null} [projectOf]
+   * @param {number} [now]
+   */
+  listDeleted(projectOf = null, now = Date.now()) {
+    this.pruneDeleted(now);
+    if (!fs.existsSync(this.trashDir)) return [];
+    const items = [];
+    for (const name of fs.readdirSync(this.trashDir)) {
+      if (!name.endsWith('.meta.json')) continue;
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(this.trashDir, name), 'utf8'));
+        if (!meta?.summary?.id || !meta.fileName) continue;
+        const files = Array.isArray(meta.files) ? meta.files : [];
+        items.push({
+          ...meta.summary,
+          lastMessage: meta.summary.lastMessage && { ...meta.summary.lastMessage },
+          models: Array.isArray(meta.summary.models) ? [...meta.summary.models] : [],
+          workContext: meta.summary.workContext && { ...meta.summary.workContext },
+          touchedProjectIds: projectOf ? [...new Set(files.map(projectOf).filter(Boolean))] : [],
+          deletedAt: meta.deletedAt,
+          expiresAt: meta.expiresAt,
+        });
+      } catch { /* skip unreadable meta */ }
+    }
+    return items.sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
+  }
+
+  /**
+   * Restores a trashed chat back into the active store if still within the 7-day window.
+   * @param {string} id @param {number} [now] @returns {Chat | null}
+   */
+  restoreDeleted(id, now = Date.now()) {
+    const metaFile = this.trashMetaFile(id);
+    if (!fs.existsSync(metaFile)) return null;
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+      const deletedMs = Date.parse(meta?.deletedAt || '');
+      const expiresMs = Date.parse(meta?.expiresAt || '') || (Number.isFinite(deletedMs) ? deletedMs + DELETED_RETENTION_MS : 0);
+      const fileName = typeof meta?.fileName === 'string' ? path.basename(meta.fileName) : '';
+      const trashFile = fileName ? path.join(this.trashDir, fileName) : '';
+      if (!fileName || !fs.existsSync(trashFile) || !Number.isFinite(expiresMs) || now >= expiresMs) {
+        this.purgeDeleted(id);
+        return null;
+      }
+      const chat = parseChat(fs.readFileSync(trashFile));
+      const destFile = path.join(this.dir, fileName);
+      this.recovery?.undelete(destFile);
+      writeChat(destFile, chat, this.recovery);
+      this.recovery?.enqueue(destFile, validateChat(destFile));
+      for (const target of [trashFile, metaFile]) if (fs.existsSync(target)) fs.unlinkSync(target);
+      this.cacheSummary(destFile, chat);
+      this.scheduleIndex();
+      this.recovery?.restoreAssets(chat);
+      return this.outputs.decode(chat);
+    } catch (error) {
+      require('./log.js').error('chat trash', 'Could not restore deleted chat:', error);
+      return null;
+    }
+  }
+
+  /** @param {string} id */
+  purgeDeleted(id) {
+    const metaFile = this.trashMetaFile(id);
+    if (!fs.existsSync(metaFile)) return false;
+    let fileName = '';
+    try { fileName = path.basename(String(JSON.parse(fs.readFileSync(metaFile, 'utf8'))?.fileName || '')); } catch { /* ignore */ }
+    const trashFile = fileName ? path.join(this.trashDir, fileName) : '';
+    for (const target of [trashFile, metaFile]) if (target && fs.existsSync(target)) fs.unlinkSync(target);
+    return true;
+  }
+
+  emptyTrash() {
+    if (!fs.existsSync(this.trashDir)) return 0;
+    let removed = 0;
+    for (const name of fs.readdirSync(this.trashDir)) {
+      if (name.endsWith('.meta.json')) removed++;
+      try { fs.unlinkSync(path.join(this.trashDir, name)); } catch { /* ignore */ }
+    }
+    return removed;
   }
 }
 
 const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+const DELETED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Manage Chats: a chat is active while an agent runs in it (`live`: id -> 'running' | 'waiting'), or ran one in the last five minutes.
@@ -599,4 +750,9 @@ function markActive(sessions, live = new Map(), now = Date.now()) {
   });
 }
 
-module.exports = { ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost };
+/** @param {Chat | null} chat */
+function scheduledChatHeld(chat) {
+  return !chat || chat.turnQueue?.paused || ownedByAnotherHost(chat) || chat.messages.some(entry => entry.event?.deferred && entry.event.type === 'question_required' && !entry.event.settled);
+}
+
+module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost };

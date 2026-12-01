@@ -2,6 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { markupPrompt } = require('./markup.js');
+const ATTACHMENT_LIMIT_MIB = 64;
+const MAX_ATTACHMENT_BYTES = ATTACHMENT_LIMIT_MIB * 1024 * 1024;
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 const TEXT = /\.(jsonl?|md|markdown|txt|csv|tsv|log|ya?ml|toml|xml|html?|svg|css|scss|[cm]?js|jsx|ts|tsx|py|ps1|sh|sql|ini|cfg|conf|env)$/i;
 // Small previews keep large uploads from consuming the conversation window.
@@ -51,4 +53,4 @@ function codexAttachmentInput(prompt, attachments = []) {
       .map(file => ({ type: 'localImage', path: file })),
   ];
 }
-module.exports = { attachmentPrompt, codexAttachmentInput };
+module.exports = { attachmentPrompt, codexAttachmentInput, ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES };

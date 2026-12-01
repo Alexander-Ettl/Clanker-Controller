@@ -212,3 +212,32 @@ test('voice scan applies the source read budget to manifests', () => withDiction
   assert.equal(stats.files, 1);
   assert.ok(stats.bytes <= 128);
 }));
+
+test('recurring terms stay unlearned, correction aliases persist, and project scans respect the refresh interval', () => withDictionary(async (paths, noDatabase, dir) => {
+  // Active project name and distinctive brand word lead even before any scan has run.
+  const cold = await dictionary.vocabulary(paths, noDatabase, { projectId: 'clanker', projectName: 'Clanker Controller' });
+  assert.deepEqual(cold.slice(0, 2), ['Clanker Controller', 'Clanker']);
+  const prompt = dictionary.whisperPrompt(cold, { projectName: 'Clanker Controller' });
+  assert.match(prompt, /^Project: Clanker Controller\. Clanker/);
+  assert.ok(prompt.length <= dictionary.LIMITS.promptChars);
+
+  const now = Date.UTC(2026, 10, 29);
+  for (let i = 0; i < 3; i++) dictionary.recordUse(paths, 'use skill web-frontend-design\nReview the layout', { projectId: 'visor', now });
+  assert.ok(!dictionary.listEnabledTerms(paths, 'visor').includes('web-frontend-design'));
+
+  assert.ok(!dictionary.suggestions(paths).add.some(item => item.term === 'web-frontend-design'));
+
+  // Correction alias memory works even when the term already exists in the dictionary.
+  dictionary.addTerm(paths, 'Clanker Controller', { projectId: 'visor' });
+  dictionary.recordCorrection(paths, { term: 'Clanker Controller', misheard: 'Clinker Controller', projectId: 'visor', now: now + 2000 });
+  assert.deepEqual(dictionary.learnedAliases(paths, 'visor', { now: now + 2000 }), [['Clinker Controller', 'Clanker Controller']]);
+
+  // Periodic scan scheduler: unscanned first (active prioritized), skips recent, re-queues stale.
+  const dirA = path.join(dir, 'a'); const dirB = path.join(dir, 'b');
+  fs.mkdirSync(dirA); fs.mkdirSync(dirB);
+  const reg = [{ id: 'a', name: 'Alpha', root: dirA }, { id: 'b', name: 'Beta', root: dirB }, { id: 'c', name: 'None', root: '' }];
+  assert.deepEqual(dictionary.projectsNeedingScan(paths, reg, { now, priorityId: 'b' }).map((p) => p.id), ['b', 'a']);
+  dictionary.applyScan(paths, 'b', [{ term: 'Beta', weight: 3 }]);
+  assert.deepEqual(dictionary.projectsNeedingScan(paths, reg, { now: Date.now() + 1000, priorityId: 'b' }).map((p) => p.id), ['a']);
+  assert.deepEqual(dictionary.projectsNeedingScan(paths, reg, { now: Date.now() + dictionary.AUTO_SCAN_INTERVAL_MS + 5000, priorityId: 'b' }).map((p) => p.id), ['b', 'a']);
+}));

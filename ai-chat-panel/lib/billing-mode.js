@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { accountEnv } = require('./provider-accounts.js');
 
 const set = (env, ...names) => names.some((name) => String(env[name] ?? '').trim() && !/^(0|false)$/i.test(String(env[name]).trim()));
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { return null; } };
@@ -23,8 +24,9 @@ function subscriptionBilled(agent, { env = process.env, home = os.homedir(), rea
     return dirs.some((dir) => readFile(path.join(dir, '.credentials.json'))?.claudeAiOauth || readFile(path.join(dir, '.claude.json'))?.oauthAccount);
   }
   if (agent === 'codex') {
-    if (set(env, 'CODEX_API_KEY', 'OPENAI_API_KEY')) return false;
-    const auth = readFile(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'auth.json'));
+    const effEnv = { ...env, ...accountEnv('codex') };
+    if (set(effEnv, 'CODEX_API_KEY', 'OPENAI_API_KEY')) return false;
+    const auth = readFile(path.join(effEnv.CODEX_HOME || path.join(home, '.codex'), 'auth.json'));
     return /^chatgpt/i.test(String(auth?.auth_mode || '')) && !auth?.OPENAI_API_KEY;
   }
   return !set(env, 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI');

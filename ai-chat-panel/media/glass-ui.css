@@ -8,8 +8,7 @@
      - a lit edge. Two inset shadows offset the other way (1px, no blur) draw a bright crescent on the side facing the
        light (top left) and a faint echo on the opposite side, as the engine's rim does, instead of an even border;
      - a sheen: a diagonal gradient, bright at the lit corner, clear in the middle;
-     - a little colour behind it. The popup's sheet carries the same soft Claude / Codex / Antigravity washes as the
-       window, so the clear surfaces on top of it have something to catch;
+     - a neutral sheet. Popup surfaces use the Ink charcoal in dark themes and a lighter palette in light themes;
      - wells (inputs, tracks) are recessed: an inner shadow on top and a lit lip at the bottom edge.
    Colours stay on the theme tokens (--panel, --ink, --sheen), so the light theme gets the same shapes with a dark
    hairline and white light. */
@@ -22,10 +21,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --gc-hair: inset 0 0 0 1px rgb(var(--ink) / 0.075);
   --gc-glow: inset 0 0 16px rgb(var(--sheen) / 0.05);
   --gc-well: inset 0 2px 5px rgb(0 0 0 / calc(0.32 * var(--shadow-k))), inset 0 0 0 1px rgb(var(--ink) / 0.08), 0 1px 0 rgb(var(--sheen) / 0.1);
-  --gc-wash:
-    radial-gradient(62% 40% at 0% 0%, color-mix(in srgb, var(--claude-color) 10%, transparent), transparent),
-    radial-gradient(56% 40% at 100% 40%, color-mix(in srgb, var(--codex-color) 9%, transparent), transparent),
-    radial-gradient(72% 38% at 28% 100%, color-mix(in srgb, var(--gemini-color) 9%, transparent), transparent);
   --gc-card: rgb(var(--ink) / 0.065);
   --gc-well-fill: rgb(0 0 0 / calc(0.24 * var(--well-k)));
   --gc-thumb: linear-gradient(165deg, rgb(var(--sheen) / 0.2), rgb(var(--sheen) / 0.06) 50%, rgb(var(--sheen) / 0.1)), rgb(var(--panel-raised) / 0.72);
@@ -37,8 +32,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --gc-pill-sheen: linear-gradient(160deg, rgb(var(--sheen) / 0.09), rgb(var(--sheen) / 0.01) 45%, transparent);
   --gc-pill-lift: 0 10px 24px -10px rgb(0 0 0 / calc(0.45 * var(--shadow-k))), 0 2px 6px rgb(0 0 0 / calc(0.14 * var(--shadow-k)));
   --gc-pill-lip: inset 0 -9px 14px -11px rgb(0 0 0 / calc(0.26 * var(--shadow-k)));
-  --gc-sheet-fill: rgb(var(--panel) / 0.72);
-  --gc-top-fade: rgb(var(--panel) / 0.94);
+  --gc-top-fade: var(--popup-surface);
   --gc-close-fill: rgb(var(--ink) / 0.08);
 }
 body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-light) {
@@ -49,31 +43,33 @@ body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-l
   --gc-glow: inset 0 0 16px rgb(var(--sheen) / 0.03);
 }
 body.lg-on.vscode-light:not(.vscode-high-contrast-light) {
-  --gc-sheen: linear-gradient(150deg, rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.34) 40%, rgb(255 255 255 / 0.08) 64%, rgb(255 255 255 / 0.28));
-  --gc-sheen-soft: linear-gradient(155deg, rgb(255 255 255 / 0.56), rgb(255 255 255 / 0.15) 50%, rgb(255 255 255 / 0));
-  --gc-lit: inset 1px 1px 0 0 rgb(255 255 255 / 0.92), inset -1px -1px 0 0 rgb(var(--ink) / 0.05);
-  --gc-lit-soft: inset 1px 1px 0 0 rgb(255 255 255 / 0.86), inset -1px -1px 0 0 rgb(var(--ink) / 0.04);
-  --gc-hair: inset 0 0 0 1px rgb(var(--ink) / 0.085);
-  --gc-glow: inset 0 0 16px rgb(255 255 255 / 0.45);
-  --gc-well: inset 0 2px 4px rgb(var(--ink) / 0.1), inset 0 0 0 1px rgb(var(--ink) / 0.1), 0 1px 0 rgb(255 255 255 / 0.9);
+  --gc-sheen: linear-gradient(155deg, rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.36) 42%, rgb(255 255 255 / 0.12) 66%, rgb(255 255 255 / 0.36));
+  --gc-sheen-soft: linear-gradient(155deg, rgb(255 255 255 / 0.68), rgb(255 255 255 / 0.22) 50%, rgb(255 255 255 / 0.08));
+  --gc-lit: inset 1px 1px 0 0 rgb(255 255 255 / 0.96), inset -1px -1px 0 0 rgb(255 255 255 / 0.52);
+  --gc-lit-soft: inset 1px 1px 0 0 rgb(255 255 255 / 0.9), inset -1px -1px 0 0 rgb(255 255 255 / 0.42);
+  --gc-hair: inset 0 0 0 1px rgb(var(--ink) / 0.055);
+  --gc-glow: inset 0 0 16px rgb(255 255 255 / 0.5);
+  --gc-well: inset 0 1.5px 3px rgb(var(--ink) / 0.075), inset 0 0 0 1px rgb(var(--ink) / 0.07), 0 1px 0 rgb(255 255 255 / 0.92);
   --gc-wash:
     radial-gradient(62% 40% at 0% 0%, color-mix(in srgb, var(--claude-color) 8%, transparent), transparent),
     radial-gradient(56% 40% at 100% 40%, color-mix(in srgb, var(--codex-color) 7%, transparent), transparent),
     radial-gradient(72% 38% at 28% 100%, color-mix(in srgb, var(--gemini-color) 7%, transparent), transparent);
-  --gc-card: rgb(255 255 255 / 0.54);
-  --gc-well-fill: rgb(var(--ink) / 0.045);
-  --gc-thumb: linear-gradient(165deg, rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.72) 55%, rgb(255 255 255 / 0.88));
-  --gc-thumb-shadow: inset 1px 1px 0 0 rgb(255 255 255 / 0.95), inset 0 0 0 1px rgb(var(--ink) / 0.08), 0 2px 7px rgb(0 0 0 / 0.14), 0 1px 2px rgb(0 0 0 / 0.08);
+  --gc-card: rgb(255 255 255 / 0.64);
+  --gc-well-fill: rgb(var(--ink) / 0.04);
+  --gc-thumb: linear-gradient(165deg, rgb(255 255 255 / 0.98), rgb(255 255 255 / 0.78) 55%, rgb(255 255 255 / 0.92));
+  --gc-thumb-shadow: inset 1px 1px 0 0 rgb(255 255 255 / 0.98), inset 0 0 0 1px rgb(var(--ink) / 0.06), 0 2px 7px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.06);
   --gc-primary-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.34), rgb(255 255 255 / 0) 58%);
-  --gc-primary-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.7), inset 0 -1.5px 3px rgb(0 0 0 / 0.14), 0 4px 12px -2px rgb(0 0 0 / calc(0.28 * var(--shadow-k)));
-  --gc-pill-fill: rgb(255 255 255 / 0.44);
-  --gc-pill-fill-focus: rgb(255 255 255 / 0.62);
-  --gc-pill-sheen: linear-gradient(160deg, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.1) 50%, transparent);
-  --gc-pill-lift: 0 8px 20px -10px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.07);
-  --gc-pill-lip: inset 0 -6px 10px -9px rgb(0 0 0 / 0.12);
-  --gc-sheet-fill: rgb(var(--panel) / 0.68);
+  --gc-primary-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.7), inset 0 -1.5px 3px rgb(0 0 0 / 0.12), 0 4px 12px -2px rgb(0 0 0 / calc(0.24 * var(--shadow-k)));
+  --gc-pill-fill: rgb(255 255 255 / 0.56);
+  --gc-pill-fill-focus: rgb(255 255 255 / 0.74);
+  --gc-pill-sheen: linear-gradient(160deg, rgb(255 255 255 / 0.68), rgb(255 255 255 / 0.16) 50%, transparent);
+  --gc-pill-lift: 0 6px 18px -8px rgb(0 0 0 / 0.14), 0 2px 5px rgb(0 0 0 / 0.05);
+  --gc-pill-lip: inset 0 -3px 8px -7px rgb(0 0 0 / 0.06);
+  --gc-sheet-fill: rgb(var(--panel) / 0.72);
   --gc-top-fade: color-mix(in srgb, rgb(var(--panel)) 72%, rgb(255 255 255 / 0.92));
-  --gc-close-fill: rgb(255 255 255 / 0.58);
+  --gc-close-fill: rgb(255 255 255 / 0.64);
+  --gc-switch-accent: color-mix(in srgb, var(--accent) 78%, #fff);
+  --gc-switch-accent: oklch(from var(--accent) max(l, 0.65) clamp(c, calc(c * 1.24), 0.22) h);
 }
 
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
@@ -87,13 +83,13 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & .fs-modal-sheet {
     border-color: transparent;
-    background:
-      var(--gc-wash),
-      linear-gradient(160deg, rgb(var(--sheen) / 0.12), rgb(var(--sheen) / 0.02) 32%, rgb(var(--sheen) / 0) 62%, rgb(var(--sheen) / 0.05)),
-      var(--gc-sheet-fill);
+    background: var(--popup-surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    box-shadow: var(--shadow-modal), var(--gc-hair), inset 1.5px 1.5px 0 0 rgb(var(--sheen) / 0.34), inset -1px -1px 0 0 rgb(var(--sheen) / 0.1), inset 0 0 40px rgb(var(--sheen) / 0.04);
+    box-shadow: var(--shadow-modal), inset 0 0 0 1px var(--eo-border), inset 0 1px 0 rgb(var(--sheen) / 0.15);
+  }
+  &.vscode-light .fs-modal:not(#settingsModal, #agentsModal) .fs-modal-sheet {
+    background: var(--gc-wash), var(--gc-sheet-fill);
   }
   & .fs-modal-head {
     position: relative;
@@ -113,6 +109,8 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     pointer-events: none;
     background: linear-gradient(to bottom, var(--gc-top-fade) 0%, color-mix(in srgb, var(--gc-top-fade) 72%, transparent) 38%, transparent 100%);
   }
+  & :is(#settingsModal, #agentsModal) .fs-modal-head { background: none; box-shadow: none; }
+  & :is(#settingsModal, #agentsModal) .fs-modal-head::after { content: none; }
   & .fs-modal-close {
     width: 32px;
     height: 32px;
@@ -121,12 +119,17 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: var(--gc-hair), var(--gc-lit), 0 2px 6px rgb(0 0 0 / calc(0.18 * var(--shadow-k)));
   }
   & .fs-modal-close:hover { background: var(--gc-sheen), rgb(var(--ink) / 0.14); }
+  & :is(#settingsModal, #agentsModal) .fs-modal-close {
+    background: rgb(var(--ink) / 0.06);
+    box-shadow: var(--gc-hair);
+  }
+  & :is(#settingsModal, #agentsModal) .fs-modal-close:hover { background: rgb(var(--ink) / 0.13); }
 
   /* ----- Floating 3D Liquid Glass 2.0 bars & companion pills across every popup -----
      Same floating glass plane in Settings, Manage Chats, All projects and Loops: frosted interior, real Snell rim
      refraction and crisp specular highlight (liquid-glass.js KINDS), floating 10px below the header so scrolling
      content dissolves gently into the top edge and glides visibly underneath the pills. */
-  & :is(.cs-settings-search, .history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status) {
+  & :is(.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status) {
     border-color: transparent;
     border-radius: 20px;
     background-color: var(--gc-pill-fill);
@@ -134,12 +137,9 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     backdrop-filter: var(--lg-bd, blur(18px) saturate(170%));
     box-shadow: var(--gc-pill-lift), var(--gc-hair), var(--gc-lit), var(--gc-pill-lip);
   }
-  & :is(.cs-settings-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-quota, .inv-bar, .cs-route-status) {
+  & :is(.history-filter-btn, .history-folder-add-btn, .project-gallery-quota, .inv-bar, .cs-route-status) {
     background-image: var(--gc-pill-sheen);
   }
-  & .cs-settings-search { top: 10px; z-index: 8; }
-  & .cs-settings-search-field { min-height: 40px; padding: 0 10px 0 14px; }
-  & .cs-settings-search-field > svg { width: 16px; height: 16px; }
   & :is(.history-tools .history-search, .project-gallery-search.cs-field) { height: 40px; padding-left: 38px; }
   & .history-tools .history-search { background-position: 14px 50%; background-size: 16px; }
   & :is(.history-filter-btn, .project-gallery-quota) { height: 40px; padding: 0 15px 0 13px; color: var(--text-primary); }
@@ -147,18 +147,15 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.history-filter-btn, .history-folder-add-btn):hover, & :is(.history-filter-btn, .history-folder-add-btn)[aria-expanded='true'] { background-color: var(--gc-pill-fill-focus); }
   & .history-filter-btn.is-filtered { box-shadow: var(--gc-pill-lift), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), var(--gc-lit), var(--gc-pill-lip); }
   & .project-gallery-quota.is-full { background-color: color-mix(in srgb, var(--fg-cyan) 16%, var(--gc-pill-fill)); box-shadow: var(--gc-pill-lift), inset 0 0 0 1px rgba(100, 210, 255, 0.35), var(--gc-lit), var(--gc-pill-lip); color: var(--fg-cyan); }
-  & :is(.cs-settings-search:focus-within, .history-tools .history-search:focus, .project-gallery-search:focus) {
+  & :is(.history-tools .history-search:focus, .project-gallery-search:focus) {
     background-color: var(--gc-pill-fill-focus);
     box-shadow: var(--gc-pill-lift), 0 0 0 1.5px var(--accent), var(--gc-lit), var(--gc-pill-lip);
   }
-  & :is(.cs-settings-search-field input, .history-tools .history-search, .project-gallery-search.cs-field) { font-size: 13.5px; }
-  & .cs-settings-search-results { border-top-color: rgb(var(--ink) / 0.08); }
-  & .cs-settings-search-option:hover { background: var(--gc-sheen-soft), rgb(var(--ink) / 0.06); }
+  & :is(.history-tools .history-search, .project-gallery-search.cs-field) { font-size: 13.5px; }
   & .project-gallery-tools { position: sticky; top: 10px; z-index: 8; margin: 0; padding: 0; }
   & .project-gallery-searchbox > svg { left: 14px; width: 16px; height: 16px; z-index: 1; }
   & .inv-bar { top: 10px; z-index: 8; padding: 6px 8px 6px 14px; }
   & .cs-route-status { top: 10px; z-index: 8; }
-  & #settingsModal .fs-modal-body,
   & #projectsModal .fs-modal-body { scroll-padding-top: 66px; }
   & #historyModal .history-tools { position: relative; z-index: 8; margin: 10px 14px 0; }
   & #historyModal .history-filter-panel,
@@ -167,7 +164,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     z-index: 8;
     margin: 8px 14px 0;
     border-color: transparent;
-    background: var(--gc-sheen-soft), var(--gc-card);
+    background: var(--popup-surface);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 10px 24px -10px rgb(0 0 0 / calc(0.35 * var(--shadow-k)));
     transform-origin: top right;
   }
@@ -177,8 +174,8 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     scroll-padding-top: 62px;
   }
 
-  /* Segmented tabs: a recessed track with a raised 3D glass capsule thumb gliding inside it. */
-  & .cs-tabs, & #settingsModal .pill-track, & .pill-track {
+  /* Segmented controls: a recessed track with a raised 3D glass capsule thumb gliding inside it. */
+  & #settingsModal .pill-track, & .pill-track {
     background: var(--gc-well-fill);
     box-shadow: var(--gc-well);
   }
@@ -187,24 +184,34 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     background: var(--gc-thumb);
     box-shadow: var(--gc-thumb-shadow);
   }
-  & .agents-tabs::before {
-    background: var(--gc-sheen-soft), color-mix(in srgb, var(--pill-tint, transparent) 22%, var(--gc-thumb));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-tint, transparent) 38%, rgb(var(--ink) / 0.08)), var(--gc-lit), 0 2px 7px rgb(0 0 0 / calc(0.26 * var(--shadow-k)));
-  }
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
   /* ----- Cards and rows ----- */
-  & :is(.cs-card, .queue-card, .tool-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .turn-queue-item, .project-gallery-open, .agents-task) {
+  & :is(.cs-card, .queue-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .turn-queue-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
   }
-  & :is(.cs-card, .project-gallery-open) { background: var(--gc-sheen-soft), var(--gc-card); }
+  &.vscode-light :is(.queue-card, .msg-pending, .turn-queue-item) {
+    background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
+    box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
+  }
+  & :is(.cs-card, .cs-providers, .project-gallery-open) { background: var(--gc-sheen-soft), var(--gc-card); }
+  & .cs-providers { border-color: transparent; box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
+  & .cs-providers > .cs-provider.cs-card { border-radius: 0; background: transparent; box-shadow: none; }
   & .project-gallery-open:hover { background: var(--gc-sheen), var(--gc-card); }
   & .project-gallery-card.is-pinned .project-gallery-open { box-shadow: inset 0 0 0 1px rgba(100, 210, 255, 0.36), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
   & .project-gallery-open.is-active { background: var(--gc-sheen), var(--gc-card); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.52), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
-  & .agents-task { background: var(--gc-sheen-soft), rgba(100, 210, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(100, 210, 255, 0.2), var(--gc-lit-soft); }
+  & #settingsModal :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) {
+    border-color: rgb(var(--ink) / 0.10);
+    background: rgb(var(--ink) / 0.035);
+    box-shadow: none;
+  }
+  & #settingsModal .cs-providers > .cs-provider + .cs-provider { border-top-color: rgb(var(--ink) / 0.075); }
+  & #settingsModal .cs-icon { background: rgb(var(--ink) / 0.055); box-shadow: var(--gc-hair); }
   & .setup-card { border-color: rgba(255, 159, 10, 0.4); background: linear-gradient(180deg, rgba(255, 159, 10, 0.12), rgba(255, 159, 10, 0) 55%), var(--gc-sheen-soft), rgb(var(--panel) / 0.4); }
+  & .setup-card.is-offline { border-color: rgba(255, 105, 97, 0.44); background: linear-gradient(180deg, rgba(255, 69, 58, 0.14), rgba(255, 69, 58, 0) 55%), var(--gc-sheen-soft), rgb(var(--panel) / 0.4); }
+  & .setup-card.is-offline.is-back-online { border-color: rgba(52, 211, 153, 0.45); background: linear-gradient(180deg, rgba(52, 211, 153, 0.14), rgba(52, 211, 153, 0) 55%), var(--gc-sheen-soft), rgb(var(--panel) / 0.4); }
   & .code-block {
     border-color: transparent;
     background: rgb(var(--panel-deep) / 0.7);
@@ -229,7 +236,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .history-folder-card.is-waiting { box-shadow: inset 0 0 0 1px #ffd60a, var(--gc-lit-soft), 0 0 10px rgba(255, 214, 10, 0.32); }
   & .history-folder-menu {
     border-color: transparent;
-    background: var(--gc-sheen-soft), var(--charcoal);
+    background: var(--popup-surface);
     box-shadow: 0 18px 40px rgb(0 0 0 / calc(0.5 * var(--shadow-k))), var(--gc-hair), var(--gc-lit);
   }
 
@@ -253,6 +260,11 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: var(--gc-primary-shadow);
   }
   & .cs-btn.is-primary:hover:not(:disabled) { background: var(--gc-primary-sheen), var(--strong-hover); }
+  & #settingsModal .cs-btn:not(.is-primary, .is-quiet) { background: rgb(var(--ink) / 0.055); box-shadow: var(--gc-hair); }
+  & #settingsModal .cs-btn:not(.is-primary, .is-quiet):hover:not(:disabled) { background: rgb(var(--ink) / 0.12); }
+  & #settingsModal .cs-btn.is-danger:not(.is-quiet) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-red) 40%, transparent); }
+  & #settingsModal .cs-btn.is-primary { background: var(--strong); box-shadow: none; }
+  & #settingsModal .cs-btn.is-primary:hover:not(:disabled) { background: var(--strong-hover); }
   & .icon-btn {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--ink) / 0.06);
@@ -281,7 +293,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.cs-num, .cs-select, .cs-area, .cs-field):focus { box-shadow: inset 0 0 0 1px var(--accent), var(--gc-well); }
 
   /* ----- Tags, chips, counters ----- */
-  & :is(.cs-tag, .cs-chip, .fs-modal-count, .cs-head-count, .cs-dict-source, .inv-chip, .history-chip, .attachment-chip) {
+  & :is(.cs-tag, .cs-chip, .fs-modal-count, .cs-head-count, .cs-dict-source, .inv-chip, .history-chip, .attachment-chip):not(#agentsModal .fs-modal-count) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--ink) / 0.06);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
@@ -301,18 +313,18 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k))), inset 0 0 0 0.5px rgb(0 0 0 / 0.12), inset 0 -1px 2px rgb(0 0 0 / 0.14), inset 0 1px 1px rgb(255 255 255 / 0.9);
   }
   & .cs-switch[aria-checked='true'] {
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.28), rgb(255 255 255 / 0) 60%), var(--accent);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 -2px 4px rgb(0 0 0 / 0.14), 0 2px 8px -2px color-mix(in srgb, var(--accent) 55%, transparent);
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.28), rgb(255 255 255 / 0) 60%), var(--gc-switch-accent, var(--accent));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.48), inset 0 -1.5px 3px rgb(0 0 0 / 0.1), 0 2px 8px -2px color-mix(in srgb, var(--gc-switch-accent, var(--accent)) 48%, transparent);
   }
 
   /* ----- Menus and toasts ----- */
   & .cs-dd-menu {
     border-color: transparent;
-    background: var(--gc-sheen-soft), var(--charcoal);
+    background: var(--popup-surface);
     box-shadow: 0 18px 40px rgb(0 0 0 / calc(0.5 * var(--shadow-k))), var(--gc-hair), var(--gc-lit);
   }
   & .history-filter-panel {
-    background: var(--gc-sheen-soft), var(--eo-surface-raised);
+    background: var(--popup-surface);
     box-shadow: 0 18px 40px rgb(0 0 0 / calc(0.4 * var(--shadow-k))), var(--gc-hair), var(--gc-lit);
   }
   & .toast:not(.toast-error), & .glass:is(.approval-card, .question-card) {
@@ -351,13 +363,13 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     color: var(--text-primary);
   }
   & .markup-bar .markup-done { background: var(--gc-sheen), var(--accent); box-shadow: var(--gc-lit-soft), var(--gc-hair); }
-  & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download) {
+  & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--panel) / 0.9);
     color: var(--text-primary);
     box-shadow: var(--shadow-control), var(--gc-hair), var(--gc-lit);
   }
-  & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download):hover {
+  & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step):not([aria-disabled="true"]):hover {
     background: var(--gc-sheen), rgb(var(--panel-raised) / 0.96);
   }
   & .attachment-doc:not(.has-frame) {
@@ -379,11 +391,15 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
 }
 body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-light) { --user-bubble-sheen: 0.035; }
 
-/* Settings use the same material as every other popup (the tokens above); only the sizes that are theirs stay here. */
+/* Settings and Agents share the quiet Swiss sheet surface and single-ring focus. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #settingsModal {
-  & .cs-card { border-radius: 14px; }
+  & :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) { border-radius: 12px; }
+  & .cs-providers > .cs-provider { border-radius: 0; }
   & :is(.cs-btn, .cs-icon-btn, .fs-modal-close, .cs-switch, .cs-tab):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #agentsModal {
+  & :is(.fs-modal-close, .agents-tab):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
 /* Keyboard focus stays a clear ring on every glass control. */
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cs-btn, .cs-icon-btn, .cs-switch, .cs-tab, .fs-modal-close):focus-visible { box-shadow: 0 0 0 2px var(--accent), var(--gc-lit); }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cs-btn, .cs-icon-btn, .cs-switch, .cs-tab, .fs-modal-close):not(#settingsModal *, #agentsModal *):focus-visible { box-shadow: 0 0 0 2px var(--accent), var(--gc-lit); }

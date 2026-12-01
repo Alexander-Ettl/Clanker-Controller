@@ -43,7 +43,7 @@ try {
   assert.equal(await page.locator('.rail-scroll > *').first().getAttribute('class'), 'launcher-actions', 'actions lead the sidebar');
   assert.equal(await page.locator('.rail #apiValue').count(), 0, 'API value leaves the sidebar');
   await send({ type: 'apiValue', totalUsd: 568, monthUsd: 300, byAgent: { claude: 497, codex: 55, gemini: 16 }, since: '2026-09-22', prices: { verified: '2026-10-01' }, unpriced: 2 });
-  await send({ type: 'openSettings' });
+  await send({ type: 'openSettings', tab: 'usage' });
   const valueCard = page.locator('.cs-api-value');
   assert.equal(await valueCard.evaluate(el => el.open), false, 'value starts collapsed in Settings');
   await valueCard.locator('summary').click();
@@ -155,7 +155,7 @@ try {
   await page.waitForTimeout(900);
   await page.screenshot({ path: process.env.SHOT || path.join(shotDir, 'project-rail.png') });
   await send({ type: 'turn_complete' });
-  await send({ type: 'openSettings' });
+  await send({ type: 'openSettings', tab: 'look' });
   await send({ type: 'projectIcons', projects });
   const iconPanel = page.locator('.cs-project-icons');
   assert.equal(await iconPanel.evaluate(el => el.open), false, 'project icons start collapsed');
@@ -181,7 +181,8 @@ try {
   await page.locator('.cs-card:has(.cs-project)').screenshot({ path: process.env.SHOT_SETTINGS || path.join(shotDir, 'project-icons-settings.png') });
   await send({ type: 'turn_complete' });
   assert.equal(await page.locator('.project-pill.is-busy').count(), 0, 'the ring leaves when the turn ends');
-  // Settings > General: how many projects and recent chats the rail lists.
+  // Settings > Chats & Safety: how many projects and recent chats the rail lists.
+  await send({ type: 'openSettings', tab: 'chats' });
   const railSelects = page.locator('.cs-select[data-role=railProjects], .cs-select[data-role=railChats]');
   assert.equal(await railSelects.count(), 2, 'Settings has both pickers');
   await page.locator('.cs-select[data-role=railChats]').selectOption('0');

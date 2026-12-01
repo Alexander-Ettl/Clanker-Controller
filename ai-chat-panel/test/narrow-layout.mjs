@@ -4,7 +4,7 @@ import { openChat } from './ui-tester/boot.mjs';
 
 // A narrow panel never wraps the composer's bar or a scheduled prompt onto a third line. Both shed text in a fixed order and
 // bring it back in the reverse order as the panel widens:
-//   bar:  permission text, then the model's name, then the clock's time, then the buttons shrink to a plain row of icons
+//   bar:  permission text, then the redundant model family prefix (keeping the model's own name visible), then the clock's time
 //   row:  "at reset", then the time (the clock stays, its tooltip says it), then the model's name
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
@@ -32,7 +32,7 @@ try {
       const visible = el => el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
       const rect = el => el.getBoundingClientRect();
       const composer = document.querySelector('.composer');
-      const bar = [...composer.querySelectorAll('.composer-tools > :not([hidden]), .composer-actions > :not([hidden], .mic-wrap), .composer-actions > .mic-wrap > :not([hidden])')].filter(visible).map(rect).sort((a, b) => a.left - b.left);
+      const bar = [...composer.querySelectorAll('.composer-bar > #attachBtn, .composer-tools > :not([hidden], .mic-wrap), .composer-actions > :not([hidden])')].filter(visible).map(rect).sort((a, b) => a.left - b.left);
       const apart = boxes => boxes.every((box, i) => i === 0 || box.left >= boxes[i - 1].right - 0.5);
       const rows = [...document.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')].map(row => {
         const parts = [...row.querySelectorAll(':scope > .model-pill, :scope > .turn-queue-files, :scope > .turn-queue-when, .turn-queue-actions')].filter(visible).map(rect).sort((a, b) => a.left - b.left);
@@ -46,15 +46,26 @@ try {
       });
       const clock = document.getElementById('scheduleBtn');
       return {
-        barApart: apart(bar) && bar.at(-1).right <= rect(composer).right && bar[0].left >= rect(composer).left,
+        // + and send stay inside the composer; the pinned tools between them may scroll, but only inside their strip, and the
+        // ones in view sit side by side.
+        barApart: (() => {
+          // Each end (left of the gap, and the one against send) keeps its items in view side by side.
+          const strips = [...composer.querySelectorAll('.composer-tools')].filter(visible);
+          const inView = strips.every(el => {
+            const strip = rect(el);
+            return apart([...el.children].filter(visible).map(rect).filter(box => box.left >= strip.left - 0.5 && box.right <= strip.right + 0.5).sort((a, b) => a.left - b.left));
+          });
+          const ends = [rect(document.getElementById('attachBtn')), ...strips.map(rect), rect(composer.querySelector('.composer-actions'))];
+          return inView && apart(ends) && ends[0].left >= rect(composer).left && ends.at(-1).right <= rect(composer).right;
+        })(),
         barMiddles: bar.map(box => Math.round((box.top + box.bottom) / 2)),
-        perm: visible(composer.querySelector('.perm-chip-label')), model: visible(composer.querySelector('.model-picker-label')), clockTime: visible(clock.querySelector('.schedule-time')),
+        perm: visible(composer.querySelector('.perm-chip-label')), family: visible(composer.querySelector('.model-picker-family')), model: visible(composer.querySelector('.model-picker-label')), clockTime: visible(clock.querySelector('.schedule-time')),
         clockTip: clock.title, bar: bar.length,
         rows,
       };
     });
     assert.equal(state.bar, 8, `${tag}: the bar holds +, model, agents, permissions, clock, format, dictate and send`);
-    assert.ok(state.barApart, `${tag}: the bar's eight buttons sit side by side inside the composer`);
+    assert.ok(state.barApart, `${tag}: the bar's eight buttons sit side by side; + and send stay inside the composer`);
     assert.ok(Math.max(...state.barMiddles) - Math.min(...state.barMiddles) <= 8, `${tag}: the bar is one line (${state.barMiddles})`);
     assert.ok(state.rows.every(row => row.apart), `${tag}: nothing on a scheduled row's second line overlaps`);
     assert.equal(new Set(state.rows.map(row => row.height)).size, 1, `${tag}: a row with files is no taller than one without (two lines each)`);
@@ -69,16 +80,17 @@ try {
   const goneAt = (pick) => seen.findIndex(entry => !pick(entry)); // index of the first (widest) width without it; -1 never
   const stays = (name, pick) => { const gone = seen.map(entry => !pick(entry)); assert.deepEqual(gone, [...gone].sort((x, y) => x - y), `${name}: once gone, it stays gone`); };
   const inOrder = (name, picks) => picks.forEach((pick, i) => { if (i) assert.ok(goneAt(picks[i - 1]) !== -1 && goneAt(picks[i - 1]) <= goneAt(pick) || goneAt(pick) === -1 && goneAt(picks[i - 1]) !== -1, `${name}: order`); });
-  const bar = [entry => entry.perm, entry => entry.model, entry => entry.clockTime];
+  const bar = [entry => entry.perm, entry => entry.family, entry => entry.clockTime];
   bar.forEach((pick, i) => stays(`bar part ${i}`, pick));
-  inOrder('bar (permission text, model name, clock time)', bar);
+  inOrder('bar (permission text, model family prefix, clock time)', bar);
   for (const who of ['plain', 'files']) {
     const row = ['lead', 'time', 'label'].map(key => entry => entry[who][key]);
     row.forEach((pick, i) => stays(`${who} row part ${i}`, pick));
     inOrder(`${who} row (at reset, time, model name)`, row);
   }
-  assert.ok(seen.some(entry => !entry.perm && entry.model && entry.clockTime), 'the permission text goes first, while the model name and the time stay');
-  assert.ok(seen.some(entry => !entry.model && entry.clockTime), 'then the model name goes, while the time stays');
+  assert.ok(seen.every(entry => entry.model), 'the selected model name stays visible at every width');
+  assert.ok(seen.some(entry => !entry.perm && entry.clockTime), 'the permission text goes before the clock time');
+  assert.ok(seen.some(entry => !entry.family && entry.model), 'the family prefix drops while the model name stays');
   assert.ok(seen.some(entry => !entry.clockTime), 'then the clock keeps only its icon');
-  console.log('Narrow layout: one-line bar, text shed in order (permission, model, time), two-line scheduled rows (at reset, time, model) passed.');
+  console.log('Narrow layout: one-line bar, model name kept visible while secondary text sheds (permission, family, time), two-line scheduled rows passed.');
 } finally { await browser.close(); }

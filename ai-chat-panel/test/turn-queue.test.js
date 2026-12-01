@@ -21,7 +21,7 @@ class Engine extends EventEmitter {
   complete(interrupted = false) { this.running = false; this.emit('event', { type: 'turn_complete', interrupted }); }
   dispose() { this.disposed = true; }
 }
-let quotaHook, chatNames, railChats;
+let quotaHook, antigravityLimitHook, chatNames, railChats;
 const agentTitles = {}; // what Antigravity "wrote" per conversation id
 const quotas ={ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } };
 const load = Module._load;
@@ -34,7 +34,7 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
   if (request === './lib/stream-engine.js') return { StreamEngine: Engine };
   if (request === './lib/agent-titles.js') return { ...load.call(this, request, parent, isMain), readAgentTitle: async (agent, id) => agentTitles[`${agent}:${id}`] || '' };
-  if (request === './lib/quota-bridge.js') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {} }; // age 0: the watchdog never probes the real claude CLI
+  if (request === './lib/quota-bridge.js') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {}, recordUsageLimit() {}, recordAntigravityLimit: (...args) => antigravityLimitHook?.(...args) }; // age 0: the watchdog never probes the real claude CLI
   return load.call(this, request, parent, isMain);
 };
 const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider } = require('../extension');
@@ -91,6 +91,61 @@ test('mixed strip dispatches top to bottom once scheduled Claude work is due, ev
   live.streamEngine.complete();
   for (let i = 0; i < 15; i++) await tick();
   assert.deepEqual(live.chat.messages.filter(m => m.role === 'user').map(m => m.text), ['Queued first', 'Scheduled middle', 'Queued last']);
+});
+
+test('reopening the editor mid-turn hands off the next scheduled prompt exactly once', async t => {
+  const { deps, manager } = fixture(t);
+  const { sessionDir, workspaceDir, chatStore } = deps;
+  const projects = new ProjectRegistry(sessionDir);
+  const project = projects.add('Release', workspaceDir);
+  const tree = fs.mkdtempSync(path.join(workspaceDir, 'tree-'));
+  const chat = chatStore.save({ ...chatStore.create(), projectId: project.id, projectRoot: tree,
+    worktree: { path: tree, branch: 'release', baseCommit: 'a'.repeat(40) }, sessions: { claude: { id: 'release-session', seen: 0 } } });
+  const queue = new SchedulerQueue({ sessionDir, workspaceDir });
+  Object.assign(deps, { projects, schedulerQueue: queue });
+  for (const prompt of ['First', 'Second']) {
+    await queue.enqueue({ prompt, model: 'claude', modelId: 'claude-sonnet-5-5-high', projectId: project.id,
+      chatId: chat.id, dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  }
+
+  const { runDue } = require('../lib/headless-runner');
+  const { IdePresence } = require('../lib/runner-lock');
+  const presence = new IdePresence(sessionDir);
+  t.after(() => presence.dispose());
+  const engines = [];
+  const runner = runDue({ settings: { sessionDir, workspaceDir }, readQuotas: async () => quotas,
+    createEngine(options) { const engine = new Engine(options); engines.push(engine); return engine; } });
+  const first = await until(() => engines[0], engine => engine?.runs.length);
+  assert.equal(first?.cwd, tree);
+  assert.equal(first.runs[0].resume, 'release-session');
+
+  presence.start();
+  const watchdog = new SchedulerWatchdog({ ...deps, queue, resumeInChat: task => manager.resumeChat(task),
+    isChatBusy: (id, task) => manager.isChatBusy(id, task) });
+  t.after(() => watchdog.engine.dispose());
+  await watchdog.tick();
+  assert.equal(manager.runs.size, 0);
+  first.emit('event', { type: 'delta', text: 'First reply' });
+  first.complete();
+  assert.equal((await runner).ran.length, 1);
+
+  await watchdog.tick();
+  const second = await until(() => manager.runs.get(chat.id)?.streamEngine, engine => engine?.runs.length);
+  assert.equal(second?.cwd, tree, watchdog.failed);
+  assert.equal(second.runs[0].resume, 'release-session');
+  second.emit('event', { type: 'delta', text: 'Second reply' });
+  second.complete();
+  await settle();
+  await watchdog.tick();
+  chatStore.flush();
+  const saved = chatStore.load(chat.id);
+  assert.equal(saved.projectId, project.id);
+  assert.deepEqual(saved.messages.map(m => [m.role, m.text]), [
+    ['user', 'First'], ['assistant', 'First reply'], ['user', 'Second'], ['assistant', 'Second reply'],
+  ]);
+  assert.deepEqual((await queue.getQueue()).map(task => task.status), ['done', 'done']);
+  assert.equal(engines.length, 1);
+  assert.equal(second.runs.length, 1);
 });
 
 test('an exhausted first model holds later rows in its chat but not another chat', async t => {
@@ -236,9 +291,18 @@ test('a reset Continue on Antigravity Claude/GPT switched to Orchestrator fires 
   quotaHook = () => ({ gemini: { remaining: 80 }, claude: { remaining: 0 }, codex: { remaining: 0 }, antigravityClaudeGpt: { remaining: 0 } });
   await host.handleMessage({ type: 'saveScheduledDraft', taskId: stuck.id, turn: { text: 'Try Auto', modelId: 'auto', attachments: [] }, editing: false, clearReset: true });
   const autoSaved = (await queue.getQueue()).find(item => item.id === stuck.id);
-  assert.ok(['gemini-3.8-flash-high', 'gemini-pro-orchestrator-g1-pro'].includes(autoSaved.modelId));
+  assert.equal(autoSaved.model, 'auto');
+  assert.equal(autoSaved.modelId, 'auto');
   assert.equal(autoSaved.dispatchTrigger, 'fixed-time');
   assert.equal(autoSaved.notBefore, undefined);
+  // Usage flips before the task is actually sent: Auto decides at dispatch time using the new usage.
+  run.deps.chooseAutoModel = async () => null;
+  quotaHook = () => ({ gemini: { remaining: 0 }, claude: { remaining: 0 }, opus: { remaining: 0 }, codex: { remaining: 95 }, antigravityClaudeGpt: { remaining: 0 }, antigravityArgon: { remaining: 0 } });
+  run.streamEngine.complete();
+  await watcher.tick();
+  await until(() => run.streamEngine.runs.length, n => n === 2);
+  assert.equal(run.streamEngine.runs.at(-1).agent, 'codex');
+  assert.equal(run.chat.messages.filter(message => message.role === 'user').at(-1).modelId, 'auto');
 });
 
 test('editing a scheduled task restores its schedule to the composer and applies schedule changes on save', async t => {
@@ -351,26 +415,54 @@ test('each restored pop-out replays its own chat after the webview becomes ready
   for (const run of restarted.runs.values()) run.streamEngine.dispose();
 });
 
-test('local HTML links open in the browser while source line links stay in the editor', async t => {
+test('local HTML links open in the browser while images use vscode.open and source line links stay in the editor', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-file-links-'));
   const html = path.join(root, 'router guide.html');
   const source = path.join(root, 'source file.js');
-  fs.writeFileSync(html, '<h1>Router</h1>'); fs.writeFileSync(source, '// source');
-  const opened = [], edited = [], warnings = [];
-  const original = { window: vscodeStub.window, openExternal: vscodeStub.env.openExternal, Range: vscodeStub.Range, ViewColumn: vscodeStub.ViewColumn };
+  const image = path.join(root, 'v2-ready-full.png');
+  fs.writeFileSync(html, '<h1>Router</h1>'); fs.writeFileSync(source, '// source'); fs.writeFileSync(image, 'png');
+  const opened = [], edited = [], commands = [], warnings = [];
+  const original = { window: vscodeStub.window, commands: vscodeStub.commands, openExternal: vscodeStub.env.openExternal, Range: vscodeStub.Range, ViewColumn: vscodeStub.ViewColumn };
   vscodeStub.env.openExternal = async uri => { opened.push(uri.fsPath); return true; };
   vscodeStub.window = { showTextDocument: async (uri, options) => edited.push({ file: uri.fsPath, row: options.selection.row }), showWarningMessage: text => warnings.push(text) };
+  vscodeStub.commands = { executeCommand: async (...args) => commands.push(args) };
   vscodeStub.Range = class { constructor(row) { this.row = row; } };
   vscodeStub.ViewColumn = { One: 1 };
-  t.after(() => { vscodeStub.window = original.window; vscodeStub.env.openExternal = original.openExternal; vscodeStub.Range = original.Range; vscodeStub.ViewColumn = original.ViewColumn; fs.rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { vscodeStub.window = original.window; vscodeStub.commands = original.commands; vscodeStub.env.openExternal = original.openExternal; vscodeStub.Range = original.Range; vscodeStub.ViewColumn = original.ViewColumn; fs.rmSync(root, { recursive: true, force: true }); });
   const host = { deps: { workspaceDir: root } };
-  await ChatWindowHost.prototype.openFile.call(host, html);
+  const htmlUri = 'file://' + encodeURI(html.split(path.sep).join('/').replace(/^(?!\/)/, '/'));
+  await ChatWindowHost.prototype.openFile.call(host, htmlUri);
+  await ChatWindowHost.prototype.openFile.call(host, 'router guide.html', null, { edit: true });
   await ChatWindowHost.prototype.openFile.call(host, 'router guide.html', 7);
   await ChatWindowHost.prototype.openFile.call(host, 'source file.js', 3);
+  await ChatWindowHost.prototype.openFile.call(host, 'v2-ready-full.png');
   await ChatWindowHost.prototype.openFile.call(host, 'missing.html');
   assert.deepEqual(opened, [html]);
-  assert.deepEqual(edited, [{ file: html, row: 6 }, { file: source, row: 2 }]);
+  assert.deepEqual(edited, [{ file: html, row: 0 }, { file: html, row: 6 }, { file: source, row: 2 }]);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0][0], 'vscode.open');
+  assert.equal(commands[0][1].fsPath, image);
   assert.match(warnings[0], /File not found/);
+});
+
+test('email and calendar links are handed to the system default app', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-app-links-'));
+  const invite = path.join(root, 'Team review.ics');
+  fs.writeFileSync(invite, 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n');
+  const opened = [];
+  const original = { openExternal: vscodeStub.env.openExternal, parse: vscodeStub.Uri.parse };
+  vscodeStub.env.openExternal = async uri => { opened.push(uri); return true; };
+  vscodeStub.Uri.parse = url => ({ scheme: url.split(':')[0], url });
+  t.after(() => {
+    vscodeStub.env.openExternal = original.openExternal;
+    vscodeStub.Uri.parse = original.parse;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const host = Object.assign(Object.create(ChatWindowHost.prototype), { deps: { workspaceDir: root } });
+  const url = 'mailto:team@example.org?subject=Review%20notes&body=Hello';
+  await host.handleMessage({ type: 'openUrl', url });
+  await host.handleMessage({ type: 'openFile', path: 'Team review.ics' });
+  assert.deepEqual(opened.map(uri => [uri.scheme, uri.url || uri.fsPath]), [['mailto', url], ['file', invite]]);
 });
 
 test('PDF references open through the editor for relative, file URI and Codex paths', async t => {
@@ -486,6 +578,26 @@ test('scheduled turns use the favorite prompt and permission override', async (t
   assert.match(watcher.engine.runs[0].prompt, /Cite your sources/);
 });
 
+test('the watchdog waits for the scheduled provider update before starting work', async t => {
+  const f = fixture(t);
+  const watcher = new SchedulerWatchdog({ queue: { markDispatched: async () => {}, markCompleted: async () => {} },
+    workspaceDir: f.deps.workspaceDir, getModels: () => ({}) });
+  watcher.tick = async () => {};
+  const update = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  watcher.waitForCliUpdate = agent => { waiting.resolve(agent); return update.promise; };
+  const dispatch = watcher.dispatch({ id: 'scheduled-after-update', model: 'codex', prompt: 'Synthetic scheduled prompt', attachments: [] });
+  assert.equal(await waiting.promise, 'codex');
+  assert.equal(watcher.activeAgent, null);
+  assert.equal(watcher.engine.runs.length, 0);
+  update.resolve();
+  await dispatch;
+  assert.equal(watcher.activeAgent, 'codex');
+  assert.equal(watcher.engine.runs.length, 1);
+  await watcher.handleEvent({ type: 'turn_complete' });
+  assert.equal(watcher.activeAgent, null);
+});
+
 test('manual and background queued turns apply the exact favorite prompt and permissions', async (t) => {
   const f = fixture(t), run = f.chat();
   const id = 'gpt-6.1-sol-high';
@@ -536,6 +648,34 @@ test('saved JSON attachments retain their bytes and reach the destination reques
   const previews = JSON.parse(prompt.split('Attached document previews (JSON):\n')[1]);
   assert.equal(previews[0].content, content);
   run.streamEngine.complete();
+});
+
+test('chat uploads and file-manager drops enforce the same 64 MiB file limit', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const limit = 64 * 1024 * 1024;
+  const chatId = run.chat.id;
+  const data = Buffer.alloc(limit, 42).toString('base64');
+  await host.saveAttachment({ chatId, name: 'model.glb', requestId: 'fits', data: `data:application/octet-stream;base64,${data}` });
+  const saved = host.messages.findLast(message => message.type === 'attachmentSaved');
+  assert.equal(saved?.requestId, 'fits');
+  assert.equal(fs.statSync(saved.attachment.path).size, limit);
+
+  await host.saveAttachment({ chatId, name: 'model.glb', requestId: 'oversized', data: `${data.slice(0, -2)}A=` });
+  const failure = host.messages.findLast(message => message.type === 'attachmentFailed');
+  assert.equal(failure?.requestId, 'oversized');
+  assert.match(failure.error, /64 MiB upload limit/);
+
+  const { pathToFileURL } = require('node:url');
+  const sample = path.join(f.deps.workspaceDir, 'model.glb');
+  fs.writeFileSync(sample, '');
+  fs.truncateSync(sample, limit);
+  const uris = [pathToFileURL(sample).href];
+  assert.equal(await host.attachUris({ chatId, uris }), true);
+  fs.truncateSync(sample, limit + 1);
+  assert.equal(await host.attachUris({ chatId, uris, uriDropId: 'oversized-drop' }), false);
+  const dropFailure = host.messages.findLast(message => message.type === 'attachmentFailed');
+  assert.equal(dropFailure?.uriDropId, 'oversized-drop');
+  assert.match(dropFailure.error, /model\.glb exceeds 64 MiB/);
 });
 
 test('registered projects isolate execution, context, attachments and restored chats', async t => {
@@ -634,6 +774,35 @@ test('sleep protection spans the scheduled wait, chat handoff and running follow
   restored.dispose(); assert.equal(held, 0);
 });
 
+test('a paused chat queue does not hold a sleep lock until resumed and releases it after the turn finishes', async t => {
+  const f = fixture(t); let held = 0; const reasons = [];
+  f.manager.deps.keepAwake = (opts = {}) => { held++; reasons.push(opts.reason); return { release() { held--; } }; };
+  const run = f.chat();
+  t.after(() => f.manager.dispose());
+
+  run.pauseQueue(true);
+  run.enqueue({ id: 'paused-1', text: 'Synthetic paused prompt', modelId: 'gpt-6.1-sol-high', queued: true });
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 0, 'paused queue starts zero model runs');
+  assert.equal(held, 0, 'paused queue does not acquire a sleep lock');
+
+  run.pauseQueue(false);
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 1, 'resuming starts the queued turn');
+  assert.equal(held, 1, 'active turn holds a sleep lock');
+  assert.match(reasons[0] || '', /^Chat run /);
+
+  run.enqueue({ id: 'paused-2', text: 'Synthetic queued follow-up', modelId: 'gpt-6.1-sol-high', queued: true });
+  run.pauseQueue(true);
+  await settle();
+  assert.equal(held, 1, 'pausing while a turn is active keeps sleep protection until it finishes');
+
+  run.streamEngine.complete();
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 1, 'paused follow-up does not start after active turn completes');
+  assert.equal(held, 0, 'sleep lock releases once the active turn finishes with only paused prompts left');
+});
+
 test('scheduled follow-up stays visible and survives restart while continue runs', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
   const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
@@ -703,6 +872,21 @@ test('automatic routed lanes are separate per project even for the same model pr
   assert.equal(Object.keys(lanes).length, 2);
   assert.equal(new Set(Object.values(lanes)).size, 2);
   assert.deepEqual(new Set(Object.values(lanes).map(id => f.deps.chatStore.load(id).projectId)), new Set([a.id, b.id]));
+});
+
+test('the chat host records quota errors against the model that actually ran', async t => {
+  const { models, seedModels } = require('./model-fixture');
+  require('../lib/model-catalog').setModelCatalog([...models, { id: 'claude-sonnet-5-5-high', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 High', agent: 'gemini' }]);
+  const run = fixture(t).chat();
+  const recorded = [];
+  antigravityLimitHook = (...args) => recorded.push(args);
+  t.after(() => { antigravityLimitHook = undefined; seedModels(); });
+  await run.startTurn({ text: 'Check the queue', modelId: 'gemini:claude-sonnet-5-5-high' });
+  const detail = 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 27m21s.';
+  run.streamEngine.emit('event', { type: 'delta', agent: 'gemini', text: `Gemini error: ${detail}` });
+  assert.deepEqual(recorded, []);
+  run.streamEngine.emit('event', { type: 'delta', agent: 'gemini', text: `Gemini error: ${detail}`, agyQuotaError: detail });
+  assert.deepEqual(recorded, [['antigravityClaudeGpt', detail]]);
 });
 
 test('usage limits automatically schedule Continue without a window, preserve the model and resume after reset', async t => {
@@ -2221,28 +2405,47 @@ test("a CLI's own compaction and an unexplained fall of the gauge both leave a d
   assert.equal(host.messages.filter(message => message.type === 'contextReset').length, 2);
 });
 
-test('resuming a paused queue with only due scheduled prompts immediately triggers the watchdog', async t => {
+test('pausing a scheduled Continue before reset holds it until Resume', async t => {
   const f = fixture(t);
-  let watchdog;
-  f.deps.onQueueResumed = () => void watchdog?.tick();
-  const run = f.chat();
-  const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
-  await queue.enqueue({ model: 'codex', modelId: 'gpt-6.1-sol-high', chatId: run.chat.id, dispatchTrigger: 'quota-reset', prompt: 'continue', notBefore: new Date(Date.now() - 60000).toISOString() });
-  await queue.enqueue({ model: 'codex', modelId: 'gpt-6.1-sol-high', chatId: run.chat.id, dispatchTrigger: 'quota-reset', prompt: 'Next prompt', notBefore: new Date(Date.now() - 60000).toISOString() });
-  run.pauseQueue(true);
-  watchdog = new SchedulerWatchdog({
+  const queue = f.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const run = f.chat(), host = f.host(run);
+  const notBefore = new Date(Date.now() + 390000).toISOString();
+  const schedule = { model: 'gemini', modelId: 'gemini-3.8-flash-high', chatId: run.chat.id, dispatchTrigger: 'quota-reset', notBefore };
+  const task = await queue.enqueue({ ...schedule, prompt: 'continue' });
+  await queue.enqueue({ ...schedule, prompt: 'Next prompt' });
+  let remaining = 0;
+  quotaHook = () => ({ gemini: { remaining } });
+  const watchdog = new SchedulerWatchdog({
     queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}),
     resumeInChat: task => f.manager.resumeChat(task),
     isChatBusy: (id, task) => f.manager.isChatBusy(id, task),
     getQueueState: id => f.manager.runs.get(id)?.queueState() || {},
   });
-  t.after(() => watchdog.engine.dispose());
-  await watchdog.tick(); await settle();
-  assert.equal(run.streamEngine.runs.length, 0, 'paused queue holds due scheduled prompts');
+  t.after(() => { watchdog.engine.dispose(); queue.dispose(); });
+  let resumed;
+  run.deps.onQueueResumed = () => { resumed = watchdog.tick(); };
+  const pause = paused => host.handleMessage({ type: 'pauseTurnQueue', chatId: run.chat.id, paused });
 
-  run.pauseQueue(false);
+  await pause(true);
+  assert.equal(f.deps.chatStore.load(run.chat.id).turnQueue.paused, true);
+  await watchdog.tick();
+  assert.equal((await queue.getQueue()).find(item => item.id === task.id).notBefore, notBefore);
+
+  remaining = 100; // fresh usage makes the watchdog release the old reset time
+  await watchdog.tick(); await settle();
+  assert.equal(run.streamEngine.runs.length, 0, 'the reset does not send a paused Continue');
+  assert.equal(run.queue.length, 0, 'Continue remains in the scheduler');
+  const pending = (await queue.getQueue()).find(item => item.id === task.id);
+  assert.equal(pending.status, 'pending');
+  assert.ok(Date.parse(pending.notBefore) <= Date.now());
+
+  await pause(false);
+  assert.ok(resumed, 'Resume wakes the watchdog without waiting for the poll');
+  await resumed;
   await until(() => run.streamEngine.runs.length, n => n === 1);
+  assert.equal(run.streamEngine.runs.length, 1);
   assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'continue', 'resuming dispatches the first due scheduled prompt at once');
+  assert.equal((await queue.getQueue()).find(item => item.prompt === 'Next prompt').status, 'pending');
 });
 
 test('attachUris copies dropped/pasted local files into attachments and turns directories into mentions', async t => {
@@ -2257,7 +2460,7 @@ test('attachUris copies dropped/pasted local files into attachments and turns di
   assert.ok(saved, 'regular file is copied and reported as attachmentSaved');
   assert.equal(fs.readFileSync(saved.attachment.path, 'utf8'), 'hello linux drop');
   const mentions = host.messages.find(m => m.type === 'insertMentions');
-  assert.deepEqual(mentions?.paths, ['sub'], 'dropped directory becomes a workspace-relative @-mention');
+  assert.deepEqual(mentions?.paths, ['sub/'], 'dropped directory becomes a workspace-relative folder mention');
 });
 
 test('a start that waits on a CLI update tells the page what for, then withdraws it; a quick one stays silent', async t => {
@@ -2291,4 +2494,568 @@ test('a start that waits on a CLI update tells the page what for, then withdraws
   quiet.pauseQueue(false);
   await until(() => quiet.streamEngine.runs.length, count => count === 1);
   assert.equal(quietHost.messages.filter(message => message.type === 'startWaiting').length, 0, 'a quick wait is not announced');
+});
+
+test('a queued prompt for another model waits behind auto-scheduled Continue until Continue runs (or is retargeted)', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const queue = run.deps.schedulerQueue = f.deps.schedulerQueue = host.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const resetsAt = Math.ceil(Date.now() / 1000) + 3600;
+  t.after(() => { quotaHook = undefined; });
+
+  await run.startTurn({ text: 'Build the animation', modelId: 'claude-opus-5-5-medium' });
+  run.enqueue({ id: 'neon-next', text: 'Regarding your previous request, move the finger', modelId: 'gemini-3.8-flash-high', attachments: [], queued: true });
+  let releaseQuotas;
+  const quotaGate = new Promise(resolve => { releaseQuotas = resolve; });
+  quotaHook = async () => { await quotaGate; return { claude: { remaining: 0, resetsAt }, codex: { remaining: 100 }, gemini: { remaining: 100 } }; };
+  run.streamEngine.emit('event', { type: 'delta', agent: 'claude', text: 'Halfway done. '.repeat(40) + "\n\nYou've hit your 5-hour limit · resets 4:50pm (Europe/Berlin)" });
+  let scheduling;
+  const schedule = run.scheduleQueuedUntilReset.bind(run);
+  run.scheduleQueuedUntilReset = (...args) => (scheduling = schedule(...args));
+  run.streamEngine.complete();
+  // Drain fires on setImmediate while readQuotas() is still pending: Gemini must not jump ahead.
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 1, 'Gemini does not start while Continue is still being scheduled');
+  assert.equal(run.queue.length, 1);
+
+  releaseQuotas();
+  await scheduling;
+  await settle();
+  const tasks = await queue.getQueue();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].prompt, 'continue');
+  assert.equal(tasks[0].model, 'claude');
+  assert.equal(run.queueOrder[0], `scheduled:${tasks[0].id}`, 'Continue is #1 ahead of the queued Gemini prompt');
+  await run.drain();
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 1, 'Gemini stays queued behind scheduled Continue');
+  assert.equal(run.queue[0]?.id, 'neon-next');
+
+  // Changing Continue to another model lets that model finish the previous task first, then Gemini runs next.
+  quotaHook = () => ({ claude: { remaining: 0, resetsAt }, codex: { remaining: 100 }, gemini: { remaining: 100 } });
+  await host.handleMessage({ type: 'saveScheduledDraft', taskId: tasks[0].id, turn: { text: 'continue', modelId: 'gpt-6.1-sol-high', attachments: [] }, editing: false });
+  const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore, onQueueChange() {},
+    resumeInChat: task => f.manager.resumeChat(task), isChatBusy: (id, task) => f.manager.isChatBusy(id, task),
+    getQueueState: id => f.manager.runs.get(id)?.queueState() || {} });
+  t.after(() => watchdog.engine.dispose());
+  await watchdog.tick();
+  await until(() => run.streamEngine.runs.length, n => n === 2);
+  assert.equal(run.streamEngine.runs[1].agent, 'codex', 'retargeted Continue runs before Gemini');
+  assert.equal(run.chat.messages.filter(m => m.role === 'user').at(-1).text, 'continue');
+  assert.equal(run.queue.length, 1, 'Gemini still waits while retargeted Continue runs');
+
+  run.streamEngine.complete();
+  await until(() => run.streamEngine.runs.length, n => n === 3);
+  assert.equal(run.streamEngine.runs[2].agent, 'gemini', 'Gemini runs after Continue completes');
+  assert.equal(run.chat.messages.filter(m => m.role === 'user').at(-1).text, 'Regarding your previous request, move the finger');
+});
+
+test('a due scheduled prompt for another model waits behind auto-scheduled and manual Continue', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const queue = run.deps.schedulerQueue = f.deps.schedulerQueue = host.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const resetsAt = Math.ceil(Date.now() / 1000) + 3600;
+  const geminiTask = await queue.enqueue({ model: 'gemini', modelId: 'gemini-3.8-flash-high', chatId: run.chat.id, prompt: 'Scheduled Gemini follow-up', dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  run.queueOrder = [`scheduled:${geminiTask.id}`];
+  t.after(() => { quotaHook = undefined; });
+
+  await run.startTurn({ text: 'Finish Claude task', modelId: 'claude-opus-5-5-medium' });
+  let releaseQuotas;
+  const quotaGate = new Promise(resolve => { releaseQuotas = resolve; });
+  quotaHook = async () => { await quotaGate; return { claude: { remaining: 0, resetsAt }, gemini: { remaining: 100 } }; };
+  run.streamEngine.emit('event', { type: 'delta', agent: 'claude', text: 'Work in progress. '.repeat(35) + "\n\nYou've hit your 5-hour limit" });
+  let scheduling;
+  const schedule = run.scheduleQueuedUntilReset.bind(run);
+  run.scheduleQueuedUntilReset = (...args) => (scheduling = schedule(...args));
+  run.streamEngine.complete();
+
+  const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore, onQueueChange() {},
+    resumeInChat: task => f.manager.resumeChat(task), isChatBusy: (id, task) => f.manager.isChatBusy(id, task),
+    getQueueState: id => f.manager.runs.get(id)?.queueState() || {} });
+  t.after(() => watchdog.engine.dispose());
+  // Even if the watchdog ticks before readQuotas() resolves, schedulingReset holds the chat busy.
+  await watchdog.tick();
+  assert.equal(run.streamEngine.runs.length, 1, 'due Gemini task does not fire during reset scheduling');
+
+  releaseQuotas();
+  await scheduling;
+  quotaHook = () => ({ claude: { remaining: 0, resetsAt }, gemini: { remaining: 100 } });
+  await watchdog.tick();
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 1, 'due Gemini task stays behind scheduled Continue');
+  const pending = (await queue.getQueue()).filter(task => task.status === 'pending');
+  assert.deepEqual(pending.map(task => task.prompt), ['continue', 'Scheduled Gemini follow-up']);
+  assert.equal(run.queueOrder[0], `scheduled:${pending[0].id}`);
+
+  // Manual Continue also lands at #1 in queueOrder even when another prompt was already ranked.
+  const run2 = f.chat(), host2 = f.host(run2); host2.deps.schedulerQueue = queue;
+  run2.queuePaused = true;
+  run2.enqueue({ id: 'ranked-neon', text: 'Next Neon prompt', modelId: 'gemini-3.8-flash-high', attachments: [], queued: true });
+  run2.queueOrder = ['turn:ranked-neon'];
+  assert.equal(await host2.scheduleTask({ task: { model: 'claude', modelId: 'claude-opus-5-5-medium', prompt: 'continue', dispatchTrigger: 'quota-reset' }, run: run2 }), true);
+  const manual = (await queue.getQueue()).find(task => task.chatId === run2.chat.id && task.prompt === 'continue');
+  assert.equal(run2.queueOrder[0], `scheduled:${manual.id}`);
+  run2.pauseQueue(false);
+  await settle();
+  assert.equal(run2.streamEngine.runs.length, 0, 'manual Continue holds ranked queued Gemini prompt');
+});
+
+test('Wi-Fi or upstream failure pauses the queue unchanged instead of sending another provider prompt', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  await run.startTurn({ text: 'continue and be sure to use this skill', modelId: 'gemini-3.8-flash-high' });
+  run.enqueue({ id: 'q-codex', text: 'guess that was from me being on split still', modelId: 'gpt-6.1-sol-high', attachments: [], queued: true });
+  run.enqueue({ id: 'q-claude', text: 'third prompt', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  run.streamEngine.emit('event', { type: 'notice', agent: 'gemini', text: 'gemini upstream is unavailable. Retrying in 2s (1/2)…' });
+  run.streamEngine.emit('event', { type: 'notice', agent: 'gemini', text: 'gemini upstream is unavailable. Retrying in 4s (2/2)…' });
+  run.streamEngine.emit('event', { type: 'upstream_error', agent: 'gemini', detail: 'dial tcp: lookup generativelanguage.googleapis.com: no such host' });
+  run.streamEngine.complete();
+  await settle();
+
+  assert.equal(run.streamEngine.runs.length, 1, 'next queued prompt from another provider must not start');
+  assert.equal(run.queuePaused, true, 'queue is paused on Wi-Fi/upstream failure');
+  assert.deepEqual(run.queue.map(item => item.text), ['guess that was from me being on split still', 'third prompt'], 'queue remains completely unchanged');
+  assert.match(host.messages.findLast(m => m.type === 'notice').text, /Connection error.*Queue paused/i);
+
+  run.pauseQueue(false);
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 2, 'resuming queue sends the unchanged first queued prompt');
+  assert.equal(run.streamEngine.runs[1].agent, 'codex');
+  assert.deepEqual(run.queue.map(item => item.text), ['third prompt']);
+
+  // A silent empty exit after upstream retries also emits an error card and pauses the queue unchanged.
+  const run2 = f.chat(), host2 = f.host(run2);
+  await run2.startTurn({ text: 'First prompt', modelId: 'gemini-3.8-flash-high' });
+  run2.enqueue({ id: 'q2', text: 'Queued Codex prompt', modelId: 'gpt-6.1-sol-high', attachments: [], queued: true });
+  run2.streamEngine.emit('event', { type: 'notice', agent: 'gemini', text: 'gemini upstream is unavailable. Retrying in 2s (1/2)…' });
+  run2.streamEngine.complete();
+  await settle();
+  assert.equal(run2.streamEngine.runs.length, 1);
+  assert.equal(run2.queuePaused, true);
+  assert.deepEqual(run2.queue.map(item => item.text), ['Queued Codex prompt']);
+  assert.ok(host2.messages.some(m => m.type === 'upstream_error'), 'outputs an upstream_error card even on silent retry exhaustion');
+  assert.match(host2.messages.findLast(m => m.type === 'notice').text, /Connection error.*Queue paused/i);
+
+  // A direct CLI network error line (e.g. Codex stream disconnect) also pauses the queue unchanged.
+  const run3 = f.chat(), host3 = f.host(run3);
+  await run3.startTurn({ text: 'Codex task', modelId: 'gpt-6.1-sol-high' });
+  run3.enqueue({ id: 'q3', text: 'Queued Claude prompt', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  run3.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Codex error: stream disconnected before completion' });
+  run3.streamEngine.complete();
+  await settle();
+  assert.equal(run3.streamEngine.runs.length, 1);
+  assert.equal(run3.queuePaused, true);
+  assert.deepEqual(run3.queue.map(item => item.text), ['Queued Claude prompt']);
+  assert.match(host3.messages.findLast(m => m.type === 'notice').text, /Connection error.*Queue paused/i);
+});
+
+for (const type of ['approval_required', 'question_required']) {
+  test(`headless ${type} cancels the turn and preserves its retry ahead of later work`, async t => {
+    const { deps } = fixture(t);
+    const { workspaceDir, sessionDir, chatStore } = deps;
+    const project = new ProjectRegistry(sessionDir).add('Headless', workspaceDir);
+    const chat = chatStore.save({ ...chatStore.create(), projectId: project.id });
+    const queue = new SchedulerQueue({ workspaceDir, sessionDir });
+    const schedule = prompt => queue.enqueue({ prompt, model: 'claude', chatId: chat.id, projectId: project.id,
+      dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+    const first = await schedule('Needs a person');
+    const second = await schedule('Wait behind it');
+
+    const { runDue } = require('../lib/headless-runner');
+    let cancels = 0, starts = 0;
+    const result = await runDue({
+      settings: { workspaceDir, sessionDir, permissionMode: 'ask' },
+      readQuotas: async () => quotas,
+      createEngine() {
+        const engine = new Engine();
+        engine.cancel = () => { cancels++; engine.interrupt(); };
+        engine.start = () => {
+          starts++;
+          engine.running = true;
+          engine.emit('event', { type, actionId: 'requires-editor' });
+          if (engine.running) engine.complete();
+        };
+        return engine;
+      },
+    });
+
+    assert.equal(cancels, 1);
+    assert.equal(starts, 1);
+    assert.deepEqual(result.ran, [{ id: first.id, status: 'failed' }]);
+    const [blocked, later] = await new SchedulerQueue({ workspaceDir, sessionDir }).getQueue();
+    assert.equal(blocked.id, first.id);
+    assert.equal(blocked.status, 'pending');
+    assert.equal(blocked.retryCount, 1);
+    assert.ok(Number.isFinite(Date.parse(blocked.retryAfter)));
+    assert.equal(later.id, second.id);
+    assert.equal(later.status, 'pending');
+    assert.match(chatStore.load(chat.id).messages.at(-1).text, /no one is at the editor/);
+  });
+}
+
+for (const type of ['attachUris', 'dropIdeUris']) {
+  test(`${type} routes a late folder mention using the originating chat and root`, async t => {
+    const f = fixture(t), origin = f.chat(), other = f.chat(), host = f.host(origin);
+    const folder = path.join(origin.deps.workspaceDir, 'drop-folder');
+    fs.mkdirSync(folder);
+    other.deps.workspaceDir = path.join(f.deps.workspaceDir, 'other-project');
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const stat = fs.promises.stat;
+    t.mock.method(fs.promises, 'stat', async (file, ...args) => {
+      if (file === folder) { entered.resolve(); await release.promise; }
+      return stat(file, ...args);
+    });
+    const { pathToFileURL } = require('node:url');
+    const delivery = host.handleMessage({ type, chatId: origin.chat.id, uris: [pathToFileURL(folder).href] });
+    await Promise.race([entered.promise, delivery]);
+    host.attach(other);
+    release.resolve();
+    await delivery;
+    const message = host.messages.find(message => message.type === 'insertMentions');
+    assert.deepEqual(message.paths, ['drop-folder/']);
+    assert.equal(message.chatId, origin.chat.id);
+  });
+}
+
+for (const mode of ['refused', 'rejected', 'disposed', 'deleted']) {
+  test(`a drop finishing after panel loss handles the ${mode} case`, async t => {
+    const f = fixture(t), origin = f.chat(), other = f.chat(), host = f.host(origin);
+    const { sessionDir, workspaceDir } = f.deps;
+    const folder = fs.mkdtempSync(path.join(workspaceDir, 'drop-folder-'));
+    const file = path.join(folder, 'note.txt');
+    fs.writeFileSync(file, 'dropped bytes');
+    origin.chat.draft = 'Existing draft';
+    origin.save();
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+    const stat = fs.promises.stat;
+    t.mock.method(fs.promises, 'stat', async (target, ...args) => {
+      if (target === file) { entered.resolve(); await resume.promise; }
+      return stat(target, ...args);
+    });
+    const { pathToFileURL } = require('node:url');
+    const delivery = host.handleMessage({ type: 'attachUris', chatId: origin.chat.id, uris: [file, folder].map(item => pathToFileURL(item).href) });
+    await Promise.race([entered.promise, delivery]);
+    const post = t.mock.method(host.panel.webview, 'postMessage', async () => {
+      if (mode === 'rejected') throw Error('Panel closed');
+      return mode === 'disposed';
+    });
+    if (mode === 'disposed') host.panelDisposed = true;
+    origin.hosts.delete(host);
+    f.manager.release(origin);
+    if (mode === 'deleted') assert.equal(f.deps.chatStore.delete(origin.chat.id), true);
+    resume.resolve();
+    await delivery;
+
+    const reopened = new ChatStore(sessionDir);
+    const saved = reopened.load(origin.chat.id);
+    if (mode === 'deleted') assert.equal(saved, null);
+    else {
+      assert.equal(saved.draft, `Existing draft @${path.basename(folder)}/ `);
+      assert.equal(saved.draftAttachments.length, 1);
+      assert.equal(fs.readFileSync(saved.draftAttachments[0], 'utf8'), 'dropped bytes');
+    }
+    assert.equal(post.mock.callCount(), mode === 'disposed' ? 0 : 2);
+    assert.equal(reopened.load(other.chat.id).draftAttachments, undefined);
+  });
+}
+
+for (const mode of ['unapplied', 'applied', 'inactive']) {
+  test(`a transport-accepted drop survives panel closure (${mode})`, async t => {
+    const f = fixture(t), origin = f.chat(), other = f.chat(), host = f.host(origin);
+    const folder = path.join(f.deps.workspaceDir, 'drop-folder');
+    const file = path.join(f.deps.workspaceDir, 'note.txt');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(file, 'dropped bytes');
+    origin.chat.draft = 'Existing draft';
+    origin.save();
+    const post = host.panel.webview.postMessage;
+    host.panel.webview.postMessage = message => { post(message); return Promise.resolve(true); };
+    const { pathToFileURL } = require('node:url');
+    await host.handleMessage({ type: 'attachUris', chatId: origin.chat.id, uris: [file, folder].map(item => pathToFileURL(item).href) });
+    const drop = host.messages.filter(message => ['attachmentSaved', 'insertMentions'].includes(message.type));
+    assert.equal(drop.length, 2);
+    const attachment = drop[0].attachment.path;
+    const read = () => new ChatStore(f.deps.sessionDir).load(origin.chat.id);
+    const draft = mode === 'applied' ? 'Read @drop-folder/ Existing draft' : 'Existing draft @drop-folder/ ';
+    if (mode !== 'unapplied') {
+      if (mode === 'inactive') host.attach(other);
+      for (const { dropId } of drop) {
+        assert.equal(typeof dropId, 'string');
+        await host.handleMessage({ type: 'saveDraft', chatId: other.chat.id, dropId, text: 'Wrong chat' });
+        await host.handleMessage({ type: 'saveDraft', chatId: origin.chat.id, dropId,
+          ...(mode === 'applied' ? { text: draft, attachments: [attachment] } : {}) });
+      }
+      assert.equal(read().draft, draft);
+      assert.deepEqual(read().draftAttachments, [attachment]);
+    }
+    host.closePanel();
+    assert.equal(read().draft, draft);
+    assert.deepEqual(read().draftAttachments, [attachment]);
+    assert.equal(f.deps.chatStore.load(other.chat.id)?.draft, undefined);
+  });
+}
+
+for (const mode of ['queued', 'scheduled', 'cancelled']) {
+  test(`a drop receipt follows a ${mode} prompt edit`, async t => {
+    const f = fixture(t), run = f.chat(), host = f.host(run);
+    const { workspaceDir, sessionDir } = f.deps;
+    const { pathToFileURL } = require('node:url');
+    const folder = path.join(workspaceDir, 'drop-folder');
+    fs.mkdirSync(folder);
+    run.chat.draft = 'Original draft';
+    run.save();
+    const chatId = run.chat.id;
+    await host.handleMessage({ type: 'attachUris', chatId, uris: [pathToFileURL(folder).href] });
+    const { dropId } = host.messages.find(m => m.type === 'insertMentions');
+    const turn = { id: 'queued', text: 'Updated prompt @drop-folder/ ', modelId: 'gpt-6.1-sol-high', attachments: [] };
+    if (mode === 'queued') {
+      run.queuePaused = true;
+      run.enqueue({ ...turn, text: 'Original prompt', queued: true });
+      await host.handleMessage({ type: 'editQueuedTurn', chatId, turn, editing: true, dropIds: [dropId] });
+      host.closePanel();
+      assert.equal(f.deps.chatStore.load(chatId).turnQueue.turns[0].text, turn.text);
+    } else {
+      const queue = host.deps.schedulerQueue = f.deps.schedulerQueue = new SchedulerQueue({ workspaceDir, sessionDir });
+      const task = await queue.enqueue({ prompt: 'Original prompt', model: 'codex', chatId, dispatchTrigger: 'fixed-time', dispatchTime: new Date(Date.now() + 60000).toISOString() });
+      const started = Promise.withResolvers(), proceed = Promise.withResolvers();
+      const save = queue.saveDraft.bind(queue);
+      t.mock.method(queue, 'saveDraft', async (...args) => { started.resolve(); await proceed.promise; return save(...args); });
+      const update = host.handleMessage({ type: 'saveScheduledDraft', chatId, taskId: task.id, turn, editing: true, dropIds: [dropId] });
+      await Promise.race([started.promise, update]);
+      try {
+        if (mode === 'cancelled') await queue.dequeue(task.id);
+        host.closePanel();
+        assert.equal(new ChatStore(sessionDir).load(chatId).draft, 'Original draft');
+      } finally { proceed.resolve(); }
+      await update;
+      const [saved] = JSON.parse(fs.readFileSync(queue.filePath, 'utf8'));
+      assert.equal(saved.prompt, mode === 'cancelled' ? 'Original prompt' : turn.text);
+      assert.notEqual(saved.editing, true);
+    }
+    assert.equal(new ChatStore(sessionDir).load(chatId).draft, mode === 'cancelled' ? 'Original draft @drop-folder/ ' : 'Original draft');
+  });
+}
+
+for (const [type, missing] of [['attachUris', false], ['attachUris', true], ['dropIdeUris', false]]) {
+  test(`URI batch waits for attachment and mentions before reporting ${type} completion (missing: ${missing})`, async t => {
+    const f = fixture(t), run = f.chat(), host = f.host(run);
+    const { workspaceDir } = f.deps;
+    const folder = path.join(workspaceDir, 'docs');
+    const file = path.join(workspaceDir, 'photo.png');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(file, 'image bytes');
+    const started = Promise.withResolvers(), resume = Promise.withResolvers();
+    const copy = fs.promises.copyFile;
+    t.mock.method(fs.promises, 'copyFile', async (source, ...args) => {
+      if (source === file) { started.resolve(); await resume.promise; }
+      return copy(source, ...args);
+    });
+    const { pathToFileURL } = require('node:url');
+    const files = missing ? [file, folder, path.join(workspaceDir, 'missing.png')] : [file, folder];
+    const chatId = run.chat.id, uriDropId = 'batch';
+    const delivery = host.handleMessage({ type, chatId, uriDropId, uris: files.map(item => pathToFileURL(item).href) });
+    try {
+      assert.equal(await Promise.race([started.promise.then(() => true), delivery.then(() => false)]), true);
+      assert.equal(host.messages.some(m => m.type === 'uriDropFinished'), false);
+    } finally { resume.resolve(); }
+    await delivery;
+    const results = host.messages.filter(m => ['attachmentSaved', 'insertMentions', 'uriDropFinished'].includes(m.type));
+    assert.deepEqual(results.map(m => m.type), ['attachmentSaved', 'insertMentions', 'uriDropFinished']);
+    assert.equal(fs.readFileSync(results[0].attachment.path, 'utf8'), 'image bytes');
+    assert.deepEqual(results[1].paths, ['docs/']);
+    assert.equal(results[1].uriDropId, uriDropId);
+    assert.deepEqual(results[2], { type: 'uriDropFinished', chatId, uriDropId, ok: !missing });
+  });
+}
+
+test('an editor handoff survives a failed scheduler acknowledgement without sending twice', async t => {
+  const f = fixture(t), run = f.chat();
+  const { workspaceDir, sessionDir, chatStore } = f.deps;
+  const queue = f.deps.schedulerQueue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir, sessionDir });
+  const task = await queue.enqueue({ model: 'codex', modelId: 'gpt-6.1-sol-high', chatId: run.chat.id,
+    prompt: 'Send once', dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  const drain = t.mock.method(run, 'drain', () => {});
+  t.mock.method(queue, 'markCompleted', async () => { throw Error('simulated queue acknowledgement failure'); });
+  const watcher = new SchedulerWatchdog({ ...f.deps, queue, resumeInChat: task => f.manager.resumeChat(task) });
+  t.after(() => watcher.engine.dispose());
+  await assert.rejects(watcher.dispatch(task), /simulated queue acknowledgement failure/);
+  drain.mock.restore();
+  const restoredQueue = f.deps.schedulerQueue = new SchedulerQueue({ workspaceDir, sessionDir });
+  const [row] = await restoredQueue.getQueue();
+  assert.equal(row.status, 'interrupted');
+  assert.deepEqual(chatStore.load(run.chat.id).turnQueue.turns.map(turn => turn.id), [task.id]);
+  f.manager.runs.delete(run.chat.id);
+  const restored = f.manager.runFor(run.chat.id);
+  restored.drain();
+  await settle();
+  assert.equal(restored.streamEngine.runs.length, 1);
+  restored.streamEngine.complete();
+  await settle();
+  assert.equal(restored.streamEngine.runs.length, 1);
+  assert.deepEqual(restored.chat.messages.filter(message => message.role === 'user').map(message => message.text), ['Send once']);
+});
+
+test('the watchdog retries a failed reload after runner handoff and publishes the completed row', async t => {
+  const { deps } = fixture(t);
+  const { sessionDir, workspaceDir } = deps;
+  const queue = new SchedulerQueue({ sessionDir, workspaceDir });
+  const task = await queue.enqueue({ model: 'codex', prompt: 'Finished by timer', dispatchTrigger: 'fixed-time',
+    dispatchTime: new Date(0).toISOString() });
+  const { RunnerLock } = require('../lib/runner-lock');
+  const lock = new RunnerLock(sessionDir);
+  t.after(() => lock.release());
+  assert.equal(lock.acquire().ok, true);
+  let publications = 0;
+  const watchdog = new SchedulerWatchdog({ ...deps, queue, onQueueChange: () => { publications++; } });
+  t.after(() => watchdog.engine.dispose());
+  await watchdog.tick();
+  const background = new SchedulerQueue({ sessionDir, workspaceDir });
+  await background.markCompleted(task.id, 'Done');
+  lock.release();
+
+  const readFile = t.mock.method(queue, 'readFile', async () => { throw Error('temporary queue read failure'); });
+  await watchdog.tick();
+  assert.match(watchdog.failed, /temporary queue read failure/);
+  assert.equal(publications, 0);
+  readFile.mock.restore();
+  await watchdog.tick();
+  assert.equal(publications, 1, 'publish the runner’s update after the retry');
+  assert.equal(queue.tasks[0].status, 'done');
+  assert.deepEqual(watchdog.engine.runs, []);
+});
+
+test('queueing a different-model prompt behind scheduled reset tasks keeps it in place, and out-of-usage pauses the queue', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const queue = f.deps.schedulerQueue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  host.deps.schedulerQueue = queue;
+  const resetAt = new Date(Date.now() + 3600000).toISOString();
+  t.after(() => { quotaHook = undefined; });
+
+  const s1 = await queue.enqueue({ model: 'claude', modelId: 'claude-sonnet-5-5-high', chatId: run.chat.id, projectId: run.chat.projectId, workspaceDir: f.deps.workspaceDir, prompt: 'continue', dispatchTrigger: 'quota-reset', notBefore: resetAt });
+  const s2 = await queue.enqueue({ model: 'claude', modelId: 'claude-opus-5-5-medium', chatId: run.chat.id, projectId: run.chat.projectId, workspaceDir: f.deps.workspaceDir, prompt: 'Second task', dispatchTrigger: 'quota-reset', notBefore: resetAt });
+  await queue.getQueue();
+  quotaHook = () => ({ claude: { remaining: 0, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }, gemini: { remaining: 100 } });
+
+  // Sending with steer:false or queueTurn while scheduled tasks wait must enqueue behind them and not run immediately.
+  await host.handleMessage({ type: 'queueTurn', chatId: run.chat.id, turn: { id: 'gem-5', text: 'Fifth prompt on Gemini', modelId: 'gemini-3.8-flash-high', attachments: [] } });
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 0, 'Gemini prompt waits behind scheduled Claude prompts');
+  assert.equal(run.queue.map(q => q.id).includes('gem-5'), true);
+
+  await run.startTurn({ id: 'gem-6', text: 'Sixth non-steer prompt', modelId: 'gemini-3.8-flash-high', steer: false });
+  await settle();
+  assert.equal(run.streamEngine.runs.length, 0, 'non-steer startTurn queues behind pending scheduled prompts');
+  assert.equal(run.queue.length, 2);
+
+  // When a queued turn hits out-of-usage on drain, the queue pauses and stops sending further prompts.
+  const { Router, config } = require('../lib/routing');
+  const run2 = f.chat();
+  run2.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config() };
+  run2.enqueue({ id: 'oob-1', text: 'First out-of-usage prompt', modelId: 'claude-sonnet-5-5-high', queued: true });
+  await until(() => run2.queuePaused, Boolean);
+  assert.equal(run2.queuePaused, true, 'out-of-usage drain error pauses the queue');
+  assert.equal(run2.streamEngine.runs.length, 0);
+  run2.enqueue({ id: 'oob-2', text: 'Second prompt on Gemini', modelId: 'gemini-3.8-flash-high', queued: true });
+  await settle();
+  assert.equal(run2.streamEngine.runs.length, 0, 'paused queue does not send newly queued prompts');
+});
+
+test('an Auto turn that hits its limit is routed again at once: Continue and the queued Auto prompts go to a model with usage', async t => {
+  const { Router, config } = require('../lib/routing');
+  const { modelOption } = require('../lib/model-catalog');
+  const f = fixture(t), run = f.chat();
+  const queue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  run.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config(), prepareSummary: async () => {} };
+  let spent = null;
+  quotaHook = () => Object.fromEntries(['claude', 'opus', 'codex', 'gemini', 'antigravityClaudeGpt', 'antigravityArgon', 'copilot'].map(pool => [pool, { remaining: spent && (spent === pool || spent === 'all') ? 0 : 100, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }]));
+  await run.startTurn({ text: 'Refactor the backend session store', modelId: 'auto' });
+  const first = run.streamEngine.runs[0];
+  const pool = require('../lib/model-catalog').quotaPoolKey(modelOption(run.chat.routingModelId), first.agent);
+  run.enqueue({ id: 'later', text: 'Then document the store', modelId: 'auto', attachments: [], queued: true });
+  spent = pool === 'opus' ? 'claude' : pool;
+  run.streamEngine.emit('event', { type: 'delta', agent: first.agent, text: 'Halfway there. '.repeat(40) + "\n\nYou've hit your usage limit" });
+  run.streamEngine.complete();
+  await until(() => run.streamEngine.runs.length, n => n === 2);
+  const second = run.streamEngine.runs[1];
+  assert.equal(require('../lib/routing').capped(modelOption(run.chat.routingModelId), quotaHook()), false, 'Auto leaves the spent pool');
+  assert.notEqual(second.agent, undefined);
+  assert.ok(second.prompt.trimEnd().endsWith('continue'), 'Continue goes first');
+  assert.equal((await queue.getQueue()).length, 0, 'nothing is pinned to the spent model\'s reset');
+  assert.deepEqual(run.queue.map(turn => turn.text), ['Then document the store']);
+  assert.equal(run.queuePaused, false);
+  run.streamEngine.complete();
+  await until(() => run.streamEngine.runs.length, n => n === 3);
+  assert.ok(run.streamEngine.runs[2].prompt.trimEnd().endsWith('Then document the store'));
+  run.streamEngine.complete();
+});
+
+test('with every model out of usage the Auto queue waits instead of pausing, and routes again once usage is back', async t => {
+  const { Router, config } = require('../lib/routing');
+  const f = fixture(t), run = f.chat();
+  run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  run.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config(), prepareSummary: async () => {} };
+  const pools = ['claude', 'opus', 'codex', 'gemini', 'antigravityClaudeGpt', 'antigravityArgon', 'copilot'];
+  const state = (remaining) => Object.fromEntries(pools.map(pool => [pool, { remaining, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }]));
+  let current = state(0);
+  quotaHook = () => current;
+  t.after(() => { clearTimeout(run.usageTimer); });
+  run.enqueue({ id: 'waits', text: 'Write the migration', modelId: 'auto', attachments: [], queued: true });
+  await until(() => run.usageWait, Boolean);
+  assert.equal(run.streamEngine.runs.length, 0);
+  assert.equal(run.queuePaused, false, 'not paused: nothing for you to resume');
+  assert.ok(run.usageWait.until > Date.now() + 3500000, 'waits for the first reset');
+  assert.deepEqual(run.queue.map(turn => turn.text), ['Write the migration']);
+  run.usageChanged(current); // a reading that still shows everything spent changes nothing
+  assert.ok(run.usageWait);
+  current = state(100);
+  run.usageChanged(current);
+  await until(() => run.streamEngine.runs.length, n => n === 1);
+  assert.ok(run.streamEngine.runs[0].prompt.trimEnd().endsWith('Write the migration'));
+  run.streamEngine.complete();
+});
+
+test('scheduled Auto prompts keep Auto until send time and route using current usage', async t => {
+  const { Router, config } = require('../lib/routing');
+  const f = fixture(t), run = f.chat(), host = f.host(run); host.panel.reveal = () => {};
+  const queue = f.deps.schedulerQueue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  host.deps.schedulerQueue = queue;
+  run.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config(), prepareSummary: async () => {} };
+
+  // When queued (6 hours earlier): Claude has 100% usage and Codex is at 0%.
+  const pools = (values) => Object.fromEntries(['claude', 'opus', 'codex', 'gemini', 'antigravityClaudeGpt', 'antigravityArgon', 'copilot'].map(pool => [pool, { remaining: values[pool] ?? 0, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }]));
+  let currentQuotas = pools({ claude: 100, opus: 100 });
+  quotaHook = () => currentQuotas;
+
+  const sixHoursLater = new Date(Date.now() + 6 * 3600000).toISOString();
+  assert.equal(await host.scheduleTask({ task: { model: 'auto', modelId: 'auto', prompt: 'Audit the backend queue', dispatchTrigger: 'fixed-time', dispatchTime: sixHoursLater, resumeHere: true }, attachments: [], run }), true);
+
+  // Also test converting a queued Auto turn and /loop while Auto is selected.
+  run.pauseQueue(true);
+  run.enqueue({ id: 'queued-auto', text: 'Convert me later', modelId: 'auto', attachments: [], queued: true });
+  await host.handleMessage({ type: 'scheduleQueuedTurn', chatId: run.chat.id, id: 'queued-auto', task: { model: 'auto', dispatchTrigger: 'fixed-time', dispatchTime: sixHoursLater } });
+  await host.loopCommand('6h Check build health', 'auto');
+
+  const stored = await queue.getQueue();
+  assert.equal(stored.length, 3);
+  for (const item of stored) {
+    assert.equal(item.model, 'auto', `task "${item.prompt}" keeps model=auto`);
+    assert.equal(item.modelId, 'auto', `task "${item.prompt}" keeps modelId=auto`);
+  }
+
+  // Unscheduling back to composer preserves Auto.
+  await host.takeScheduledTask(stored[0].id, false);
+  assert.equal(host.messages.findLast(m => m.type === 'restoreScheduledDraft')?.modelId, 'auto');
+  await queue.update(stored[0].id, item => { item.editing = false; });
+
+  // 6 hours later when the prompt becomes due: Claude is now 0%, Codex is 100%.
+  currentQuotas = pools({ codex: 100 });
+  run.pauseQueue(false);
+  await queue.update(stored[0].id, item => { item.dispatchTime = new Date(Date.now() - 1000).toISOString(); });
+  await queue.dequeue(stored[1].id);
+  await queue.dequeue(stored[2].id);
+
+  const watcher = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore, onQueueChange() {}, resumeInChat: task => f.manager.resumeChat(task) });
+  t.after(() => watcher.engine.dispose());
+  await watcher.tick();
+  await until(() => run.streamEngine.runs.length, n => n === 1);
+  assert.equal(run.streamEngine.runs[0].agent, 'codex', 'Auto routes using send-time usage (Codex), not enqueue-time usage (Claude)');
+  assert.equal(run.chat.messages.filter(m => m.role === 'user').at(-1).modelId, 'auto');
+  run.streamEngine.complete();
 });

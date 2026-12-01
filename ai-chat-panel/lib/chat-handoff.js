@@ -283,4 +283,14 @@ function checkpointStart(messages) {
   return reply > 0 ? messages.findLastIndex((message, i) => i < reply && message.role === 'user') : 0;
 }
 
-module.exports = { buildHandoff, buildCompactionHandoff, taskState, turnsOf, checkpointStart, estimateTokens, COMPACT_DIRECTIVE, COMPACT_TARGET_TOKENS, COMPACT_TARGET_CHARS };
+function providerBriefing(messages, agent, from, project, transcript) {
+  const missed = messages.slice(Math.max(from, checkpointStart(messages)));
+  const reference = missed.length || (!from && messages.length) ? transcript() : null;
+  return [
+    `PROJECT: ${project}`,
+    !from && messages.length ? `TASK STATE:\n${JSON.stringify(taskState(messages, { transcript: reference }))}` : '',
+    buildHandoff(missed, agent, { structured: true, transcript: reference }),
+  ].filter(Boolean).join('\n\n');
+}
+
+module.exports = { providerBriefing, buildHandoff, buildCompactionHandoff, taskState, turnsOf, checkpointStart, estimateTokens, COMPACT_DIRECTIVE, COMPACT_TARGET_TOKENS, COMPACT_TARGET_CHARS };

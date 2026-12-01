@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const f = require('../media/tool-format');
+const fs = require('node:fs');
+const path = require('node:path');
 
 test('languages come from the file name, and only ones the bundled Shiki has', () => {
   assert.equal(f.langFor('ai-chat-panel\\media\\style.css'), 'css');
@@ -128,4 +130,37 @@ test('Stop cards name what was stopped from JSON, truncated JSON, plain text or 
   const chat = { messages: [{ role: 'tool', event: { toolId: 't1', name: 'TaskStop', command: 'bwclxqqlk' }, done: false }] };
   recordToolEnd(chat, { toolId: 't1', output: full, error: false });
   assert.equal(chat.messages[0].event.command, '/home/user/dev/scratch/halo/verify.sh');
+});
+
+test('tool cards in main.js map Antigravity, Claude, and Codex tools to clean labels and icons', () => {
+  const vm = require('node:vm');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'media', 'main.js'), 'utf8');
+  const match = mainSrc.match(/(const SHELL_TOOLS[\s\S]*?function toolDisplayName\([\s\S]*?\n  \})/);
+  assert.ok(match, 'found toolKind and toolDisplayName in main.js');
+  const context = vm.createContext({});
+  vm.runInContext(`${match[1]}; this.toolKind = toolKind; this.toolDisplayName = toolDisplayName;`, context);
+  const { toolKind, toolDisplayName } = context;
+
+  assert.equal(toolDisplayName('view_file', toolKind('view_file')), 'View');
+  assert.equal(toolKind('view_file'), 'read');
+  assert.equal(toolDisplayName('search_web', toolKind('search_web')), 'Web Search');
+  assert.equal(toolKind('search_web'), 'web');
+  assert.equal(toolDisplayName('manage_task', toolKind('manage_task')), 'ManageTask');
+  assert.equal(toolKind('manage_task'), 'task');
+
+  assert.equal(toolDisplayName('run_command', toolKind('run_command')), 'Run');
+  assert.equal(toolKind('run_command'), 'shell');
+  assert.equal(toolDisplayName('replace_file_content', toolKind('replace_file_content')), 'Edit');
+  assert.equal(toolKind('replace_file_content'), 'edit');
+  assert.equal(toolDisplayName('write_to_file', toolKind('write_to_file')), 'Edit');
+  assert.equal(toolDisplayName('read_url_content', toolKind('read_url_content')), 'Web Fetch');
+  assert.equal(toolKind('read_url_content'), 'web');
+  assert.equal(toolDisplayName('invoke_subagent', toolKind('invoke_subagent')), 'Subagent');
+  assert.equal(toolKind('invoke_subagent'), 'agent');
+  assert.equal(toolDisplayName('schedule', toolKind('schedule')), 'Schedule');
+  assert.equal(toolKind('schedule'), 'schedule');
+  assert.equal(toolDisplayName('generate_image', toolKind('generate_image')), 'Image');
+  assert.equal(toolKind('generate_image'), 'image');
+  assert.equal(toolDisplayName('ask_question', toolKind('ask_question')), 'Question');
+  assert.equal(toolKind('ask_question'), 'question');
 });

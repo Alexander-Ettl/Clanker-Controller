@@ -3,8 +3,8 @@
 // Add a scenario here whenever a bug is found by hand: it then stays checked on every run.
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
-import { pagedHistory } from '../chat-performance.mjs';
-import { queueStability } from '../queue-stability.mjs';
+import { pagedHistory } from '../audits/chat-performance.mjs';
+import { queueStability, scheduledQueueTransport } from '../queue-stability.mjs';
 import { queueReset } from '../queue-reset.mjs';
 import { messageDock } from '../message-dock.mjs';
 import { hiddenDialogs } from '../render-budgets.mjs';
@@ -126,9 +126,13 @@ export const scenarios = [
     const destination = 'gpt-6.1-sol-high';
     const chat = { id: 'handoff-fixture', modelId: destination, messages: previous };
     const label = 'Context handoff from Claude Sonnet 5.5 High to GPT 6.1 Sol High';
+    await send({ type: 'detailLevel', level: 3 });
     await send({ type: 'chatLoaded', chat });
     const divider = page.getByRole('note', { name: label });
+    const scheduleNotice = page.locator('.chat-notice.is-schedule');
     assert.equal(await divider.count(), 0);
+    await send({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
+    assert.equal(await scheduleNotice.isVisible(), true, 'usage reset notice shows live at detail level 3');
     const text = 'Run the verification and report back.';
     await page.locator('#promptInput').fill(text);
     await page.locator('#promptInput').press('Enter');
@@ -139,11 +143,34 @@ export const scenarios = [
     await send({ ...user, type: 'userMessage' });
     await send({ ...user, type: 'userMessage' });
     assert.equal(await divider.count(), 1);
+    assert.equal(await divider.isVisible(), true, 'context handoff shows live at detail level 3 before reply');
+    assert.equal(await scheduleNotice.isVisible(), true, 'usage reset notice stays live until reply');
     assert.equal(await divider.evaluate(node => node.nextElementSibling.querySelector('.msg-user-text').textContent.trim()), text);
     assert.equal(await page.locator('.msg-user-text').filter({ hasText: text }).count(), 1);
+    await send({ type: 'delta', text: 'The verification passed.', model: 'codex' });
+    assert.equal(await divider.isVisible(), false, 'context handoff hides at detail level 3 once model writes back');
+    assert.equal(await scheduleNotice.isVisible(), false, 'usage reset notice hides at detail level 3 once model writes back');
+    await send({ type: 'turn_complete', agent: 'codex' });
+    for (const level of [1, 2, 3, 4, 5]) {
+      await send({ type: 'detailLevel', level });
+      assert.equal(await divider.isVisible(), level >= 4, `settled handoff visibility at detail level ${level}`);
+      assert.equal(await scheduleNotice.isVisible(), level >= 4, `settled schedule notice visibility at detail level ${level}`);
+    }
+    await send({ type: 'detailLevel', level: 3 });
+    await send({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
+    assert.equal(await scheduleNotice.last().isVisible(), true, 'new schedule notice shows live before tool-only finish');
+    await send({ type: 'turn_complete', agent: 'codex' });
+    assert.equal(await scheduleNotice.last().isVisible(), false, 'schedule notice hides at detail level 3 when task finishes');
     await send({ type: 'chatLoaded', chat: { ...chat, messages: [...previous, user, { role: 'assistant', agent: 'codex', modelLabel: contextHandoff.to.label, text: 'The verification passed.' }] } });
-    assert.equal(await divider.count(), 1, 'the marker restores with the user message');
-    assert.equal(await divider.evaluate(node => node.nextElementSibling.querySelector('.msg-user-text').textContent.trim()), text);
+    const marker = page.locator('.model-handoff-divider');
+    assert.equal(await marker.count(), 1, 'the marker restores with the user message');
+    assert.equal(await marker.isVisible(), false, 'restored completed handoff is hidden at detail level 3');
+    assert.equal(await marker.evaluate(node => node.nextElementSibling.querySelector('.msg-user-text').textContent.trim()), text);
+    for (const level of [3, 2, 1, 5, 4]) {
+      await send({ type: 'detailLevel', level });
+      assert.equal(await marker.isVisible(), level >= 4, `handoff visibility at detail level ${level}`);
+    }
+    assert.equal(await divider.count(), 1, 'restored handoff exposes its note role when visible at level 4');
   } },
   { id: 'usage-favorite-providers', sidebar: true, height: 660, focus: '.rail', setup: async page => {
     const send = data => page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
@@ -218,6 +245,37 @@ export const scenarios = [
       assert.ok(material.raised.split(' ').map(Number).every((v, i) => v >= [217, 219, 229][i]));
     } else assert.equal(material.composer, 'none', 'the Dynamic Island composer carries no drop-shadow filter (UI-04)');
   } })),
+  { id: 'lightweight-glass', sidebar: true, glassRendering: 'lightweight', focus: '.compose-row', scope: '.island-glass', setup: async page => {
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const project = { id: 'glass-fixture', name: 'Interface', root: '/fixture' };
+    const chat = { id: 'glass-idle', messages: [{ role: 'user', text: 'Review the composer.' }] };
+    await post({ type: 'project', projects: [project], project });
+    await post({ type: 'history', sessions: ['running', 'waiting'].map(state => ({ id: state, projectId: project.id, state, title: state, updatedAt: new Date().toISOString() })) });
+    await post({ type: 'chatLoaded', chat });
+    await page.locator('.project-live').waitFor({ state: 'attached' });
+    const perpetual = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity).map(a => a.animationName));
+    assert.deepEqual(await perpetual(), []);
+    assert.equal(await page.locator('.ig-rim, defs filter[id^="lg-"]').count(), 0);
+    const frost = page.locator('.island-glass:not(.island-glass-upper) .ig-frost');
+    await page.waitForFunction(() => document.body.classList.contains('lg-lightweight') && document.body.classList.contains('lg-island'));
+    assert.equal(await frost.evaluate(el => getComputedStyle(el).backdropFilter), 'blur(5px)');
+    await post({ type: 'chatLoaded', chat, running: { agentId: 'codex', modelLabel: 'GPT', startedAt: Date.now() } });
+    await page.locator('.msg-pending').waitFor();
+    assert.deepEqual(await perpetual(), ['pending-spin']);
+    assert.equal(await frost.evaluate(el => getComputedStyle(el).backdropFilter), 'none');
+    await post({ type: 'webviewVisibility', visible: false });
+    assert.deepEqual(await perpetual(), []);
+    assert.equal(await page.locator('.msg-pending .pending-orb').evaluate(el => getComputedStyle(el, '::before').animationPlayState), 'paused');
+    await post({ type: 'webviewVisibility', visible: true });
+    assert.deepEqual(await perpetual(), ['pending-spin']);
+    await post({ type: 'turn_complete', agent: 'codex' });
+    assert.deepEqual(await perpetual(), []);
+    await page.locator('#modelPill').click();
+    await page.locator('.island-glass-upper.has-menu').waitFor();
+    assert.equal(await page.locator('.island-glass-upper .ig-frost').evaluate(el => getComputedStyle(el).backdropFilter), 'blur(5px)');
+    await page.keyboard.press('Escape');
+    await page.locator('.island-glass-upper.has-menu').waitFor({ state: 'detached' });
+  } },
   ...['dark', 'light', 'empty', 'busy'].map(state => ({ id: `onboarding-models-${state}`, focus: '#cliSetupModal .fs-modal-sheet', setup: async page => {
     if (state === 'light') await applyIdePalette(page, IDE_PALETTES.light);
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -280,7 +338,7 @@ export const scenarios = [
     const expected = `rgb(${parse(theme.background).slice(0, 3).join(', ')})`;
     assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), expected);
     assert.match(await page.locator('#transcript').innerText(), /Glass and motion stay familiar/);
-    assert.equal(await page.locator('.msg a').first().evaluate(el => getComputedStyle(el).color), `rgb(${parse(theme.accent).slice(0, 3).join(', ')})`);
+    assert.equal(await page.locator('.msg a').first().evaluate(el => getComputedStyle(el).color), `rgb(${parse(id.includes('light') ? '#0969da' : '#6cb8ff').slice(0, 3).join(', ')})`);
     const tokens = await page.locator('body').evaluate(el => {
       const s = getComputedStyle(el); return ['--charcoal', '--text-primary', '--claude-color', '--eo-surface'].map(key => s.getPropertyValue(key).trim());
     });
@@ -338,6 +396,22 @@ export const scenarios = [
       assert.ok(colours.every(colour => colour === 'rgba(255, 255, 255, 0.9)'), `${theme}: dark favicons keep their light backing`);
     }
   } })),
+  { id: 'office-slide-preview', focus: '.office-preview', scope: '.image-lightbox', setup: async page => {
+    await page.evaluate(() => {
+      const attachment = { name: 'review.pptx', path: 'review.pptx', size: 4096, uri: 'data:application/octet-stream;base64,UEs=' };
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'attachmentSaved', attachment } }));
+    });
+    await page.locator('.attachment-strip .attachment-doc.is-office').click();
+    const request = await page.evaluate(() => window.sent.find(m => m.type === 'previewFile' && m.officeLayout));
+    assert.equal(request.path, 'review.pptx');
+    await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), {
+      type: 'filePreview', requestId: request.requestId, uri: samplePdf(),
+    });
+    await page.getByText('Slide 1 of 2', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Next slide' }).click();
+    await page.getByText('Slide 2 of 2', { exact: true }).waitFor();
+    assert.equal(await page.locator('.image-lightbox .image-lightbox-markup, .office-preview [contenteditable="true"]').count(), 0);
+  } },
   { id: 'attachment-documents', focus: '.image-lightbox-frame', setup: async page => {
     await page.evaluate(() => {
       const files = [['sample.txt', '<script>unsafe()</script>\nReadable text'], ['sample.csv', 'Name,Value\n"a,b",42']].map(([name, text]) => ({ name, path: name, size: text.length, uri: `data:text/plain;base64,${btoa(text)}` }));
@@ -350,13 +424,70 @@ export const scenarios = [
     await page.waitForFunction(() => document.querySelector('.doc-code')?.textContent.includes('<script>'));
     assert.equal(await page.locator('.doc-code script').count(), 0);
     await page.getByRole('button', { name: 'Close preview', exact: true }).click();
-    await page.locator('.attachment-strip .attachment-chip').last().click();
+    await page.locator('.attachment-strip .attachment-chip').last().locator('.attachment-doc').click();
     await page.waitForFunction(() => document.querySelector('.doc-table')?.textContent.includes('a,b'));
     const office = await page.evaluate(() => {
       const doc = window.attachmentDocs.docxBlocks('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word preview</w:t></w:r></w:p></w:body></w:document>');
       return doc[0].textContent;
     });
     assert.equal(office, 'Word preview');
+  } },
+  { id: 'attachment-carousel', focus: '.image-lightbox', setup: async page => {
+    await page.evaluate(() => {
+      const image = color => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 200;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#172127';
+        ctx.fillRect(0, 0, 320, 200);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(160, 100, 54, 0, Math.PI * 2);
+        ctx.fill();
+        return canvas.toDataURL();
+      };
+      const files = [
+        { name: 'before.png', mime: 'image/png', uri: image('#8aacc2') },
+        { name: 'after.png', mime: 'image/png', uri: image('#26a98b') },
+        { name: 'notes.txt', uri: 'data:text/plain,Assembly%20notes' },
+        { name: 'source.zip' },
+      ].map(file => ({ ...file, path: file.name, size: 2048 }));
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      post({ type: 'userMessage', text: 'Review these attachments', files: files.slice(0, 3) });
+      files.forEach(attachment => post({ type: 'attachmentSaved', attachment }));
+    });
+    const gallery = page.locator('.image-lightbox.is-open');
+    const count = gallery.locator('.image-lightbox-count');
+    const sentChip = page.locator('.msg-attachments .attachment-chip').first();
+    const previous = gallery.getByRole('button', { name: 'Previous attachment' });
+    const next = gallery.getByRole('button', { name: 'Next attachment' });
+    await sentChip.focus();
+    await page.keyboard.press('Enter');
+    await gallery.getByRole('img', { name: /^before\.png/ }).waitFor();
+    assert.equal(await count.textContent(), '1 of 3');
+    assert.equal(await previous.getAttribute('aria-disabled'), 'true');
+    await page.keyboard.press('ArrowRight');
+    await gallery.getByRole('img', { name: /^after\.png/ }).waitFor();
+    await next.click();
+    await gallery.getByText('Assembly notes', { exact: true }).waitFor();
+    assert.equal(await next.getAttribute('aria-disabled'), 'true');
+    await page.keyboard.press('Escape');
+    await page.locator('.image-lightbox').waitFor({ state: 'detached' });
+    assert.equal(await sentChip.evaluate(el => document.activeElement === el), true);
+    const draftZip = page.locator('.attachment-strip:not(.msg-attachments) .attachment-chip').filter({ hasText: 'source.zip' });
+    await draftZip.focus();
+    await page.keyboard.press('Enter');
+    await gallery.getByText('Preview unavailable', { exact: true }).waitFor();
+    assert.equal(await count.textContent(), '4 of 4');
+    await gallery.getByRole('button', { name: 'Open source.zip in editor' }).click();
+    assert.equal(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'openFile').path), 'source.zip');
+    await previous.click();
+    await gallery.getByText('Assembly notes', { exact: true }).waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await gallery.getByRole('img', { name: /^after\.png/ }).waitFor();
+    assert.equal(await count.textContent(), '2 of 4');
+    await page.waitForFunction(() => document.querySelector('.image-lightbox img')?.naturalWidth > 0);
   } },
   { id: 'attachment-paste-pending', focus: '.compose-row', scope: '.attachment-strip', setup: async page => {
     await page.locator('textarea').first().fill('Review this pasted screenshot');
@@ -403,11 +534,27 @@ export const scenarios = [
     await page.mouse.down();
     await page.mouse.move(canvas.x + canvas.width * .7, canvas.y + canvas.height * .6, { steps: 12 });
     await page.mouse.up();
-    await page.getByRole('button', { name: 'Save markup', exact: true }).click();
+    // Shift: a straight line from the press point; Shift+Ctrl: locked to 45° steps.
+    const line = async (modifiers, [fx1, fy1], [fx2, fy2]) => {
+      const [x1, y1, x2, y2] = [fx1 * canvas.width, fy1 * canvas.height, fx2 * canvas.width, fy2 * canvas.height];
+      for (const key of modifiers) await page.keyboard.down(key);
+      await page.mouse.move(canvas.x + x1, canvas.y + y1); await page.mouse.down();
+      await page.mouse.move(canvas.x + x1 + 3, canvas.y + y1 + 12); await page.mouse.move(canvas.x + x2, canvas.y + y2, { steps: 6 });
+      await page.mouse.up();
+      for (const key of modifiers) await page.keyboard.up(key);
+    };
+    await line(['Shift'], [.1, .1], [.5, .2]);
+    await line(['Shift', 'Control'], [.1, .5], [.5, .55]);
+    await line(['Shift', 'Control'], [.6, .5], [.8, .7]);
+    await page.getByRole('button', { name: 'Attach to Message', exact: true }).click();
     const saved = await page.evaluate(() => window.sent.filter(m => m.type === 'saveMarkup').at(-1));
-    assert.equal(saved.markup.items.length, 1);
+    assert.equal(saved.markup.items.length, 4);
+    const [, free, level, diagonal] = saved.markup.items;
+    assert.equal(free.points.length, 2, 'shift draws a straight two-point line');
+    assert.ok(Math.abs(level.points[1][1] - level.points[0][1]) < 0.2, 'shift+ctrl snaps a near-horizontal line to level');
+    assert.ok(Math.abs(Math.abs(diagonal.points[1][0] - diagonal.points[0][0]) - Math.abs(diagonal.points[1][1] - diagonal.points[0][1])) < 0.2, 'shift+ctrl snaps a diagonal to 45°');
     assert.match(saved.data, /^data:image\/png;base64,/);
-    await page.evaluate(saved => window.attachmentMarkup.open({ src: saved.data, items: [], name: 'Saved composite' }), saved);
+    await page.evaluate(saved => window.attachmentMarkup.open({ src: saved.data, items: [], name: 'Saved composite', confirmLabel: 'Attach to Message' }), saved);
     await page.locator('.markup-editor.is-open').waitFor();
   } },
   { id: 'scheduled-attachments', focus: '.compose-row', setup: async page => {
@@ -581,6 +728,7 @@ export const scenarios = [
     await page.waitForFunction(() => document.querySelector('#queueBtn .sched-pill').getBoundingClientRect().width > 250);
     await page.waitForTimeout(700);
   } },
+  { id: 'scheduled-queue-transport', focus: '.turn-queue-strip', setup: scheduledQueueTransport },
   { id: 'queue-reset-aligned', focus: '.compose-row', setup: async page => {
     const fs = await import('node:fs/promises'), os = await import('node:os'), path = await import('node:path');
     const { SchedulerQueue } = createRequire(import.meta.url)('../../lib/scheduler-queue');
@@ -760,7 +908,8 @@ export const scenarios = [
       post({ type: 'turn_complete' });
     });
     await page.locator('#agentsBtn').click();
-    await page.getByText('Cross-vendor task · GPT-6.1-Sol · medium', { exact: true }).waitFor();
+    await page.locator('.agents-type').getByText('Cross-vendor task', { exact: true }).waitFor();
+    assert.equal(await page.locator('.agents-model').innerText(), 'GPT 6.1 Sol Medium');
     assert.match(await page.locator('#agentsModal').innerText(), /Working in the background/);
   } },
   { id: 'usage-unavailable-rest', sidebar: true, focus: '.model-cards', setup: async page => {
@@ -819,6 +968,65 @@ export const scenarios = [
     await page.evaluate(() => window.setUsageRemaining(0));
     await page.locator('.model-card-claude .ring').hover();
     await page.waitForTimeout(900);
+  } },
+  ...['busy', 'ok', 'error'].map(state => ({ id: `settings-notice-${state}`, sidebar: true, focus: '#settingsBtn .upd-pill', setup: async page => {
+    await page.evaluate((state) => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      const providers = (fault) => ({ claude: { enabled: true, installed: true, auth: 'connected' }, gemini: { enabled: true, installed: true, auth: 'connected', fault } });
+      const profiles = (switching) => ({ gemini: { active: 'a1', switching, accounts: [{ id: 'default', label: 'ettl' }, { id: 'a1', label: 'ettl3' }] } });
+      post({ type: 'cliConnections', providers: providers(null), profiles: profiles(true) });
+      if (state === 'ok') post({ type: 'cliConnections', providers: providers(null), profiles: profiles(false) });
+      if (state === 'error') post({ type: 'cliConnections', profiles: profiles(false), providers: providers({ kind: 'verify', title: 'ettl3 needs verifying at Google.', detail: 'Google refuses every Antigravity request from ettl3 until it is verified.', action: 'verifyAccount', label: 'Verify account' }) });
+    }, state);
+    await page.waitForTimeout(700);
+    const button = page.locator('#settingsBtn');
+    assert.equal(await button.getAttribute('class').then(c => /\bis-peek\b/.test(c)), true, 'the pill opens by itself');
+    const title = await button.locator('.set-title').first().textContent();
+    assert.equal(title, { busy: 'Switching to ettl3…', ok: 'Switched to ettl3', error: 'ettl3 needs verifying at Google' }[state]);
+    assert.equal(await button.locator('.set-badge').evaluate(el => getComputedStyle(el).opacity) === '1', state === 'error', 'the red "!" only marks a problem');
+    const circle = await button.boundingBox(), pill = await button.locator('.upd-pill').boundingBox();
+    assert.ok(Math.abs(pill.y - circle.y) < 1.5, 'the pill grows out of the button');
+  } })),
+  { id: 'settings-notice-dismiss', sidebar: true, focus: '#settingsBtn .upd-pill', setup: async page => {
+    const post = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    const signin = { kind: 'signin', title: 'Not signed in', detail: 'GitHub Copilot has no signed-in account. Sign in with your browser and it works again.', action: 'fixCli', label: 'Sign in' };
+    const verify = { kind: 'verify', title: 'ettl3 needs verifying at Google.', detail: 'Google refuses every Antigravity request from ettl3 until it is verified.', action: 'verifyAccount', label: 'Verify account' };
+    const providers = (copilot, gemini = null) => ({ claude: { enabled: true, installed: true, auth: 'connected' }, copilot: { enabled: true, installed: true, auth: 'signin', fault: copilot }, gemini: { enabled: true, installed: true, auth: 'connected', fault: gemini } });
+    const button = page.locator('#settingsBtn');
+    const hasNotice = () => button.getAttribute('class').then(c => /\bhas-notice\b/.test(c));
+    await post({ type: 'cliConnections', providers: providers(signin) });
+    await page.waitForTimeout(500);
+    assert.equal(await button.locator('.set-close').count(), 1, 'an error notice can be dismissed');
+    await button.locator('.set-close').click();
+    assert.equal(await page.locator('#settingsModal').isVisible(), false, 'dismissing does not open Settings');
+    assert.equal(await hasNotice(), false, 'the bubble and red "!" go away');
+    await post({ type: 'cliConnections', providers: providers(signin) });
+    assert.equal(await hasNotice(), false, 'the same problem stays dismissed');
+    await post({ type: 'cliConnections', providers: providers(signin, verify) });
+    await page.waitForTimeout(300);
+    assert.equal(await button.locator('.set-title').allTextContents().then(t => t.join('|')), 'ettl3 needs verifying at Google', 'a new problem still shows');
+    await button.focus();
+    await page.keyboard.press('Delete');
+    assert.equal(await hasNotice(), false, 'Delete dismisses from the keyboard');
+    await post({ type: 'cliConnections', providers: providers(null) });
+    await post({ type: 'cliConnections', providers: providers(signin) });
+    await page.waitForTimeout(500);
+    assert.equal(await hasNotice(), true, 'a problem that cleared and came back notifies again');
+  } },
+  { id: 'usage-rings-loading', sidebar: true, height: 700, focus: '.model-cards', setup: async page => {
+    await page.evaluate(() => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      post({ type: 'cliConnections', providers: { claude: { enabled: true, installed: true, auth: 'connected' }, codex: { enabled: true, installed: true, auth: 'connected' }, gemini: { enabled: true, installed: true, auth: 'connected' } },
+        profiles: { gemini: { active: 'a1', switching: true, accounts: [{ id: 'default', label: 'ettl' }, { id: 'a1', label: 'ettl3' }] } } });
+      const now = Date.now() / 1000, win = (remaining, reset, minutes = 300) => ({ remaining, used: 100 - remaining, windowMinutes: minutes, resetsAt: now + reset });
+      post({ type: 'quotas', quotas: { claude: { ...win(40, 8300), secondary: win(55, 400000, 10080) }, codex: { ...win(64, 2700), secondary: win(72, 300000, 10080) }, gemini: { ...win(80, 1860), secondary: win(30, 300000, 10080) } } });
+    });
+    const gemini = page.locator('.model-card[data-agent="gemini"]');
+    assert.match(await gemini.getAttribute('class'), /\bis-loading\b/);
+    assert.equal(await gemini.getAttribute('title'), 'Loading usage for ettl3…');
+    assert.doesNotMatch(await page.locator('.model-card[data-agent="claude"]').getAttribute('class'), /\bis-loading\b/, 'only the switching account loads');
+    assert.equal(await gemini.locator('.ring-loader').evaluate(el => getComputedStyle(el).opacity), '1');
+    await page.waitForTimeout(500);
   } },
   ...[1, 2].flatMap(count => ['updating', 'done'].map(state => ({
     id: `cli-update-${count}-${state}`, sidebar: true, focus: '#updatesBtn .upd-pill',
@@ -920,15 +1128,15 @@ export const scenarios = [
     await page.locator('.project-pill[aria-busy="true"]').waitFor();
   } },
   { id: 'antigravity-usage-hover', sidebar: true, focus: '.model-card-gemini .ring-pill', setup: async page => {
-    const send = withArgon => page.evaluate(withArgon => {
+    const send = (withArgon, remaining = 80) => page.evaluate(({ withArgon, remaining }) => {
       const now = Date.now() / 1000;
       const quota = (remaining, minutes, reset) => ({ remaining, used: 100 - remaining, windowMinutes: minutes, resetsAt: now + reset });
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'quotas', quotas: {
-        gemini: { ...quota(80, 300, 6600), secondary: quota(65, 10080, 180000) },
+        gemini: { ...quota(remaining, 300, remaining <= 2 ? 1641 : 6600), secondary: quota(65, 10080, 180000) },
         antigravityClaudeGpt: { ...quota(18, 300, 7200), secondary: quota(42, 10080, 260000) },
         ...(withArgon ? { antigravityArgon: quota(100, 10080, 610000) } : {}),
       } } }));
-    }, withArgon);
+    }, { withArgon, remaining });
     await send(false);
     if (!(await page.locator('.model-card-gemini .ring-rows-argon').isHidden())) throw Error('Without an Argon pool its group must disappear');
     await send(true);
@@ -959,6 +1167,14 @@ export const scenarios = [
     assert.deepEqual(await state(), [false, false, '80%', ['80']]);
     await ring('split');
     await send(true);
+    await ring('gemini');
+    await send(true, 2);
+    assert.equal((await state())[2], '2%');
+    await send(true, 0);
+    assert.equal((await state())[2], '0%');
+    assert.deepEqual(await card.locator('.ring-row-pct').allTextContents(), ['0%', '65%', '18%', '42%', '100%']);
+    await send(true);
+    await ring('split');
   } },
   { id: 'loops-sidebar', sidebar: true, height: 1400, focus: '#loopsModal .fs-modal-sheet', setup: loopsState('running') },
   { id: 'chat-empty' },
@@ -1066,6 +1282,17 @@ export const scenarios = [
     const note = await page.locator('.setup-card.is-upstream .setup-note').textContent();
     if (!note.includes('at capacity') || note.includes('503')) throw new Error('Capacity failure must explain model capacity without inventing an HTTP status');
   } },
+  { id: 'gemini-account-verify', focus: '.setup-card.is-upstream', setup: async page => {
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'upstream_error', kind: 'verify', agent: 'gemini', account: 'ettl3', url: 'https://accounts.google.com/v3/signin/continue?plt=x',
+      detail: 'Eligibility check failed: PERMISSION_DENIED (code 403): Verify your account to continue.',
+    } })));
+    const card = page.locator('.setup-card.is-upstream');
+    assert.equal(await card.locator('.setup-head span').textContent(), 'ettl3 needs verifying at Google');
+    await page.evaluate(() => { window.sent.length = 0; });
+    await card.getByText('Verify account').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'openUrl')), [{ type: 'openUrl', url: 'https://accounts.google.com/v3/signin/continue?plt=x' }]);
+  } },
   ...['dictate', 'polish'].map(action => ({ id: `composer-action-${action}`, focus: '.composer', setup: async page => {
     await page.locator('#promptInput').fill('Polish this draft into a clear, concise prompt.');
     await page.locator('#micBtn').hover();
@@ -1102,6 +1329,39 @@ export const scenarios = [
   } },
   { id: 'queue-edit-stability', focus: '.compose-row', setup: queueStability },
   { id: 'queue-reset-wait', focus: '.compose-row', setup: queueReset },
+  { id: 'queue-resize', height: 900, focus: '.compose-row', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const turns = Array.from({ length: 12 }, (_, i) => ({ id: `q${i}`, modelId: 'claude-sonnet-5-5-high', text: `Queued prompt number ${i + 1}, long enough to be a real request`, attachments: [] }));
+    await send({ type: 'chatLoaded', chat: { id: 'queue-resize', modelId: 'claude-sonnet-5-5-high', messages: [], turnQueue: { turns, paused: true } } });
+    const strip = page.locator('.turn-queue-strip'), grip = page.locator('.queue-grip');
+    await grip.waitFor({ state: 'visible' });
+    const height = async () => (await strip.boundingBox()).height;
+    const drag = async dy => {
+      const box = await grip.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const view = page.viewportSize();
+      const to = Math.min(view.height - 2, Math.max(2, y + dy)); // the pointer stays inside the window, as a real one does
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, to, { steps: 6 }); await page.mouse.up();
+    };
+    await page.waitForTimeout(600); // the strip's entrance glide
+    const auto = await height();
+    await drag(-2000); // up as far as it goes: every prompt shows, or the window's limit
+    const tall = await height();
+    assert.ok(tall > auto, `pulling the edge up grows the queue (${auto} -> ${tall})`);
+    const sent = await page.evaluate(() => window.sent.findLast(m => m.type === 'setQueueHeight'));
+    assert.ok(sent && Math.abs(sent.height - tall) <= 2, 'the dragged height is sent to the host to be kept');
+    await drag(2000); // down as far as it goes: one prompt, fully visible
+    const small = await height(), first = await page.locator('.turn-queue-item').first().boundingBox();
+    const top = (await strip.boundingBox()).y;
+    assert.ok(small < auto, `pulling the edge down shrinks the queue (${auto} -> ${small})`);
+    assert.ok(first.y + first.height <= top + small + 1, 'the first prompt is fully visible at the smallest height');
+    assert.ok(small < first.height * 2 + 60, 'at the smallest height only one prompt shows');
+    await send({ type: 'queueHeight', height: tall }); // another window changed it
+    assert.ok(Math.abs(await height() - tall) <= 2, 'a height saved in another window applies here');
+    await grip.dblclick();
+    assert.ok(Math.abs(await height() - auto) <= 2, 'double-click returns to the automatic height');
+    assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'setQueueHeight').height), null);
+    await drag(-2000);
+  } },
   { id: 'queue-strip-dense', sidebar: true, focus: '.compose-row', setup: async page => {
     await applyIdePalette(page, IDE_PALETTES.light);
     const svg = color => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="${color}"/></svg>`)}`;
@@ -1211,6 +1471,65 @@ export const scenarios = [
     await page.locator('.chat-image-card.is-ready').nth(1).waitFor({ state: 'visible' });
     await page.waitForTimeout(120);
   } })),
+  { id: 'chat-image-file-previews', focus: '.image-lightbox-frame', setup: async page => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360">
+      <script>window.previewScriptRan = true</script>
+      <circle cx="180" cy="180" r="125" fill="none" stroke="#50617a" stroke-width="1.5" stroke-dasharray="3 7"/>
+      <path d="M180 82 278 180 180 278 82 180Z" fill="none" stroke="#657996" stroke-width="2"/>
+      <circle cx="180" cy="82" r="14" fill="#5960d4"/><circle cx="278" cy="180" r="14" fill="#16877d"/>
+      <circle cx="180" cy="278" r="14" fill="#5960d4"/><circle cx="82" cy="180" r="14" fill="#16877d"/>
+      <rect x="138" y="138" width="84" height="84" rx="24" fill="#24334e"/>
+      <path d="M151 180h14l10-18 12 36 9-18h13" fill="none" stroke="#74e9ca" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`;
+    const images = {
+      'out/signal.svg': ['image/svg+xml', Buffer.from(svg).toString('base64')],
+      'spinner.APNG': ['image/apng', 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAACAAAAAgAAAAAAAAAAAAEABQAA4wibPQAAABZJREFUeJxjlFzRzMDAwMTAwMDAwAAADvABSAf1jlgAAAAaZmNUTAAAAAEAAAACAAAAAgAAAAAAAAAAAAEABQAAeHtx6QAAABpmZEFUAAAAAnicY2yI+crAwMDEwMDAwMAAABWBAdW79ES1AAAAAElFTkSuQmCC'],
+      'palette.bmp': ['image/bmp', 'Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAADEDgAAxA4AAAAAAAAAAAAAg6gZg6gZAACDqBmDqBkAAA=='],
+      'favicon.ico': ['image/x-icon', 'AAABAAEAEBAAAAAAIABSAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgCAAAAkJFoNgAAABlJREFUeJxjlFzRzEAKYCJJ9aiGUQ1DSgMAEZoBZL+2yYUAAAAASUVORK5CYII='],
+    };
+    await page.route('http://127.0.0.1/spinner.APNG', route => route.fulfill({
+      contentType: 'application/octet-stream', headers: { 'X-Content-Type-Options': 'nosniff' },
+      body: Buffer.from(images['spinner.APNG'][1], 'base64'),
+    }));
+    await page.evaluate(images => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      let seen = window.sent.length;
+      setInterval(() => {
+        for (const { type, path, requestId } of window.sent.slice(seen)) {
+          if (type !== 'previewFile') continue;
+          const reply = { type: 'filePreview', requestId, path };
+          if (!images[path]) { post({ ...reply, error: 'File not found' }); continue; }
+          const [mime, data] = images[path];
+          post({ ...reply, kind: 'image', name: path.split('/').pop(), mime, uri: `data:${mime};base64,${data}` });
+        }
+        seen = window.sent.length;
+      }, 20);
+      post({ type: 'chatLoaded', chat: { id: 'image-file-previews', messages: [{ role: 'assistant', text: '![Missing image](out/missing.svg)\n\n[Signal flow](out/signal.svg), spinner.APNG, palette.bmp, favicon.ico, and `out/signal.svg:4`.' }] } });
+      post({ type: 'attachmentSaved', attachment: { name: 'spinner.APNG', mime: 'image/apng', path: 'spinner.APNG', uri: 'http://127.0.0.1/spinner.APNG' } });
+    }, images);
+    const badges = page.locator('.msg-body .file-badge');
+    const preview = page.locator('.image-lightbox-frame img');
+    await page.locator('.attachment-strip img').evaluate(img => img.decode());
+    await badges.getByText('Missing image').waitFor();
+    await badges.getByText('Signal flow').click();
+    await preview.evaluate(img => img.decode());
+    assert.equal(await preview.getAttribute('class'), 'attachment-svg-preview');
+    assert.equal(await page.evaluate(() => window.previewScriptRan), undefined);
+    const close = async () => {
+      await page.keyboard.press('Escape');
+      await preview.waitFor({ state: 'detached' });
+    };
+    await close();
+    await badges.filter({ hasText: ':4' }).click();
+    assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'openFile')?.line), 4);
+    for (const file of ['spinner.APNG', 'palette.bmp', 'favicon.ico']) {
+      await badges.getByText(file, { exact: true }).click();
+      await preview.evaluate(img => img.decode());
+      await close();
+    }
+    await badges.getByText('Signal flow').click();
+    await preview.evaluate(img => img.decode());
+  } },
   { id: 'pdf-file-links', setup: async page => {
     const text = 'Open [Review notes](<out/review notes.pdf>), `review.pdf`, `C:\\Project Files\\review.PDF`, or out/review.pdf.\n\n[Website](https://example.com/review.pdf)';
     await page.evaluate(text => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: { id: 'pdf-links', messages: [{ role: 'assistant', text }] } } })), text);
@@ -1262,6 +1581,42 @@ export const scenarios = [
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => window.sent.filter(message => message.type === 'openFile').at(-1).path), file);
   } },
+  { id: 'posix-file-uri-links', focus: '.image-context-menu', setup: async page => {
+    const text = [
+      'Rendered previews:',
+      '- Full screen: [v2-ready-full.png](file:///home/user/projects/Example%20App%20Linux/example-gui/prototypes/v2-ready-full.png)',
+      '- Open [oled-fillet.html](file:///home/user/projects/Example%20App%20Linux/example-gui/prototypes/oled-fillet.html) in your browser.',
+      '- Also check `v2-scanmove.png`, `oled-fillet.html`, ~/dev/app/index.html, and /tmp/shot.png.',
+    ].join('\n');
+    await page.evaluate(text => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: { id: 'posix-links', messages: [{ role: 'assistant', agent: 'gemini', text }] } } })), text);
+    const badges = page.locator('#transcript .file-badge');
+    await badges.first().waitFor();
+    assert.equal(await badges.count(), 6);
+    const paths = await badges.evaluateAll(els => els.map(el => el.dataset.path));
+    assert.deepEqual(paths, [
+      '/home/user/projects/Example App Linux/example-gui/prototypes/v2-ready-full.png',
+      '/home/user/projects/Example App Linux/example-gui/prototypes/oled-fillet.html',
+      'v2-scanmove.png',
+      'oled-fillet.html',
+      '~/dev/app/index.html',
+      '/tmp/shot.png',
+    ]);
+    await badges.nth(1).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'openFile').at(-1)), {
+      type: 'openFile',
+      path: '/home/user/projects/Example App Linux/example-gui/prototypes/oled-fillet.html',
+      line: null,
+    });
+    const menu = page.getByRole('menu', { name: 'Copy actions' });
+    await badges.first().click({ button: 'right' });
+    assert.equal(await menu.getByRole('menuitem', { name: 'Edit', exact: true }).count(), 0);
+    await badges.nth(1).click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'openFile')), {
+      type: 'openFile', path: paths[1], line: null, edit: true,
+    });
+    await badges.nth(1).click({ button: 'right' });
+  } },
   { id: 'attachment-previews', setup: attachmentPreviews },
   { id: 'attachment-image-actions', focus: '.image-context-menu', setup: async page => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#2b5b84"/><circle cx="32" cy="32" r="14" fill="#fff"/></svg>`;
@@ -1277,7 +1632,10 @@ export const scenarios = [
     }, files);
     const chips = page.locator('.msg-attachments .attachment-chip');
     await page.waitForFunction(() => [...document.querySelectorAll('.attachment-chip img')].every(img => img.complete && img.naturalWidth > 0));
-    assert.equal(await page.locator('.attachment-chip .attachment-download').count(), 0, 'chips must not show an inline download button');
+    assert.ok(await page.locator('.attachment-chip .attachment-download').count() >= 2, 'attachment chips show a simple download button');
+    await chips.nth(0).locator('.attachment-download').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'downloadAttachment').map(m => m.name)), ['image.png']);
+    await page.evaluate(() => { window.sent = []; });
     await chips.nth(0).click();
     await page.locator('.image-lightbox.is-open img').waitFor();
     const toolbarBox = await page.locator('.image-lightbox-toolbar').boundingBox();
@@ -1288,7 +1646,7 @@ export const scenarios = [
     await page.locator('.image-lightbox').waitFor({ state: 'detached' });
     await chips.nth(1).click({ button: 'right' });
     await page.locator('.image-context-menu').waitFor();
-    assert.deepEqual(await page.locator('.image-context-item').evaluateAll(els => els.map(el => el.dataset.action)), ['copy', 'download', 'rename']);
+    assert.deepEqual(await page.locator('.image-context-item').evaluateAll(els => els.map(el => el.dataset.action)), ['copy', 'download', 'reveal', 'rename']);
     await page.locator('.image-context-item[data-action="download"]').click();
     const downloads = await page.evaluate(() => window.sent.filter(m => m.type === 'downloadAttachment').map(m => m.name));
     assert.deepEqual(downloads, ['image.png', 'wordmark.png']);
@@ -1323,11 +1681,19 @@ export const scenarios = [
     await attachmentPreviews(page);
     const chip = page.locator('.msg-attachments .attachment-chip').last();
     await chip.click();
+    await page.locator('.image-lightbox.is-open .pdf-preview canvas').waitFor();
+    assert.equal(await page.locator('.image-lightbox-count').textContent(), '2 of 2');
+    await page.getByRole('button', { name: 'Open review.pdf in editor' }).click();
     assert.equal(await page.evaluate(() => window.sent.filter(message => message.type === 'openFile').at(-1).path), 'review.pdf');
-    assert.equal(await page.locator('.image-lightbox').count(), 0);
+    await page.keyboard.press('Escape');
+    await page.locator('.image-lightbox').waitFor({ state: 'detached' });
     const composerChip = page.locator('.attachment-strip .attachment-chip').last();
     await composerChip.focus(); await page.keyboard.press('Enter');
-    assert.equal(await page.evaluate(() => window.sent.filter(message => message.type === 'openFile').length), 2);
+    await page.locator('.image-lightbox.is-open .pdf-preview canvas').waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await page.locator('.image-lightbox.is-open img').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.image-lightbox').waitFor({ state: 'detached' });
   } },
   ...['light', 'dark'].map(theme => ({ id: `model-menu-queue-${theme}`, height: 1050, scope: '#modelMenu', setup: async page => {
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -1363,6 +1729,75 @@ export const scenarios = [
       copilot: { enabled: false, installed: false, auth: 'missing', note: '' },
     } } })));
     assert.equal(await page.locator('#settingsModal').innerText().then(text => text.includes('Use your existing account, or create one during sign-in.')), false);
+    assert.equal(await page.locator('#settingsModal .fs-modal-head h2').textContent(), 'Settings');
+    const layout = await page.locator('#settingsModal .fs-modal-sheet').evaluate(sheet => {
+      const nav = sheet.querySelector('.cs-tabs').getBoundingClientRect();
+      const card = sheet.querySelector('[data-role="providers"]').getBoundingClientRect();
+      return { wide: sheet.clientWidth >= 600, navTop: nav.top, cardTop: card.top, sideBySide: nav.right < card.left, fill: getComputedStyle(sheet).backgroundColor };
+    });
+    if (layout.wide) {
+      assert.equal(layout.sideBySide, true);
+      assert.ok(Math.abs(layout.navTop - layout.cardTop) < 1, 'Accounts navigation and the provider card start on the same row');
+    }
+    if (theme === 'dark') assert.equal(layout.fill, 'rgb(29, 29, 29)');
+  } })),
+  { id: 'settings-gemini-switching', height: 1400, focus: MODAL, scope: '.cs-provider[data-agent="gemini"]', setup: async page => {
+    await openSettings('general')(page);
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await post({ type: 'fleet', models: [], pinged: true, services: {}, clis: { gemini: { path: '/home/user/.local/bin/agy', version: '1.5.18' } } });
+    await post({ type: 'cliConnections', setupNeeded: false, checking: false,
+      profiles: { gemini: { active: 'a1', switching: true, accounts: [{ id: 'default', label: 'ettl' }, { id: 'a1', label: 'ettl3' }] } },
+      providers: { gemini: { enabled: true, installed: true, auth: 'connected', note: '' } } });
+    const state = page.locator('.cs-provider[data-agent="gemini"] .cs-state');
+    assert.equal(await state.textContent(), 'Checking account…');
+    assert.match(await state.getAttribute('class'), /\bis-busy\b/);
+    assert.equal(await page.locator('.cs-provider[data-agent="gemini"] .cs-accounts [aria-pressed="true"]').textContent(), 'ettl3', 'the new account shows as active at once');
+  } },
+  { id: 'settings-gemini-verify', height: 1400, focus: MODAL, scope: '.cs-provider[data-agent="gemini"]', setup: async page => {
+    await openSettings('general')(page);
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await post({ type: 'fleet', models: [], pinged: true, services: {}, clis: { gemini: { path: '/home/user/.local/bin/agy', version: '1.5.18' } } });
+    await post({ type: 'cliConnections', setupNeeded: false, checking: false,
+      profiles: { gemini: { active: 'a1', accounts: [{ id: 'default', label: 'ettl' }, { id: 'a1', label: 'ettl3' }] } },
+      providers: { gemini: { enabled: true, installed: true, auth: 'connected', note: '', unavailable: { kind: 'verify', reason: 'ettl3 needs verifying at Google.', detail: 'Google refuses every Antigravity request from ettl3 until it is verified.', url: 'https://accounts.google.com/x' } } } });
+    const card = page.locator('.cs-provider[data-agent="gemini"]');
+    assert.equal(await card.getByText('Try again').count(), 0);
+    await page.evaluate(() => { window.sent.length = 0; });
+    await card.getByText('Verify at Google').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'verifyAccount')), [{ type: 'verifyAccount', agent: 'gemini' }]);
+    await page.mouse.move(0, 0);
+  } },
+  ...['list', 'add', 'rename'].map(view => ({ id: `settings-gemini-accounts-${view}`, height: 1400, focus: MODAL, scope: '.cs-provider[data-agent="gemini"]', setup: async page => {
+    await openSettings('general')(page);
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await post({ type: 'fleet', models: [], pinged: true, services: {}, clis: { gemini: { path: '/home/user/.local/bin/agy', version: '1.5.18' } } });
+    const profiles = active => ({ gemini: { active, accounts: [{ id: 'default', label: 'Default' }, { id: 'a1', label: 'Personal' }, { id: 'a2', label: 'Work' }] } });
+    const connections = active => post({ type: 'cliConnections', setupNeeded: false, checking: false, profiles: profiles(active), providers: { gemini: { enabled: true, installed: true, auth: 'connected', note: '' } } });
+    await connections('a2');
+    const strip = page.locator('.cs-provider[data-agent="gemini"] .cs-accounts');
+    assert.deepEqual(await strip.locator('.cs-company:not(.is-add)').allInnerTexts(), ['Default', 'Personal', 'Work']);
+    assert.equal(await strip.locator('[aria-pressed="true"]').innerText(), 'Work');
+    await page.evaluate(() => { window.sent.length = 0; });
+    await strip.getByText('Personal').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'geminiAccount')), [{ type: 'geminiAccount', op: 'use', id: 'a1' }]);
+    assert.equal(await strip.locator('[aria-pressed="true"]').innerText(), 'Personal', 'the pill moves before the extension answers');
+    await strip.getByText('Rename', { exact: true }).click();
+    assert.equal(await strip.locator('input').inputValue(), 'Personal');
+    await strip.locator('input').fill('Day job');
+    await strip.getByText('Save', { exact: true }).click();
+    assert.deepEqual((await page.evaluate(() => window.sent.filter(m => m.type === 'geminiAccount'))).at(-1), { type: 'geminiAccount', op: 'rename', id: 'a1', label: 'Day job' });
+    await strip.getByText('+ Add account').click();
+    await strip.locator('input').fill('Side project');
+    await strip.getByText('Add & sign in').click();
+    assert.deepEqual((await page.evaluate(() => window.sent.filter(m => m.type === 'geminiAccount'))).at(-1), { type: 'geminiAccount', op: 'add', label: 'Side project' });
+    await connections('a2');
+    await strip.getByText('Remove', { exact: true }).click();
+    await strip.getByText('Confirm: sign this account out here').waitFor();
+    await connections('default');
+    assert.equal(await strip.getByText('Remove').count(), 0, 'the default sign-in has nothing to remove');
+    await connections('a2');
+    if (view === 'add') await strip.getByText('+ Add account').click();
+    if (view === 'rename') await strip.getByText('Work').dispatchEvent('dblclick');
   } })),
   ...['general', 'voice', 'remote', 'models'].map(tab => ({ id: `settings-${tab}`, height: 1400, focus: MODAL, setup: openSettings(tab) })),
   { id: 'settings-voice-local', height: 1400, focus: MODAL, scope: '[data-role=voiceEngine]', setup: async page => {
@@ -1394,6 +1829,22 @@ export const scenarios = [
     await page.locator('[data-role=voiceLocalInstall]').click();
     assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'installLocalStt' && m.model === 'small.en')));
   } },
+  { id: 'mail-and-calendar-links', focus: '.image-context-menu', setup: async page => {
+    const text = 'Contact [team@example.org](team@example.org) or open [Team review.ics](<out/Team review.ics>).';
+    await page.evaluate(text => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: {
+      id: 'mail-and-calendar', messages: [{ role: 'assistant', agent: 'codex', text }],
+    } } })), text);
+    const mail = page.getByRole('link', { name: 'team@example.org', exact: true });
+    await mail.click();
+    await mail.press('Enter');
+    await mail.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Compose email' }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'openUrl').map(m => m.url)),
+      Array(3).fill('mailto:team@example.org'));
+    await page.getByRole('button', { name: 'Team review.ics' }).click();
+    assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'openFile')?.path), 'out/Team review.ics');
+    await mail.click({ button: 'right' });
+  } },
   { id: 'settings-external-links', height: 1200, focus: '.cs-row:has([data-role=confirmExternalLinks])', setup: async page => {
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: {
       id: 'links', messages: [{ role: 'assistant', agent: 'codex', text: '[Docs](https://example.com/?a=1&b=2) and https://example.org' }],
@@ -1405,7 +1856,7 @@ export const scenarios = [
     assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'openUrl').map(m => m.url)), [
       'https://example.com/?a=1&b=2', 'https://example.org',
     ]);
-    await openSettings('general')(page);
+    await openSettings('chats')(page);
     const toggle = page.getByRole('switch', { name: 'Confirm external links' });
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     await toggle.press('Space');
@@ -1414,26 +1865,26 @@ export const scenarios = [
     await toggle.evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
   } },
   { id: 'settings-cli-telemetry', height: 1000, scope: '.cs-row:has([data-role=cliTelemetry])', focus: MODAL, setup: async page => {
-    await openSettings('general')(page);
+    await openSettings('developer')(page);
     const toggle = page.getByRole('switch', { name: 'CLI telemetry' });
     const fleet = services => page.evaluate(services => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services } })), services);
     await fleet({});
-    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     await toggle.press('Space');
-    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
-    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setCliTelemetry')), { type: 'setCliTelemetry', enabled: true });
-    await fleet({ cliTelemetry: true });
-    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
-    await toggle.click();
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setCliTelemetry')), { type: 'setCliTelemetry', enabled: false });
+    await fleet({ cliTelemetry: false });
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setCliTelemetry')), { type: 'setCliTelemetry', enabled: true });
     const agyConfigBtn = page.getByRole('button', { name: 'Open Agy /config' });
     await agyConfigBtn.click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'openAgyConfig')), { type: 'openAgyConfig' });
     await toggle.evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
   } },
   { id: 'settings-chat-names', height: 1400, scope: '.chat-names-picker', focus: MODAL, setup: async page => {
-    await openSettings('general')(page);
+    await openSettings('look')(page);
     const pill = name => page.locator(`.names-pill[data-names="${name}"]`);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: {} } })));
     await pill('agent').scrollIntoViewIfNeeded();
@@ -1448,7 +1899,7 @@ export const scenarios = [
     await pill('agent').evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
   } },
   { id: 'settings-completion-sound', height: 1400, scope: '[data-role=completionSound]', focus: MODAL, setup: async page => {
-    await openSettings('general')(page);
+    await openSettings('chats')(page);
     const sw = page.locator('[data-role=completionSound]');
     const fleet = services => page.evaluate(services => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services } })), services);
     await fleet({});
@@ -1463,7 +1914,7 @@ export const scenarios = [
     assert.equal(await sw.getAttribute('aria-checked'), 'false');
   } },
   { id: 'settings-cloud-warmup', height: 1400, scope: '[data-role=cloudWarmupPanel]', focus: '[data-role=cloudWarmupPanel]', setup: async page => {
-    await openSettings('general')(page);
+    await openSettings('usage')(page);
     assert.equal(await page.locator('[data-role=cloudWarmupEnabled]').getAttribute('aria-checked'), 'false');
     assert.equal(await page.locator('[data-role=cloudWarmupPanel]').isHidden(), true);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: { cloudWarmup: {
@@ -1497,10 +1948,13 @@ export const scenarios = [
     await page.getByRole('button', { name: 'Repair & sign in' }).click();
     assert.deepEqual(await page.evaluate(() => window.sent.at(-1)), { type: 'connectCli', agent: 'codex' });
   } },
-  { id: 'settings-search', height: 1400, scope: '.cs-settings-search', focus: '.cs-settings-search', setup: async page => {
+  { id: 'settings-search', height: 1400, scope: '.cs-settings-search-popup', focus: '.cs-settings-search-popup', setup: async page => {
     await openSettings('general')(page);
+    const navigation = page.locator('#settingsModal .cs-tabs');
+    const before = await navigation.evaluate(el => el.offsetTop);
     await page.getByRole('combobox', { name: 'Search settings' }).fill('hotkey');
     await page.getByRole('option', { name: 'Dictation hotkey Voice', exact: true }).waitFor();
+    assert.equal(await navigation.evaluate(el => el.offsetTop), before, 'results float over settings without shifting the navigation');
   } },
   { id: 'settings-search-jump', height: 1400, scope: '.cs-search-target', focus: MODAL, setup: async page => {
     await openSettings('general')(page);
@@ -1513,7 +1967,7 @@ export const scenarios = [
     await page.waitForTimeout(400);
   } },
   ...['collapsed', 'expanded', 'empty'].map(state => ({ id: `settings-project-icons-${state}`, height: 1400, focus: MODAL, setup: async page => {
-    await openSettings('general')(page);
+    await openSettings('look')(page);
     await page.evaluate(empty => window.dispatchEvent(new MessageEvent('message', { data: { type: 'projectIcons', projects: empty ? [] : [
       { id: 'clanker', name: 'Clanker Controller', root: 'C:/projects/clanker' },
       { id: 'visor', name: 'Visor', root: 'C:/projects/visor', icon: 'public/favicon.svg', iconUri: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Cpath d="m4 5 8 14 8-14" fill="none" stroke="%238ab4ff" stroke-width="3"/%3E%3C/svg%3E' },
@@ -1809,14 +2263,24 @@ export const scenarios = [
     await send({ type: 'tool_end', toolId: 'r1', output: 'ok', agent: 'gemini' });
     await send({ type: 'tool_start', toolId: 'r2', name: 'read_file', command: 'ai-chat-panel/media/style.css', agent: 'gemini' });
     await send({ type: 'tool_end', toolId: 'r2', output: 'ok', agent: 'gemini' });
-    await send({ type: 'tool_start', toolId: 'u1', name: 'update_steps', command: 'Refine nested thought-step styles (2/4)', agent: 'gemini' });
-    await send({ type: 'tool_end', toolId: 'u1', output: '✓ Update thought and tool bundling logic\n▸ Refine nested thought-step styles\n○ Update and add UI verification tests\n○ Verify tests and inspect screenshots', agent: 'gemini' });
+    await send({ type: 'tool_start', toolId: 'u1', name: 'update_steps', command: 'Refine nested thought-step styles (1/4)', agent: 'gemini' });
+    await send({ type: 'tool_end', toolId: 'u1', output: '▸ Update thought and tool bundling logic\n○ Refine nested thought-step styles\n○ Update and add UI verification tests\n○ Verify tests and inspect screenshots', agent: 'gemini' });
+    await send({ type: 'tool_start', toolId: 'u2', name: 'update_steps', command: 'Refine nested thought-step styles (2/4)', agent: 'gemini' });
+    await send({ type: 'tool_end', toolId: 'u2', output: '✓ Update thought and tool bundling logic\n▸ Refine nested thought-step styles\n○ Update and add UI verification tests\n○ Verify tests and inspect screenshots', agent: 'gemini' });
     await send({ type: 'tool_start', toolId: 'e1', name: 'edit_file', command: 'ai-chat-panel/media/style.css', agent: 'gemini' });
     await send({ type: 'tool_end', toolId: 'e1', output: 'done', agent: 'gemini' });
     await page.waitForTimeout(450);
     assert.equal(await page.locator('.thought-fold').first().evaluate(el => el.open), false);
-    assert.equal(await page.locator('.tool-card.tool-todo').first().evaluate(el => el.open), true);
-    assert.equal(await page.locator('.tool-card.tool-todo .todo-step.is-active').count(), 1);
+    const todos = page.locator('.tool-card.tool-todo');
+    assert.equal(await todos.count(), 2);
+    assert.equal(await todos.last().evaluate(el => el.open), true);
+    assert.equal(await todos.last().locator('.todo-step.is-active').count(), 1);
+    await send({ type: 'detailLevel', level: 1 });
+    assert.equal(await todos.first().isVisible(), false, 'L1 hides earlier update_steps calls');
+    assert.equal(await todos.last().isVisible(), true, 'L1 keeps the latest update_steps checklist visible');
+    assert.equal(await page.locator('.tool-card:not(.tool-todo)').last().isVisible(), false, 'L1 hides ordinary tool calls');
+    assert.equal(await page.locator('.work-summary').first().isVisible(), false, 'L1 hides folded step bundles');
+    await send({ type: 'detailLevel', level: 3 });
   } },
   // Halo, the minimal look (aiChatPanel.appearance = 'halo', media/halo.css and halo.js). Each one switches live, the way the
   // host does when the setting changes, so the switch itself is covered too. The whole matrix also runs in Halo with
@@ -1908,7 +2372,7 @@ export const scenarios = [
   } },
   { id: 'halo-settings-look', sidebar: true, focus: MODAL, setup: async page => {
     await toHalo(page);
-    await openSettings('general')(page);
+    await openSettings('look')(page);
     await page.locator('#settingsModal:not([hidden]) .look-pill').first().waitFor();
     await page.locator('.look-pill[data-look="clanker"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'setAppearance').at(-1)), { type: 'setAppearance', appearance: 'clanker' });

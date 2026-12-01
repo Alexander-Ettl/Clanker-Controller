@@ -1,0 +1,947 @@
+/* Inline media players and compact document peeks for AI-sent audio, video, PDF, and CSV/TSV files.
+   Built with zero dependencies on top of browser <audio>/<video>, Web Audio waveform decoding,
+   and the already-bundled PDF.js and table viewers. */
+(() => {
+  'use strict';
+
+  const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac']);
+  const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv']);
+  const PDF_EXTS = new Set(['pdf']);
+  const TABLE_EXTS = new Set(['csv', 'tsv']);
+  const CAD_EXTS = new Set([
+    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg',
+    'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr',
+    'drl', 'xln', 'pos',
+  ]);
+
+  const AUDIO_SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+  const VIDEO_SPEEDS = [1, 1.5, 2, 0.5];
+  const WAVE_BARS = 72;
+
+  const svg = (body) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const ICONS = {
+    play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4c0-.65.72-1.04 1.27-.69l6.7 4.26a.82.82 0 0 1 0 1.38l-6.7 4.26A.82.82 0 0 1 5 11.92V3.4Z"/></svg>',
+    pause: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3.25" width="3" height="9.5" rx="1"/><rect x="9" y="3.25" width="3" height="9.5" rx="1"/></svg>',
+    volume: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>'),
+    muted: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="m11 6 3 4m0-4-3 4"/>'),
+    loop: svg('<path d="M11.5 3.5H5.25A2.75 2.75 0 0 0 2.5 6.25v.5"/><path d="m10 2 1.75 1.5L10 5"/><path d="M4.5 12.5h6.25a2.75 2.75 0 0 0 2.75-2.75v-.5"/><path d="m6 14-1.75-1.5L6 11"/>'),
+    expand: svg('<path d="M9.75 2.75h3.5v3.5M6.25 13.25h-3.5v-3.5M13.25 2.75 9 7M2.75 13.25 7 9"/>'),
+    download: svg('<path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M3.25 12.75h9.5"/>'),
+    popout: svg('<path d="M6.5 3.5H3.75a1 1 0 0 0-1 1v7.75a1 1 0 0 0 1 1h7.75a1 1 0 0 0 1-1V9.5"/><path d="M9 2.75h4.25V7M7 9l6.25-6.25"/>'),
+    pip: svg('<rect x="2" y="3" width="12" height="10" rx="1.6"/><rect x="7.5" y="7.5" width="4.75" height="3.75" rx="0.8" fill="currentColor" stroke="none"/>'),
+    markup: svg('<path d="M10.5 3.5l2 2M3 13l.7-2.8 7-7 2.1 2.1-7 7L3 13z"/>'),
+    camera: svg('<path d="M2.2 5.4A1.5 1.5 0 0 1 3.7 3.9h1.4l.9-1.4h4l.9 1.4h1.4a1.5 1.5 0 0 1 1.5 1.5v6.4a1.5 1.5 0 0 1-1.5 1.5H3.7a1.5 1.5 0 0 1-1.5-1.5z"/><circle cx="8" cy="8.6" r="2.4"/>'),
+    reply: svg('<path d="M6.5 4.25 2.75 8l3.75 3.75"/><path d="M3 8h6.25a4 4 0 0 1 4 4v.75"/>'),
+    close: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+  };
+
+  function kindForExt(ext) {
+    const clean = String(ext || '').replace(/^\./, '').toLowerCase();
+    if (AUDIO_EXTS.has(clean)) return 'audio';
+    if (VIDEO_EXTS.has(clean)) return 'video';
+    if (PDF_EXTS.has(clean)) return 'pdf';
+    if (/^(?:docx?|xlsx?|pptx)$/.test(clean)) return 'office';
+    if (TABLE_EXTS.has(clean)) return 'table';
+    if (CAD_EXTS.has(clean)) return 'cad';
+    return null;
+  }
+
+  function formatTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+    const whole = Math.floor(seconds);
+    const h = Math.floor(whole / 3600);
+    const m = Math.floor((whole % 3600) / 60);
+    const s = String(whole % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+  }
+
+  function formatTimePrecise(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00.0';
+    const tenths = Math.round(seconds * 10);
+    const whole = Math.floor(tenths / 10);
+    const frac = tenths % 10;
+    return `${formatTime(whole)}.${frac}`;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1048576) return `${Math.round(n / 1024)} KB`;
+    return `${(n / 1048576).toFixed(1)} MB`;
+  }
+
+  /** Downsample raw PCM channel samples into normalized [0.12..1.0] peak bars for waveform rendering. */
+  function computePeaks(samples, barCount = WAVE_BARS) {
+    const count = Math.max(8, Math.min(256, Math.round(Number(barCount) || WAVE_BARS)));
+    const out = new Array(count).fill(0.18);
+    if (!samples || !samples.length) return out;
+    const len = samples.length;
+    const blockSize = Math.max(1, Math.floor(len / count));
+    const stride = Math.max(1, Math.floor(blockSize / 64));
+    let maxPeak = 0;
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor((i * len) / count);
+      const end = Math.min(len, Math.max(start + 1, Math.floor(((i + 1) * len) / count)));
+      let peak = 0;
+      for (let j = start; j < end; j += stride) {
+        const amp = Math.abs(samples[j]);
+        if (amp > peak) peak = amp;
+      }
+      out[i] = peak;
+      if (peak > maxPeak) maxPeak = peak;
+    }
+    const norm = maxPeak > 1e-4 ? maxPeak : 1;
+    for (let i = 0; i < count; i++) {
+      out[i] = Number(Math.max(0.12, Math.min(1, out[i] / norm)).toFixed(3));
+    }
+    return out;
+  }
+
+  function fallbackPeaks(seedText = '', barCount = WAVE_BARS) {
+    let h = 2166136261;
+    for (let i = 0; i < seedText.length; i++) h = Math.imul(h ^ seedText.charCodeAt(i), 16777619);
+    const out = new Array(barCount);
+    for (let i = 0; i < barCount; i++) {
+      h = Math.imul(h ^ (i + 17), 16777619);
+      const env = 0.45 + 0.55 * Math.sin(((i + 1) / (barCount + 1)) * Math.PI);
+      const jitter = ((h >>> 0) % 1000) / 1000;
+      out[i] = Number(Math.max(0.16, Math.min(0.95, env * (0.35 + jitter * 0.65))).toFixed(3));
+    }
+    return out;
+  }
+
+  const peakCache = new Map();
+  function decodeWaveform(uri, barCount = WAVE_BARS) {
+    if (!uri || typeof fetch !== 'function') return Promise.resolve(null);
+    const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    if (!AudioCtx) return Promise.resolve(null);
+    const key = `${barCount}:${uri}`;
+    if (!peakCache.has(key)) {
+      const job = (async () => {
+        let ctx = null;
+        try {
+          const res = await fetch(uri);
+          const buf = await res.arrayBuffer();
+          ctx = new AudioCtx();
+          const audioBuf = await ctx.decodeAudioData(buf.slice(0));
+          const ch0 = audioBuf.getChannelData(0);
+          return computePeaks(ch0, barCount);
+        } catch {
+          return null;
+        } finally {
+          if (ctx?.close) void ctx.close().catch(() => {});
+        }
+      })();
+      peakCache.set(key, job);
+      if (peakCache.size > 32) peakCache.delete(peakCache.keys().next().value);
+    }
+    return peakCache.get(key);
+  }
+
+  function parseTableSnippet(text, name = '', { maxRows = 4, maxCols = 6 } = {}) {
+    const raw = String(text || '').replace(/^\uFEFF/, '');
+    if (!raw.trim()) return null;
+    const firstLine = raw.slice(0, raw.search(/\r|\n|$/));
+    const count = (ch) => firstLine.split(ch).length - 1;
+    const delimiter = /\.tsv$/i.test(name) ? '\t' : count(';') > count(',') && count(';') >= count('\t') ? ';' : count('\t') > count(',') ? '\t' : ',';
+    const rows = [];
+    let row = [], field = '', quoted = false, totalRows = 0;
+    const pushField = () => { row.push(field); field = ''; };
+    const pushRow = () => {
+      pushField();
+      if (row.some((cell) => cell !== '')) {
+        totalRows += 1;
+        if (rows.length < maxRows) rows.push(row);
+      }
+      row = [];
+    };
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (quoted) {
+        if (ch === '"') { if (raw[i + 1] === '"') { field += '"'; i += 1; } else quoted = false; }
+        else field += ch;
+      } else if (ch === '"' && field === '') quoted = true;
+      else if (ch === delimiter) pushField();
+      else if (ch === '\n') pushRow();
+      else if (ch === '\r') { if (raw[i + 1] === '\n') i += 1; pushRow(); }
+      else field += ch;
+    }
+    if (field !== '' || row.length) pushRow();
+    if (!rows.length) return null;
+    const totalCols = Math.max(...rows.map((r) => r.length));
+    const header = rows[0].slice(0, maxCols);
+    const body = rows.slice(1).map((r) => header.map((_, idx) => r[idx] ?? ''));
+    return {
+      header,
+      body,
+      totalRows: Math.max(0, totalRows - 1),
+      totalCols,
+      clippedCols: totalCols > maxCols,
+      clippedRows: totalRows - 1 > body.length,
+    };
+  }
+
+  const activePlayers = new Set();
+  function pauseOthers(activeEl) {
+    for (const media of activePlayers) {
+      if (!media.isConnected) { activePlayers.delete(media); continue; }
+      if (media !== activeEl && !media.paused) media.pause();
+    }
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function iconBtn(cls, label, iconHtml, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = cls;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = iconHtml;
+    if (onClick) btn.addEventListener('click', (event) => { event.stopPropagation(); onClick(btn, event); });
+    return btn;
+  }
+
+  const SKEL_ICONS = {
+    cad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4z"/><path d="M12 12 20 7.4M12 12 4 7.4M12 12v9.2"/></svg>',
+    video: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.5 6.4c0-.9.98-1.45 1.76-.98l8.8 5.6c.72.46.72 1.5 0 1.96l-8.8 5.6c-.78.47-1.76-.08-1.76-.98V6.4z"/></svg>',
+  };
+  const AUDIO_SKEL_BARS = [34, 62, 48, 86, 54, 96, 42, 74, 90, 58, 44, 78, 66, 92, 50, 70, 84, 40, 60, 76, 46, 56, 36, 48];
+
+  function skelActions(count) {
+    const actions = el('div', 'media-actions media-skel-actions');
+    actions.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < count; i++) actions.append(el('span', 'media-skel-dot'));
+    return actions;
+  }
+
+  function skelHead(shown, { badgeText = '', actionCount = 2 } = {}) {
+    const head = el('div', 'chat-media-head');
+    if (badgeText) head.append(el('span', 'cad-format-badge', badgeText));
+    const title = el('span', 'chat-media-name', shown);
+    title.title = shown;
+    const meta = el('span', 'media-skel-bar media-skel-meta');
+    meta.setAttribute('aria-hidden', 'true');
+    head.append(title, meta, skelActions(actionCount));
+    return head;
+  }
+
+  function buildSkeletonChildren({ shown, ext, kind }) {
+    if (kind === 'cad') {
+      const format = (typeof window !== 'undefined' && window.cadParsers?.formatLabel)
+        ? window.cadParsers.formatLabel(ext)
+        : String(ext || 'CAD').toUpperCase();
+      const head = skelHead(shown, { badgeText: format, actionCount: 3 });
+      const stage = el('div', 'media-skel-stage is-cad');
+      stage.setAttribute('aria-hidden', 'true');
+      const hud = el('div', 'media-skel-hud');
+      const hudLeft = el('span', 'media-skel-pill is-wide');
+      const hudRight = el('span', 'media-skel-pill');
+      hud.append(hudLeft, hudRight);
+      const glyph = el('span', 'media-skel-glyph');
+      glyph.innerHTML = SKEL_ICONS.cad;
+      stage.append(hud, glyph);
+      const footer = el('div', 'media-skel-footer');
+      footer.setAttribute('aria-hidden', 'true');
+      footer.append(el('span', 'media-skel-pill is-assembly'), el('span', 'media-skel-bar is-hint'));
+      return [head, stage, footer];
+    }
+    if (kind === 'video') {
+      const head = skelHead(shown, { actionCount: 2 });
+      const stage = el('div', 'media-skel-stage is-video');
+      stage.setAttribute('aria-hidden', 'true');
+      const playBadge = el('span', 'media-skel-play-badge');
+      playBadge.innerHTML = SKEL_ICONS.video;
+      stage.append(playBadge);
+      const controls = el('div', 'media-skel-controls');
+      controls.setAttribute('aria-hidden', 'true');
+      controls.append(el('span', 'media-skel-dot'), el('span', 'media-skel-bar is-seek'), el('span', 'media-skel-bar is-time'));
+      return [head, stage, controls];
+    }
+    if (kind === 'audio') {
+      const play = el('span', 'media-skel-play');
+      play.setAttribute('aria-hidden', 'true');
+      const main = el('div', 'media-audio-main');
+      const top = el('div', 'media-audio-top');
+      const title = el('span', 'chat-media-name', shown);
+      title.title = shown;
+      top.append(title, el('span', 'media-skel-bar media-skel-meta'), skelActions(2));
+      const row = el('div', 'media-scrub-row is-waveform');
+      row.setAttribute('aria-hidden', 'true');
+      const wave = el('div', 'media-skel-wave');
+      for (const h of AUDIO_SKEL_BARS) {
+        const bar = el('span', 'media-skel-wave-bar');
+        bar.style.setProperty('--h', `${h}%`);
+        wave.append(bar);
+      }
+      row.append(wave, el('span', 'media-skel-bar is-time'));
+      main.append(top, row);
+      return [play, main];
+    }
+    if (kind === 'pdf' || kind === 'office') {
+      const format = kind === 'office' ? String(ext || 'DOC').toUpperCase() : 'PDF';
+      const thumb = el('span', 'chat-pdf-thumb is-skel');
+      thumb.setAttribute('aria-hidden', 'true');
+      thumb.append(el('span', 'chat-pdf-badge', format));
+      const info = el('div', 'chat-pdf-info is-skel');
+      const title = el('span', 'chat-media-name', shown);
+      title.title = shown;
+      const meta = el('span', 'media-skel-bar is-doc-meta');
+      meta.setAttribute('aria-hidden', 'true');
+      info.append(title, meta);
+      return [thumb, info, skelActions(2)];
+    }
+    if (kind === 'table') {
+      const head = skelHead(shown, { actionCount: 2 });
+      const body = el('div', 'media-skel-table');
+      body.setAttribute('aria-hidden', 'true');
+      const widths = [
+        [24, 22, 16, 18],
+        [28, 18, 14, 16],
+        [20, 24, 15, 14],
+        [26, 20, 13, 18],
+      ];
+      widths.forEach((cols, rIdx) => {
+        const row = el('div', `media-skel-trow${rIdx === 0 ? ' is-head' : ''}`);
+        for (const w of cols) {
+          const cell = el('span', 'media-skel-bar');
+          cell.style.setProperty('--w', `${w}%`);
+          row.append(cell);
+        }
+        body.append(row);
+      });
+      return [head, body];
+    }
+    return [skelHead(shown, { actionCount: 2 })];
+  }
+
+  function buildCard({ file, ext, label, kind }) {
+    const shown = label || String(file || '').split(/[\\/]/).pop() || file;
+    const card = el('div', `chat-media-card is-${kind} is-loading`);
+    card.dataset.path = file;
+    card.dataset.label = shown;
+    card.dataset.ext = ext;
+    card.dataset.mediaKind = kind;
+    card.setAttribute('aria-busy', 'true');
+    card.append(...buildSkeletonChildren({ shown, ext, kind }));
+    return card;
+  }
+
+  function wireMediaTransport(media, { playBtn, seek, timeEl, speedBtn, speeds, loopBtn, muteBtn, onPlayChange, onTimeSync }) {
+    activePlayers.add(media);
+    let speedIdx = 0;
+    let scrubbing = false;
+    const syncTime = () => {
+      const cur = media.currentTime || 0;
+      const dur = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
+      timeEl.textContent = dur ? `${formatTime(cur)} / ${formatTime(dur)}` : formatTime(cur);
+      if (!scrubbing && seek) {
+        const pct = dur ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+        seek.value = String(Math.round(pct * 10));
+        seek.style.setProperty('--p', `${pct.toFixed(2)}%`);
+      }
+      onTimeSync?.(cur, dur);
+    };
+    const syncPlay = () => {
+      const playing = !media.paused && !media.ended;
+      playBtn.innerHTML = playing ? ICONS.pause : ICONS.play;
+      playBtn.title = playing ? 'Pause' : 'Play';
+      playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+      playBtn.classList.toggle('is-playing', playing);
+      onPlayChange?.(playing);
+    };
+    const togglePlay = () => {
+      if (media.paused || media.ended) {
+        pauseOthers(media);
+        void media.play().catch(() => {});
+      } else {
+        media.pause();
+      }
+    };
+    playBtn.addEventListener('click', (event) => { event.stopPropagation(); togglePlay(); });
+    if (seek) {
+      seek.addEventListener('input', () => {
+        scrubbing = true;
+        const pct = Number(seek.value) / 10;
+        seek.style.setProperty('--p', `${pct.toFixed(2)}%`);
+        if (Number.isFinite(media.duration) && media.duration > 0) {
+          media.currentTime = (pct / 100) * media.duration;
+          timeEl.textContent = `${formatTime(media.currentTime)} / ${formatTime(media.duration)}`;
+          onTimeSync?.(media.currentTime, media.duration);
+        }
+      });
+      seek.addEventListener('change', () => { scrubbing = false; syncTime(); });
+    }
+    speedBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      speedIdx = (speedIdx + 1) % speeds.length;
+      const rate = speeds[speedIdx];
+      media.playbackRate = rate;
+      speedBtn.textContent = `${rate}×`;
+      speedBtn.classList.toggle('is-active', rate !== 1);
+      speedBtn.title = `Playback speed (${rate}×)`;
+    });
+    loopBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      media.loop = !media.loop;
+      loopBtn.setAttribute('aria-pressed', String(media.loop));
+      loopBtn.classList.toggle('is-active', media.loop);
+    });
+    muteBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      media.muted = !media.muted;
+      muteBtn.innerHTML = media.muted ? ICONS.muted : ICONS.volume;
+      muteBtn.setAttribute('aria-pressed', String(media.muted));
+      muteBtn.title = media.muted ? 'Unmute' : 'Mute';
+      muteBtn.classList.toggle('is-active', media.muted);
+    });
+    media.addEventListener('loadedmetadata', syncTime);
+    media.addEventListener('durationchange', syncTime);
+    media.addEventListener('timeupdate', syncTime);
+    media.addEventListener('play', () => { pauseOthers(media); syncPlay(); });
+    media.addEventListener('pause', syncPlay);
+    media.addEventListener('ended', () => { syncPlay(); syncTime(); });
+    syncPlay();
+    syncTime();
+    return { togglePlay, syncTime };
+  }
+
+  function renderAudio(card, reply, { openFile, onDownload, onAnswerRange, onExpand }) {
+    const name = card.dataset.label || reply.name || 'Audio';
+    const filePath = reply.path || card.dataset.path;
+    const audio = document.createElement('audio');
+    audio.preload = 'metadata';
+    audio.src = reply.uri;
+
+    const playBtn = iconBtn('media-play', 'Play', ICONS.play);
+    const main = el('div', 'media-audio-main');
+    const top = el('div', 'media-audio-top');
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
+    const actions = el('div', 'media-actions');
+    const speedBtn = el('button', 'media-pill media-speed', '1×');
+    speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
+    const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);
+    loopBtn.setAttribute('aria-pressed', 'false');
+    const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
+    muteBtn.setAttribute('aria-pressed', 'false');
+    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
+    actions.append(speedBtn, loopBtn, muteBtn);
+    if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
+    if (onExpand) actions.append(iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
+      audio.pause();
+      onExpand();
+    }));
+    actions.append(popout);
+    top.append(title, meta, actions);
+
+    // Interactive waveform + drag-to-select time range (click to seek, drag to pick a range → Answer).
+    const row = el('div', 'media-scrub-row is-waveform');
+    const waveWrap = el('div', 'media-wave-wrap');
+    waveWrap.title = 'Click to seek · Drag to select a range and Answer';
+    const waveCanvas = document.createElement('canvas');
+    waveCanvas.className = 'media-wave-canvas';
+    waveCanvas.setAttribute('aria-hidden', 'true');
+    const seek = document.createElement('input');
+    seek.type = 'range'; seek.className = 'media-seek media-seek-sr'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
+    seek.setAttribute('aria-label', `Seek ${name}`);
+    waveWrap.append(waveCanvas, seek);
+    const timeEl = el('span', 'media-time', '0:00');
+    row.append(waveWrap, timeEl);
+
+    const rangeBar = el('div', 'media-range-bar');
+    rangeBar.hidden = true;
+    const rangeLabel = el('span', 'media-range-label');
+    const rangePlayBtn = iconBtn('media-range-btn media-range-play', 'Play selected range', ICONS.play);
+    const rangeAnswerBtn = el('button', 'media-range-answer');
+    rangeAnswerBtn.type = 'button';
+    rangeAnswerBtn.innerHTML = `${ICONS.reply}<span>Answer</span>`;
+    rangeAnswerBtn.title = 'Quote this audio time range in your reply';
+    const rangeClearBtn = iconBtn('media-range-btn media-range-clear', 'Clear range selection', ICONS.close);
+    rangeBar.append(rangeLabel, rangePlayBtn, rangeAnswerBtn, rangeClearBtn);
+
+    main.append(top, row, rangeBar);
+    card.replaceChildren(audio, playBtn, main);
+
+    let peaks = fallbackPeaks(name, WAVE_BARS);
+    let selA = null, selB = null; // normalized [0..1]
+    let dragging = false, dragOriginX = 0, dragOriginFrac = 0, dragMoved = false;
+    let playingRange = false;
+    let rafId = 0;
+
+    const getSelection = () => {
+      if (selA == null || selB == null) return null;
+      const a = Math.min(selA, selB), b = Math.max(selA, selB);
+      return (b - a) >= 0.015 ? [a, b] : null;
+    };
+    const getDuration = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0);
+
+    const drawWave = () => {
+      const rect = waveWrap.getBoundingClientRect();
+      const cssW = Math.max(80, Math.round(rect.width || 240));
+      const cssH = Math.max(24, Math.round(rect.height || 30));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (waveCanvas.width !== cssW * dpr || waveCanvas.height !== cssH * dpr) {
+        waveCanvas.width = cssW * dpr;
+        waveCanvas.height = cssH * dpr;
+      }
+      const ctx = waveCanvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      const cs = getComputedStyle(card);
+      const accent = cs.getPropertyValue('--accent').trim() || '#ff6d3f';
+      const inkRgb = cs.getPropertyValue('--ink').trim() || '255 255 255';
+      const dur = getDuration();
+      const progress = dur ? Math.max(0, Math.min(1, (audio.currentTime || 0) / dur)) : 0;
+      const sel = getSelection();
+
+      if (sel) {
+        const sx = sel[0] * cssW;
+        const sw = Math.max(2, (sel[1] - sel[0]) * cssW);
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = 0.16;
+        ctx.fillRect(sx, 1, sw, cssH - 2);
+        ctx.globalAlpha = 0.9;
+        ctx.fillRect(sx, 1, 1.5, cssH - 2);
+        ctx.fillRect(sx + sw - 1.5, 1, 1.5, cssH - 2);
+        ctx.globalAlpha = 1;
+      }
+
+      const n = peaks.length;
+      const step = cssW / n;
+      const barW = Math.max(1.5, Math.min(3, step * 0.56));
+      const midY = cssH / 2;
+      const maxH = cssH - 6;
+
+      for (let i = 0; i < n; i++) {
+        const frac = (i + 0.5) / n;
+        const h = Math.max(3, peaks[i] * maxH);
+        const x = i * step + (step - barW) / 2;
+        const y = midY - h / 2;
+        const inSel = sel && frac >= sel[0] && frac <= sel[1];
+        const played = frac <= progress;
+        if (inSel) {
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = played ? 1 : 0.78;
+        } else if (played) {
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = 0.92;
+        } else {
+          ctx.fillStyle = `rgb(${inkRgb} / 0.24)`;
+          ctx.globalAlpha = 1;
+        }
+        ctx.beginPath();
+        const r = Math.min(barW / 2, h / 2);
+        if (ctx.roundRect) ctx.roundRect(x, y, barW, h, r);
+        else ctx.rect(x, y, barW, h);
+        ctx.fill();
+      }
+
+      if (dur && progress > 0) {
+        const px = Math.max(1, Math.min(cssW - 1, progress * cssW));
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = `rgb(${inkRgb} / 0.85)`;
+        ctx.fillRect(px - 0.75, 1, 1.5, cssH - 2);
+      }
+      ctx.restore();
+    };
+
+    const syncRangeUi = () => {
+      const sel = getSelection();
+      const dur = getDuration();
+      card.classList.toggle('has-range', Boolean(sel));
+      if (!sel) {
+        rangeBar.hidden = true;
+        playingRange = false;
+        drawWave();
+        return;
+      }
+      const startSec = dur ? sel[0] * dur : 0;
+      const endSec = dur ? sel[1] * dur : 0;
+      const span = Math.max(0, endSec - startSec);
+      rangeLabel.textContent = dur
+        ? `${formatTimePrecise(startSec)} – ${formatTimePrecise(endSec)} · ${span.toFixed(1)}s`
+        : `${Math.round(sel[0] * 100)}% – ${Math.round(sel[1] * 100)}%`;
+      rangeBar.hidden = false;
+      drawWave();
+    };
+
+    const clearSelection = () => {
+      selA = null; selB = null; playingRange = false;
+      syncRangeUi();
+    };
+
+    const emitAnswerRange = () => {
+      const sel = getSelection();
+      if (!sel || !onAnswerRange) return;
+      const dur = getDuration();
+      const start = dur ? sel[0] * dur : 0;
+      const end = dur ? sel[1] * dur : 0;
+      onAnswerRange({ path: filePath, name, start, end, duration: dur, startPct: sel[0], endPct: sel[1] });
+    };
+
+    const fracFromEvent = (event) => {
+      const rect = waveWrap.getBoundingClientRect();
+      if (!rect.width) return 0;
+      return Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    };
+
+    waveWrap.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || event.target === seek) return;
+      event.preventDefault();
+      event.stopPropagation();
+      waveWrap.setPointerCapture?.(event.pointerId);
+      dragging = true;
+      dragMoved = false;
+      dragOriginX = event.clientX;
+      dragOriginFrac = fracFromEvent(event);
+    });
+
+    waveWrap.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      const frac = fracFromEvent(event);
+      if (!dragMoved && Math.abs(event.clientX - dragOriginX) >= 5) {
+        dragMoved = true;
+        selA = dragOriginFrac;
+      }
+      if (dragMoved) {
+        selB = frac;
+        syncRangeUi();
+      }
+    });
+
+    const endDrag = (event) => {
+      if (!dragging) return;
+      dragging = false;
+      const frac = fracFromEvent(event);
+      if (dragMoved) {
+        selB = frac;
+        const sel = getSelection();
+        if (!sel) clearSelection();
+        else {
+          const dur = getDuration();
+          if (dur) audio.currentTime = sel[0] * dur;
+          syncRangeUi();
+        }
+      } else {
+        const dur = getDuration();
+        if (dur) {
+          audio.currentTime = frac * dur;
+          playingRange = false;
+        }
+        drawWave();
+      }
+    };
+    waveWrap.addEventListener('pointerup', endDrag);
+    waveWrap.addEventListener('pointercancel', endDrag);
+
+    rangePlayBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const sel = getSelection();
+      const dur = getDuration();
+      if (!sel || !dur) return;
+      playingRange = true;
+      audio.currentTime = sel[0] * dur;
+      pauseOthers(audio);
+      void audio.play().catch(() => {});
+    });
+    rangeAnswerBtn.addEventListener('click', (event) => { event.stopPropagation(); emitAnswerRange(); });
+    rangeClearBtn.addEventListener('click', (event) => { event.stopPropagation(); clearSelection(); });
+
+    const tick = () => {
+      rafId = 0;
+      if (!card.isConnected) return;
+      const sel = getSelection();
+      const dur = getDuration();
+      if (playingRange && sel && dur && audio.currentTime >= sel[1] * dur) {
+        if (audio.loop) audio.currentTime = sel[0] * dur;
+        else { audio.pause(); audio.currentTime = sel[0] * dur; playingRange = false; }
+      }
+      drawWave();
+      if (!audio.paused && !audio.ended) rafId = requestAnimationFrame(tick);
+    };
+
+    wireMediaTransport(audio, {
+      playBtn, seek, timeEl, speedBtn, speeds: AUDIO_SPEEDS, loopBtn, muteBtn,
+      onPlayChange: (playing) => {
+        card.classList.toggle('is-playing', playing);
+        if (playing && !rafId) rafId = requestAnimationFrame(tick);
+        if (!playing) { playingRange = false; drawWave(); }
+      },
+      onTimeSync: () => {
+        if (getSelection()) syncRangeUi();
+        else drawWave();
+      },
+    });
+    audio.addEventListener('error', () => {
+      card.classList.add('is-error');
+      timeEl.textContent = 'Unavailable';
+    });
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => drawWave());
+      ro.observe(waveWrap);
+    }
+    requestAnimationFrame(drawWave);
+    void decodeWaveform(reply.uri, WAVE_BARS).then((decoded) => {
+      if (!card.isConnected || !decoded) return;
+      peaks = decoded;
+      card.classList.add('has-decoded-wave');
+      drawWave();
+    });
+  }
+
+  function renderVideo(card, reply, { openFile, onDownload, onExpand }) {
+    const name = card.dataset.label || reply.name || 'Video';
+    const filePath = reply.path || card.dataset.path;
+    const head = el('div', 'chat-media-head');
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
+    const headActions = el('div', 'media-actions');
+    if (onDownload) headActions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
+    const expand = iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
+      video.pause();
+      if (onExpand) onExpand();
+      else openFile(filePath);
+    });
+    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
+    headActions.append(expand, popout);
+    head.append(title, meta, headActions);
+
+    const stage = el('div', 'chat-video-stage');
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.playsInline = true;
+    video.src = reply.uri;
+    const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
+    stage.append(video, overlay);
+
+    const controls = el('div', 'media-controls');
+    const playBtn = iconBtn('media-icon-btn media-play-sm', 'Play', ICONS.play);
+    const seek = document.createElement('input');
+    seek.type = 'range'; seek.className = 'media-seek'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
+    seek.setAttribute('aria-label', `Seek ${name}`);
+    const timeEl = el('span', 'media-time', '0:00');
+    const speedBtn = el('button', 'media-pill media-speed', '1×');
+    speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
+    const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);
+    loopBtn.setAttribute('aria-pressed', 'false');
+    const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
+    muteBtn.setAttribute('aria-pressed', 'false');
+    controls.append(playBtn, seek, timeEl, speedBtn, loopBtn, muteBtn);
+    if (typeof document !== 'undefined' && document.pictureInPictureEnabled && !video.disablePictureInPicture) {
+      const pipBtn = iconBtn('media-icon-btn media-pip', 'Picture-in-Picture', ICONS.pip, () => {
+        if (document.pictureInPictureElement === video) void document.exitPictureInPicture().catch(() => {});
+        else void video.requestPictureInPicture?.().catch(() => {});
+      });
+      controls.append(pipBtn);
+    }
+
+    card.replaceChildren(head, stage, controls);
+    const { togglePlay } = wireMediaTransport(video, {
+      playBtn, seek, timeEl, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn,
+      onPlayChange: (playing) => card.classList.toggle('is-playing', playing),
+    });
+    stage.addEventListener('click', (event) => { event.stopPropagation(); togglePlay(); });
+    video.addEventListener('loadedmetadata', () => {
+      const parts = [];
+      if (video.videoWidth && video.videoHeight) parts.push(`${video.videoWidth}×${video.videoHeight}`);
+      if (reply.size) parts.push(formatBytes(reply.size));
+      meta.textContent = parts.join(' · ');
+    });
+    video.addEventListener('error', () => {
+      card.classList.add('is-error');
+      timeEl.textContent = 'Unavailable';
+    });
+  }
+
+  function renderDocument(card, reply, { openFile, onDownload, onExpand, onMarkupPdf }) {
+    const office = card.dataset.mediaKind === 'office';
+    const format = office ? card.dataset.ext.toUpperCase() : 'PDF';
+    const name = card.dataset.label || reply.name || 'Document';
+    const filePath = reply.path || card.dataset.path;
+    const openViewer = onExpand || (() => openFile(filePath));
+    const thumb = el('button', 'chat-pdf-thumb');
+    thumb.type = 'button';
+    thumb.setAttribute('aria-label', `Preview ${name}`);
+    thumb.append(el('span', 'chat-pdf-badge', format));
+    thumb.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
+
+    const info = el('button', 'chat-pdf-info');
+    info.type = 'button';
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const meta = el('span', 'chat-media-meta', [format, office ? 'Read-only preview' : '', formatBytes(reply.size)].filter(Boolean).join(' · '));
+    info.append(title, meta);
+    info.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
+
+    const actions = el('div', 'media-actions');
+    if (!office && onMarkupPdf && window.attachmentPdf?.renderPage && window.attachmentMarkup) {
+      const markBtn = iconBtn('chat-media-popout chat-media-markup', `Mark up ${name} (page 1)`, ICONS.markup, () => {
+        onMarkupPdf({ path: filePath, name, uri: reply.uri, pageNumber: 1 });
+      });
+      actions.append(markBtn);
+    }
+    if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
+    const previewBtn = iconBtn('chat-media-popout chat-media-expand', `Preview ${name}`, ICONS.expand, openViewer);
+    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
+    actions.append(previewBtn, popout);
+
+    card.replaceChildren(thumb, info, actions);
+    if (!office && window.attachmentPdf?.thumbnail && reply.uri) {
+      thumb.classList.add('is-thumb-loading');
+      void window.attachmentPdf.thumbnail(reply.uri).then((shot) => {
+        thumb.classList.remove('is-thumb-loading');
+        if (!card.isConnected || !shot?.uri) return;
+        const img = document.createElement('img');
+        img.src = shot.uri;
+        img.alt = `${name} page 1`;
+        img.draggable = false;
+        thumb.replaceChildren(img);
+        thumb.classList.add('has-thumb');
+        const pages = shot.pages ? `${shot.pages} ${shot.pages === 1 ? 'page' : 'pages'}` : '';
+        meta.textContent = ['PDF', pages, formatBytes(reply.size)].filter(Boolean).join(' · ');
+      }).catch(() => { thumb.classList.remove('is-thumb-loading'); });
+    }
+  }
+
+  function renderTable(card, reply, { openFile, onDownload, onExpand }) {
+    const name = card.dataset.label || reply.name || 'Table';
+    const filePath = reply.path || card.dataset.path;
+    const parsed = parseTableSnippet(reply.text || '', name, { maxRows: 4, maxCols: 6 });
+    if (!parsed) return false;
+    const openViewer = onExpand || (() => openFile(filePath));
+
+    const head = el('div', 'chat-media-head');
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const rowLabel = `${parsed.totalRows}${reply.truncated ? '+' : ''} ${parsed.totalRows === 1 && !reply.truncated ? 'row' : 'rows'}`;
+    const colLabel = `${parsed.totalCols} ${parsed.totalCols === 1 ? 'col' : 'cols'}`;
+    const meta = el('span', 'chat-media-meta', `${colLabel} · ${rowLabel}`);
+    const actions = el('div', 'media-actions');
+    if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
+    const expand = iconBtn('chat-media-popout chat-media-expand', `Inspect ${name}`, ICONS.expand, openViewer);
+    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
+    actions.append(expand, popout);
+    head.append(title, meta, actions);
+
+    const wrap = el('button', 'chat-table-peek');
+    wrap.type = 'button';
+    wrap.setAttribute('aria-label', `Inspect ${name}`);
+    const table = el('table', 'chat-table-mini');
+    const numericCol = parsed.header.map((_, idx) => parsed.body.length > 0 && parsed.body.every((r) => /^-?[\d.,]+%?$/.test((r[idx] ?? '').trim())));
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    parsed.header.forEach((h, idx) => hr.append(el('th', numericCol[idx] ? 'is-num' : '', h)));
+    if (parsed.clippedCols) hr.append(el('th', 'is-more', '…'));
+    thead.append(hr);
+    const tbody = document.createElement('tbody');
+    for (const r of parsed.body) {
+      const tr = document.createElement('tr');
+      r.forEach((cell, idx) => tr.append(el('td', numericCol[idx] || /^-?[\d.,]+%?$/.test(cell.trim()) ? 'is-num' : '', cell)));
+      if (parsed.clippedCols) tr.append(el('td', 'is-more', '…'));
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    wrap.append(table);
+    if (parsed.clippedRows || reply.truncated) {
+      const remaining = Math.max(0, parsed.totalRows - parsed.body.length);
+      wrap.append(el('div', 'chat-table-more', remaining ? `+ ${remaining}${reply.truncated ? '+' : ''} more rows` : 'Open full table'));
+    }
+    wrap.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
+    card.replaceChildren(head, wrap);
+    return true;
+  }
+
+  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad }) {
+    if (!window.cadViewer?.createViewport) return false;
+    const ext = card.dataset.ext || '';
+    const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
+    const rawLabel = card.dataset.label || '';
+    const name = (reply.name && (!rawLabel || rawLabel.toUpperCase() === format)) ? reply.name : (rawLabel || reply.name || 'Model');
+    const filePath = reply.path || card.dataset.path;
+
+    const head = el('div', 'chat-media-head');
+    const badge = el('span', 'cad-format-badge', format);
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
+    const actions = el('div', 'media-actions');
+
+    const viewport = window.cadViewer.createViewport({
+      uri: reply.uri,
+      name,
+      formatOverride: reply.convertedFormat || ext,
+      size: reply.size,
+      compact: true,
+      onMarkup: onMarkupCad ? (snap) => onMarkupCad({ path: filePath, name, snap }) : null,
+      onAttachView: onAttachCad ? (snap) => onAttachCad({ path: filePath, name, snap }) : null,
+      onAnswerSelection: onAnswerCad ? (cad) => onAnswerCad({ path: filePath, name, cad }) : null,
+    });
+
+    if (onDownload) {
+      actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
+    }
+    if (onMarkupCad && window.attachmentMarkup) {
+      const markBtn = iconBtn('chat-media-popout chat-media-markup', `Capture & mark up ${name}`, ICONS.camera, async () => {
+        const snap = await viewport.captureView();
+        if (snap) onMarkupCad({ path: filePath, name, snap });
+      });
+      actions.append(markBtn);
+    }
+    const expand = iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
+      if (onExpand) onExpand();
+      else openFile(filePath);
+    });
+    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
+    actions.append(expand, popout);
+    head.append(badge, title, meta, actions);
+
+    card._cadDispose?.();
+    card._cadDispose = viewport.dispose;
+    card.replaceChildren(head, viewport.element);
+
+    void viewport.ready.then((scene) => {
+      if (!scene || !card.isConnected) return;
+      const parts = [];
+      if (scene.stats.triangles) parts.push(`${scene.stats.triangles.toLocaleString('en-US')} tris`);
+      else if (scene.stats.entities || scene.stats.edges) parts.push(`${(scene.stats.entities || scene.stats.edges).toLocaleString('en-US')} entities`);
+      if (scene.parts.length > 1) parts.push(`${scene.parts.length} ${scene.mode === '2d' ? 'layers' : 'parts'}`);
+      if (reply.size) parts.push(formatBytes(reply.size));
+      meta.textContent = parts.join(' · ');
+    });
+    return true;
+  }
+
+  function hydrateCard(card, reply, hooks = {}) {
+    if (!card || !reply || reply.error) return false;
+    const kind = reply.kind || card.dataset.mediaKind || kindForExt(card.dataset.ext);
+    if (kind === 'audio' && reply.uri) renderAudio(card, reply, hooks);
+    else if (kind === 'video' && reply.uri) renderVideo(card, reply, hooks);
+    else if ((kind === 'pdf' || kind === 'office') && reply.uri) renderDocument(card, reply, hooks);
+    else if (kind === 'cad' && reply.uri) { if (renderCad(card, reply, hooks) === false) return false; }
+    else if (kind === 'table') { if (renderTable(card, reply, hooks) === false) return false; }
+    else return false;
+    card._preview = reply;
+    card.classList.remove('is-loading');
+    card.removeAttribute('aria-busy');
+    card.classList.add('is-ready');
+    card.hidden = false;
+    return true;
+  }
+
+  const api = { kindForExt, formatTime, formatTimePrecise, formatBytes, computePeaks, parseTableSnippet, pauseOthers, buildCard, hydrateCard };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else window.inlineMedia = api;
+})();

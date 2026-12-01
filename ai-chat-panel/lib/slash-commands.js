@@ -280,8 +280,16 @@ class SlashCommandCatalog {
     // `panel` ones are Clanker's own and show under every model (main.js handles them before anything is sent).
     const panel = [
       { name: 'remote-control', description: 'Continue this chat from the Claude app on your phone', agent: 'claude' },
+      { name: 'plan', description: 'Toggle read-only Plan Mode before edits start (Shift+Tab)', agent: 'claude', panel: true },
+      { name: 'review', description: 'Review local git diff for P0–P2 issues: /review [staged|branch|last|<ref>]', agent: 'claude', panel: true },
       { name: 'undo', description: 'Put the last turn\'s file changes back (asks first)', agent: 'claude', panel: true },
       { name: 'verify', description: 'Auto-Verify on/off; /verify npm test pins the check to run', agent: 'claude', panel: true },
+      { name: 'hooks', description: 'Manage lifecycle hooks (PrePrompt, PreToolUse, PostTurn)', agent: 'claude', panel: true },
+      { name: 'memory', description: 'Inspect & sync AGENTS.md, CLAUDE.md, GEMINI.md and Copilot instructions', agent: 'claude', panel: true },
+      { name: 'init', description: 'Bootstrap AGENTS.md rules for this project', agent: 'claude', panel: true },
+      { name: 'agent', description: 'Pick or author custom .agent.md personas for this chat', agent: 'claude', panel: true },
+      { name: 'tasks', description: 'Focus or stop backgrounded shell terminals', agent: 'claude', panel: true },
+      { name: 'trust', description: 'Inspect or revoke project trust for repo-local MCPs and hooks', agent: 'claude', panel: true },
       { name: 'loop', description: 'Repeat a prompt in this chat: /loop 5m <prompt>, /loop stop', agent: 'claude', panel: true },
       { name: 'worktree', description: 'Give this chat its own git worktree: /worktree new, status, diff, open, remove', agent: 'claude', panel: true },
       { name: 'architect', description: 'One model plans, another builds: /architect <task>', agent: 'claude', panel: true },

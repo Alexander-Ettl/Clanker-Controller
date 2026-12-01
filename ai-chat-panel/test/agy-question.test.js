@@ -97,3 +97,26 @@ test('unknown steps for other tools do not make question cards', async () => {
   assert.equal(events.length, 0);
   assert.equal(e.child, child);
 });
+
+test('agy ask_question becomes a deferred question card that ends the turn instead of being auto-skipped', () => {
+  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.js');
+  const step = (state) => ({ event: 'step_update', step_update: { step_type: 'tool', step_index: 7, tool_name: 'ask_question', state, tool_info: { parameters: { questions: [{ question: 'Layout?', options: ['A', 'B (Recommended)'], is_multi_select: false }, { question: 'Extras?', options: ['X', 'Y'], is_multi_select: true }] } } } });
+  const card = normalizeEvent(step('ACTIVE'), 'gemini');
+  assert.equal(card.type, 'question_required');
+  assert.equal(card.deferred, true);
+  assert.deepEqual(card.questions[0], { question: 'Layout?', multiSelect: false, options: [{ label: 'A' }, { label: 'B (Recommended)' }] });
+  assert.equal(card.questions[1].multiSelect, true);
+  assert.equal(normalizeEvent(step('DONE'), 'gemini'), null, 'the auto-skipped result shows nothing');
+
+  const e = new StreamEngine({ cwd: process.cwd(), models: {}, interactive: true });
+  const events = [];
+  e.on('event', (event) => events.push(event));
+  let killed = false;
+  e.child = { killed: false, pid: 0, stdin: { writable: false }, kill() { killed = true; } };
+  e.consumeLine(JSON.stringify(step('ACTIVE')), 'gemini');
+  assert.deepEqual(events.map((event) => event.type), ['question_required', 'turn_complete'], 'card, then the turn ends');
+  assert.equal(e.approvals.size, 0, 'nothing waits on the process');
+  assert.equal(e.child, null);
+  e.consumeLine(JSON.stringify(step('DONE')), 'gemini');
+  assert.equal(events.length, 2, 'no further output from the stopped turn');
+});

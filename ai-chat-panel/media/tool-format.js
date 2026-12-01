@@ -7,11 +7,13 @@
 
   // Grammars the bundled Shiki carries (media/vendor/shiki); anything else stays uncoloured instead of failing.
   const LANGS = {
-    js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx', ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'tsx',
-    css: 'css', scss: 'scss', html: 'html', htm: 'html', astro: 'astro', json: 'json', jsonc: 'jsonc', yml: 'yaml', yaml: 'yaml',
-    ps1: 'powershell', psm1: 'powershell', psd1: 'powershell', sh: 'bash', bash: 'bash', zsh: 'bash', bat: 'bat', cmd: 'bat',
-    py: 'python', java: 'java', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', hpp: 'cpp', xml: 'xml', svg: 'xml', sql: 'sql', graphql: 'graphql',
-    gql: 'graphql', lua: 'lua', rb: 'ruby', md: 'markdown', markdown: 'markdown', diff: 'diff', patch: 'diff', glsl: 'glsl',
+    js: 'javascript', mjs: 'javascript', cjs: 'javascript', qml: 'javascript', jsx: 'jsx', ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'tsx',
+    css: 'css', scss: 'scss', postcss: 'postcss', pcss: 'postcss', html: 'html', htm: 'html', haml: 'haml', astro: 'astro',
+    json: 'json', jsonl: 'json', jsonc: 'jsonc', yml: 'yaml', yaml: 'yaml',
+    ps1: 'powershell', psm1: 'powershell', psd1: 'powershell', sh: 'bash', bash: 'bash', zsh: 'bash', env: 'bash', bat: 'bat', cmd: 'bat',
+    py: 'python', java: 'java', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp',
+    xml: 'xml', svg: 'xml', xhtml: 'xml', plist: 'xml', qrc: 'xml', ui: 'xml', csproj: 'xml',
+    sql: 'sql', graphql: 'graphql', gql: 'graphql', lua: 'lua', rb: 'ruby', md: 'markdown', markdown: 'markdown', diff: 'diff', patch: 'diff', glsl: 'glsl',
   };
   const IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i;
 
@@ -138,13 +140,14 @@
     return { groups, hits, files: files.size, loose };
   }
 
-  /** A line that is just a path, as Glob prints: "src\\a.js", "C:\\x\\y.png". Paths may hold spaces. */
+  /** A line that is just a path, as Glob prints: "src\\a.js", "C:\\x\\y.png", "Makefile", ".gitignore". Paths may hold spaces. */
+  const KNOWN_BARE_FILE = /^(?:\.[\w.-]+|Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Jenkinsfile|Vagrantfile|Gemfile|Rakefile|Brewfile|Procfile|Caddyfile|LICENSE|LICENCE|README|CHANGELOG|AUTHORS|NOTICE|COPYING|BUILD|WORKSPACE|CODEOWNERS)$/i;
   function pathLine(line) {
     const text = String(line || '').trim();
     if (!text || text.length > 400 || /[*?"<>|]/.test(text) || /:\d+:/.test(text)) return null;
     const drive = text.replace(/^[A-Za-z]:/, '');
     if (drive.includes(':')) return null;
-    if (!/[\\/]/.test(text) && !/^[^\s]+\.[A-Za-z0-9]{1,8}$/.test(text)) return null;
+    if (!/[\\/]/.test(text) && !/^[^\s]+\.[A-Za-z0-9_+-]{1,16}$/.test(text) && !KNOWN_BARE_FILE.test(text)) return null;
     return { type: IMAGE.test(text) ? 'image' : 'file', value: text };
   }
 
@@ -221,6 +224,39 @@
     try { JSON.parse(trimmed); return true; } catch { return false; }
   }
 
+  /**
+   * Structured subagent / worker / task status rows (v0.3 clean-card philosophy inside v0.2's tool frame).
+   * Replaces walls of raw JSON from manage_subagents, manage_task, swarm, or Codex collab_tool_call.
+   */
+  function parseStatusList(text) {
+    const trimmed = String(text || '').trim();
+    if (trimmed.length < 2 || trimmed.length > 100000 || !/^[[{]/.test(trimmed)) return null;
+    let parsed;
+    try { parsed = JSON.parse(trimmed); } catch { return null; }
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object'
+        ? (parsed.subagents || parsed.agents || parsed.workers || parsed.members || parsed.tasks || parsed.items)
+        : null;
+    if (!Array.isArray(rawList) || !rawList.length || rawList.length > 60) return null;
+    const str = (v) => (typeof v === 'string' ? v.trim() : '');
+    const items = [];
+    for (const row of rawList) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+      const title = str(row.role) || str(row.Role) || str(row.name) || str(row.Name) || str(row.title) || str(row.description) || str(row.command) || str(row.taskId) || str(row.conversationId) || str(row.id);
+      const status = str(row.status) || str(row.state) || str(row.State) || str(row.phase);
+      if (!title || !status) return null;
+      const type = str(row.type) || str(row.typeName) || str(row.TypeName) || str(row.model) || (str(row.id) && str(row.id) !== title ? str(row.id) : '');
+      const detail = str(row.summary) || (str(row.command) && str(row.command) !== title ? str(row.command) : '') || (str(row.description) && str(row.description) !== title ? str(row.description) : '');
+      const norm = status.toLowerCase();
+      const tone = /^(done|completed|running|working|active|ready|ok|live|succeeded)$/.test(norm) ? 'ok'
+        : /^(failed|error|killed|stopped|dead|errored|cancelled|canceled)$/.test(norm) ? 'err'
+        : 'idle';
+      items.push({ title: title.slice(0, 120), type: type.slice(0, 48), status: status.slice(0, 24), tone, detail: detail.slice(0, 180) });
+    }
+    return items.length ? { items } : null;
+  }
+
   /** What a Stop card (TaskStop / KillShell / KillBash) stopped: the stopped command or description, falling back to its task/shell id. */
   function stopTarget(output, fallback = '') {
     const raw = String(output || '').trim();
@@ -259,7 +295,7 @@
     return oneLine(fallback);
   }
 
-  const api = { langFor, splitPath, normalize, hasAnsi, parseAnsi, stripAnsi, parseNumbered, parseGrep, pathLine, parseFileList, parseSearch, hostOf, unwrapCommand, lineTone, looksLikeDiff, diffTone, looksLikeJson, stopTarget };
+  const api = { langFor, splitPath, normalize, hasAnsi, parseAnsi, stripAnsi, parseNumbered, parseGrep, pathLine, parseFileList, parseSearch, hostOf, unwrapCommand, lineTone, looksLikeDiff, diffTone, looksLikeJson, parseStatusList, stopTarget };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.toolFormat = api;
 })();

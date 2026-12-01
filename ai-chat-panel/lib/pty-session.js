@@ -10,7 +10,7 @@
 //
 // Takes the `vscode` module by injection rather than requiring it directly,
 // so this file's lifecycle logic (start/reuse/recreate-on-close) is
-// unit-testable with a plain mock object — see test/session.test.js.
+// unit-testable with a plain mock object.
 
 class AgentSession {
   constructor(vscodeApi, id, label, command) {

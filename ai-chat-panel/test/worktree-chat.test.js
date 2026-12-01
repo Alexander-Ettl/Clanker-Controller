@@ -26,10 +26,15 @@ class Engine extends EventEmitter {
 }
 const load = Module._load;
 const shown = [];
+let quickPickHandler = null;
 const vscodeStub = {
   env: { language: 'en' },
   workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-  window: { showWarningMessage: (text) => { shown.push(text); }, showInformationMessage: (text) => { shown.push(text); } },
+  window: {
+    showWarningMessage: (text) => { shown.push(text); },
+    showInformationMessage: (text) => { shown.push(text); },
+    showQuickPick: async (items, options) => (quickPickHandler ? quickPickHandler(items, options) : undefined),
+  },
   Uri: { file: file => ({ fsPath: file, toString: () => file }), joinPath: (base, ...parts) => ({ fsPath: path.join(String(base), ...parts), toString: () => path.join(String(base), ...parts) }) },
 };
 Module._load = function (request, parent, isMain) {
@@ -183,4 +188,28 @@ test('the chip state names the branch and counts uncommitted files', async t => 
   assert.equal(state.worktree.dirty, 1);
   assert.match(state.worktree.branch, /^clanker\//);
   assert.equal(state.worktree.missing, false);
+});
+
+test('worktreeMenu offers creation when a chat has no worktree and management actions once created', async t => {
+  const f = fixture(t);
+  t.after(() => { quickPickHandler = null; });
+  const run = f.chat('Picker flow');
+  const host = f.host(run);
+  const seen = [];
+  quickPickHandler = (items, options) => {
+    seen.push({ title: options?.title, ids: items.map(item => item.id) });
+    return items.find(item => item.id === 'new');
+  };
+  await host.worktreeMenu();
+  assert.deepEqual(seen[0], { title: 'Git worktree', ids: ['new', 'status'] });
+  const current = f.manager.runFor(run.chat.id);
+  assert.ok(current.chat.worktree, 'selecting Create isolated worktree created one');
+
+  quickPickHandler = (items, options) => {
+    seen.push({ title: options?.title, ids: items.map(item => item.id) });
+    return undefined;
+  };
+  await f.host(current).worktreeMenu();
+  assert.match(seen[1].title, /^Worktree clanker\//);
+  assert.deepEqual(seen[1].ids, ['diff', 'open', 'status', 'remove']);
 });

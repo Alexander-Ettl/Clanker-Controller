@@ -96,6 +96,22 @@ test('the island lighting draws shadow, shade, bloom, echo and rim, and a flat-f
   assert.ok(islandLight(380, 200, [pill], { rim: 0.1 }).includes('0 0 0 0.1 0'));
 });
 
+const { stackShapes, seamMarkup } = require('../media/liquid-glass');
+
+test('the lower slab is one squircle: buds stacked on the composer share its contour, with a seam in each gap', () => {
+  const composer = { x: 0, y: 100, w: 300, h: 80, rx: 24, ry: 24, o: 1 };
+  const attachments = { x: 0, y: 44, w: 300, h: 50, rx: 20, ry: 20, o: 1 };
+  const queue = { x: 0, y: 0, w: 300, h: 38, rx: 20, ry: 20, o: 0.5 };
+  const { body, seams } = stackShapes([queue, composer, attachments]);
+  assert.deepEqual(body, { x: 0, y: 0, w: 300, h: 180, rx: 24, ry: 24, o: 1 });
+  assert.deepEqual(seams.map((s) => [s.y, s.depth, s.o]), [[97, 1, 1], [41, 2, 0.5]]);
+  // A bud still sinking out of the composer overlaps it: it widens the contour but gets no seam yet.
+  assert.equal(stackShapes([composer, { ...attachments, y: 90 }]).seams.length, 0);
+  const svg = seamMarkup(seams, body, false);
+  assert.equal((svg.match(/fill="#fff" fill-opacity/g) || []).length, 2, 'a lit hairline per seam');
+  assert.equal(seamMarkup([], body, false), '');
+});
+
 /* The dock's rim refraction runs in thin boxes along each shape's edge, not over the whole dock. That is what keeps typing
    cheap (a backdrop filter reruns whenever anything inside its box changes), and it is only safe if the boxes still cover
    everything the lens bends and leave the middle of the pill, where the text is, free. */

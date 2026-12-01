@@ -166,7 +166,7 @@ class InvestigationManager extends EventEmitter {
   syncAwake() {
     const needed = !this.disposed && (this.actives.size > 0 || this.state.jobs.some(job => job.enabled));
     if (needed && !this.awake && this.keepAwakeFactory) {
-      try { this.awake = this.keepAwakeFactory({ onChange: () => { if (!this.disposed) this.emit('change', this.snapshot()); }, onError: error => this.emit('managerError', error) }) || null; } catch (error) { this.emit('managerError', error); }
+      try { this.awake = this.keepAwakeFactory({ reason: 'Background investigation', onChange: () => { if (!this.disposed) this.emit('change', this.snapshot()); }, onError: error => this.emit('managerError', error) }) || null; } catch (error) { this.emit('managerError', error); }
     } else if (!needed && this.awake) { try { this.awake.release(); } finally { this.awake = null; } }
   }
   snapshot() {

@@ -36,11 +36,16 @@ test('normalizeBenchmarkId strips provider prefixes, effort suffixes and handles
   assert.ok(neon && neon.coding >= 90 && neon.intelligence >= 60);
 });
 
-test('Clef and Groq both receive an objective benchmark + quota table and enriched candidate criteria', async () => {
+test('Clef receives all available benchmark columns without local task pre-classification', async () => {
   const cfCalls = [];
   const secrets = { get: async (k) => (k === 'routingCloudflareAccount' ? 'a'.repeat(32) : 'secret') };
+  const liveBenchmarks = {
+    'gemini-4-neon': { metrics: { writing: { v: 1521, s: 80 }, science: { v: 96.3, s: 100 } } },
+    'claude-opus-5-5': { metrics: { writing: { v: 1532, s: 100 } } },
+  };
   const router = new Router({
     getConfig: () => ({ router_mode: 'auto' }),
+    getBenchmarks: () => liveBenchmarks,
     secrets,
     store: { get: () => ({}), set: () => {} },
     fetchImpl: async (_url, req) => {
@@ -64,17 +69,20 @@ test('Clef and Groq both receive an objective benchmark + quota table and enrich
   });
 
   const quotas = { gemini: { remaining: 88 }, claude: { remaining: 72 }, opus: { remaining: 65 }, codex: { remaining: 64 } };
-  const result = await router.route({ prompt: 'Implement the new websocket reconnection state machine' }, FLEET, quotas);
+  const result = await router.route({ prompt: 'Draft an email to the client about the delay' }, FLEET, quotas);
   assert.equal(result.pick, 'gemini-4-neon-high');
+  assert.equal(result.task_hint, null);
+  assert.equal(result.benchmark_focus, null);
   assert.equal(cfCalls.length, 1);
   const { state, questions } = cfCalls[0];
+  assert.equal('task_hint' in state, false, 'Clef does not receive a local keyword task_hint');
+  assert.equal('task_hint_note' in state, false);
   assert.ok(state.benchmarks && typeof state.benchmarks.table === 'string');
-  // Unspecified work: general focus, bundled columns only (no live feeds in this test).
-  assert.equal(state.benchmarks.focus, 'General');
-  assert.match(state.benchmarks.table, /^Model \| AA-Intelligence \| Coding \| Speed \| Quota-Left/);
-  assert.match(state.benchmarks.table, /gemini-4-neon-high \| .* \| 88%/);
-  assert.match(state.benchmarks.table, /claude-opus-5-5-max \| .* \| 65%/);
-  assert.match(questions.pick.criteria['gemini-4-neon-high'], /Benchmarks: AA-Intelligence .* Coding .* quota 88% left/);
+  assert.equal('focus' in state.benchmarks, false, 'Clef does not receive a keyword-guessed benchmark focus');
+  assert.match(state.benchmarks.table, /^Model \| AA-Intelligence \| Coding \| Terminal-Bench \| WebDev-Arena \| Arena-CreativeWriting \| GPQA-Diamond \| Speed \| Cost \| Quota-Left/);
+  assert.match(state.benchmarks.table, /gemini-4-neon-high \| .* \| 1521 \| 96\.3% \| fast \| x5.3 \| 88%/);
+  assert.match(state.benchmarks.table, /claude-opus-5-5-max \| .* \| 1532 \| - \| slow \| x5.8 \| 65%/);
+  assert.match(questions.pick.criteria['gemini-4-neon-high'], /Benchmarks: AA-Intelligence .* Coding .* Terminal-Bench .* WebDev-Arena .* quota 88% left/);
   assert.doesNotMatch(Object.values(questions.pick.criteria).join(' '), /capacity/i);
 });
 
@@ -178,7 +186,7 @@ test('live metrics: the table shows only focus benchmarks, falls back to bundled
   const models = [FLEET[0], FLEET[2]];
   const writing = benchmarkTable(models, { overrides, focus: 'writing', quotaPctFor: () => 50 });
   assert.equal(writing.focus, 'Writing and documentation');
-  assert.match(writing.table, /^Model \| Arena-CreativeWriting \| Arena-InstructionFollowing \| AA-Intelligence \| Speed \| Quota-Left/);
+  assert.match(writing.table, /^Model \| Arena-CreativeWriting \| Arena-InstructionFollowing \| AA-Intelligence \| Speed \| Cost \| Quota-Left/);
   assert.match(writing.table, /gemini-4-neon-high \| 1450 \| 1460 \|/);
   assert.doesNotMatch(writing.table, /GPQA|Terminal-Bench/, 'benchmarks for other kinds of work stay out of the prompt');
   assert.deepEqual(writing.sources, ['LMArena', 'Artificial Analysis Intelligence Index']);
@@ -259,4 +267,178 @@ test('benchmark feeds: Epoch zip/CSV and LMArena rows are scored, filtered to ca
   const merged = feeds.feedModels(cache);
   assert.equal(merged['claude-opus-5-5'].metrics.math.v, 91);
   assert.equal(merged['claude-opus-5-5'].metrics.writing.v, 1532);
+  assert.equal(cache.sources.epoch.stale, true, 'failed feed marks stale while preserving cached values');
+});
+
+test('canonical normalization, per-effort scores, live pricing and new engineering/3D/gamedev focuses', () => {
+  const { benchmarkFocus, costLabel, parseModelVariant, scorePopulation } = require('../lib/model-benchmarks.js');
+
+  // OpenRouter, BenchLeader and PCBBench identifiers normalize to canonical family keys with effort preserved.
+  assert.deepEqual(parseModelVariant('gpt-6-2-astra@max'), { family: 'gpt-6.2-astra', effort: 'max' });
+  assert.deepEqual(parseModelVariant('anthropic/claude-opus-5.5', 'high'), { family: 'claude-opus-5-5', effort: 'high' });
+  assert.equal(normalizeBenchmarkId('openai/gpt-6.2-sol'), 'gpt-6.2-sol');
+  assert.equal(normalizeBenchmarkId('gpt-6-1-sol'), 'gpt-6.1-sol');
+
+  // New professional focuses from the benchmark spec.
+  assert.equal(benchmarkFocus('Model a parametric gear enclosure in build123d and export .3mf'), 'cad');
+  assert.equal(benchmarkFocus('Route the ESP32 buck converter schematic in KiCad and run DRC'), 'pcb');
+  assert.equal(benchmarkFocus('Build an interactive Three.js WebGPU shader scene'), '3d');
+  assert.equal(benchmarkFocus('Implement a 2D physics engine tilemap in Godot'), 'gamedev');
+
+  // Per-effort scores distinguish effort variants of the same family instead of collapsing them.
+  const scored = scorePopulation([
+    { family: 'gpt-6.2-astra', effort: 'max', metric: 'cad', value: 82.5 },
+    { family: 'gpt-6.2-astra', effort: 'low', metric: 'cad', value: 42.6 },
+    { family: 'claude-sonnet-5-5', effort: 'high', metric: 'cad', value: 16.5 },
+  ]);
+  scored['gpt-6.2-astra'].pricePerMtok = 16;
+  scored['claude-sonnet-5-5'].pricePerMtok = 4;
+
+  const astraMax = { id: 'gpt-6.2-astra-max', model: 'gpt-6.2-astra', agent: 'codex', effort: 'max' };
+  const astraLow = { id: 'gpt-6.2-astra-low', model: 'gpt-6.2-astra', agent: 'codex', effort: 'low' };
+  const astraHigh = { id: 'gpt-6.2-astra-high', model: 'gpt-6.2-astra', agent: 'codex', effort: 'high' };
+  const sonnetHigh = { id: 'claude-sonnet-5-5-high', model: 'claude-sonnet-5-5', agent: 'claude', effort: 'high' };
+
+  assert.equal(benchmarkFor(astraMax, scored).metrics.cad.v, 82.5);
+  assert.equal(benchmarkFor(astraLow, scored).metrics.cad.v, 42.6);
+  assert.equal(benchmarkFor(astraHigh, scored).metrics.cad.v, 82.5, 'unmeasured effort falls back to family best');
+
+  // Live blended API pricing drives proportional cost labels (instead of static x5 for every flagship).
+  assert.equal(costLabel(astraMax, scored), 'x12.8');
+  assert.equal(costLabel(sonnetHigh, scored), 'x2.9');
+  const cadTable = benchmarkTable([astraMax, astraLow, sonnetHigh], { overrides: scored, focus: 'cad', quotaPctFor: () => 80 });
+  assert.match(cadTable.table, /gpt-6\.2-astra-max \| 82\.5% \| .* \| x12\.8 \| 80%/);
+  assert.match(cadTable.table, /gpt-6\.2-astra-low \| 42\.6% \| .* \| x9 \| 80%/);
+  assert.ok(categoryFitScore(astraMax, { focus: 'cad', overrides: scored }) > categoryFitScore(astraLow, { focus: 'cad', overrides: scored }) + 20);
+});
+
+test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter), Spline, Design Arena, weekly cadence and Arena fallback', async () => {
+  const feeds = require('../lib/benchmark-feeds.js');
+  const catalog = [
+    { id: 'gpt-6.2-astra-max', model: 'gpt-6.2-astra', effort: 'max' },
+    { id: 'gpt-6.2-astra-low', model: 'gpt-6.2-astra', effort: 'low' },
+    { id: 'claude-opus-5-5-max', model: 'claude-opus-5-5', effort: 'max' },
+    { id: 'gemini-4-neon-high', model: 'gemini-4-neon-high', effort: 'high' },
+  ];
+  const families = feeds.catalogFamilies(catalog);
+
+  // BenchLeader JSON
+  const bl = await feeds.fetchBenchLeader({
+    families,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        rows: [
+          { configuration_id: 'gpt-6-2-astra@max', model: 'GPT-6.2 Astra', effort: 'max', index: 68.5, reasoning: 73.3, coding: 73.4, agentic: 67.2, math: 70.9, knowledge: 74.1, price_blended_usd_per_mtok: 16, output_tokens_per_second: 42 },
+          { configuration_id: 'gpt-6-2-astra@low', model: 'GPT-6.2 Astra', effort: 'low', index: 61.0, reasoning: 67.0, coding: 62.0, agentic: 59.0, math: 70.9, knowledge: 65.0, price_blended_usd_per_mtok: 16, output_tokens_per_second: 42 },
+          { configuration_id: 'other-model@high', model: 'Other', effort: 'high', index: 50, coding: 50, price_blended_usd_per_mtok: 2, output_tokens_per_second: 100 },
+        ],
+      }),
+    }),
+  });
+  assert.equal(bl['gpt-6.2-astra'].pricePerMtok, 16);
+  assert.equal(bl['gpt-6.2-astra'].speed, 'medium');
+  assert.equal(bl['gpt-6.2-astra'].efforts.max.bl_coding.v, 73.4);
+  assert.equal(bl['gpt-6.2-astra'].efforts.low.bl_coding.v, 62);
+  assert.equal(bl['other-model'], undefined);
+
+  // BenchCAD 2.1 HTML SVG titles
+  const cad = await feeds.fetchBenchCAD({
+    families,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => '<svg><title>OpenAI internal model · setting 1 · $10 per case · score 0.900</title><title>GPT-6.2 Astra · max · $5.43 per case · score 0.825</title><title>GPT-6.2 Astra · low · $0.98 per case · score 0.426</title></svg>',
+    }),
+  });
+  assert.equal(cad['gpt-6.2-astra'].efforts.max.cad.v, 82.5);
+  assert.equal(cad['gpt-6.2-astra'].efforts.low.cad.v, 42.6);
+
+  // EEBench static JS payload
+  const ee = await feeds.fetchEEBench({
+    families,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => 'window.EEBENCH_LEADERBOARD = {"models":[{"name":"Gemini 4 Neon","reasoning_effort":"high","score_pct":79.2},{"name":"Claude Opus 5.5","reasoning_effort":"max","score_pct":75.0}]};',
+    }),
+  });
+  assert.equal(ee['gemini-4-neon'].efforts.high.ee.v, 79.2);
+  assert.equal(ee['claude-opus-5-5'].efforts.max.ee.v, 75);
+
+  // PCBBench HTML: keeps complete 120 / 120 runs and drops partial 118 / 120 runs
+  const pcb = await feeds.fetchPCBBench({
+    families,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => '<table><tr><td>Claude Opus 5.5 ↗ Anthropic · Public pass complete</td><td>120 / 120</td><td>Claude Code · max effort</td><td>89.2%</td></tr><tr><td>Gemini 4 Neon ↗ Google · Partial results</td><td>118 / 120</td><td>Antigravity CLI · high effort</td><td>70.3%</td></tr></table>',
+    }),
+  });
+  assert.equal(pcb['claude-opus-5-5'].efforts.max.pcb.v, 89.2);
+  assert.equal(pcb['gemini-4-neon'], undefined, 'partial PCBBench runs are excluded');
+
+  // Spline Arena __NEXT_DATA__
+  const spline = await feeds.fetchSplineArena({
+    families,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"rankings":{"rows":[{"label":"Gemini 4 Neon","elo":1641},{"label":"Claude Opus 5.5","elo":1566}]}}}}</script>',
+    }),
+  });
+  assert.equal(spline['gemini-4-neon'].metrics.spatial_3d.v, 1641);
+
+  // Design Arena via llm.ing
+  const design = await feeds.fetchDesignArena({
+    families,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => '<table><tr><td>1</td><td><a href="/models/google/gemini-4-neon">Gemini 4 Neon</a></td><td class="num">1488</td></tr></table>',
+    }),
+  });
+  assert.equal(design['gemini-4-neon'].metrics.design_3d.v, 1488);
+  assert.equal(design['gemini-4-neon'].metrics.gamedev.v, 1488);
+
+  // Arena fallback to llm.ing when HF datasets-server fails
+  const arenaFallback = await feeds.fetchArena({
+    families,
+    delayMs: 0,
+    fetchImpl: async (url) => {
+      if (url.includes('huggingface.co')) return { ok: false, status: 503 };
+      return {
+        ok: true,
+        json: async () => ({
+          models: [{ id: 'google/gemini-4-neon', scores: { 'lmarena-text': { value: 1510 }, 'lmarena-webdev': { value: 1765 }, 'lmarena-vision': { value: 1490 } } }],
+        }),
+      };
+    },
+  });
+  assert.equal(arenaFallback['gemini-4-neon'].metrics.webdev.v, 1765);
+  assert.equal(arenaFallback['gemini-4-neon'].metrics.vision.v, 1490);
+
+  // Weekly cadence skips fresh weekly feeds while refreshing daily feeds
+  const hitUrls = [];
+  const dayMs = 24 * 60 * 60 * 1000;
+  const previous = {
+    fetchedAt: 1000,
+    families: [...families].sort(),
+    sources: {
+      benchcad: { at: 1000, stale: false, models: { 'gpt-6.2-astra': { metrics: { cad: { v: 82.5, s: 100 } } } } },
+      eebench: { at: 1000, stale: false, models: {} },
+      pcbbench: { at: 1000, stale: false, models: {} },
+      spline: { at: 1000, stale: false, models: {} },
+      designarena: { at: 1000, stale: false, models: {} },
+    },
+  };
+  const refreshed = await feeds.refreshFeeds({
+    models: catalog,
+    previous,
+    now: 1000 + 2 * dayMs, // 2 days later: daily feeds due, weekly feeds still fresh
+    delayMs: 0,
+    fetchImpl: async (url) => {
+      hitUrls.push(url);
+      return { ok: false, status: 503 };
+    },
+  });
+  assert.equal(hitUrls.some((u) => u.includes('benchcad.com') || u.includes('eebench.org') || u.includes('pcbbench.org') || u.includes('spline.design')), false, 'fresh weekly feeds are not refetched after 2 days');
+  assert.equal(refreshed.sources.benchcad.stale, false);
+  assert.equal(refreshed.sources.benchcad.models['gpt-6.2-astra'].metrics.cad.v, 82.5);
+  assert.equal(refreshed.sources.benchleader.stale, true);
 });

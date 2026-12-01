@@ -6,14 +6,14 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
-import { historyFixture } from './chat-performance.mjs';
+import { historyFixture } from './audits/chat-performance.mjs';
 
 const send = (page, data) => page.evaluate((message) => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
 const browser = await chromium.launch({ headless: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function open({ width = 900, height = 800, sidebar = false, scale = 1, turns = 24 } = {}) {
-  const { page, problems } = await openChat(browser, { width, height, sidebar, scale, realTime: true });
+  const { page, problems } = await openChat(browser, { width, height, sidebar, scale, realTime: true, glassRendering: 'refractive' });
   page.setDefaultTimeout(15000);
   await page.evaluate(() => {
     const work = window.__work = { encodes: 0, encodedPixels: 0 };

@@ -1,11 +1,47 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { parseAntigravityQuota } = require('../lib/quota-sources');
-const { shapeQuotas } = require('../lib/quota-bridge');
+const { shapeQuotas, recordAntigravityLimit } = require('../lib/quota-bridge');
 const { pickLanguageServer, hubCommand } = require('../lib/antigravity-quota');
 const { normalizeModels } = require('../lib/model-catalog');
 const { capped } = require('../lib/routing');
+
+test('a confirmed Antigravity limit overrides a stale poll until the reported reset', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-quota-'));
+  const previous = process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+  process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(dir, 'quota.json');
+  t.after(() => {
+    if (previous === undefined) delete process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+    else process.env.AI_CHAT_PANEL_QUOTA_CACHE = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const resetsAt = now / 1000 + 1641;
+  const fiveHour = { remaining: 2, resetsAt, windowMinutes: 300 };
+  const weekly = { remaining: 40, resetsAt: now / 1000 + 86400, windowMinutes: 10080 };
+  const raw = { gemini: { ...fiveHour, secondary: weekly }, antigravityClaudeGpt: fiveHour, antigravityArgon: weekly };
+  assert.equal(shapeQuotas(raw).gemini.remaining, 2);
+  recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Temporary capacity limit. Resets in 27m21s.');
+  assert.equal(shapeQuotas(raw).gemini.remaining, 2, 'a generic throttle does not spend a pool');
+  recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 27m21s.');
+  const spent = shapeQuotas(raw);
+  assert.equal(spent.gemini.remaining, 0);
+  assert.equal(spent.gemini.resetsAt, resetsAt);
+  assert.equal(spent.gemini.secondary.remaining, 40);
+  assert.equal(spent.antigravityClaudeGpt.remaining, 2);
+  assert.equal(spent.antigravityArgon.remaining, 40);
+  assert.equal(shapeQuotas({}).gemini.remaining, 0, 'a missing poll cannot clear the limit');
+  t.mock.timers.setTime(now + 1641000);
+  assert.equal(shapeQuotas(raw).gemini.remaining, 100);
+  recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 23h32m39s.');
+  assert.equal(shapeQuotas(raw).gemini.remaining, 100, 'a weekly limit keeps the short window intact');
+  assert.equal(shapeQuotas({ gemini: fiveHour }).gemini.secondary.remaining, 0, 'a missing weekly reading cannot move the limit to the short window');
+});
 
 test('Gemini 4 Argon is a weekly-only pool of its own, found by name', () => {
   const resetTime = new Date(Date.now() + 3600000).toISOString();

@@ -1,7 +1,6 @@
 'use strict';
 
-// Two small files in the session folder decide who runs scheduled turns, so the editor and the headless runner
-// (lib/headless-runner.js) never run the same task:
+// Presence and runner lock files coordinate scheduled dispatch between the editor and the background runner:
 //   ide.<pid>.lock  every open editor window writes its own every few seconds; while any is fresh the runner stands down.
 //   runner.lock  the runner holds it while it works; the editor leaves the queue alone until it is gone.
 // A lock counts only while its process is alive and its heartbeat is recent, so a crash never blocks anyone for long.
@@ -9,6 +8,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 
 const IDE_FRESH_MS = 45 * 1000;
 const RUNNER_FRESH_MS = 90 * 1000;
@@ -73,15 +73,16 @@ class IdePresence {
  * create is what makes two runners starting in the same second safe.
  */
 class RunnerLock {
-  constructor(sessionDir, { beatMs = BEAT_MS } = {}) { this.sessionDir = sessionDir; this.file = runnerFile(sessionDir); this.beatMs = beatMs; this.timer = null; this.mine = false; }
+  constructor(sessionDir, { beatMs = BEAT_MS } = {}) { this.sessionDir = sessionDir; this.file = runnerFile(sessionDir); this.beatMs = beatMs; this.timer = null; this.token = null; }
   /** @returns {{ ok: true } | { ok: false, reason: 'ide-open' | 'runner-active' }} */
   acquire() {
     if (ideOpen(this.sessionDir)) return { ok: false, reason: 'ide-open' };
     fs.mkdirSync(this.sessionDir, { recursive: true });
+    const token = randomUUID();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        fs.writeFileSync(this.file, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }), { flag: 'wx' });
-        this.mine = true;
+        fs.writeFileSync(this.file, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString(), token }), { flag: 'wx' });
+        this.token = token;
         break;
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
@@ -89,18 +90,22 @@ class RunnerLock {
         fs.rmSync(this.file, { force: true }); // a dead or silent runner left it behind
       }
     }
-    if (!this.mine) return { ok: false, reason: 'runner-active' };
-    this.timer = setInterval(() => { try { write(this.file); } catch { /* retried at the next beat */ } }, this.beatMs);
+    if (!this.token) return { ok: false, reason: 'runner-active' };
+    this.timer = setInterval(() => {
+      if (!this.owns()) return this.release();
+      try { write(this.file, { token }); } catch { /* retried at the next beat */ }
+    }, this.beatMs);
     this.timer.unref?.();
     return { ok: true };
   }
   /** The editor opened while we were running: it leaves us to finish, and we only note that it is there. */
   ideAppeared() { return ideOpen(this.sessionDir); }
+  owns() { return Boolean(this.token && read(this.file)?.token === this.token); }
   release() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    if (this.mine && read(this.file)?.pid === process.pid) fs.rmSync(this.file, { force: true });
-    this.mine = false;
+    if (this.owns()) fs.rmSync(this.file, { force: true });
+    this.token = null;
   }
 }
 

@@ -30,6 +30,10 @@ rl.on('line', (line) => {
     event: 'step_update',
     step_update: { conversation_id: convId, step_index: turn, step_type: 'text', state: 'DONE', text_delta: 'pid=' + process.pid + ' turn=' + turn + ' ' + content },
   }) + '\\n');
+  if (content.includes('TRIGGER_QUOTA_EXIT')) {
+    process.stderr.write('RESOURCE_EXHAUSTED: Individual quota reached. Resets in 27m21s.\\n', () => process.exit(1));
+    return;
+  }
   process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '' } }) + '\\n');
 });
 rl.on('close', () => process.exit(0));
@@ -83,6 +87,14 @@ function runTurn(engine, options) {
     engine.start({ agent: 'gemini', ...options });
   });
 }
+
+test('agy quota evidence survives a process exit after partial output', async (t) => {
+  const { script } = createFakeAgy(t);
+  const { engine } = createFakeEngine(t, script);
+  const events = await runTurn(engine, { prompt: 'TRIGGER_QUOTA_EXIT', model: 'gemini-4-neon-high' });
+  assert.equal(events.filter(event => event.type === 'delta').length, 2);
+  assert.equal(events.at(-2).agyQuotaError, 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 27m21s.');
+});
 
 test('agy commandFor maps permission modes, effort, and deduplicated --add-dir flags', (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-flags-cwd-'));

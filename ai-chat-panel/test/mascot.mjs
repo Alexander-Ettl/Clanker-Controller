@@ -84,11 +84,12 @@ try {
   const scanOpacity = () => page.locator('.clanker-scanline').evaluate(el => Number(el.style.opacity));
   await page.waitForFunction(() => Number(document.querySelector('.clanker-scanline').style.opacity) > 0.1);
 
-  // Pause typing with text -> should stay in thinking state
+  // A pause in typing plays one scan and then the mascot settles.
   await input.fill('Write an Astro component');
   await page.waitForTimeout(800);
   assert.equal(await empty.getAttribute('data-mascot'), 'thinking');
   await page.waitForFunction(() => Number(document.querySelector('.clanker-scanline').style.opacity) > 0.1);
+  await page.waitForFunction(() => document.querySelector('.empty-state').dataset.mascot === 'typing');
 
   // Easter egg: typing now and then turns the visor into a scrolling ASCII-bit ticker, then it fades out.
   await page.evaluate(() => { window.realRandom = Math.random; Math.random = () => 0; });

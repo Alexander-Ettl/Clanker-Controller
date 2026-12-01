@@ -105,6 +105,11 @@ try {
   assert.equal(await shell.locator('.tv-chip.is-error').count(), 1);
   assert.equal((await shell.locator('.tv-out').textContent()).includes('\u001b'), false);
   assert.equal(await shell.locator('.tv-row.is-err').count(), 1, 'a plain failure line is tinted too');
+  // Open, the command shows once: the header drops its copy and the bar sits between command and output.
+  await page.waitForTimeout(250);
+  assert.equal(await shell.locator('summary .tool-label').evaluate((el) => getComputedStyle(el).opacity), '0');
+  assert.deepEqual(await shell.locator('.tv').evaluate((el) => [...el.children].map((child) => child.classList[0])), ['tv-scroll', 'tv-bar', 'tv-scroll']);
+  assert.equal(await shell.locator('.tv-chip', { hasText: 'Shell' }).count(), 0);
   const plain = await tool('Bash', 'git diff', 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n');
   await open(plain);
   assert.equal(await plain.locator('.tv-row.is-add').count(), 1);
@@ -115,7 +120,7 @@ try {
   await send({ type: 'tool_start', name: 'Bash', command: 'sleep 3 && echo done', toolId: 'slow' });
   const slow = page.locator('.tool-card').last();
   await open(slow);
-  assert.match(await slow.locator('.tv-note').textContent(), /Running/);
+  assert.match(await slow.locator('.tv-label.is-running').textContent(), /Running/);
   await send({ type: 'tool_end', toolId: 'slow', output: 'done\n' });
   assert.equal(await slow.locator('.tv-out .tv-c').textContent(), 'done');
 

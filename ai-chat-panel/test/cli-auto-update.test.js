@@ -22,22 +22,34 @@ test('provider activity protects only the busy provider, across chat windows and
   }
   assert.equal(providerBusy('claude', { runs: [{ remote: {} }] }), true);
   assert.equal(providerBusy('claude', { runs: [{ streamEngine: { hasBackgroundAgents: true }, activeAssistantMessage: { agent: 'codex' } }] }), true);
+  assert.equal(providerBusy('codex', { runs: [{ externalCodexTurn: {} }] }), true);
   assert.equal(providerBusy('codex', { runs: [{ starting: true }] }), true);
+  assert.equal(providerBusy('codex', { runs: [{ starting: true, startup: { agent: 'codex' } }] }), true);
+  assert.equal(providerBusy('gemini', { runs: [{ starting: true, startup: { agent: 'codex' } }] }), false);
   assert.equal(providerBusy('codex', { runs: [{ turn: {} }] }), true, 'unknown dispatch protects every provider');
-  assert.equal(providerBusy('codex', { runs: [{ queue: [{ modelId: 'auto' }] }] }), true);
-  assert.equal(providerBusy('claude', { runs: [{ queue: [{ agentId: 'codex' }] }] }), false);
-  assert.equal(providerBusy('codex', { runs: [{ queue: [{ agentId: 'codex' }] }] }), true);
+  assert.equal(providerBusy('codex', { runs: [{ queue: [{ modelId: 'auto' }] }] }), false);
+  assert.equal(providerBusy('codex', { runs: [{ queue: [{ agentId: 'codex' }], queuePaused: true }] }), false);
 });
 
-test('recent typing protects its selected provider; Auto protects all, and idle typing expires', () => {
+test('recent typing protects an explicitly selected provider until the idle period expires', () => {
   const hosts = [{ activeAgent: 'codex', typingAt: 100 }];
   assert.equal(providerBusy('codex', { hosts, now: 30099 }), true);
   assert.equal(providerBusy('claude', { hosts, now: 30099 }), false);
   assert.equal(providerBusy('codex', { hosts, now: 30100 }), false);
   hosts.push({ activeAgent: 'auto', typingAt: 100 });
-  assert.equal(providerBusy('claude', { hosts, now: 200 }), true);
-  assert.equal(providerBusy('gemini', { hosts, now: 200 }), true);
+  assert.equal(providerBusy('claude', { hosts, now: 200 }), false);
+  assert.equal(providerBusy('gemini', { hosts, now: 200 }), false);
   assert.equal(providerBusy('codex'), false);
+});
+
+test('pending Auto work allows other providers to update while the active provider waits until idle', async () => {
+  const run = { turn: {}, turnAgent: 'claude', queue: [{ modelId: 'auto' }] };
+  const f = fixture({ isBusy: agent => providerBusy(agent, { runs: [run] }) });
+  await f.hub.autoUpdate();
+  assert.deepEqual(f.calls, ['codex', 'gemini']);
+  run.turn = null;
+  await f.hub.autoUpdate();
+  assert.deepEqual(f.calls, ['codex', 'gemini', 'claude']);
 });
 
 test('auto update skips busy, disconnected, current and unknown providers; reconsideration updates a newly idle provider', async () => {

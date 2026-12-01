@@ -101,7 +101,7 @@ export async function runTester({ scenarios, outDir, baselineDir, only = null, u
         let page, problems = [];
         if (scenario.html) { page = await browser.newPage({ viewport: { width, height } }); await page.setContent(scenario.html); }
         else if (scenario.url) ({ page, problems } = await openUrl(browser, scenario.url, { width, height }));
-        else ({ page, problems } = await openChat(browser, { width, height, sidebar: scenario.sidebar }));
+        else ({ page, problems } = await openChat(browser, { width, height, sidebar: scenario.sidebar, glassRendering: scenario.glassRendering }));
         try {
           await scenario.setup?.(page);
           await page.waitForTimeout(150); // let transitions finish so pictures are stable

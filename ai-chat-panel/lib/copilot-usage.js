@@ -10,16 +10,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { accountEnv } = require('./provider-accounts.js');
 
 const ENDPOINT = 'https://api.github.com/copilot_internal/user';
-const FRESH_MS = 10 * 60 * 1000; // the allowance moves per request, not per second: one read every ten minutes is plenty
+const FRESH_MS = 10 * 60 * 1000;
 const RETRY_MS = 2 * 60 * 1000;
 const TIMEOUT_MS = 8000;
 
-/** The account the Copilot CLI is signed in as on github.com, or null. */
 function copilotLogin(home = os.homedir()) {
   try {
-    const text = fs.readFileSync(path.join(process.env.COPILOT_HOME || path.join(home, '.copilot'), 'config.json'), 'utf8');
+    const dir = accountEnv('copilot').COPILOT_HOME || process.env.COPILOT_HOME || path.join(home, '.copilot');
+    const text = fs.readFileSync(path.join(dir, 'config.json'), 'utf8');
     const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, '')); // the file starts with comment lines
     const user = config.lastLoggedInUser || (config.loggedInUsers || [])[0];
     return user && /^https:\/\/github\.com\/?$/.test(user.host || '') && user.login ? String(user.login) : null;

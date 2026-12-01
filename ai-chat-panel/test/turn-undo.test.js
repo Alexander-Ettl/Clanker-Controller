@@ -66,3 +66,23 @@ test('undo: a snapshot git no longer has is reported, not guessed at', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('retry after partial undo preserves later edits to successfully restored paths', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'undo-retry-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  run(['init', '-q'], root);
+  fs.writeFileSync(path.join(root, 'a[1].txt'), 'before');
+  run(['add', '.'], root);
+  run(['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base'], root);
+  fs.writeFileSync(path.join(root, 'a[1].txt'), 'after');
+  fs.mkdirSync(path.join(root, 'blocked'));
+  const first = applyUndo([{ root, snapshot: 'HEAD', restore: ['a[1].txt'], remove: ['blocked'] }]);
+  assert.deepEqual(first.failed, [path.join(root, 'blocked')]);
+  assert.equal(read(root, 'a[1].txt'), 'before');
+  fs.writeFileSync(path.join(root, 'a[1].txt'), 'later edit');
+  fs.rmdirSync(path.join(root, 'blocked'));
+  fs.writeFileSync(path.join(root, 'blocked'), 'retry');
+  const retry = planUndo([[root, 'HEAD']], 0, first.failed);
+  assert.deepEqual(applyUndo(retry), { restored: 0, removed: 1, failed: [] });
+  assert.equal(read(root, 'a[1].txt'), 'later edit');
+});

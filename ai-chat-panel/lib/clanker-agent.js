@@ -80,9 +80,12 @@ function readCatalog(home = homeDir()) {
   const providers = require('./providers');
   const { locate } = require('./binary-locator');
   const found = [];
-  try { found.push(...providers.get('codex').parseModels(fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'models_cache.json'), 'utf8'))); } catch { /* no cache */ }
+  try {
+    const codexHome = require('./provider-accounts').accountEnv('codex').CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    found.push(...providers.get('codex').parseModels(fs.readFileSync(path.join(codexHome, 'models_cache.json'), 'utf8')));
+  } catch { /* no cache */ }
   const agy = locate('gemini').path;
-  if (agy) { const out = spawnSync(agy, ['models'], { encoding: 'utf8', timeout: 30000, windowsHide: true }); if (out.status === 0) found.push(...providers.get('gemini').parseModels(out.stdout)); }
+  if (agy) { const out = spawnSync(agy, ['models'], { encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, ...require('./gemini-accounts').accountEnv('gemini') } }); if (out.status === 0) found.push(...providers.get('gemini').parseModels(out.stdout)); }
   return found;
 }
 

@@ -44,9 +44,16 @@ function planRepo(root, snapshot, startedAt) {
 }
 
 /** `bases`: [[repoRoot, snapshotHash], ...] as the engine took them. */
-function planUndo(bases, startedAt) {
+function planUndo(bases, startedAt, remaining) {
   return (bases || []).filter(([root, snapshot]) => root && snapshot).map(([root, snapshot]) => {
-    try { return { ...planRepo(root, snapshot, startedAt), snapshot }; } catch { return { root, snapshot, restore: [], remove: [], missing: true }; }
+    try {
+      const plan = planRepo(root, snapshot, startedAt);
+      if (remaining) {
+        const wanted = new Set(remaining);
+        for (const key of ['restore', 'remove']) plan[key] = plan[key].filter(file => wanted.has(path.join(root, file)));
+      }
+      return { ...plan, snapshot };
+    } catch { return { root, snapshot, restore: [], remove: [], missing: true }; }
   });
 }
 
@@ -60,10 +67,15 @@ function applyUndo(plans) {
   for (const plan of plans) {
     for (let i = 0; i < plan.restore.length; i += CHUNK) {
       const files = plan.restore.slice(i, i + CHUNK);
-      try { git(['restore', `--source=${plan.snapshot}`, '--worktree', '--', ...files], plan.root); done.restored += files.length; } catch { done.failed.push(...files); }
+      try { git(['--literal-pathspecs', 'restore', `--source=${plan.snapshot}`, '--worktree', '--', ...files], plan.root); done.restored += files.length; } catch {
+        for (const file of files) {
+          try { git(['--literal-pathspecs', 'restore', `--source=${plan.snapshot}`, '--worktree', '--', file], plan.root); done.restored++; }
+          catch { done.failed.push(path.join(plan.root, file)); }
+        }
+      }
     }
     for (const file of plan.remove) {
-      try { fs.rmSync(path.join(plan.root, file), { force: true }); done.removed += 1; } catch { done.failed.push(file); }
+      try { fs.rmSync(path.join(plan.root, file), { force: true }); done.removed += 1; } catch { done.failed.push(path.join(plan.root, file)); }
     }
   }
   return done;

@@ -1,6 +1,7 @@
 node_modules/
 .migration-backup/
 out/
+_work/
 
 # secrets and local session state, never commit
 .env

@@ -24,6 +24,13 @@ function parseLatest(text) {
  * tiers each model is allowed for. An account whose tier unlocks none of them cannot use the CLI. null when fine, undefined when it cannot be told.
  */
 async function entitlement({ languageServer }) {
+  const refused = (await languageServer?.('RetrieveUserQuotaSummary', { errors: true }))?.error;
+  if (/Verify your account|not eligible for Antigravity/i.test(refused || '')) {
+    const { accountLabel, verifyUrl } = require('../gemini-accounts.js');
+    const name = accountLabel() || 'This account';
+    return { kind: 'verify', reason: `${name} needs verifying at Google.`, url: verifyUrl(),
+      detail: `Google refuses every Antigravity request from ${name} until it is verified ("Verify your account to continue"). Verify it in the browser, or switch to another account.` };
+  }
   const user = (await languageServer?.('GetUserStatus'))?.userStatus;
   const tier = user?.planStatus?.planInfo?.teamsTier;
   const models = user?.cascadeModelConfigData?.clientModelConfigs;
@@ -50,11 +57,22 @@ module.exports = {
   // the browser. It is the same everywhere; nothing depends on the Antigravity IDE being installed or signed in. The setup
   // terminal runs bare `agy`, Clanker presses Enter on that menu once it has started, and watches the status until it flips.
   login: [],
+  // `agy acp --login` (1.5+) signs in without a terminal: it prints the Google link and reads the code back on stdin, so Clanker
+  // opens the link and asks for the code itself (lib/paste-login.js). The setup terminal below is the fallback for older agy.
+  pasteLogin: ['acp', '--login'],
   terminalLogin: true,
   autoSelectLogin: 3000,
   watchSignIn: true,
   // agy has no separate auth-status command. A model-list response confirms CLI readiness, not account validity.
-  authStatus: { args: ['models'], interpret: (result) => (result.ok && parseModels(result.stdout).length ? 'ready' : 'signin') },
+  authStatus: {
+    args: ['models'],
+    interpret(result) {
+      if (result.ok && parseModels(result.stdout).length) return 'ready';
+      const output = `${result.stderr || ''}\n${result.stdout || ''}`;
+      if (/\b(?:please sign in to view available models|not (?:logged into|logged in to|signed in to) Antigravity|invalid_grant)\b/i.test(output)) return 'signin';
+      return 'unknown';
+    },
+  },
   entitlement,
   installPosix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && "$HOME/.local/bin/agy"',
   install: 'Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression; & "$env:LOCALAPPDATA\\agy\\bin\\agy.exe"',

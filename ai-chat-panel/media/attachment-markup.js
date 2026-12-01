@@ -14,6 +14,7 @@
     erase: icon(`<path d="M9.5 3.5l3 3-5.2 5.5H4.8L3 10.2 9.5 3.5zM7.3 12H13M5.5 7.5l3 3" ${stroke}/>`),
     undo: icon(`<path d="M5.5 4L3 6.5 5.5 9M3.5 6.5h5.8a3.2 3.2 0 010 6.4H7" ${stroke}/>`),
     clear: icon(`<path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.5 8h5l.5-8" ${stroke}/>`),
+    download: icon(`<path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M3.25 12.75h9.5" ${stroke}/>`),
   };
   const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
   const button = (cls, label, html, text) => {
@@ -59,12 +60,79 @@
     return p.slice(1).some((q, i) => segmentDistance(point, p[i], q) <= reach);
   }
 
+  function imageNavigation(viewport, surface, { drawing = false, initial } = {}) {
+    let scale = initial?.scale || 1;
+    let x = (initial?.x || 0) * surface.offsetWidth * scale;
+    let y = (initial?.y || 0) * surface.offsetHeight * scale;
+    let drag = null, moved = false;
+    const clamp = (value, limit) => Math.max(-limit, Math.min(limit, value));
+    const control = button('image-zoom-control', 'Zoom in', icon(`<circle cx="6.5" cy="6.5" r="4.3" ${stroke}/><path d="m10 10 3.5 3.5M4.5 6.5h4" ${stroke}/><path class="zoom-plus" d="M6.5 4.5v4" ${stroke}/>`));
+    viewport.append(control);
+    function paint() {
+      x = clamp(x, Math.max(0, (surface.offsetWidth * scale - viewport.clientWidth) / 2));
+      y = clamp(y, Math.max(0, (surface.offsetHeight * scale - viewport.clientHeight) / 2));
+      surface.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+      viewport.classList.toggle('is-zoomed', scale > 1);
+      control.title = scale > 1 ? 'Fit image' : 'Zoom in';
+      control.setAttribute('aria-label', control.title);
+    }
+    function zoom(value, clientX, clientY) {
+      const r = viewport.getBoundingClientRect();
+      const px = clientX == null ? 0 : clientX - r.left - r.width / 2;
+      const py = clientY == null ? 0 : clientY - r.top - r.height / 2;
+      const next = Math.max(1, Math.min(32, value));
+      x = px - (px - x) * next / scale;
+      y = py - (py - y) * next / scale;
+      scale = next;
+      paint();
+    }
+    control.addEventListener('click', () => zoom(scale > 1 ? 1 : 2));
+    viewport.addEventListener('wheel', event => {
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+      zoom(scale * Math.exp(-event.deltaY * unit * 0.002), event.clientX, event.clientY);
+    }, { passive: false });
+    viewport.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.target.closest('button,input')) return;
+      moved = false;
+      if (!(event.button === 1 || (event.button === 0 && (drawing ? event.altKey : scale > 1)))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      drag = { id: event.pointerId, left: event.clientX, top: event.clientY, x, y };
+      viewport.setPointerCapture(event.pointerId);
+      viewport.classList.add('is-panning');
+    }, true);
+    viewport.addEventListener('pointermove', event => {
+      if (event.pointerId !== drag?.id) return;
+      const dx = event.clientX - drag.left, dy = event.clientY - drag.top;
+      moved ||= Math.hypot(dx, dy) > 3;
+      x = drag.x + dx; y = drag.y + dy;
+      paint();
+    });
+    viewport.addEventListener('lostpointercapture', () => {
+      drag = null;
+      viewport.classList.remove('is-panning');
+    });
+    if (!drawing) viewport.addEventListener('click', event => {
+      if (!moved && !control.contains(event.target)) zoom(scale > 1 ? 1 : 2, event.clientX, event.clientY);
+    });
+    const resize = new ResizeObserver(paint);
+    resize.observe(viewport);
+    resize.observe(surface);
+    paint();
+    return {
+      snapshot: () => ({ scale, x: x / (surface.offsetWidth * scale) || 0, y: y / (surface.offsetHeight * scale) || 0 }),
+      get scale() { return scale; },
+      dispose: () => resize.disconnect(),
+    };
+  }
+
   /**
-   * options: { src, name, items, width?, height?, onDone({ dataUrl, markup }), onCancel }
+   * options: { src, name, items, confirmLabel?, onDone({ dataUrl, markup }), onCancel }
    * `items` are the marks from an earlier session (same coordinates as the image's own pixels). Done with no marks
    * returns { dataUrl: null } so the caller can put the original back.
    */
-  async function open({ src, name = 'image', items = [], onDone, onCancel }) {
+  async function open({ src, name = 'image', items = [], initialView, confirmLabel, onDone, onCancel }) {
     const previousFocus = document.activeElement;
     const root = el('div', 'markup-editor'); root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', `Mark up ${name}`);
     const bar = el('div', 'markup-bar glass'); bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Markup tools');
@@ -116,8 +184,10 @@
     const undo = button('markup-act', 'Undo (Ctrl+Z)', ICONS.undo), clear = button('markup-act', 'Remove all marks', ICONS.clear);
     history2.append(undo, clear);
     const finish = group('Finish');
-    const cancel = button('markup-cancel', 'Discard markup', '', 'Cancel'), done = button('markup-done', 'Save markup', '', 'Done');
-    finish.append(cancel, done);
+    const download = button('markup-act markup-download', 'Download image', ICONS.download);
+    const cancel = button('markup-cancel', 'Discard markup', '', 'Cancel');
+    const done = button('markup-done', confirmLabel || 'Save markup', '', confirmLabel || 'Done');
+    finish.append(download, cancel, done);
     bar.append(tools, colors, sizes, history2, finish);
 
     function sync() {
@@ -127,14 +197,14 @@
       undo.disabled = !history.length; clear.disabled = !marks.length;
       canvas.dataset.tool = tool;
       hint.textContent = discardArmed ? 'Press Esc again to discard your marks.' : tool === 'text' ? 'Click where the text goes, type, then press Enter.' : tool === 'erase' ? 'Drag over a mark to remove it.'
-        : `${marks.length ? `${marks.length} ${marks.length === 1 ? 'mark' : 'marks'}. ` : ''}Your original image is kept; the agents also see where you marked.`;
+        : `${marks.length ? `${marks.length} ${marks.length === 1 ? 'mark' : 'marks'}. ` : ''}Hold Shift for a straight line, Shift+Ctrl for 45°. Scroll to zoom. Alt-drag or middle-drag to pan.`;
     }
     undo.addEventListener('click', () => { commitText(); const previous = history.pop(); if (previous) { marks = JSON.parse(previous); redraw(); } sync(); });
     clear.addEventListener('click', () => { commitText(); if (!marks.length) return; remember(); marks = []; redraw(); sync(); });
 
     // ---------- pointer ----------
     const pointOf = (event) => { const r = canvas.getBoundingClientRect(); return [(event.clientX - r.left) * W / r.width, (event.clientY - r.top) * H / r.height]; };
-    const displayScale = () => canvas.getBoundingClientRect().width / W;
+    const displayScale = () => canvas.offsetWidth / W;
     function commitText() {
       if (!draft) return;
       const { input, at, size, color: hex } = draft; draft = null;
@@ -142,7 +212,7 @@
       if (text) { remember(); marks.push({ kind: 'text', color: hex, size, x: at[0], y: at[1], text }); redraw(); sync(); }
     }
     function startText(point) {
-      const size = Math.round(Math.max(W, H) / 30 * thick), input = el('input', 'markup-text'); input.type = 'text'; input.maxLength = 200; input.setAttribute('aria-label', 'Text on the image');
+      const size = Math.round(Math.max(W, H) / 30 * thick / navigation.scale), input = el('input', 'markup-text'); input.type = 'text'; input.maxLength = 200; input.setAttribute('aria-label', 'Text on the image');
       const scale = displayScale();
       Object.assign(input.style, { left: `${point[0] * scale}px`, top: `${point[1] * scale}px`, fontSize: `${size * scale}px`, color });
       stage.append(input);
@@ -156,7 +226,7 @@
       setTimeout(() => input.focus(), 0);
     }
     function erase(point) {
-      const radius = base * 2.5, left = marks.filter(m => !hits(ctx, m, point, radius));
+      const radius = base * 2.5 / navigation.scale, left = marks.filter(m => !hits(ctx, m, point, radius));
       if (left.length === marks.length) return;
       if (!active.remembered) { remember(); active.remembered = true; } // one undo step per drag
       marks = left; redraw(); sync();
@@ -168,20 +238,38 @@
       if (tool === 'text') { commitText(); startText(point); return; }
       commitText();
       if (tool === 'erase') { active = { erasing: true, kind: 'erase', remembered: false }; erase(point); return; }
-      active = { kind: tool, color, size: Math.max(1, Math.round(base * thick * (tool === 'highlight' ? 5 : 1))), points: [point] };
+      active = { kind: tool, color, size: Math.max(1, Math.round(base * thick / navigation.scale * (tool === 'highlight' ? 5 : 1))), points: [point], free: [point], to: point };
       schedule();
     });
+    // Shift draws a straight line from where the stroke began; Shift+Ctrl also locks it to 45° steps.
+    const straighten = (from, to, lock) => {
+      if (!lock) return to;
+      const dx = to[0] - from[0], dy = to[1] - from[1], len = Math.hypot(dx, dy), step = Math.PI / 4, angle = Math.round(Math.atan2(dy, dx) / step) * step;
+      return [from[0] + Math.cos(angle) * len, from[1] + Math.sin(angle) * len];
+    };
+    const shape = (event) => {
+      if (!active || active.erasing || !active.free) return;
+      active.points = event.shiftKey && active.free.length ? [active.free[0], straighten(active.free[0], active.to, event.ctrlKey || event.metaKey)] : active.free;
+      schedule();
+    };
     canvas.addEventListener('pointermove', (event) => {
       if (!active) return;
       const point = pointOf(event);
       if (active.erasing) return erase(point);
-      const last = active.points.at(-1);
-      if (Math.hypot(point[0] - last[0], point[1] - last[1]) < Math.max(1, base / 3)) return;
-      active.points.push(point); schedule();
+      active.to = point;
+      const last = active.free.at(-1);
+      if (Math.hypot(point[0] - last[0], point[1] - last[1]) >= Math.max(0.5, base / (3 * navigation.scale))) active.free.push(point);
+      shape(event);
     });
-    const lift = () => {
+    const onModifier = (event) => { if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Meta') shape(event); };
+    document.addEventListener('keydown', onModifier); document.addEventListener('keyup', onModifier);
+    const lift = (event) => {
       if (!active) return;
-      if (!active.erasing) { remember(); marks.push({ ...active, points: active.points.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]) }); }
+      if (!active.erasing) {
+        shape(event);
+        const { free, to, ...mark } = active;
+        remember(); marks.push({ ...mark, points: active.points.map(p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]) });
+      }
       active = null; redraw(); sync();
     };
     canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
@@ -196,11 +284,23 @@
       return out.toDataURL('image/png');
     }
     const close = () => {
-      if (closed) return; closed = true; cancelAnimationFrame(frame);
-      document.removeEventListener('keydown', onKey, true); bitmap.close?.(); if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (closed) return; closed = true; navigation.dispose(); cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onKey, true); document.removeEventListener('keydown', onModifier); document.removeEventListener('keyup', onModifier); bitmap.close?.(); if (blobUrl) URL.revokeObjectURL(blobUrl);
       root.classList.remove('is-open'); setTimeout(() => root.remove(), 220); previousFocus?.focus?.({ preventScroll: true });
     };
     const leave = () => { commitText(); close(); onCancel?.(); };
+    download.addEventListener('click', () => {
+      const dataUrl = exportPng();
+      const stem = String(name || 'image').replace(/\s*\([^)]*\)\s*$/, '').replace(/\.[^./\\]+$/, '').trim() || 'image';
+      const fileName = `${stem}.png`;
+      const ev = new CustomEvent('attachment-markup-download', { detail: { dataUrl, name: fileName }, cancelable: true });
+      if (window.dispatchEvent(ev)) {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = fileName;
+        a.click();
+      }
+    });
     cancel.addEventListener('click', () => leave());
     done.addEventListener('click', () => {
       commitText();
@@ -223,10 +323,11 @@
     }
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(root);
+    const navigation = imageNavigation(stageWrap, stage, { drawing: true, initial: initialView });
     redraw(); sync();
     requestAnimationFrame(() => { if (!closed) { root.classList.add('is-open'); toolButtons.pen.focus({ preventScroll: true }); } });
     return { close };
   }
 
-  window.attachmentMarkup = { open, drawItem };
+  window.attachmentMarkup = { open, drawItem, imageNavigation };
 })();

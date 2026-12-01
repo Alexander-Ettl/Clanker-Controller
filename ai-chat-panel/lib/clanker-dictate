@@ -7,7 +7,11 @@ set -u
 dir="${XDG_RUNTIME_DIR:-/tmp}"
 
 send() { # $1 = socket; prints the answer
-  if command -v python3 >/dev/null 2>&1; then
+  if command -v socat >/dev/null 2>&1; then
+    printf 'toggle\n' | socat -T 2 - "UNIX-CONNECT:$1" 2>/dev/null
+  elif command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q -- '-U'; then
+    printf 'toggle\n' | nc -U -w 2 "$1" 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
     python3 - "$1" <<'PY'
 import socket, sys
 try:
@@ -15,15 +19,13 @@ try:
 except OSError:
     sys.exit(1)
 PY
-  elif command -v socat >/dev/null 2>&1; then
-    printf 'toggle\n' | socat - "UNIX-CONNECT:$1" 2>/dev/null
   else
-    printf 'toggle\n' | nc -U -w 2 "$1" 2>/dev/null
+    return 1
   fi
 }
 
 if [ -n "${CLANKER_DICTATE_SOCKET:-}" ]; then candidates=("$CLANKER_DICTATE_SOCKET")
-else mapfile -t candidates < <(ls -t "$dir"/clanker-dictate-"$(id -u)"-*.sock 2>/dev/null); fi
+else mapfile -t candidates < <(ls -t "$dir"/clanker-dictate-"${UID:-$(id -u)}"-*.sock 2>/dev/null); fi
 
 for sock in "${candidates[@]}"; do
   [ -S "$sock" ] || continue

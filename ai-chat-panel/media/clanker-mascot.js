@@ -200,8 +200,8 @@
     const pose = { ...REST }, vel = {}, layers = new Map(), look = { x: 0, y: 0, active: false };
     let alive = true, visible = true, frame = 0, keys = 0, listening = false, hover = false, armed = false;
     let mode = 'idle', nudge = 0, lastTick = 0, reacting = false, handSteps = 0, blinkAt = -1, clock = 0, last = 0, raf = 0;
-    let pauseTimer, reactionTimer, idleTimer, armObserver;
-    const live = () => alive && root.isConnected && visible && !document.hidden;
+    let pauseTimer, reactionTimer, armObserver;
+    const live = () => alive && root.isConnected && visible && !document.documentElement.hasAttribute('data-webview-hidden') && !document.hidden;
     const later = (fn, delay) => {
       const timer = setTimeout(() => { timers.delete(timer); if (alive) fn(); }, delay);
       timers.add(timer);
@@ -283,7 +283,7 @@
       handMin.style.opacity = handHour.style.opacity = k(Math.min(1, Math.max(0, pose.ho)));
     }
     function tick(now) {
-      try { step(now); } catch (error) { console.error('[clanker-mascot]', error); raf = requestAnimationFrame(tick); } // a bad frame must never end the loop
+      try { step(now); } catch (error) { console.error('[clanker-mascot]', error); }
     }
     function step(now) {
       raf = 0;
@@ -292,6 +292,7 @@
       const dt = Math.min(0.033, (now - last) / 1000);
       last = now;
       clock += dt;
+      if (reduced.matches) { layers.clear(); blinkAt = -1; }
       if (blinkAt >= 0 && clock - blinkAt > BLINK.close + BLINK.hold + BLINK.open) blinkAt = -1;
       const goal = { ...REST, ...POSE[mode] };
       if (look.active) { goal.fx = look.x; goal.fy = look.y; goal.gx = look.x * 0.3; goal.gy = look.y * 0.3; }
@@ -300,8 +301,9 @@
       for (const [name, layer] of layers) {
         layer.w += ((layer.on ? 1 : 0) - layer.w) * (1 - Math.exp(-dt * 7));
         if (!layer.on && layer.w < 0.01) { layers.delete(name); continue; }
-        if (!reduced.matches) ANIM[name](goal, clock - layer.t0, layer.w, layer);
-        moving = true;
+        const elapsed = clock - layer.t0;
+        ANIM[name](goal, name === 'scheduling' ? Math.min(elapsed, 1.5) : elapsed, layer.w, layer);
+        if (!layer.on || name !== 'scheduling' || elapsed < 1.5) moving = true;
       }
       if (goal.steps !== undefined) handSteps = goal.steps;
       goal.ha = handSteps * 30;
@@ -322,7 +324,7 @@
     }
     // The visibility observer is the one signal that can get stuck (a webview restored while hidden); real interaction overrules it.
     function recheck() {
-      if (!visible && alive && root.isConnected && mark.getBoundingClientRect().width > 0) { visible = true; root.classList.remove('mascot-paused'); }
+      if (!visible && alive && root.isConnected && mark.getBoundingClientRect().width > 0) { visible = true; root.classList.toggle('mascot-paused', !live()); }
     }
     function kick() {
       if (!alive || !live()) return;
@@ -340,7 +342,7 @@
       root.dataset.mascot = name;
       mode = name;
       layers.forEach((layer, key) => { layer.on = key === name; });
-      if (ANIM[name]) {
+      if (!reduced.matches && ANIM[name]) {
         const layer = layers.get(name);
         if (!layer) layers.set(name, { t0: clock, w: ONE_SHOT[name] ? 1 : 0, on: true, base: handSteps });
         else if (ONE_SHOT[name]) { layer.t0 = clock; layer.w = 1; }
@@ -367,14 +369,10 @@
       bits.setAttribute('d', bitPath(text));
       react('decode', (BIT.start + bitWidth(text)) / BIT.speed * 1000 + 400);
     }
-    function think(infinite = false) {
-      if (!live() || reduced.matches || (!input.value.trim() && !infinite)) return;
+    function think(duration) {
+      if (!live() || reduced.matches || !input.value.trim()) return;
       keys = 0;
-      if (infinite) {
-        state('thinking');
-      } else {
-        react('thinking', 5400);
-      }
+      react('thinking', duration);
     }
     function setListening(active) {
       if (!live()) return;
@@ -395,20 +393,9 @@
         later(() => root.classList.remove('mascot-blinking'), 280);
         kick();
       }
-      later(blink, 4200 + Math.random() * 2400);
-    }
-    function resetIdleTimer() {
-      cancel(idleTimer);
-      idleTimer = later(() => {
-        if (live() && !reduced.matches && !listening && root.dataset.mascot === 'idle') {
-          react('thinking', 5400);
-          resetIdleTimer();
-        }
-      }, 7000 + Math.random() * 2000);
     }
     listen(document, 'pointermove', event => {
       recheck();
-      resetIdleTimer();
       if (!live() || reduced.matches || listening || !['idle', 'focus'].includes(root.dataset.mascot)) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -422,13 +409,12 @@
       });
     });
     listen(document.documentElement, 'pointerleave', () => { look.active = false; kick(); });
-    listen(input, 'focus', () => { recheck(); cancel(idleTimer); settle(); });
-    listen(input, 'blur', () => { cancel(pauseTimer); settle(); resetIdleTimer(); });
+    listen(input, 'focus', () => { recheck(); settle(); });
+    listen(input, 'blur', () => { cancel(pauseTimer); settle(); });
     listen(input, 'input', event => {
       recheck();
       if (!live() || listening) return;
       cancel(pauseTimer);
-      cancel(idleTimer);
       keys++;
       if (event.data === '@' || event.data === '/') { react(event.data === '@' ? 'mention' : 'action'); return; }
       if (root.dataset.mascot === 'decode') return;
@@ -436,11 +422,11 @@
       rest();
       if (!input.value.trim()) { keys = 0; return; }
       if (keys >= 8 && Math.random() < 0.04) { decode(); return; }
-      if (((event.data === ' ' && keys >= 6) || keys >= 16) && Math.random() < 0.28) { think(); return; }
+      if (((event.data === ' ' && keys >= 6) || keys >= 16) && Math.random() < 0.28) { think(5400); return; }
       if (!reduced.matches) { nudge = input.value.length % 7 - 3; kick(); }
       pauseTimer = later(() => {
         if (live() && document.activeElement === input && input.value.trim() && !listening) {
-          think(true);
+          think(2400);
         }
       }, 750);
     });
@@ -458,7 +444,7 @@
     }
     root.querySelectorAll('[data-mascot-action]').forEach(button => listen(button, 'click', () => {
       const action = button.dataset.mascotAction;
-      if (action === 'image') attach.click();
+      if (action === 'image') attach.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })); // Shift: straight to the file picker, not the + menu
       else {
         input.focus();
         input.setRangeText(action === 'mention' ? '@' : '/', input.selectionStart, input.selectionEnd, 'end');
@@ -468,11 +454,16 @@
     }));
     const visibility = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
-      root.classList.toggle('mascot-paused', !visible);
+      root.classList.toggle('mascot-paused', !live());
       kick();
     });
     visibility.observe(mark);
-    listen(document, 'visibilitychange', () => { root.classList.toggle('mascot-paused', document.hidden || !visible); kick(); });
+    listen(document, 'clanker-webview-visibility', () => {
+      root.classList.toggle('mascot-paused', !live());
+      if (live()) kick();
+      else { cancelAnimationFrame(raf); cancelAnimationFrame(frame); raf = frame = 0; }
+    });
+    listen(reduced, 'change', kick);
     const detached = new MutationObserver(() => { if (!root.isConnected) dispose(); });
     detached.observe(transcript, { childList: true });
     function dispose() {
@@ -488,7 +479,6 @@
     }
     rest();
     later(blink, 4200 + Math.random() * 1600);
-    resetIdleTimer();
     return {
       dispose,
       launch() {

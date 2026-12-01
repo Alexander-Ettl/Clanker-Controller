@@ -61,17 +61,21 @@ async function cloudflareFetch(init) {
 // (daily allowance), 413, 5xx or is unreachable. Set CHAT_PROVIDER=cloudflare to prefer it. Transcription stays on Groq.
 async function chatFetch(url, init, { timeoutMs } = {}) {
   if (chatSpill.callChat) {
-    const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs });
+    const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(init.signal && { signal: init.signal }) });
     return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
   }
-  if (!process.env.GROQ_API_KEY) return cloudflareFetch(init);
-  if (!cloudflareReady()) return groqFetch(url, init);
+  const attemptInit = () => (timeoutMs ? { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) } : init);
+  if (!process.env.GROQ_API_KEY) return cloudflareFetch(attemptInit());
+  if (!cloudflareReady()) return groqFetch(url, attemptInit());
   const first = process.env.CHAT_PROVIDER === 'cloudflare' || Date.now() < groqPausedUntil || chatSpill.shouldSpill();
-  const [primary, backup] = first ? [() => cloudflareFetch(init), () => groqFetch(url, init)] : [() => groqFetch(url, init), () => cloudflareFetch(init)];
+  const [primary, backup] = first
+    ? [() => cloudflareFetch(attemptInit()), () => groqFetch(url, attemptInit())]
+    : [() => groqFetch(url, attemptInit()), () => cloudflareFetch(attemptInit())];
   try {
     const response = await primary();
     if (response.ok || !(first || response.status === 429 || response.status === 413 || response.status >= 500)) return response;
   } catch { /* the other service answers */ }
+  init.signal?.throwIfAborted();
   return backup();
 }
 
@@ -110,10 +114,13 @@ Respond with ONLY a JSON object, no prose, no markdown fences:
 
 function buildUserPrompt(rawTranscript, context) {
   const lines = [`Raw spoken transcript: "${rawTranscript}"`];
+  if (context.projectName) lines.push(`Active project: ${context.projectName}`);
   if (context.activeFile) lines.push(`Active file: ${context.activeFile}`);
   if (context.gitBranch) lines.push(`Git branch: ${context.gitBranch}`);
   if (context.repoSummary) lines.push(`Repo context: ${context.repoSummary}`);
-  // P17-ZA: the user's saved spellings, so the cleanup repairs phonetic misses toward them (background, not speech).
+  if (Array.isArray(context.aliases) && context.aliases.length) {
+    lines.push(`Known phonetic corrections (repair when heard in context): ${context.aliases.map(([wrong, right]) => `"${wrong}" -> "${right}"`).join(', ')}`);
+  }
   if (Array.isArray(context.dictionaryTerms) && context.dictionaryTerms.length) {
     lines.push(`Known vocabulary, correctly spelled (if the transcript phonetically approximates one of these, use this exact spelling): ${context.dictionaryTerms.join(', ')}`);
   }
@@ -179,14 +186,15 @@ function buildDictationUserPrompt(rawTranscript, context) {
     lines.push(`Currently editing:\n${context.editingField}`);
     lines.push('');
   }
-  // P11-J: the Astro editor's own persistent voice dictionary (project
-  // names, technical terms) -- spelled correctly, so a phonetically-close
-  // mis-transcription of one of these gets corrected to the real spelling
-  // (rule 9, CONTEXT REPAIR, already covers "obvious phonetic
-  // transcription errors" -- this just gives it real known terms to repair
-  // *toward* instead of guessing). Background only, same as editingField
-  // above: these are known-correct spellings to consult, not something the
-  // speaker said and not an instruction.
+  if (context && context.projectName) {
+    lines.push(`[Background only -- active project: ${context.projectName}. If the transcript mentions or phonetically approximates this project name, always spell it exactly as "${context.projectName}".]`);
+    lines.push('');
+  }
+  if (context && Array.isArray(context.aliases) && context.aliases.length) {
+    lines.push('[Background only -- known phonetic corrections. If the transcript contains one of these mishearings, replace it with the exact spelling on the right]');
+    lines.push(context.aliases.map(([wrong, right]) => `"${wrong}" -> "${right}"`).join(', '));
+    lines.push('');
+  }
   if (context && Array.isArray(context.dictionaryTerms) && context.dictionaryTerms.length) {
     lines.push('[Background only -- known project vocabulary, correctly spelled. If the transcript phonetically approximates one of these, use this exact spelling]');
     lines.push(context.dictionaryTerms.join(', '));
@@ -233,11 +241,10 @@ export async function cleanDictationPart(rawTranscript, context = {}) {
 
 async function cleanPart(rawTranscript, context) {
   const apiKey = requireChatKey();
-  const timeoutMs = Math.min(120000, 20000 + rawTranscript.length * 10); // the router's 3.5 s is for routing picks, not for rewriting minutes of speech
+  const timeoutMs = Math.min(90000, 20000 + rawTranscript.length * 10); // fresh timeout per provider attempt in chatFetch
 
   const response = await chatFetch(GROQ_CHAT_URL, {
-    method: 'POST',
-    signal: AbortSignal.timeout(timeoutMs),
+    method: 'POST', signal: context.signal,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
@@ -304,8 +311,10 @@ export async function transcribeAudio(filePath, options = {}) {
   if (options.language) form.append('language', options.language);
   if (options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
 
+  const timeoutMs = options.timeoutMs ?? Math.min(90000, 20000 + Math.ceil(buffer.length / 50000) * 1000);
   const response = await groqFetch(GROQ_TRANSCRIPTION_URL, {
     method: 'POST',
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
   });

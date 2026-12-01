@@ -14,12 +14,38 @@ const chat = [
   { role: 'assistant', text: '```js\nconst login = 1;\n```\nThe Login form there is fine.' },
 ];
 
-test('counts per turn, numbered like the window, skipping tool output and hidden compaction turns', () => {
-  assert.deepEqual(new ChatFind().find(chat, 'login'), [[0, 2], [2, 2]]);
+test('counts per turn, numbered like the window, including tool output and skipping hidden compaction turns', () => {
+  assert.deepEqual(new ChatFind().find(chat, 'login'), [[0, 5], [2, 2]]);
   assert.deepEqual(new ChatFind().find(chat, 'LOGIN BUTTON'), [[0, 2]], 'case-insensitive; the bold marks are not text');
-  assert.deepEqual(new ChatFind().find(chat, 'the banner'), [[0, 1]], 'a link counts by its text, not its target');
-  assert.deepEqual(new ChatFind().find(chat, 'banner.tsx'), [], 'the link target is not on screen');
+  assert.deepEqual(new ChatFind().find(chat, 'the banner'), [[0, 1]], 'a link counts once by its text');
+  assert.deepEqual(new ChatFind().find(chat, 'banner.tsx'), [[0, 1]], 'a link target is searchable too');
   assert.deepEqual(new ChatFind().find(chat, '  '), [], 'whitespace alone finds nothing');
+});
+
+test('finds file names in attachments, link targets and long tool output the window has only previewed', () => {
+  const messages = [
+    { role: 'user', text: 'Play it', attachments: [{ path: '/tmp/fingerprint-success.wav', name: 'fingerprint-success.wav' }] },
+    { role: 'assistant', text: 'Saved [the chime](file:///home/a/sounds/chime%20one.wav).' },
+    { role: 'tool', event: { name: 'shell', command: 'ls sounds', output: `${'x'.repeat(1300)} late.wav` }, done: true },
+  ];
+  const lazy = [];
+  const turns = new ChatFind().find(messages, '.wav', { previewMax: 1000, previewChars: 1200, onLazyToolMatch: (...args) => lazy.push(args) });
+  assert.deepEqual(turns, [[0, 3]]);
+  assert.deepEqual(new ChatFind().find(messages, 'chime one'), [[0, 1]], 'a percent-encoded file target is decoded');
+  assert.deepEqual(lazy, [[0, 2, 1]], 'the match past the preview is reported so the window can load that card');
+});
+
+test('repliesOnly restricts search to assistant reply text and skips user prompts, attachments, and tool output', () => {
+  assert.deepEqual(new ChatFind().find(chat, 'login', { repliesOnly: true }), [[0, 1], [2, 2]]);
+  const messages = [
+    { role: 'user', text: 'Play it', attachments: [{ path: '/tmp/fingerprint-success.wav', name: 'fingerprint-success.wav' }] },
+    { role: 'assistant', text: 'Saved [the chime](file:///home/a/sounds/chime%20one.wav).' },
+    { role: 'tool', event: { name: 'shell', command: 'ls sounds', output: `${'x'.repeat(1300)} late.wav` }, done: true },
+  ];
+  const lazy = [];
+  const turns = new ChatFind().find(messages, '.wav', { repliesOnly: true, previewMax: 1000, previewChars: 1200, onLazyToolMatch: (...args) => lazy.push(args) });
+  assert.deepEqual(turns, [[0, 1]], 'only the assistant reply link matches');
+  assert.deepEqual(lazy, [], 'tool matches are skipped in repliesOnly mode');
 });
 
 test('a reply that grows is normalised again; untouched messages come from the cache', () => {

@@ -39,7 +39,18 @@ test('agy: with no error in the stream, the quota failure on stderr still reache
   engine.consumeLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '' } }), 'gemini');
   const delta = events.find((event) => event.type === 'delta');
   assert.equal(delta.text, `Gemini error: ${QUOTA}`);
+  assert.equal(delta.agyQuotaError, QUOTA);
   assert.equal(events.at(-1).type, 'turn_complete');
+});
+
+test('agy: quota evidence is tagged only on a CLI failure, not on quoted reply text', () => {
+  for (const status of ['ERROR', 'SUCCESS']) {
+    const engine = new StreamEngine();
+    const events = [];
+    engine.on('event', event => events.push(event));
+    engine.consumeLine(JSON.stringify({ event: 'result', result: { status, response: status === 'SUCCESS' ? `Gemini error: ${QUOTA}` : '', error: QUOTA } }), 'gemini');
+    assert.deepEqual(events.filter(event => event.agyQuotaError).map(event => event.agyQuotaError), status === 'ERROR' ? [QUOTA] : []);
+  }
 });
 
 test('agy: another process log cannot turn a successful reply into a quota failure', () => {
@@ -92,4 +103,13 @@ test('agy: a historical result.error on a succeeded resumed turn does not emit a
   ]);
   assert.equal(reply, 'Verified cleanly.');
   assert.equal(types.at(-1), 'turn_complete');
+});
+
+test('agy: the third-party quota wording is a limit notice with a reset time', () => {
+  const text = 'Gemini error: Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h38m6s.';
+  assert.equal(isLimitNotice(text), true);
+  assert.equal(resetsInMs(text), ((4 * 60 + 38) * 60 + 6) * 1000);
+  const engine = new StreamEngine({ agyLogDir: path.join(os.tmpdir(), 'no-such-agy-log-dir') });
+  const { reply } = turn(engine, [{ event: 'result', result: { status: 'ERROR', response: '', error: text.slice('Gemini error: '.length) } }]);
+  assert.equal(isLimitNotice(reply), true);
 });

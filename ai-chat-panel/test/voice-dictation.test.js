@@ -17,9 +17,15 @@ test('dictation cleanup requests text processing only and retains dictionary hin
       request = { url, ...JSON.parse(options.body) };
       return { ok: true, json: async () => ({ choices: [{ message: { content: 'Fix the SimTalk method.' } }] }) };
     };
-    assert.equal(await cleanDictation('fix the sim talk method', { dictionaryTerms: ['SimTalk'] }), 'Fix the SimTalk method.');
+    assert.equal(await cleanDictation('fix the sim talk method', {
+      projectName: 'Clanker Controller',
+      aliases: [['Clinker Controller', 'Clanker Controller']],
+      dictionaryTerms: ['Clanker Controller', 'SimTalk'],
+    }), 'Fix the SimTalk method.');
     assert.match(request.messages[0].content, /EXCLUSIVELY a text processor/);
     assert.doesNotMatch(request.messages[0].content, /primaryIntent|ui_aesthetics|backend_ast|targetModel/);
+    assert.match(request.messages[1].content, /active project: Clanker Controller/);
+    assert.match(request.messages[1].content, /"Clinker Controller" -> "Clanker Controller"/);
     assert.match(request.messages[1].content, /SimTalk/);
     assert.match(request.messages[1].content, /fix the sim talk method/);
   } finally {
@@ -309,6 +315,91 @@ test('groq account: a key is saved only after Groq accepts it, and removing it h
   assert.equal(accepted.env.GROQ_API_KEY, 'gsk_goodkey1234');
   assert.equal(accepted.made.snapshot().source, 'account');
   assert.equal(accepted.made.snapshot().masked, 'gsk_…1234');
+  assert.equal(await accepted.made.getKey(), 'gsk_goodkey1234');
   await accepted.made.clear();
   assert.equal(accepted.made.snapshot().source, 'env');
+  assert.equal(await accepted.made.getKey(), 'gsk_from_env_file');
+});
+
+test('groq single sign-in: routingRuntime shares GroqAccount for connect, status, and change notifications', async () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { runtime } = require('../lib/routing-runtime.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-groq-rt-'));
+  try {
+    const secretsMap = new Map();
+    const stateMap = new Map();
+    const env = {};
+    const ctx = {
+      secrets: { get: async (k) => secretsMap.get(k), store: async (k, v) => { secretsMap.set(k, v); }, delete: async (k) => { secretsMap.delete(k); } },
+      globalState: { get: (k, fb) => (stateMap.has(k) ? stateMap.get(k) : fb), update: async (k, v) => { stateMap.set(k, v); } },
+    };
+    const rt = runtime(ctx, () => [], dir);
+    let changes = 0;
+    rt.onDidChange(() => { changes += 1; });
+    const groq = new GroqAccount({
+      secrets: ctx.secrets,
+      store: { get: () => null, set: () => {} },
+      env,
+      fetchImpl: async () => ({ ok: true, status: 200 }),
+      onChange: () => rt.notifyChange(),
+    });
+    rt.attachGroqAccount(groq);
+
+    assert.equal((await rt.mode()).connected.groq, false);
+    await rt.handle({ type: 'routingConnect', provider: 'groq', key: '  gsk_shared_key  ' });
+    assert.equal(secretsMap.get('groqApiKey'), 'gsk_shared_key');
+    assert.equal(env.GROQ_API_KEY, 'gsk_shared_key');
+    assert.equal(await groq.getKey(), 'gsk_shared_key');
+    assert.equal((await rt.mode()).connected.groq, true);
+    assert.ok(changes >= 1);
+
+    await groq.clear();
+    assert.equal((await rt.mode()).connected.groq, false);
+    assert.equal(env.GROQ_API_KEY, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dictation cleanup gives Cloudflare failover a fresh AbortSignal after Groq times out', async () => {
+  const prevFetch = global.fetch;
+  const prevGroq = process.env.GROQ_API_KEY;
+  const prevCfAcc = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const prevCfTok = process.env.CLOUDFLARE_API_TOKEN;
+  const prevProvider = process.env.CHAT_PROVIDER;
+  const signals = [];
+  try {
+    process.env.GROQ_API_KEY = 'gsk_test';
+    process.env.CLOUDFLARE_ACCOUNT_ID = 'cf_acc';
+    process.env.CLOUDFLARE_API_TOKEN = 'cf_tok';
+    delete process.env.CHAT_PROVIDER;
+    const mod = await import(`../../voice-router/lib/groq-client.mjs?t=${Date.now()}`);
+    global.fetch = async (url, init) => {
+      signals.push({ url, aborted: Boolean(init?.signal?.aborted), signal: init?.signal });
+      if (String(url).includes('groq.com')) {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: 'Cleaned via Cloudflare.' } }] }),
+        text: async () => JSON.stringify({ choices: [{ message: { content: 'Cleaned via Cloudflare.' } }] }),
+      };
+    };
+    const cleaned = await mod.cleanDictationPart('test prompt');
+    assert.equal(cleaned, 'Cleaned via Cloudflare.');
+    assert.equal(signals.length, 2);
+    assert.equal(signals[1].aborted, false, 'backup request must receive a fresh non-aborted signal');
+    assert.notEqual(signals[0].signal, signals[1].signal, 'primary and backup must not share one AbortSignal');
+  } finally {
+    global.fetch = prevFetch;
+    if (prevGroq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = prevGroq;
+    if (prevCfAcc === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = prevCfAcc;
+    if (prevCfTok === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = prevCfTok;
+    if (prevProvider === undefined) delete process.env.CHAT_PROVIDER; else process.env.CHAT_PROVIDER = prevProvider;
+  }
 });

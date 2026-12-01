@@ -2,7 +2,7 @@
 
 const { EventEmitter } = require('node:events');
 const { spawn } = require('node:child_process');
-const { locate, resolveShim } = require('./binary-locator.js');
+const { locate, resolveShim, headlessEnv } = require('./binary-locator.js');
 const { prepareCliEnv } = require('./cli-env.js');
 const { cliTelemetry } = require('./cli-telemetry.js');
 const { launchFailure } = require('./providers/shared.js');
@@ -84,7 +84,7 @@ class CodexAppServer extends EventEmitter {
       cwd: this.cwd,
       windowsHide: true,
       shell: spec.shell,
-      env: prepareCliEnv(this.env),
+      env: prepareCliEnv({ ...this.env, ...headlessEnv(spec.command) }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;

@@ -19,12 +19,20 @@ function recordToolEnd(chat, event) {
   step.done = true;
   step.error = Boolean(event.error);
   const stopped = STOP_TOOL.test(String(step.event?.name || '')) ? stopTarget(event.output, step.event?.command || '') : '';
-  step.event = { ...step.event, ...(stopped ? { command: stopped } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), output: String(event.output || '').slice(0, RECORDED_OUTPUT_CHARS), diff: event.diff || step.event.diff, ...(Number.isInteger(event.exitCode) ? { exitCode: event.exitCode } : {}) };
+  const command = stopped || event.command;
+  step.event = { ...step.event, ...(event.name ? { name: event.name } : {}), ...(command ? { command } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), output: String(event.output || '').slice(0, RECORDED_OUTPUT_CHARS), diff: event.diff || step.event.diff, ...(Number.isInteger(event.exitCode) ? { exitCode: event.exitCode } : {}) };
 }
 
 /** True when the model behind a task (or an agent name) has usage left. A missing live Antigravity number never blocks it. */
-function quotaAvailable(quotas, modelOrTask) {
+function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
   const agent = typeof modelOrTask === 'string' ? modelOrTask : modelOrTask?.model;
+  if (agent === 'auto') {
+    const { MODEL_CATALOG } = require('./model-catalog.js');
+    const candidates = MODEL_CATALOG.filter((entry) => !enabledAgents || enabledAgents.includes(entry.agent));
+    if (candidates.length) return candidates.some((entry) => quotaAvailable(quotas, { model: entry.agent, modelId: entry.id }));
+    const agents = Array.isArray(enabledAgents) && enabledAgents.length ? enabledAgents : Object.keys(quotas || {});
+    return agents.some((name) => name !== 'auto' && quotaAvailable(quotas, name));
+  }
   const quota = typeof modelOrTask === 'string' ? quotas?.[agent] : quotaFor(quotas, modelOrTask?.modelId, agent);
   if (quota?.secondary?.remaining === 0) return false;
   return agent === 'gemini' && typeof quota?.remaining !== 'number'
