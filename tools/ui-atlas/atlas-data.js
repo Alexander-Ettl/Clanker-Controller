@@ -1,0 +1,315 @@
+// The target tokens follow v1-ui.html. The v0.2 swatches show the chat stylesheet's fallback palette.
+const COLOR_TOKENS = [
+  ['--bg', 'Canvas background', '#0f1014', '#f4f2ec'],
+  ['--surface-card', 'Raised card, command drawer', '#13151c', '#f7f5f0'],
+  ['--surface-card-hover', 'Card hover surface', '#191c26', '#ffffff'],
+  ['--surface-pop', 'Popover, frosted pill', 'rgba(20, 22, 29, 0.96)', 'rgba(252, 251, 248, 0.96)'],
+  ['--surface-user', 'User prompt bubble', 'rgba(255, 255, 255, 0.048)', 'rgba(11, 11, 12, 0.055)'],
+  ['--surface-code', 'Inline code', 'rgba(255, 255, 255, 0.068)', 'rgba(11, 11, 12, 0.065)'],
+  ['--ink', 'Primary text, active icons', '#ecebe7', '#16161a'],
+  ['--ink-body', 'Assistant prose body', '#d9d8d2', '#2c2c30'],
+  ['--ink-soft', 'Secondary labels, rail icons', '#9c9b94', '#5f5e5a'],
+  ['--mute', 'Timestamps, hints, counts', '#6d6c67', '#8a8882'],
+  ['--hairline', 'Divider, row rule', 'rgba(255, 255, 255, 0.075)', 'rgba(11, 11, 12, 0.08)'],
+  ['--hairline-strong', 'Card border, focus rule', 'rgba(255, 255, 255, 0.14)', 'rgba(11, 11, 12, 0.14)'],
+  ['--claude', 'Claude, primary focus', '#ffa66b', '#d96436'],
+  ['--codex', 'Codex accent', '#8f84ff', '#6254e8'],
+  ['--gemini', 'Antigravity and Gemini', '#3ea8ec', '#1d7ed6'],
+  ['--amber', 'Warning accent', '#f0a24b', '#c96a12'],
+  ['--ok', 'Live agent, passing check', '#3fcf8e', '#18864b'],
+  ['--bad', 'Failed command, error text', '#ff7a60', '#c93b22'],
+];
+
+const TYPE_SCALE = [
+  { name: 'Sheet heading', role: 'Modal and sheet titles', css: '600 14.5px Inter', style: 'font:600 14.5px var(--sans);letter-spacing:-0.01em', sample: 'Settings' },
+  { name: 'Composer', role: 'Prompt textarea', css: '400 14.5px/1.45 Inter', style: 'font:400 14.5px/1.45 var(--sans)', sample: 'Ask anything, @ to mention, / for actions' },
+  { name: 'Body', role: 'Assistant replies', css: '400 14px/1.6 Inter', style: 'font:400 14px/1.6 var(--sans)', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
+  { name: 'Label', role: 'Buttons, model picker, headings', css: '600 13px/1.3 Inter', style: 'font:600 13px/1.3 var(--sans)', sample: 'Claude Sonnet High · Ran 15 commands' },
+  { name: 'Secondary', role: 'Queue details, timestamps', css: '400 12px/1.45 Inter', style: 'font:400 12px/1.45 var(--sans);color:var(--ink-soft)', sample: '4 queued · sends after this turn · 343k / 1.0M context' },
+  { name: 'Command', role: 'Shell commands, file paths, code', css: '400 11.5px/1.5 JetBrains Mono', style: 'font:400 11.5px/1.5 var(--mono)', sample: 'npm test -- sync/backoff-45s --reporter=verbose' },
+  { name: 'Rail figure', role: 'Usage ring percentages', css: '600 10px/1 JetBrains Mono', style: 'font:600 10px/1 var(--mono);letter-spacing:0.04em', sample: '44% · 71%  |  57m  |  CTRL+F' },
+];
+
+const svgWrap = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+const UI_ICONS = [
+  ['new-chat', svgWrap('<path d="M8 3.2v9.6M3.2 8h9.6"/>')],
+  ['manage-chats', svgWrap('<path d="M2.5 4h11M2.5 8h7.5M2.5 12h11"/><circle cx="12.2" cy="8" r="1.4"/>')],
+  ['find', svgWrap('<circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/>')],
+  ['settings', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>'],
+  ['pop-out', svgWrap('<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V5.3A1.3 1.3 0 0 1 3.8 4H7"/>')],
+  ['refresh', svgWrap('<path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.8M13.5 2.5v2.7h-2.7"/>')],
+  ['folder', svgWrap('<path d="M2 5.2A1.6 1.6 0 0 1 3.6 3.6h2.2l1.3 1.5h5.3A1.6 1.6 0 0 1 14 6.7v4.7a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.4z"/>')],
+  ['agents', svgWrap('<rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/>')],
+  ['mic', svgWrap('<rect x="6" y="2.5" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')],
+  ['chevron-up', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg>'],
+  ['chevron-right', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>'],
+  ['copy', svgWrap('<rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/>')],
+  ['trash', svgWrap('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"/>')],
+  ['pencil', svgWrap('<path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z"/>')],
+  ['send-now', svgWrap('<path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>')],
+  ['loop', svgWrap('<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.5 2l2.5 2.5-2.5 2.5M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.5 9 3 11.5 5.5 14"/>')],
+  ['terminal', svgWrap('<path d="M3 4.5 6.5 8 3 11.5M8 11.5h5"/>')],
+  ['shield', svgWrap('<path d="M8 2.2 3 4.2v4.3c0 3.3 2.1 6.3 5 7.3 2.9-1 5-4 5-7.3V4.2z"/>')],
+  ['clock', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.3"/>')],
+  ['globe', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.7 1.6 2.5 3.4 2.5 5.5S9.7 11.9 8 13.5M8 2.5C6.3 4.1 5.5 5.9 5.5 8s.8 3.9 2.5 5.5"/>')],
+  ['tunnel', svgWrap('<path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.3 5z"/>')],
+  ['server', svgWrap('<rect x="2.5" y="3" width="11" height="4" rx="1.2"/><rect x="2.5" y="9" width="11" height="4" rx="1.2"/><path d="M5 5h.01M5 11h.01"/>')],
+  ['sliders', svgWrap('<path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/>')],
+  ['plug', svgWrap('<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/>')],
+  ['route', svgWrap('<circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h3.4a2.5 2.5 0 0 1 0 5H7a2.5 2.5 0 0 0 0 5h3.4"/>')],
+  ['bolt', svgWrap('<path d="M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z"/>')],
+  ['lock', svgWrap('<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')],
+  ['image', svgWrap('<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.1"/><path d="m3 12 3.5-3.2 2.5 2.2 1.5-1.4 3 2.4"/>')],
+  ['layers', svgWrap('<path d="m8 2.5 5.5 3L8 8.5l-5.5-3zM2.5 8.2 8 11.2l5.5-3M2.5 10.8 8 13.8l5.5-3"/>')],
+  ['gauge', svgWrap('<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11 10.5 6.5"/>')],
+  ['sun', svgWrap('<circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>')],
+  ['moon', svgWrap('<path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.2 5.2 0 1 0 6.6 6.6z"/>')],
+];
+
+const PROJECT_ICONS = [
+  ['clanker.svg', '/img/projects/clanker.svg'],
+  ['clanker-dark.svg', '/media/clanker-dark.svg'],
+  ['visor.svg', '/img/projects/visor.svg'],
+  ['visor-dark.svg', '/img/projects/visor-dark.svg'],
+  ['portfolio.svg', '/img/projects/portfolio.svg'],
+  ['eb-tech.svg', '/img/projects/eb-tech.svg'],
+];
+
+
+const V02_COLOR_TOKENS = [
+  ['--chat-bg', 'Panel background', '#111216', '#eef0f3'],
+  ['--eo-surface', 'Frosted glass surface', 'rgba(20, 21, 26, 0.88)', 'rgba(255, 255, 255, 0.86)'],
+  ['--eo-surface-solid', 'Opaque modal / sheet base', '#1c1e24', '#ffffff'],
+  ['--eo-surface-raised', 'Raised card / hover glass', 'rgba(40, 42, 50, 0.92)', 'rgba(255, 255, 255, 0.96)'],
+  ['--charcoal', 'Bubble, menu & composer fill', 'rgb(26, 28, 34)', '#ffffff'],
+  ['--charcoal-rim', 'Bubble & island rim border', '#2b2d32', '#dcdde3'],
+  ['--code-bg', 'Code block / well fill', '#111318', '#f4f5f8'],
+  ['--text-primary', 'Primary text & titles', '#f5f5f7', '#1d1d1f'],
+  ['--text-secondary', 'Secondary labels & metadata', '#98989d', '#6e6e73'],
+  ['--text-tertiary', 'Hints & tertiary captions', '#aeaeb2', '#636366'],
+  ['--eo-border', 'Glass hairline border', 'rgba(255, 255, 255, 0.12)', 'rgba(22, 24, 30, 0.12)'],
+  ['--strong', 'Primary button & thumb fill', '#f2f2f7', '#1d1d1f'],
+  ['--accent', 'System blue focus & slider', '#0a84ff', '#0a7aff'],
+  ['--claude-color', 'Claude accent (terracotta)', '#ffa66b', '#f97316'],
+  ['--codex-color', 'Codex accent (indigo)', '#8b5cf6', '#8b5cf6'],
+  ['--gemini-color', 'Antigravity accent (sky)', '#0ea5e9', '#0ea5e9'],
+  ['--auto-color', 'Auto router accent (lilac)', '#c9a6ff', '#c9a6ff'],
+  ['--fg-green', 'Passing / active status', '#34d399', '#05825a'],
+  ['--fg-cyan', 'Scheduled / reset accent', '#64d2ff', '#0071a4'],
+  ['--fg-amber', 'Warning text', '#ffcc80', '#9a5800'],
+  ['--fg-red-strong', 'Error text', '#ff453a', '#d70015'],
+  ['--kind-skill', 'Skill pin and menu key', '#b9a2ff', '#7148dd'],
+  ['--kind-mcp', 'MCP action pin and menu key', '#5fd4c8', '#0d8a7f'],
+  ['--kind-plugin', 'Plugin action pin and menu key', '#f2b955', '#b06d0d'],
+];
+
+const V02_TYPE_SCALE = [
+  { name: 'Modal title', role: 'Settings & manager headings', css: '600 15px SF Pro / Inter', style: 'font:600 15px -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;letter-spacing:-0.01em', sample: 'Settings' },
+  { name: 'Composer', role: 'Dynamic Island prompt box', css: '400 13.5px/1.45 SF Pro / Inter', style: 'font:400 13.5px/1.45 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Ask anything, @ to mention, / for actions' },
+  { name: 'Reply body', role: 'Assistant markdown prose', css: '400 13.5px/1.62 SF Pro / Inter', style: 'font:400 13.5px/1.62 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
+  { name: 'Control label', role: 'Pills, tool headers, switches', css: '600 12px/1.3 SF Pro / Inter', style: 'font:600 12px/1.3 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Claude Sonnet High · Worked for 19s' },
+  { name: 'Notice / Meta', role: 'Handoffs, timestamps, queue', css: '500 11.5px/1.4 SF Pro / Inter', style: 'font:500 11.5px/1.4 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;color:var(--ink-soft)', sample: 'Continue is scheduled for when usage resets.' },
+  { name: 'Command / Code', role: 'Tool args, diffs, file paths', css: '400 12px/1.5 SF Mono / Cascadia', style: 'font:400 12px/1.5 ui-monospace,"SF Mono","Cascadia Code",Consolas,monospace', sample: 'npm test -- sync/backoff-45s --reporter=verbose' },
+  { name: 'Rail figure', role: 'Usage rings & detail level', css: '700 10px/1 SF Mono / Inter', style: 'font:700 10px/1 ui-monospace,"SF Mono",Consolas,monospace;letter-spacing:0.03em', sample: '79% · 100%  |  L3  |  4h 12m' },
+];
+
+const STYLE_SYSTEM_DIFF = [
+  ['Surface language', 'Layered Liquid Glass (backdrop blur, specular sheen, charcoal rims, drop shadows)', 'Ink/Paper transcript and sheets, with glass on the composer and popovers'],
+  ['Primary accent', 'Apple system blue (#0a84ff / #0a7aff) + vibrant provider colors', 'Warm terracotta (#ffa66b / #d96436) + softened pastel provider accents'],
+  ['Corner radius', '8px, 12px and 16px base tokens, 100px pill token, 20px modal sheet', '14px sheets and compact corners on transcript controls'],
+  ['Motion curve', 'Spring-like cubic-bezier(0.16, 1, 0.3, 1)', 'Balanced cubic-bezier(0.22, 1, 0.36, 1)'],
+  ['Typography', 'System SF Pro Text + SF Mono / Cascadia Code (13.5px body)', 'Inter + JetBrains Mono (14px body, tabular figures)'],
+  ['Composer', 'Dynamic Island with attached menus and a two-ended taskbar of pinned tools and skills', 'Ink/Paper dock with a shared placement for the model, permissions, timer and queue controls'],
+  ['Information density', 'Glass cards & status pills for steps, handoffs, notices, and launcher', 'Prose-first transcript, single-line folded steps, live-only transient pills'],
+];
+
+const COMPETITOR_STATUSES = [
+  { id: 'all', label: 'All capabilities', short: 'All', sub: 'Working-tree coverage and provider integrations' },
+  { id: 'gap', label: 'Gaps to add', short: 'Gap', sub: 'Missing daily workflows' },
+  { id: 'partial', label: 'Partial coverage', short: 'Partial', sub: 'Foundation exists, room to deepen' },
+  { id: 'have', label: 'Clanker has it', short: 'Implemented', sub: 'Available in this checkout' },
+  { id: 'edge', label: 'Clanker workflows', short: 'Workflow', sub: 'Combined controls in Clanker' },
+  { id: 'cut', label: 'Intentional cuts', short: 'Cut', sub: 'Deliberately out of scope' },
+];
+
+const COMPETITOR_PROVIDERS = [
+  { id: 'claude', label: 'Claude Code', color: '#ffa66b' },
+  { id: 'codex', label: 'Codex', color: '#8f84ff' },
+  { id: 'gemini', label: 'Antigravity', color: '#3ea8ec' },
+  { id: 'copilot', label: 'Copilot', color: '#3fcf8e' },
+];
+
+// Provider notes describe behavior exposed in this checkout. Standalone products were not benchmarked.
+const UNVERIFIED = ['unknown', 'Unverified'];
+
+const COMPETITOR_MATRIX = [
+  {
+    id: 'plan-mode', name: 'Plan Mode & plan review', category: 'Planning & Review', status: 'have', priority: '',
+    clanker: 'Shift+Tab, /plan & Plan review',
+    providers: { claude: ['yes', 'Native plan mode'], codex: ['part', 'Prompt instructions'], gemini: ['part', 'Prompt instructions'], copilot: ['part', 'Prompt instructions'] },
+    verdict: 'Use Edit plan or Approve & build after planning. Claude Code gets native plan permissions. Other CLIs receive planning instructions under their current access settings.',
+  },
+  {
+    id: 'hunk-diff', name: 'Per-hunk diff review', category: 'Planning & Review', status: 'have', priority: '',
+    clanker: 'Hunks → Keep / Revert',
+    verdict: 'Review a modified text file from the last turn. Keep marks a hunk in the drawer. Revert applies a reverse patch against the pre-turn snapshot once the turn finishes.',
+  },
+  {
+    id: 'checkpoint-rewind', name: 'Checkpoint rewind & chat forks', category: 'Planning & Review', status: 'have', priority: '',
+    clanker: 'Rewind code + chat or fork',
+    verdict: 'Revert a user message to fork the transcript and restore the prompt. Double Esc in the empty, idle composer targets the latest visible user message. A usable Git snapshot can also restore affected files.',
+  },
+  {
+    id: 'lifecycle-hooks', name: 'Prompt and turn lifecycle hooks', category: 'Workflow & Safety', status: 'partial', priority: '',
+    clanker: '/hooks · PrePrompt and PostTurn',
+    providers: { claude: ['part', 'Native hook viewer'] },
+    verdict: 'Configure prompt guards and post-turn checks for editor turns. Tool-event hooks can appear in the picker, with dispatch wired for PrePrompt and PostTurn.',
+  },
+  {
+    id: 'local-review', name: 'Local Git review', category: 'Planning & Review', status: 'have', priority: '',
+    clanker: '/review staged, branch, last or ref',
+    verdict: 'Use the selected model to review a local diff for P0–P2 findings. Review uses the model’s normal permissions and asks it to leave files alone.',
+  },
+  {
+    id: 'bg-shell-offload', name: 'Background a running shell command', category: 'Workflow & Safety', status: 'have', priority: '',
+    clanker: 'Background, Ctrl/Cmd+B & /tasks',
+    providers: { claude: ['part', 'Native jobs can resume'] },
+    verdict: 'Background restarts the command in an editor terminal and interrupts the active turn. Earlier side effects may already be on disk. Use /tasks to focus or stop the terminal.',
+  },
+  {
+    id: 'custom-agents', name: 'Custom agent profiles', category: 'Extensibility', status: 'have', priority: '',
+    clanker: '/agent & .agent.md profiles',
+    verdict: 'Select or create a profile for the chat. Clanker reads workspace Clanker, Claude and GitHub profile directories and the user’s Clanker directory.',
+  },
+  {
+    id: 'memory-init', name: 'Project rules & memory', category: 'Context & Session', status: 'have', priority: '',
+    clanker: '/init & /memory',
+    verdict: 'Open or scaffold AGENTS.md. Inspect the four provider rules files and choose whether to copy the first nonempty source over the other files.',
+  },
+  {
+    id: 'repo-trust', name: 'Project trust for Clanker hooks', category: 'Workflow & Safety', status: 'have', priority: '',
+    clanker: '/trust & config fingerprints',
+    verdict: 'Changes to project MCP, Claude or Clanker hook files invalidate their trust fingerprint. This gates Clanker command hooks in editor turns. Native MCP and hooks follow the CLI’s own rules.',
+  },
+  {
+    id: 'mcp-apps', name: 'Inline MCP tool views', category: 'Extensibility', status: 'partial', priority: '',
+    clanker: 'Sandboxed HTML for recognized payloads',
+    verdict: 'Renders HTML included in recognized MCP tool output. A message from the frame can fill or submit the composer. The runtime expects the HTML in the payload.',
+  },
+  {
+    id: 'mcp-marketplace', name: 'MCP & plugin management', category: 'Extensibility', status: 'have', priority: '',
+    clanker: '+ → Add MCP server / Plugins & MCPs',
+    providers: { claude: ['yes', 'Runtime and management'], codex: ['part', 'Config access'], gemini: ['part', 'Config access'], copilot: ['part', 'Config access'] },
+    verdict: 'Open provider configuration from +. Claude additionally exposes connection checks, MCP authentication and plugin installation, updates, scopes and enablement.',
+  },
+  {
+    id: 'editor-context', name: 'Editor selections, diagnostics, terminal & SCM', category: 'Editor & Chat', status: 'have', priority: '',
+    clanker: 'Add to Clanker Controller & Quick Fix',
+    verdict: 'Stage Explorer files or mentions, code selections, diagnostics, terminal output or Git diffs for review in the composer. SCM resources scope the diff to their file.',
+  },
+  {
+    id: 'auto-routing', name: 'Auto routing with session affinity', category: 'Providers & Routing', status: 'have', priority: '',
+    clanker: 'Auto · eligible favorites, quota, vision and context',
+    verdict: 'Auto re-evaluates the model per turn and favors the current CLI while it can resume within the configured score margin. It routes again after a usage limit when continuation is enabled.',
+  },
+  {
+    id: 'web-mobile', name: 'Cross-device web & mobile companion', category: 'Context & Session', status: 'partial', priority: '',
+    clanker: 'Telegram, tunnel & native sessions',
+    providers: { claude: ['yes', 'Remote Control'], codex: ['yes', 'Thread sync'] },
+    verdict: 'Use Telegram for remote prompts and follow-ups, Claude Remote Control for a shared session, or Codex native sync for external turns. Atlas pairing is local.',
+  },
+  {
+    id: 'sandbox-toggle', name: 'Per-chat sandbox & network switch', category: 'Workflow & Safety', status: 'gap', priority: '',
+    clanker: 'Provider permission profiles',
+    providers: { codex: ['part', 'Adapter selects sandbox'] },
+    verdict: 'The composer exposes supported provider permissions. A provider-independent control for filesystem sandbox and network access remains a gap.',
+  },
+  {
+    id: 'agentic-worktrees', name: 'Project worktrees & file changes', category: 'Workflow & Safety', status: 'have', priority: '',
+    clanker: '+ → Git worktree or /worktree',
+    verdict: 'Create and inspect an isolated Git worktree for the chat. Queued and scheduled turns retain the chat’s working directory.',
+  },
+  {
+    id: 'skills-slash', name: 'Discover skills & pin composer controls', category: 'Extensibility', status: 'have', priority: '',
+    clanker: '+ menu · two pin strips · skill icons',
+    verdict: 'Attach discovered skills and pin favorites or composer actions. Drag or use Alt+arrow to arrange either end. Skills, MCP and plugin actions have distinct tile colors.',
+  },
+  {
+    id: 'subagents-ui', name: 'Subagent activity & job recovery', category: 'Planning & Review', status: 'have', priority: '',
+    clanker: 'Agents → activity and transcripts',
+    verdict: 'Inspect emitted subagent activity from the chat. Detached Clanker jobs can restore their status and result under the originating chat.',
+  },
+  {
+    id: 'permission-modes', name: 'Provider permissions, approval cards & questions', category: 'Workflow & Safety', status: 'have', priority: '',
+    clanker: 'Ask / Auto / Full Access',
+    providers: { claude: ['yes', 'Interactive approvals'], codex: ['yes', 'App Server approvals'], gemini: ['part', 'Deferred questions'], copilot: ['part', 'CLI access flags'] },
+    verdict: 'Access depends on the provider and model. Antigravity’s deferred questions survive reload and hold dispatch until answered or skipped. Closed-editor turns stop when interaction is required.',
+  },
+  {
+    id: 'context-compaction', name: 'Context meter, compaction & session resume', category: 'Context & Session', status: 'have', priority: '',
+    clanker: 'Context meter · provider commands · local history',
+    verdict: 'Inspect context use when reported and use the active CLI’s advertised commands. Native session IDs and saved history support resume and handoff.',
+  },
+  {
+    id: 'multi-provider-handoff', name: 'Four providers in one chat with handoffs', category: 'Providers & Routing', status: 'edge', priority: '',
+    clanker: 'Claude Code, Codex, Antigravity & Copilot',
+    providers: { claude: ['yes', 'Native session'], codex: ['yes', 'Native thread'], gemini: ['yes', 'Native conversation'], copilot: ['yes', 'Native session'] },
+    verdict: 'Each provider keeps its own session. Returning providers get a briefing on intervening turns. A broader briefing is available if the native session cannot resume.',
+  },
+  {
+    id: 'detail-slider', name: 'Five transcript detail levels', category: 'Editor & Chat', status: 'have', priority: '',
+    clanker: 'L1 Minimal to L5 Verbose',
+    verdict: 'Tune how much activity stays visible. Level 2 keeps the newest Update Steps checklist in each turn. Higher levels reveal earlier steps.',
+  },
+  {
+    id: 'smart-queue-schedule', name: 'Queued, scheduled & repeating prompts', category: 'Scheduling', status: 'edge', priority: '',
+    clanker: 'Queue · clock time / reset · /loop',
+    verdict: 'Edit text, quotes, attachments and model in place. Pinned turns can wait for their reset. Auto waits for fresh quota if all choices are spent. An optional Windows or Linux runner handles due prompts with the editor closed.',
+  },
+  {
+    id: 'usage-rings', name: 'Usage windows, reset credits & API value', category: 'Providers & Routing', status: 'edge', priority: '',
+    clanker: 'Usage rail · Settings → Usage resets',
+    providers: { claude: ['part', 'Quota reading'], codex: ['yes', 'Live RPC and credits'], gemini: ['yes', 'Model pools and credits'], copilot: ['part', 'Usage reading'] },
+    verdict: 'Codex reads live quota from App Server. Codex and Antigravity can sync reset credits. Add other credits manually and get expiry or low-weekly-usage reminders. API value estimates the cost of saved turns at API rates.',
+  },
+  {
+    id: 'inline-media-markup', name: 'Inline media, image generation & CAD markup', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Image, PDF, audio, video, table & CAD cards',
+    providers: { codex: ['yes', 'Image generation events'], gemini: ['yes', 'Image generation events'] },
+    verdict: 'Mark up images and PDFs, quote an audio range or inspect and attach a CAD view. Supported Antigravity and Codex image generation shows progress before the finished image.',
+  },
+  {
+    id: 'cross-vendor-orchestration', name: 'Cross-vendor agents, Architect & investigations', category: 'Providers & Routing', status: 'edge', priority: '',
+    clanker: 'Agent bridge · /architect · Loops',
+    verdict: 'Start detached jobs with the agent bridge, pass a plan between models with /architect, or run an investigation with its own worktree and budget.',
+  },
+  {
+    id: 'custom-harness', name: 'Replacing official CLI harnesses', category: 'Non-Goals', status: 'cut', priority: '',
+    clanker: 'Wrap official CLIs',
+    verdict: 'Clanker launches the installed harnesses using their own sign-ins and supported transport.',
+  },
+  {
+    id: 'dictation', name: 'Dictation, project vocabulary & recording recovery', category: 'Voice', status: 'have', priority: '',
+    clanker: 'Dictate · Settings → Voice',
+    verdict: 'Choose Groq Whisper or local transcription. Scan shared and project vocabulary, correct terms in the draft, or retry recordings from the last seven days.',
+  },
+  {
+    id: 'provider-accounts', name: 'Provider connections & account profiles', category: 'Providers & Routing', status: 'have', priority: '',
+    clanker: 'Settings → General → Your CLIs',
+    providers: { claude: ['part', 'One connection'], codex: ['yes', 'Isolated profiles'], gemini: ['yes', 'Profiles and code sign-in'], copilot: ['yes', 'Isolated profiles'] },
+    verdict: 'Switch Antigravity, Codex and Copilot profiles for the next launch. Paste Antigravity’s Google sign-in code or callback URL on its card when the installed CLI offers browser sign-in.',
+  },
+  {
+    id: 'chat-find-quotes', name: 'Replies-only Find & jump to a quoted message', category: 'Editor & Chat', status: 'have', priority: '',
+    clanker: 'Ctrl+F → Replies · click the sent quote',
+    verdict: 'Limit search to final assistant text across loaded and older turns. Click a sent reply quote to jump back to its source, including paged history.',
+  },
+].map(row => ({
+  ...row,
+  providers: Object.fromEntries(COMPETITOR_PROVIDERS.map(({ id }) => [id, row.providers?.[id] ?? UNVERIFIED])),
+}));
+
+Object.assign(window, {
+  COLOR_TOKENS, TYPE_SCALE, V02_COLOR_TOKENS, V02_TYPE_SCALE, STYLE_SYSTEM_DIFF,
+  UI_ICONS, PROJECT_ICONS, COMPETITOR_STATUSES, COMPETITOR_PROVIDERS, COMPETITOR_MATRIX,
+});

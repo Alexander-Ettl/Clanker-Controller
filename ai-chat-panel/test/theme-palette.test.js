@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parse, palette, contrast } = require('../media/theme-palette');
+const { parse, palette, contrast, tuneSyntaxTheme, fallbackSyntaxTheme } = require('../media/theme-palette');
 
 test('IDE palette parsing and absent-host fallback', () => {
   assert.deepEqual(parse('#abc'), [170, 187, 204, 1]);
@@ -48,4 +48,45 @@ test('light elevation brightens tinted panels while dark materials retain their 
   assert.equal(dark['--panel-raised'], '47 62 85');
   assert.equal(dark['--shadow-k'], '1');
   assert.equal(palette(values, true, true)['--shadow-k'], '0');
+});
+
+test('tuneSyntaxTheme keeps readable native tokens verbatim and lifts low-contrast tokens on --code-bg', () => {
+  const darkInput = {
+    type: 'dark', bg: '#121212', fg: '#eeebe3',
+    tokenColors: [
+      { scope: ['keyword'], settings: { foreground: '#ff5a1f' } },
+      { scope: ['entity.name.function'], settings: { foreground: '#7a6cf0' } }, // 4.01:1 on #212121
+      { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#5c5a54', fontStyle: 'italic' } },
+    ],
+  };
+  const tunedDark = tuneSyntaxTheme(darkInput, '#212121');
+  assert.equal(tunedDark.tokenColors[0].settings.foreground, '#ff5a1f'); // already 5.65:1 -> untouched
+  assert.notEqual(tunedDark.tokenColors[1].settings.foreground, '#7a6cf0');
+  assert.ok(contrast(parse(tunedDark.tokenColors[1].settings.foreground), parse('#212121')) >= 4.6);
+  assert.ok(contrast(parse(tunedDark.tokenColors[2].settings.foreground), parse('#212121')) >= 4.0);
+  assert.equal(tunedDark.tokenColors[2].settings.fontStyle, 'italic');
+
+  const lightInput = {
+    type: 'light', bg: '#eeebe3', fg: '#121212',
+    tokenColors: [
+      { scope: ['keyword'], settings: { foreground: '#c84b1f' } }, // 4.02:1 on #dcdad2
+      { scope: ['entity.name.function'], settings: { foreground: '#5e52c8' } }, // 3.93:1 on #dcdad2
+    ],
+  };
+  const tunedLight = tuneSyntaxTheme(lightInput, '#dcdad2');
+  for (const rule of tunedLight.tokenColors) {
+    assert.ok(contrast(parse(rule.settings.foreground), parse('#dcdad2')) >= 4.6);
+  }
+});
+
+test('fallbackSyntaxTheme provides readable dark and light token palettes', () => {
+  for (const [light, bg] of [[false, '#111318'], [false, '#212121'], [true, '#f4f5f8'], [true, '#dcdad2']]) {
+    const theme = tuneSyntaxTheme(fallbackSyntaxTheme(light), bg);
+    assert.ok(contrast(parse(theme.fg), parse(bg)) >= 4.6);
+    assert.ok(theme.tokenColors.length >= 10);
+    for (const rule of theme.tokenColors) {
+      const isComment = rule.scope.every(s => /comment/i.test(s));
+      assert.ok(contrast(parse(rule.settings.foreground), parse(bg)) >= (isComment ? 4.0 : 4.6));
+    }
+  }
 });

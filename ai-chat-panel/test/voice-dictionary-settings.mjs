@@ -59,6 +59,14 @@ try {
   await page.locator('.cs-dict-row', { hasText: 'ChatWindowHost' }).locator('button[aria-label^=Delete]').click();
   assert.deepEqual(await lastSent('voiceDictionaryRemove'), { type: 'voiceDictionaryRemove', term: 'ChatWindowHost', projectId: '' });
 
+  // Auto-scan toggle: off by default, toggles and syncs with host state.
+  assert.equal(await page.locator('[data-role=dictAutoScan]').getAttribute('aria-checked'), 'false');
+  await page.click('[data-role=dictAutoScan]');
+  assert.deepEqual(await lastSent('voiceDictionarySetAutoScan'), { type: 'voiceDictionarySetAutoScan', enabled: true });
+  assert.equal(await page.locator('[data-role=dictAutoScan]').getAttribute('aria-checked'), 'true');
+  await deliver([word('Clanker Controller', { source: 'scan', projectId: 'p1' })], { autoScan: true });
+  assert.equal(await page.locator('[data-role=dictAutoScan]').getAttribute('aria-checked'), 'true');
+
   // Scanning: one button for every project, plus one per project that has a folder.
   await page.evaluate(() => window.api.projectIcons([{ id: 'p1', name: 'Visor', root: 'C:/p/visor' }, { id: 'p2', name: 'No folder', root: '' }]));
   assert.deepEqual(await page.locator('[data-role=dictProjects] button').allInnerTexts(), ['Visor']);
@@ -125,6 +133,9 @@ try {
   assert.deepEqual(await lastSent('voiceDictionarySuggestion'), { type: 'voiceDictionarySuggestion', kind: 'share', term: 'Tecnomatix', projectId: 'p2', accept: true });
   await page.getByRole('button', { name: 'Dismiss NeuronLedger', exact: true }).click();
   assert.deepEqual(await lastSent('voiceDictionarySuggestion'), { type: 'voiceDictionarySuggestion', kind: 'add', term: 'NeuronLedger', projectId: 'p1', accept: false });
+  const reviewDir = path.resolve(fileURLToPath(new URL('../../out/ui-review/voice-dictionary', import.meta.url)));
+  fs.mkdirSync(reviewDir, { recursive: true });
+  await page.locator('[data-role=dictionary]').screenshot({ path: path.join(reviewDir, 'settings-autoscan.png') });
   await page.locator('[data-role=dictionary]').screenshot({ path: path.join(os.tmpdir(), 'clanker-dictionary-projects.png') });
   await page.evaluate(([mixed, projects, usage]) => window.api.voiceDictionary({ entries: mixed, usage, projects, current: 'p1', suggestions: { share: [], add: [] } }), [mixed, projects, usage]);
   await page.selectOption('[data-role=dictScope]', '*');
@@ -152,9 +163,9 @@ try {
   assert.equal(await page.locator('.cs-dict-list').evaluate((el) => el.scrollHeight > el.clientHeight && el.clientHeight <= 270), true);
   await page.locator('[data-role=dictionary]').screenshot({ path: path.join(os.tmpdir(), 'clanker-dictionary-settings.png') });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no horizontal overflow at 364px');
-  // The shared project list stays editable only after expanding its compact General card.
+  // The shared project list stays editable only after expanding its compact Look card.
   await page.evaluate(() => {
-    window.api.showTab('general');
+    window.api.showTab('look');
     window.api.projectIcons([
       { id: 'p1', name: 'Visor', root: 'C:/p/visor', icon: 'favicon.svg' },
       ...Array.from({ length: 8 }, (_, i) => ({ id: `p${i + 2}`, name: `Long project name ${i}`, root: '' })),

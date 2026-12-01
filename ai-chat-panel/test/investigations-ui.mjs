@@ -32,7 +32,7 @@ import { installFakeHost } from './ui-tester/fake-host.mjs';
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 const results = [];
 try {
-  async function open(width, stateName, sidebar = true) {
+  async function open(width, stateName, sidebar = true, holdOptions = false) {
     const page = await browser.newPage({ viewport: { width, height: 2600 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -44,11 +44,22 @@ try {
       return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
     });
     await page.addInitScript(installFakeHost);
+    if (holdOptions) await page.addInitScript(() => {
+      const hold = event => {
+        if (event.data?.type !== 'investigationsResult' || event.data.action !== 'options') return;
+        event.stopImmediatePropagation();
+        window.releaseOptions = () => {
+          window.removeEventListener('message', hold, true);
+          window.dispatchEvent(new MessageEvent('message', { data: event.data }));
+        };
+      };
+      window.addEventListener('message', hold, true);
+    });
     await page.goto(origin);
     await page.locator('#stopBtn').waitFor({ state: 'attached' });
     await page.evaluate(name => window.setFakeState(name), stateName);
     await page.locator('#loopsBtn').click();
-    await page.locator('.inv .inv-overview').waitFor();
+    if (!holdOptions) await page.locator('#loopsModal .inv[aria-busy="false"] .inv-overview').waitFor();
     return { page, errors };
   }
   const pane = page => page.locator('#loopsModal .inv');
@@ -66,6 +77,21 @@ try {
     assert.ok((await pane(page).innerText()).includes('No loops yet'));
     assert.deepEqual(errors, []);
     await shot(page, 'empty-wide'); await page.close();
+  });
+
+  await test('New loop waits for options and a delayed options reply preserves a newer run', async () => {
+    const { page } = await open(420, 'empty', true, true);
+    await page.waitForFunction(() => typeof window.releaseOptions === 'function');
+    const start = pane(page).getByRole('button', { name: 'New loop' });
+    assert.equal(await start.isDisabled(), true);
+    await pane(page).locator('.inv-overview').screenshot({ path: path.join(shots, 'loading-options.png') });
+    await page.evaluate(() => { window.setFakeState('running'); window.pushState(); window.releaseOptions(); });
+    await pane(page).locator('.inv-job').waitFor();
+    assert.equal(await start.isEnabled(), true);
+    await start.click();
+    const project = pane(page).locator('.inv-form .cs-dd-trigger').first();
+    assert.equal(await project.innerText(), 'Clanker Controller');
+    await page.close();
   });
 
   await test('creating a diagnose loop validates ranges, then sends create and an explicit start', async () => {
@@ -438,10 +464,10 @@ try {
     await page.close();
   });
 
-  await test('Loops lives below Scheduled, toggles its own popup and is absent from Settings', async () => {
+  await test('Loops lives below Scheduled, toggles its manager and keeps preferences in Settings', async () => {
     const { page } = await open(420, 'empty', true);
     assert.equal(await page.evaluate(() => document.getElementById('queueBtn').nextElementSibling.id), 'loopsBtn');
-    assert.equal(await page.locator('#settingsModal [data-tab="loops"]').count(), 0);
+    assert.equal(await page.locator('#settingsModal [data-pane="loops"] [data-role="complianceScout"]').count(), 1);
     assert.equal(await page.locator('#loopsBtn').getAttribute('aria-expanded'), 'true');
     await page.locator('#loopsBtn').click();
     assert.equal(await page.locator('#loopsModal').isVisible(), false);
@@ -517,6 +543,7 @@ try {
     await page.locator('.inv-job').waitFor();
     const create = (await sentRequests(page)).map(m => m.request).find(r => r.action === 'create');
     assert.equal(create.recipe, 'full'); assert.equal(create.mode, 'find');
+    await page.getByText('Full loop, find only', { exact: true }).waitFor();
     assert.equal(await page.locator('.inv-job .cs-tag').first().innerText(), 'Full loop, find only');
     await page.close();
   });
@@ -616,6 +643,7 @@ try {
 
   await test('a find-only report lists the confirmed problems, says nothing was edited, and states why visual checks did not run', async () => {
     const { page } = await open(420, 'fullfind');
+    await page.getByText('Full loop, find only', { exact: true }).waitFor();
     assert.equal(await page.locator('.inv-job .cs-tag').first().innerText(), 'Full loop, find only');
     const card = page.locator('.inv-run-card').first();
     assert.ok((await card.locator('summary').innerText()).includes('2 problems found'));
@@ -640,6 +668,7 @@ try {
     await page.waitForFunction(() => window.sent.some(m => m.request?.action === 'configure'));
     const configure = (await sentRequests(page)).map(m => m.request).find(r => r.action === 'configure');
     assert.equal(configure.id, 'job-full'); assert.equal(configure.mode, 'find'); assert.deepEqual(configure.roles, { editor: 'gemini' });
+    await page.getByText('Full loop, find only', { exact: true }).waitFor();
     assert.equal(await page.locator('.inv-job .cs-tag').first().innerText(), 'Full loop, find only');
     await page.close();
   });

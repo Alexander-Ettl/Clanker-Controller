@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync, execFileSync } = require('node:child_process');
 const { locate, headlessEnv } = require('./binary-locator');
+const { accountEnv } = require('./gemini-accounts');
 const { normalizeEvent } = require('./stream-engine');
 const { run } = require('./loop-exec');
 
@@ -53,9 +54,10 @@ function usageTotal(usage) {
   const measured = input + output + cache + (usage.thinking_tokens || 0);
   return Number.isFinite(measured) && measured >= 0 ? measured : null;
 }
+const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
 const inside = (root, file) => { const relative = path.relative(root, file); return relative && !relative.startsWith('..') && !path.isAbsolute(relative); };
 const safeSource = file => /^(?:ai-chat-panel|antigravity-usage-statusbar|voice-router|scripts|docs)\//.test(file)
-  && /\.(?:[cm]?js|json|md|css|html|ps1)$/.test(file)
+  && (/\.(?:[cm]?js|json|md|css|html|ps1|sh|svg)$/.test(file) || /(?:^|\/)(?:Dockerfile|clanker-dictate)$/.test(file))
   && !/(?:^|\/)(?:node_modules|\.git|\.agents|\.env|dist|recordings|storage|credentials|secrets|package-lock\.json)(?:\/|$|\.)/i.test(file);
 
 function snapshot(root, directory) {
@@ -66,11 +68,11 @@ function snapshot(root, directory) {
   const realRoot = fs.realpathSync.native(root); // the symlink check below compares real paths, so the root must be one too (8.3 short names, junctions)
   for (const file of files) {
     const source = path.resolve(root, file); if (!inside(root, source) || !fs.existsSync(source)) continue;
-    const stat = fs.lstatSync(source); if (!stat.isFile() || stat.size > 512000) continue;
+    const stat = fs.lstatSync(source); if (!stat.isFile() || stat.size > MAX_SOURCE_FILE_BYTES) continue;
     const canonical = fs.realpathSync.native(source); if (!inside(realRoot, canonical)) continue;
     bytes += stat.size; if (bytes > 20 * 1024 * 1024) throw new Error('Source snapshot exceeds 20 MB.');
     const body = fs.readFileSync(source); const target = path.join(checkout, file);
-    fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, body);
+    fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, body, { mode: stat.mode & 0o777 });
     contents.set(file, body.toString('utf8'));
   }
   const revision = digest([...contents].map(([file, body]) => `${file}\0${body}`).join('\0'));
@@ -140,7 +142,7 @@ async function runFlash({ cwd, prompt, model, signal, maxTokens, timeoutMs, idle
   try { result = await execute(binary, ['--agent', 'clanker-investigator', '--model', model, '--mode', 'plan', '--sandbox',
     '--disable-slash-commands', '--add-dir', cwd, '--input-format', 'stream-json', '--output-format', 'stream-json',
     '--print-timeout', `${Math.ceil(timeoutMs / 1000)}s`, '--json-schema', JSON.stringify(schema)], {
-    cwd, signal, timeoutMs, idleMs, onActivity, input: JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
+    cwd, signal, timeoutMs, idleMs, onActivity, env: { ...headlessEnv(binary), ...accountEnv('gemini') }, input: JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
     onLine: line => {
       // Keep the raw stream so a stopped run can be diagnosed from what Flash actually reported.
       if (logFile) try { fs.appendFileSync(logFile, line.slice(0, 200000) + '\n'); } catch {}
@@ -233,7 +235,7 @@ function readContents(checkout) {
   const contents = new Map();
   for (const file of [...new Set([...listed.filter(safeSource), 'package.json'])].sort()) {
     const source = path.resolve(checkout, file);
-    try { if (inside(checkout, source) && fs.statSync(source).size <= 512000) contents.set(file, fs.readFileSync(source, 'utf8')); } catch { /* deleted or unreadable: not supplied */ }
+    try { if (inside(checkout, source) && fs.statSync(source).size <= MAX_SOURCE_FILE_BYTES) contents.set(file, fs.readFileSync(source, 'utf8')); } catch { /* deleted or unreadable: not supplied */ }
   }
   return contents;
 }

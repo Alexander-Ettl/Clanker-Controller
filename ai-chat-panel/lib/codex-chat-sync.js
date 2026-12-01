@@ -2,6 +2,7 @@
 
 const { CodexAppServer } = require('./codex-app-server');
 const { taskState } = require('./chat-handoff');
+const { normalizeEvents } = require('./stream-engine');
 const { createHash } = require('node:crypto');
 
 const inputHash = text => createHash('sha256').update(String(text).trim()).digest('hex');
@@ -63,10 +64,17 @@ function mergeTurns(chat, turns, anchor) {
     for (const item of turn.items || []) {
       if (['commandExecution', 'mcpToolCall', 'webSearch', 'fileChange'].includes(item.type)) {
         const previous = records.findLast(record => record.role === 'assistant');
-        const output = item.aggregatedOutput || item.result?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') || '';
-        records.push({ role: 'tool', event: { type: 'tool_start', agent: 'codex', toolId: item.id,
-          name: item.type === 'commandExecution' ? 'bash' : item.type === 'mcpToolCall' ? `${item.server}.${item.tool}` : item.type === 'webSearch' ? 'search_web' : 'edit',
-          command: item.command || item.query || JSON.stringify(item.arguments || item.changes || {}), output },
+        let event;
+        if (item.type === 'webSearch') {
+          const [result] = normalizeEvents({ __appServer: true, method: 'item/completed', params: { item } }, 'codex');
+          event = { ...result.fallbackStart, output: result.output };
+        } else {
+          const output = item.aggregatedOutput || item.result?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') || '';
+          event = { type: 'tool_start', agent: 'codex', toolId: item.id,
+            name: item.type === 'commandExecution' ? 'bash' : item.type === 'mcpToolCall' ? `${item.server}.${item.tool}` : 'edit',
+            command: item.command || JSON.stringify(item.arguments || item.changes || {}), output };
+        }
+        records.push({ role: 'tool', event,
           offset: previous?.text.length || 0, done: item.status !== 'inProgress', error: item.status === 'failed',
           codexThreadId: threadId, codexTurnId: turn.id, codexItemId: item.id });
         continue;

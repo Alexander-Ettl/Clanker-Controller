@@ -1,19 +1,20 @@
 'use strict';
 // Find in chat (Ctrl+F in the chat window, media/chat-find.js): counts where a phrase occurs in the whole conversation,
-// including the history the window has not loaded yet. Only message text is searched: your prompts and the replies, not
-// tool output or thoughts. A turn is numbered like the window numbers it (data-user-index): the how-many-th user message
+// including the history the window has not loaded yet. A turn is numbered like the window numbers it (data-user-index): the how-many-th user message
 // it starts with, so a hit in history that was never sent to the window can still be loaded and shown.
 //
 // Cheap per keystroke: each message's searchable text is normalised once and cached against its length, so only a reply
 // that is still streaming is normalised again; a search is one indexOf pass per message.
 
+const LINK = /!?\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|((?:[^()\r\n]|\([^()\r\n]*\))+?))\)/g;
+
 /** Markdown as the reader sees it: no fences, emphasis markers, link targets, list or heading marks. */
 function plainText(markdown) {
   return String(markdown || '')
     .replace(/^\s*(```|~~~)[^\n]*$/gm, ' ') // fence lines and their language tags
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1') // images: their alt text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // links: their text
-    .replace(/<\/?[a-z][^>]*>/gi, ' ') // inline HTML tags
+    .replace(LINK, '$1') // links and images: their label or alt text
+    .replace(/<((?:https?:\/\/|mailto:)[^>]+)>/gi, '$1')
+    .replace(/<\/?[a-z][\w-]*(?=[\s/>])[^>]*>/gi, ' ') // inline HTML tags
     .replace(/^\s{0,3}(#{1,6}|>+|[-*+]|\d+[.)])\s+/gm, '') // heading, quote and list marks
     .replace(/\*\*|__|~~|`/g, '') // strong, strike and code marks
     .replace(/(^|[^\w*])\*(?=\S)([^*\n]+?)\*(?!\w)/g, '$1$2') // *emphasis*
@@ -36,36 +37,76 @@ function countIn(haystack, needle) {
 
 class ChatFind {
   constructor() {
-    this.texts = new WeakMap(); // message -> { length, text }
+    this.texts = new WeakMap();
+    this.tools = new WeakMap();
   }
 
   textOf(message) {
     const raw = typeof message.text === 'string' ? message.text : '';
     const cached = this.texts.get(message);
-    if (cached && cached.length === raw.length && cached.raw === raw) return cached.text;
+    const files = message.attachments || message.files;
+    const fileKey = Array.isArray(files) ? files.map(file => typeof file === 'string' ? file : file?.path || file?.name || '').join('\n') : '';
+    if (cached && cached.raw === raw && cached.fileKey === fileKey) return cached;
     const text = normalize(plainText(raw));
-    this.texts.set(message, { length: raw.length, raw, text });
-    return text;
+    const aliases = [...raw.matchAll(LINK)].map(([, label, wrapped, target]) => {
+      let destination = (wrapped || target).trim().replace(/^([^\s]+)\s+["'][\s\S]*["']$/, '$1');
+      if (!/^(https?|mailto):/i.test(destination)) {
+        try { destination = decodeURIComponent(destination); } catch { /* keep the original path */ }
+        destination = destination.replace(/^file:\/\/(?:localhost)?/i, '').replace(/^\/(?=[a-z]:\/)/i, '');
+      }
+      return [normalize(destination), normalize(plainText(label))];
+    });
+    for (const file of fileKey.split('\n').filter(Boolean)) aliases.push([normalize(file), '']);
+    const entry = { raw, fileKey, text, aliases };
+    this.texts.set(message, entry);
+    return entry;
+  }
+
+  toolText(event, previewChars) {
+    const cached = this.tools.get(event);
+    if (cached?.previewChars === previewChars) return cached;
+    const raw = event.output;
+    const output = typeof raw === 'string' ? raw : '';
+    const fields = [event.name, event.command || event.file, event.summary];
+    const diff = typeof event.diff === 'string' ? event.diff : event.diff?.text || event.diff?.diff;
+    fields.push(diff);
+    for (const question of Array.isArray(event.questions) ? event.questions : []) {
+      fields.push(question?.header, question?.question);
+      for (const option of Array.isArray(question?.options) ? question.options : []) fields.push(option?.label, option?.description);
+    }
+    const entry = { fields: normalize(fields.filter(s => typeof s === 'string').join('\n')), output: normalize(output), preview: normalize(output.slice(0, previewChars)), length: output.length, previewChars };
+    this.tools.set(event, entry);
+    return entry;
   }
 
   /**
    * [[turn, count], ...] for every turn with a match, oldest first. Hidden turns (a compaction the window shows as a
    * divider) and the record of a compaction's summary are skipped, as the window skips them.
    */
-  find(messages = [], query = '') {
+  find(messages = [], query = '', { onLazyToolMatch, previewMax = Infinity, previewChars = 0, repliesOnly = false } = {}) {
     const needle = normalize(query);
     if (!needle.trim()) return [];
     const out = [];
     let turn = -1, hidden = false, count = 0;
     const close = () => { if (turn >= 0 && !hidden && count) out.push([turn, count]); count = 0; };
-    for (const message of messages) {
+    for (const [index, message] of messages.entries()) {
       if (message?.role === 'user') {
         close();
         turn++;
         hidden = Boolean(message.compact);
-        if (!hidden) count += countIn(this.textOf(message), needle);
-      } else if (message?.role === 'assistant' && turn >= 0 && !hidden && !message.compact) {
-        count += countIn(this.textOf(message), needle);
+      }
+      if (turn < 0 || hidden || message?.compact) continue;
+      if (message?.role === 'assistant' || (!repliesOnly && message?.role === 'user')) {
+        const { text, aliases } = this.textOf(message);
+        count += countIn(text, needle) + aliases.filter(([value, label]) => value.includes(needle) && !label.includes(needle)).length;
+      } else if (!repliesOnly && message?.role === 'tool' && message.event) {
+        const tool = this.toolText(message.event, previewChars);
+        const outputCount = countIn(tool.output, needle);
+        count += countIn(tool.fields, needle) + outputCount;
+        if (onLazyToolMatch && outputCount && tool.length > previewMax && message.done !== false) {
+          const extra = outputCount - countIn(tool.preview, needle);
+          if (extra > 0) onLazyToolMatch(turn, index, extra);
+        }
       }
     }
     close();

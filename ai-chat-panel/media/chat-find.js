@@ -13,9 +13,12 @@
   'use strict';
 
   const BLOCK = 'p, li, div, pre, h1, h2, h3, h4, h5, h6, td, th, blockquote, tr, dt, dd, summary';
-  // Chrome inside a message that is not its text: buttons, icons, KaTeX's hidden source, steps and thoughts.
-  const SKIP = 'button, svg, .katex-mathml, [aria-hidden="true"], .tool-card, .thought-fold, .work-summary, .msg-actions, .code-head, .code-copy';
-  const space = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\u00a0' || c === '\f' || c === '\v';
+  const ROOTS_ALL = '.msg-user-text, .msg-assistant .msg-body, .msg-attachments .attachment-name, .tool-card, .thought-body, .question-body';
+  const ROOTS_REPLIES = '.msg-assistant .msg-body';
+  const SKIP = 'button:not(.file-badge, .question-option, .tv-item, .tv-file), svg, .katex-mathml, [aria-hidden="true"], .msg-actions, .code-head, .code-copy, .tool-meta, .tool-time, .tool-state, .tv-head, .tv-num';
+  const ALIASES_ALL = '.file-badge[data-path], .chat-image-card[data-path], a[data-external-url], .msg-attachments .attachment-chip, .tool-label[title], .tv-item[data-path], .tv-file[data-path]';
+  const ALIASES_REPLIES = '.msg-assistant .msg-body .file-badge[data-path], .msg-assistant .msg-body .chat-image-card[data-path], .msg-assistant .msg-body a[data-external-url]';
+  const space = (c) => /\s/.test(c);
   const normalize = (text) => String(text).toLowerCase().replace(/\s+/g, ' ');
 
   function createChatFind(api) {
@@ -28,18 +31,24 @@
     bar.hidden = true;
     bar.innerHTML = `
       <svg class="chat-find-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-      <input class="chat-find-input" type="text" placeholder="Find in chat" aria-label="Find in chat" spellcheck="false" autocomplete="off">
+      <input class="chat-find-input" type="text" placeholder="Find in chat" aria-label="Find in chat" maxlength="500" spellcheck="false" autocomplete="off">
+      <button class="chat-find-filter" type="button" data-find="replies" aria-pressed="false" title="Search final reply text only (exclude tools, thoughts &amp; prompts)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.25A1.75 1.75 0 0 1 4.75 2.5h6.5A1.75 1.75 0 0 1 13 4.25v5A1.75 1.75 0 0 1 11.25 11H6.5L3.5 13.5V11H4.75A1.75 1.75 0 0 1 3 9.25z"/></svg><span>Replies</span></button>
       <span class="chat-find-count" aria-live="polite"></span>
       <button class="chat-find-btn" type="button" data-find="prev" title="Previous match (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
       <button class="chat-find-btn" type="button" data-find="next" title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <button class="chat-find-btn" type="button" data-find="close" title="Close (Esc)" aria-label="Close find"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>`;
     document.body.appendChild(bar);
     const input = bar.querySelector('.chat-find-input');
+    const filterBtn = bar.querySelector('[data-find="replies"]');
     const counter = bar.querySelector('.chat-find-count');
 
     let needle = '';
+    let repliesOnly = false;
     let generation = 0; // bumps on every new query; stale host answers and loads are dropped
     let hostTurns = new Map(); // turn -> count in the stored chat (only used for turns the window has not loaded)
+    let hostTools = new Map(); // absolute record index -> matches beyond the card's preview
+    let waitingTool = null;
+    let revealed = [];
     let hostPending = false;
     let hits = []; // [{ turn, k }], oldest first
     let hitTurns = new Set(); // turn indices that currently have matches (rebuilt in refresh)
@@ -62,11 +71,13 @@
 
     /** The turn's visible message text, lower case with whitespace collapsed, and where each character came from. */
     function textOf(turnEl) {
-      const cached = texts.get(turnEl);
-      if (cached) return cached;
+      const scope = repliesOnly ? 'replies' : 'all';
+      let bucket = texts.get(turnEl);
+      if (bucket?.[scope]) return bucket[scope];
       let text = '', pendingSpace = false, lastBlock = null;
       const map = [];
-      for (const root of turnEl.querySelectorAll('.msg-user-text, .msg-assistant .msg-body')) {
+      for (const root of turnEl.querySelectorAll(repliesOnly ? ROOTS_REPLIES : ROOTS_ALL)) {
+        pendingSpace = true;
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (node) => node.parentElement?.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           const block = node.parentElement.closest(BLOCK) || root;
@@ -78,13 +89,25 @@
             if (pendingSpace && text) { text += ' '; map.push(node, i); }
             pendingSpace = false;
             const lower = c.toLowerCase();
-            text += lower.length === 1 ? lower : c;
-            map.push(node, i);
+            text += lower;
+            for (let j = 0; j < lower.length; j++) map.push(node, i);
           }
         }
       }
-      const entry = { text, map };
-      texts.set(turnEl, entry);
+      const aliases = [...turnEl.querySelectorAll(repliesOnly ? ALIASES_REPLIES : ALIASES_ALL)].map((el) => {
+        const label = el.querySelector('.attachment-name, .chat-image-caption') || el;
+        const value = el.dataset.path || el.dataset.externalUrl || el._attachment?.path || el.title;
+        return { label, value: normalize(value || ''), visible: normalize(label.textContent) };
+      });
+      const cards = repliesOnly ? [] : [...turnEl.querySelectorAll('.tool-card')];
+      for (const card of cards) {
+        const raw = api.toolSource?.(card);
+        const output = card.querySelector('.tool-body');
+        if (raw && output) aliases.push({ label: output, value: normalize(raw), visible: normalize(output.textContent) });
+      }
+      const entry = { text, map, aliases, cards };
+      if (!bucket) { bucket = {}; texts.set(turnEl, bucket); }
+      bucket[scope] = entry;
       return entry;
     }
 
@@ -94,9 +117,21 @@
       return count;
     }
 
-    /** Every match in one turn as a Range, in order. */
+    function extraMatches(entry) {
+      const matches = entry.aliases.filter(({ value, visible }) => value.includes(needle) && !visible.includes(needle));
+      for (const card of entry.cards) {
+        const index = api.toolRecord?.(card);
+        const count = hostTools.get(index) || 0;
+        const label = card.querySelector('summary');
+        if (label) for (let i = 0; i < count; i++) matches.push({ label, lazy: card });
+      }
+      return matches;
+    }
+
+    /** Every match in one turn as a Range, in document order. */
     function rangesIn(turnEl) {
-      const { text, map } = textOf(turnEl);
+      const entry = textOf(turnEl);
+      const { text, map } = entry;
       const ranges = [];
       for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) {
         const end = at + needle.length - 1;
@@ -104,16 +139,26 @@
           const range = document.createRange();
           range.setStart(map[at * 2], map[at * 2 + 1]);
           range.setEnd(map[end * 2], map[end * 2 + 1] + 1);
-          ranges.push(range);
+          ranges.push({ range });
         } catch { /* the text changed under the cache; the observer rebuilds it */ }
       }
+      for (const { label, lazy } of extraMatches(entry)) {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        ranges.push({ range, lazy });
+      }
+      ranges.sort((a, b) => a.range.compareBoundaryPoints(Range.START_TO_START, b.range));
       return ranges;
     }
 
     function rebuildHits() {
       const loaded = turns();
       const counts = new Map();
-      for (const [turn, el] of loaded) { const n = countIn(textOf(el).text); if (n) counts.set(turn, n); }
+      for (const [turn, el] of loaded) {
+        const entry = textOf(el);
+        const n = countIn(entry.text) + extraMatches(entry).length;
+        if (n) counts.set(turn, n);
+      }
       for (const [turn, n] of hostTurns) if (!loaded.has(turn)) counts.set(turn, n);
       const list = [];
       for (const turn of [...counts.keys()].sort((a, b) => a - b)) for (let k = 0; k < counts.get(turn); k++) list.push({ turn, k });
@@ -155,20 +200,34 @@
     }
 
     function search(value) {
-      needle = normalize(value);
+      needle = normalize(value.trim().slice(0, 500));
       generation++;
       hostTurns = new Map();
+      hostTools = new Map();
+      waitingTool = null;
+      clearReveal();
       hostPending = Boolean(needle.trim());
       const anchor = hits[current]?.turn ?? null;
       hits = []; hitTurns = new Set(); current = -1;
-      if (hostPending) api.post({ type: 'findInChat', query: value, requestId: generation });
+      if (hostPending) api.post({ type: 'findInChat', query: value.trim().slice(0, 500), repliesOnly, requestId: generation });
       refresh({ jump: true, anchor });
+    }
+
+    function setRepliesOnly(next) {
+      const value = Boolean(next);
+      if (value === repliesOnly) return;
+      repliesOnly = value;
+      filterBtn.setAttribute('aria-pressed', String(repliesOnly));
+      input.placeholder = repliesOnly ? 'Find in replies' : 'Find in chat';
+      if (input.value.trim()) search(input.value);
+      else renderCount();
     }
 
     /** The host's count for the whole stored chat. */
     function onResults(message) {
       if (message.requestId !== generation || bar.hidden) return;
       hostTurns = new Map(Array.isArray(message.turns) ? message.turns : []);
+      hostTools = new Map((message.toolMatches || []).map(([, index, count]) => [index, count]));
       hostPending = false;
       refresh();
     }
@@ -192,11 +251,28 @@
         if (!turnEl) return;
       }
       const ranges = rangesIn(turnEl);
-      const range = ranges[Math.min(hit.k, ranges.length - 1)];
+      const { range, lazy } = ranges[Math.min(hit.k, ranges.length - 1)] || {};
+      clearReveal();
+      if (range) {
+        const target = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        api.revealElement?.(target);
+        waitingTool = lazy || null;
+        for (let el = target; el && el !== turnEl; el = el.parentElement) {
+          if (!el.matches('details')) continue;
+          el.classList.add('chat-find-reveal');
+          revealed.push(el);
+          if (el === lazy || !el.querySelector(':scope > summary')?.contains(target)) el.open = true;
+        }
+      }
       const clamped = range?.startContainer.parentElement?.closest('.msg-user.is-clamped:not(.is-expanded)');
       clamped?.querySelector('.msg-clamp-toggle')?.click(); // the match is in the folded part of a long prompt
       reveal(range, turnEl);
       paint();
+    }
+
+    function clearReveal() {
+      for (const el of revealed) el.classList.remove('chat-find-reveal');
+      revealed = [];
     }
 
     /** Scrolls the match to just above the middle. Turns far away have estimated heights (content-visibility), so look again next frame. */
@@ -239,7 +315,7 @@
         const isCurrent = hits[current]?.turn === turn;
         if (!isCurrent && (rect.bottom < box.top - reach || rect.top > box.bottom + reach)) continue;
         const ranges = rangesIn(el);
-        ranges.forEach((range, k) => { if (isCurrent && k === Math.min(hits[current].k, ranges.length - 1)) currentRange = range; else others.push(range); });
+        ranges.forEach(({ range }, k) => { if (isCurrent && k === Math.min(hits[current].k, ranges.length - 1)) currentRange = range; else others.push(range); });
       }
       highlights.set('chat-find', new Highlight(...others));
       const mine = currentRange ? new Highlight(currentRange) : new Highlight();
@@ -278,8 +354,10 @@
       if (!changed || !needle.trim()) return;
       clearTimeout(recountTimer);
       recountTimer = setTimeout(() => {
-        if (needsHost) api.post({ type: 'findInChat', query: input.value, requestId: generation });
-        refresh();
+        if (needsHost) api.post({ type: 'findInChat', query: input.value.trim().slice(0, 500), repliesOnly, requestId: generation });
+        const jump = Boolean(waitingTool && api.toolRecord?.(waitingTool) == null);
+        if (jump) waitingTool = null;
+        refresh({ jump });
       }, 300);
     });
 
@@ -314,6 +392,8 @@
       clearTimeout(recountTimer);
       transcript.removeEventListener('scroll', schedulePaint);
       hits = []; hitTurns = new Set(); current = -1; hostPending = false; loading = false;
+      waitingTool = null;
+      clearReveal();
       paint();
       if (restoreFocus?.isConnected) restoreFocus.focus();
     }
@@ -322,6 +402,7 @@
     function reset() {
       turnMap = null;
       hostTurns = new Map();
+      hostTools = new Map();
       if (!bar.hidden) { generation++; hits = []; hitTurns = new Set(); current = -1; if (input.value) search(input.value); else renderCount(); }
     }
 
@@ -339,7 +420,8 @@
     bar.addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); }); // keep the caret in the field
     bar.addEventListener('click', (event) => {
       const action = event.target.closest('[data-find]')?.dataset.find;
-      if (action === 'prev') step(-1);
+      if (action === 'replies') setRepliesOnly(!repliesOnly);
+      else if (action === 'prev') step(-1);
       else if (action === 'next') step(1);
       else if (action === 'close') close();
     });
@@ -350,7 +432,7 @@
     }, true);
     window.addEventListener('resize', () => { if (!bar.hidden) position(); });
 
-    return { open, close, reset, onResults, get isOpen() { return !bar.hidden; }, get isJumping() { return performance.now() < jumpUntil; }, get state() { return { hits: hits.length, current, pending: hostPending, loading }; } };
+    return { open, close, reset, onResults, get isOpen() { return !bar.hidden; }, get isJumping() { return performance.now() < jumpUntil; }, get state() { return { hits: hits.length, current, pending: hostPending, loading, repliesOnly }; } };
   }
 
   window.createChatFind = createChatFind;

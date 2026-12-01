@@ -18,9 +18,12 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { looksLikeTerm } = require('./voice-scan');
+const { looksLikeTerm, titleRuns, projectBrandWords } = require('./voice-scan');
+const { stripLinks } = require('./voice-learn');
 
 const MAX_TERM_LENGTH = 60;
+const MAX_ALIASES = 5;
+const AUTO_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const VERSION = 2;
 const LIMITS = Object.freeze({
   entries: 5000,          // words kept in the file
@@ -70,7 +73,7 @@ function migrate(data, projects) {
 function load(paths) {
   const file = paths.dictionaryFile;
   let parsed;
-  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { version: VERSION, terms: [], ignored: [], pending: {} }; } // a missing or half-written file never blocks dictation
+  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { version: VERSION, terms: [], ignored: [], pending: {}, scannedAt: {} }; } // a missing or half-written file never blocks dictation
   const seen = new Set();
   const terms = (Array.isArray(parsed?.terms) ? parsed.terms : []).map(clean)
     .filter((entry) => entry && !seen.has(scopeKey(entry.projectId, entry.term)) && seen.add(scopeKey(entry.projectId, entry.term)));
@@ -78,6 +81,7 @@ function load(paths) {
     ...parsed, terms,
     ignored: Array.isArray(parsed.ignored) ? parsed.ignored.map(key) : [],
     pending: parsed.pending && typeof parsed.pending === 'object' && !Array.isArray(parsed.pending) ? parsed.pending : {},
+    scannedAt: parsed.scannedAt && typeof parsed.scannedAt === 'object' && !Array.isArray(parsed.scannedAt) ? parsed.scannedAt : {},
   };
   if ((Number(parsed.version) || 1) < VERSION) {
     migrate(data, typeof paths.projects === 'function' ? safeProjects(paths.projects) : []);
@@ -113,7 +117,16 @@ const listTerms = (paths) => load(paths).terms;
 /** The enabled words a recording in `projectId` may use: that project's own and the shared ones. Without a project, the shared ones. */
 const listEnabledTerms = (paths, projectId = '') => listTerms(paths).filter((entry) => entry.enabled && (!entry.projectId || entry.projectId === projectId)).map((entry) => entry.term);
 
-function addTerm(paths, rawTerm, { replaceSpelling = false, source = 'manual', projectId = '', weight } = {}) {
+function attachAlias(entry, rawAlias) {
+  const alias = String(rawAlias || '').replace(/\s+/g, ' ').trim();
+  if (!alias || alias.length > MAX_TERM_LENGTH || key(alias) === key(entry.term)) return false;
+  const list = Array.isArray(entry.aliases) ? entry.aliases.filter((a) => typeof a === 'string' && a.trim()) : [];
+  if (list.some((existing) => key(existing) === key(alias))) return false;
+  entry.aliases = [alias, ...list].slice(0, MAX_ALIASES);
+  return true;
+}
+
+function addTerm(paths, rawTerm, { replaceSpelling = false, source = 'manual', projectId = '', weight, alias = '' } = {}) {
   const term = checkTerm(rawTerm);
   const data = load(paths);
   const existing = find(data, term, projectId);
@@ -121,13 +134,40 @@ function addTerm(paths, rawTerm, { replaceSpelling = false, source = 'manual', p
     if (replaceSpelling) existing.term = term;
     existing.enabled = true;
     if (source !== 'scan') userOwns(existing);
+    if (alias) attachAlias(existing, alias);
   } else {
     if (data.terms.length >= LIMITS.entries) throw new Error(`The dictionary is full (${LIMITS.entries} words). Delete some first.`);
-    data.terms.push({ term, enabled: true, addedAt: Date.now(), ...(projectId ? { projectId } : {}), ...(source === 'manual' ? {} : { source }), ...(weight ? { weight } : {}) });
+    const entry = { term, enabled: true, addedAt: Date.now(), ...(projectId ? { projectId } : {}), ...(source === 'manual' ? {} : { source }), ...(weight ? { weight } : {}) };
+    if (alias) attachAlias(entry, alias);
+    data.terms.push(entry);
     data.ignored = data.ignored.filter((ignored) => ignored !== ignoredKey(projectId, term));
   }
   delete data.pending[scopeKey(projectId, term)];
   save(paths.dictionaryFile, data);
+}
+
+/** Records a user correction from a dictated draft: boosts/saves the term and remembers what was misheard. */
+function recordCorrection(paths, { term: rawTerm, misheard = '', projectId = '', now = Date.now() } = {}) {
+  const term = checkTerm(rawTerm);
+  const data = load(paths);
+  let entry = find(data, term, projectId) || (projectId ? find(data, term, '') : null);
+  if (entry) {
+    entry.term = term;
+    entry.enabled = true;
+    if (isScan(entry)) { entry.source = 'learned'; delete entry.weight; }
+  } else {
+    if (data.terms.length >= LIMITS.entries) return false;
+    entry = { term, enabled: true, addedAt: now, source: 'learned', ...(projectId ? { projectId } : {}) };
+    data.terms.push(entry);
+    data.ignored = data.ignored.filter((ignored) => ignored !== ignoredKey(projectId, term));
+  }
+  entry.uses = (entry.uses || 0) + 1;
+  entry.lastUsedAt = now;
+  if (projectId) entry.usedIn = { ...entry.usedIn, [projectId]: (entry.usedIn?.[projectId] || 0) + 1 };
+  if (misheard) attachAlias(entry, misheard);
+  delete data.pending[scopeKey(projectId, term)];
+  save(paths.dictionaryFile, data);
+  return true;
 }
 
 /** Rename and/or switch a word on or off. `next` may differ from `term` only in spelling or become another word. */
@@ -215,8 +255,26 @@ function applyScan(paths, projectId, entries, { projectName = '', partial = fals
   data.terms.push(...added.map((item) => ({ term: item.term, enabled: true, addedAt: now, source: 'scan', projectId, weight: item.weight, ...(projectName ? { project: projectName } : {}) })));
   result.added = added.length;
   result.full = candidates.length > added.length;
-  if (result.added || result.updated || result.removed) save(paths.dictionaryFile, data);
+  data.scannedAt = { ...data.scannedAt, [projectId]: now };
+  save(paths.dictionaryFile, data);
   return result;
+}
+
+/** Projects with a readable folder that have never been scanned or are older than `maxAgeMs`, active project first. */
+function projectsNeedingScan(paths, projects, { now = Date.now(), maxAgeMs = AUTO_SCAN_INTERVAL_MS, priorityId = '' } = {}) {
+  const scannedAt = load(paths).scannedAt || {};
+  const due = (projects || []).filter((project) => {
+    if (!project?.id || !project.root || !fs.existsSync(project.root)) return false;
+    const last = Number(scannedAt[project.id]) || 0;
+    return !last || now - last >= maxAgeMs;
+  });
+  return due.sort((a, b) => {
+    if (priorityId) {
+      if (a.id === priorityId && b.id !== priorityId) return -1;
+      if (b.id === priorityId && a.id !== priorityId) return 1;
+    }
+    return (Number(scannedAt[a.id]) || 0) - (Number(scannedAt[b.id]) || 0);
+  });
 }
 
 const openWhisprDatabasePath = () => process.env.OPENWHISPR_DB_PATH || path.join(process.platform === 'win32' ? process.env.APPDATA || '' : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'open-whispr', 'transcriptions.db');
@@ -275,8 +333,10 @@ function mergeCapped(own, shared, share = LIMITS.sharedShare) {
  * count. Another project's words are never included.
  */
 async function vocabulary(paths, openWhisprPath, context = {}) {
-  const { projectId = '' } = context;
-  const enabled = listTerms(paths).filter((entry) => entry.enabled);
+  const { projectId = '', projectName = '' } = context;
+  const all = listTerms(paths);
+  const disabled = new Set(all.filter((entry) => !entry.enabled && (!entry.projectId || entry.projectId === projectId)).map((entry) => key(entry.term)));
+  const enabled = all.filter((entry) => entry.enabled);
   const own = enabled.filter((entry) => projectId && entry.projectId === projectId);
   const shared = enabled.filter((entry) => !entry.projectId);
   const taken = new Set(own.map((entry) => key(entry.term))); // the project's own spelling wins over a shared one
@@ -284,7 +344,30 @@ async function vocabulary(paths, openWhisprPath, context = {}) {
   const outside = [];
   for (const term of await readOpenWhisprTerms(openWhisprPath)) if (!sharedKnown.has(key(term)) && sharedKnown.add(key(term))) outside.push({ term, source: 'openwhispr' });
   const rank = (entries) => entries.map((entry) => ({ term: entry.term, points: score(entry, context) })).sort(byPoints);
-  return mergeCapped(rank(own), rank([...shared, ...outside].filter((entry) => !taken.has(key(entry.term)))));
+  const merged = mergeCapped(rank(own), rank([...shared, ...outside].filter((entry) => !taken.has(key(entry.term)))));
+  const cleanProject = String(projectName || '').replace(/\s+/g, ' ').trim();
+  if (!cleanProject || cleanProject.length > MAX_TERM_LENGTH) return merged;
+  const pinned = [cleanProject, ...projectBrandWords(cleanProject)].filter((term) => !disabled.has(key(term)));
+  const pinKeys = new Set(pinned.map(key));
+  return [...pinned, ...merged.filter((term) => !pinKeys.has(key(term)))];
+}
+
+/** Learned `[misheard, correct]` phonetic pairs relevant to this project, strongest first. */
+function learnedAliases(paths, projectId = '', { now = Date.now(), limit = 25 } = {}) {
+  const enabled = listTerms(paths).filter((entry) => entry.enabled && Array.isArray(entry.aliases) && entry.aliases.length && (!entry.projectId || entry.projectId === projectId));
+  const ranked = enabled.map((entry) => ({ entry, points: score(entry, { projectId, now }) })).sort((a, b) => b.points - a.points);
+  const pairs = [];
+  const seen = new Set();
+  for (const { entry } of ranked) {
+    for (const alias of entry.aliases) {
+      const cleanAlias = String(alias || '').trim();
+      if (!cleanAlias || seen.has(key(cleanAlias))) continue;
+      seen.add(key(cleanAlias));
+      pairs.push([cleanAlias, entry.term]);
+      if (pairs.length >= limit) return pairs;
+    }
+  }
+  return pairs;
 }
 
 /** The enabled words that appear in `text`, matched the way people type them: whole words, any case. */
@@ -300,7 +383,7 @@ function mentionedTerms(entries, text) {
 
 const MAX_TEXT = 6000;
 /** What you typed or said, without pasted code, links and paths: those show what a file contains, not what you mean. */
-const prose = (text) => String(text || '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/(?:[A-Za-z]:)?[\\/][\w.\\/-]{6,}/g, ' ').slice(0, MAX_TEXT);
+const prose = (text) => stripLinks(String(text || '').replace(/^use skill [^\r\n]+$/gm, '').replace(/```[\s\S]*?(?:```|$)/g, ' ')).slice(0, MAX_TEXT);
 
 /**
  * Notes that the words in `text` were just sent from `projectId`, so they rank higher next time, most of all there.
@@ -334,8 +417,12 @@ function noteUnfamiliar(data, body, projectId, now, mentioned) {
   const known = new Set(data.terms.map((entry) => key(entry.term)));
   const ignored = new Set(data.ignored);
   let changed = false;
-  const tokens = [...new Set(body.match(/[A-Za-z][A-Za-z0-9]{2,39}/g) || [])].filter(looksLikeTerm).slice(0, 25);
-  for (const token of tokens) {
+  const wordTokens = [...new Set(body.match(/[A-Za-z][A-Za-z0-9]{2,39}/g) || [])].filter(looksLikeTerm);
+  const hyphenTokens = [...new Set(body.match(/\b[A-Za-z][A-Za-z0-9]{1,20}-[A-Za-z0-9][A-Za-z0-9-]{1,24}\b/g) || [])]
+    .filter((token) => !/^(?:well|non|pre|post|self|re|co|anti|multi|cross|real|long|short|high|low|full|half|open|built|up|follow|step|one|two|three)-/i.test(token));
+  const phraseTokens = [...new Set(titleRuns(body))].filter((phrase) => phrase.length <= MAX_TERM_LENGTH);
+  const candidates = [...new Set([...wordTokens, ...hyphenTokens, ...phraseTokens])].slice(0, 30);
+  for (const token of candidates) {
     if (known.has(key(token)) || mentioned.has(key(token)) || ignored.has(ignoredKey(projectId, token)) || ignored.has(key(token))) continue;
     const id = scopeKey(projectId, token);
     const seen = data.pending[id] || { term: token, projectId, n: 0 };
@@ -403,6 +490,23 @@ function promptTerms(terms) {
   return picked;
 }
 
+/** Formats Whisper's conditioning prompt: anchors the active project name first, then top terms within the char cap. */
+function whisperPrompt(terms, { projectName = '' } = {}) {
+  const cleanProject = String(projectName || '').replace(/\s+/g, ' ').trim();
+  const prefix = cleanProject && cleanProject.length <= MAX_TERM_LENGTH ? `Project: ${cleanProject}. ` : '';
+  const budget = LIMITS.promptChars - prefix.length;
+  if (budget <= 0) return prefix.slice(0, LIMITS.promptChars).trim();
+  const filtered = cleanProject ? terms.filter((term) => key(term) !== key(cleanProject)) : terms;
+  const picked = [];
+  let chars = 0;
+  for (const term of filtered) {
+    if (picked.length >= LIMITS.promptTerms || chars + term.length + (picked.length ? 2 : 0) > budget) break;
+    picked.push(term);
+    chars += term.length + (picked.length > 1 ? 2 : 0);
+  }
+  return `${prefix}${picked.join(', ')}`.trim();
+}
+
 /** What Settings shows: how many words there are, and how they split. Which of them reach a model is decided per recording and not shown. */
 function usage(paths) {
   const terms = listTerms(paths);
@@ -412,6 +516,6 @@ function usage(paths) {
 }
 
 module.exports = {
-  LIMITS, SOURCES, MAX_TERM_LENGTH, listTerms, listEnabledTerms, addTerm, updateTerm, removeTerm, moveTerm, removeScanned, applyScan,
-  readOpenWhisprTerms, vocabulary, promptTerms, mentionedTerms, recordUse, suggestions, acceptSuggestion, dismissSuggestion, score, usage,
+  LIMITS, SOURCES, MAX_TERM_LENGTH, AUTO_SCAN_INTERVAL_MS, listTerms, listEnabledTerms, addTerm, recordCorrection, updateTerm, removeTerm, moveTerm, removeScanned, applyScan,
+  projectsNeedingScan, readOpenWhisprTerms, vocabulary, learnedAliases, promptTerms, whisperPrompt, mentionedTerms, recordUse, suggestions, acceptSuggestion, dismissSuggestion, score, usage,
 };

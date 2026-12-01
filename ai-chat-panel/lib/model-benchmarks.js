@@ -2,35 +2,45 @@
 
 // Objective third-party benchmark data for the Auto model router (routing.js, auto-router.js).
 //
-// Bundled table (verified 2026-11-25):
+// Bundled table (verified 2026-12-01):
 //   - Artificial Analysis Intelligence Index v5 (intelligence, 0..100; speed tier)
 //   - Artificial Analysis Coding Agent Index / CursorBench 4.1 / SWE-bench composite (coding, 0..100)
 //   - Terminal-Bench 4.1 (terminal, % accuracy on CLI & multi-step terminal engineering)
 //   - WebDev Arena / LMArena (frontend, Elo rating for visual UI & web application builds)
 //
-// Live feeds (benchmark-feeds.js, refreshed daily, only for model families in the user's catalog) add `metrics`:
-//   LMArena categories, Epoch AI (GPQA Diamond, FrontierMath, SimpleQA Verified, CursorBench, ARC-AGI-2) and the
-//   Artificial Analysis free tier (Intelligence, Coding, Agentic and domain indexes, speed).
+// Live feeds (benchmark-feeds.js, filtered to model families in the user's catalog) add `metrics`, per-effort
+// scores (`efforts`), and live blended pricing (`pricePerMtok`):
+//   Daily:  BenchLeader (CC-BY-4.0, no key), Epoch AI (CC-BY, no key), LMArena (CC-BY-4.0, no key),
+//           Artificial Analysis free/Pro tier (optional key).
+//   Weekly: BenchCAD 2.1, EEBench (atopile), PCBBench (complete 120/120 runs), Spline Arena,
+//           Design Arena via llm.ing (3D, GameDev, UI, DataViz).
 //
 // Resolution order (best first):
 //   1. User/AI-edited overrides in `routing-config.json` (`benchmarks`) or `<session>/routing-benchmarks.json`
-//   2. Live feeds
+//   2. Live feeds (exact reasoning-effort match first, then family best)
 //   3. Bundled verified table below (BENCHMARKS)
 
 const fs = require('node:fs');
 
-const VERIFIED = '2026-11-25';
+const VERIFIED = '2026-12-01';
 const SOURCES = Object.freeze([
   'Artificial Analysis Intelligence Index v5',
   'Coding Agent / CursorBench / SWE-bench',
   'Terminal-Bench 4.1',
   'WebDev Arena (LMArena)',
+  'BenchLeader (CC-BY-4.0)',
   'LMArena leaderboard dataset (CC-BY-4.0)',
   'Epoch AI Benchmarking Hub (CC-BY)',
+  'BenchCAD 2.1',
+  'EEBench (atopile)',
+  'PCBBench',
+  'Spline Arena',
+  'Design Arena (llm.ing)',
 ]);
 // Free tier endpoint; `/api/v2/language/models` is Pro+ only.
 const AA_API_URL = 'https://artificialanalysis.ai/api/v2/language/models/free';
 const FEED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const WEEKLY_FEED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const EFFORT_DELTA = Object.freeze({ none: -3, minimal: -2.5, low: -2, medium: 0, high: 1, xhigh: 2, max: 2.5, ultra: 2.5 });
@@ -98,25 +108,36 @@ function extractEffort(entry) {
   if (entry?.effort && EFFORTS.includes(String(entry.effort).toLowerCase())) {
     return String(entry.effort).toLowerCase();
   }
-  const raw = String(entry?.model || entry?.id || entry?.label || '').toLowerCase();
-  const match = /(?:[-\s(])(none|minimal|low|medium|high|xhigh|max|ultra)\)?$/.exec(raw);
+  const raw = typeof entry === 'string'
+    ? entry.trim().toLowerCase()
+    : String(entry?.model || entry?.id || entry?.label || '').trim().toLowerCase();
+  const match = /(?:[-_\s@(·])(none|minimal|low|medium|high|xhigh|max|ultra)\)?$/.exec(raw);
   return match ? match[1] : '';
 }
 
-/** Normalizes any CLI model id or label into the benchmark table key (without provider prefix or effort suffix). */
+/** Normalizes any CLI model id, OpenRouter slug, BenchLeader config id, or display label into a canonical family key. */
 function normalizeBenchmarkId(modelOrEntry) {
   const raw = typeof modelOrEntry === 'string'
     ? modelOrEntry
     : (modelOrEntry?.model || modelOrEntry?.id || modelOrEntry?.label || '');
   let id = String(raw).trim().toLowerCase();
-  // Strip cross-provider route prefix like `gemini:` or `copilot:`
-  id = id.replace(/^(?:claude|codex|gemini|copilot):/, '');
-  id = id.replace(/[()]/g, ' ').replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  // Strip cross-provider route prefix (`gemini:`, `copilot:`) or OpenRouter/vendor org prefix (`openai/`, `anthropic/`, `google/`).
+  id = id.replace(/^(?:claude|codex|gemini|copilot|openai|anthropic|google|deepseek|moonshot|zhipu|x-ai|meta-llama|qwen)[:/]/, '');
+  // Strip BenchLeader `@effort` suffix and parenthetical / middle-dot effort labels.
+  id = id.replace(/@[a-z0-9._-]+$/, '').replace(/\s*·\s*antigravity\b/g, ' ').replace(/[()·]/g, ' ');
+  id = id.replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
   for (let i = 0; i < 3; i++) {
-    id = id.replace(/-(none|minimal|low|medium|high|xhigh|max|ultra|thinking|preview|latest|\d{8})$/, '');
+    id = id.replace(/-(none|minimal|low|medium|high|xhigh|max|ultra|thinking|reasoning|preview|latest|default|unknown|\d{8})$/, '');
   }
   if (id.startsWith('claude-')) id = id.replace(/(\d)\.(\d)/g, '$1-$2');
+  else if (/^(?:gpt|gemini)-\d+-\d+(?=-|$)/.test(id)) id = id.replace(/^(gpt|gemini)-(\d+)-(\d+)(?=-|$)/, '$1-$2.$3');
   return ALIASES[id] || id;
+}
+
+/** Extracts `{ family, effort }` from any benchmark publisher model string (e.g. `claude-fable-5-2@max`, `GPT-6.2 Astra · xhigh`). */
+function parseModelVariant(name, explicitEffort = '') {
+  const effort = extractEffort({ effort: explicitEffort }) || extractEffort(String(name || ''));
+  return { family: normalizeBenchmarkId(String(name || '')), effort };
 }
 
 const num = (v, min, max) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : null);
@@ -127,9 +148,16 @@ function sanitizeRow(row) {
   const coding = num(row.coding, 0, 100);
   const terminal = num(row.terminal, 0, 100);
   const frontend = num(row.frontend, 800, 2600);
-  if (intelligence == null && coding == null && terminal == null && frontend == null) return null;
-  const out = { intelligence, coding, terminal, frontend };
-  if (['fast', 'medium', 'slow'].includes(row.speed)) out.speed = row.speed;
+  const pricePerMtok = num(row.pricePerMtok, 0, 1000);
+  const speed = ['fast', 'medium', 'slow'].includes(row.speed) ? row.speed : null;
+  if (intelligence == null && coding == null && terminal == null && frontend == null && pricePerMtok == null && !speed) return null;
+  const out = {};
+  if (intelligence != null) out.intelligence = intelligence;
+  if (coding != null) out.coding = coding;
+  if (terminal != null) out.terminal = terminal;
+  if (frontend != null) out.frontend = frontend;
+  if (pricePerMtok != null) out.pricePerMtok = pricePerMtok;
+  if (speed) out.speed = speed;
   if (typeof row.summary === 'string' && row.summary) out.summary = row.summary.slice(0, 140);
   return out;
 }
@@ -174,32 +202,58 @@ const METRICS = Object.freeze({
   factuality:       { label: 'SimpleQA-Verified', unit: '%', source: 'Epoch AI' },
   cursorbench:      { label: 'CursorBench', unit: '%', source: 'Epoch AI' },
   arc_agi_2:        { label: 'ARC-AGI-2', unit: '%', source: 'Epoch AI' },
+  bl_index:         { label: 'BenchLeader', unit: '', source: 'BenchLeader' },
+  bl_reasoning:     { label: 'BL-Reasoning', unit: '', source: 'BenchLeader' },
+  bl_coding:        { label: 'BL-Coding', unit: '', source: 'BenchLeader' },
+  bl_agentic:       { label: 'BL-Agentic', unit: '', source: 'BenchLeader' },
+  bl_math:          { label: 'BL-Math', unit: '', source: 'BenchLeader' },
+  bl_knowledge:     { label: 'BL-Knowledge', unit: '', source: 'BenchLeader' },
+  frontierswe:      { label: 'FrontierSWE', unit: '%', source: 'Epoch AI' },
+  frontiercode:     { label: 'FrontierCode', unit: '%', source: 'Epoch AI' },
+  scicode:          { label: 'SciCode', unit: '%', source: 'Epoch AI' },
+  apex_agents:      { label: 'APEX-Agents', unit: '%', source: 'Epoch AI' },
+  cad:              { label: 'BenchCAD-2.1', unit: '%', source: 'BenchCAD 2.1' },
+  ee:               { label: 'EEBench', unit: '%', source: 'EEBench (atopile)' },
+  pcb:              { label: 'PCBBench', unit: '%', source: 'PCBBench' },
+  spatial_3d:       { label: 'Spline-3D', unit: '', source: 'Spline Arena' },
+  design_3d:        { label: 'DesignArena-3D', unit: '', source: 'Design Arena (llm.ing)' },
+  gamedev:          { label: 'DesignArena-GameDev', unit: '', source: 'Design Arena (llm.ing)' },
+  design_ui:        { label: 'DesignArena-UI', unit: '', source: 'Design Arena (llm.ing)' },
+  dataviz:          { label: 'DesignArena-DataViz', unit: '', source: 'Design Arena (llm.ing)' },
 });
 
 // A live axis nobody has data for falls back to the closest bundled axis.
 const FALLBACK = Object.freeze({
   webdev: 'frontend', cursorbench: 'coding', arena_coding: 'coding', agentic: 'terminal',
   arena_overall: 'intelligence', hard_prompts: 'intelligence', expert: 'intelligence',
+  bl_index: 'intelligence', bl_reasoning: 'intelligence', bl_coding: 'coding', bl_agentic: 'terminal',
+  bl_math: 'intelligence', bl_knowledge: 'intelligence', frontierswe: 'coding', frontiercode: 'coding',
+  scicode: 'intelligence', apex_agents: 'intelligence', cad: 'coding', ee: 'coding', pcb: 'coding',
+  spatial_3d: 'frontend', design_3d: 'frontend', gamedev: 'coding', design_ui: 'frontend', dataviz: 'frontend',
 });
 
 // Task focus -> benchmark weights. Missing axes are skipped and the remaining weights renormalized.
 const FOCUS = Object.freeze({
-  visual:   { label: 'Visual design and UI', weights: { webdev: 0.40, coding: 0.20, arena_coding: 0.05, intelligence: 0.15, vision: 0.10, speed: 0.10 } },
-  backend:  { label: 'Backend and debugging', weights: { terminal: 0.30, coding: 0.25, cursorbench: 0.15, arena_coding: 0.10, agentic: 0.05, intelligence: 0.10, speed: 0.05 } },
-  build:    { label: 'New builds and features', weights: { coding: 0.25, cursorbench: 0.15, intelligence: 0.20, arc_agi_2: 0.10, terminal: 0.10, agentic: 0.10, webdev: 0.10 } },
-  devops:   { label: 'Build, deploy and setup', weights: { terminal: 0.40, agentic: 0.20, coding: 0.15, cursorbench: 0.10, intelligence: 0.10, speed: 0.05 } },
+  visual:   { label: 'Visual design and UI', weights: { webdev: 0.35, design_ui: 0.15, coding: 0.15, arena_coding: 0.05, intelligence: 0.10, vision: 0.10, speed: 0.10 } },
+  backend:  { label: 'Backend and debugging', weights: { terminal: 0.25, frontierswe: 0.15, coding: 0.20, cursorbench: 0.10, bl_coding: 0.10, bl_agentic: 0.05, arena_coding: 0.05, intelligence: 0.05, speed: 0.05 } },
+  build:    { label: 'New builds and features', weights: { coding: 0.20, frontierswe: 0.15, frontiercode: 0.10, cursorbench: 0.10, intelligence: 0.15, bl_agentic: 0.10, arc_agi_2: 0.05, terminal: 0.05, webdev: 0.10 } },
+  devops:   { label: 'Build, deploy and setup', weights: { terminal: 0.35, bl_agentic: 0.15, agentic: 0.15, coding: 0.15, cursorbench: 0.10, intelligence: 0.05, speed: 0.05 } },
   security: { label: 'Security', weights: { security: 0.30, terminal: 0.20, coding: 0.15, hard_prompts: 0.15, intelligence: 0.15, cursorbench: 0.05 } },
+  cad:      { label: 'Mechanical and parametric CAD', weights: { cad: 0.45, engineering: 0.15, spatial_3d: 0.10, coding: 0.15, intelligence: 0.10, bl_reasoning: 0.05 } },
+  pcb:      { label: 'PCB design and electronics', weights: { pcb: 0.35, ee: 0.35, engineering: 0.10, coding: 0.10, intelligence: 0.10 } },
+  '3d':     { label: '3D scenes and spatial', weights: { spatial_3d: 0.35, design_3d: 0.30, webdev: 0.15, vision: 0.10, coding: 0.10 } },
+  gamedev:  { label: 'Game development', weights: { gamedev: 0.40, design_3d: 0.15, webdev: 0.15, coding: 0.15, bl_coding: 0.10, intelligence: 0.05 } },
   research: { label: 'Research and lookup', weights: { search: 0.25, factuality: 0.20, science: 0.15, expert: 0.10, intelligence: 0.10, speed: 0.20 } },
-  planning: { label: 'Planning and ideas', weights: { hard_prompts: 0.25, arc_agi_2: 0.15, intelligence: 0.20, strategy: 0.15, expert: 0.10, multi_turn: 0.10, speed: 0.05 } },
+  planning: { label: 'Planning and ideas', weights: { hard_prompts: 0.20, bl_reasoning: 0.15, arc_agi_2: 0.15, intelligence: 0.15, strategy: 0.15, apex_agents: 0.10, multi_turn: 0.05, speed: 0.05 } },
   writing:  { label: 'Writing and documentation', weights: { writing: 0.30, instructions: 0.25, long_query: 0.10, documents: 0.10, arena_overall: 0.10, speed: 0.15 } },
   language: { label: 'Language and translation', weights: { language: 0.40, multilingual: 0.15, writing: 0.15, instructions: 0.15, speed: 0.15 } },
-  math:     { label: 'Math', weights: { math: 0.35, arena_math: 0.25, science: 0.15, intelligence: 0.15, arc_agi_2: 0.10 } },
-  study:    { label: 'Studying and science', weights: { science: 0.25, expert: 0.20, arena_science: 0.15, factuality: 0.15, instructions: 0.10, intelligence: 0.15 } },
-  legal:    { label: 'Legal', weights: { legal: 0.35, arena_legal: 0.30, factuality: 0.15, instructions: 0.10, intelligence: 0.10 } },
+  math:     { label: 'Math', weights: { math: 0.30, bl_math: 0.20, arena_math: 0.20, science: 0.10, intelligence: 0.10, arc_agi_2: 0.10 } },
+  study:    { label: 'Studying and science', weights: { science: 0.20, scicode: 0.15, expert: 0.15, arena_science: 0.15, bl_knowledge: 0.10, factuality: 0.10, instructions: 0.05, intelligence: 0.10 } },
+  legal:    { label: 'Legal', weights: { legal: 0.30, arena_legal: 0.25, apex_agents: 0.20, factuality: 0.10, instructions: 0.10, intelligence: 0.05 } },
   medical:  { label: 'Medicine and health', weights: { medical: 0.35, arena_medical: 0.30, factuality: 0.15, science: 0.10, intelligence: 0.10 } },
-  finance:  { label: 'Finance and business', weights: { finance: 0.25, arena_business: 0.25, economics: 0.10, strategy: 0.10, math: 0.10, factuality: 0.10, intelligence: 0.10 } },
-  data:     { label: 'Data analysis', weights: { coding: 0.25, intelligence: 0.25, arena_math: 0.15, math: 0.10, cursorbench: 0.10, speed: 0.15 } },
-  general:  { label: 'General', weights: { arena_overall: 0.30, intelligence: 0.20, coding: 0.15, instructions: 0.10, speed: 0.25 } },
+  finance:  { label: 'Finance and business', weights: { finance: 0.25, arena_business: 0.20, apex_agents: 0.20, economics: 0.10, math: 0.10, factuality: 0.05, intelligence: 0.10 } },
+  data:     { label: 'Data analysis', weights: { dataviz: 0.20, coding: 0.20, intelligence: 0.20, arena_math: 0.15, math: 0.10, cursorbench: 0.05, speed: 0.10 } },
+  general:  { label: 'General', weights: { bl_index: 0.25, arena_overall: 0.25, intelligence: 0.15, coding: 0.10, instructions: 0.05, speed: 0.20 } },
 });
 const CATEGORY_WEIGHTS = Object.freeze(Object.fromEntries(Object.entries(FOCUS).map(([id, f]) => [id, f.weights])));
 
@@ -210,12 +264,16 @@ const PURPOSE_FOCUS = Object.freeze({ visual: 'visual', backend: 'backend', buil
 const kw = (words) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.map((w) => w.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*$/, '[\\p{L}\\p{N}]*')).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
 const DOMAIN_FOCUS = Object.freeze([
   ['security', kw(['security', 'vulnerab*', 'exploit*', 'cve', 'xss', 'csrf', 'sql injection', 'pentest*', 'malware', 'threat model', 'sicherheitslücke*', 'schwachstelle*'])],
+  ['cad', kw(['cad', 'build123d', 'cadquery', 'openscad', 'freecad', 'solidworks', 'parametric', '3mf', 'stl', 'step file', 'extrude*', 'fillet*', 'chamfer*', '3d print*', 'cnc', 'konstruktion*'])],
+  ['pcb', kw(['pcb', 'kicad', 'gerber*', 'schematic*', 'spice', 'circuit*', 'atopile', 'drc', 'erc', 'mosfet*', 'microcontroller', 'stm32', 'esp32', 'buck converter', 'schaltplan', 'platine*'])],
+  ['3d', kw(['3d scene', 'three.js', 'threejs', 'webgl', 'webgpu', 'blender', 'spline', 'shader*', 'glsl', 'wgsl', 'raymarch*'])],
+  ['gamedev', kw(['gamedev', 'game dev', 'godot', 'unity', 'unreal', 'pygame', 'phaser', 'tilemap', 'physics engine', 'spielentwickl*'])],
   ['legal', kw(['legal', 'lawyer', 'law firm', 'court', 'gdpr', 'dsgvo', 'terms of service', 'privacy policy', 'impressum', 'datenschutzerklärung', 'vertrag*', 'anwalt', 'rechtlich*'])],
   ['medical', kw(['medical', 'medicine', 'healthcare', 'diagnos*', 'symptom*', 'clinical', 'patient*', 'medizin*', 'arzt', 'krankheit*'])],
   ['finance', kw(['finance', 'financial', 'accounting', 'invoice*', 'budget*', 'tax', 'taxes', 'bookkeeping', 'revenue', 'steuer*', 'rechnung*', 'buchhaltung', 'finanz*'])],
   ['math', kw(['math', 'maths', 'mathematics', 'equation*', 'integral*', 'derivative*', 'theorem*', 'probability', 'statistics', 'statistical', 'algebra', 'calculus', 'mathe', 'gleichung*', 'beweis*'])],
   ['language', kw(['translate', 'translation*', 'übersetz*', 'grammar', 'grammatik', 'proofread*', 'rechtschreib*'])],
-  ['data', kw(['spreadsheet*', 'csv', 'excel', 'pandas', 'dataframe*', 'data analysis', 'datenanalyse', 'pivot table'])],
+  ['data', kw(['spreadsheet*', 'csv', 'excel', 'pandas', 'dataframe*', 'data analysis', 'datenanalyse', 'pivot table', 'dataviz', 'chart*'])],
 ]);
 const SECONDARY_FOCUS = Object.freeze([
   ['devops', kw(['deploy*', 'docker*', 'kubernetes', 'github actions', 'ci pipeline', 'wrangler', 'nginx', 'shell script', 'bash script', 'install*', 'setup', 'set up'])],
@@ -257,6 +315,18 @@ function sanitizeMetrics(metrics) {
   return Object.keys(out).length ? out : null;
 }
 
+function sanitizeEfforts(efforts) {
+  if (!efforts || typeof efforts !== 'object') return null;
+  const out = {};
+  for (const [effort, raw] of Object.entries(efforts)) {
+    const key = String(effort).toLowerCase();
+    if (!EFFORTS.includes(key)) continue;
+    const clean = sanitizeMetrics(raw?.metrics || raw);
+    if (clean) out[key] = clean;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /**
  * Looks up third-party benchmark metrics for a discovered model entry.
  * Returns null for unknown/synthetic ids so unit tests and custom unknown models keep clean fallback behavior.
@@ -271,6 +341,7 @@ function benchmarkFor(modelOrEntry, overrides = null) {
   let source = 'bundled';
   let matchedKey = norm;
   let metrics = null;
+  let efforts = null;
   for (const key of candidates) {
     if (BENCHMARKS[key]) { base = { ...BENCHMARKS[key] }; matchedKey = key; break; }
   }
@@ -280,20 +351,24 @@ function benchmarkFor(modelOrEntry, overrides = null) {
       if (!row || typeof row !== 'object') continue;
       const clean = sanitizeRow(row);
       const live = sanitizeMetrics(row.metrics);
-      if (!clean && !live) continue;
+      const liveEfforts = sanitizeEfforts(row.efforts);
+      if (!clean && !live && !liveEfforts) continue;
       if (clean) {
         base = { ...(base || {}), ...Object.fromEntries(Object.entries(clean).filter(([, v]) => v != null)) };
         source = row.source || 'override';
       }
       metrics = live;
+      efforts = liveEfforts;
       matchedKey = key;
       break;
     }
   }
-  if (!base && !metrics) return null;
+  if (!base && !metrics && !efforts) return null;
   base ||= {};
 
   const effort = extractEffort(modelOrEntry);
+  // Exact reasoning-effort scores override the family-best metric when published for this effort tier.
+  const mergedMetrics = { ...(metrics || {}), ...(effort && efforts?.[effort] ? efforts[effort] : {}) };
   const delta = effort ? (EFFORT_DELTA[effort] ?? 0) : 0;
   const nudge = (val, scale = 1, max = 100) => (val == null ? null : Number(Math.max(0, Math.min(max, val + delta * scale)).toFixed(1)));
   return {
@@ -304,9 +379,10 @@ function benchmarkFor(modelOrEntry, overrides = null) {
     coding: nudge(base.coding, 0.8, 100),
     terminal: nudge(base.terminal, 0.6, 100),
     frontend: base.frontend == null ? null : Math.round(base.frontend + delta * 5),
+    pricePerMtok: base.pricePerMtok ?? null,
     speed: base.speed || (Object.keys(base).length ? 'medium' : null),
     summary: base.summary || '',
-    metrics: metrics || {},
+    metrics: mergedMetrics,
   };
 }
 
@@ -346,12 +422,21 @@ function tableAxes(benches, weights, max) {
   return axes;
 }
 
+/** All available benchmark axes that at least one model has data for (no local task pre-classification). */
+function allTableAxes(benches) {
+  return Object.keys(METRICS).filter((axis) => benches.some((b) => axisValue(b, axis)));
+}
+
+const CORE_AXES = ['intelligence', 'coding', 'terminal', 'frontend'];
+
 /** Compact one-line benchmark summary for a single candidate's description sent to Clef/Groq. */
 function benchmarkBrief(model, { quotaPct = null, overrides = null, focus = 'general', screenshot = false } = {}) {
   const b = benchmarkFor(model, overrides);
   const parts = [];
   if (b) {
-    const axes = tableAxes([b], focusWeights(focusOf(focus), { screenshot }), 4);
+    const axes = focus == null
+      ? CORE_AXES.filter((a) => axisValue(b, a))
+      : tableAxes([b], focusWeights(focusOf(focus), { screenshot }), 4);
     const scores = axes.map((a) => `${METRICS[a].label} ${formatValue(a, axisValue(b, a).value)}`);
     if (scores.length) parts.push(`Benchmarks: ${scores.join(', ')}`);
     if (b.speed) parts.push(`speed ${b.speed}`);
@@ -361,30 +446,46 @@ function benchmarkBrief(model, { quotaPct = null, overrides = null, focus = 'gen
 }
 
 /**
- * Objective, easy-to-read table handed to Clef / Groq: only eligible candidates, only the benchmarks that matter for
- * the request's focus, plus real remaining quota. Returns null if no candidate has benchmark entries.
+ * Objective, easy-to-read table handed to Clef / Groq: only eligible candidates plus real remaining quota.
+ * When `focus` is null (Clef), includes every available benchmark column so Clef classifies the task itself.
  */
 function benchmarkTable(models, { quotaPctFor = () => null, overrides = null, focus = 'general', screenshot = false, maxColumns = 5 } = {}) {
   const list = models || [];
-  const id = focusOf(focus);
   const benches = list.map((m) => benchmarkFor(m, overrides));
   if (!benches.some(Boolean)) return null;
-  const axes = tableAxes(benches, focusWeights(id, { screenshot }), maxColumns);
-  const header = ['Model', ...axes.map((a) => METRICS[a].label), 'Speed', 'Quota-Left'].join(' | ');
+  const id = focus == null ? null : focusOf(focus);
+  const axes = id == null ? allTableAxes(benches) : tableAxes(benches, focusWeights(id, { screenshot }), maxColumns);
+  const header = ['Model', ...axes.map((a) => METRICS[a].label), 'Speed', 'Cost', 'Quota-Left'].join(' | ');
   const lines = list.map((m, i) => {
     const b = benches[i];
     const q = quotaPctFor(m);
     const cells = axes.map((a) => { const r = axisValue(b, a); return r ? formatValue(a, r.value) : '-'; });
-    return [m.id, ...cells, b?.speed || '-', Number.isFinite(q) ? `${Math.round(q)}%` : 'unknown'].join(' | ');
+    return [m.id, ...cells, b?.speed || '-', costLabel(m, overrides), Number.isFinite(q) ? `${Math.round(q)}%` : 'unknown'].join(' | ');
   });
   return {
     verified: VERIFIED,
-    focus: FOCUS[id].label,
+    ...(id ? { focus: FOCUS[id].label } : {}),
     sources: [...new Set(axes.map((a) => METRICS[a].source))],
-    note: 'Higher is better; "-" means no published result, not zero. Arena columns are Elo ratings, % columns are accuracy.',
+    note: 'Higher is better; "-" means no published result, not zero. Arena columns are Elo ratings, % columns are accuracy. Cost is the relative price of a turn (x1 = cheapest tier, lower is better); derived from live blended API pricing when available and nudged by reasoning effort.',
     table: [header, ...lines].join('\n'),
   };
 }
+
+/** Relative price of a turn: live blended API price ($1.50/M = x1) when known, else light 1 / standard 3 / premium 5, nudged by reasoning effort. */
+const COST_TIERS = [[/opus|fable|astra|neon|carbon|-pro\b/, 5], [/haiku|flash|luna/, 1]];
+function modelCost(model, overrides = null) {
+  const effort = extractEffort(model);
+  const delta = EFFORT_DELTA[effort] ?? 0;
+  const b = overrides ? benchmarkFor(model, overrides) : null;
+  if (b && Number.isFinite(b.pricePerMtok) && b.pricePerMtok > 0) {
+    const base = b.pricePerMtok / 1.5;
+    return Math.max(0.2, Number((base * (1 + 0.08 * delta)).toFixed(1)));
+  }
+  const id = normalizeBenchmarkId(model);
+  const tier = COST_TIERS.find(([re]) => re.test(id))?.[1] ?? 3;
+  return tier + 0.3 * delta;
+}
+const costLabel = (model, overrides = null) => `x${Number(modelCost(model, overrides).toFixed(1))}`;
 
 /**
  * Objective 0..100 fit score for a model on a given task focus (or router purpose), difficulty (0..1), and remaining quota (%).
@@ -412,29 +513,47 @@ function categoryFitScore(model, { purpose = 'unspecified', focus = null, diffic
   return Number(score.toFixed(2));
 }
 
-/** Collapses `[{ family, metric, value }]` to the best variant per family, then scores each metric against its population. */
+/**
+ * Scores `[{ family, effort?, metric, value }]` against each metric's family-level population (0 = median, 100 = leader).
+ * Keeps the best variant per family in `metrics` for fallback, and preserves per-effort measurements in `efforts[effort]`.
+ */
 function scorePopulation(entries) {
-  const best = new Map();
+  const bestFamily = new Map();
+  const bestEffort = new Map();
   for (const e of entries) {
     if (!e.family || !Number.isFinite(e.value) || /fallback/.test(e.family)) continue;
-    const key = `${e.metric}\u0000${e.family}`;
-    if (!best.has(key) || best.get(key).value < e.value) best.set(key, e);
+    const fKey = `${e.metric}\u0000${e.family}`;
+    if (!bestFamily.has(fKey) || bestFamily.get(fKey).value < e.value) bestFamily.set(fKey, e);
+    const effort = e.effort && EFFORTS.includes(String(e.effort).toLowerCase()) ? String(e.effort).toLowerCase() : '';
+    if (effort) {
+      const eKey = `${e.metric}\u0000${e.family}\u0000${effort}`;
+      if (!bestEffort.has(eKey) || bestEffort.get(eKey).value < e.value) bestEffort.set(eKey, { ...e, effort });
+    }
   }
   const byMetric = new Map();
-  for (const e of best.values()) {
+  for (const e of bestFamily.values()) {
     if (!byMetric.has(e.metric)) byMetric.set(e.metric, []);
     byMetric.get(e.metric).push(e);
   }
+  const bounds = new Map();
   const out = {};
+  const toScore = (value, { median, max }) => Math.round(max > median ? Math.max(0, Math.min(100, ((value - median) / (max - median)) * 100)) : 100);
   for (const [metric, list] of byMetric) {
     const sorted = list.map((e) => e.value).sort((a, b) => a - b);
-    const median = sorted[Math.floor((sorted.length - 1) / 2)];
-    const max = sorted[sorted.length - 1];
+    const stat = { median: sorted[Math.floor((sorted.length - 1) / 2)], max: sorted[sorted.length - 1] };
+    bounds.set(metric, stat);
     for (const e of list) {
-      const s = max > median ? Math.max(0, Math.min(100, ((e.value - median) / (max - median)) * 100)) : 100;
       out[e.family] ||= { metrics: {} };
-      out[e.family].metrics[metric] = { v: Number(e.value.toFixed(3)), s: Math.round(s) };
+      out[e.family].metrics[metric] = { v: Number(e.value.toFixed(3)), s: toScore(e.value, stat) };
     }
+  }
+  for (const e of bestEffort.values()) {
+    const stat = bounds.get(e.metric);
+    if (!stat) continue;
+    out[e.family] ||= { metrics: {} };
+    out[e.family].efforts ||= {};
+    out[e.family].efforts[e.effort] ||= {};
+    out[e.family].efforts[e.effort][e.metric] = { v: Number(e.value.toFixed(3)), s: toScore(e.value, stat) };
   }
   return out;
 }
@@ -460,7 +579,7 @@ function parseArtificialAnalysisResponse(payload) {
   const rows = {};
   const entries = [];
   for (const item of list) {
-    const slug = normalizeBenchmarkId(item?.slug || item?.name || '');
+    const { family: slug, effort } = parseModelVariant(item?.slug || item?.name || '', item?.reasoning_effort || '');
     if (!slug) continue;
     const evals = item?.evaluations || {};
     const intelligence = evals.artificial_analysis_intelligence_index ?? evals.intelligence_index;
@@ -468,12 +587,14 @@ function parseArtificialAnalysisResponse(payload) {
     const terminal = evals.terminalbench_hard ?? evals.terminal_bench_hard ?? evals.terminal_bench;
     const tps = Number(item?.performance_v3?.mean_output_tokens_per_second ?? item?.performance?.median_output_tokens_per_second ?? item?.median_output_tokens_per_second);
     const speed = Number.isFinite(tps) && tps > 0 ? (tps >= 85 ? 'fast' : tps >= 40 ? 'medium' : 'slow') : undefined;
+    const pricePerMtok = num(item?.pricing?.price_1m_blended_3_to_1 ?? item?.price_1m_blended_3_to_1, 0, 1000);
     const existing = BENCHMARKS[slug] || {};
     const row = sanitizeRow({
       intelligence: intelligence ?? existing.intelligence,
       coding: coding != null ? pct(coding) : existing.coding,
       terminal: terminal != null ? pct(terminal) : existing.terminal,
       frontend: existing.frontend,
+      pricePerMtok: pricePerMtok ?? undefined,
       speed: speed || existing.speed,
       summary: existing.summary,
     });
@@ -481,11 +602,13 @@ function parseArtificialAnalysisResponse(payload) {
     if (row && (!rows[slug] || (row.intelligence ?? 0) > (rows[slug].intelligence ?? 0))) rows[slug] = { ...row, source: 'artificial-analysis-live' };
     for (const [metric, field] of Object.entries(AA_METRICS)) {
       const value = Number(metric === 'long_context' ? pct(evals[field]) : evals[field]);
-      if (evals[field] != null && Number.isFinite(value)) entries.push({ family: slug, metric, value });
+      if (evals[field] != null && Number.isFinite(value)) entries.push({ family: slug, effort, metric, value });
     }
   }
   const scored = scorePopulation(entries);
-  for (const [slug, { metrics }] of Object.entries(scored)) rows[slug] = { ...(rows[slug] || {}), metrics };
+  for (const [slug, { metrics, efforts }] of Object.entries(scored)) {
+    rows[slug] = { ...(rows[slug] || {}), metrics, ...(efforts ? { efforts } : {}) };
+  }
   return rows;
 }
 
@@ -519,7 +642,15 @@ function loadOverrideFile(file) {
     for (const [id, row] of Object.entries(entries)) {
       const clean = sanitizeRow(row);
       const metrics = sanitizeMetrics(row?.metrics);
-      if (clean || metrics) out[normalizeBenchmarkId(id) || id] = { ...(clean || {}), ...(metrics ? { metrics } : {}), source: 'custom' };
+      const efforts = sanitizeEfforts(row?.efforts);
+      if (clean || metrics || efforts) {
+        out[normalizeBenchmarkId(id) || id] = {
+          ...(clean || {}),
+          ...(metrics ? { metrics } : {}),
+          ...(efforts ? { efforts } : {}),
+          source: 'custom',
+        };
+      }
     }
     return out;
   } catch {
@@ -532,6 +663,7 @@ module.exports = {
   BENCHMARKS,
   CATEGORY_WEIGHTS,
   FEED_MAX_AGE_MS,
+  WEEKLY_FEED_MAX_AGE_MS,
   FOCUS,
   METRICS,
   SOURCES,
@@ -540,10 +672,14 @@ module.exports = {
   benchmarkFocus,
   benchmarkFor,
   benchmarkTable,
+  costLabel,
+  extractEffort,
+  modelCost,
   categoryFitScore,
   fetchArtificialAnalysis,
   loadOverrideFile,
   normalizeBenchmarkId,
   parseArtificialAnalysisResponse,
+  parseModelVariant,
   scorePopulation,
 };

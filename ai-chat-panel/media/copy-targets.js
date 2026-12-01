@@ -1,6 +1,6 @@
 /* What a right-click should copy. Given the element under the pointer (and any selected text it landed on), returns the
    entries for the context menu, most specific first: selection, file, link, code, table, text block, whole message.
-   Entries are plain data: { kind: 'copy' | 'copyPath' | 'copyFile' | 'openFile' | 'openUrl' | 'download', label, ... }. */
+   Entries are plain data: { kind: 'copy' | 'copyPath' | 'copyFile' | 'openFile' | 'editFile' | 'openUrl' | 'download', label, ... }. */
 (() => {
   'use strict';
   const MAX_TEXT = 200000;
@@ -22,78 +22,147 @@
     ['blockquote', 'Copy quote'],
     ['p', 'Copy paragraph'],
   ];
+  const MARKUP_IMAGE_EXT = /^(?:png|jpe?g|webp|avif|bmp)$/i;
 
-  function targetsAt(el, { selection = '' } = {}) {
+  function messageSource(el) {
+    const msg = el.closest?.('.msg');
+    if (!msg) return '';
+    if (msg.classList?.contains('msg-user')) return 'You';
+    const turn = msg.closest?.('.turn');
+    const label = turn?.querySelector?.('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim();
+    if (label) return label.split(/\s*[·•]\s*/)[0].trim();
+    const agent = msg.dataset?.agent;
+    return agent ? agent[0].toUpperCase() + agent.slice(1) : 'AI';
+  }
+
+  function targetsAt(el, { selection = '', revealLabel } = {}) {
     if (!el?.closest) return [];
     if (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return []; // typing fields keep the native menu
+    const revealText = revealLabel || (typeof window !== 'undefined' && window.FILE_MANAGER_LABEL) || 'Reveal in File Manager';
     const out = [];
     const add = (entry) => {
       if (!entry || (entry.text !== undefined && !String(entry.text).trim())) return;
       if (!out.some((other) => other.kind === entry.kind && other.label === entry.label && other.text === entry.text)) out.push(entry);
     };
     const copy = (label, text, noun) => add({ kind: 'copy', label, text: clean(text), noun: noun || label.replace(/^Copy /, '') });
+    const addFileEntries = (file, { line = null, isDir = false } = {}) => {
+      const cleanName = String(file).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || file;
+      add({ kind: 'openFile', label: isDir ? 'Open folder' : 'Open', path: file, line });
+      if (!isDir && /\.html?$/i.test(cleanName)) add({ kind: 'editFile', label: 'Edit', path: file, line });
+      add({ kind: 'revealFile', label: revealText, path: file });
+      add({ kind: 'copyPath', label: 'Copy path', path: file });
+      if (!isDir) add({ kind: 'copyFile', label: 'Copy file', path: file });
+      add({ kind: 'copy', label: 'Copy name', text: cleanName, noun: isDir ? 'folder name' : 'file name' });
+    };
 
-    if (selection.trim()) add({ kind: 'copy', label: 'Copy', text: clean(selection), noun: 'text', hint: 'Ctrl+C' });
+    const inMessage = el.closest('.msg');
+    const source = inMessage ? messageSource(el) : '';
+
+    if (selection.trim()) {
+      if (inMessage) add({ kind: 'answer', label: 'Answer', text: clean(selection), source });
+      add({ kind: 'copy', label: 'Copy', text: clean(selection), noun: 'text', hint: 'Ctrl+C' });
+    }
 
     const badge = el.closest('.file-badge');
     if (badge?.dataset.path) {
-      const file = badge.dataset.path;
-      const line = Number(badge.dataset.line) || null;
-      add({ kind: 'openFile', label: 'Open', path: file, line });
-      add({ kind: 'copyPath', label: 'Copy path', path: file });
-      add({ kind: 'copyFile', label: 'Copy file', path: file });
-      add({ kind: 'copy', label: 'Copy name', text: file.split(/[\\/]/).pop(), noun: 'file name' });
+      addFileEntries(badge.dataset.path, { line: Number(badge.dataset.line) || null, isDir: badge.dataset.dir === '1' });
+    }
+
+    const toolFile = !badge && (el.closest('.tv-file[data-path], .tv-item[data-path], .chat-image-card[data-path], .chat-media-card[data-path]') || (el.closest('summary') && el.closest('.tool-card[data-path]')));
+    if (toolFile?.dataset?.path) {
+      const ext = (toolFile.dataset.ext || String(toolFile.dataset.path).split('.').pop() || '').toLowerCase();
+      const isImageCard = toolFile.closest?.('.chat-image-card') === toolFile;
+      const isMediaCard = toolFile.closest?.('.chat-media-card') === toolFile;
+      if (isImageCard || isMediaCard) {
+        const cleanName = toolFile.dataset.label || String(toolFile.dataset.path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || toolFile.dataset.path;
+        const mediaKind = isImageCard ? 'image' : (toolFile.dataset.mediaKind || 'file');
+        add({ kind: 'answerPreview', label: 'Answer', path: toolFile.dataset.path, name: cleanName, mediaKind, ext });
+      }
+      if (isImageCard && MARKUP_IMAGE_EXT.test(ext)) {
+        add({ kind: 'markupImage', label: 'Mark up & answer', path: toolFile.dataset.path, labelText: toolFile.dataset.label || '' });
+      }
+      addFileEntries(toolFile.dataset.path, { isDir: /[\\/]$/.test(toolFile.dataset.path) });
     }
 
     const chip = el.closest('.attachment-chip');
-    if (chip?._attachment && !chip.querySelector('img:not([hidden])')) { // images and PDFs have their own menu or open directly
+    if (chip?._attachment && !chip.querySelector('img:not([hidden])')) { // images have their own menu
       const name = chip.querySelector('.attachment-name')?.textContent || '';
+      if (chip._attachment.path && chip.closest('.msg')) {
+        const ext = (String(name || chip._attachment.path).split('.').pop() || '').toLowerCase();
+        const mediaKind = (typeof window !== 'undefined' && window.inlineMedia?.kindForExt?.(ext)) || 'file';
+        add({ kind: 'answerPreview', label: 'Answer', path: chip._attachment.path, name, mediaKind, ext });
+      }
+      if (chip._attachment.path) {
+        add({ kind: 'revealFile', label: revealText, path: chip._attachment.path });
+        add({ kind: 'copyPath', label: 'Copy path', path: chip._attachment.path });
+      }
       add({ kind: 'copy', label: 'Copy name', text: name, noun: 'file name' });
       add({ kind: 'download', label: 'Download', attachment: chip._attachment });
     }
 
-    const link = el.closest('a[href]');
-    const href = link?.getAttribute('href') || '';
+    const link = el.closest('a[href], a[data-external-url]');
+    const href = link?.dataset?.externalUrl || link?.getAttribute('href') || '';
     if (/^(https?:|mailto:)/i.test(href)) {
       const mail = /^mailto:/i.test(href);
-      add({ kind: 'copy', label: mail ? 'Copy email address' : 'Copy link', text: mail ? href.replace(/^mailto:/i, '') : href, noun: mail ? 'email address' : 'link' });
-      if (!mail) add({ kind: 'openUrl', label: 'Open link', url: href });
-      if (link.textContent.trim() && link.textContent.trim() !== href) add({ kind: 'copy', label: 'Copy link text', text: link.textContent, noun: 'link text' });
+      const recipient = mail ? href.slice(7).split('?')[0] : '';
+      let address = recipient;
+      try { address = decodeURIComponent(recipient); } catch { /* copy the original recipient */ }
+      add({ kind: 'copy', label: mail ? 'Copy email address' : 'Copy link', text: mail ? address : href, noun: mail ? 'email address' : 'link' });
+      add({ kind: 'openUrl', label: mail ? 'Compose email' : 'Open link', url: href });
+      if (link.textContent.trim() && link.textContent.trim() !== (mail ? address : href)) add({ kind: 'copy', label: 'Copy link text', text: link.textContent, noun: 'link text' });
     }
 
-    const specific = out.length > (selection.trim() ? 1 : 0); // a file or link was hit: its own entries are the point
+    const selectionEntries = selection.trim() ? (inMessage ? 2 : 1) : 0;
+    const specific = out.length > selectionEntries; // a file or link was hit: its own entries are the point
     const block = el.closest('.code-block');
     const pre = el.closest('pre');
     let precise = specific || Boolean(selection.trim()); // a selection already says which text
+    let answerSnippet = '';
     if (block || pre) {
       const code = (block?.querySelector('pre') || pre).textContent.replace(/\n$/, '');
       const inTool = !block && pre.closest('.tool-card, .approval-card');
       copy(inTool ? 'Copy output' : 'Copy code', code, inTool ? 'output' : 'code');
+      if (inMessage && !inTool) answerSnippet = code;
       precise = true;
     } else {
       const inline = el.closest('code');
-      if (inline) { copy('Copy code', inline.textContent, 'code'); precise = true; }
+      if (inline) {
+        copy('Copy code', inline.textContent, 'code');
+        if (inMessage) answerSnippet = inline.textContent;
+        precise = true;
+      }
     }
 
     const table = el.closest('table');
     if (table) {
       const cell = el.closest('td, th');
       if (cell) copy('Copy cell', cell.textContent.trim(), 'cell');
-      add({ kind: 'copy', label: 'Copy table', text: toTsv(tableRows(table)), noun: 'table' });
+      const tsv = toTsv(tableRows(table));
+      add({ kind: 'copy', label: 'Copy table', text: tsv, noun: 'table' });
+      if (inMessage) answerSnippet = tsv;
       precise = true;
     } else if (!precise) {
       for (const [selector, label] of BLOCKS) {
         const found = el.closest(selector);
-        if (found && el.closest('.msg-body, .msg-user-text')) { copy(label, tidy(found.textContent), label.replace(/^Copy /, '')); break; }
+        if (found && el.closest('.msg-body, .msg-user-text')) {
+          const text = tidy(found.textContent);
+          copy(label, text, label.replace(/^Copy /, ''));
+          answerSnippet = text;
+          break;
+        }
       }
     }
 
-    const message = el.closest('.msg');
+    const message = inMessage;
     if (message && !specific) {
       const raw = message.dataset.raw || message.querySelector('.msg-body, .msg-user-text')?.innerText || '';
       const last = out[out.length - 1];
       if (last && last.kind === 'copy' && BLOCKS.some(([, label]) => label === last.label) && tidy(last.text) === tidy(raw)) last.label = 'Copy message'; // the block is the message
       else copy('Copy message', tidy(raw), 'message');
+      if (!selection.trim()) {
+        const snippet = tidy(answerSnippet || raw);
+        if (snippet) out.unshift({ kind: 'answer', label: 'Answer', text: snippet, source });
+      }
     }
 
     if (!out.length) { // tool cards, thoughts, approvals, notices: their visible text

@@ -8,6 +8,7 @@ const send = (page, data) => page.evaluate((message) => window.dispatchEvent(new
 const browser = await chromium.launch({ headless: true });
 try {
   const { page, problems } = await openChat(browser, { width: 560, height: 700 });
+  await page.evaluate(() => window.setClankerDetailLevel(4)); // Level 3 folds a stack of steps into one strip; this test reads the cards
   await send(page, { type: 'userMessage', text: 'Check the fingerprint tool' });
   await send(page, { type: 'tool_start', toolId: 'step-3', name: 'bash', command: 'sha256sum "$BASE/outputs/libfprint-2.so" && grep -n -E "enable|disable" /usr/sbin/pam-auth-update | head -n 25', summary: 'Hash release artifacts and check pam-auth-update flags', agent: 'gemini' });
   await send(page, { type: 'tool_end', toolId: 'step-3', output: 'Command exited with code 0.\n\nabc123  libfprint-2.so', agent: 'gemini' });

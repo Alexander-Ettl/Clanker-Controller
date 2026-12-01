@@ -2,11 +2,14 @@
 
 const { EventEmitter } = require('node:events');
 const { spawn, execFile, execFileSync } = require('node:child_process');
+const { stripVTControlCharacters } = require('node:util');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { locate, resolveShim, headlessEnv } = require('./binary-locator.js');
 const { prepareCliEnv } = require('./cli-env.js');
+const { accountEnv, accountId, accountLabel, verifyUrl } = require('./gemini-accounts.js');
+const { isBlocked: accountBlocked, VERIFY: ACCOUNT_VERIFY } = require('./antigravity-quota.js');
 const { cliTelemetry } = require('./cli-telemetry.js');
 const { CodexAppServer } = require('./codex-app-server.js');
 const { AVAILABLE_MODELS, defaultModel } = require('./model-catalog.js');
@@ -18,6 +21,8 @@ const agyStepOutput = require('./agy-step-output.js');
 const { isLimitNotice } = require('../media/limit-notice.js');
 const providers = require('./providers');
 const { silentTurnMessage } = require('./provider-health.js');
+const { NETWORK_RE } = require('./provider-access.js');
+const unrenderedTracker = require('./unrendered-tracker.js');
 
 // P17-D: how an older claude CLI / API rejects the Opus 5.5 model id or the
 // --effort flag. Only checked before a turn has produced any output.
@@ -31,7 +36,7 @@ const TRANSIENT_UPSTREAM = /Eligibility check failed|\bUNAVAILABLE\b|code["': ]*
 const BACKOFF_MS = [2000, 4000];
 // agy out of quota ("RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 4h43m1s.") is not an outage. It becomes the
 // reply's last line, as the other CLIs leave theirs (media/limit-notice.js), so the panel offers Continue and schedules it for the reset.
-const AGY_LIMIT = /RESOURCE_EXHAUSTED[^\r\n]*|Individual quota reached[^\r\n]*/i;
+const AGY_LIMIT = /RESOURCE_EXHAUSTED[^\r\n]*|(?:Individual|Third-party) quota reached[^\r\n]*/i;
 const agyLimit = (text) => {
   const hit = AGY_LIMIT.exec(String(text || ''))?.[0].trim().slice(0, 300);
   return hit ? (/^RESOURCE_EXHAUSTED/i.test(hit) ? hit : `RESOURCE_EXHAUSTED: ${hit}`) : null;
@@ -73,12 +78,46 @@ const SELF_STARTED = new Set(['delta', 'tool_start', 'thought', 'approval_requir
 const SETTLED_TASK = new Set(['completed', 'failed', 'stopped', 'killed']);
 const at = (x) => (typeof x === 'string' ? x : '');
 
-/** What a Claude tool call acts on, for its card: the command, a search's pattern and scope, a URL, a query. */
+/** What a Claude tool call acts on, for its card: the command, a search's pattern and scope, a URL, a query, a todo list. */
 function toolTarget(input = {}) {
   const s = (x) => (typeof x === 'string' ? x : '');
   if (s(input.command)) return s(input.command);
+  if (Array.isArray(input.todos) && input.todos.length) return stepsLabel(input.todos);
   if (s(input.pattern)) return [`"${s(input.pattern)}"`, s(input.path) && `in ${s(input.path)}`, s(input.glob) && `(${s(input.glob)})`].filter(Boolean).join(' ');
-  return s(input.url) || s(input.query) || s(input.skill) || s(input.description) || s(input.task_id) || s(input.shell_id) || s(input.bash_id) || '';
+  if (s(input.subject)) return s(input.subject);
+  if (s(input.taskId)) return [s(input.status), s(input.taskId)].filter(Boolean).join(' ');
+  return s(input.url) || s(input.query) || s(input.skill) || s(input.description) || s(input.notebook_path) || s(input.task_id) || s(input.shell_id) || s(input.bash_id) || '';
+}
+
+/** Extracts safe raster base64 images (bounded in count and size) from Claude/MCP/Copilot tool result content blocks. */
+const MAX_INLINE_IMAGES = 2;
+const MAX_INLINE_IMAGE_B64 = 2 * 1024 * 1024;
+const SAFE_IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp|avif)$/i;
+function extractInlineImages(blocks) {
+  if (!Array.isArray(blocks)) return [];
+  const images = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object' || block.type !== 'image') continue;
+    const mime = at(block.source?.media_type) || at(block.mimeType) || at(block.media_type);
+    const data = at(block.source?.data) || at(block.data);
+    if (!SAFE_IMAGE_MIME.test(mime) || !data || data.length > MAX_INLINE_IMAGE_B64) continue;
+    images.push({ mime: mime.toLowerCase(), data });
+    if (images.length >= MAX_INLINE_IMAGES) break;
+  }
+  return images;
+}
+
+function extractResultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((block) => {
+    if (typeof block === 'string') return block;
+    if (!block || typeof block !== 'object') return '';
+    if (typeof block.text === 'string') return block.text;
+    if (block.type === 'resource') return at(block.resource?.text) || at(block.resource?.uri);
+    if (block.type === 'tool_reference') return at(block.tool_name);
+    return '';
+  }).filter(Boolean).join('\n');
 }
 
 /** The first path-like parameter of an agy tool call, whatever this build calls it (path, file_path, DirectoryPath, paths: [...]). Content fields never match. */
@@ -91,9 +130,19 @@ function anyPathLike(params = {}) {
   return '';
 }
 
-/** agy's update_steps plan: [{ title, status: pending|in_progress|completed|... }]. */
+/** Plan/todo list across providers: agy update_steps ({ title, status }), Claude TodoWrite ({ content, status }), Codex todo_list ({ text, completed }) & turn/plan/updated ({ step, status }). */
 function planSteps(steps) {
-  return (Array.isArray(steps) ? steps : []).map((s) => ({ title: typeof s?.title === 'string' ? s.title.trim() : '', status: String(s?.status || 'pending').toLowerCase() })).filter((s) => s.title);
+  return (Array.isArray(steps) ? steps : []).map((s) => {
+    const title = typeof s?.title === 'string' ? s.title.trim()
+      : typeof s?.content === 'string' ? s.content.trim()
+      : typeof s?.step === 'string' ? s.step.trim()
+      : typeof s?.text === 'string' ? s.text.trim()
+      : '';
+    const status = typeof s?.completed === 'boolean'
+      ? (s.completed ? 'completed' : 'pending')
+      : String(s?.status || 'pending').toLowerCase();
+    return { title, status };
+  }).filter((s) => s.title);
 }
 const stepDone = (s) => /^(complete|completed|done)$/.test(s.status);
 const stepActive = (s) => /^in.?progress$/.test(s.status);
@@ -119,9 +168,15 @@ function geminiToolTarget(toolName, params = {}) {
 
   if (name === 'runcommand') return at(params.CommandLine);
   // view_file/list_dir/write_to_file (older agy) and read_file/write_file/edit_file (newer agy, other parameter names).
-  if (/^(viewfile|listdir|readfile|viewcodeitem|writetofile|writefile|editfile|createfile)$/.test(name) || name.includes('replacefilecontent')) return at(params.AbsolutePath) || at(params.TargetFile) || at(params.Path) || at(params.path) || at(params.file_path) || anyPathLike(params);
+  if (/^(viewfile|viewfileoutline|listdir|readfile|viewcodeitem|writetofile|writefile|editfile|createfile)$/.test(name) || name.includes('replacefilecontent')) return at(params.AbsolutePath) || at(params.TargetFile) || at(params.Path) || at(params.path) || at(params.file_path) || anyPathLike(params);
+  if (name === 'grepsearch' || name === 'findbyname') {
+    const q = at(params.Query) || at(params.Pattern) || at(params.pattern);
+    const scope = at(params.SearchPath) || at(params.SearchDirectory) || anyPathLike(params);
+    return [q && `"${q}"`, scope && `in ${scope}`].filter(Boolean).join(' ') || at(params.toolSummary) || at(params.toolAction);
+  }
   if (name === 'searchweb' || name === 'websearch') return at(params.query) || at(params.Query) || at(params.toolSummary) || at(params.toolAction);
-  if (name === 'readurlcontent' || name === 'webfetch' || name === 'readbrowserpage' || name === 'browserpage') return at(params.Url) || at(params.url);
+  if (name === 'readurlcontent' || name === 'webfetch' || name === 'readbrowserpage' || name === 'browserpage' || name === 'openbrowserurl') return at(params.Url) || at(params.url);
+  if (name === 'browsersubagent') return at(params.TaskName) || at(params.Task).slice(0, 120) || at(params.toolSummary) || at(params.toolAction);
   if (name === 'updatesteps') return stepsLabel(params.steps) || at(params.toolSummary) || at(params.toolAction);
   if (name === 'managetask') {
     // The id is "<conversation>/task-262". The engine adds TaskLabel (what the task runs) once it knows; without it the short id stands.
@@ -145,7 +200,9 @@ function geminiToolTarget(toolName, params = {}) {
     const ids = Array.isArray(params.ConversationIds) ? params.ConversationIds.join(', ') : '';
     return [at(params.Action), ids].filter(Boolean).join(' ') || at(params.toolSummary) || at(params.toolAction);
   }
-  if (name === 'definesubagent') return at(params.name) || at(params.description);
+  if (name === 'definesubagent') return at(params.Name) || at(params.name) || at(params.Description) || at(params.description);
+  if (name === 'swarm') return [at(params.action), at(params.name) || at(params.title)].filter(Boolean).join(' ') || at(params.toolSummary) || at(params.toolAction);
+  if (name === 'runworkflow') return at(params.Description) || at(params.ScriptPath) || at(params.toolSummary) || at(params.toolAction);
   if (name === 'generateimage') return [at(params.ImageName), at(params.Prompt)].filter(Boolean).join(': ');
   if (name === 'askquestion') {
     const qList = Array.isArray(params.questions) ? params.questions.map((q) => at(q?.question)).filter(Boolean).join('; ') : '';
@@ -299,10 +356,9 @@ function codexDiff(changes, cwd, fileDiff) {
 }
 
 /**
- * The three CLIs' real stream-json shapes (verified against claude 2.1,
- * codex exec --json, agy --output-format stream-json). Returns undefined
- * for a shape it doesn't know, so the generic mapping below still applies;
- * null means "known event, nothing to show".
+ * The CLIs' real stream-json shapes (verified against claude 2.1+, codex exec & app-server, agy, copilot).
+ * Returns an event object, an array of event objects (for multi-block messages), null ("known event, nothing to show"),
+ * or undefined ("unknown shape, fall through to generic mapper").
  */
 function vendorEvent(raw, agent) {
   const custom = providers.get(agent)?.normalizeEvent?.(raw);
@@ -314,6 +370,27 @@ function vendorEvent(raw, agent) {
     if (method === 'thread/started') return params.thread?.id ? { type: 'session', sessionId: at(params.thread.id), agent } : null;
     if (method === 'item/agentMessage/delta') return at(params.delta) ? { type: 'delta', text: at(params.delta), model: agent, agent } : null;
     if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') return at(params.delta) ? { type: 'thought', text: at(params.delta), agent } : null;
+    if (method === 'item/commandExecution/outputDelta') {
+      const output = stripVTControlCharacters(at(params.delta));
+      return output && at(params.itemId) ? { type: 'tool_progress', toolId: at(params.itemId), output, append: true, agent } : null;
+    }
+    if (method === 'item/plan/delta') {
+      return at(params.delta) && at(params.itemId) ? { type: 'tool_progress', toolId: at(params.itemId), output: at(params.delta), append: true, agent } : null;
+    }
+    if (method === 'turn/plan/updated') {
+      const checklist = stepsChecklist(params.plan);
+      if (!checklist) return null;
+      return {
+        type: 'tool_start',
+        toolId: `codex-plan-${at(params.turnId) || 'current'}`,
+        name: 'update_plan',
+        command: stepsLabel(params.plan) || at(params.explanation) || 'Plan',
+        output: checklist,
+        done: true,
+        update: true,
+        agent,
+      };
+    }
     if (method === 'turn/completed') return { type: 'turn_complete', agent, ...(params.turn?.id ? { codexTurnId: params.turn.id } : {}) };
     if (method === 'error') return { type: 'delta', text: `Codex error: ${at(params.error?.message) || at(params.message) || 'request failed'}`, block: true, model: agent, agent };
     if (method === 'item/started' || method === 'item/completed') {
@@ -323,9 +400,18 @@ function vendorEvent(raw, agent) {
       const type = method === 'item/started' ? 'item.started' : 'item.completed';
       const normalized = {
         ...item,
-        type: { commandExecution: 'command_execution', fileChange: 'file_change' }[item.type] || item.type,
-        aggregated_output: item.aggregatedOutput,
-        exit_code: item.exitCode,
+        type: {
+          commandExecution: 'command_execution',
+          fileChange: 'file_change',
+          webSearch: 'web_search',
+          mcpToolCall: 'mcp_tool_call',
+          todoList: 'todo_list',
+          imageView: 'image_view',
+          imageGeneration: 'image_generation',
+          collabAgentToolCall: 'collab_tool_call',
+        }[item.type] || item.type,
+        aggregated_output: item.aggregatedOutput ?? item.aggregated_output,
+        exit_code: item.exitCode ?? item.exit_code,
       };
       return vendorEvent({ type, item: normalized }, agent);
     }
@@ -366,28 +452,67 @@ function vendorEvent(raw, agent) {
       agent,
     };
   }
-  // Claude: {type:"assistant", message:{content:[{type:"text"|"tool_use"}]}}, {type:"result"}
+  // Claude: {type:"assistant", message:{content:[{type:"thinking"|"text"|"tool_use", ...}]}}.
+  // Emit every block in order so mixed text+tool turns and parallel tool calls are never silently dropped.
   if (raw?.type === 'assistant' && Array.isArray(raw.message?.content)) {
-    const text = raw.message.content.filter((b) => b?.type === 'text').map((b) => at(b.text)).join('');
-    const tool = raw.message.content.find((b) => b?.type === 'tool_use');
-    // The question itself is rendered from its control_request, not as a tool card.
-    if (tool && tool.name !== 'AskUserQuestion') return { type: 'tool_start', toolId: at(tool.id), name: at(tool.name) || 'tool', command: toolTarget(tool.input), file: at(tool.input?.file_path), diff: editDiff(tool.input), agent };
-    if (text) return { type: 'delta', text, block: true, model: agent, agent };
-    // P17-T: extended-thinking blocks stream as their own assistant messages.
-    const thought = raw.message.content.filter((b) => b?.type === 'thinking').map((b) => at(b.thinking)).join('');
-    return thought ? { type: 'thought', text: thought, agent } : null;
+    const out = [];
+    for (const block of raw.message.content) {
+      if (!block || typeof block !== 'object') continue;
+      if (block.type === 'thinking') {
+        const thought = at(block.thinking);
+        if (thought) {
+          const prev = out[out.length - 1];
+          if (prev?.type === 'thought') prev.text += thought;
+          else out.push({ type: 'thought', text: thought, agent });
+        }
+      } else if (block.type === 'text') {
+        const text = at(block.text);
+        if (text) {
+          const prev = out[out.length - 1];
+          if (prev?.type === 'delta') prev.text += text;
+          else out.push({ type: 'delta', text, block: true, model: agent, agent });
+        }
+      } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
+        const input = block.input || {};
+        const name = at(block.name) || 'tool';
+        const checklist = /^todowrite$/i.test(name) ? stepsChecklist(input.todos) : '';
+        out.push({
+          type: 'tool_start',
+          toolId: at(block.id),
+          name,
+          command: toolTarget(input),
+          file: at(input.file_path) || at(input.notebook_path),
+          diff: editDiff(input),
+          ...(checklist ? { checklist, output: checklist } : {}),
+          agent,
+        });
+      }
+    }
+    return out.length === 0 ? null : out.length === 1 ? out[0] : out;
   }
   // A prompt as Claude echoes it back (--replay-user-messages, live Remote Control sessions):
   // the panel's own, or one typed in the Claude app.
   if (raw?.type === 'user' && typeof raw.message?.content === 'string') return { type: 'user_message', text: raw.message.content, agent };
   if (raw?.type === 'user' && Array.isArray(raw.message?.content)) {
-    const result = raw.message.content.find((b) => b?.type === 'tool_result');
-    if (!result) {
+    const results = raw.message.content.filter((b) => b?.type === 'tool_result');
+    if (!results.length) {
       const text = raw.message.content.filter((b) => b?.type === 'text').map((b) => at(b.text)).join('');
       return text ? { type: 'user_message', text, agent } : null;
     }
-    const output = Array.isArray(result.content) ? result.content.map((c) => at(c?.text)).join('') : at(result.content);
-    return { type: 'tool_end', toolId: at(result.tool_use_id), output, error: result.is_error === true, diff: '', agent };
+    const out = results.map((result) => {
+      const output = extractResultText(result.content);
+      const images = extractInlineImages(result.content);
+      return {
+        type: 'tool_end',
+        toolId: at(result.tool_use_id),
+        output,
+        ...(images.length ? { images } : {}),
+        error: result.is_error === true,
+        diff: '',
+        agent,
+      };
+    });
+    return out.length === 1 ? out[0] : out;
   }
   if (raw?.type === 'control_cancel_request') return { type: 'approval_cancelled', actionId: String(raw.request_id), agent };
   // total_cost_usd is Claude Code's own figure for the turn (API-equivalent: a subscription isn't billed by it).
@@ -398,13 +523,33 @@ function vendorEvent(raw, agent) {
     const meta = raw.compact_metadata || raw.compactMetadata || {};
     return { type: 'context_reset', kind: 'native', agent, trigger: at(meta.trigger) || 'auto', preTokens: Number(meta.pre_tokens ?? meta.preTokens) || 0 };
   }
+  // Surface failed Claude Code hooks so the user sees why a pre/post hook blocked or errored; silent successes stay quiet.
+  if (raw?.type === 'system' && raw.subtype === 'hook_response') {
+    const failed = raw.outcome === 'error' || (Number.isInteger(raw.exit_code) && raw.exit_code !== 0);
+    if (!failed) return null;
+    const label = at(raw.hook_name) || at(raw.hook_event) || 'hook';
+    const detail = (at(raw.stderr) || at(raw.output) || at(raw.stdout)).trim().slice(0, 300);
+    return { type: 'notice', text: detail ? `Hook failed (${label}): ${detail}` : `Hook failed (${label})`, agent };
+  }
   // Remote Control bridge: ready / connected / disconnected / failed.
   if (raw?.type === 'system' && raw.subtype === 'bridge_state') return { type: 'remote_state', state: at(raw.state), agent };
   // init also names every slash command this session supports: the "/" menu's live source for Claude.
-  if (raw?.type === 'system') return raw.subtype === 'init' && raw.session_id ? { type: 'session', sessionId: at(raw.session_id), agent, ...(Array.isArray(raw.slash_commands) ? { slashCommands: raw.slash_commands } : {}) } : null;
+  if (raw?.type === 'system') {
+    if (raw.subtype !== 'init' || !raw.session_id) return null;
+    const session = { type: 'session', sessionId: at(raw.session_id), agent };
+    if (Array.isArray(raw.slash_commands)) session.slashCommands = raw.slash_commands;
+    if (Array.isArray(raw.plugins) || Array.isArray(raw.mcp_servers)) {
+      const names = list => (Array.isArray(list) ? list : [])
+        .map(item => (typeof item === 'string' ? { name: item, status: 'loaded' }
+          : (typeof item?.name === 'string' ? { name: item.name, status: typeof item.status === 'string' ? item.status : 'loaded' } : null)))
+        .filter(Boolean);
+      session.claudeExtensions = { plugins: names(raw.plugins), mcps: names(raw.mcp_servers) };
+    }
+    return session;
+  }
   // Claude's live plan usage, sent with every turn: the usage gauges' most exact source.
   if (raw?.type === 'rate_limit_event') { const windows = fromRateLimitEvent(raw); return windows ? { type: 'rate_limits', agent, windows } : null; }
-  // Codex: thread.started / turn.started / item.started|completed / turn.completed
+  // Codex: thread.started / turn.started / item.started|updated|completed / turn.completed
   if (typeof raw?.type === 'string' && /^(thread|turn|item)\./.test(raw.type)) {
     const item = raw.item || {};
     if (raw.type === 'thread.started') return raw.thread_id ? { type: 'session', sessionId: at(raw.thread_id), agent } : null;
@@ -423,6 +568,113 @@ function vendorEvent(raw, agent) {
       const files = (item.changes || []).map((c) => `${c?.kind === 'add' ? 'added' : c?.kind === 'delete' ? 'deleted' : 'edited'} ${at(c?.path).split(/[\\/]/).pop()}`).filter(Boolean).join(', ');
       return { type: 'tool_start', toolId: at(item.id), name: 'edit', command: files, file: files, done: true, changes: item.changes || [], agent };
     }
+    if (item.type === 'web_search') {
+      const action = item.action && typeof item.action === 'object' ? item.action : {};
+      const isFetch = ['open_page', 'openPage', 'find_in_page', 'findInPage'].includes(action.type);
+      const queries = Array.isArray(action.queries) ? action.queries.map(at).filter(query => query.trim()) : [];
+      const command = isFetch
+        ? at(action.url) || at(item.query) || at(action.pattern)
+        : queries.join('\n') || at(action.query) || at(item.query) || at(action.url) || at(action.pattern);
+      const name = isFetch ? 'web_fetch' : 'web_search';
+      const start = { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
+      if (raw.type === 'item.started') return start;
+      if (raw.type !== 'item.completed') return null;
+      const detail = [at(action.url), at(action.pattern) && `Find: ${at(action.pattern)}`].filter(Boolean).join('\n');
+      return { type: 'tool_end', toolId: start.toolId, ...(command ? { name, command } : {}), output: detail, error: false, diff: '', fallbackStart: start, agent };
+    }
+    if (item.type === 'mcp_tool_call') {
+      const server = at(item.server);
+      const tool = at(item.tool) || at(item.name);
+      const name = server && tool ? `mcp__${server}__${tool}` : tool || 'mcp';
+      const args = item.arguments && typeof item.arguments === 'object' ? item.arguments : {};
+      const command = toolTarget(args) || Object.values(args).find((v) => typeof v === 'string' && v.trim()) || '';
+      if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
+      const contentBlocks = item.result?.content;
+      const images = extractInlineImages(contentBlocks);
+      const structured = item.result?.structured_content ?? item.result?.structuredContent;
+      const errText = at(item.error?.message) || (typeof item.error === 'string' ? item.error : '');
+      const resultText = extractResultText(contentBlocks) || (structured != null ? JSON.stringify(structured, null, 2) : '');
+      const output = errText || resultText;
+      const error = Boolean(errText) || item.status === 'failed';
+      return {
+        type: 'tool_end',
+        toolId: at(item.id),
+        output,
+        ...(images.length ? { images } : {}),
+        error,
+        diff: '',
+        fallbackStart: { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent },
+        agent,
+      };
+    }
+    if (item.type === 'todo_list') {
+      const checklist = stepsChecklist(item.items);
+      if (!checklist) return null;
+      return {
+        type: 'tool_start',
+        toolId: at(item.id) || 'codex-todo',
+        name: 'update_plan',
+        command: stepsLabel(item.items) || 'Todo',
+        output: checklist,
+        done: raw.type === 'item.completed',
+        update: true,
+        agent,
+      };
+    }
+    if (item.type === 'image_view') {
+      const file = at(item.path);
+      if (!file) return null;
+      if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name: 'view_file', command: file, file, agent };
+      return { type: 'tool_end', toolId: at(item.id), output: '', error: false, diff: '', fallbackStart: { type: 'tool_start', toolId: at(item.id), name: 'view_file', command: file, file, agent }, agent };
+    }
+    if (item.type === 'image_generation') {
+      const prompt = at(item.revisedPrompt) || at(item.revised_prompt) || at(item.prompt);
+      const savedPath = at(item.savedPath) || at(item.saved_path);
+      const start = { type: 'tool_start', toolId: at(item.id), name: 'generate_image', command: prompt, file: savedPath, imageGen: true, agent };
+      if (raw.type === 'item.started') return start;
+      const errText = typeof item.failure === 'string' ? item.failure : at(item.failure?.message) || at(item.failure?.reason) || (item.failure ? JSON.stringify(item.failure) : '');
+      const error = Boolean(errText) || item.status === 'failed';
+      const rawB64 = !savedPath && typeof item.result === 'string' ? item.result.trim() : '';
+      const images = rawB64.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(rawB64.slice(0, 128))
+        ? [{ data: rawB64, mediaType: rawB64.startsWith('/9j/') ? 'image/jpeg' : 'image/png' }]
+        : [];
+      return {
+        type: 'tool_end',
+        toolId: at(item.id),
+        output: errText || savedPath || prompt || at(item.status),
+        ...(savedPath ? { file: savedPath, generatedImage: savedPath } : {}),
+        ...(images.length ? { images } : {}),
+        imageGen: true,
+        error,
+        diff: '',
+        fallbackStart: start,
+        agent,
+      };
+    }
+    if (item.type === 'collab_tool_call') {
+      const action = at(item.tool) || 'agent';
+      const name = /spawn/i.test(action) ? 'invoke_subagent' : 'manage_subagents';
+      const receivers = Array.isArray(item.receiverThreadIds || item.receiver_thread_ids) ? (item.receiverThreadIds || item.receiver_thread_ids) : [];
+      const command = at(item.prompt).split('\n')[0].slice(0, 120) || [action, ...receivers.map((id) => String(id).slice(0, 8))].filter(Boolean).join(' ');
+      if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
+      const states = item.agentsStates || item.agents_states;
+      const rows = states && typeof states === 'object'
+        ? Object.entries(states).map(([id, state]) => ({
+          id: id.slice(0, 8),
+          role: at(state?.name) || at(state?.role) || `Agent ${id.slice(0, 8)}`,
+          status: at(state?.status) || (typeof state === 'string' ? state : 'done'),
+          ...(at(state?.message) ? { summary: at(state.message).slice(0, 160) } : {}),
+        }))
+        : [];
+      const output = rows.length ? JSON.stringify(rows) : at(item.status);
+      const error = item.status === 'failed';
+      return { type: 'tool_end', toolId: at(item.id), output, error, diff: '', fallbackStart: { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent }, agent };
+    }
+    if (item.type === 'plan') {
+      if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name: 'EnterPlanMode', command: 'Plan', file: '', agent };
+      const output = at(item.text);
+      return output ? { type: 'tool_end', toolId: at(item.id), output, error: false, diff: '', fallbackStart: { type: 'tool_start', toolId: at(item.id), name: 'EnterPlanMode', command: 'Plan', file: '', agent }, agent } : null;
+    }
     if (item.type === 'error') return { type: 'delta', text: `Codex error: ${at(item.message)}`, model: agent, agent };
     return null;
   }
@@ -430,6 +682,11 @@ function vendorEvent(raw, agent) {
   if (raw?.event === 'init') return raw.conversation_id ? { type: 'session', sessionId: at(raw.conversation_id), agent } : null;
   if (raw?.event === 'step_update') {
     const step = raw.step_update || {};
+    if (step.step_type === 'checkpoint') {
+      return step.state === 'DONE'
+        ? { type: 'context_reset', kind: 'native', agent, trigger: 'auto', preTokens: Number(step.usage?.total_tokens) || 0 }
+        : null;
+    }
     if (step.step_type === 'tool') {
       const params = step.tool_info?.parameters || {};
       const toolId = `step-${step.step_index}`;
@@ -444,7 +701,8 @@ function vendorEvent(raw, agent) {
       const command = geminiToolTarget(step.tool_name, params);
       // view_file/list_dir keep their own names (read cards); only writes are edits.
       const name = step.tool_name === 'run_command' ? 'bash' : AGY_EDIT_TOOLS.test(at(step.tool_name)) ? 'edit' : at(step.tool_name) || 'tool';
-      if (step.state === 'ACTIVE') return { type: 'tool_start', toolId, name, command, file: at(params.TargetFile) || (name === 'edit' ? command : ''), diff: name === 'edit' ? editDiff(params) : '', ...(name === 'update_steps' ? { checklist: stepsChecklist(params.steps) } : {}), ...(at(params.toolSummary) && at(params.toolSummary) !== command ? { summary: at(params.toolSummary).slice(0, 200) } : {}), agent };
+      const checklist = name === 'update_steps' ? stepsChecklist(params.steps) : '';
+      if (step.state === 'ACTIVE') return { type: 'tool_start', toolId, name, command, file: at(params.TargetFile) || (name === 'edit' ? command : ''), diff: name === 'edit' ? editDiff(params) : '', ...(checklist ? { checklist, output: checklist } : {}), ...(at(params.toolSummary) && at(params.toolSummary) !== command ? { summary: at(params.toolSummary).slice(0, 200) } : {}), agent };
       if (step.state === 'ERROR') return { type: 'tool_end', toolId, output: at(step.clankerOutput) || at(step.tool_info?.error?.message).split('\n')[0], error: true, diff: '', agent };
       return { type: 'tool_end', toolId, output: at(step.clankerOutput), diff: '', agent }; // clankerOutput: the step's result, read from agy's files (agy-step-output.js)
     }
@@ -459,7 +717,7 @@ function vendorEvent(raw, agent) {
     const response = at(r.response);
     const error = at(r.error);
     const limit = r.status === 'ERROR' ? agyLimit(error) : null;
-    if (r.status === 'ERROR' && !response) return { type: 'delta', text: `Gemini error: ${limit || error || 'turn failed'}`, model: agent, agent };
+    if (r.status === 'ERROR' && !response) return { type: 'delta', text: `Gemini error: ${limit || error || 'turn failed'}`, model: agent, agent, ...(limit ? { agyQuotaError: limit } : {}) };
     // Headless agy can't prompt; anything it wasn't allowed to do is reported here.
     const denied = (r.denied_actions || []).map((d) => at(d.display_name) || at(d.action)).filter(Boolean);
     return denied.length ? { type: 'notice', text: `Gemini wasn't allowed to: ${denied.join(', ')}. Headless mode can't ask, so these were skipped.`, agent, then: 'turn_complete', response } : { type: 'turn_complete', agent, response, ...(limit ? { limit, ...(r.status === 'ERROR' ? { limitError: true } : {}) } : {}) };
@@ -467,10 +725,11 @@ function vendorEvent(raw, agent) {
   return undefined;
 }
 
-/** Accepts evolving CLI NDJSON without coupling the webview to vendor schemas. */
-function normalizeEvent(raw, agent) {
+/** Accepts evolving CLI NDJSON and returns every normalized event in order (usually 0 or 1, more for multi-block Claude turns). */
+function normalizeEvents(raw, agent) {
   const vendor = vendorEvent(raw, agent);
-  if (vendor !== undefined) return vendor;
+  if (Array.isArray(vendor)) return vendor.filter(Boolean);
+  if (vendor !== undefined) return vendor ? [vendor] : [];
   const type = String(raw?.type || raw?.event || raw?.kind || '').toLowerCase();
   const text = stringAt(raw, ['text', 'delta', 'content', 'message', 'output']);
   const tool = raw?.tool || raw?.tool_use || raw?.function || raw?.item;
@@ -479,17 +738,22 @@ function normalizeEvent(raw, agent) {
   const file = stringAt(tool, ['file', 'path']) || stringAt(raw, ['file', 'path']);
 
   if (/approval|permission|confirm/.test(type) || raw?.requires_approval) {
-    return { type: 'approval_required', actionId: String(raw.id || crypto.randomUUID()), description: text || command || 'Approve this agent action?', agent };
+    return [{ type: 'approval_required', actionId: String(raw.id || crypto.randomUUID()), description: text || command || 'Approve this agent action?', agent }];
   }
   if (/tool.*(start|begin)|function.*call/.test(type) || (name && (command || file))) {
-    return { type: 'tool_start', name: name || 'bash', command, file, agent };
+    return [{ type: 'tool_start', name: name || 'bash', command, file, agent }];
   }
   if (/tool.*(end|result)|function.*result/.test(type)) {
-    return { type: 'tool_end', output: text, diff: stringAt(raw, ['diff']), agent };
+    return [{ type: 'tool_end', output: text, diff: stringAt(raw, ['diff']), agent }];
   }
-  if (/complete|done|turn_end|result/.test(type) && !text) return { type: 'turn_complete', agent };
-  if (text) return { type: 'delta', text, model: agent, agent };
-  return null;
+  if (/complete|done|turn_end|result/.test(type) && !text) return [{ type: 'turn_complete', agent }];
+  if (text) return [{ type: 'delta', text, model: agent, agent }];
+  return [];
+}
+
+/** Single-event view of normalizeEvents() for callers and tests expecting one object or null. */
+function normalizeEvent(raw, agent) {
+  return normalizeEvents(raw, agent)[0] ?? null;
 }
 
 // How each CLI reports a resume id it doesn't have (all three seen on a bogus
@@ -545,7 +809,8 @@ class StreamEngine extends EventEmitter {
     this.agyHome = agyHome; // where ~/.gemini is (tests point it elsewhere)
     this.agyThoughtReader = agyThoughtReader;
     this.agyContextReader = agyContextReader;
-    this.agyChecklists = new Map(); // toolId -> the update_steps plan, shown as the card's body once the step is done
+    this.agyChecklists = new Map(); // toolId -> checklist body (update_steps / TodoWrite / update_todo), preserved on tool_end
+    this.startedToolIds = new Set(); // toolIds that emitted tool_start this turn, so completed-only items synthesize a card cleanly
     this.codexBases = new Map(); // repo root -> snapshot, for Codex's per-edit diffs
     this.turnBases = null; // repo root -> snapshot as the turn began, and when (ms): what Undo turn restores
     this.tokens = noTokens();
@@ -650,6 +915,7 @@ class StreamEngine extends EventEmitter {
         keepStdinOpen: Boolean(this.keepAgyWarm && !isCompacting),
         addDirs,
         agyWarmConfig: {
+          account: accountId('gemini'),
           model: model || '',
           effort: effortFlag,
           permissionMode: permMode,
@@ -665,7 +931,7 @@ class StreamEngine extends EventEmitter {
       // --name is what `claude --resume` shows for the session; without it a headless session is listed by its first prompt.
       const name = String(this.sessionName || '').replace(/[\r\n"%^&|<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
       const modelArgs = [...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
-      if (permMode === 'fullAccess') {
+      if (permMode === 'fullAccess' && !choice.planMode) {
         if (this.interactive) {
           return {
             command,
@@ -676,7 +942,7 @@ class StreamEngine extends EventEmitter {
         }
         return { command, args: ['-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...modelArgs], input: fullPrompt + '\n' };
       }
-      const permFlag = permMode === 'ask' ? 'manual' : 'auto';
+      const permFlag = choice.planMode ? 'plan' : (permMode === 'ask' ? 'manual' : 'auto');
       if (this.interactive) {
         // Stdin stays open for control_responses until the result event.
         return {
@@ -709,19 +975,26 @@ class StreamEngine extends EventEmitter {
     return { command, args: ['exec', '--json', ...sandboxArgs, ...autoArgs, ...approvalArgs, '--skip-git-repo-check', ...telemetryArgs, ...modelArgs, ...effortArgs, '-'], input: fullPrompt + '\n' };
   }
 
-  getCodexServer() {
-    if (this.codexServer) return this.codexServer;
-    const server = this.codexServerFactory({ cwd: this.cwd, env: prepareCliEnv({ ...process.env, ...this.chatEnv }) });
-    server.on('notification', (message) => this.handleCodexNotification(message));
-    server.on('request', (message) => this.handleCodexRequest(message));
+  getCodexServer(profile = { id: accountId('codex'), env: accountEnv('codex') }) {
+    const active = profile.id;
+    if (this.codexServer && this.codexServerAccount === active) return this.codexServer;
+    const previous = this.codexServer;
+    this.codexServer = null;
+    this.codexThreadId = null;
+    previous?.dispose();
+    const server = this.codexServerFactory({ cwd: this.cwd, env: prepareCliEnv({ ...process.env, ...this.chatEnv, ...profile.env }) });
+    server.on('notification', (message) => { if (this.codexServer === server) this.handleCodexNotification(message); });
+    server.on('request', (message) => { if (this.codexServer === server) this.handleCodexRequest(message); });
     server.on('diagnostic', (text) => this.emit('diagnostic', { agent: 'codex', text, timestamp: new Date().toISOString() }));
     server.on('close', (error) => {
       if (this.codexServer !== server) return;
       this.codexServer = null;
+      this.codexServerAccount = null;
       this.codexThreadId = null;
       if (this.codexActive) this.finishCodexTurn(error?.message || 'Codex App Server closed unexpectedly');
     });
     this.codexServer = server;
+    this.codexServerAccount = active;
     return server;
   }
 
@@ -733,6 +1006,8 @@ class StreamEngine extends EventEmitter {
     if (!recovering) this.hadText = false;
     this.lastTextKey = this.hadText ? 'retry' : null;
     this.sawOutput = false;
+    this.turnUnrendered = new Set();
+    this.startedToolIds = new Set();
     this.unrecognizedLines = 0;
     this.agyLimit = null;
     this.limitShown = false;
@@ -771,17 +1046,17 @@ class StreamEngine extends EventEmitter {
     return this.codexThreadId;
   }
 
-  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false }) {
+  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }) {
     this.cancel();
     const interrupting = this.codexInterrupting;
     const generation = ++this.codexGeneration;
-    const turn = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting };
+    const turn = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, codexProfile };
     this.resetCodexTurn(turn);
     const run = async () => {
-      const server = this.getCodexServer();
       try {
         if (interrupting) await interrupting;
         if (generation !== this.codexGeneration || !this.codexActive) return;
+        const server = this.getCodexServer(codexProfile);
         this.codexAcceptEvents = true;
         await server.connect();
         if (generation !== this.codexGeneration || !this.codexActive) return;
@@ -1028,7 +1303,7 @@ class StreamEngine extends EventEmitter {
     });
   }
 
-  start({ agent, prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, compact = false, autoCompact = false, groqRouter = null }) {
+  start({ agent, prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, codexProfile, compact = false, autoCompact = false, groqRouter = null }) {
     if (agent === 'groq') {
       this.cancel();
       const marker = {}; this.groqTurn = marker;
@@ -1053,7 +1328,7 @@ class StreamEngine extends EventEmitter {
     this.editCache = new Map();
     if (!attempt && !live) { this.turnStartedAt = Date.now(); this.turnBases = repoSnapshots(this.cwd); }
     if (agent !== 'claude' && !attempt) this.codexBases = new Map(this.turnBases || repoSnapshots(this.cwd));
-    if (agent === 'codex') return this.startCodex({ prompt, attachments, model, effort, resume, freshPrompt, codexCommand, codexCommandArgs, attempt, permissionMode, compact, autoCompact });
+    if (agent === 'codex') return this.startCodex({ prompt, attachments, model, effort, resume, freshPrompt, codexCommand, codexCommandArgs, attempt, permissionMode, compact, autoCompact, codexProfile });
     if (agent === 'gemini' && !live && this.canReuseWarmAgy({ model, effort, resume, permissionMode, attachments, compact, autoCompact })) {
       const reused = this.sendToWarmAgy({ prompt, attachments, model, effort, resume, freshPrompt, attempt, permissionMode });
       if (reused) return reused;
@@ -1072,6 +1347,8 @@ class StreamEngine extends EventEmitter {
     // any output; that turn reruns once on the fallback model instead.
     this.fallback = agent === 'claude' && !live && /opus/i.test(model || '') ? { agent, prompt, attachments, resume, freshPrompt, permissionMode } : null;
     this.sawOutput = false;
+    this.turnUnrendered = new Set();
+    this.startedToolIds = new Set();
     this.unrecognizedLines = 0;
     // P16-I: a missing CLI becomes a structured event the chat view renders
     // as a setup card, instead of a raw `spawn ... ENOENT` string posing as
@@ -1100,6 +1377,7 @@ class StreamEngine extends EventEmitter {
         ...process.env,
         ...headlessEnv(spec.command),
         ...cliTelemetry(agent).env,
+        ...accountEnv(agent),
         ...this.chatEnv,
         ...spec.env,
         CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
@@ -1198,13 +1476,17 @@ class StreamEngine extends EventEmitter {
       this.copilotSubagents.clear();
       this.agySubagents.endAll(code ? 'failed' : 'ended');
       this.backgroundCommands.clear();
-      if (code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
+      if (code && agent === 'gemini' && this.agyLimit && !child.turnCompleted && !this.limitShown) {
+        this.emit('event', { type: 'delta', text: `${this.hadText ? '\n\n' : ''}Gemini error: ${this.agyLimit}`, model: agent, agent, agyQuotaError: this.agyLimit });
+      } else if (!child.turnCompleted && !this.sawOutput && !child.reportedError && this.turn?.attempt > 0) {
+        this.failUpstream(agent, lastDiagnostic || `${agent} disconnected before replying.`);
+        return;
+      } else if (code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
         const detail = lastDiagnostic;
         this.emit('event', { type: 'delta', text: detail || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines }) || `${agent} exited with code ${code}.`, model: agent, agent });
       } else if (!code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
-        // A clean exit with no reply and no turn result: nothing it printed was something Clanker renders.
-        const hint = silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines, diagnostic: lastDiagnostic });
-        if (hint) this.emit('event', { type: 'delta', text: hint, model: agent, agent });
+        const text = lastDiagnostic || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines, diagnostic: lastDiagnostic });
+        if (text) this.emit('event', { type: 'delta', text, model: agent, agent });
       }
       this.child = null;
       if (!child.turnCompleted) this.emit('event', { type: 'turn_complete', agent });
@@ -1228,6 +1510,7 @@ class StreamEngine extends EventEmitter {
     const effectiveModel = (model || this.models.gemini || defaultModel('gemini')?.model || '');
     const effectiveEffort = this.agyEffortFlag(effectiveModel, effort);
     const effectivePerm = this.effectivePermissionMode('gemini', permissionMode);
+    if (cfg.account !== accountId('gemini')) return false;
     if (effectiveModel !== cfg.model || effectiveEffort !== cfg.effort || effectivePerm !== cfg.permissionMode) return false;
     if (path.resolve(this.cwd) !== cfg.cwd) return false;
     if (resume && (!child.agyConversationId || resume !== child.agyConversationId)) return false;
@@ -1336,6 +1619,8 @@ class StreamEngine extends EventEmitter {
     this.lastTextKey = null;
     this.hadText = false;
     this.sawOutput = false;
+    this.turnUnrendered = new Set();
+    this.startedToolIds = new Set();
     this.unrecognizedLines = 0;
     this.agyLimit = null;
     this.limitShown = false;
@@ -1361,7 +1646,8 @@ class StreamEngine extends EventEmitter {
         this.start(retry);
         return;
       }
-      if (TRANSIENT_UPSTREAM.test(line)) {
+      if (this.failVerify(agent, line)) return;
+      if (TRANSIENT_UPSTREAM.test(line) || NETWORK_RE.test(line)) {
         this.failUpstream(agent, line);
         return;
       }
@@ -1373,7 +1659,7 @@ class StreamEngine extends EventEmitter {
       }
     }
 
-    if (agent === 'gemini' && !this.agyLimit && /^(?:E\d{4}\s[^\r\n]*errorreport\.go:\d+\]|RESOURCE_EXHAUSTED\b|Individual quota reached\b)/.test(line.trim())) this.agyLimit = agyLimit(line);
+    if (agent === 'gemini' && !this.agyLimit && /^(?:E\d{4}\s[^\r\n]*errorreport\.go:\d+\]|RESOURCE_EXHAUSTED\b|(?:Individual|Third-party) quota reached\b)/.test(line.trim())) this.agyLimit = agyLimit(line);
 
     // 2. Isolate diagnostics: Stderr chatter NEVER emits a 'delta' event.
     // Route to diagnostic event for internal extension/terminal telemetry.
@@ -1487,7 +1773,8 @@ class StreamEngine extends EventEmitter {
       this.start(retry);
       return;
     }
-    if (!this.sawOutput && TRANSIENT_UPSTREAM.test(line)) {
+    if (!this.sawOutput && this.failVerify(agent, line)) return;
+    if (!this.sawOutput && (TRANSIENT_UPSTREAM.test(line) || (!line.trimStart().startsWith('{') && NETWORK_RE.test(line)))) {
       this.failUpstream(agent, line);
       return;
     }
@@ -1532,8 +1819,35 @@ class StreamEngine extends EventEmitter {
         if (inputTokens + outputTokens) this.emit('event', { type: 'token_usage', agent, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens });
       }
     }
-    try { event = raw === undefined ? { type: 'delta', text: line, model: agent, agent } : normalizeEvent(raw, agent); } catch { event = { type: 'delta', text: line, model: agent, agent }; }
-    if (!event) { if (raw !== undefined && !this.sawOutput) this.unrecognizedLines = (this.unrecognizedLines || 0) + 1; return; } // counted for silentTurnMessage
+    let events;
+    try { events = raw === undefined ? [{ type: 'delta', text: line, model: agent, agent }] : normalizeEvents(raw, agent); } catch { events = [{ type: 'delta', text: line, model: agent, agent }]; }
+    if (raw !== undefined) {
+      const gap = unrenderedTracker.record(agent, raw, events.length > 1 ? events : events[0] || null);
+      if (gap?.flagInChat) {
+        this.turnUnrendered ||= new Set();
+        if (!this.turnUnrendered.has(gap.key)) {
+          this.turnUnrendered.add(gap.key);
+          this.emit('event', { type: 'unrendered', agent, kind: gap.kind, signature: gap.signature, keys: gap.keys });
+        }
+      }
+    }
+    if (!events.length) { if (raw !== undefined && !this.sawOutput) this.unrecognizedLines = (this.unrecognizedLines || 0) + 1; return; } // counted for silentTurnMessage
+    for (const event of events) this.dispatchNormalizedEvent(event, raw, agent);
+  }
+
+  dispatchNormalizedEvent(event, raw, agent) {
+    if (!event) return;
+    if (event.type === 'tool_end' && event.fallbackStart) {
+      const fallback = event.fallbackStart;
+      delete event.fallbackStart;
+      if (event.toolId && !this.startedToolIds?.has(event.toolId)) {
+        this.dispatchNormalizedEvent(fallback, raw, agent);
+      }
+    }
+    if (event.type === 'tool_start' && event.toolId) {
+      this.startedToolIds ||= new Set();
+      this.startedToolIds.add(event.toolId);
+    }
     if (event.fallback) {
       delete event.fallback;
       if (this.hadText) return;
@@ -1571,7 +1885,7 @@ class StreamEngine extends EventEmitter {
       // Shared log files can belong to another chat/model; only this process can report its quota failure.
       const limit = event.limit || this.agyLimit;
       if (limit && !this.limitShown) {
-        this.emit('event', { type: 'delta', text: `${this.hadText ? '\n\n' : ''}Gemini error: ${limit}`, model: agent, agent });
+        this.emit('event', { type: 'delta', text: `${this.hadText ? '\n\n' : ''}Gemini error: ${limit}`, model: agent, agent, agyQuotaError: limit });
         this.hadText = true;
         this.sawOutput = true;
         this.limitShown = true;
@@ -1635,11 +1949,11 @@ class StreamEngine extends EventEmitter {
       for (const key of ['file', 'command']) if (start[key]) start[key] = this.relative(start[key]);
       this.emit('event', start);
     }
-    if (agent === 'gemini' && event.type === 'tool_start' && 'checklist' in event) {
+    if (event.type === 'tool_start' && 'checklist' in event) {
       if (event.checklist) this.agyChecklists.set(event.toolId, event.checklist);
       delete event.checklist;
     }
-    if (agent === 'gemini' && event.type === 'tool_end' && this.agyChecklists.has(event.toolId)) {
+    if (event.type === 'tool_end' && this.agyChecklists.has(event.toolId)) {
       if (!event.error) event.output = this.agyChecklists.get(event.toolId);
       this.agyChecklists.delete(event.toolId);
     }
@@ -1713,14 +2027,17 @@ class StreamEngine extends EventEmitter {
     if (agent === 'gemini' && raw.event === 'step_update' && raw.step_update?.tool_name === 'invoke_subagent') this.consumeAgySubagentStep(raw.step_update);
     const parentId = typeof raw.parent_tool_use_id === 'string' ? raw.parent_tool_use_id : null;
     if (parentId && (raw.type === 'assistant' || raw.type === 'user')) {
-      let event = null;
-      try { event = normalizeEvent(raw, agent); } catch { /* not a shape we render */ }
-      if (event && event.type !== 'user_message') {
-        if (event.type === 'tool_start') for (const key of ['file', 'command']) if (event[key]) event[key] = this.relative(event[key]);
-        this.emit('event', { type: 'subagent_event', id: parentId, event, agent });
-      } else if (event?.type === 'user_message') {
-        // The task text the subagent was handed arrives as its first user message.
-        this.emit('event', { type: 'subagent_event', id: parentId, event: { type: 'task', text: event.text }, agent });
+      const model = raw.type === 'assistant' ? at(raw.message?.model) : '';
+      let events = [];
+      try { events = normalizeEvents(raw, agent); } catch { /* not a shape we render */ }
+      for (const event of events) {
+        if (event && event.type !== 'user_message') {
+          if (event.type === 'tool_start') for (const key of ['file', 'command']) if (event[key]) event[key] = this.relative(event[key]);
+          this.emit('event', { type: 'subagent_event', id: parentId, event, agent, ...(model && { model }) });
+        } else if (event?.type === 'user_message') {
+          // The task text the subagent was handed arrives as its first user message.
+          this.emit('event', { type: 'subagent_event', id: parentId, event: { type: 'task', text: event.text }, agent });
+        }
       }
       return true;
     }
@@ -1736,7 +2053,7 @@ class StreamEngine extends EventEmitter {
         this.emit('event', {
           type: 'subagent_start', id: at(block.id), agent,
           description: at(input.description), subagentType: at(input.subagent_type) || 'general-purpose',
-          prompt: at(input.prompt), background: input.run_in_background === true,
+          prompt: at(input.prompt), background: input.run_in_background === true, model: at(input.model),
         });
       }
     }
@@ -1894,6 +2211,15 @@ class StreamEngine extends EventEmitter {
     return this.control(actionId, { behavior: 'allow', updatedInput: { ...(pending.input || {}), answers: answers || {} } });
   }
 
+  /** agy's "Eligibility check failed" for an account Google wants verified is no outage: one card with the link, no retries. */
+  failVerify(agent, line) {
+    if (agent !== 'gemini' || !(ACCOUNT_VERIFY.test(line) || (/Eligibility check failed/i.test(line) && accountBlocked()))) return false;
+    this.cancel();
+    this.emit('event', { type: 'upstream_error', kind: 'verify', agent, account: accountLabel(), url: verifyUrl(), detail: String(line).trim().slice(0, 400) });
+    this.emit('event', { type: 'turn_complete', agent });
+    return true;
+  }
+
   /** P17-I: kills the stuck attempt; reruns it after a backoff, or ends the turn with one clean card. */
   failUpstream(agent, detail) {
     const turn = this.turn;
@@ -2022,4 +2348,4 @@ function descendantPids(pid) {
   return found;
 }
 
-module.exports = { StreamEngine, normalizeEvent, killTree, contextTokensOf, contextWindowOf, contextGrowthOf, toolTarget, geminiToolTarget, editDiff };
+module.exports = { StreamEngine, normalizeEvent, normalizeEvents, killTree, contextTokensOf, contextWindowOf, contextGrowthOf, toolTarget, geminiToolTarget, editDiff, stepsLabel, stepsChecklist, extractInlineImages };

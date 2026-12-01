@@ -1,0 +1,159 @@
+{
+  "_note": "Single 6-turn Clanker Controller chat showing a strategy consultant producing market benchmarks, Excel unit economics, contract PDF redlines, interview audio quotes, and a board deck.",
+  "project": "NordGrid Advisory",
+  "branch": "q3-eu-launch",
+  "clients": "VS Code · Sheets · PDF · Slides",
+  "scrollTop": true,
+  "turns": [
+    {
+      "stage": "1 · Market research",
+      "user": "Benchmark the top four EU smart-thermostat competitors on retail price, installer margin, and Matter support, and write a clean CSV I can drop into our steering deck.",
+      "userAt": 42,
+      "agent": "gemini",
+      "model": "Gemini 4 Hydrogen",
+      "worked": "34s",
+      "at": 41,
+      "tools": [
+        ["Search", "EU retail pricing + installer rebates (Tado X, Netatmo, Bosch, Homematic)", "18s", "14 sources", "done"],
+        ["Write", "data/eu-competitor-pricing.csv", "3s", "4 rows × 5 cols", "done"]
+      ],
+      "text": "Compiled verified DACH retail street prices and Matter-over-Thread support into `data/eu-competitor-pricing.csv`.",
+      "table": [
+        ["Tado X Starter Kit", "€199 · 24% installer margin", "Matter + Thread"],
+        ["Bosch Smart Home II", "€179 · 28% installer margin", "Bridge required"],
+        ["NordGrid Target", "€169 · 30% installer margin", "Native Matter"]
+      ]
+    },
+    {
+      "stage": "2 · Financial model",
+      "user": "Build a 3-year unit economics workbook (`models/eu-launch-model.xlsx`) at 15k, 40k, and 85k units and flag which BOM line item dominates gross margin sensitivity.",
+      "userAt": 35,
+      "agent": "codex",
+      "model": "GPT-6.1-Sol",
+      "worked": "46s",
+      "at": 34,
+      "tools": [
+        ["Bash", "python3 scripts/build_margin_xlsx.py -> models/eu-launch-model.xlsx", "12s", "3 sheets", "done"],
+        ["Bash", "python3 scripts/sensitivity_check.py models/eu-launch-model.xlsx", "6s", "verified", "done"]
+      ],
+      "text": "Built `models/eu-launch-model.xlsx` (Assumptions, P&L, Sensitivity). At 40k units gross margin hits **46.2%**; the Thread/Matter RF module plus certification amortization accounts for 61% of variance."
+    },
+    {
+      "stage": "3 · Contract redline",
+      "userChips": ["supplier-msa-p4-edited.png · marked up"],
+      "user": "I highlighted §8.2(b) on page 4 of the contract manufacturer MSA. Push back on their unilateral tooling IP clause, mirror our mutual 12-month fee cap, and emit a clean Track Changes `.docx`.",
+      "userAt": 26,
+      "agent": "claude",
+      "model": "Claude Opus 5.5",
+      "worked": "38s",
+      "at": 25,
+      "tools": [
+        ["Read", "legal/supplier-msa-v3.pdf (page 4 · §8.2)", "5s", "verified", "done"],
+        ["Write", "legal/supplier-msa-v4-redline.docx (Track Changes)", "11s", "2 clauses", "done"]
+      ],
+      "text": "Drafted the redline in `legal/supplier-msa-v4-redline.docx` restoring customer ownership of custom injection molds upon final milestone payment and capping indirect damages symmetrically.",
+      "media": {
+        "kind": "diff",
+        "file": "legal/supplier-msa-v4-redline.docx · §8.2(b)",
+        "removed": "All custom molds and fixtures remain Supplier property unless repurchased at 140% cost.",
+        "added": "Title to paid custom tooling transfers to Client upon milestone acceptance; mutual 12-month fee cap."
+      }
+    },
+    {
+      "stage": "4 · Stakeholder interview",
+      "userQuote": "Audio clip: interviews/wholesaler-vp-munich.wav @ 14:12–15:08 (56s)",
+      "user": "Pull the exact quote from that highlighted minute of our Munich wholesaler interview and add the installer rebate objection to the risk register.",
+      "userAt": 17,
+      "agent": "gemini",
+      "model": "Gemini 3.8 Flash",
+      "worked": "19s",
+      "at": 16,
+      "tools": [
+        ["Audio", "transcribe interviews/wholesaler-vp-munich.wav (14:12..15:08)", "7s", "DE -> EN", "done"],
+        ["Edit", "docs/risk-register.md", "3s", "(+9 −0)", "done"]
+      ],
+      "text": "Verified quote (14:18): *\"If installation takes more than 12 minutes without an app account wall, our crews switch back to Bosch.\"* Added **R-04 Installer Onboarding Friction** to `docs/risk-register.md`.",
+      "media": {
+        "kind": "audio",
+        "file": "interviews/wholesaler-vp-munich.wav",
+        "duration": "28:40",
+        "range": "14:12 – 15:08 quoted"
+      }
+    },
+    {
+      "stage": "5 · Executive deck",
+      "user": "Assemble the 10-slide board packet (`out/q3-eu-launch-board.pdf`) combining the competitor benchmarks, 40k-unit margin bridge, tooling risk mitigation, and wholesaler quote.",
+      "userAt": 8,
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "worked": "51s",
+      "at": 7,
+      "tools": [
+        ["Write", "slides/q3-eu-launch.html -> out/q3-eu-launch-board.pdf", "24s", "10 slides", "done"],
+        ["View", "out/q3-eu-launch-board.pdf (slides 1–10 visual check)", "8s", "0 overflows", "done"]
+      ],
+      "text": "Generated `out/q3-eu-launch-board.pdf` (10 slides, zero typography clipping) with the updated €169 price point and 46.2% margin bridge."
+    },
+    {
+      "stage": "6 · Client handover pack",
+      "user": "Draft a concise 5-bullet partner email summarizing the decision needed on Friday and attach the final board pack, Excel model, and MSA redline.",
+      "userAt": 3,
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "worked": "18s",
+      "at": 2,
+      "checklist": [
+        { "text": "Verified every figure matches eu-launch-model.xlsx (46.2% GM at 40k)", "state": "done" },
+        { "text": "Cross-checked §8.2(b) tooling clause against supplier-msa-v4-redline.docx", "state": "done" },
+        { "text": "Prepared executive email draft + client deliverable bundle", "state": "done" }
+      ],
+      "text": "Ready to send — partner email drafted in `out/friday-steering-email.md` with all three client deliverables reconciled:",
+      "table": [
+        ["out/q3-eu-launch-board.pdf", "10-slide steering committee deck (pricing, margin, wholesaler quote)", "Verified"],
+        ["models/eu-launch-model.xlsx", "3-year unit economics & RF module sensitivity workbook", "3 sheets"],
+        ["legal/supplier-msa-v4-redline.docx", "Track Changes counter-proposal on §8.2(b) tooling IP & cap", "Ready"]
+      ]
+    }
+  ],
+  "queue": [],
+  "composerPlaceholder": "Ask anything about NordGrid Q3 launch, or drop client feedback…",
+  "composerModel": { "agent": "claude", "label": "Claude Sonnet High" },
+  "quotas": [
+    { "agent": "claude", "name": "Claude Code", "left": 68, "reset": "3h 05m", "resetSeconds": 11100, "weekly": 81, "primaryLabel": "5-hour window", "secondaryLabel": "7-day pool" },
+    { "agent": "codex", "name": "Codex (OpenAI)", "left": 74, "reset": "2h 18m", "resetSeconds": 8280, "weekly": 79, "primaryLabel": "5-hour window", "secondaryLabel": "Weekly pool" },
+    { "agent": "gemini", "name": "Antigravity", "left": 55, "reset": "1h 50m", "resetSeconds": 6600, "weekly": 88, "primaryLabel": "Gemini pool", "secondaryLabel": "Claude / GPT pool" }
+  ],
+  "projects": [
+    { "id": "nordgrid", "name": "NordGrid Advisory", "icon": "/img/projects/portfolio.svg", "branch": "q3-eu-launch", "current": true },
+    { "id": "takt", "name": "Takt-R1 Radio", "icon": "/img/projects/clanker.svg", "branch": "main" },
+    { "id": "clanker", "name": "Clanker Controller", "icon": "/img/projects/clanker.svg", "branch": "main" }
+  ],
+  "folders": [
+    { "id": "client", "name": "Advisory", "color": "#3ea8ec" },
+    { "id": "hardware", "name": "Hardware Builds", "color": "#ffa66b" }
+  ],
+  "recent": [
+    {
+      "id": "consultant",
+      "project": "nordgrid",
+      "folder": "client",
+      "title": "Q3 EU launch & MSA brief",
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "ago": "2 min ago",
+      "user": "Draft Friday partner email and attach board pack + model + redline",
+      "text": "All three client deliverables reconciled and ready."
+    },
+    {
+      "id": "radio",
+      "project": "takt",
+      "folder": "hardware",
+      "title": "Build Takt-R1 bedside radio",
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "ago": "Yesterday",
+      "user": "Trim chime-felt-piano.wav and pack print + PCB + flash kit",
+      "text": "STL, JLCPCB Gerbers, and USB-C firmware ready."
+    }
+  ]
+}

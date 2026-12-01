@@ -43,8 +43,9 @@ const serve = (page, { html, base, prefix }) => page.route('http://deck.test/**'
 });
 
 async function shot(browser, name, source) {
-  const page = await browser.newPage({ viewport: { width, height } });
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
   await page.clock.install({ time: new Date(2026, 2, 2, 8, 0, 0) });
+  await page.clock.pauseAt(new Date(2026, 2, 2, 8, 0, 1));
   await serve(page, source);
   await page.goto('http://deck.test/');
   for (let i = 0; i < 12; i++) { await page.clock.runFor(500); await page.waitForTimeout(150); }

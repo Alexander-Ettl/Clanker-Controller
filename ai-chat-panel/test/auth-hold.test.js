@@ -52,6 +52,7 @@ function fixture(t, state = 'signin') {
   const gate = new AuthGate({ accounts, showPrompt: () => null, pending: () => 0, pollMs: 5 });
   deps.authGate = gate;
   const manager = new ChatWindowManager('/panel', deps);
+  gate.on('change', block => { for (const run of manager.runs.values()) run.authChanged(block); });
   gate.on('resolved', agent => { for (const run of manager.runs.values()) run.authResolved(agent); });
   const chat = () => manager.runFor(deps.chatStore.save({ ...deps.chatStore.create(), title: 'Auth test' }).id);
   const host = run => {
@@ -103,6 +104,80 @@ test('a signed-in CLI sends queued prompts as before, after a single status look
   assert.equal(f.calls.look, 1, 'the second send within the same minute does not start another status command');
 });
 
+test('Auto checks availability before choosing a model, including on a direct send', async t => {
+  const f = fixture(t), run = f.chat();
+  f.status.gemini = 'signin';
+  f.status.codex = 'missing';
+  const { config } = require('../lib/routing.js');
+  run.deps.routing = { getConfig: () => config(), router: { async route(_state, models) {
+    assert.deepEqual([...new Set(models.map(model => model.agent))], ['claude']);
+    return { pick: models[0].id };
+  } } };
+  assert.equal(await run.startTurn({ text: 'Continue the queued work', modelId: 'auto' }), true);
+  assert.equal(run.streamEngine.runs[0].agent, 'claude');
+  assert.equal(f.gate.incident('gemini'), null, 'an unused provider never opens a sign-in hold');
+});
+
+test('an Auto turn retries on an available provider before queued follow-ups after losing sign-in', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const { config } = require('../lib/routing.js');
+  run.deps.routing = { getConfig: () => config(), router: { async route(_state, models) {
+    return { pick: (models.find(model => model.agent === 'gemini') || models[0]).id };
+  } } };
+  assert.equal(await host.startTurn({ text: 'continue', modelId: 'auto' }), true);
+  assert.equal(run.streamEngine.runs[0].agent, 'gemini');
+  run.enqueue({ id: 'later', text: 'Next task', modelId: 'auto', queued: true });
+  run.setQueueOrder(['turn:later']);
+  run.streamEngine.emit('event', { type: 'delta', agent: 'gemini', text: 'Gemini error: authentication failed or timed out' });
+  run.streamEngine.complete();
+  await flush();
+  assert.deepEqual(run.streamEngine.runs.map(turn => turn.agent), ['gemini', 'claude']);
+  assert.deepEqual(run.chat.messages.filter(entry => entry.role === 'user').map(entry => entry.text), ['continue', 'continue']);
+  assert.equal(f.accounts.fault('gemini').kind, 'signin');
+  assert.equal(run.authHold, null);
+  assert.deepEqual(run.queue.map(turn => turn.text), ['Next task']);
+  run.streamEngine.complete();
+  await flush();
+  assert.deepEqual(run.streamEngine.runs.map(turn => turn.agent), ['gemini', 'claude', 'claude']);
+});
+
+test('a queued Auto prompt waits safely when every favorite provider is signed out', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const { Router, config } = require('../lib/routing.js');
+  run.deps.routing = { getConfig: () => config(), router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }) };
+  f.status.claude = f.status.codex = f.status.gemini = 'signin';
+  run.enqueue({ id: 'auto', text: 'Continue working', modelId: 'auto', queued: true });
+  await flush();
+  assert.equal(run.streamEngine.runs.length, 0);
+  assert.equal(run.queue[0].id, 'auto');
+  await host.handleMessage({ type: 'steerQueuedTurn', chatId: run.chat.id, id: 'auto' });
+  assert.equal(run.queue[0].id, 'auto', 'Send Now leaves the queued prompt in place');
+  const queue = host.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  t.after(() => queue.dispose());
+  const task = await queue.enqueue({ model: 'auto', modelId: 'auto', prompt: 'Scheduled work', dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  await host.takeScheduledTask(task.id, true);
+  assert.equal((await queue.getQueue())[0].status, 'pending', 'Send Now also preserves the scheduled prompt');
+  const { agent } = run.authHold;
+  f.status[agent] = 'connected';
+  await f.gate.recheck(agent);
+  await flush();
+  assert.equal(run.streamEngine.runs.length, 1);
+  assert.equal(run.streamEngine.runs[0].agent, agent);
+});
+
+test('the watchdog chooses an available provider for a standalone scheduled Auto prompt', async t => {
+  const f = fixture(t);
+  f.status.gemini = 'signin';
+  f.status.codex = 'missing';
+  const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const task = await queue.enqueue({ model: 'auto', modelId: 'auto', prompt: 'Check the fixtures', dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), authGate: f.gate });
+  t.after(() => { watchdog.engine.dispose(); queue.dispose(); });
+  await watchdog.tick();
+  assert.equal(watchdog.activeTaskId, task.id);
+  assert.deepEqual(watchdog.engine.runs.map(turn => turn.agent), ['claude']);
+});
+
 test('the watchdog keeps a scheduled "continue" pending while signed out and hands it over once signed in', async t => {
   const f = fixture(t), run = f.chat();
   const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
@@ -136,6 +211,45 @@ test('a sign-in that ends mid-turn re-queues the failed prompt behind the sign-i
   assert.equal(run.streamEngine.runs.length, 2);
   assert.match(run.streamEngine.runs[1].prompt, /Build it/, 'the prompt that hit the 401 is sent again, first');
   assert.deepEqual(run.queue.map(turn => turn.text), ['Then this']);
+});
+
+test('sending to Claude dismisses the Gemini sign-in banner while keeping its retry queued', async t => {
+  const f = fixture(t, 'connected'), run = f.chat(), host = f.host(run);
+  const gemini = require('./model-fixture').models.find(model => model.agent === 'gemini').id;
+  const claude = 'claude-sonnet-5-5-high';
+  const banners = win => win.messages.filter(message => message.type === 'authHold');
+  const failGemini = () => {
+    run.streamEngine.emit('event', { type: 'delta', agent: 'gemini', text: 'Gemini error: authentication failed or timed out' });
+    run.streamEngine.complete();
+  };
+
+  await host.startTurn({ text: 'First prompt', modelId: gemini });
+  failGemini();
+  await flush();
+  assert.equal(banners(host).at(-1).expired, true);
+  host.selectModel(claude);
+  assert.equal(banners(host).at(-1).agent, 'gemini', 'changing models leaves the banner until a message starts');
+
+  assert.equal(await host.startTurn({ text: 'New prompt', modelId: claude, steer: true }), true);
+  assert.equal(run.streamEngine.runs.at(-1).agent, 'claude');
+  assert.equal(banners(host).at(-1).cleared, true);
+  assert.deepEqual(run.queue.map(turn => turn.text), ['First prompt']);
+
+  const count = banners(host).length;
+  f.status.gemini = 'signin';
+  await f.gate.recheck('gemini');
+  assert.equal(banners(host).length, count, 'account status updates do not bring back the dismissed banner');
+  assert.equal(banners(f.host(run)).length, 0, 'reopening the chat does not bring back the banner');
+  run.streamEngine.complete();
+  await flush();
+  assert.equal(run.streamEngine.runs.length, 2, 'Gemini is still held');
+
+  f.status.gemini = 'connected';
+  await f.gate.recheck('gemini');
+  await flush();
+  assert.equal(run.streamEngine.runs.length, 3, 'signing in releases the saved retry');
+  failGemini();
+  assert.equal(banners(host).at(-1).agent, 'gemini', 'a fresh sign-in failure shows a new banner');
 });
 
 test('a native Cloudflare failure pauses and preserves the queue even when local auth status stays connected', async t => {

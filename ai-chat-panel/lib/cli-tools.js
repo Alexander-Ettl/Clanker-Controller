@@ -10,8 +10,9 @@ const { execFile } = require('node:child_process');
 const https = require('node:https');
 const { locate, resolveShim, headlessEnv } = require('./binary-locator.js');
 const { cliTelemetry } = require('./cli-telemetry.js');
+const { accountEnv } = require('./gemini-accounts.js');
 const desktopApps = require('./desktop-apps.js');
-const { MODEL_CATALOG, normalizeModels, setModelCatalog, setFavoriteModels, setEnabledAgents, modelOption } = require('./model-catalog.js');
+const { MODEL_CATALOG, normalizeModels, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js');
 const { withPrompt, cleanPrompt, promptFor } = require('../media/model-prompts.js');
 
 const providers = require('./providers'); // what to run per provider: lib/providers/<id>.js
@@ -19,19 +20,17 @@ const { parseVersion } = require('./providers/shared.js');
 const DEFAULT_UPDATE_MS = 20000; // no CLI reports how far along `update` is; the bar paces itself on the last run
 const AUTO_RETRY_MS = 6 * 60 * 60 * 1000;
 
-// A routing decision can choose any provider. Protect all of them while planning;
-// once dispatched, only the provider doing the work needs to stay untouched.
+// Pending prompts use the updated binary when they dispatch. Protect running
+// work and a start in flight, where the CLI might already be opening.
 function providerBusy(agent, { runs = [], hosts = [], now = Date.now() } = {}) {
   for (const run of runs) {
-    if (run.starting || run.planning) return true;
+    if ((run.starting || run.planning) && (!run.startup?.agent || run.startup.agent === agent)) return true;
     if ((run.remote || run.streamEngine?.hasBackgroundAgents) && agent === 'claude') return true;
-    const active = run.turnAgent || run.activeAssistantMessage?.agent;
+    if (run.externalCodexTurn && agent === 'codex') return true;
+    const active = run.turnAgent || run.turn?.agentId || run.activeAssistantMessage?.agent;
     if (run.turn && (!active || active === agent)) return true;
-    if (run.queue?.some(turn => turn.agentId === agent || modelOption(turn.modelId)?.agent === agent
-      || turn.modelId === 'auto' || turn.agentId === 'auto' || (!turn.agentId && !modelOption(turn.modelId)))) return true;
   }
-  return [...hosts].some(host => host.typingAt && now - host.typingAt < 30000
-    && (host.activeAgent === agent || host.activeAgent === 'auto'));
+  return [...hosts].some(host => host.typingAt && now - host.typingAt < 30000 && host.activeAgent === agent);
 }
 
 // Extension hosts can replace global fetch with their own network stack.
@@ -72,13 +71,13 @@ const parseAgyLatest = (text) => providers.get('gemini').parseLatest(text);
  * Runs a CLI (npm .cmd shims included) headless; never rejects. stdin is closed at once: `codex update` and
  * `agy update` wait on an open stdin pipe and would sit there until the timeout. `onLine` hears each output line.
  */
-function runCli(file, args, timeout, onLine, input = '', agent) {
+function runCli(file, args, timeout, onLine, input = '', agent, cwd) {
   const telemetry = cliTelemetry(agent);
   const isCmd = /\.cmd$/i.test(file);
   const shim = isCmd ? resolveShim(file) : null;
   const shell = isCmd && !shim;
   return new Promise((resolve) => {
-    const child = execFile(shim ? shim.command : shell ? `"${file}"` : file, [...(shim ? shim.args : []), ...telemetry.args, ...args], { windowsHide: true, timeout, shell, maxBuffer: 16 << 20, env: { ...process.env, ...headlessEnv(file), ...telemetry.env } },
+    const child = execFile(shim ? shim.command : shell ? `"${file}"` : file, [...(shim ? shim.args : []), ...telemetry.args, ...args], { cwd, windowsHide: true, timeout, shell, maxBuffer: 16 << 20, env: { ...process.env, ...headlessEnv(file), ...telemetry.env, ...accountEnv(agent) } },
       (error, stdout, stderr) => resolve({ ok: !error, code: error ? (Number.isInteger(error.code) ? error.code : null) : 0, stdout: String(stdout), stderr: String(stderr || error?.message || ''), timedOut: Boolean(error?.killed), signal: error?.signal || null, spawnError: error && typeof error.code === 'string' ? error.code : null }));
     child.stdin?.on('error', () => {}); // a CLI may exit before it reads initialization
     child.stdin?.end(input);
@@ -222,7 +221,9 @@ class CliHub {
 
   snapshot() {
     const favorites = this.store.get().map((entry) => entry.id);
-    return { type: 'cliStatus', versions: this.versions, checking: this.checking, updating: this.updating, notes: this.notes, apps: this.apps, appUpdating: this.appUpdating, appNotes: this.appNotes, bundled: Object.keys(this.apps).filter((agent) => this.usesBundledBinary(agent)), catalog: [...MODEL_CATALOG], prompts: this.prompts, modelSettings: this.modelSettings, fetched: this.available(), modelErrors: this.modelErrors, favorites, modelsBusy: this.modelsBusy, updates: providers.ids().filter((agent) => this.versions[agent]?.outdated || this.apps[agent]?.outdated) };
+    const bundled = Object.keys(this.apps).filter(agent => this.usesBundledBinary(agent));
+    const updates = [...new Set(this.updateTargets(bundled).map(({ agent }) => agent))];
+    return { type: 'cliStatus', versions: this.versions, checking: this.checking, updating: this.updating, notes: this.notes, apps: this.apps, appUpdating: this.appUpdating, appNotes: this.appNotes, bundled, catalog: [...MODEL_CATALOG], prompts: this.prompts, modelSettings: this.modelSettings, fetched: this.available(), modelErrors: this.modelErrors, favorites, modelsBusy: this.modelsBusy, updates };
   }
 
   push() {
@@ -291,19 +292,33 @@ class CliHub {
     return this.installedCheck;
   }
 
+  updateTargets(bundled = Object.keys(this.apps).filter(agent => this.usesBundledBinary(agent))) {
+    return providers.ids().filter(agent => this.accounts?.isEnabled(agent) !== false).flatMap(agent => [
+      ...(this.versions[agent]?.outdated && !bundled.includes(agent) ? [{ agent, kind: 'cli' }] : []),
+      ...(this.apps[agent]?.outdated ? [{ agent, kind: 'app' }] : []),
+    ]);
+  }
+
   async updateAll() {
-    if (!Object.keys(this.versions).length) await this.check();
-    return Promise.allSettled(providers.ids()
-      .filter((agent) => this.versions[agent]?.outdated && this.accounts?.isEnabled(agent) !== false)
-      .map((agent) => this.update(agent)));
+    let targets = this.updateTargets();
+    if (!targets.length && !Object.keys(this.versions).length) {
+      await this.check();
+      targets = this.updateTargets();
+    }
+    let desktop = Promise.resolve();
+    return Promise.allSettled(targets.map(({ agent, kind }) => {
+      if (kind === 'cli') return this.update(agent);
+      const update = desktop.then(() => this.updateApp(agent));
+      desktop = update.catch(() => {}); // apt installations share a lock
+      return update;
+    }));
   }
 
   async autoUpdate() {
     if (!this.autoUpdateEnabled() || this.checking) return;
-    return Promise.allSettled(providers.ids().filter(agent => this.versions[agent]?.outdated
-      && this.accounts?.isEnabled(agent) !== false && !this.updating[agent]
+    return Promise.allSettled(this.updateTargets().filter(({ agent, kind }) => kind === 'cli' && !this.updating[agent]
       && !this.isBusy(agent) && this.now() >= (this.autoAttempts[agent] || 0))
-      .map(agent => {
+      .map(({ agent }) => {
         this.autoAttempts[agent] = this.now() + AUTO_RETRY_MS;
         return this.update(agent, { background: true });
       }));
@@ -319,6 +334,11 @@ class CliHub {
   }
 
   usesBundledBinary(agent) { return desktopApps.isBundledBinary(agent, locate(agent).path); }
+
+  pendingUpdate(agent) {
+    const cli = this.updatePromises.get(agent), app = this.appPromises.get(agent);
+    if (cli || app) return Promise.allSettled([cli, app]);
+  }
 
   /** Upgrades the provider's desktop app through the system password dialog; the row shows the app's own progress and outcome. */
   updateApp(agent, options) {

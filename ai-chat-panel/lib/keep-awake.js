@@ -16,15 +16,16 @@ finally { [void][Clanker.Power]::SetThreadExecutionState([uint32]2147483648) }`;
 // which releases it. Only `sleep` is requested, like Windows' ES_SYSTEM_REQUIRED: logind refused the combined `idle:sleep` request
 // on a real Ubuntu 24.04 guest while accepting each part, and `sleep` is the one that stops suspend, idle-triggered or not. The loop prints "awake" once the lock is held, the same signal the Windows helper gives.
 const WATCH = `echo awake; while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`;
-function helperFor(platform) {
+function helperFor(platform, reason = 'A task is running') {
+  const why = String(reason || '').replace(/[\r\n]+/g, ' ').trim() || 'A task is running';
   if (platform === 'win32') return ['powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')]];
-  if (platform === 'linux') return ['systemd-inhibit', ['--what=sleep', '--who=Clanker Controller', '--why=A task is running', '--mode=block', 'sh', '-c', WATCH]];
+  if (platform === 'linux') return ['systemd-inhibit', ['--what=sleep', '--who=Clanker Controller', `--why=${why}`, '--mode=block', 'sh', '-c', WATCH]];
   if (platform === 'darwin') return ['caffeinate', ['-i', '-w', String(process.pid), 'sh', '-c', 'echo awake; sleep 86400']]; // not yet run on a Mac
   return null;
 }
 
-function keepAwake({ platform = process.platform, spawnImpl = spawn, onChange = () => {}, onError = error => require('./log.js').warn('keep awake', error), retryMs = 5000, readyMs = 15000 } = {}) {
-  const helper = helperFor(platform);
+function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onChange = () => {}, onError = error => require('./log.js').warn('keep awake', error), retryMs = 5000, readyMs = 15000 } = {}) {
+  const helper = helperFor(platform, reason);
   if (!helper) return null;
   let child, active = false, released = false, retry, timeout;
   const launch = () => {

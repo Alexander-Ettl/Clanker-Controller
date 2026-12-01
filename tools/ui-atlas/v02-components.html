@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker v0.2 real components</title>
+  <link rel="stylesheet" href="/media/style.css" />
+  <link rel="stylesheet" href="/media/settings.css" />
+  <link rel="stylesheet" href="/media/attachment-docs.css" />
+  <link rel="stylesheet" href="/media/glass-ui.css" />
+  <link rel="stylesheet" href="/media/launcher.css" />
+  <script src="/media/agent-icons.js"></script>
+  <style>
+    html, body {
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: hidden !important;
+      background: var(--chat-bg) !important;
+      margin: 0;
+      padding: 0;
+    }
+    .spec-root {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--chat-bg);
+      color: var(--text-primary);
+    }
+    .spec-root .composer { max-width: none; margin: 0; }
+    .spec-root .msg-group { max-width: none; margin: 0; }
+    .spec-root .msg-assistant { max-width: none; padding-left: 0; }
+    .spec-root .model-handoff-divider { margin: 4px 0; }
+    .spec-root .chat-notice { margin: 2px auto; }
+    .spec-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .spec-slider-wrap { display: inline-flex; align-items: center; gap: 12px; padding: 6px 12px; border-radius: 14px; border: 1px solid var(--eo-border); background: var(--eo-surface); }
+    .spec-slider-wrap .detail-slider { margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="spec-root" id="root"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const part = params.get('part') || 'composer';
+    const applyTheme = (mode) => {
+      document.body.classList.toggle('vscode-light', mode === 'light');
+    };
+    applyTheme(params.get('theme') === 'light' ? 'light' : 'dark');
+    window.addEventListener('message', (e) => {
+      if (e.data?.deckTheme === 'light' || e.data?.deckTheme === 'dark') applyTheme(e.data.deckTheme);
+    });
+
+    const ag = (id) => (window.AGENT_ICONS && window.AGENT_ICONS[id]) || '';
+    const root = document.getElementById('root');
+
+    const TEMPLATES = {
+      composer: `
+        <div class="composer glass">
+          <textarea id="promptInput" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
+          <div class="composer-bar">
+            <div class="composer-tools">
+              <button class="composer-icon-btn attach-btn" type="button" aria-label="Attach or skills">
+                <svg viewBox="0 0 16 16" fill="none"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              </button>
+              <button class="model-picker" type="button">
+                <span class="model-picker-icon" style="color:var(--claude-color)">${ag('claude')}</span>
+                <span class="model-picker-label">Claude Sonnet High</span>
+                <svg class="model-picker-chevron" viewBox="0 0 16 16" fill="none"><path d="M4.5 10 8 6.5l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="perm-chip" type="button" data-mode="fullAccess">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none"><path d="M8 2.2 3 4.2v4.3c0 3.3 2.1 6.3 5 7.3 2.9-1 5-4 5-7.3V4.2z" stroke="currentColor" stroke-width="1.4"/></svg>
+                <span>Full Access</span>
+              </button>
+            </div>
+            <div class="composer-actions">
+              <button class="composer-icon-btn mic-pill" type="button" aria-label="Voice input">
+                <svg viewBox="0 0 16 16" fill="none"><path d="M8 1.5a2 2 0 0 0-2 2v4a2 2 0 0 0 4 0v-4a2 2 0 0 0-2-2Z" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 7.5v.5a3.5 3.5 0 0 0 7 0v-.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M8 11.5v2.5M6 14h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+              </button>
+              <button class="composer-icon-btn send-btn" type="button" aria-label="Send">
+                <svg viewBox="0 0 16 16" fill="none"><path d="M2.5 8h10.5M8.5 3.5 13 8l-4.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>`,
+
+      messages: `
+        <div class="msg-group msg-group-user">
+          <div class="msg msg-user">
+            <div class="msg-user-content">
+              <div class="msg-user-text"><p>Verify the retry cap and keep queue order intact on Wi-Fi drop.</p></div>
+            </div>
+          </div>
+        </div>
+        <div class="msg msg-assistant">
+          <div class="msg-role" data-agent="codex">${ag('codex')}GPT 6.1 Sol High</div>
+          <div class="msg-body">
+            <p>Backoff is capped at <code>30s</code> and network failures now pause the queue unchanged so follow-up prompts wait for your confirmation.</p>
+          </div>
+        </div>`,
+
+      tools: `
+        <details class="tool-card tool-shell">
+          <summary>
+            <span class="tool-icon"><svg viewBox="0 0 16 16" fill="none"><path d="M3 4.5 6.5 8 3 11.5M8 11.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="tool-name">Run</span>
+            <span class="tool-label">npm test -- turn-queue.test.js</span>
+            <span class="tool-time">1.4s</span>
+          </summary>
+          <pre class="tool-output">✔ 144 / 144 tests passed</pre>
+        </details>
+        <details class="tool-card tool-edit">
+          <summary>
+            <span class="tool-icon"><svg viewBox="0 0 16 16" fill="none"><path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="tool-name">Edit</span>
+            <span class="tool-label is-path"><span class="tool-file">stream-engine.js</span><span class="tool-dir">ai-chat-panel/lib</span></span>
+            <span class="tool-diff-stat"><span class="diff-add">+18</span><span class="diff-del">-4</span></span>
+          </summary>
+        </details>
+        <details class="tool-card tool-shell is-error">
+          <summary>
+            <span class="tool-icon"><svg viewBox="0 0 16 16" fill="none"><path d="M3 4.5 6.5 8 3 11.5M8 11.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="tool-name">Run</span>
+            <span class="tool-label">git push origin main</span>
+            <span class="tool-time">exit 1</span>
+          </summary>
+        </details>`,
+
+      controls: `
+        <div class="spec-row">
+          <button class="cs-btn is-primary" type="button">Primary</button>
+          <button class="cs-btn" type="button">Secondary</button>
+          <button class="cs-btn is-quiet" type="button">Quiet</button>
+          <button class="cs-btn is-danger is-small" type="button">Remove</button>
+          <button class="cs-switch" role="switch" aria-checked="true" aria-label="Auto-continue" type="button"></button>
+          <button class="cs-switch" role="switch" aria-checked="false" aria-label="Offline mode" type="button"></button>
+        </div>
+        <div class="spec-row">
+          <div class="spec-slider-wrap">
+            <div class="detail-slider" id="demoSlider" data-level="3" style="--detail-pct:50%" role="slider" aria-label="Content detail level" aria-valuemin="1" aria-valuemax="5" aria-valuenow="3" tabindex="0">
+              <div class="detail-track">
+                <div class="detail-fill"></div>
+                <div class="detail-pips"><span class="detail-pip" data-level="5"></span><span class="detail-pip" data-level="4"></span><span class="detail-pip is-active" data-level="3"></span><span class="detail-pip" data-level="2"></span><span class="detail-pip" data-level="1"></span></div>
+                <div class="detail-thumb" aria-hidden="true">3</div>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--text-secondary)">
+              <strong style="display:block;color:var(--text-primary)">Detail slider (Liquid Glass 2.0)</strong>
+              <span>Click slider to cycle levels 1–5</span>
+            </div>
+          </div>
+        </div>`,
+
+      notices: `
+        <div class="chat-notice is-schedule">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none"><circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.8v3.4l2.2 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span class="chat-notice-text">Continue is scheduled for when usage resets.</span>
+        </div>
+        <div class="model-handoff-divider" data-from-agent="claude" data-to-agent="codex" role="note">
+          <div class="model-handoff-status">
+            <span class="model-handoff-title">Context handoff</span>
+            <span class="model-handoff-route">
+              <span class="model-handoff-model is-from" data-agent="claude"><span class="model-handoff-icon">${ag('claude')}</span><span class="model-handoff-label">Claude Sonnet</span></span>
+              <span class="model-handoff-arrow"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h7.5M6.75 3l3 3-3 3"/></svg></span>
+              <span class="model-handoff-model is-to" data-agent="codex"><span class="model-handoff-icon">${ag('codex')}</span><span class="model-handoff-label">GPT 6.1 Sol</span></span>
+            </span>
+          </div>
+        </div>`,
+    };
+
+    root.innerHTML = TEMPLATES[part] || TEMPLATES.composer;
+
+    root.addEventListener('click', (e) => {
+      const sw = e.target.closest('.cs-switch');
+      if (sw) { sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true')); return; }
+      const sl = e.target.closest('#demoSlider');
+      if (sl) {
+        const next = (Number(sl.dataset.level || 3) % 5) + 1;
+        sl.dataset.level = String(next);
+        sl.setAttribute('aria-valuenow', String(next));
+        sl.style.setProperty('--detail-pct', `${((next - 1) / 4) * 100}%`);
+        const thumb = sl.querySelector('.detail-thumb');
+        if (thumb) thumb.textContent = String(next);
+      }
+    });
+
+    const sendHeight = () => {
+      const h = Math.ceil(root.getBoundingClientRect().height);
+      try { parent.postMessage({ v02Height: h, part }, location.origin); } catch {}
+    };
+    if (typeof ResizeObserver === 'function') new ResizeObserver(sendHeight).observe(root);
+    window.addEventListener('load', sendHeight);
+    requestAnimationFrame(sendHeight);
+  </script>
+</body>
+</html>

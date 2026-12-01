@@ -148,6 +148,18 @@ test('CliHub: a CLI update for a copy bundled in the app upgrades the app instea
   assert.deepEqual([other.calls.app, other.calls.cli], [[], ['codex']]);
 });
 
+test('CliHub: update all installs the advertised desktop update without the CLI auto-update toggle starting it', async () => {
+  const { hub, calls } = hubFixture({ autoUpdateEnabled: () => true });
+  hub.usesBundledBinary = () => true;
+  hub.versions.codex = { version: '1.0.0', latest: '2.0.0', outdated: true };
+  assert.deepEqual(hub.snapshot().updates, ['codex']);
+  await hub.autoUpdate();
+  assert.deepEqual(calls, { app: [], cli: [] });
+  await hub.updateAll();
+  assert.deepEqual(calls, { app: ['codex'], cli: [] });
+  assert.deepEqual(hub.snapshot().updates, []);
+});
+
 test('CliHub: auto-update of apps is opt-in, skips busy providers, and does not retry a dismissed dialog for hours', async () => {
   let enabled = false, busy = true, now = 1000;
   const { hub, calls } = hubFixture({ autoUpdateAppsEnabled: () => enabled, isBusy: () => busy, now: () => now,

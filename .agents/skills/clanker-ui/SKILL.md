@@ -1,6 +1,7 @@
 ---
 name: clanker-ui
 description: Implement or visually verify Clanker Controller's chat panel UI using its existing design rules and browser harness.
+author: Alexander Ettl
 ---
 
 Work from the Clanker Controller repository root.

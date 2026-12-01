@@ -158,3 +158,37 @@ test('ffmpeg cuts long pauses from the upload, leaves the archived audio alone a
   assert.equal(await archive.withSilenceTrim(async () => { asked++; return 'x'; }, { minBytes: 0 })(quiet), '');
   assert.equal(asked, 0, 'a silent part costs no request');
 });
+
+test('cancel during transcription discards a late result and prevents further requests', async () => {
+  const dir = archive.newRecordingDir(tempRoot());
+  addSegments(dir, 3);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let attempts = 0;
+  const { pipeline, calls } = fakePipeline(dir, { transcribe: (_file, signal) => {
+    attempts++;
+    started.resolve(signal);
+    return release.promise;
+  } });
+  const poll = pipeline.poll();
+  const signal = await started.promise;
+  pipeline.cancel();
+  release.resolve('late transcript');
+  await poll;
+  assert.equal(signal.aborted, true);
+  assert.equal(attempts, 1);
+  assert.equal(fs.existsSync(path.join(dir, 'seg-000.txt')), false);
+  assert.deepEqual(calls.clean, []);
+});
+
+test('new and legacy cleanup-only failures remain recoverable until cleanup succeeds', () => {
+  const root = tempRoot();
+  const dir = archive.newRecordingDir(root);
+  addSegments(dir, 1);
+  archive.finishRecording(dir, { raw: 'draft', cleanupFailed: true });
+  assert.equal(archive.listRecordings(root)[0].status, 'partial');
+  archive.updateMeta(dir, { status: 'done' });
+  assert.equal(archive.listRecordings(root)[0].needsAttention, true);
+  archive.finishRecording(dir, { cleaned: 'Draft.' });
+  assert.equal(archive.listRecordings(root)[0].needsAttention, false);
+});

@@ -2,7 +2,7 @@
     "name": "clanker-theme",
     "displayName": "Clanker Paper & Ink",
     "description": "Two colour themes taken from clankercontroller.com: Clanker Paper (warm paper, ink rules, orange accent) and Clanker Ink (the same page after dark).",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {

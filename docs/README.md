@@ -17,12 +17,16 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [UI tester](ui-tester.md) | Browser fixtures, reports and visual verification |
 | [Extension discovery](antigravity-extension-discovery.md) | Antigravity installation troubleshooting; check old example paths before use |
 
+The [Milestone Zero wiki](milestone-zero/README.md) records the working-product baseline and renders in Clanker Atlas.
+
 ## Current guides and contracts
 
 | Area | Documents |
 |---|---|
 | UI and assets | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [mascot assets and motion](clanker-controller-mascot-spec.md) |
-| Provider integration | [Adding a provider](adding-a-provider.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
+| Composer and provider capabilities | [Live Compare and provider capability inventory](milestone-zero/providers/composer-capabilities.md) |
+| Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
+| Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |
 | Voice | [Microphone and dictionary](microphone-dictionary-review.md), [OpenWhispr privacy](openwhispr-privacy.md) |
 | Usage windows | [Google Cloud setup, costs and removal](cloud-usage-windows.md); local warmups and automatic updates are in the [development guide](development.md#usage-windows-and-cli-maintenance) |
 | Loops | [Loop guide](loops.md); LOOP-01 tracks reconciliation with recent work |

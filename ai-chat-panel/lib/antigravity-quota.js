@@ -8,16 +8,19 @@ const crypto = require('node:crypto');
 const net = require('node:net');
 const http = require('node:http');
 const { discoverLinux } = require('./process-scan');
+const { DEFAULT: DEFAULT_ACCOUNT, accountEnv, accountId } = require('./gemini-accounts');
 
 const QUOTA_RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
 // Discovery shells out (PowerShell + netstat), so a miss (Antigravity closed) is not retried on every poll.
 const DISCOVERY_RETRY_MS = 30_000;
 
-let cachedConnection = null;
-let discoveryInProgress = false;
-let nextDiscovery = 0;
-let ownHub = null; // { child, port, csrfToken } while the hub Clanker started itself is alive
-const OWN_HUB_RETRY_MS = 10 * 60_000; // a hub that never signed in is not tried again for a while
+// Per account: { connection, pending, retryAt }. A reading is tagged with the account it was taken for.
+const states = new Map();
+const stateOf = (account) => { if (!states.has(account)) states.set(account, { connection: null, pending: null, retryAt: 0, gen: 0 }); return states.get(account); };
+let ownHub = null; // { child, port, csrfToken, account } while the hub Clanker started itself is alive
+const OWN_HUB_RETRY_MS = 2 * 60_000; // a hub that never signed in is not tried again for a while
+const USER_STATUS_RPC = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
+const FIVE_HOURS_S = 5 * 3600;
 
 function postConnectRpc(port, path, csrfToken, postData = '{}', timeoutMs = 1200) {
   return new Promise((resolve, reject) => {
@@ -36,14 +39,11 @@ function postConnectRpc(port, path, csrfToken, postData = '{}', timeoutMs = 1200
         timeout: timeoutMs,
       },
       (res) => {
-        if (res.statusCode !== 200) {
-          res.resume();
-          return reject(new Error(`HTTP ${res.statusCode}`));
-        }
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => { body += chunk; });
         res.on('end', () => {
+          if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}: ${body.slice(0, 300)}`));
           try { resolve(JSON.parse(body)); } catch (err) { reject(err); }
         });
       },
@@ -111,6 +111,53 @@ async function discoverLanguageServer() {
   }
 }
 
+const hasGroups = (data) => Boolean(data && (data.response?.groups || data.groups));
+
+/**
+ * The summary's shape, built from GetUserStatus for an account whose summary call Google refuses ("Verify your
+ * account"). Each Gemini model carries the binding bucket; its reset time tells 5h from weekly. Claude/GPT models
+ * there always read full, so that group is left out rather than shown wrong.
+ */
+function userStatusGroups(status, now = Date.now()) {
+  const configs = status?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
+  const quotas = (Array.isArray(configs) ? configs : []).filter((c) => /^gemini\b/i.test(c?.label || '') && c.quotaInfo).map((c) => c.quotaInfo);
+  if (!quotas.length) return null;
+  const fraction = (q) => (typeof q.remainingFraction === 'number' ? q.remainingFraction : 0);
+  const low = quotas.reduce((a, b) => (fraction(b) < fraction(a) ? b : a));
+  const weekly = Date.parse(low.resetTime) / 1000 - now / 1000 > FIVE_HOURS_S + 600;
+  const bucket = { bucketId: weekly ? 'gemini-weekly' : 'gemini-5h', remainingFraction: fraction(low), resetTime: low.resetTime, ...(fraction(low) < 1 ? { description: 'From model status' } : {}) };
+  return { groups: [{ displayName: 'Gemini Models', buckets: [bucket] }] };
+}
+
+const VERIFY = /Verify your account|not eligible for Antigravity/i;
+const blocked = new Set(); // accounts Google refuses until they are verified
+const isBlocked = (account = accountId('gemini')) => blocked.has(account);
+const refusedUntil = new Map(); // port → when to try the refused summary call again
+
+/** The summary call alone; it is what tells a refused (unverified) account apart. */
+async function readSummary({ port, csrfToken }, account, timeoutMs) {
+  try {
+    const data = await postConnectRpc(port, QUOTA_RPC, csrfToken, '{}', timeoutMs);
+    blocked.delete(account);
+    refusedUntil.delete(port);
+    return { data };
+  } catch (err) {
+    if (VERIFY.test(err.message)) blocked.add(account);
+    return { error: err.message };
+  }
+}
+
+async function readQuota({ port, csrfToken }, timeoutMs = 1500, account = accountId('gemini')) {
+  if ((refusedUntil.get(port) || 0) <= Date.now()) {
+    const { data } = await readSummary({ port, csrfToken }, account, timeoutMs);
+    if (hasGroups(data)) return data;
+    refusedUntil.set(port, Date.now() + 5 * 60_000);
+  }
+  const fallback = userStatusGroups(await postConnectRpc(port, USER_STATUS_RPC, csrfToken, '{}', timeoutMs + 1000).catch(() => null));
+  if (fallback) return fallback;
+  throw new Error('No quota');
+}
+
 async function probeAndConnect({ candidatePorts, csrfToken, pid }) {
   for (const port of candidatePorts) {
     try {
@@ -151,70 +198,97 @@ function stopOwnHub() {
   const hub = ownHub;
   ownHub = null;
   if (!hub) return;
-  if (cachedConnection?.pid === `own:${hub.child.pid}`) cachedConnection = null;
+  const state = states.get(hub.account);
+  if (state?.connection?.pid === `own:${hub.child.pid}`) state.connection = null;
   // The hub was started as a process-group leader: `script` and the `agy` under it both get the signal.
   try { process.kill(-hub.child.pid, 'SIGTERM'); } catch { try { hub.child.kill('SIGTERM'); } catch { /* already gone */ } }
 }
 
-async function startOwnHub({ agyPath = locateAgy(), spawnFn = spawn } = {}) {
-  if (process.platform !== 'linux' || !agyPath) return null;
-  if (ownHub) return ownHub; // already serving: the caller asks it for the quota itself
+/** Free any previous hub and clear retry backoff; `force` also restarts the active account's hub (after a fresh sign-in). */
+function resetConnection(account = accountId('gemini'), { force = false } = {}) {
+  if (ownHub && (force || ownHub.account !== account)) stopOwnHub();
+  for (const state of states.values()) {
+    state.retryAt = 0;
+    if (force) { state.gen += 1; state.connection = null; state.pending = null; }
+  }
+}
+
+async function startOwnHub({ agyPath = locateAgy(), spawnFn = spawn, account = accountId('gemini') } = {}) {
+  if (process.platform !== 'linux' || !agyPath || account !== accountId('gemini')) return null;
+  if (ownHub && ownHub.account === account) return ownHub;
+  if (ownHub) stopOwnHub();
   const port = await freePort();
   const csrfToken = crypto.randomUUID();
   const { file, args } = hubCommand(agyPath, port, csrfToken);
+  const env = { ...process.env, ...accountEnv('gemini'), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  delete env.ANTIGRAVITY_LS_ADDRESS;
+  delete env.ANTIGRAVITY_CSRF_TOKEN;
   let child;
-  try { child = spawnFn(file, args, { stdio: 'ignore', detached: true, env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' } }); } catch { return null; }
-  const hub = { child, port, csrfToken };
+  try { child = spawnFn(file, args, { stdio: 'ignore', detached: true, env }); } catch { return null; }
+  const hub = { child, port, csrfToken, account };
   for (const event of ['error', 'exit']) child.on(event, () => { if (ownHub === hub) ownHub = null; });
   ownHub = hub;
-  // Ready once the quota RPC answers; the hub needs a few seconds to sign in.
+  // Ready once a quota answers; the hub needs a few seconds to sign in.
   for (let attempt = 0; attempt < 20 && ownHub === hub; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 750));
-    try {
-      const data = await postConnectRpc(port, QUOTA_RPC, csrfToken, '{}', 1500);
-      if (data && (data.response?.groups || data.groups)) return { ...hub, initialData: data };
-    } catch { /* not listening yet */ }
+    try { return { ...hub, initialData: await readQuota(hub, 1500, account) }; } catch { /* not listening yet */ }
   }
-  stopOwnHub();
-  nextDiscovery = Date.now() + OWN_HUB_RETRY_MS;
+  if (ownHub === hub) stopOwnHub();
   return null;
 }
 
 process.once('exit', stopOwnHub);
 
-async function fetchQuotaSummary() {
-  if (cachedConnection) {
-    try {
-      const data = await postConnectRpc(cachedConnection.port, QUOTA_RPC, cachedConnection.csrfToken, '{}', 1500);
-      return { data, port: cachedConnection.port, pid: cachedConnection.pid };
-    } catch {
-      cachedConnection = null;
-    }
-  }
-  if (discoveryInProgress || Date.now() < nextDiscovery) return null;
-  discoveryInProgress = true;
-  try {
+async function connect(account, gen) {
+  let connection = null;
+  // The IDE's language server belongs to the default sign-in only.
+  if (account === DEFAULT_ACCOUNT) {
     const discovery = await discoverLanguageServer();
-    let connection = discovery?.candidatePorts?.length ? await probeAndConnect(discovery) : null;
-    if (!connection) {
-      // Nothing to ask (only the CLI is running): serve the quota from a hub of our own.
-      const hub = await startOwnHub();
-      if (hub) connection = { port: hub.port, csrfToken: hub.csrfToken, pid: `own:${hub.child.pid}`, initialData: hub.initialData };
-    }
-    if (!connection) { nextDiscovery = Math.max(nextDiscovery, Date.now() + DISCOVERY_RETRY_MS); return null; }
-    cachedConnection = { port: connection.port, csrfToken: connection.csrfToken, pid: connection.pid };
-    connection.initialData ??= await postConnectRpc(connection.port, QUOTA_RPC, connection.csrfToken, '{}', 1500).catch(() => undefined);
-    return { data: connection.initialData, port: connection.port, pid: connection.pid };
-  } finally {
-    discoveryInProgress = false;
+    connection = discovery?.candidatePorts?.length ? await probeAndConnect(discovery) : null;
   }
+  if (!connection) {
+    const hub = await startOwnHub({ account });
+    if (hub) connection = { port: hub.port, csrfToken: hub.csrfToken, pid: `own:${hub.child.pid}`, initialData: hub.initialData };
+  }
+  const state = stateOf(account);
+  if (gen !== state.gen) return null;
+  if (!connection) { state.retryAt = Date.now() + (account === DEFAULT_ACCOUNT ? DISCOVERY_RETRY_MS : OWN_HUB_RETRY_MS); return null; }
+  state.connection = { port: connection.port, csrfToken: connection.csrfToken, pid: connection.pid };
+  const data = connection.initialData ?? await readQuota(connection, 1500, account).catch(() => undefined);
+  return { data, port: connection.port, pid: connection.pid, account };
 }
 
-/** Any other call on the same language server (GetAuthStatus, GetUserStatus ...); null when Antigravity is not running. */
-async function callLanguageServer(rpc) {
-  if (!cachedConnection) await fetchQuotaSummary();
-  if (!cachedConnection) return null;
-  try { return await postConnectRpc(cachedConnection.port, `/exa.language_server_pb.LanguageServerService/${rpc}`, cachedConnection.csrfToken, '{}', 2500); } catch { return null; }
+/** The active account's quota, `{ data, port, pid, account }`, or null. Concurrent callers share one discovery. */
+async function fetchQuotaSummary() {
+  const account = accountId('gemini');
+  const state = stateOf(account);
+  if (state.connection) {
+    const { port, pid } = state.connection;
+    try { return { data: await readQuota(state.connection, 1500, account), port, pid, account }; } catch { state.connection = null; }
+  }
+  if (Date.now() < state.retryAt) return null;
+  if (!state.pending) {
+    const run = connect(account, state.gen).finally(() => { if (state.pending === run) state.pending = null; });
+    state.pending = run;
+  }
+  return state.pending;
 }
 
-module.exports = { fetchQuotaSummary, callLanguageServer, pickLanguageServer, stopOwnHub, hubCommand };
+/**
+ * Any other call on the active account's language server (GetAuthStatus, GetUserStatus ...); null when none answers.
+ * `errors`: a refused call returns `{ error }` with Google's message instead of null.
+ */
+async function callLanguageServer(rpc, { errors = false } = {}) {
+  const account = accountId('gemini');
+  const state = stateOf(account);
+  if (!state.connection) await fetchQuotaSummary();
+  if (!state.connection) return null;
+  if (rpc === 'RetrieveUserQuotaSummary') {
+    const { data, error } = await readSummary(state.connection, account, 2500);
+    return data || (errors ? { error } : null);
+  }
+  try { return await postConnectRpc(state.connection.port, `/exa.language_server_pb.LanguageServerService/${rpc}`, state.connection.csrfToken, '{}', 2500); }
+  catch (err) { return errors ? { error: err.message } : null; }
+}
+
+module.exports = { fetchQuotaSummary, callLanguageServer, pickLanguageServer, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };

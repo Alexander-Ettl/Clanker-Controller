@@ -160,8 +160,134 @@ try {
   assert.equal(await page.locator('.queue-usage-warning').count(), 1, 'retry warnings do not stack');
   await page.getByRole('button', { name: 'Schedule at reset', exact: true }).click();
   assert.equal(await page.evaluate(() => window.sent.filter(item => item.type === 'scheduleQueuedTurn').at(-1).id), 'other');
+
+  // Sending with a different model while scheduled prompts wait in this chat queues at #5 instead of sending immediately.
+  const resetAt = new Date(Date.now() + 7080000).toISOString();
+  await send({ type: 'chatLoaded', chat: { id: 'queue-order-chat', modelId: 'gemini-3.8-flash-high', messages: [{ role: 'user', text: 'Work in progress' }] } });
+  await send({ type: 'quotas', quotas: { claude: { remaining: 0, resetsAt: Date.now() / 1000 + 7080 }, gemini: { remaining: 90, resetsAt: Date.now() / 1000 + 18000 } } });
+  await send({
+    type: 'schedulerQueue',
+    queue: [
+      { id: 's1', chatId: 'queue-order-chat', model: 'claude', modelId: 'claude-sonnet-5-5-high', prompt: 'continue', status: 'pending', dispatchTrigger: 'quota-reset', notBefore: resetAt, attachments: [] },
+      { id: 's2', chatId: 'queue-order-chat', model: 'claude', modelId: 'claude-opus-5-5-medium', prompt: 'Deduplicate identical file previews', status: 'pending', dispatchTrigger: 'quota-reset', notBefore: resetAt, attachments: [] },
+      { id: 's3', chatId: 'queue-order-chat', model: 'claude', modelId: 'claude-opus-5-5-medium', prompt: 'Redesign attached audio clip quote cards', status: 'pending', dispatchTrigger: 'quota-reset', notBefore: resetAt, attachments: [] },
+      { id: 's4', chatId: 'queue-order-chat', model: 'claude', modelId: 'claude-sonnet-5-5-high', prompt: 'Add author credit to the skills list', status: 'pending', dispatchTrigger: 'quota-reset', notBefore: resetAt, attachments: [] },
+    ],
+  });
+  await page.evaluate(() => { window.sent = []; });
+  await input.fill('Fix the multi-layer liquid glass rendering.');
+  assert.equal(await page.locator('#sendBtn').getAttribute('data-mode'), 'queue', 'Send button shows Queue mode while scheduled prompts wait');
+  await page.locator('#sendBtn').click();
+  assert.equal(await page.evaluate(() => window.sent.filter(item => item.type === 'send').length), 0, 'clicking Send must not bypass pending scheduled prompts');
+  const queued5 = await page.evaluate(() => window.sent.findLast(item => item.type === 'queueTurn')?.turn);
+  assert.equal(queued5?.text, 'Fix the multi-layer liquid glass rendering.');
+  assert.equal(queued5?.modelId, 'gemini-3.8-flash-high');
+  assert.equal(await page.locator('.turn-queue-item').count(), 5, 'new prompt lands in 5th place behind the 4 scheduled prompts');
+  assert.equal(await page.locator('.turn-queue-item').nth(4).locator('.turn-queue-num').textContent(), '#5');
+  assert.equal(await page.locator('.turn-queue-item').nth(4).locator('.turn-queue-text').textContent(), 'Fix the multi-layer liquid glass rendering.');
+  await page.evaluate(() => { const s = document.querySelector('.turn-queue-strip'); if (s) s.scrollTop = s.scrollHeight; });
+  await page.waitForTimeout(260);
+  await page.locator('.compose-row').screenshot({ path: 'out/ui-review/queue-behind-scheduled.png', animations: 'disabled' });
+
+  // Ctrl+Enter still allows explicitly steering immediately when desired.
+  await input.fill('Urgent override');
+  await input.press('Control+Enter');
+  assert.equal(await page.evaluate(() => window.sent.findLast(item => item.type === 'send')?.text), 'Urgent override');
+
+  // Editing a queued prompt and attaching a quoted Answer preserves the quote + photo on save, clears the composer quote chip, shows both badges in the queue row, and restores both on re-edit.
+  await send({
+    type: 'chatLoaded',
+    chat: {
+      id: 'quote-edit-chat',
+      modelId: 'gemini-3.8-flash-high',
+      messages: [
+        { role: 'user', text: 'Fill tool – click to select an area.' },
+        { role: 'assistant', agent: 'claude', text: 'Working on the 3D viewer tools now.' },
+      ],
+    },
+  });
+  await send({ type: 'schedulerQueue', queue: [] });
+  await send({
+    type: 'turnQueue',
+    chatId: 'quote-edit-chat',
+    paused: true,
+    turns: [
+      { id: 'q-3d', text: 'continue on the 3D Viewer', modelId: 'gemini-3.8-flash-high', attachments: [image.path], files: [image] },
+      { id: 'q-other', text: 'Add author credit to skills', modelId: 'gemini-3.8-flash-high', attachments: [], files: [] },
+    ],
+  });
+  await page.evaluate(() => { window.sent = []; });
+  await page.locator('.turn-queue-item[data-id="q-3d"]').getByRole('button', { name: 'Move back into the composer' }).click();
+  assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
+  assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1);
+  // Right-click previous user message -> Answer
+  await page.locator('.msg-user .msg-user-text').first().click({ button: 'right' });
+  await page.locator('.image-context-menu button[data-action="answer"]').click();
+  assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 1, 'Answer quote chip attaches while editing queued message');
+  // Click the checkmark button to save back to queue
+  assert.equal(await page.locator('#sendBtn').getAttribute('data-mode'), 'edit');
+  await page.locator('#sendBtn').click();
+  assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 0, 'quote chip clears from composer after saving edit');
+  assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 0, 'photo chip clears from composer after saving edit');
+  const savedQuoteEdit = await page.evaluate(() => window.sent.filter(item => item.type === 'editQueuedTurn' && item.turn.id === 'q-3d' && !item.editing).at(-1));
+  assert.match(savedQuoteEdit.turn.text, /> \[You\](?:\(#reply-[\w-]+\))?\n> Fill tool – click to select an area\.\n\ncontinue on the 3D Viewer/);
+  assert.deepEqual(savedQuoteEdit.turn.attachments, [image.path]);
+  const q3dRow = page.locator('.turn-queue-item[data-id="q-3d"]');
+  assert.equal(await q3dRow.locator('.turn-queue-text').textContent(), 'continue on the 3D Viewer', 'queue row shows clean prompt text without raw markdown prefix');
+  assert.match(await q3dRow.locator('.turn-queue-files').textContent(), /1 photo/);
+  assert.match(await q3dRow.locator('.turn-queue-files').textContent(), /1 reply/);
+  await page.waitForTimeout(240);
+  await page.locator('.compose-row').screenshot({ path: 'out/ui-review/queue-edit-attachments.png', animations: 'disabled' });
+
+  // Re-editing the saved queued prompt restores BOTH the quote chip and the photo attachment cleanly!
+  await q3dRow.getByRole('button', { name: 'Move back into the composer' }).click();
+  assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
+  assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 1, 're-editing restores the attached quote chip');
+  assert.match(await page.locator('.reply-strip .reply-quote-text').textContent(), /Fill tool – click to select an area\./);
+  assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1, 're-editing restores the attached photo');
+  await page.locator('#sendBtn').click();
+
+  // Auto mode stays Auto when scheduling (and does not auto-arm for one spent provider) and renders Auto pills in the queue strip.
+  await send({ type: 'chatLoaded', chat: { id: 'auto-sched-chat', modelId: 'auto', messages: [{ role: 'user', text: 'Initial' }, { role: 'assistant', agent: 'claude', text: 'Done' }] } });
+  await send({ type: 'quotas', quotas: { claude: { remaining: 0, resetsAt: Date.now() / 1000 + 3600 }, codex: { remaining: 90, resetsAt: Date.now() / 1000 + 18000 } } });
+  await send({ type: 'schedulerQueue', queue: [] });
+  await send({ type: 'turnQueue', chatId: 'auto-sched-chat', turns: [], paused: false });
+  assert.equal(await page.locator('.composer.is-scheduled').count(), 0, 'Auto mode does not auto-arm scheduling when only one provider is out of usage');
+  await page.evaluate(() => { window.sent = []; });
+  await page.locator('#scheduleBtn').click(); // reset
+  await page.locator('#scheduleBtn').click(); // timer
+  await input.fill('Check metrics in 2 hours');
+  await page.locator('#sendBtn').click();
+  const autoScheduled = await page.evaluate(() => window.sent.findLast(item => item.type === 'scheduleTask')?.task);
+  assert.equal(autoScheduled?.model, 'auto', 'scheduling in Auto mode keeps model=auto');
+  assert.equal(autoScheduled?.modelId, 'auto', 'scheduling in Auto mode keeps modelId=auto');
+  assert.equal(autoScheduled?.dispatchTrigger, 'fixed-time');
+  const futureIso = new Date(Date.now() + 6 * 3600000).toISOString();
+  await send({
+    type: 'schedulerQueue',
+    queue: [
+      { id: 'auto-later', chatId: 'auto-sched-chat', model: 'auto', modelId: 'auto', prompt: 'Check metrics in 6 hours', status: 'pending', dispatchTrigger: 'fixed-time', dispatchTime: futureIso, attachments: [] },
+    ],
+  });
+  await send({
+    type: 'turnQueue',
+    chatId: 'auto-sched-chat',
+    paused: false,
+    turns: [
+      { id: 'auto-queued', text: 'Follow up after that', modelId: 'auto', attachments: [], files: [] },
+    ],
+  });
+  const autoScheduledRow = page.locator('.turn-queue-item[data-task-id="auto-later"]');
+  assert.equal(await autoScheduledRow.locator('.model-pill').getAttribute('data-brand'), 'auto');
+  assert.equal(await autoScheduledRow.locator('.model-pill-label').textContent(), 'Auto');
+  const autoQueuedRow = page.locator('.turn-queue-item[data-id="auto-queued"]');
+  assert.equal(await autoQueuedRow.locator('.model-pill').getAttribute('data-brand'), 'auto');
+  assert.equal(await autoQueuedRow.locator('.model-pill-label').textContent(), 'Auto');
+  await page.waitForTimeout(260);
+  await page.locator('.turn-queue-strip').screenshot({ path: 'out/ui-review/auto-queue-strip.png', animations: 'disabled' });
+
   assert.deepEqual(errors, []);
-  console.log('Queue editor UI: separate prompts, edited text/model/images, original slots, saved edits, scheduled switching and independent composer draft passed.');
+  console.log('Queue editor UI: separate prompts, edited text/model/images, quotes/answers preserved across edits, original slots, saved edits, scheduled switching, queueing behind scheduled prompts, Auto scheduling and independent composer draft passed.');
 } finally {
   await browser.close();
 }

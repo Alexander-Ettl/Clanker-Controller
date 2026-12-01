@@ -44,6 +44,18 @@ class GroqAccount {
     if (key) this.env.GROQ_API_KEY = key;
   }
 
+  /** Returns the single Groq API key from SecretStorage, falling back to voice-router/.env or process.env. */
+  async getKey() {
+    const stored = await this.secrets.get(KEY_NAME);
+    if (stored) {
+      this.fromSecret = true;
+      this.env.GROQ_API_KEY = stored;
+      return stored;
+    }
+    this.loadEnv();
+    return this.env.GROQ_API_KEY || '';
+  }
+
   /** Hands the voice router's Groq client this account's counter. */
   attach(groqClient) { groqClient.setRateLimitListener((event) => this.record(event)); }
 

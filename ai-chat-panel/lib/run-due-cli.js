@@ -43,14 +43,22 @@ async function main(argv = [], { out = (text) => console.log(text), err = (text)
   const { readQuotas, recordClaudeUsage, claudeUsageAge } = require('./quota-bridge.js');
   const { probeClaudeUsage } = require('./claude-usage.js');
   const { notifyReply } = require('./notify.js');
+  const { CliAccounts } = require('./cli-accounts.js');
+  const providers = require('./providers');
+  const accounts = new CliAccounts({
+    store: { get: () => ({ enabled: settings.enabledAgents || providers.ids() }), set: async () => {} },
+    languageServer: async () => null,
+    broadcast() {},
+  });
   const abort = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => abort.abort());
   const refreshUsage = async (cwd) => { if (claudeUsageAge() > 15 * 60 * 1000) recordClaudeUsage(await probeClaudeUsage(cwd).catch(() => null)); };
   const result = await runDue({
     settings, readQuotas, refreshUsage, maxTasks, signal: abort.signal,
+    checkAutoAgents: agents => accounts.checkAutoAgents(agents),
     notify: (agent, text) => notifyReply({ toast: { agent, text, chatTitle: 'Scheduled task finished' }, appName: 'Clanker Controller', chime: false }),
     log: quiet ? () => {} : (line) => out(line),
-  });
+  }).finally(() => accounts.dispose());
   if (!quiet || result.ran.length) out(result.skipped ? `Nothing run: ${result.skipped}.` : `Ran ${result.ran.length} scheduled turn${result.ran.length === 1 ? '' : 's'}${result.ran.length ? ` (${result.ran.map((item) => item.status).join(', ')})` : ''}.`);
   return result.ran.some((item) => item.status === 'failed') ? 1 : 0;
 }

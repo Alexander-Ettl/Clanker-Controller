@@ -9,7 +9,7 @@
     "check": "node ai-chat-panel/test/check.js",
     "typecheck": "node scripts/typecheck.mjs",
     "test": "node --test ai-chat-panel/test/*.test.js antigravity-usage-statusbar/test/usage.test.js",
-    "render": "node ai-chat-panel/test/render.mjs",
+    "render": "node ai-chat-panel/test/audits/render.mjs",
     "verify:models": "node scripts/verify-model-provider-identity.mjs",
     "verify:investigations": "node scripts/investigation-smoke.cjs",
     "verify:bridge": "node scripts/verify-visor-bridge.mjs",
@@ -20,7 +20,11 @@
     "test:auth-ui": "node ai-chat-panel/test/auth-hold-ui.mjs && node ai-chat-panel/test/rail-fault-ui.mjs",
     "test:ui": "node ai-chat-panel/test/ui-tester/run.mjs",
     "test:ui-tester": "node ai-chat-panel/test/ui-tester.mjs",
-    "ui:atlas": "node scripts/ui-atlas.mjs"
+    "ui:atlas": "node scripts/ui-atlas.mjs",
+    "sync:dashboard": "node scripts/build-dev-dashboard.mjs"
   },
-  "devDependencies": { "playwright": "^1.55.0" }
+  "devDependencies": {
+    "markdown-it": "^14.3.3",
+    "playwright": "^1.55.0"
+  }
 }

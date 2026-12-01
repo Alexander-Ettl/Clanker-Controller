@@ -29,7 +29,7 @@ function fakeAccounts({ agents = ['codex'], status = {}, signIn = async () => ({
         const now = state[agent];
         if (now === 'unknown') throw new Error('timed out');
         if (now === 'connected') return { ok: true, code: 0, stdout: agent === 'gemini' ? 'gemini-flash\tGemini Flash' : '{"loggedIn":true}' };
-        return { ok: false, code: 1, stdout: '', stderr: now === 'broken' ? CRASH : 'Not logged in' };
+        return { ok: false, code: 1, stdout: '', stderr: now === 'broken' ? CRASH : agent === 'gemini' ? 'Please sign in to view available models.' : 'Not logged in' };
       }
       calls.signIn++;
       return signIn(agent, state);

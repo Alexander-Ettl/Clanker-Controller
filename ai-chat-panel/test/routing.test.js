@@ -13,7 +13,7 @@ test('feedback task purposes guide low-confidence fallback without treating scre
   const personal=[{...deep,id:'gpt-6.1-sol-medium',tasks:['backend']}, {...other,id:'claude-sonnet-5-5-high',vision:true,tasks:['visual']}, {...other,id:'claude-opus-5-5-medium',vision:true,tasks:['build']}, {...fast,id:'gemini-3.8-flash-high',agent:'gemini',tasks:['information']}];
   for(const [prompt,expected] of [['Debug why my selected model was not used','gpt-6.1-sol-medium'],['Implement phase 2 with supergroup forum topics in the backend','gpt-6.1-sol-medium'],['Make the layout more beautiful','claude-sonnet-5-5-high'],['Build a new app from scratch','claude-opus-5-5-medium'],['Search documentation and organize a plan','gemini-3.8-flash-high']]) {
     const {router}=make();router.call=async()=>({pick:personal[1].id,confidence:.2,complexity:.5,needs_vision:false,needs_long_context:false,continuation:true});router.image=async()=>'JPEG';
-    const r=await router.route({prompt,screenshot:true,previous:personal[2]},personal);
+    const r=await router.route({prompt,screenshot:true},personal);
     assert.equal(r.pick,expected);assert.equal(r.confidence,.2);assert.equal(r.used_default,true);
   }
 });
@@ -25,7 +25,7 @@ test('eligibility diagnostics explain quotas and manual-only models',async()=>{
 test('Visor routing inspects actual quoted requests instead of review boilerplate',async()=>{
   const {router,calls}=make();
   await router.route({prompt:'Visor client review: site review. Match the local project before editing.\n<client-comment>Make the heading and icons beautiful</client-comment>\nOwner instruction: Apply the visual changes'},models);
-  assert.match(calls[0].body.state.latest_request,/heading and icons/);assert.doesNotMatch(calls[0].body.state.latest_request,/Match the local project/);assert.equal(calls[0].body.state.task_hint,'visual');
+  assert.match(calls[0].body.state.latest_request,/heading and icons/);assert.doesNotMatch(calls[0].body.state.latest_request,/Match the local project/);assert.equal('task_hint' in calls[0].body.state,false);
 });
 test('Clef choice focuses on task fit and omits invented numerical capacity from descriptions',async()=>{
   const {router,calls}=make();await router.route({prompt:'Debug selected model'},models);
@@ -152,6 +152,40 @@ test('Clef and Groq receive a separate current request and redacted prior-task b
     assert.ok(!JSON.stringify(calls).includes('test-secret-value'));
   }
   assert.equal(config().confidence, .4);
+});
+
+test('a quoted answer is context for Clef and Groq, not the request the keyword hint reads', async () => {
+  const prompt = '> [Claude Opus 5.5 High](#reply-43-3)\n> Fixed: the backend server bug, debug logs are clean.\n\nmake the settings header more beautiful';
+  for (const primary of ['cloudflare', 'groq']) {
+    const { router, calls } = make({ primary }, async () => primary === 'cloudflare' ? cf() : groq());
+    await router.route({ prompt }, models);
+    const state = primary === 'cloudflare' ? calls[0].body.state : JSON.parse(calls[0].body.messages[1].content).state;
+    assert.equal(state.latest_request, 'make the settings header more beautiful');
+    assert.match(state.quoted_reply, /^\[Claude Opus 5\.5 High\][^\n]*\nFixed: the backend server bug/);
+    if (primary === 'groq') assert.equal(state.task_hint, 'visual');
+  }
+  // Nothing of the user's own: the quote is the request.
+  const { router, calls } = make();
+  await router.route({ prompt: '> debug the server' }, models);
+  assert.equal(calls[0].body.state.latest_request, '> debug the server');
+  assert.ok(!Object.hasOwn(calls[0].body.state, 'quoted_reply'));
+});
+
+test('GIF and WebP count as images; the routing copy reads them through ffmpeg', async t => {
+  const { routedImages, imageCopy } = require('../lib/routing-runtime');
+  assert.deepEqual(routedImages(['a.PNG', 'b.jpeg', 'c.webp', 'd.gif', 'e.pdf', 'f.svg']), ['a.PNG', 'b.jpeg', 'c.webp', 'd.gif']);
+  if (process.platform === 'win32') return; // Windows converts PNG/JPEG/GIF with System.Drawing (routing-image.test.js)
+  const { execFileSync } = require('node:child_process'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch { t.skip('ffmpeg missing'); return; }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'routing-image-types-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const ext of ['gif', 'webp']) {
+    const file = path.join(dir, `shot.${ext}`);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x200:rate=1', '-frames:v', '1', file]);
+    const copy = await imageCopy({ attachments: [path.join(dir, 'notes.pdf'), file] }, { image_width: 1024, image_bytes: 190000 });
+    assert.ok(copy, `${ext} copy`);
+    assert.equal(Buffer.from(copy, 'base64').readUInt16BE(0), 0xffd8, `${ext} becomes a JPEG`);
+  }
 });
 
 test('calibrated gate accepts 40 percent and retains fallback below it without changing reported confidence',async()=>{
@@ -335,7 +369,7 @@ test('low confidence retries exactly once on regular Clef then uses configured d
 test('vision is enforced even for a bad semantic pick, caps swap to a ranked usable model',async()=>{const {router}=make({},async()=>cf('other'));assert.notEqual((await router.route({prompt:'Inspect image',screenshot:true},models)).pick,'other');const r=await router.route({prompt:'Debug'},models,{codex:{remaining:0}});assert.equal(r.pick,'other');});
 test('screenshot uses regular Clef with JPEG copy, original attachment remains intact',async()=>{const {router,calls}=make();router.image=async()=> 'smallJPEG';const state={prompt:'Inspect screenshot',screenshot:true,attachments:['original.png']};await router.route(state,models);assert.equal(calls[0].body.model,'clef');assert.deepEqual(calls[0].body.images,[{content_type:'image/jpeg',base64:'smallJPEG'}]);assert.deepEqual(state.attachments,['original.png']);});
 test('continuity preserves native sessions at the context limit and keeps other routing triggers',()=>{const c=config();const s={prompt:'a'.repeat(400),context_tokens:10000,previous:deep};assert.equal(continuity(s,fast,{continuation:true},c).action,'continue');assert.equal(continuity(s,deep,{continuation:true},c).action,'continue');assert.equal(continuity(s,other,{},c).reason,'provider changed');assert.equal(continuity({...s,new_chat:true},deep,{},c).reason,'user requested');assert.equal(continuity(s,deep,{continuation:false},c).reason,'unrelated task');assert.equal(continuity(s,deep,{},config({session_mode:'always_new'})).reason,'always new');});
-test('same-provider hysteresis avoids insignificant switches; caps permit switching',async()=>{const {router}=make({hysteresis:.3},async()=>cf('deep'));const near={...fast,complexity:.7};assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep])).pick,'fast');assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep],{codex:{remaining:0}})).exhausted,true);});
+test('same-provider models are re-picked every turn; caps permit switching',async()=>{const {router}=make({hysteresis:.3},async()=>cf('deep'));const near={...fast,complexity:.7};assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep])).pick,'deep');assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep],{codex:{remaining:0}})).exhausted,true);assert.equal((await make({switching:false},async()=>cf('deep')).router.route({prompt:'Debug',previous:near},[near,deep])).pick,'fast');});
 test('legacy shadow settings migrate to manual without classifier calls; benchmarks still classify',async()=>{
   const {router,calls}=make({router_mode:'shadow'});
   assert.equal(config({router_mode:'shadow'}).router_mode,'manual');
@@ -379,6 +413,23 @@ test('brand quota never bypasses an exhausted provider window',async()=>{
   const {router}=make({tiers:['deterministic']});
   const opus={...other,brand:'opus'};
   assert.equal((await router.route({prompt:'Debug'},[opus],{claude:{remaining:0},opus:{remaining:100}})).exhausted,true);
+});
+
+test('Claude through Antigravity is judged by its own Claude and GPT pool, not Gemini or Claude Code',async()=>{
+  const {router}=make({tiers:['deterministic']});
+  const agySonnet={id:'gemini:claude-sonnet-5-5-high',agent:'gemini',model:'claude-sonnet-5-5-high',company:'Anthropic',context:200000,complexity:.5};
+  const agyOpus={...agySonnet,id:'gemini:claude-opus-5-5-high',model:'claude-opus-5-5-high',brand:'opus'};
+  const neon={id:'gemini-4-neon-high',agent:'gemini',model:'gemini-4-neon-high',company:'Google',context:200000,complexity:.5};
+  const claudeGpt={remaining:100,secondary:{remaining:100}};
+  // The screenshot's case: Gemini's week nearly spent, Claude and GPT untouched. Only Neon is low.
+  let r=await router.route({prompt:'Debug'},[neon,agySonnet],{gemini:{remaining:100,secondary:{remaining:8}},antigravityClaudeGpt:claudeGpt});
+  assert.equal(r.pick,agySonnet.id);
+  // A spent Gemini pool or Claude Code Opus window leaves the Antigravity Claude models usable.
+  r=await router.route({prompt:'Debug'},[neon,agySonnet,agyOpus],{gemini:{remaining:0},opus:{remaining:0},antigravityClaudeGpt:claudeGpt});
+  assert.deepEqual(r.eligible_models,[agySonnet.id,agyOpus.id]);
+  // A spent Claude and GPT pool caps them even while Gemini has usage.
+  r=await router.route({prompt:'Debug'},[neon,agySonnet],{gemini:{remaining:100},antigravityClaudeGpt:{remaining:0}});
+  assert.deepEqual(r.eligible_models,[neon.id]);
 });
 
 test('Groq decisions require real booleans for continuity and capability checks',async()=>{
@@ -461,4 +512,65 @@ test('the fallback session ceiling uses the reported window when the harness can
   const known = { ...state, context_windows: { [sonnet.id]: 1000000 } };
   assert.deepEqual(continuity(known, sonnet, { continuation: true }, c), { action: 'continue', reason: 'session compatible', context_pct: 17, cache_break: false });
   assert.equal(continuity({ ...known, context_tokens: 850000 }, sonnet, { continuation: true }, c).reason, 'target context threshold', 'a genuinely full window still starts a new session');
+});
+
+// When the selector decides: within the chat's CLI every turn, across CLIs only when the current one cannot continue.
+const astra={id:'gpt-6.2-astra-high',agent:'codex',model:'gpt-6.2-astra',effort:'high',context:400000,vision:true};
+const neon={id:'gemini-4-neon-high',agent:'gemini',model:'gemini-4-neon',effort:'high',context:1000000,vision:true};
+const opusHigh={id:'claude-opus-5-5-high',agent:'claude',model:'claude-opus-5-5',brand:'opus',effort:'high',context:1000000,vision:true};
+const opusMedium={...opusHigh,id:'claude-opus-5-5-medium',effort:'medium'};
+const sonnetHigh={id:'claude-sonnet-5-5-high',agent:'claude',model:'claude-sonnet-5-5',brand:'sonnet',effort:'high',context:1000000,vision:true};
+const fleet=[astra,neon,opusHigh,opusMedium,sonnetHigh];
+test('a chat stays on its CLI while one of its models can take the turn, and leaves it once that CLI is spent',async()=>{
+  const {router}=make({tiers:['deterministic'],balance_providers:false});
+  const onCodex=await router.route({prompt:'Continue the backend refactor',previous:astra},fleet);
+  assert.equal(onCodex.pick,astra.id);assert.equal(onCodex.action,'continue');
+  const spent=await router.route({prompt:'Continue the backend refactor',previous:astra},fleet,{codex:{remaining:0,resetsAt:Date.now()/1000+3600}});
+  assert.notEqual(spent.pick,astra.id);assert.equal(spent.excluded_models[astra.id],'quota exhausted');assert.equal(spent.reason,'provider changed');
+  const onNeon=await router.route({prompt:'Design the layout',previous:neon},fleet,{codex:{remaining:0}});
+  assert.equal(onNeon.pick,neon.id,'Neon keeps the chat until its usage runs out');
+  if(onNeon.provider_hold) assert.equal(onNeon.provider_hold.agent,'gemini');
+  const neonSpent=await router.route({prompt:'Design the layout',previous:neon},fleet,{codex:{remaining:0},gemini:{remaining:0}});
+  assert.equal(fleet.find(m=>m.id===neonSpent.pick).agent,'claude');
+});
+test('the selector moves between models of the same CLI by the task, without a session handoff',async()=>{
+  const {router}=make({tiers:['deterministic'],balance_providers:false});
+  const hard=await router.route({prompt:'Debug the race in the session store',previous:sonnetHigh},fleet);
+  assert.equal(hard.pick,opusHigh.id);assert.equal(hard.action,'continue');
+  const quick=await router.route({prompt:'Fix the typo in the README',previous:opusHigh},fleet);
+  assert.equal(fleet.find(m=>m.id===quick.pick).agent,'claude');assert.equal(quick.action,'continue');
+});
+test('a session the router drops anyway frees the choice across CLIs',async()=>{
+  const {router}=make({tiers:['deterministic'],balance_providers:false});
+  const fresh=await router.route({prompt:'Debug the race in the session store',previous:neon,new_chat:true},fleet);
+  assert.equal(fresh.provider_hold,undefined);
+});
+test('with every model spent the decision says what it waits for and when the first comes back',async()=>{
+  const {router}=make({tiers:['deterministic']});const now=Date.now()/1000;
+  const r=await router.route({prompt:'continue',previous:astra},[astra,neon],{codex:{remaining:0,resetsAt:now+7200},gemini:{remaining:0,resetsAt:now+1800}});
+  assert.equal(r.exhausted,true);assert.deepEqual(r.waiting_on,[astra.id,neon.id]);assert.ok(Math.abs(r.retry_at-(now+1800)*1000)<1000);
+});
+
+test('Clef weighs cost itself: it sees each candidate\'s relative price and is told to pick the cheapest that does the work well', async () => {
+  const opus={id:'claude-opus-5-5-max',model:'claude-opus-5-5',effort:'max',agent:'claude',context:200000};
+  const sonnet={id:'claude-sonnet-5-5-medium',model:'claude-sonnet-5-5',effort:'medium',agent:'claude',context:200000};
+  const haiku={id:'claude-haiku-4-5',model:'claude-haiku-4-5',agent:'claude',context:200000};
+  const {router,calls}=make({},async()=>cf('claude-sonnet-5-5-medium'));
+  const r=await router.route({prompt:'Make the layout nicer'},[opus,sonnet,haiku]);
+  assert.equal(r.pick,'claude-sonnet-5-5-medium','the router takes Clef\'s pick as is');
+  const {state,questions}=calls[0].body;
+  assert.match(questions.pick.instructions,/cheapest candidate that will do this request well/);
+  const rows=Object.fromEntries(state.benchmarks.table.split('\n').map(line=>line.split(' | ')).map(cells=>[cells[0],cells]));
+  const col=rows.Model.indexOf('Cost');
+  assert.ok(col>0);
+  assert.deepEqual([rows[haiku.id][col],rows[sonnet.id][col],rows[opus.id][col]],['x1','x3','x5.8']);
+  assert.match(questions.pick.criteria[sonnet.id],/cost x3;/);
+});
+test('a bare "continue" is routed on the last real prompt', () => {
+  const { continuedPrompt } = require('../lib/routing-runtime');
+  const messages = [{ role: 'user', text: 'build this app' }, { role: 'assistant', text: 'limit reached' }, { role: 'user', text: 'continue' }];
+  assert.equal(continuedPrompt(messages, 'Continue.'), 'build this app');
+  assert.equal(continuedPrompt(messages, 'keep going'), 'build this app');
+  assert.equal(continuedPrompt(messages, 'continue the migration'), 'continue the migration');
+  assert.equal(continuedPrompt([], 'continue'), 'continue');
 });

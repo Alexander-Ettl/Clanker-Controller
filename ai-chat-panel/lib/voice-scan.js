@@ -40,8 +40,13 @@ const COMMON = new Set(`getelementbyid addeventlistener removeeventlistener quer
   json stringify parseint parsefloat promise async await tostring hasownproperty isarray isnan undefined nullable preventdefault
   stoppropagation stopimmediatepropagation postmessage readfilesync writefilesync existssync mkdirsync readdirsync statsync unlinksync
   console log error warn debug info html css http https url uri api sdk cli gui ide json xml yaml toml csv utf ascii uuid guid
-  true false null void this self super constructor prototype module exports require import default return`.split(/\s+/));
-const ACRONYM_COMMON = new Set('API SDK CLI GUI IDE JSON XML YAML TOML CSV UTF HTML CSS HTTP HTTPS URL URI UUID GUID TODO FIXME NOTE README MIT GET POST PUT PATCH DELETE PASS FAIL NOT AND HEAD LOW MEDIUM HIGH NONE ERROR WARN INFO DEBUG BUG OFF THE FOR'.split(' '));
+  true false null void this self super constructor prototype module exports require import default return
+  javascript typescript syntaxerror typeerror referenceerror rangeerror resizeobserver mutationobserver intersectionobserver
+  eventemitter abortcontroller abortsignal uint8array uint16array arraybuffer localstorage sessionstorage websocket formdata`.split(/\s+/));
+const ACRONYM_COMMON = new Set(`API SDK CLI GUI IDE JSON XML YAML TOML CSV UTF HTML CSS HTTP HTTPS URL URI UUID GUID TODO FIXME NOTE README MIT
+  GET POST PUT PATCH DELETE PASS FAIL NOT AND HEAD LOW MEDIUM HIGH NONE ERROR WARN INFO DEBUG BUG OFF THE FOR
+  CPU RAM GPU DOM UTC BOM CRLF RFC ANSI PCM EOF TTY PID SSH TLS SSL DNS TCP UDP PNG JPG JPEG GIF SVG PDF WAV MP3 RGB HEX NPM CDN VPN FPS DPI`.split(/\s+/));
+const PROJECT_GENERIC = new Set(`app apps tool tools controller manager editor studio client server service project projects site web website sim panel plugin extension`.split(/\s+/));
 // The parts of a camelCase name that every codebase uses: a name made of nothing else (createdAt, openChat) is plumbing.
 const GENERIC_PARTS = new Set(`get set is has can should will add remove delete create update read write load save start stop end begin finish open close show hide toggle enable
   disable init reset clear check validate parse format render handle on off new old next prev previous first last current active default main base item items list array map
@@ -129,19 +134,40 @@ function titleRuns(line) {
   const runs = [];
   const words = line.match(/[\p{L}][\p{L}\p{N}]*|[^\p{L}]+/gu) || [];
   let run = [];
+  let atSentenceStart = true;
+  let runStartedAtSentence = false;
   const flush = () => {
-    while (run.length && PROSE_COMMON.has(run[0].toLowerCase())) run.shift(); // "The Dynamic Island" is "Dynamic Island"
+    while (run.length && PROSE_COMMON.has(run[0].toLowerCase())) { run.shift(); runStartedAtSentence = false; }
     while (run.length && PROSE_COMMON.has(run.at(-1).toLowerCase())) run.pop();
-    if (run.length >= 2 && run.length <= 3) runs.push(run.join(' '));
+    if (run.length >= 2 && run.length <= 3) {
+      runs.push(run.join(' '));
+      if (runStartedAtSentence && run.length === 3) runs.push(run.slice(1).join(' '));
+    }
     run = [];
+    runStartedAtSentence = false;
   };
   for (const piece of words) {
-    if (/^\p{L}/u.test(piece) && isCapitalised(piece) && piece.length >= 3) run.push(piece);
-    else if (run.length && piece === ' ') continue;
-    else flush();
+    if (/^\p{L}/u.test(piece) && isCapitalised(piece) && piece.length >= 3) {
+      if (!run.length) runStartedAtSentence = atSentenceStart;
+      run.push(piece);
+      atSentenceStart = false;
+    } else if (run.length && piece === ' ') continue;
+    else {
+      flush();
+      if (/[.!?\n]/.test(piece)) atSentenceStart = true;
+      else if (/\S/.test(piece)) atSentenceStart = false;
+    }
   }
   flush();
   return runs;
+}
+
+/** Distinctive single-word brand tokens from a multi-word project name ("Clanker Controller" -> ["Clanker"]). */
+function projectBrandWords(name) {
+  const parts = String(name || '').trim().split(/[\s_-]+/).filter(Boolean);
+  if (parts.length < 2) return [];
+  return parts.filter((word) => word.length >= 4 && /^[A-Za-z][\p{L}\p{N}]*$/u.test(word)
+    && !PROJECT_GENERIC.has(word.toLowerCase()) && !PROSE_COMMON.has(word.toLowerCase()) && !COMMON.has(word.toLowerCase()));
 }
 
 /** Glossary entries: "**Term** - meaning", "- `Term`: meaning", "Term: meaning" lines of a glossary file. */
@@ -165,8 +191,8 @@ async function scanProject(root, { name = '', limits = {} } = {}) {
   const max = { ...SCAN, ...limits };
   const started = Date.now();
   const stats = { files: 0, bytes: 0, truncated: false, milliseconds: 0 };
-  const words = new Map(); // token -> { count, files, declared, boost, capMid, docFiles, docAny }
-  const touch = (token) => words.get(token) || words.set(token, { count: 0, files: 0, declared: false, boost: 0, capMid: 0, docFiles: 0, docAny: 0 }).get(token);
+  const words = new Map(); // token -> { count, files, declared, boost, capMid, inPhrase, docFiles, docAny, docLower }
+  const touch = (token) => words.get(token) || words.set(token, { count: 0, files: 0, declared: false, boost: 0, capMid: 0, inPhrase: 0, docFiles: 0, docAny: 0, docLower: 0 }).get(token);
   const phrases = new Map(); // phrase -> { score, files, kind }
   const phrase = (term, kind, score, file) => {
     const entry = phrases.get(term) || phrases.set(term, { files: new Set(), kind, score: 0 }).get(term);
@@ -253,15 +279,24 @@ async function scanProject(root, { name = '', limits = {} } = {}) {
           if (/^\s*\|/.test(raw)) continue; // table rows are labels
           const line = raw.replace(/`[^`]*`/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, ' ').replace(/^[\s>#*+|-]+/, '');
           const prose = line.replace(/\p{L}[\p{L}\p{N}]*(?:-\p{L}[\p{L}\p{N}]*)+/gu, ' '); // a hyphenated compound is one word, not two
-          for (const run of titleRuns(prose)) phrase(run, 'phrase', 0, relative);
+          const runs = titleRuns(prose);
+          const phraseTokens = new Set();
+          for (const run of runs) {
+            phrase(run, 'phrase', 0, relative);
+            for (const part of run.split(/\s+/)) phraseTokens.add(part);
+          }
           // A capitalised word in the middle of a sentence is a name (Nextcloud, Whisper); one that starts a sentence proves nothing.
           const lead = /^(?:\p{Lu}[\p{L}\p{N}]*\s+)*/u.exec(prose)[0].length; // "Fleet Expansion: ..." is a label, not two names
           for (const match of prose.matchAll(WORD)) {
             const word = match[0];
-            if (word.length < 4 || match.index < lead || !isCapitalised(word) || /^\p{Lu}+$/u.test(word) || PROSE_COMMON.has(word.toLowerCase()) || /(?:ing|tion|sion|ment|ness|ance|ence|ity|ism)$/i.test(word)) continue;
+            if (word.length < 3) continue;
+            if (/^\p{Ll}+$/u.test(word)) { touch(word).docLower++; continue; }
+            if (word.length < 4 || match.index < lead || !isCapitalised(word) || /^\p{Lu}+$/u.test(word) || PROSE_COMMON.has(word.toLowerCase()) || /(?:ing|tion|sion|ment|ness|ance|ence|ism)$/i.test(word)) continue;
             const before = prose.slice(0, match.index).trimEnd();
             if (!before || /[.!?:]$/.test(before)) continue;
-            touch(word).capMid++;
+            const entryFor = touch(word);
+            entryFor.capMid++;
+            if (phraseTokens.has(word)) entryFor.inPhrase++;
             capitalisedHere.add(word);
           }
         }
@@ -278,13 +313,21 @@ async function scanProject(root, { name = '', limits = {} } = {}) {
     const key = clean.toLowerCase();
     if (!ranked.has(key) || ranked.get(key).score < score) ranked.set(key, { term: clean, score, kind });
   };
+  const acceptedPhraseWords = new Set();
+  for (const [term, info] of phrases) {
+    const files = info.files.size;
+    if (info.kind === 'phrase' && files < 3) continue; // a Title Case pair seen in two files is a coincidence
+    offer(term, info.kind === 'glossary' ? 30 + files : info.kind === 'heading' ? 8 + Math.log2(files + 1) * 4 : 11 + Math.log2(files + 1) * 4.5, info.kind === 'phrase' ? 'phrase' : info.kind);
+    if (info.kind === 'phrase' || info.kind === 'glossary') for (const part of term.split(/\s+/)) acceptedPhraseWords.add(part.toLowerCase());
+  }
   for (const [token, info] of words) {
     if (COMMON.has(token.toLowerCase()) || isSecretShaped(token)) continue;
     const mixed = MIXED_CASE.test(token);
-    const lowerCount = words.get(token.toLowerCase())?.count || 0;
-    const acronym = /^[A-Z]{3,6}$/.test(token) && !ACRONYM_COMMON.has(token) && info.files >= 2 && info.count >= 4 && info.docAny >= 2 && lowerCount <= info.count * 0.1;
-    const proper = !mixed && !acronym && info.docFiles >= 3 && info.capMid >= 4 && lowerCount <= info.capMid * 0.25 && !/^[A-Z]+$/.test(token);
+    const docLower = words.get(token.toLowerCase())?.docLower || 0;
+    const acronym = /^[A-Z]{3,6}$/.test(token) && !ACRONYM_COMMON.has(token) && info.files >= 2 && info.count >= 4 && info.docAny >= 2 && docLower <= info.count * 0.1;
+    const proper = !mixed && !acronym && info.docFiles >= 3 && info.capMid >= 4 && docLower <= info.capMid * 0.4 && !/^[A-Z]+$/.test(token);
     if (!mixed && !acronym && !proper) continue;
+    if (proper && (PROJECT_GENERIC.has(token.toLowerCase()) || (acceptedPhraseWords.has(token.toLowerCase()) && info.inPhrase >= info.capMid * 0.75))) continue;
     if (mixed) {
       const pascal = /^[A-Z]/.test(token);
       const defined = info.declared || info.boost; // standard-library calls are used everywhere and defined nowhere in the project
@@ -294,23 +337,26 @@ async function scanProject(root, { name = '', limits = {} } = {}) {
       if (!pascal && subwords(token).every((part) => GENERIC_PARTS.has(part.toLowerCase()))) continue; // createdAt, openChat
       if (!pascal && info.files < 2 && info.docAny < 2) continue; // a helper used in a single file is nobody's vocabulary
     }
-    const evidence = (info.declared ? 5 : 0) + info.boost + info.files * 1.5 + Math.min(4, Math.log2(info.count + 1)) + (info.docAny >= 2 ? 2 : 0);
-    offer(token, proper ? 2 + info.docFiles * 1.5 : Math.min(evidence, 14) * (mixed && !/^[A-Z]/.test(token) ? 0.6 : 1), acronym ? 'acronym' : proper ? 'name' : 'identifier');
+    const evidence = (info.declared ? 4 : 0) + info.boost + info.files * 1.2 + Math.min(3, Math.log2(info.count + 1)) + (info.docAny >= 2 ? 2 : 0);
+    const score = proper
+      ? 10 + Math.log2(info.docFiles + 1) * 4 + Math.min(4, Math.log2(info.capMid + 1))
+      : acronym
+        ? 8 + Math.log2(info.docAny + 1) * 3 + Math.min(3, Math.log2(info.count + 1))
+        : Math.min(evidence, 11) * (mixed && !/^[A-Z]/.test(token) ? 0.65 : 1);
+    offer(token, score, acronym ? 'acronym' : proper ? 'name' : 'identifier');
   }
-  for (const [term, info] of phrases) {
-    const files = info.files.size;
-    if (info.kind === 'phrase' && files < 3) continue; // a Title Case pair seen in two files is a coincidence
-    offer(term, info.kind === 'glossary' ? 12 + files : info.kind === 'heading' ? 3 + files * 1.5 : 2 + files * 1.5, info.kind === 'phrase' ? 'phrase' : info.kind);
-  }
-  for (const part of components) offer(part, 7, 'component');
-  for (const word of dependencies.slice(0, max.dependencies)) offer(word, 6, 'dependency');
-  for (const manifest of manifestNames) offer(manifest, 9, 'name');
+  for (const part of components) offer(part, 10, 'component');
+  for (const word of dependencies.slice(0, max.dependencies)) offer(word, 9, 'dependency');
+  for (const manifest of manifestNames) offer(manifest, 14, 'name');
   const own = String(name || '').trim();
-  if (own) offer(own, 100, 'name');
+  if (own) {
+    offer(own, 100, 'name');
+    for (const brand of projectBrandWords(own)) offer(brand, 50, 'name');
+  }
 
-  // No kind may fill the list: identifiers are at most about half of it, so names, packages, folders and doc terms always get in.
+  // Keep identifiers bounded so spoken product names, doc phrases, packages and folders fill the top slots.
   const sorted = [...ranked.values()].sort((a, b) => b.score - a.score || a.term.localeCompare(b.term));
-  const identifierRoom = Math.ceil(max.terms * 0.55);
+  const identifierRoom = Math.ceil(max.terms * 0.35);
   let identifiers = 0;
   const ordered = [];
   for (const item of sorted) {
@@ -324,4 +370,4 @@ async function scanProject(root, { name = '', limits = {} } = {}) {
   return { terms: entries.map((entry) => entry.term), entries, stats };
 }
 
-module.exports = { scanProject, looksLikeTerm, SCAN };
+module.exports = { scanProject, looksLikeTerm, titleRuns, projectBrandWords, SCAN };

@@ -96,13 +96,14 @@ test('native terminal specs quote shims and offer Windows installs without WSL',
   assert.deepEqual(terminalSpec('gemini', '/home/me/.local/bin/agy', 'linux'), { shellPath: '/home/me/.local/bin/agy', shellArgs: [] }, 'sign-in is the bare CLI');
 });
 
-test('Antigravity signs in from its own terminal: the browser menu is chosen for you and the terminal closes once it works', async () => {
+test('an older Antigravity without a sign-in link signs in from its own terminal: the browser menu is chosen for you and the terminal closes once it works', async () => {
   const timers = [];
   const realSet = global.setTimeout;
   global.setTimeout = (fn) => { const t = { fn, unref() {} }; timers.push(t); return t; };
   try {
     const f = fixture({ enabled: ['gemini'] });
     f.paths.gemini = '/home/me/.local/bin/agy';
+    f.accounts.loginWithCode = async () => ({ ok: false, noLink: true }); // no `agy acp --login` in this version
     let signedIn = false; const sent = [];
     f.accounts.run = async () => (signedIn ? { ok: true, stdout: 'gemini-flash\tGemini Flash' } : { ok: false, stdout: '', stderr: 'Please sign in to view available models.' });
     await f.accounts.check();
@@ -345,6 +346,32 @@ test('a status check that timed out leaves no red ring and asks again; the real 
   accounts.dispose();
 });
 
+test('Antigravity only shows Sign in when the model-list check reports a login failure', async t => {
+  const f = fixture({ enabled: ['gemini'] });
+  t.after(() => f.accounts.dispose());
+  f.paths.gemini = '/usr/bin/agy';
+  const probeError = { ok: false, code: 1, stderr: 'Error loading models: service unavailable' };
+  let result = probeError;
+  f.accounts.run = async () => result;
+
+  assert.equal(await f.accounts.verify('gemini'), 'unknown');
+  assert.equal(f.accounts.fault('gemini'), null);
+  assert.ok(f.accounts.recheckTimer, 'pre-send status checks arrange a retry too');
+  result = { ok: true, code: 0, stdout: 'gemini-flash\tGemini Flash' };
+  assert.equal(await f.accounts.verify('gemini'), 'ready');
+  result = probeError;
+  assert.equal(await f.accounts.verify('gemini'), 'unknown');
+  assert.equal(f.accounts.auth.gemini, 'ready', 'the last known sign-in stays visible');
+  assert.equal(f.accounts.fault('gemini'), null);
+
+  result = { ok: false, code: 1, stderr: 'Error: Please sign in to view available models. Launch the CLI without arguments to sign in.' };
+  assert.equal(await f.accounts.verify('gemini'), 'signin');
+  assert.equal(f.accounts.fault('gemini').action, 'fixCli');
+  result = probeError;
+  assert.equal(await f.accounts.verify('gemini'), 'unknown');
+  assert.equal(f.accounts.fault('gemini').kind, 'signin', 'a failed check cannot clear a known sign-out');
+});
+
 test('a CLI that was fine stays fine through a busy check, and a signed-out one stays signed out', async () => {
   const accounts = busyFixture([OK]);
   await accounts.check();
@@ -380,4 +407,109 @@ test('the wait between rechecks grows and holds at the last one', () => {
   try { for (let i = 0; i < 5; i++) { accounts.recheckTimer = null; accounts.scheduleRecheck(); } } finally { global.setTimeout = real; }
   assert.deepEqual(waits, [1, 2, 3, 3, 3]);
   accounts.dispose();
+});
+
+test('Antigravity signs in without a terminal: the link comes up, Settings shows the code field, the pasted code goes to agy acp --login', async () => {
+  const f = fixture({ enabled: ['gemini'] });
+  f.paths.gemini = '/home/me/.local/bin/agy';
+  let signedIn = false, shown = 0, signed = 0, faultAtSignedIn = 'unset', finish;
+  const calls = [], codes = [];
+  f.accounts.run = async () => (signedIn ? { ok: true, stdout: 'gemini-flash\tGemini Flash' } : { ok: false, stdout: '', stderr: 'Please sign in to view available models.' });
+  f.accounts.onLoginShown = () => { shown++; };
+  f.accounts.onSignedIn = () => { signed++; faultAtSignedIn = f.accounts.fault('gemini'); };
+  f.accounts.loginWithCode = async (options) => {
+    calls.push(options);
+    const code = await options.askCode('https://accounts.google.com/o/oauth2/auth?x=1');
+    codes.push(code);
+    return new Promise((resolve) => { finish = () => { signedIn = code === '4/0Acode'; resolve({ ok: signedIn }); }; });
+  };
+  await f.accounts.check();
+  await f.accounts.connect('gemini', { force: true }); // returns once the link is up: an account switch never waits on you
+  assert.deepEqual(calls[0].args, ['acp', '--login']);
+  assert.equal(calls[0].openUrl, undefined, 'agy opens the page itself; Clanker does not open it a second time');
+  assert.equal(shown, 1, 'the code field is brought up');
+  let snap = f.accounts.snapshot().providers.gemini;
+  assert.deepEqual(snap.login, { stage: 'waiting', url: 'https://accounts.google.com/o/oauth2/auth?x=1', error: '' });
+  assert.equal(snap.settingUp, true);
+  await f.accounts.connect('gemini', { force: true });
+  assert.equal(calls.length, 1, 'pressing Sign in again shows the same field instead of a second sign-in');
+  assert.equal(shown, 2);
+  assert.equal(f.accounts.submitLoginCode('gemini', '  4/0Acode '), true);
+  assert.equal(f.accounts.snapshot().providers.gemini.login.stage, 'verifying');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(codes, ['4/0Acode']);
+  finish();
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  snap = f.accounts.snapshot().providers.gemini;
+  assert.equal(snap.login, null);
+  assert.equal(snap.usagePending, true, 'the ring spins until the first usage reading');
+  assert.equal(typeof f.accounts.usagePending.get('gemini'), 'number');
+  assert.equal(signed, 1, 'usage is fetched right away');
+  assert.equal(faultAtSignedIn, null, 'fault clears immediately on sign-in, before verify finishes');
+  assert.equal(f.accounts.fault('gemini'), null);
+  assert.equal(f.terminals.length, 0, 'no setup terminal');
+  f.accounts.usageArrived('gemini');
+  assert.equal(f.accounts.snapshot().providers.gemini.usagePending, false);
+  let ran = 0;
+  f.accounts.run = async () => { ran++; return { ok: false, stdout: '', stderr: '' }; };
+  await f.accounts.accountChanged('gemini', { signedOut: true });
+  assert.equal(ran, 0, 'a brand-new account skips the multi-CLI check');
+  assert.equal(f.accounts.auth.gemini, 'signin');
+  f.accounts.dispose();
+});
+
+test('a rejected code stays on the card with Try again; Cancel, a switch of account, or "ask before opening" declined end it quietly', async () => {
+  const f = fixture({ enabled: ['gemini'] });
+  f.paths.gemini = '/home/me/.local/bin/agy';
+  f.accounts.run = async () => ({ ok: false, stdout: '', stderr: 'Please sign in to view available models.' });
+  await f.accounts.check();
+  f.accounts.loginWithCode = async ({ askCode }) => { await askCode('https://accounts.google.com/x'); return { ok: false, error: 'couldn\'t log in: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."' }; };
+  await f.accounts.connect('gemini', { force: true });
+  f.accounts.submitLoginCode('gemini', 'bad');
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  const failed = f.accounts.snapshot().providers.gemini.login;
+  assert.equal(failed.stage, 'failed');
+  assert.match(failed.error, /Malformed auth code/);
+  assert.equal(f.accounts.snapshot().providers.gemini.settingUp, false);
+  let ended = null;
+  f.accounts.loginWithCode = async ({ askCode }) => { const code = await askCode('https://accounts.google.com/y'); ended = code; return { ok: false, cancelled: true }; };
+  await f.accounts.connect('gemini', { force: true }); // Try again starts a fresh sign-in
+  assert.equal(f.accounts.snapshot().providers.gemini.login.stage, 'waiting');
+  f.accounts.cancelLogin('gemini');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ended, '', 'the CLI is told to stop');
+  assert.equal(f.accounts.snapshot().providers.gemini.login, null);
+  await f.accounts.connect('gemini', { force: true });
+  await f.accounts.accountChanged('gemini');
+  assert.equal(f.accounts.snapshot().providers.gemini.login, null, 'a sign-in belongs to the account that was active');
+  let started = 0;
+  f.accounts.confirmOpen = async () => false;
+  f.accounts.loginWithCode = async () => { started++; return { ok: true }; };
+  await f.accounts.connect('gemini', { force: true });
+  assert.equal(started, 0, 'declined: agy is not started, so no page opens');
+  assert.equal(f.terminals.length, 0);
+});
+
+test('paste login: reads the link, writes the code, reports agy\'s own failure line, and falls back when no link appears', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { pasteLogin } = require('../lib/paste-login');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-paste-login-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cli = path.join(dir, 'fake-agy.js');
+  fs.writeFileSync(cli, `const mode = process.argv[2];
+if (mode === 'nolink') { console.log('flag provided but not defined: -login'); process.exit(2); }
+console.log('Open this link in a browser to log in with Google:\\n\\n  https://accounts.google.com/o/oauth2/auth?client_id=x&state=y\\n');
+console.log('Then paste the authorization code, or the full URL of the page you land on, and press Enter:');
+process.stdin.once('data', (d) => { const code = String(d).trim(); if (code === 'good') { console.log('Logged in.'); process.exit(0); } console.log('couldn\\'t log in: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."'); process.exit(1); });`);
+  const run = (mode, code) => { const opened = []; return pasteLogin({ file: process.execPath, args: [cli, mode], openUrl: (url) => opened.push(url), askCode: async (url) => { assert.equal(opened[0], url); return code; } }).then((result) => ({ result, opened })); };
+  const good = await run('ok', 'good');
+  assert.deepEqual(good.result, { ok: true });
+  assert.equal(good.opened[0], 'https://accounts.google.com/o/oauth2/auth?client_id=x&state=y');
+  const bad = await run('ok', 'nope');
+  assert.equal(bad.result.ok, false);
+  assert.match(bad.result.error, /^couldn't log in: .*Malformed auth code/);
+  assert.deepEqual((await run('ok', '')).result, { ok: false, cancelled: true });
+  const old = await run('nolink', 'good');
+  assert.equal(old.result.noLink, true);
+  assert.equal(old.opened.length, 0);
 });

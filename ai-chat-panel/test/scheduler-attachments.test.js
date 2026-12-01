@@ -203,3 +203,38 @@ test('a file the OS briefly refuses (EPERM) neither blocks loading nor loses the
   assert.equal(JSON.parse(fs.readFileSync(path.join(options.sessionDir, 'scheduler-queue.json'), 'utf8'))[0].prompt, 'Survive');
   assert.deepEqual(fs.readdirSync(options.sessionDir).filter(name => name.endsWith('.tmp')), [], 'no stray temporary file is left behind');
 });
+
+test('finished prompts stay finished after storage cleanup removes their staged attachments', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-finished-staging-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const options = { workspaceDir: root, sessionDir: path.join(root, 'session') };
+  const file = path.join(root, 'shot.png'); fs.writeFileSync(file, 'png');
+  const queue = new SchedulerQueue(options);
+  const base = { model: 'claude', chatId: 'chat', dispatchTrigger: 'fixed-time', dispatchTime: '2020-01-01T00:00:00.000Z' };
+  const done = await queue.enqueue({ ...base, prompt: 'Done' }, [file]);
+  const cancelled = await queue.enqueue({ ...base, prompt: 'Cancelled' }, [file]);
+  const pending = await queue.enqueue({ ...base, prompt: 'Pending' }, [file]);
+  await queue.markCompleted(done.id, 'ok');
+  await queue.update(cancelled.id, task => { task.status = 'cancelled'; });
+  fs.rmSync(path.join(options.sessionDir, 'scheduler'), { recursive: true, force: true });
+  const statuses = Object.fromEntries((await new SchedulerQueue(options).getQueue()).map(task => [task.prompt, task.status]));
+  assert.deepEqual(statuses, { Done: 'done', Cancelled: 'cancelled', Pending: 'attachment-missing' });
+});
+
+test('a new limit revives an interrupted Continue instead of reporting it as scheduled', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-continue-revive-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const options = { workspaceDir: root, sessionDir: path.join(root, 'session') };
+  const base = { model: 'codex', chatId: 'chat', prompt: 'continue', dispatchTrigger: 'quota-reset' };
+  const first = await new SchedulerQueue(options).enqueue({ ...base, notBefore: '2020-01-01T00:00:00.000Z' });
+  await new SchedulerQueue(options).markDispatched(first.id);
+  const reloaded = new SchedulerQueue(options);
+  assert.equal((await reloaded.getQueue())[0].status, 'interrupted');
+  const again = await reloaded.enqueue({ ...base, notBefore: '2099-01-01T00:00:00.000Z' });
+  const tasks = await new SchedulerQueue(options).getQueue();
+  assert.equal(again.id, first.id);
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].status, 'pending');
+  assert.equal(tasks[0].notBefore, '2099-01-01T00:00:00.000Z');
+  assert.equal(tasks[0].interruptedReason, undefined);
+});

@@ -29,3 +29,24 @@ test('dictionary write failures reach the caller', () => {
     assert.throws(() => addTerm({ dictionaryFile: blocked }, 'Tecnomatix'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a pasted link never teaches the dictionary, in a corrected draft or a typed message', () => {
+  const { learnedTerms } = require('../lib/voice-learn');
+  const link = 'https://github.com/acme-corp/retry-worker/pull/4821?diff=split www.fabrikam-cloud.de/docs/BackoffGuide mail@northwind-robotics.com';
+  assert.deepEqual(learnedTerms('check the backoff', `check the backoff ${link}`), []);
+  assert.deepEqual(learnedTerms('see tech no matrix', `see Tecnomatix ${link}`), ['Tecnomatix']);
+});
+
+test('voice dictionary: terms are added once, listed when enabled, and merged without repeats', async () => {
+  const dictionary = require('../lib/voice-dictionary.js');
+  const dictionaryFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-dict-')), 'dict.json');
+  assert.deepEqual(dictionary.listEnabledTerms({ dictionaryFile }), [], 'a missing file is an empty dictionary');
+  dictionary.addTerm({ dictionaryFile }, 'Tecnomatix');
+  dictionary.addTerm({ dictionaryFile }, 'tecnomatix ');
+  assert.deepEqual(dictionary.listEnabledTerms({ dictionaryFile }), ['Tecnomatix']);
+  assert.throws(() => dictionary.addTerm({ dictionaryFile }, ''), /empty/);
+  assert.throws(() => dictionary.addTerm({ dictionaryFile }, 'x'.repeat(61)), /60/);
+  process.env.OPENWHISPR_DB_PATH = path.join(os.tmpdir(), 'no-such-openwhispr.db');
+  assert.deepEqual(await dictionary.vocabulary({ dictionaryFile }), ['Tecnomatix']);
+  delete process.env.OPENWHISPR_DB_PATH;
+});

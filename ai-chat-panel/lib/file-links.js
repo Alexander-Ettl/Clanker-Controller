@@ -3,26 +3,62 @@
 // Agents often name a file relative to the folder they were working in, not the project root, so a plain join(root, ref)
 // misses. When it does, the project's own file list is searched for the reference as a path suffix.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { projectFiles } = require('./projects');
 
 const LIST_TTL_MS = 30000;
 const LIST_LIMIT = 20000;
 const lists = new Map();
+const deepLists = new Map();
+const DEEP_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target']);
+
+/** Fallback project walk that includes build/output folders (out/, dist/, build/) skipped by the @-mention picker. */
+async function allProjectEntries(root, limit = LIST_LIMIT) {
+  const files = [], dirs = [], pending = [''];
+  while (pending.length && files.length + dirs.length < limit) {
+    const relative = pending.pop();
+    try {
+      const directory = await fs.promises.opendir(path.join(root, relative));
+      for await (const entry of directory) {
+        if (DEEP_SKIP.has(entry.name)) continue;
+        const target = path.join(relative, entry.name);
+        const posix = target.split(path.sep).join('/');
+        if (entry.isDirectory()) {
+          dirs.push(posix);
+          pending.push(target);
+        } else if (entry.isFile()) {
+          files.push(posix);
+        }
+        if (files.length + dirs.length >= limit) break;
+      }
+    } catch { /* skip unreadable folders */ }
+  }
+  return { files: files.sort(), dirs: dirs.sort() };
+}
+async function allProjectFiles(root, limit = LIST_LIMIT) {
+  return (await allProjectEntries(root, limit)).files;
+}
 
 /** The project's files, remembered for a moment so a few clicks in a row walk the folder once. `fresh`: walk it now. */
-async function cachedFiles(root, list = projectFiles, fresh = false) {
-  const hit = lists.get(root);
+async function cachedFiles(cache, root, list = projectFiles, fresh = false) {
+  const hit = cache.get(root);
   if (!fresh && hit && Date.now() - hit.at < LIST_TTL_MS) return { files: hit.files, remembered: true };
   const files = await list(root, LIST_LIMIT);
-  lists.set(root, { at: Date.now(), files });
+  cache.set(root, { at: Date.now(), files });
   return { files, remembered: false };
 }
 
 function clean(ref) {
-  let target = String(ref || '').replace(/^file:\/\/\/?/i, '');
+  let target = String(ref || '').trim();
+  if (/^file:\/\//i.test(target)) {
+    target = target.replace(/^file:\/\/(?:localhost)?/i, '');
+    if (target.startsWith('/')) target = target.replace(/^\/+/, '/');
+  }
   try { target = decodeURIComponent(target); } catch { /* keep as written */ }
   if (/^\/[a-z]:/i.test(target)) target = target.slice(1);
+  if (/^~(?:[\\/]|$)/.test(target)) target = path.join(os.homedir(), target.slice(1).replace(/^[\\/]+/, ''));
+  target = target.replace(/#L?\d+(?:-L?\d+)?$/i, '').replace(/(?<=[^\\/:]):\d+(?::\d+)?$/, '');
   return target;
 }
 
@@ -35,16 +71,47 @@ async function resolveFileRef(ref, root, { list = projectFiles, exists = fs.exis
   const target = clean(ref);
   if (!target) return null;
   if (path.isAbsolute(target)) return exists(target) ? path.normalize(target) : null;
-  const direct = path.join(root, target);
-  if (exists(direct)) return direct;
+  const normalized = process.platform !== 'win32' ? target.replaceAll('\\', '/') : target;
+  if (root) {
+    const direct = path.join(root, normalized);
+    if (exists(direct)) return path.normalize(direct);
+  }
+  // Recover POSIX absolute paths whose leading '/' was omitted (e.g. "home/user/project/file.html").
+  if (process.platform !== 'win32' && !normalized.startsWith('.') && exists('/' + normalized)) return path.normalize('/' + normalized);
   const wanted = target.split(/[\\/]+/).filter((part) => part && part !== '.');
   if (!wanted.length || wanted.includes('..') || !root) return null;
+  const rootPrefix = path.resolve(root).split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
+  if (rootPrefix) {
+    const rootParts = rootPrefix.split('/');
+    for (let i = 0; i < rootParts.length; i++) {
+      const suffix = rootParts.slice(i);
+      if (wanted.length > suffix.length && suffix.every((part, j) => wanted[j].toLowerCase() === part)) {
+        const candidate = path.join(root, ...wanted.slice(suffix.length));
+        if (exists(candidate)) return path.normalize(candidate);
+      }
+    }
+  }
   const tail = wanted.join('/').toLowerCase();
-  const find = (files) => files.filter((file) => { const lower = file.toLowerCase(); return lower === tail || lower.endsWith(`/${tail}`); });
-  const listed = await cachedFiles(root, list);
-  let matches = find(listed.files);
+  const find = (files) => files.filter((file) => {
+    const lower = file.toLowerCase();
+    const full = rootPrefix ? `${rootPrefix}/${lower}` : lower;
+    return lower === tail || lower.endsWith(`/${tail}`) || full === tail || full.endsWith(`/${tail}`);
+  });
+  const wantsDir = /[\\/]$/.test(target);
+  const listed = await cachedFiles(lists, root, list);
+  let matches = wantsDir ? [] : find(listed.files);
   // A miss against a remembered list may be a file written since: walk the folder again once before giving up.
-  if (!matches.length && listed.remembered) matches = find((await cachedFiles(root, list, true)).files);
+  if (!matches.length && !wantsDir && listed.remembered) matches = find((await cachedFiles(lists, root, list, true)).files);
+  if (!matches.length && list === projectFiles) {
+    if (wantsDir) {
+      const walked = await allProjectEntries(root);
+      matches = find(walked.dirs);
+    } else {
+      const deep = await cachedFiles(deepLists, root, allProjectFiles);
+      matches = find(deep.files);
+      if (!matches.length && deep.remembered) matches = find((await cachedFiles(deepLists, root, allProjectFiles, true)).files);
+    }
+  }
   if (!matches.length) return null;
   const stamped = matches.map((file) => { const full = path.join(root, file); let at = 0; try { at = mtime(full); } catch { /* vanished since the listing */ } return { full, at }; });
   stamped.sort((a, b) => b.at - a.at || a.full.length - b.full.length || (a.full < b.full ? -1 : 1));
@@ -52,6 +119,6 @@ async function resolveFileRef(ref, root, { list = projectFiles, exists = fs.exis
 }
 
 /** Forget remembered file lists (tests, or after the project folder changed). */
-function clearFileListCache() { lists.clear(); }
+function clearFileListCache() { lists.clear(); deepLists.clear(); }
 
 module.exports = { resolveFileRef, clearFileListCache };

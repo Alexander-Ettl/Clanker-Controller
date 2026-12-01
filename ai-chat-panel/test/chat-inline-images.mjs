@@ -38,11 +38,18 @@ try {
   });
   await page.addInitScript(({ beforeUri, afterUri, shotUri }) => {
     window.sent = [];
+    window.__holdPreviews = true;
+    window.__heldPreviews = [];
+    window.__releasePreviews = () => {
+      window.__holdPreviews = false;
+      const queued = window.__heldPreviews.splice(0);
+      for (const fn of queued) fn();
+    };
     window.acquireVsCodeApi = () => ({
       postMessage(message) {
         window.sent.push(message);
         if (message.type === 'previewFile') {
-          setTimeout(() => {
+          const respond = () => setTimeout(() => {
             if (message.path.includes('missing')) {
               window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId: message.requestId, path: message.path, error: 'File not found' } }));
               return;
@@ -50,6 +57,8 @@ try {
             const uri = message.path.includes('before') ? beforeUri : message.path.includes('after') ? afterUri : shotUri;
             window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId: message.requestId, path: message.path, uri, name: message.path.split('/').pop() } }));
           }, 10);
+          if (window.__holdPreviews) window.__heldPreviews.push(respond);
+          else respond();
         }
       },
       getState: () => ({}),
@@ -70,6 +79,7 @@ try {
     'Here is the before-and-after comparison:',
     '',
     '![Before](out/before.png)',
+    '',
     '![After](out/after.png)',
     '',
     'Also tried ![Missing](out/missing.png).',
@@ -93,6 +103,13 @@ try {
     },
   });
 
+  // Both explicit and auto-embedded images reserve visible skeleton height before filePreview resolves.
+  await page.locator('.chat-image-gallery .chat-image-card.is-loading').first().waitFor({ state: 'visible' });
+  const skeletonHeights = await page.evaluate(() => [...document.querySelectorAll('.chat-image-card.is-loading:not([hidden])')].map((el) => Math.round(el.getBoundingClientRect().height)));
+  assert.ok(skeletonHeights.length >= 6, `expected explicit + auto skeleton cards before preview loads, got ${skeletonHeights.length}`);
+  assert.ok(skeletonHeights.every((h) => h >= 180), `skeleton cards should reserve realistic height, got ${skeletonHeights.join(',')}`);
+  await page.evaluate(() => window.__releasePreviews());
+
   await page.locator('.chat-image-card.is-ready').first().waitFor();
   await page.waitForTimeout(120);
 
@@ -101,6 +118,17 @@ try {
   const explicitGrid = firstMsg.locator('.chat-image-grid[data-inline-images="explicit"]');
   assert.equal(await explicitGrid.getAttribute('data-count'), '2', 'before/after sit in a 2-image side-by-side grid');
   assert.equal(await explicitGrid.locator('.chat-image-card.is-ready').count(), 2);
+
+  for (const width of [420, 820]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.waitForFunction(() => {
+      const images = [...document.querySelectorAll('[data-inline-images="explicit"] .chat-image-stage img')].slice(0, 2);
+      if (images.length !== 2) return false;
+      const [left, right] = images.map(img => img.getBoundingClientRect());
+      return left.top === right.top && left.right <= right.left && images.every(img =>
+        Math.abs(img.clientHeight - img.clientWidth * img.naturalHeight / img.naturalWidth) < 1);
+    });
+  }
 
   // Click the pop-out button on Before -> opens in VS Code without opening lightbox.
   await explicitGrid.locator('.chat-image-card').first().locator('.chat-image-popout').click();

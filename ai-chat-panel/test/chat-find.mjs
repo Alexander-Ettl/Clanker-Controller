@@ -15,13 +15,15 @@ for (let turn = 0; turn < 60; turn++) {
   messages.push({ role: 'user', text: turn === 5 ? 'Tell me about the **zebra** crossing.' : `Question ${turn}${turn % 7 === 0 ? ' about kiwi' : ''}?`, at: new Date(Date.UTC(2026, 2, 1, 8, turn)).toISOString() });
   messages.push({ role: 'assistant', agent: 'claude', text: `Answer ${turn}.\n\n${turn % 7 === 0 ? 'A Kiwi is a bird; kiwi is also a fruit.' : 'Nothing special here.'}\n\n${'Filler line for height. '.repeat(12)}` });
 }
+messages.push({ role: 'assistant', agent: 'claude', text: 'Played [fingerprint-success.wav](/home/a/sounds/fingerprint-success.wav).' });
+messages.push({ role: 'tool', event: { name: 'shell', command: 'ls sounds', toolId: 'ls-sounds', output: 'beep.wav\nnotes.txt' }, offset: 0, done: true });
 const finder = new ChatFind();
 
 export async function chatFindCheck(page, { quiet = false, appearance = 'clanker' } = {}) {
   const chat = { id: 'find-chat', modelId: 'claude-sonnet-5-5-high', ...historyPage(messages), messages: historyPage(messages).messages };
   await page.exposeFunction('__findHost', async (message) => {
     let reply = null;
-    if (message.type === 'findInChat') reply = { type: 'findResults', chatId: 'find-chat', requestId: message.requestId, turns: finder.find(messages, message.query) };
+    if (message.type === 'findInChat') reply = { type: 'findResults', chatId: 'find-chat', requestId: message.requestId, turns: finder.find(messages, message.query, { repliesOnly: Boolean(message.repliesOnly) }) };
     if (message.type === 'requestChatHistory') {
       const after = Number.isSafeInteger(message.after) && message.after >= 0 && message.after < message.before ? message.after : 0;
       const range = Number.isSafeInteger(message.fromTurn)
@@ -163,6 +165,37 @@ export async function chatFindCheck(page, { quiet = false, appearance = 'clanker
   assert.equal(requests.length - before, 1, `exactly one windowed load for the far match (${requests.length - before})`);
   assert.ok(requests.some((m) => m.fromTurn === 5));
   assert.ok(await loadedTurns() < 30, 'far match did not render the entire chat');
+
+  // File badges and tool output are searchable: the file name on a badge and a line in a step's output.
+  await page.locator('.chat-find-input').fill('.wav');
+  await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent === '1 of 2');
+  if (process.env.CHAT_FIND_SHOT) {
+    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}-all.png` });
+    await page.locator('.turn').last().screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}.png` });
+  }
+  const wavHits = await page.evaluate(() => [...CSS.highlights.get('chat-find'), ...CSS.highlights.get('chat-find-current')]
+    .map((r) => r.startContainer.parentElement.closest('.file-badge, .tool-card') ? 'found' : 'other'));
+  assert.deepEqual(wavHits, ['found', 'found'], 'the badge and the tool output both match');
+
+  // Replies filter excludes tool output, user prompts, and thoughts: only the assistant reply match stays.
+  const filterBtn = page.locator('.chat-find [data-find="replies"]');
+  await filterBtn.click();
+  assert.equal(await filterBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement?.className), 'chat-find-input', 'toggling filter keeps focus in input');
+  await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent === '1 of 1');
+  if (process.env.CHAT_FIND_SHOT) {
+    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}-replies.png` });
+    await page.evaluate(() => document.body.classList.add('vscode-light'));
+    await page.waitForTimeout(80);
+    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}-replies-light.png` });
+    await page.evaluate(() => document.body.classList.remove('vscode-light'));
+  }
+  // A phrase only in a user prompt ("zebra") has no matches when Replies filter is on, then reappears when toggled off.
+  await page.locator('.chat-find-input').fill('zebra');
+  await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent === 'No results');
+  await filterBtn.click();
+  assert.equal(await filterBtn.getAttribute('aria-pressed'), 'false');
+  await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent === '1 of 1');
 
   // Nothing found says so; Esc closes and clears every highlight.
   await page.locator('.chat-find-input').fill('no such phrase anywhere');

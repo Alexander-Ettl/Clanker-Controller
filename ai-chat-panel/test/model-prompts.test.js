@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { withPrompt, promptFor, permissionFor, modelRows, retiredPrompts, appendInstructions, MAX_PROMPT } = require('../media/model-prompts.js');
+const { withPrompt, promptFor, permissionFor, modelRows, retiredPrompts, appendInstructions, resolveSystemPrompt, DEFAULT_SYSTEM_PROMPT, MAX_PROMPT } = require('../media/model-prompts.js');
 
 const catalog = [
   { id: 'claude-sonnet-5-5-high', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', label: 'Claude Sonnet 5.5 High' },
@@ -75,9 +75,20 @@ test('retiredPrompts: the prompts of models that left the catalog', () => {
   assert.deepEqual(retiredPrompts(prompts, catalog), [{ model: 'claude-sonnet-5-4', text: 'b', label: 'Sonnet 5.4' }]);
 });
 
-test('appendInstructions: your text, the model prompt, then Auto-Verify last; missing parts leave no gaps', () => {
+test('appendInstructions: your text, optional system prompt, model prompt, then Auto-Verify last', () => {
   assert.equal(appendInstructions('Fix it', { modelPrompt: 'Render designs.', verify: '[Auto-Verify] run tests' }), 'Fix it\n\nRender designs.\n\n[Auto-Verify] run tests');
+  assert.equal(appendInstructions('Fix it', { systemPrompt: 'Crop screenshots.', modelPrompt: 'Render designs.', verify: '[Auto-Verify] run tests' }), 'Fix it\n\nCrop screenshots.\n\nRender designs.\n\n[Auto-Verify] run tests');
+  assert.equal(appendInstructions('Fix it', { systemPrompt: 'Crop screenshots.' }), 'Fix it\n\nCrop screenshots.');
   assert.equal(appendInstructions('Fix it', { verify: '[Auto-Verify] x' }), 'Fix it\n\n[Auto-Verify] x');
   assert.equal(appendInstructions('Fix it', { modelPrompt: 'Render.' }), 'Fix it\n\nRender.');
   assert.equal(appendInstructions('Fix it'), 'Fix it');
+});
+
+test('resolveSystemPrompt: on by default with built-in prompt, customizable, and silent when off', () => {
+  assert.equal(resolveSystemPrompt(), DEFAULT_SYSTEM_PROMPT);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /tightly cropped screenshot/i);
+  assert.equal(resolveSystemPrompt({ enabled: true, text: '' }), DEFAULT_SYSTEM_PROMPT);
+  assert.equal(resolveSystemPrompt({ enabled: true, text: '  Custom guidance.  ' }), 'Custom guidance.');
+  assert.equal(resolveSystemPrompt({ enabled: false, text: 'Custom guidance.' }), '');
+  assert.equal(resolveSystemPrompt({ enabled: false }), '');
 });

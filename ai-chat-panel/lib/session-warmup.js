@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { run, shimmed } = require('./loop-exec.js');
 const { cliTelemetry } = require('./cli-telemetry.js');
+const { accountEnv } = require('./gemini-accounts.js');
 const { fromRateLimitEvent } = require('./claude-usage.js');
 const { usageTotal } = require('./investigation-runner.js');
 
@@ -43,12 +44,10 @@ function commandFor(agent, entry, binary, { lean = true } = {}) {
       ...(lean ? ['--tools', '', '--system-prompt', 'Reply with only the number the user asks for.', '--no-session-persistence', '--disable-slash-commands', '--setting-sources', 'local', '--strict-mcp-config'] : [])] };
   }
   if (agent === 'codex') {
-    // No --ephemeral: Codex's quota is read from its session logs (quota-sources.js), so a ping that leaves none starts the
-    // window without Clanker ever seeing it, and the ring keeps showing no window running.
-    return { command, env, input: `${PROMPT}\n`, args: [...args, 'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...cliTelemetry(agent).args, '--model', entry.model, ...(entry.effort ? ['-c', `model_reasoning_effort="${entry.effort}"`] : []), '-'] };
+    return { command, env: { ...env, ...accountEnv(agent) }, input: `${PROMPT}\n`, args: [...args, 'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...cliTelemetry(agent).args, '--model', entry.model, ...(entry.effort ? ['-c', `model_reasoning_effort="${entry.effort}"`] : []), '-'] };
   }
   const telemetry = cliTelemetry(agent);
-  return { command, env: { ...env, ...telemetry.env }, input: JSON.stringify({ event: 'user', message: { content: PROMPT } }) + '\n', args: [...args, ...telemetry.args, '--model', entry.model, '--mode', 'plan', '--sandbox', '--disable-slash-commands',
+  return { command, env: { ...env, ...telemetry.env, ...accountEnv(agent) }, input: JSON.stringify({ event: 'user', message: { content: PROMPT } }) + '\n', args: [...args, ...telemetry.args, '--model', entry.model, '--mode', 'plan', '--sandbox', '--disable-slash-commands',
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', `${TIMEOUT_MS / 1000}s`] };
 }
 
@@ -91,8 +90,9 @@ class SessionWarmup {
    * readQuotas() -> shaped quotas        record(agent, windows) learns a reading
    * store { get, set } keeps { [agent]: result with `next`, the time it is due again }   execute(command, args, options) runs a child (swapped in tests)
    */
-  constructor({ getConfig, models, agents, locate, hasScheduled = async () => false, subscription = () => true, readQuotas, record = () => {}, store, execute = run, now = () => new Date(), onChange = () => {}, tickMs = TICK_MS, tmpdir = os.tmpdir() }) {
-    Object.assign(this, { getConfig, models, agents, locate, hasScheduled, subscription, readQuotas, record, store, execute, now, onChange, tickMs, tmpdir });
+  constructor({ getConfig, models, agents, locate, hasScheduled = async () => false, waitForUpdate, subscription = () => true, readQuotas, record = () => {}, store, execute = run, now = () => new Date(), onChange = () => {}, tickMs = TICK_MS, tmpdir = os.tmpdir() }) {
+    Object.assign(this, { getConfig, models, agents, locate, hasScheduled, waitForUpdate, subscription, readQuotas, record, store, execute, now, onChange, tickMs, tmpdir });
+    this.activeAgent = null;
     this.busy = false; this.timer = null; this.disposed = false;
   }
 
@@ -134,13 +134,17 @@ class SessionWarmup {
         }
         const retry = state[key]?.status === 'failed' && state[key].attempts < MAX_ATTEMPTS;
         const attempts = retry ? state[key].attempts + 1 : 1;
-        const result = await this.ping(agent, entry, binary);
+        this.activeAgent = agent;
+        const update = this.waitForUpdate?.(agent);
+        if (update) await update;
+        const result = await this.ping(agent, entry, update ? this.locate(agent) || binary : binary);
+        this.activeAgent = null;
         state[key] = { attempts, ...result, next: result.at + (result.status === 'failed' && attempts < MAX_ATTEMPTS ? RETRY_MS : windowMs) };
         pinged.push(key);
         await this.store.set({ ...state }); this.onChange();
       }
       await this.store.set({ ...state }); this.onChange();
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.activeAgent = null; }
     return pinged;
   }
 

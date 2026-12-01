@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { ChatRecovery } = require('../lib/chat-recovery.js');
 const { ChatStore } = require('../lib/chat-store.js');
+const { readMarkup, writeMarkup } = require('../lib/markup.js');
 const { ProjectRegistry } = require('../lib/projects.js');
 
 function fixture(t) {
@@ -96,4 +97,61 @@ test('uses the previous recovery generation when the live and newest backup are 
   fs.writeFileSync(recovery.file(file), 'truncated backup');
   assert.equal(open().store.load(chat.id).messages[0].text, 'Earlier discussion');
   assert.equal(open().store.load(chat.id).messages.length, 1);
+});
+
+test('restores marked draft attachments and their staged originals after session loss', async t => {
+  const { root, session, archive, open } = fixture(t);
+  const { recovery, store } = open();
+  const folder = path.join(session, 'projects', 'p', 'attachments');
+  fs.mkdirSync(folder, { recursive: true });
+  const original = path.join(folder, 'original.pdf');
+  const flattened = path.join(folder, 'marked.png');
+  const external = path.join(root, 'outside.pdf');
+  const externalMark = path.join(folder, 'external-mark.png');
+  const dir = path.join(folder, 'directory');
+  const dirMark = path.join(folder, 'directory-mark.png');
+  fs.mkdirSync(dir);
+  for (const file of [original, flattened, external, externalMark, dirMark]) fs.writeFileSync(file, path.basename(file));
+  const marks = { width: 100, height: 100, page: 2, items: [{ kind: 'text', text: 'annotation', x: 2, y: 3 }] };
+  const expected = writeMarkup(flattened, original, marks);
+  writeMarkup(externalMark, external, marks);
+  writeMarkup(dirMark, dir, marks);
+  const draftAttachments = [flattened, externalMark, dirMark];
+  const chat = store.save({ ...store.create(), draftAttachments });
+  await recovery.flush();
+  assert.deepEqual(fs.readdirSync(path.join(archive, 'projects', 'p', 'attachments')).sort(), [
+    'directory-mark.png', 'directory-mark.png.markup.json', 'external-mark.png', 'external-mark.png.markup.json',
+    'marked.png', 'marked.png.markup.json', 'original.pdf',
+  ]);
+
+  fs.renameSync(session, path.join(root, 'lost-session'));
+  assert.deepEqual(open().store.load(chat.id).draftAttachments, draftAttachments);
+  assert.equal(fs.readFileSync(flattened, 'utf8'), 'marked.png');
+  assert.deepEqual(readMarkup(flattened), expected);
+  assert.equal(fs.readFileSync(original, 'utf8'), 'original.pdf');
+});
+
+test('an in-flight archive write cannot publish a chat after deletion', async t => {
+  const { open } = fixture(t);
+  const { recovery, store } = open();
+  const chat = store.save({ ...store.create(), draft: 'Delete before archive publication' });
+  const file = store.fileFor(chat.id);
+  const archive = recovery.file(file);
+  const staged = Promise.withResolvers(), resume = Promise.withResolvers();
+  const openFile = fs.promises.open;
+  t.mock.method(fs.promises, 'open', async (target, flags, ...args) => {
+    const handle = await openFile(target, flags, ...args);
+    if (flags === 'wx' && target.startsWith(`${archive}.`)) { staged.resolve(); await resume.promise; }
+    return handle;
+  });
+  try {
+    assert.equal(await Promise.race([staged.promise.then(() => true), recovery.flush().then(() => false)]), true);
+    assert.equal(store.delete(chat.id), true);
+  } finally {
+    resume.resolve();
+  }
+  await recovery.flush();
+  assert.equal(fs.existsSync(recovery.marker(file)), true);
+  assert.deepEqual(fs.readdirSync(path.dirname(archive)).filter(name => name.startsWith(path.basename(archive))), []);
+  assert.equal(open().store.load(chat.id), null);
 });

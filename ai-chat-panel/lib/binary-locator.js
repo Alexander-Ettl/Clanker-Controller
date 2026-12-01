@@ -76,7 +76,8 @@ function locate(agent) {
     const checked = [...new Set(candidates(agent))];
     const usable = checked.filter(WIN ? isFile : isExecutable);
     // Off Windows an app-managed copy in a read-only folder only runs when no copy the user owns exists, so the CLI's own update works.
-    cache.set(agent, { agent, path: (WIN ? usable[0] : usable.find(updatable) || usable[0]) || null, checked });
+    // An npm Codex wins over the IDE's bundled binary: that one cannot update itself, and an IDE started from the launcher has no nvm on PATH.
+    cache.set(agent, { agent, path: (WIN ? usable[0] : usable.find(isNpmCodex) || usable.find(updatable) || usable[0]) || null, checked });
   }
   return cache.get(agent);
 }
@@ -115,17 +116,35 @@ class BinaryNotFoundError extends Error {
 }
 
 /**
+ * An npm CLI is a `#!/usr/bin/env node` script. An IDE started from the desktop launcher has no nvm on PATH, so the shebang
+ * failed with exit 127 ("Not signed in"). npm puts `node` next to the CLI, so that folder goes first.
+ */
+const nodeNextTo = (file) => {
+  if (WIN) return {};
+  const dir = path.dirname(String(file));
+  if (!path.isAbsolute(dir) || !isExecutable(path.join(dir, 'node'))) return {};
+  const dirs = (process.env.PATH || '').split(path.delimiter);
+  return dirs.includes(dir) ? {} : { PATH: [dir, ...dirs].filter(Boolean).join(path.delimiter) };
+};
+/**
  * Environment for running a CLI headless. Every agy start spawns its own background updater when the last check is over 15
  * minutes old, and on Windows that opens a visible terminal window. Clanker updates the CLIs itself (`agy update` still works
  * with this set), so agy is told not to. Only the exact value `true` counts: `1` is ignored.
  */
 const headlessEnv = (file) => {
+  const withNode = nodeNextTo(file);
   // ANTIGRAVITY_NO_CHIME silences ~/.gemini/config/hooks.json's Stop hook; Clanker plays the chime once when the reply renders.
-  if (/(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(String(file))) return { AGY_CLI_DISABLE_AUTO_UPDATE: 'true', ANTIGRAVITY_NO_CHIME: '1' };
+  if (/(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(String(file))) return { ...withNode, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', ANTIGRAVITY_NO_CHIME: '1' };
   // Older codex launchers only flag an npm install when npm itself started them, so `codex update` run from here
   // (no npm_config_user_agent) failed with "Could not detect the Codex installation method".
-  if (/(?:^|[\\/])codex\.cmd$/i.test(String(file))) return { CODEX_MANAGED_BY_NPM: '1' };
-  return {};
+  // On Linux and macOS the npm shim is `<prefix>/bin/codex`, a symlink into node_modules/@openai/codex; the IDE's native
+  // binary and a standalone install resolve elsewhere and keep their own update path.
+  if (/(?:^|[\\/])codex\.cmd$/i.test(String(file)) || isNpmCodex(file)) return { ...withNode, CODEX_MANAGED_BY_NPM: '1' };
+  return withNode;
+};
+const isNpmCodex = (file) => {
+  if (!/(?:^|[\\/])codex$/.test(String(file))) return false;
+  try { return /[\\/]node_modules[\\/]@openai[\\/]codex[\\/]/.test(fs.realpathSync(file)); } catch { return false; }
 };
 
 module.exports = { unixBinDirs, locate, refresh, resolveShim, terminalCommand, candidates, headlessEnv, BinaryNotFoundError };

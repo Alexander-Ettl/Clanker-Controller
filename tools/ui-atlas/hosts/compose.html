@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Clanker host composite</title>
+<!--
+  Places a host-native Clanker Controller panel on a real screenshot of the host app.
+  ?host=onshape  Onshape Part Studio (src/onshape-part-studio.png, Onshape help centre screenshot)
+  ?host=ableton  Ableton Live 12 (src/ableton-live-12.png, Wikimedia Commons, CC0)
+  Rendered by capture-hosts.mjs at the screenshot's native pixel size. Blender is captured from real Blender instead.
+-->
+<style>
+  html, body { margin: 0; background: #000; }
+  .stage { position: relative; overflow: hidden; }
+  .stage > img.bg { display: block; }
+  .abs { position: absolute; box-sizing: border-box; }
+
+  /* ---------------- Onshape ---------------- */
+  .os { font-family: "Noto Sans", sans-serif; color: #212121; -webkit-font-smoothing: antialiased; }
+  .os-cover { background: #fff; }
+  .os-panel { background: #fff; border-left: 1px solid #d6d6d6; display: flex; flex-direction: column; }
+  .os-head { height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 16px; border-bottom: 1px solid #e3e3e3; }
+  .os-head img { width: 20px; height: 20px; }
+  .os-head b { font-weight: 600; font-size: 16px; flex: 1; }
+  .os-head .x { font-size: 20px; color: #6b6b6b; line-height: 1; }
+  .os-sec { padding: 12px 16px; border-bottom: 1px solid #ececec; }
+  .os-sec h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: #4a4a4a; display: flex; align-items: center; gap: 6px; }
+  .os-sec h3 .caret { font-size: 11px; color: #777; }
+  .os-part { display: flex; align-items: center; gap: 9px; font-size: 15px; padding: 4px 6px; border-radius: 3px; }
+  .os-part.sel { background: #fff3c4; }
+  .os-part svg { width: 18px; height: 18px; color: #555; flex: none; }
+  .os-meta { font-size: 13.5px; color: #666; margin-top: 6px; }
+  .os-chat { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+  .os-you { align-self: flex-end; max-width: 86%; background: #eef3fb; border: 1px solid #d5e2f5; border-radius: 6px; padding: 9px 12px; font-size: 15px; line-height: 1.45; }
+  .os-ai { font-size: 15px; line-height: 1.5; }
+  .os-ai .who { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: #666; margin-bottom: 4px; }
+  .os-ai .who i { width: 8px; height: 8px; border-radius: 50%; background: #d97757; display: block; }
+  .os-ai p { margin: 0 0 8px; }
+  .os-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
+  .os-table th { text-align: left; font-weight: 600; color: #555; border-bottom: 1px solid #ddd; padding: 4px 6px; }
+  .os-table td { border-bottom: 1px solid #eee; padding: 5px 6px; }
+  .os-table td.n { text-align: right; }
+  .os-table tr.hot td { background: #fdecea; }
+  .os-actions { display: flex; gap: 8px; }
+  .os-btn { font: 500 14px "Noto Sans", sans-serif; border-radius: 3px; padding: 6px 12px; border: 1px solid #c8c8c8; background: #fff; color: #333; }
+  .os-btn.primary { background: #1f6fd1; border-color: #1f6fd1; color: #fff; }
+  .os-compose { margin: 0 12px 12px; border: 1px solid #c9c9c9; border-radius: 4px; padding: 10px 12px 8px; }
+  .os-compose .ph { font-size: 15px; color: #333; min-height: 42px; }
+  .os-compose .row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: #555; }
+  .os-compose .row .sp { flex: 1; }
+  .os-compose .send { width: 30px; height: 30px; border-radius: 3px; background: #1f6fd1; display: grid; place-items: center; }
+  .os-compose .send svg { width: 16px; height: 16px; color: #fff; }
+  .os-tile { background: #e3edfa; border: 1px solid #9fbfe8; border-right: none; display: grid; place-items: center; }
+  .os-tile img { width: 22px; height: 22px; }
+  .os-reads { display: flex; align-items: center; gap: 7px; padding: 0 10px 0 7px; background: #fff; border: 1px solid #c9a227; border-radius: 3px; box-shadow: 0 2px 6px rgba(0,0,0,.2); font: 500 14px "Noto Sans", sans-serif; color: #212121; }
+  .os-reads img { width: 17px; height: 17px; }
+  .os-reads-dot { border-radius: 50%; background: #c9a227; border: 2px solid #fff; box-shadow: 0 0 0 1px #c9a227; }
+
+  /* ---------------- Ableton Live ---------------- */
+  .al { font-family: "Noto Sans", sans-serif; color: #111; -webkit-font-smoothing: antialiased; }
+  .al-clip { border: 1px solid rgba(0,0,0,.45); overflow: hidden; }
+  .al-clip .hd { height: 19px; font: 600 13px/19px "Noto Sans", sans-serif; padding-left: 5px; white-space: nowrap; overflow: hidden; color: #111; }
+  .al-clip canvas { display: block; }
+  .al-sel { background: rgba(196, 232, 255, .55); mix-blend-mode: normal; outline: 1px solid rgba(40, 90, 140, .35); }
+  .al-ruler-sel { background: #9fd3ff; }
+  .al-device { background: #a5a5a5; border: 1px solid #3d3d3d; display: flex; flex-direction: column; }
+  .al-dhead { height: 26px; background: #8d8d8d; border-bottom: 1px solid #5a5a5a; display: flex; align-items: center; gap: 8px; padding: 0 8px; font: 600 14px "Noto Sans", sans-serif; }
+  .al-power { width: 15px; height: 15px; border-radius: 50%; background: #ffb532; border: 1px solid #4a3a10; }
+  .al-dhead .sp { flex: 1; }
+  .al-dhead .ic { width: 15px; height: 15px; border: 1px solid #333; background: #b4b4b4; }
+  .al-body { flex: 1; display: grid; grid-template-columns: 300px 1fr 250px; gap: 0; min-height: 0; }
+  .al-col { padding: 10px 12px; border-right: 1px solid #8a8a8a; display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+  .al-col:last-child { border-right: none; }
+  .al-lbl { font: 600 13px "Noto Sans", sans-serif; color: #2a2a2a; }
+  .al-val { font: 400 14px "Noto Sans", sans-serif; color: #111; font-variant-numeric: tabular-nums; }
+  .al-field { background: #c4c4c4; border: 1px solid #666; padding: 3px 7px; font: 400 14px "Noto Sans", sans-serif; }
+  .al-row { display: flex; gap: 5px; align-items: center; }
+  .al-tog { border: 1px solid #555; background: #bdbdbd; font: 600 13px "Noto Sans", sans-serif; padding: 2px 8px; }
+  .al-tog.on { background: #ffb532; }
+  .al-tog.lock { background: #5ec8e8; }
+  .al-msg { font: 400 14px/1.45 "Noto Sans", sans-serif; }
+  .al-msg b { font-weight: 600; }
+  .al-msg .who { font: 600 13px "Noto Sans", sans-serif; color: #333; }
+  .al-chain-hint { font: 400 14px "Noto Sans", sans-serif; color: #222; }
+  .al-status { background: #a5a5a5; font: 400 13px "Noto Sans", sans-serif; color: #111; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const host = params.get('host') || 'onshape';
+const BEFORE = params.get('layer') === 'before'; // the host as it is, without anything Clanker adds
+const stage = document.getElementById('stage');
+const el = (cls, style = {}, html = '') => { const d = document.createElement('div'); d.className = cls; Object.assign(d.style, style); d.innerHTML = html; stage.append(d); return d; };
+const px = (n) => `${n}px`;
+const box = (x, y, w, h) => ({ left: px(x), top: px(y), width: px(w), height: px(h) });
+const LOGO = '/img/projects/clanker.svg';
+const SEND = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>';
+const PART = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 6.5 9 3l6 3.5v6L9 16l-6-3.5z"/><path d="M3 6.5 9 10l6-3.5M9 10v6"/></svg>';
+
+function background(src, w, h) {
+  stage.style.width = px(w); stage.style.height = px(h);
+  const img = new Image(); img.className = 'bg'; img.src = src; img.width = w; img.height = h; stage.append(img);
+  return new Promise((r) => { img.onload = r; });
+}
+
+async function onshape() {
+  await background('src/onshape-part-studio.png', 1930, 937);
+  stage.classList.add('os');
+  if (BEFORE) return;
+  // Opening a right panel moves the view cube to the left of it, as Onshape does.
+  const cube = document.createElement('canvas'); cube.width = 200; cube.height = 205;
+  const bg = stage.querySelector('img.bg');
+  const cx = cube.getContext('2d');
+  cx.drawImage(bg, 1722, 55, 200, 205, 0, 0, 200, 205);
+  // Key out the white canvas behind the cube so the model shows through where they overlap.
+  const id = cx.getImageData(0, 0, 200, 205);
+  for (let i = 0; i < id.data.length; i += 4) {
+    const m = Math.min(id.data[i], id.data[i + 1], id.data[i + 2]);
+    if (m > 244) id.data[i + 3] = Math.round(255 * (255 - m) / 11);
+  }
+  cx.putImageData(id, 0, 0);
+  el('abs os-cover', box(1888, 46, 42, 240));
+  const c = el('abs', { left: px(1232), top: px(55) }); c.append(cube);
+  el('abs os-panel', box(1452, 46, 438, 852), `
+    <div class="os-head"><img src="${LOGO}" alt=""><b>Clanker Controller</b><span class="x">×</span></div>
+    <div class="os-sec">
+      <h3><span class="caret">▼</span>Selection (2 parts)</h3>
+      <div class="os-part sel">${PART}COUPLING, V-BAND</div>
+      <div class="os-part sel">${PART}CLAMP, 80MM</div>
+      <div class="os-meta">Captured: isometric, section A-A, mass properties</div>
+    </div>
+    <div class="os-chat">
+      <div class="os-you">The clamp loosens under vibration testing. Can we keep this coupling and still pass?</div>
+      <div class="os-ai">
+        <div class="who"><i></i>Claude Sonnet 5.5 · read 3 features</div>
+        <p>The band clamp only preloads to 4.1 kN. At 180 Hz the joint slips once preload drops below 3.2 kN.</p>
+        <table class="os-table">
+          <tr><th>Option</th><th class="n">Preload</th><th class="n">Mass</th></tr>
+          <tr class="hot"><td>Current clamp</td><td class="n">4.1 kN</td><td class="n">212 g</td></tr>
+          <tr><td>M8 T-bolt, 12 Nm</td><td class="n">6.8 kN</td><td class="n">219 g</td></tr>
+          <tr><td>Double band</td><td class="n">7.4 kN</td><td class="n">265 g</td></tr>
+        </table>
+        <p>The T-bolt keeps the coupling and adds 7 g.</p>
+        <div class="os-actions"><span class="os-btn primary">Create feature</span><span class="os-btn">Compare in branch</span></div>
+      </div>
+    </div>
+    <div class="os-compose">
+      <div class="ph">Use the T-bolt and re-run the mate check</div>
+      <div class="row"><span>Claude Sonnet 5.5 ▾</span><span class="sp"></span><span>2 parts</span><span class="send">${SEND}</span></div>
+    </div>`);
+  el('abs os-tile', box(1890, 552, 40, 40), `<img src="${LOGO}" alt="">`);
+  // Clanker marks the parts it is reading, in Onshape's selection colours.
+  el('abs os-reads', box(1010, 318, 176, 30), `<img src="${LOGO}" alt=""><span>Clanker reads these</span>`);
+  el('abs os-reads-dot', box(1181, 275, 14, 14));
+}
+
+function wave(canvas, seed, color, style = 'vocal') {
+  const ctx = canvas.getContext('2d'); const { width: w, height: h } = canvas;
+  let s = seed; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const bar = 18.38;
+  // Vocal: phrases of 2 to 5 bars with breaths between them. Bass: one sustained note per bar with a pluck.
+  const phrases = []; let x0 = rnd() * bar;
+  while (x0 < w) { const len = bar * (2 + Math.floor(rnd() * 4)); phrases.push([x0, x0 + len]); x0 += len + bar * (0.5 + rnd()); }
+  ctx.fillStyle = color;
+  for (let x = 0; x < w; x++) {
+    let a;
+    if (style === 'bass') {
+      const t = (x % bar) / bar;
+      a = 0.35 + 0.55 * Math.exp(-t * 3) + 0.06 * Math.sin(x * 0.9);
+    } else {
+      const p = phrases.find(([a0, a1]) => x >= a0 && x < a1);
+      if (!p) { a = 0.02 + 0.02 * rnd(); }
+      else {
+        const u = (x - p[0]) / (p[1] - p[0]);
+        const shape = Math.sin(Math.PI * Math.min(1, u * 1.1)) ** 0.5;
+        const syl = 0.55 + 0.45 * Math.abs(Math.sin(x * 0.21 + seed));
+        a = shape * syl * (0.6 + 0.4 * rnd());
+      }
+    }
+    const amp = (h / 2 - 2) * Math.min(1, a);
+    ctx.fillRect(x, h / 2 - amp, 1, Math.max(1, amp * 2));
+  }
+}
+function notes(canvas, seed, color) {
+  const ctx = canvas.getContext('2d'); const { width: w, height: h } = canvas;
+  let s = seed; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  ctx.fillStyle = color;
+  for (let x = 2; x < w - 6; x += 9.19) {
+    if (rnd() < 0.25) continue;
+    const y = 6 + Math.floor(rnd() * 8) * ((h - 14) / 8);
+    ctx.fillRect(Math.round(x), Math.round(y), Math.max(4, Math.round(9.19 * (rnd() < 0.3 ? 2 : 1)) - 2), 4);
+  }
+}
+
+async function ableton() {
+  await background('src/ableton-live-12.png', 2559, 1364);
+  stage.classList.add('al');
+  const barX = (n) => 420.5 + (n - 1) * 18.38;
+  const lanes = [[137, 236], [238, 337], [340, 438], [441, 539]];
+  const clip = (lane, from, to, name, head, body, ink, kind, seed) => {
+    const [top, bottom] = lanes[lane];
+    const x = Math.round(barX(from)), w = Math.round(barX(to) - barX(from));
+    const d = el('abs al-clip', box(x, top + 1, w, bottom - top - 1));
+    d.innerHTML = `<div class="hd" style="background:${head}">${name}</div>`;
+    d.style.background = body;
+    const cv = document.createElement('canvas'); cv.width = w - 2; cv.height = bottom - top - 22; d.append(cv);
+    kind === 'midi' ? notes(cv, seed, ink) : wave(cv, seed, ink, kind);
+  };
+  // Track colours come from the real track headers in the screenshot.
+  clip(0, 1, 33, 'Kick Pattern', '#4e77d5', '#a9bdea', '#1d2f5c', 'midi', 7);
+  clip(0, 33, 65, 'Kick Pattern', '#4e77d5', '#a9bdea', '#1d2f5c', 'midi', 7);
+  clip(1, 17, 49, 'Juno Chords', '#d86fdc', '#ecb9ee', '#5a1f5d', 'midi', 31);
+  clip(1, 49, 81, 'Juno Chords', '#d86fdc', '#ecb9ee', '#5a1f5d', 'midi', 31);
+  clip(2, 9, 33, 'Vox_Take_04_Dry', '#b677c6', '#dcc0e4', '#3d1c47', 'vocal', 11);
+  clip(2, 33, 57, 'Vox_Take_04_Dry', '#b677c6', '#dcc0e4', '#3d1c47', 'vocal', 13);
+  clip(3, 1, 41, 'Sub_Bass_Live', '#3fc417', '#a6e591', '#174c08', 'bass', 5);
+  clip(3, 41, 81, 'Sub_Bass_Live', '#3fc417', '#a6e591', '#174c08', 'bass', 9);
+  if (BEFORE) return; // clips belong to the user's set; everything below is Clanker
+  // Time selection on 3 Audio, bars 33 to 37, mirrored in the ruler like Live does.
+  el('abs al-sel', box(Math.round(barX(33)), lanes[2][0] + 1, Math.round(barX(37) - barX(33)), lanes[2][1] - lanes[2][0] - 1));
+  el('abs al-ruler-sel', box(Math.round(barX(33)), 110, Math.round(barX(37) - barX(33)), 4));
+
+  // Device view: a Max for Live device on 3 Audio.
+  el('abs al-device', box(14, 1112, 1150, 209), `
+    <div class="al-dhead"><span class="al-power"></span>Clanker Controller<span class="sp"></span><span class="ic"></span><span class="ic"></span></div>
+    <div class="al-body">
+      <div class="al-col">
+        <span class="al-lbl">Pointing at</span>
+        <span class="al-val">3 Audio · Vox_Take_04_Dry</span>
+        <span class="al-val">Bars 33.1.1 to 37.1.1 · 0:07.8</span>
+        <div class="al-row" style="margin-top:4px"><span class="al-tog lock">Drums locked</span><span class="al-tog lock">Synth locked</span></div>
+        <div class="al-row"><span class="al-tog on">Stems only</span><span class="al-tog">Write cues</span></div>
+      </div>
+      <div class="al-col">
+        <div class="al-msg"><span class="who">You</span><br>The vocal gets harsh in the drop. Fix only that, don't touch my synths.</div>
+        <div class="al-msg"><span class="who">Claude Sonnet 5.5</span><br>Found <b>+5.8 dB at 6.8 kHz</b> from bar 33.3. Proposed: EQ Eight bell, −4 dB, Q 3.2, automated on bars 33 to 37 only. Nothing else changes.</div>
+      </div>
+      <div class="al-col">
+        <span class="al-lbl">Ask</span>
+        <div class="al-field">Also check the sub on bar 41</div>
+        <div class="al-row"><span class="al-tog on">Apply</span><span class="al-tog">Preview</span><span class="al-tog">Undo</span></div>
+        <span class="al-val" style="color:#333">Claude Sonnet 5.5 · 12% used</span>
+      </div>
+    </div>`);
+  el('abs', { ...box(1170, 1180, 600, 70), background: '#a5a5a5' });
+  el('abs al-chain-hint', { left: px(1200), top: px(1204) }, 'Drop Audio Effects Here');
+  // Status bar: the selected track is now 3 Audio.
+  el('abs al-status', box(2440, 1335, 100, 22), '<span style="position:relative;top:2px;left:8px">3-Audio</span>');
+}
+
+(host === 'ableton' ? ableton() : onshape()).then(() => document.fonts.ready).then(() => { document.body.dataset.ready = '1'; });
+</script>
+</body>
+</html>

@@ -126,11 +126,11 @@ function walkFiles(dir) {
   return out;
 }
 
-function runProcess(command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, spawnImpl = spawn, onLine } = {}) {
+function runProcess(command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, spawnImpl = spawn, onLine, signal } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawnImpl(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = spawnImpl(command, args, { cwd, env, signal, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (error) {
       reject(error);
       return;
@@ -505,7 +505,7 @@ class LocalSttManager {
     return { file: out, temp: true };
   }
 
-  async transcribe(audioPath, { modelId = DEFAULT_LOCAL_MODEL, vocabularyPrompt = '', language = '', ffmpeg = 'ffmpeg' } = {}) {
+  async transcribe(audioPath, { modelId = DEFAULT_LOCAL_MODEL, vocabularyPrompt = '', language = '', ffmpeg = 'ffmpeg', signal } = {}) {
     const runtime = this.findRuntime();
     if (!runtime) {
       throw new Error('Local transcription runtime (whisper-cli) is not installed. Open Chat Settings > Voice and click Install & download.');
@@ -524,7 +524,7 @@ class LocalSttManager {
       const { stdout } = await runProcess(runtime.path, args, {
         env: this.env,
         spawnImpl: this.spawnImpl,
-        timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+        timeoutMs: TRANSCRIBE_TIMEOUT_MS, signal,
       });
       return cleanWhisperTranscript(stdout);
     } finally {

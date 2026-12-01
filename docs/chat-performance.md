@@ -50,7 +50,21 @@ The last two rows are the price: the strips are extra compositor layers, so they
 
 PERF-03 follow-up (2026-11-17): moving docks now reuse a document SVG mask and an inline lighting SVG with persistent filter graphs, updating only geometry. The same blur, threshold and lighting math remains. Positioned rim strips still receive one silhouette image when motion settles. Headed Edge sidebar menu runs reduced style work from 798 ms to 143–178 ms per 3 s and main-thread work from 2858 ms to 1263–1476 ms. Typing averaged 16.6 ms. Occasional frames above 33 ms remain (menu max 172–202 ms), so the original frame-time criterion is still open, along with fresh lens tiles after resize. `node ai-chat-panel/test/dock-motion.mjs` verifies graph reuse, no animated SVG image writes, composer growth and theme changes. Menu geometry passes at 900/420/320 px; comparison renders are under `C:\Dev\clanker-glass\perf03-*.png`. Not a hotspot, measured and left alone: the `.drop-overlay` and tooltip backdrops at opacity 0.
 
-Reload Antigravity to load the extension-host changes.
+### Linux Wayland glass
+
+Auto glass uses lightweight rendering on Linux. It keeps the shaped slabs, rim lighting, and a small idle and menu blur. During a turn, the lower dock uses a denser tint and skips the backdrop blur. Project and Recent status marks are static, and the empty-chat mascot reacts to interaction and settles. The host signals when its retained webview is hidden so it can pause CSS animations and stop dock and mascot frame work. Set `aiChatPanel.glassRendering` to `lightweight` or `refractive` in the IDE settings to override Auto. Reload the window to apply it. The reduced-transparency preference takes precedence.
+
+Measured in a separate VS Code 1.147.0 window on Plasma Wayland with the Vega iGPU, using the production webview and synthetic data (24 messages, one running and one waiting Recent chat, and streaming chunks every 25 ms). CPU is the mean of four two-second `top -H` intervals after a 14-second warmup. GPU graphics time is the change in the test GPU process's AMD DRM client counter divided by elapsed time.
+
+| Workload | Webview renderer CPU | GPU-process CPU | Test GPU graphics time |
+|---|---:|---:|---:|
+| Idle conversation | 31.6% → 0.5% | 2.0% → 0.1% | 0% → 0% |
+| Streaming reply | 90.4% → 28.2% | 107.8% → 37.0% | 26.7% → 21.7% |
+| Empty chat | 73.0% → 7.1% | 89.2% → 1.9% | 28.6% → 0% |
+
+A later empty-chat sample had 0–1% on the renderer main thread and 0% on its compositor thread. The idle conversation went from five infinite CSS animations to zero. Its dock frame callbacks were already at zero before the fix. The original IDE stayed open, so the device-wide `gpu_busy_percent` includes both IDE processes and desktop work. Raw process, DRM and device samples are under `out/ui-review/glass-performance/vscode-fixture/settled/`.
+
+The headed dock benchmark (`node ai-chat-panel/test/dock-performance.mjs --gpu --sidebar --phases=menu,stream`, with `--glass=refractive` and `--glass=lightweight`) measured 1035 → 845 ms of main-thread work while streaming, with p95 of 17 → 16 ms. The menu p95 was 21 → 24 ms while its worst frame was 55 → 39 ms. These are single runs. The scope-specific checks cover the dock at 900, 420 and 320 px, including menu blur and hidden-tab animation pause and resume.
 
 ## Glass on the popups and their controls
 

@@ -5,7 +5,7 @@ import { openChat } from './ui-tester/boot.mjs';
 const browser = await chromium.launch();
 try {
   for (const sidebar of [false, true]) {
-    const { page, problems } = await openChat(browser, { width: 900, height: 900, sidebar });
+    const { page, problems } = await openChat(browser, { width: 900, height: 900, sidebar, glassRendering: 'refractive' });
     await page.clock.resume();
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-ui-loading'));
     await page.addInitScript(() => {

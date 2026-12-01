@@ -10,16 +10,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { StreamEngine } = require('./stream-engine.js');
-const { SchedulerQueue, isDue, firstPrompt } = require('./scheduler-queue.js');
-const { ChatStore, ownedByAnotherHost } = require('./chat-store.js');
+const { SchedulerQueue, isDue, resetObserved, firstPrompt } = require('./scheduler-queue.js');
+const { ChatStore, scheduledChatHeld } = require('./chat-store.js');
+const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.js');
 const { ProjectRegistry } = require('./projects.js');
 const { RunnerLock } = require('./runner-lock.js');
 const { recordToolEnd, quotaAvailable } = require('./turn-record.js');
-const { modelOption, defaultModel, setModelCatalog, setEnabledAgents } = require('./model-catalog.js');
+const { modelOption, quotaFor, defaultModel, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js');
 const providers = require('./providers');
-const { promptFor, permissionFor, appendInstructions } = require('../media/model-prompts.js');
+const { promptFor, permissionFor, resolveSystemPrompt, appendInstructions } = require('../media/model-prompts.js');
 const { accessFailure } = require('./provider-access.js');
-const { buildHandoff, taskState } = require('./chat-handoff.js');
+const { providerBriefing } = require('./chat-handoff.js');
+const { route, favoriteAgents } = require('./auto-router.js');
 
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 /** Where the editor leaves what the runner cannot read from VS Code's settings: the session folder, models, prompts. */
@@ -45,13 +47,14 @@ function readSettings() {
 }
 
 /** One turn: starts the engine, mirrors its events into the chat, and resolves with how it ended. */
-function runTurn({ engine, start, chat, reply, chatStore, signal }) {
+function runTurn({ engine, start, chat, reply, chatStore, signal, lock }) {
   return new Promise((resolve) => {
     let failed = '';
     let output = '';
     const done = (result) => { engine.off('event', onEvent); signal?.removeEventListener?.('abort', onAbort); resolve(result); };
     const onAbort = () => engine.cancel();
     const onEvent = (event) => {
+      if (lock && !lock.owns()) return done({ ownershipLost: true });
       if (event.type === 'tool_start') {
         if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
         chat.messages.push({ role: 'tool', event, offset: reply.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
@@ -81,6 +84,7 @@ function runTurn({ engine, start, chat, reply, chatStore, signal }) {
     };
     engine.on('event', onEvent);
     signal?.addEventListener?.('abort', onAbort, { once: true });
+    if (signal?.aborted) return done({ interrupted: true });
     try { engine.start(start); } catch (error) { failed = error.message; done({ failed, output, interrupted: false }); }
   });
 }
@@ -91,93 +95,133 @@ function runTurn({ engine, start, chat, reply, chatStore, signal }) {
  * @param {string} [options.sessionDir]    defaults to what the editor published
  * @param {object} [options.settings]      defaults to what the editor published
  * @param {() => Promise<object>} options.readQuotas
+ * @param {(agents: string[]) => Promise<string[]>} [options.checkAutoAgents]
  * @param {(agent: string, text: string, title: string) => void} [options.notify]
  * @param {(options: object) => StreamEngine} [options.createEngine] for tests
  * @param {number} [options.maxTasks]
  * @param {AbortSignal} [options.signal]
  * @returns {Promise<{ skipped?: string, ran: { id: string, status: string }[] }>}
  */
-async function runDue({ settings = readSettings(), sessionDir = settings?.sessionDir, readQuotas, refreshUsage = null, notify = null, createEngine = (opts) => new StreamEngine(opts), maxTasks = 10, signal = null, log = () => {} } = {}) {
+async function runDue({ settings = readSettings(), sessionDir = settings?.sessionDir, readQuotas, checkAutoAgents = async agents => agents, refreshUsage = null, notify = null, createEngine = (opts) => new StreamEngine(opts), maxTasks = 10, signal = null, log = () => {} } = {}) {
   if (!sessionDir) return { skipped: 'not-set-up', ran: [] };
   const lock = new RunnerLock(sessionDir);
   const taken = lock.acquire();
   if (!taken.ok) return { skipped: taken.reason, ran: [] };
   const ran = [];
+  let recovery;
   try {
     const workspaceDir = settings?.workspaceDir || os.homedir();
     const queue = new SchedulerQueue({ workspaceDir, sessionDir });
-    const chatStore = new ChatStore(sessionDir);
-    const projects = new ProjectRegistry(sessionDir);
+    const archive = settings?.recoveryDir || recoveryDirectory(sessionDir);
+    if ([sessionDir, archive].some(dir => fs.existsSync(path.join(dir, 'snapshot.key')))) recovery = new ChatRecovery(sessionDir, archive);
+    const chatStore = new ChatStore(sessionDir, recovery);
+    const projects = new ProjectRegistry(sessionDir, recovery);
     await queue.load();
     const enabled = Array.isArray(settings?.enabledAgents) ? new Set(settings.enabledAgents) : null;
     // The editor's model picker (discovered models, which CLIs are on) is what task.modelId refers to.
     if (enabled) setEnabledAgents([...enabled]); else setEnabledAgents(providers.ids());
     if (Array.isArray(settings?.catalog) && settings.catalog.length) setModelCatalog(settings.catalog);
-    const reachable = (task) => { try { const chat = task.chatId && chatStore.load(task.chatId); projects.context(task.projectId || chat?.projectId, { worktree: chat?.worktree }); return true; } catch { return false; } };
+    const favs = Array.isArray(settings?.favorites) && settings.favorites.length ? settings.favorites : settings?.catalog;
+    if (Array.isArray(favs) && favs.length) setFavoriteModels(favs);
+    const reachable = (task, chat) => { try { projects.context(task.projectId || chat?.projectId, { worktree: chat?.worktree }); return true; } catch { return false; } };
 
     for (let count = 0; count < maxTasks; count++) {
       if (signal?.aborted) break;
+      if (!lock.owns()) return { skipped: 'ownership-lost', ran };
       // The editor was opened mid-run: finish nothing new, it takes the queue over.
-      if (count && lock.ideAppeared()) return { skipped: 'ide-opened', ran };
+      if (lock.ideAppeared()) return { skipped: 'ide-opened', ran };
       const tasks = await queue.getQueue();
-      const states = new Map();
-      const stateOf = (chatId) => { if (!states.has(chatId)) states.set(chatId, chatStore.load(chatId)?.turnQueue || {}); return states.get(chatId); };
-      const due = tasks.filter((task) => task.status === 'pending' && (!enabled || enabled.has(task.model)) && isDue(task, Date.now()) && reachable(task)
-        && (!task.chatId || firstPrompt(stateOf(task.chatId), tasks.filter((item) => item.chatId === task.chatId))?.id === task.id));
-      if (!due.length) break;
+      const enabledList = enabled ? [...enabled] : providers.ids();
+      const candidates = tasks.filter(task => {
+        if (task.status !== 'pending') return false;
+        if (task.model === 'auto' ? !enabledList.length : (enabled && !enabled.has(task.model))) return false;
+        const early = task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now();
+        if (!isDue(early ? { ...task, notBefore: null } : task, Date.now())) return false;
+        const chat = task.chatId && chatStore.load(task.chatId);
+        if (!reachable(task, chat)) return false;
+        if (!task.chatId) return true;
+        return !scheduledChatHeld(chat) && firstPrompt(chat.turnQueue, tasks.filter(item => item.chatId === task.chatId))?.id === task.id;
+      });
+      if (!candidates.length) break;
       await refreshUsage?.(workspaceDir);
       const quotas = await readQuotas();
-      const next = due.find((task) => quotaAvailable(quotas, task));
+      const autoAgents = candidates.some(task => task.model === 'auto') ? await checkAutoAgents(favoriteAgents(enabledList)) : [];
+      if (!lock.owns()) return { skipped: 'ownership-lost', ran };
+      if (signal?.aborted) break;
+      if (lock.ideAppeared()) return { skipped: 'ide-opened', ran };
+      const resetReady = (task) => (task.model === 'auto'
+        ? (task.resetAgent ? resetObserved(task, quotaFor(quotas, null, task.resetAgent)) : enabledList.some(agent => resetObserved(task, quotaFor(quotas, null, agent))))
+        : resetObserved(task, quotaFor(quotas, task.modelId, task.model)));
+      const next = candidates.find(task => (task.model !== 'auto' || autoAgents.length)
+        && quotaAvailable(quotas, task, task.model === 'auto' ? autoAgents : enabledList) && (isDue(task, Date.now()) || resetReady(task)));
       if (!next) break; // everything due is waiting for usage; the next timer tick looks again
-      const status = await runTask({ task: next, queue, chatStore, projects, settings, createEngine, notify, signal, log });
+      const status = await runTask({ task: next, queue, chatStore, projects, settings, createEngine, notify, signal, log, lock, quotas, autoAgents });
+      if (status === 'ownership-lost') return { skipped: status, ran };
       ran.push({ id: next.id, status });
       if (status === 'busy') break;
     }
     return { ran };
-  } finally { lock.release(); }
+  } finally { try { await recovery?.flush(); } finally { lock.release(); } }
 }
 
-/** @returns {Promise<'done' | 'failed' | 'busy'>} */
-async function runTask({ task, queue, chatStore, projects, settings, createEngine, notify, signal, log }) {
+/** @returns {Promise<'done' | 'failed' | 'busy' | 'ownership-lost'>} */
+async function runTask({ task, queue, chatStore, projects, settings, createEngine, notify, signal, log, lock, quotas = {}, autoAgents }) {
   const existing = task.chatId ? chatStore.load(task.chatId) : null;
   // A chat whose reply is still being written by some process is not ours to touch.
-  if (existing && ownedByAnotherHost(existing)) return 'busy';
+  if (task.chatId && scheduledChatHeld(existing)) return 'busy';
   if (existing && task.projectId && existing.projectId !== task.projectId) { await queue.markFailed(task.id, 'Scheduled task project does not match its conversation.'); return 'failed'; }
   const projectId = task.projectId || existing?.projectId;
-  const { workspaceDir } = projects.context(projectId, { worktree: existing?.worktree });
+  const { project, workspaceDir } = projects.context(projectId, { worktree: existing?.worktree });
   await queue.markDispatched(task.id);
+  if (!lock.owns()) return 'ownership-lost';
 
-  const chosen = modelOption(task.modelId);
-  const option = (chosen?.agent === task.model ? chosen : defaultModel(task.model)) || {};
+  let agent = task.model;
+  let option;
+  if (agent === 'auto' || task.modelId === 'auto') {
+    const picked = route(task.prompt, quotas, 'auto', autoAgents);
+    agent = picked.agent;
+    option = modelOption(picked.modelId) || defaultModel(agent) || {};
+  } else {
+    const chosen = modelOption(task.modelId);
+    option = (chosen?.agent === agent ? chosen : defaultModel(agent)) || {};
+  }
   const permissionMode = permissionFor(settings?.modelSettings, option, settings?.permissionMode || 'fullAccess');
   const engine = createEngine({ cwd: workspaceDir, models: settings?.models || {}, permissionMode });
 
-  const reply = { role: 'assistant', text: '', agent: task.model, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
-  const user = { role: 'user', text: task.prompt, at: new Date().toISOString(), agent: task.model, ...(task.modelId ? { modelId: task.modelId } : {}), scheduled: true };
+  const reply = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
+  const user = { role: 'user', text: task.prompt, at: new Date().toISOString(), agent, ...(task.modelId ? { modelId: task.modelId } : {}), scheduled: true };
   let chat = existing || { ...chatStore.create(), projectId, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [] };
-  const session = existing?.sessions?.[task.model] || null;
-  const before = chat.messages.length;
+  const session = existing?.sessions?.[agent] || null;
+  const history = chat.messages.slice();
   chat.messages.push(user, reply);
   chat = chatStore.save(chat);
   // The turn the agent sees: its own session when the chat has one; otherwise the chat so far, so it still knows what "continue" means.
-  const text = appendInstructions(task.prompt, { modelPrompt: promptFor(settings?.modelPrompts, option) });
-  const briefing = session?.id || !before ? '' : [`TASK STATE:\n${JSON.stringify(taskState(chat.messages.slice(0, before), { transcript: chatStore.transcript?.(chat) || null }))}`, buildHandoff(chat.messages.slice(0, before), task.model, { structured: true })].join('\n\n');
+  const systemPrompt = resolveSystemPrompt({ enabled: settings?.systemPromptEnabled !== false, text: settings?.systemPrompt || '' });
+  const text = appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) });
+  let transcript;
+  const transcriptFile = () => transcript ??= chatStore.transcript(chat);
+  const compose = from => [providerBriefing(history, agent, from, project.name || workspaceDir, transcriptFile), text].join('\n\n');
   const start = {
-    agent: task.model,
-    prompt: [briefing, text].filter(Boolean).join('\n\n'),
+    agent,
+    prompt: compose(session?.id ? session.seen || 0 : 0),
+    freshPrompt: session?.id ? compose(0) : null,
     model: option.model, effort: option.effort, permissionMode,
     resume: session?.id || null,
     attachments: (task.attachments || []).map((attachment) => path.resolve(task.workspaceDir || queue.workspaceDir, attachment.absolutePath || attachment.relativePath)),
   };
-  log(`running ${task.id} with ${task.model} in ${workspaceDir}`);
+  log(`running ${task.id} with ${agent} in ${workspaceDir}`);
   let result;
-  try { result = await runTurn({ engine, start, chat, reply, chatStore, signal }); } finally { engine.dispose?.(); }
+  try { result = await runTurn({ engine, start, chat, reply, chatStore, signal, lock }); } finally { engine.dispose?.(); }
+  if (result.ownershipLost || !lock.owns()) {
+    chatStore.cancelCheckpoint(chat.id);
+    return 'ownership-lost';
+  }
 
   delete reply.inProgress; delete reply.hostPid;
   reply.at = new Date().toISOString();
   if (result.interrupted) reply.interrupted = true;
   if (result.failed && !reply.text.trim()) reply.text = `Scheduled turn failed: ${result.failed}`;
-  if (chat.sessions?.[task.model]) chat.sessions[task.model].seen = chat.messages.length;
+  if (chat.sessions?.[agent]) chat.sessions[agent].seen = chat.messages.length;
   chatStore.save(chat);
   chatStore.flush?.(chat.id);
 
@@ -188,7 +232,7 @@ async function runTask({ task, queue, chatStore, projects, settings, createEngin
     return 'failed';
   }
   await queue.markCompleted(task.id, result.output);
-  notify?.(task.model, result.output, 'Scheduled task');
+  notify?.(agent, result.output, 'Scheduled task');
   return 'done';
 }
 

@@ -40,8 +40,13 @@ function sweepStorage(sessionDir, { now = Date.now(), graceMs = GRACE_MS } = {})
   const removed = { attachments: 0, staging: 0, bytes: 0 };
   try {
     const chatsDir = path.join(sessionDir, 'chats');
+    const trashDir = path.join(chatsDir, 'trash');
     const queueFile = path.join(sessionDir, 'scheduler-queue.json');
-    const haystack = [...(fs.existsSync(chatsDir) ? fs.readdirSync(chatsDir).map((name) => readText(path.join(chatsDir, name))) : []), readText(queueFile)].join('\n');
+    const haystack = [
+      ...(fs.existsSync(chatsDir) ? fs.readdirSync(chatsDir).map((name) => readText(path.join(chatsDir, name))) : []),
+      ...(fs.existsSync(trashDir) ? fs.readdirSync(trashDir).map((name) => readText(path.join(trashDir, name))) : []),
+      readText(queueFile),
+    ].join('\n');
 
     const attachmentsDir = path.join(sessionDir, 'attachments');
     if (fs.existsSync(attachmentsDir)) {

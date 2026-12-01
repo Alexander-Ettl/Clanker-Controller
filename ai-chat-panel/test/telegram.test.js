@@ -746,4 +746,23 @@ test('GET /app returns security headers preventing clickjacking, sniffing and in
   assert.match(res.headers.get('cache-control'), /no-store/);
 });
 
-
+test('P15-I: TelegramBridge accepts only the configured user and routes commands and approvals', async () => {
+  const bridge = new TelegramBridge({ botToken: 'test-token', chatId: '42' });
+  const replies = [];
+  let statusCalls = 0;
+  let approval = null;
+  bridge.sendMarkdown = async (text) => { replies.push(text); return true; };
+  bridge.onCommand('status', async (_args, reply) => { statusCalls += 1; await reply('all clear'); });
+  bridge.onApproval(async (taskId, approved) => { approval = { taskId, approved }; });
+  await bridge.handleUpdate({ message: { from: { id: 7 }, chat: { id: 7 }, text: '/status' } });
+  assert.equal(statusCalls, 0, 'foreign users must be ignored');
+  await bridge.handleUpdate({ message: { from: { id: 42 }, chat: { id: 42 }, text: '/status' } });
+  assert.equal(statusCalls, 1);
+  assert.deepEqual(replies, ['all clear']);
+  let buttons;
+  bridge.api = async (method, payload) => { if (method === 'sendMessage') buttons = payload.reply_markup; return true; };
+  await bridge.sendApprovalRequest('Approve this task?', 'sched_123');
+  await bridge.handleUpdate({ callback_query: { id: 'callback-1', from: { id: 42 }, message: { chat: { id: 42, type: 'private' }, message_id: 1 }, data: buttons.inline_keyboard[0][0].callback_data } });
+  assert.deepEqual(approval, { taskId: 'sched_123', approved: true });
+  assert.equal(bridge.isConfigured(), true);
+});

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220">
+  <rect width="640" height="220" rx="14" fill="#141720"/>
+  <text x="22" y="28" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="12" font-weight="600">FIGMA · TAKT-R1 BEDSIDE RADIO CONCEPTS (122 × 64 × 52 mm)</text>
+  <g transform="translate(22,44)">
+    <rect width="184" height="148" rx="12" fill="#1b202c" stroke="#334155"/>
+    <rect x="22" y="34" width="140" height="76" rx="14" fill="#64748b"/>
+    <rect x="34" y="48" width="74" height="48" rx="7" fill="#0f172a"/>
+    <text x="46" y="78" fill="#fbbf24" font-family="monospace" font-size="16" font-weight="700">07:15</text>
+    <circle cx="138" cy="72" r="16" fill="#94a3b8"/>
+    <text x="16" y="132" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">A · Bead-Blasted Aluminum</text>
+  </g>
+  <g transform="translate(228,44)">
+    <rect width="184" height="148" rx="12" fill="#211d1a" stroke="#ffa66b" stroke-width="2"/>
+    <rect x="50" y="26" width="84" height="10" rx="5" fill="#c99b49"/>
+    <rect x="22" y="34" width="140" height="76" rx="14" fill="#dfd6c7"/>
+    <rect x="34" y="48" width="74" height="48" rx="7" fill="#181a20"/>
+    <text x="46" y="78" fill="#ffa66b" font-family="monospace" font-size="16" font-weight="700">07:15</text>
+    <circle cx="138" cy="72" r="16" fill="#c99b49"/>
+    <circle cx="138" cy="72" r="21" fill="none" stroke="#ff5a1f" stroke-width="2" stroke-dasharray="4 3"/>
+    <text x="16" y="132" fill="#ffa66b" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="600">B · Warm Sand + Brass (Selected)</text>
+  </g>
+  <g transform="translate(434,44)">
+    <rect width="184" height="148" rx="12" fill="#1b202c" stroke="#334155"/>
+    <rect x="22" y="34" width="140" height="76" rx="10" fill="#1e293b"/>
+    <rect x="34" y="48" width="74" height="48" rx="6" fill="#0b1120"/>
+    <text x="46" y="78" fill="#38bdf8" font-family="monospace" font-size="16" font-weight="700">07:15</text>
+    <circle cx="138" cy="72" r="15" fill="#334155"/>
+    <text x="16" y="132" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">C · Matte Slate Monolith</text>
+  </g>
+</svg>

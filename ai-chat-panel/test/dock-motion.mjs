@@ -5,7 +5,7 @@ import { openChat } from './ui-tester/boot.mjs';
 
 const browser = await chromium.launch();
 try {
-  const { page, problems } = await openChat(browser, { width: 900, height: 900, sidebar: true });
+  const { page, problems } = await openChat(browser, { width: 900, height: 900, sidebar: true, glassRendering: 'refractive' });
   await page.clock.resume();
   if (process.env.DEBUG_DOCK_KEYS) await page.evaluate(() => {
     window.debugKeys = [];
@@ -54,6 +54,15 @@ try {
   await page.waitForTimeout(350);
   assert.ok(await page.evaluate(() => window.dockRestMeasurements <= 2), 'a pulsing inner control must not keep stationary dock geometry polling');
   await page.evaluate(() => window.controlPulse.cancel());
+  await page.evaluate(() => {
+    const row = document.querySelector('.compose-row');
+    window.rowPulse = row.animate([{ opacity: .9 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
+    row.classList.add('perf-running-row');
+    window.dockRestMeasurements = 0;
+  });
+  await page.waitForTimeout(350);
+  assert.ok(await page.evaluate(() => window.dockRestMeasurements <= 4), 'a perpetual non-geometry animation on the row must not keep dock geometry polling');
+  await page.evaluate(() => window.rowPulse.cancel());
   await page.locator('textarea').first().fill('');
   await page.locator('#modelPill').click(); await page.waitForTimeout(700);
   await page.waitForFunction(() => [...document.querySelectorAll('.island-glass')].every(el => el.classList.contains('is-refracted')));

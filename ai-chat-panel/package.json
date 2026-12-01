@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.2.1",
+    "version": "0.2.3",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -58,6 +58,15 @@
             ]
         },
         "commands": [
+            { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
+            {
+                "command": "aiChatPanel.switchGeminiAccount",
+                "title": "Clanker Controller: Switch Gemini Account"
+            },
+            {
+                "command": "aiChatPanel.switchProviderAccount",
+                "title": "Clanker Controller: Switch Provider Account"
+            },
             {
                 "command": "aiChatPanel.investigationsManage",
                 "title": "Clanker Controller: Open Loops"
@@ -168,6 +177,29 @@
                 "command": "aiChatPanel.addToChat",
                 "title": "Add to Clanker Controller",
                 "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.addSelectionToChat",
+                "title": "Add to Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.fixDiagnostic",
+                "title": "Fix with Clanker Controller",
+                "icon": "$(sparkle)"
+            },
+            {
+                "command": "aiChatPanel.sendTerminalToChat",
+                "title": "Send to Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.reviewGitDiff",
+                "title": "Review Diff in Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(git-compare)"
             }
         ],
         "menus": {
@@ -183,9 +215,44 @@
                     "group": "navigation@99"
                 }
             ],
+            "editor/context": [
+                {
+                    "command": "aiChatPanel.addSelectionToChat",
+                    "when": "editorTextFocus",
+                    "group": "navigation@99"
+                }
+            ],
+            "terminal/context": [
+                {
+                    "command": "aiChatPanel.sendTerminalToChat",
+                    "group": "navigation@99"
+                }
+            ],
+            "scm/resourceState/context": [
+                {
+                    "command": "aiChatPanel.addToChat",
+                    "group": "navigation@98"
+                },
+                {
+                    "command": "aiChatPanel.reviewGitDiff",
+                    "when": "scmProvider == git",
+                    "group": "navigation@99"
+                }
+            ],
+            "scm/title": [
+                {
+                    "command": "aiChatPanel.reviewGitDiff",
+                    "when": "scmProvider == git",
+                    "group": "navigation@99"
+                }
+            ],
             "commandPalette": [
                 {
                     "command": "aiChatPanel.addToChat",
+                    "when": "false"
+                },
+                {
+                    "command": "aiChatPanel.fixDiagnostic",
                     "when": "false"
                 }
             ]
@@ -195,6 +262,12 @@
                 "command": "aiChatPanel.dictateToggle",
                 "key": "f9",
                 "when": "!editorTextFocus"
+            },
+            {
+                "command": "aiChatPanel.addSelectionToChat",
+                "key": "ctrl+alt+shift+l",
+                "mac": "cmd+alt+shift+l",
+                "when": "editorTextFocus && editorHasSelection"
             }
         ],
         "configuration": {
@@ -205,6 +278,17 @@
                     "enum": ["auto", "24h", "12h"],
                     "default": "24h",
                     "markdownDescription": "Clock format for times in the chat panel and launcher. `auto` follows the editor's display language."
+                },
+                "aiChatPanel.cadUpAxis": {
+                    "type": "string",
+                    "enum": ["z", "y", "x"],
+                    "enumDescriptions": [
+                        "Z axis is vertical (default for most mechanical CAD: STEP, IGES, Fusion, FreeCAD)",
+                        "Y axis is vertical (common in OBJ, Blender, SolidWorks, and glTF exports)",
+                        "X axis is vertical"
+                    ],
+                    "default": "z",
+                    "markdownDescription": "Default height (up) axis for 3D CAD previews. You can also switch it per model from the 3D viewer's settings button."
                 },
                 "aiChatPanel.antigravityRing": {
                     "type": "string",
@@ -239,6 +323,18 @@
                     "default": true,
                     "markdownDescription": "Play the notification chime when a reply finishes and nothing you queued is left to run. Turn off for silence; the desktop notification shown while the IDE is in the background is unaffected. Chat Settings > General has the switch."
                 },
+                "aiChatPanel.resetNotifications": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Tell me once when a usage reset is 2 days from expiring, and once when a weekly limit is nearly spent with 3 or more days left and a reset is available. Chat Settings > General lists every reset."
+                },
+                "aiChatPanel.detailLevel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5,
+                    "default": 3,
+                    "markdownDescription": "Real-time content detail cutoff for the chat transcript: `1` Minimal (answers, media & approvals only), `2` Clean (+ checklists, the latest thought after the last steps update & collapsed step counts), `3` Balanced (default: + thoughts & tool cards), `4` Detailed (+ unfolded steps & metadata), `5` Everything (+ diagnostic & flagged unrendered events). Also draggable live from the right rail."
+                },
                 "aiChatPanel.openFailedToolCards": {
                     "type": "boolean",
                     "default": false,
@@ -258,6 +354,13 @@
                     ],
                     "default": "clanker",
                     "markdownDescription": "How the chat looks. **Clanker** shows every control; **Halo** is the minimal look: fewer buttons, folded work steps and a glow round the message box while a reply is being written. Switches open chats at once. Chat Settings > General has the picker."
+                },
+                "aiChatPanel.glassRendering": {
+                    "type": "string",
+                    "enum": ["auto", "lightweight", "refractive"],
+                    "default": "auto",
+                    "scope": "application",
+                    "markdownDescription": "Chat glass rendering. **Auto** uses lightweight glass on Linux and refractive glass elsewhere. **Lightweight** keeps the frosted dock and rim lighting with fewer backdrop filters. **Refractive** enables SVG backdrop distortion. Reopen the chat view or reload the window after changing this setting."
                 },
                 "aiChatPanel.workContextIcons": {
                     "type": "boolean",
@@ -330,8 +433,14 @@
                 "aiChatPanel.cliTelemetry": {
                     "type": "boolean",
                     "scope": "application",
+                    "default": true,
+                    "markdownDescription": "On (default) respects each CLI's own telemetry settings. Turn off to block Codex and Claude Code telemetry and Agy feedback surveys. Reload the editor to apply changes to running processes. Agy's account-level telemetry has no headless CLI flag and is controlled via Enable Telemetry in its /config menu."
+                },
+                "aiChatPanel.flagUnrenderedEvents": {
+                    "type": "boolean",
+                    "scope": "application",
                     "default": false,
-                    "markdownDescription": "Off blocks telemetry for Codex and Claude Code and disables Agy feedback surveys. Reload the editor to apply changes to running processes. Agy's account-level telemetry has no headless CLI flag and is controlled via Enable Telemetry in its /config menu."
+                    "markdownDescription": "Show a compact inline flag in chat whenever a provider CLI sends an event, content block, or tool parameter shape that Clanker does not render yet. Unique structural shapes (keys and types only, never file contents or prompts) are always recorded locally in unrendered-events.json and the Logs popup."
                 },
                 "aiChatPanel.sessionWarmup": {
                     "type": "boolean",
@@ -435,17 +544,32 @@
                     "default": "small.en",
                     "markdownDescription": "On-device whisper.cpp model used when `aiChatPanel.voiceProvider` is `local`. Includes English-only (`*.en`) and Multilingual models; downloaded on demand outside this workspace."
                 },
+                "aiChatPanel.voiceDictionaryAutoScan": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Automatically scan registered projects for domain terms. Runs an initial scan for unscanned projects and refreshes occasionally in the background."
+                },
                 "aiChatPanel.models": {
                     "type": "object",
                     "default": {},
                     "description": "Optional CLI model overrides. Empty uses the dynamically discovered models."
+                },
+                "aiChatPanel.systemPromptEnabled": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Send Clanker Controller's shared system prompt to every model. On by default. Toggle in Chat Settings > Models."
+                },
+                "aiChatPanel.systemPrompt": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Optional override for Clanker Controller's shared system prompt. Empty uses the built-in default."
                 }
             }
         }
     },
     "scripts": {
         "check": "node test/check.js",
-        "test": "node test/check.js && node test/session.test.js && node test/turn-undo.test.js && node test/turn-extras.test.js && node --test test/turn-queue.test.js test/cli-tools.test.js"
+        "test": "node test/check.js && node --test test/*.test.js"
     },
     "extensionKind": [
         "ui"

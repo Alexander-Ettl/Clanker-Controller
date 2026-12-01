@@ -95,6 +95,19 @@ test('partial replies grow in place, tool results persist, and the completion ad
   assert.equal(c.messages.length, 5);
 });
 
+test('synced Codex turns keep batched web queries and opened pages', () => {
+  const c = chat(), turns = [turn('local', 'Original prompt'), turn('remote', 'Find the docs')];
+  turns[1].items.push(
+    { type: 'webSearch', id: 'search', query: '', action: { type: 'search', queries: ['Workers asset bindings', 'Workers asset cache'] } },
+    { type: 'webSearch', id: 'open', query: '', action: { type: 'openPage', url: 'https://example.com/docs' } },
+  );
+  assert.equal(mergeTurns(c, turns, 'local').changed, true);
+  assert.deepEqual(c.messages.filter(message => message.role === 'tool').map(({ event }) => [event.name, event.command, event.output]), [
+    ['web_search', 'Workers asset bindings\nWorkers asset cache', ''],
+    ['web_fetch', 'https://example.com/docs', 'https://example.com/docs'],
+  ]);
+});
+
 test('unknown anchors and old same-text prompts never import handoff content', () => {
   const c = chat(), t = turn('old', 'Original prompt'); t.startedAt = 0;
   c.messages[0].at = new Date(10000000).toISOString();

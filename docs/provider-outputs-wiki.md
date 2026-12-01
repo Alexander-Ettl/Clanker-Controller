@@ -1,0 +1,140 @@
+# CLI Provider Outputs Wiki & Priority Layer Matrix
+
+This reference maps known stream events from Claude Code, Codex, Gemini / Antigravity and GitHub Copilot to the chat surfaces that display them. The detail controls below describe the unreleased Milestone Zero working tree. [Stream dispatch](../ai-chat-panel/lib/stream-engine.js#L1817-L1830)
+
+Clanker deduplicates detected gaps by provider, kind and signature in `<sessionDir>/unrendered-events.json`. It records structural schemas and can refresh the [Auto-Flagged Unrendered Events](#3-auto-flagged-unrendered-events) table below. Those rows reflect the tracker version that recorded each event. A signature may have a renderer in the current tree. [Tracker record](../ai-chat-panel/lib/unrendered-tracker.js#L271-L294) · [Wiki sync](../ai-chat-panel/lib/unrendered-tracker.js#L61-L77)
+
+---
+
+## 1. The Five Priority Layers (Detail Level 1 → 5)
+
+Change **Chat Settings → General → Content detail level** or drag the vertical slider on the right rail. The transcript updates live. Click **N steps** to inspect a folded group. The table describes default visibility. A tool result inside a folded or hidden parent card follows that card’s visibility. [Setting labels](../ai-chat-panel/media/settings.js#L1958-L1964) · [Detail slider and automatic expansion](../ai-chat-panel/media/main.js#L241-L346) · [Transcript visibility](../ai-chat-panel/media/style.css#L4667-L4712)
+
+| Level | Name | What is visible | What you can do |
+| :---: | :--- | :--- | :--- |
+| **1** | **Minimal** | Replies and their files and media, approvals and questions, error notices and the latest **Update Steps** checklist when present. | Follow the reply and current checklist. |
+| **2** | **Clean** | The latest checklist per turn, collapsed **N steps** summaries and standalone failed tool cards. The newest top-level thought can appear after a checklist while it remains the latest checkpoint. | Open a summary to inspect earlier activity. |
+| **3** | **Balanced** *(Default)* | Current thought and active tools, with earlier work folded into step summaries. | Read the active thought or expand completed work. |
+| **4** | **Detailed** | Automatically opened step summaries, more secondary metadata and additional dividers such as automatic compaction. | Review tool durations, counts and timestamps across a turn. |
+| **5** | **Everything** | Detailed view with diagnostic gap badges when flagging is enabled. | Enable **Flag unrendered provider events**, then click a badge to open Logs and inspect the recorded schema. |
+
+When the provider starts a new thought or checklist, earlier work can fold into **N steps**. The final reply folds completed work around the latest checklist. At level 5, gap badges include the provider and signature, with schema keys in the tooltip when available. [Thought and checklist transitions](../ai-chat-panel/media/main.js#L10776-L10812) · [Final step folding](../ai-chat-panel/media/main.js#L7756-L7785) · [Diagnostic toggle](../ai-chat-panel/media/settings.js#L473-L475) · [Gap badge and Logs action](../ai-chat-panel/media/main.js#L9145-L9157)
+
+---
+
+## 2. Complete Provider Output Inventory
+
+### 2.1 Claude Code (`claude --output-format stream-json`)
+
+| Raw Event / Block | Normalized Event | Priority Layer | Rendering Treatment | Status |
+| :--- | :--- | :---: | :--- | :---: |
+| `assistant` → `text` block | `delta` | **L1** | Markdown prose, code, KaTeX, file badges, inline images/media | Rendered |
+| `assistant` → `thinking` | `thought` | **L2 conditional / L3** | Collapsible **Thought process** card when the event supplies text | [Rendered](../ai-chat-panel/lib/stream-engine.js#L460-L467) |
+| `assistant` → `tool_use` (Read/Edit/Write/Bash/Grep/Glob/Web/MCP) | `tool_start` | **L3** | 1-line tool card with icon, target link/peek, syntax-highlighted body | Rendered |
+| `assistant` → `tool_use` (`TodoWrite` / `TaskCreate` / `TaskUpdate`) | `tool_start` (`todo`) | **L2** | Clean checklist card (`.tool-todo`) | Rendered |
+| `assistant` → `tool_use` (`Agent` / `Task`) | `subagent_start` | **L3** | Subagent chip + Agents modal entry | Rendered |
+| `user` → `tool_result` (text) | `tool_end` | **L3** | Structured tool view (numbered code, diff, ANSI shell, grep, JSON) | Rendered |
+| `user` → `tool_result` (`image` base64) | `tool_end.images` | **Tool card** | Inline image thumbnail and preview inside its parent tool card | [Rendered](../ai-chat-panel/lib/stream-engine.js#L495-L515) |
+| `user` → `tool_result` (`resource` / `tool_reference`) | `tool_end` | **L3** | Linkified resource / tool reference note | Rendered |
+| `control_request` (permission / tool approval) | `approval_request` | **L1** | Interactive Approval card (Allow / Allow session / Deny) | Rendered |
+| `system:api_retry` | `status` / notice | **L5** | Subtle retry notice (`Retrying in Ns...`) | Rendered |
+| `system:task_started` / `task_progress` / `task_notification` | `subagent_*` | **L3** | Subagent live status & completion summary | Rendered |
+| `system:compact_boundary` / `status` / `files_persisted` | Benign / compact divider | **L5** | Context compaction divider when triggered; silent otherwise | Rendered |
+| `system:init` / `hook_*` / `ping` / `keep_alive` / `rate_limit_event` | Metadata / Benign | **L5** | Feeds session ID & usage gauges; hidden from transcript | Deliberate |
+| `result` (usage, cost, error, limit) | `turn_complete` / `limit` | **L1 / L4** | Ends turn, shows limit card if hit, records usage | Rendered |
+
+### 2.2 Codex (`codex exec --json` & `app-server` JSON-RPC)
+
+| Raw Event / Item | Normalized Event | Priority Layer | Rendering Treatment | Status |
+| :--- | :--- | :---: | :--- | :---: |
+| `agent_message` / `agentMessage` / `item/agentMessage/delta` | `delta` | **L1** | Streamed Markdown prose, file badges, inline images/media | Rendered |
+| `reasoning` / `item/reasoning/summaryTextDelta` | `thought` | **L2 conditional / L3** | Collapsible reasoning card with the text supplied by Codex | [Rendered](../ai-chat-panel/lib/stream-engine.js#L369-L375) |
+| `command_execution` / `commandExecution` + `outputDelta` | `tool_start/progress/end` | **L3** | ANSI shell tool card with live output tail | Rendered |
+| `file_change` / `fileChange` | `tool_start/end` (`edit`) | **L3** | Unified diff view with `+N/-M` stats & file jump | Rendered |
+| `mcp_tool_call` / `mcpToolCall` | `tool_start/end` | **L3** | MCP tool card (formatted JSON/text output) | Rendered |
+| `web_search` / `webSearch` | `tool_start/end` (`web`) | **L3** | Web search results card with clickable URLs | Rendered |
+| `image_view` / `imageView` | `tool_start/end` (`read`) | **Tool card** | Tool card with inline image thumbnail and preview when image data is available | Rendered |
+| `plan` / `turn/plan/updated` | `tool_start/end` (`todo`) | **L2** | In-place `Update Steps` checklist card | Rendered |
+| `collab_agent_tool_call` / `collabAgentToolCall` | `subagent_*` | **L3** | Subagent card + Agents modal | Rendered |
+| `contextCompaction` / `thread/compacted` | Compaction divider | **L4** | Subtle context-compacted divider | Rendered |
+| `enteredReviewMode` / `exitedReviewMode` | Review notice | **L5** | Review-mode status marker | Benign |
+| `thread/*`, `turn/started`, `account/*`, `tokenUsage/updated` | Metadata / Benign | **L5** | Feeds thread ID & quota gauges | Deliberate |
+| `error` / `turn.failed` | `error` / `limit` | **L1** | Error notice or quota-reset card | Rendered |
+
+### 2.3 Gemini / Antigravity (`agy`)
+
+| Raw Event / Step Type | Normalized Event | Priority Layer | Rendering Treatment | Status |
+| :--- | :--- | :---: | :--- | :---: |
+| `step_update` (`text` / `model_response` / `assistant`) | `delta` | **L1** | Markdown prose, code, KaTeX, inline images & media players | Rendered |
+| `step_update` (`thinking` / `thought`) + trajectory `.pbtxt` field 20 | `thought` | **L2 conditional / L3** | **Thought process** card ahead of the step it explains | Rendered |
+| `step_update` (`tool`: `read_file`, `edit_file`, `write_file`, `run_command`, `search_web`, `grep`, etc.) | `tool_start/end` | **L3** | Structured tool cards + inline summary (`toolSummary`) | Rendered |
+| `step_update` (`tool`: `update_steps`) | `tool_start/end` (`todo`) | **L2** | Live checklist card with subtle corner collapse | Rendered |
+| `step_update` (`tool`: `ask_question`) | `question_request` | **L1** | Interactive single/multi-choice Question card | Rendered |
+| `step_update` (`tool`: `invoke_subagent`) | `subagent_*` | **L3** | Subagent card + live transcript viewer in Agents modal | Rendered |
+| `step_update` (`tool`: `manage_task` / `command_status`) | `tool_start/end` | **L3** | Named after the running command + folded spinner log | Rendered |
+| `init` / `checkpoint` / `system_message` | Metadata / Benign | **L5** | Conversation ID & resume state | Deliberate |
+| `result` (completion, error, quota reset) | `turn_complete` / `limit` | **L1** | Completes turn, triggers quota notice if limited | Rendered |
+
+### 2.4 GitHub Copilot (`copilot` JSONL)
+
+| Raw Event | Normalized Event | Priority Layer | Rendering Treatment | Status |
+| :--- | :--- | :---: | :--- | :---: |
+| `assistant.message` / `assistant.message_delta` | `delta` | **L1** | Streamed Markdown prose, links, inline media | Rendered |
+| `assistant.reasoning` / `assistant.reasoning_delta` | `thought` | **L2 conditional / L3** | Collapsible reasoning card | Rendered |
+| `tool.execution_start` / `partial_result` / `complete` | `tool_start/progress/end` | **L3** | Tool card + live progress + embedded image results | Rendered |
+| `tool.shell_output` | `tool_progress` | **L3** | Streaming ANSI terminal output inside shell card | Rendered |
+| `subagent.started` / `completed` / `failed` | `subagent_*` | **L3** | Subagent card + Agents modal tracking | Rendered |
+| `permission.requested` | `approval_request` | **L1** | Interactive Approval card | Rendered |
+| `user_input.requested` | `question_request` | **L1** | Interactive Question card | Rendered |
+| `session.warning` / `abort` / `error` | `notice` / `error` | **L1 / L5** | Warning/error notice in transcript | Rendered |
+| `session.usage_info` / `assistant.usage` / `hook.*` / `session.idle` | Metadata / Benign | **L5** | Feeds quota/usage meters; silent in transcript | Deliberate |
+
+---
+
+### Reply media and generated images
+
+Reply file cards can preview images, play audio and video, open PDFs and tables, or display supported CAD files. A recognized running image-generation action can show a loading card before its image arrives. The fixture covers Gemini’s image-generator subagent and Codex’s image-generation tool. [Media format routing](../ai-chat-panel/media/inline-media.js#L7-L40) · [Live image placeholder](../ai-chat-panel/media/main.js#L6986-L7010) · [Gemini and Codex image-generation fixture](../ai-chat-panel/test/image-gen-loading.mjs#L65-L127) · [File and media workflows](milestone-zero/chat/composer-and-editor-input.md#open-files-and-media-from-a-reply)
+
+<a id="auto-flagged-unrendered-events"></a>
+
+## 3. Auto-Flagged Unrendered Events
+
+Automatically populated from `unrendered-events.json` (privacy-safe schema signatures only) whenever a CLI introduces a new event type, dropped content block, or unmapped tool parameter.
+
+<!-- AUTO-FLAGGED-START -->
+| Provider | Kind | Signature | Count | Last Seen | Schema Keys |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| `claude` | `unmapped_event` | `system:thinking_tokens` | 8772 | 2026-12-01 | `type, subtype, estimated_tokens, estimated_tokens_delta, session_id, uuid` |
+| `codex` | `unmapped_event` | `turn/moderationMetadata` | 1941 | 2026-12-01 | `threadId, turnId, metadata` |
+| `claude` | `unmapped_event` | `tool_progress` | 396 | 2026-12-01 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
+| `codex` | `unmapped_event` | `item/commandExecution/outputDelta` | 265 | 2026-11-27 | `threadId, turnId, itemId, delta` |
+| `codex` | `unmapped_event` | `mcpServer/startupStatus/updated` | 209 | 2026-12-01 | `threadId, name, environmentId, status, error, failureReason` |
+| `codex` | `unmapped_event` | `item/started:fileChange` | 207 | 2026-12-01 | `type, id, changes, status, startedAtMs, completedAtMs` |
+| `gemini` | `unmapped_event` | `step_update:agent_response` | 199 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds, usage` |
+| `claude` | `unmapped_event` | `system:session_title_changed` | 116 | 2026-12-01 | `type, subtype, title, uuid, session_id` |
+| `codex` | `unmapped_event` | `thread/readState/changed` | 90 | 2026-12-01 | `threadId, readState` |
+| `gemini` | `unmapped_event` | `step_update:system_message` | 60 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds` |
+| `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 57 | 2026-12-01 | `threadId, turnId, itemId, processId, stdin` |
+| `claude` | `unmapped_event` | `system:notification` | 53 | 2026-12-01 | `type, subtype, key, text, priority, session_id` |
+| `claude` | `unmapped_event` | `system:background_tasks_changed` | 40 | 2026-12-01 | `type, subtype, tasks, uuid, session_id` |
+| `claude` | `dropped_block` | `tool_result:image` | 36 | 2026-11-27 | `contentTypes` |
+| `codex` | `unmapped_event` | `remoteControl/status/changed` | 29 | 2026-12-01 | `status, serverName, installationId, environmentId` |
+| `codex` | `unmapped_event` | `thread/settings/updated` | 25 | 2026-12-01 | `threadId, threadSettings` |
+| `gemini` | `unmapped_event` | `step_update:error_message` | 23 | 2026-12-01 | `conversation_id, step_index, state, step_type` |
+| `gemini` | `unmapped_event` | `step_update:user_input` | 17 | 2026-11-27 | `conversation_id, step_index, state, step_type` |
+| `claude` | `unmapped_event` | `system:commands_changed` | 13 | 2026-12-01 | `type, subtype, commands, uuid, session_id` |
+| `codex` | `unmapped_event` | `deprecationNotice` | 13 | 2026-12-01 | `summary, details` |
+| `codex` | `unmapped_event` | `thread/goal/cleared` | 13 | 2026-12-01 | `threadId` |
+| `claude` | `unmapped_event` | `system:api_retry` | 11 | 2026-11-30 | `type, subtype, attempt, max_retries, retry_delay_ms, error_status` |
+| `codex` | `unmapped_event` | `item/completed:webSearch` | 10 | 2026-11-27 | `type, id, query, action, results, startedAtMs` |
+| `codex` | `unmapped_event` | `item/started:webSearch` | 10 | 2026-11-27 | `type, id, query, action, results, startedAtMs` |
+| `claude` | `unmapped_event` | `system:vcs_state_changed` | 5 | 2026-11-30 | `type, subtype, kind, cwd, uuid, session_id` |
+| `codex` | `unmapped_event` | `item/completed:userMessage` | 4 | 2026-11-27 | `type, id, clientId, content, startedAtMs, completedAtMs` |
+| `codex` | `unmapped_event` | `item/started:userMessage` | 4 | 2026-11-27 | `type, id, clientId, content, startedAtMs, completedAtMs` |
+| `claude` | `unmapped_event` | `system:code_change_published` | 3 | 2026-11-30 | `type, subtype, provider, url, repo, identifier` |
+| `codex` | `unmapped_event` | `skills/changed` | 3 | 2026-11-28 | — |
+| `gemini` | `unmapped_event` | `step_update:checkpoint` | 3 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds, usage` |
+| `gemini` | `unmapped_event` | `step_update:subagent` | 2 | 2026-11-29 | `conversation_id, step_index, state, step_type, tool_name, subagent_info` |
+| `claude` | `dropped_block` | `tool_result:tool_reference` | 1 | 2026-11-27 | `contentTypes` |
+| `codex` | `unmapped_event` | `warning` | 1 | 2026-11-29 | `threadId, message` |
+<!-- AUTO-FLAGGED-END -->

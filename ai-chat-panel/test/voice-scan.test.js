@@ -47,3 +47,20 @@ test('a scan stops at its limits on a big project', async () => {
     assert.deepEqual((await scanProject(path.join(root, 'missing'))).terms, []);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a scan keeps doc proper nouns even when code uses them in lowercase, extracts project brand words, and skips noise', async () => {
+  const root = project({
+    'src/app.js': 'const clanker = 1; const antigravity = 2; const codex = 3; const cpu = 4; const dom = 5; console.log(clanker, antigravity, codex, cpu, dom);',
+    'src/more.js': 'const x = { clanker: 1, antigravity: 2, codex: 3 }; const CPU = 1; const DOM = 2; const UTC = 3; SyntaxError; ResizeObserver;',
+    'docs/a.md': 'We build Clanker Controller to drive Codex and Antigravity inside Dynamic Island.\nUses CPU and DOM metrics.\n',
+    'docs/b.md': 'Inside Clanker Controller, both Codex and Antigravity run in Dynamic Island.\nChecking CPU and DOM stats.\n',
+    'docs/c.md': 'Users open Clanker Controller for Codex and Antigravity with Dynamic Island.\nLogs CPU and DOM.\n',
+    'docs/d.md': 'Switch between Codex and Antigravity directly in Clanker.\nAlso Clanker works offline.\n',
+  });
+  try {
+    const { terms } = await scanProject(root, { name: 'Clanker Controller' });
+    assert.equal(terms[0], 'Clanker Controller');
+    for (const wanted of ['Clanker', 'Codex', 'Antigravity', 'Dynamic Island']) assert.ok(terms.includes(wanted), `${wanted} in ${terms}`);
+    for (const unwanted of ['Controller', 'Island', 'CPU', 'DOM', 'UTC', 'SyntaxError', 'ResizeObserver']) assert.ok(!terms.includes(unwanted), `${unwanted} not in ${terms}`);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

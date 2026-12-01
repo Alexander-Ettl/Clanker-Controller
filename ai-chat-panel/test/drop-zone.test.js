@@ -166,13 +166,30 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
   };
   assert.deepEqual(classifyDrop(folderDrop), { kind: 'uris', uris: ['file:///home/user/docs'] });
 
-  // VS Code Explorer drag still produces workspace @-mentions.
+  // VS Code Explorer / Editor / CodeFiles / TreeView drags route to ideUris (media attaches, code/folders/projects mention).
   const explorer = {
     types: ['application/vnd.code.uri-list', 'text/uri-list'],
     files: [],
     getData: (t) => (t === 'application/vnd.code.uri-list' ? 'file:///home/user/dev/a.js\r\n' : ''),
   };
-  assert.deepEqual(classifyDrop(explorer), { kind: 'mentions', uris: ['file:///home/user/dev/a.js'] });
+  assert.deepEqual(classifyDrop(explorer), { kind: 'ideUris', uris: ['file:///home/user/dev/a.js'] });
+
+  // CodeFiles JSON array of raw filesystem paths (folders/projects/files).
+  const codeFiles = {
+    types: ['CodeFiles'],
+    files: [],
+    getData: (t) => (t === 'CodeFiles' ? JSON.stringify(['/home/user/dev/Visor', '/home/user/dev/model.obj']) : ''),
+  };
+  assert.deepEqual(classifyDrop(codeFiles), { kind: 'ideUris', uris: ['file:///home/user/dev/Visor', 'file:///home/user/dev/model.obj'] });
+
+  // TreeView item drag with resourceUri object.
+  const treeDrag = {
+    types: ['application/vnd.code.tree.explorer'],
+    files: [],
+    getData: (t) => (t === 'application/vnd.code.tree.explorer' ? JSON.stringify([{ resourceUri: { scheme: 'file', path: '/home/user/dev/src' } }]) : ''),
+  };
+  assert.equal(isAttachmentDrag({ dataTransfer: treeDrag }), true);
+  assert.deepEqual(classifyDrop(treeDrag), { kind: 'ideUris', uris: ['file:///home/user/dev/src'] });
 
   // Plain-text path fallback encodes # and ? safely on Linux.
   assert.deepEqual(droppedUris(dt({ 'text/plain': '/home/user/notes #1?v=2.md' })), ['file:///home/user/notes%20%231%3Fv=2.md']);

@@ -23,7 +23,7 @@ try {
   assert.equal(await page.locator('.cs-search-target').innerText(), 'Hotkey behavior\nPress to talk\nHold to talk');
   assert.equal(await page.locator('.cs-search-target').evaluate(el => el.contains(document.activeElement)), true);
   await input.fill('project icons'); await input.press('Enter');
-  assert.equal(await page.locator('[data-pane="general"]').isVisible(), true);
+  assert.equal(await page.locator('[data-pane="look"]').isVisible(), true);
   assert.equal(await page.locator('.cs-project-icons').evaluate(el => el.open), true);
   await input.fill('confidence needed');
   await send({ type: 'fleet', services: { routing: { config: DEFAULTS, usage: {}, models: [], connected: {} } } });

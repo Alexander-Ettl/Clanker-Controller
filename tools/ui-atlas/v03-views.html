@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Clanker v0.3 — Screen Mockups</title>
+  <title>Clanker v0.3 screens</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -122,7 +122,7 @@
 
     /* Shared layout helpers */
     .col { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; flex: 1 1 auto; }
-    .kicker { font: 600 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
+    .kicker { font: 600 13px/1.3 var(--sans); color: var(--ink-soft); }
     .h1 { font: 600 20px/1.25 var(--sans); letter-spacing: -0.02em; margin: 0; color: var(--ink); }
     .sub { font-size: 13px; color: var(--ink-soft); margin: 0; }
     .sheet {
@@ -137,10 +137,10 @@
     .row:hover { border-color: var(--hairline-strong); background: var(--surface-card-hover); }
     .row-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .row-title { font: 500 13px/1.3 var(--sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .row-meta { font: 400 11.5px/1.3 var(--mono); color: var(--mute); }
+    .row-meta { font: 400 12px/1.35 var(--sans); color: var(--ink-soft); }
     .pill {
       display: inline-flex; align-items: center; gap: 5px;
-      padding: 3px 8px; border-radius: 999px; font: 500 11px/1.2 var(--mono);
+      padding: 2px 8px; border-radius: 999px; font: 500 12px/1.3 var(--sans); white-space: nowrap;
       background: var(--surface-code); color: var(--ink-soft); border: 1px solid var(--hairline);
     }
     .pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
@@ -184,7 +184,7 @@
       border: 1px solid var(--hairline-strong); display: flex; flex-direction: column; gap: 4px;
     }
     .starter strong { font-size: 12.5px; color: var(--ink); }
-    .starter span { font-size: 11.5px; color: var(--ink-soft); }
+    .starter span { font-size: 12.5px; color: var(--ink-soft); }
 
     /* Voice waveform */
     .voice-stage {
@@ -234,9 +234,21 @@
         ['find', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/></svg>'],
         ['settings', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'],
       ];
-      document.getElementById('rail').innerHTML = icons.map(([k, svg]) =>
+      const railHtml = icons.map(([k, svg]) =>
         k === 'sep' ? '<div class="rail-sep"></div>' : `<div class="rail-dot${activeKey === k ? ' is-active' : ''}">${svg}</div>`
       ).join('');
+      const detailSlider = `
+        <div class="rail-sep"></div>
+        <div title="Content Detail Level (1 Minimal .. 5 Everything)" style="display:flex;flex-direction:column;align-items:center;gap:4px">
+          <span style="font:600 11px/1 var(--sans);color:var(--mute)">Detail</span>
+          <div style="position:relative;width:24px;height:72px;border-radius:999px;border:1px solid var(--dock-rim);background:var(--dock-bg);display:grid;place-items:center">
+            <div style="position:relative;width:4px;height:52px;border-radius:999px;background:var(--ring-track)">
+              <div style="position:absolute;left:0;right:0;bottom:0;height:50%;border-radius:999px;background:var(--claude)"></div>
+              <div style="position:absolute;left:50%;bottom:50%;transform:translate(-50%,50%);width:15px;height:15px;border-radius:50%;background:var(--claude);color:#121212;font:700 9px/1 var(--mono);display:grid;place-items:center">3</div>
+            </div>
+          </div>
+        </div>`;
+      document.getElementById('rail').innerHTML = railHtml + detailSlider;
     }
 
     function render() {
@@ -253,7 +265,7 @@
                 <div class="starter"><strong>Audit retry jitter ceiling</strong><span>Trace backoff caps and write a 45s regression test</span></div>
                 <div class="starter"><strong>Review uncommitted diff</strong><span>Check regressions across ai-chat-panel/media</span></div>
                 <div class="starter"><strong>Resume v1.0 Launch folder</strong><span>2 chats active &middot; last reply 2 min ago</span></div>
-                <div class="starter"><strong>Start overnight Fix Loop</strong><span>Run scouts + tests while idle on spare quota</span></div>
+                <div class="starter"><strong>Start an overnight fix loop</strong><span>Runs scouts and tests on spare quota while you sleep</span></div>
               </div>
             </div>
             <div class="composer">
@@ -264,7 +276,7 @@
                   <span class="pill">Auto-route</span>
                 </div>
                 <div class="comp-grp">
-                  <span class="pill">F9 Dictate</span>
+                  <span class="row-meta">F9 to dictate</span>
                   <span class="send-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7"/></svg></span>
                 </div>
               </div>
@@ -277,29 +289,357 @@
         renderRail('proj');
         el.innerHTML = `
           <div class="col" style="justify-content:flex-end">
-            <div class="kicker">Composer · Typing + Upward Model Picker + Attachments</div>
+
             <div class="pop-card" style="max-width:340px">
-              <div style="display:flex;justify-content:space-between;padding:4px 8px;font:500 11px var(--mono);color:var(--mute)"><span>SELECT MODEL (OPENS UPWARD)</span><span>5h · 7d</span></div>
+              <div style="display:flex;justify-content:space-between;padding:4px 8px;font:600 12px var(--sans);color:var(--ink-soft)"><span>Model</span><span>5h and 7d left</span></div>
               <div class="row" style="border-color:color-mix(in srgb,var(--claude) 45%,transparent)"><div class="row-main">${ag('claude')}<div><div class="row-title">Claude Sonnet 5.5 High</div><div class="row-meta">Default &middot; balanced reasoning</div></div></div><span class="pill warn">44% · 71%</span></div>
               <div class="row"><div class="row-main">${ag('codex')}<div><div class="row-title">GPT-6.1-Sol High</div><div class="row-meta">Fast code edits &amp; test loops</div></div></div><span class="pill">47% · 63%</span></div>
               <div class="row"><div class="row-main">${ag('gemini')}<div><div class="row-title">Gemini 3.8 Flash High</div><div class="row-meta">1M context &middot; screenshot review</div></div></div><span class="pill">1% · 82%</span></div>
             </div>
             <div class="composer">
+              <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;border-left:2.5px solid var(--claude);background:var(--surface-code)">
+                <div style="min-width:0;flex:1">
+                  <div style="font:600 12px/1.2 var(--sans);color:var(--claude)">Answering Gemini</div>
+                  <div style="font:400 12px/1.3 var(--sans);color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Use a floating Liquid Glass pill with translucent backdrop blur and accent hairline</div>
+                </div>
+                <span class="row-meta">&times;</span>
+              </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <span class="pill">@src/sync/backoff.ts</span>
-                <span class="pill">waits-before.png &middot; 1280×720</span>
+                <span class="pill warn">hero-card-edited.png &middot; marked up</span>
               </div>
-              <div class="comp-text">Run the 45s retry regression test against <span class="mention">@src/sync/backoff.ts</span> and attach the latency histogram.</div>
+              <div class="comp-text">Make the header match this circled accent and keep <span class="mention">@src/sync/backoff.ts</span> capped at 30s.</div>
               <div class="comp-bar">
                 <div class="comp-grp">
                   <span class="pill warn">${ag('claude')} Claude Sonnet High &#8963;</span>
-                  <span class="pill ok"><span class="dot-live"></span> 2 agents</span>
+                  <span class="pill ok"><span class="dot-live"></span> 3 agents</span>
                 </div>
                 <div class="comp-grp">
-                  <span class="pill">Shift+Enter queue</span>
+                  <span class="row-meta" style="white-space:nowrap">Shift+Enter to queue</span>
                   <span class="send-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7"/></svg></span>
                 </div>
               </div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'media') {
+        renderRail('proj');
+        el.innerHTML = `
+          <div class="col">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div><h1 class="h1">Media in the reply</h1></div>
+
+            </div>
+            <div class="sheet" style="gap:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong style="font-size:12.5px">voiceover-intro.wav</strong>
+                <div class="comp-grp"><span class="pill">1.25&times;</span><span class="pill">Loop</span><span class="row-meta">0:04 / 0:18</span></div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px">
+                <span class="send-btn" style="width:28px;height:28px;flex:none">&#9654;</span>
+                <div style="flex:1;height:5px;border-radius:999px;background:var(--ring-track);overflow:hidden"><div style="width:32%;height:100%;background:var(--claude)"></div></div>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="sheet" style="gap:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:12px">after-preview.png</strong><span class="pill warn">Mark up</span></div>
+                <div style="height:82px;border-radius:9px;background:linear-gradient(135deg,#1d2432,#28344b);display:grid;place-items:center;color:#fff;font:600 12px var(--sans)">Draw on it to point at something</div>
+              </div>
+              <div class="sheet" style="gap:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:12px">release-brief.pdf</strong><span class="pill">4 pages</span></div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <div style="width:42px;height:54px;border-radius:6px;background:var(--surface-code);border:1px solid var(--hairline-strong);display:grid;place-items:center;font:700 9px var(--mono);color:var(--bad)">PDF</div>
+                  <div class="row-meta">First page shown here. Click to read it all.</div>
+                </div>
+              </div>
+            </div>
+            <div class="sheet" style="gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:12px">benchmarks.csv</strong><span class="row-meta">4 cols &middot; 5 rows</span></div>
+              <div class="row"><span class="row-title">Claude &middot; Sonnet 4.6</span><span class="row-meta">340 ms &middot; 78.4 tok/s</span></div>
+              <div class="row"><span class="row-title">Gemini &middot; 3.8 Flash</span><span class="row-meta">185 ms &middot; 148.0 tok/s</span></div>
+            </div>
+          </div>`;
+        return;
+      }
+
+      if (currentView === 'studio') {
+        renderRail('proj');
+        const SCENARIOS = [
+          {
+            id: 'cad', tab: 'Product Eng', kicker: 'Product Design Engineer · CAD + PCB + Firmware + Docs',
+            title: 'You design the machine. Controller fixes the rib.',
+            badge: '3D Spray Brush ON',
+            composerChips: ['motor-chassis-rev4.step · Faces #14–15 sprayed', 'iso_spray.png + normal_closeup.png'],
+            prompt: 'Thicken the sprayed rib to 3.2 mm, add a 2.5 mm root fillet, and re-run FEA until safety factor >= 2.2.',
+            body: `
+              <div class="sheet" style="padding:11px 13px;gap:9px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <div class="row-main"><strong style="font-size:12.5px">motor-chassis-rev4.step</strong><span class="row-meta">6061-T6 &middot; 148 &times; 92 &times; 44 mm</span></div>
+                  <div class="comp-grp"><span class="pill">Orbit</span><span class="pill warn" style="font-weight:600">Spray Brush</span><span class="pill">Section</span><span class="pill">Measure</span></div>
+                </div>
+                <div style="position:relative;border-radius:11px;overflow:hidden;border:1px solid var(--hairline-strong);background:radial-gradient(280px 160px at 58% 44%,color-mix(in srgb,var(--claude) 12%,transparent),transparent 70%),var(--bg);padding:8px">
+                  <svg id="cadStage" viewBox="0 0 540 202" style="width:100%;height:164px;display:block;cursor:crosshair">
+                    <defs>
+                      <filter id="sprayBlur"><feGaussianBlur stdDeviation="5"/></filter>
+                      <linearGradient id="metalTop" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3d4659"/><stop offset="100%" stop-color="#272d3a"/></linearGradient>
+                      <linearGradient id="metalLeft" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2a3140"/><stop offset="100%" stop-color="#1a1f29"/></linearGradient>
+                      <linearGradient id="metalRight" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#222834"/><stop offset="100%" stop-color="#161a22"/></linearGradient>
+                    </defs>
+                    <polygon points="150,74 286,28 408,74 272,122" fill="url(#metalTop)" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+                    <polygon points="150,74 272,122 272,174 150,126" fill="url(#metalLeft)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+                    <polygon points="272,122 408,74 408,126 272,174" fill="url(#metalRight)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+                    <ellipse data-face="f21" cx="278" cy="74" rx="54" ry="23" fill="#11141c" stroke="rgba(62,168,236,0.55)" stroke-width="1.5"/>
+                    <polygon data-face="f15" points="292,115 352,93 352,138 292,160" fill="rgba(255,90,31,0.24)" stroke="#ff7a45" stroke-width="1.6"/>
+                    <ellipse data-face="f14" cx="348" cy="108" rx="18" ry="10" fill="rgba(255,90,31,0.34)" stroke="#ffa66b" stroke-width="1.6"/>
+                    <g id="sprayCloud" filter="url(#sprayBlur)" opacity="0.72"><ellipse cx="332" cy="118" rx="34" ry="18" fill="#ff5a1f"/><ellipse cx="312" cy="136" rx="22" ry="13" fill="#ff844b"/></g>
+                    <g font-family="var(--mono)" font-size="9.5">
+                      <line x1="354" y1="106" x2="414" y2="52" stroke="#ffa66b" stroke-width="1.2" stroke-dasharray="2 2"/>
+                      <rect x="414" y="34" width="120" height="34" rx="7" fill="rgba(20,22,29,0.92)" stroke="rgba(255,166,107,0.55)"/>
+                      <text x="423" y="49" fill="#ffa66b" font-weight="600">SPRAYED · 2 FACES</text>
+                      <text x="423" y="62" fill="#d9d8d2">SF 1.63 &rarr; fix rib</text>
+                    </g>
+                    <g transform="translate(36,162)" font-family="var(--mono)" font-size="9.5" font-weight="600">
+                      <line x1="0" y1="0" x2="22" y2="6" stroke="#ff7a60" stroke-width="1.6"/><text x="25" y="10" fill="#ff7a60">X</text>
+                      <line x1="0" y1="0" x2="16" y2="-11" stroke="#3fcf8e" stroke-width="1.6"/><text x="19" y="-12" fill="#3fcf8e">Y</text>
+                      <line x1="0" y1="0" x2="0" y2="-22" stroke="#3ea8ec" stroke-width="1.6"/><text x="-3" y="-26" fill="#3ea8ec">Z</text>
+                    </g>
+                  </svg>
+                  <div style="position:absolute;left:10px;top:10px;display:flex;gap:5px"><span class="pill">Click CAD to spray</span><span class="pill ok">0 tokens until send</span></div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font:400 11.5px/1.4 var(--mono);color:var(--ink-soft);background:var(--surface-code);padding:7px 9px;border-radius:8px">
+                  <div><strong style="color:var(--claude)">B-Rep:</strong> <span id="cadFaceOut">Face #14 (fillet_boss_L), Face #15 (wall_rib_02)</span></div>
+                  <div><strong style="color:var(--ok)">Script:</strong> cad/chassis.py:L118 (rib_wall_mm)</div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+                <div class="sheet" style="padding:9px 11px;gap:5px"><div style="display:flex;justify-content:space-between"><strong style="font-size:13px">PCB · 4-Layer</strong><span class="pill ok">DRC 0</span></div><span class="row-meta">U3 STM32G4 · J2 USB-C</span></div>
+                <div class="sheet" style="padding:9px 11px;gap:5px"><div style="display:flex;justify-content:space-between"><strong style="font-size:13px">FEA Stress</strong><span class="pill warn">SF 1.63</span></div><span class="row-meta">Rib_02_fillet · 168 MPa</span></div>
+                <div class="sheet" style="padding:9px 11px;gap:5px"><div style="display:flex;justify-content:space-between"><strong style="font-size:13px">Docs &amp; CMF</strong><span class="pill">8 pp</span></div><span class="row-meta">datasheet-rev4.pdf</span></div>
+              </div>`,
+          },
+          {
+            id: 'dj', tab: 'DJ / Producer', kicker: 'Anti-AI-Music Craft · Ableton / REAPER / Rekordbox MCP',
+            title: 'Zero AI music. You keep the taste; Controller cleans the mix.',
+            badge: 'Region 1:14–1:22 Selected',
+            composerChips: ['berlin-warehouse-dub.wav @ 1:14.2–1:22.8', 'Vocal + Sub stems'],
+            prompt: 'Do NOT touch the synth groove or swing. Only tame the 48 Hz sub mud by -2.5 dB in the highlighted drop, de-ess vocal transients, and write clean 8-bar Rekordbox intro cue points.',
+            body: `
+              <div class="sheet" style="padding:12px 14px;gap:10px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <div class="row-main"><strong style="font-size:12.5px">berlin-warehouse-dub.wav</strong><span class="row-meta">128 BPM &middot; F#m &middot; -8.4 LUFS</span></div>
+                  <div class="comp-grp"><span class="pill ok">100% human track</span><span class="pill">Loop region</span><span class="pill">1&times;</span></div>
+                </div>
+                <div style="position:relative;border-radius:10px;border:1px solid var(--hairline-strong);background:var(--bg);padding:12px 10px 10px">
+                  <div style="position:relative;height:68px;display:flex;align-items:center;gap:2px">
+                    <div style="position:absolute;left:38%;width:24%;top:-4px;bottom:-4px;border-radius:7px;background:color-mix(in srgb,var(--claude) 18%,transparent);border:1.5px solid var(--claude);pointer-events:none">
+                      <span style="position:absolute;top:-10px;left:6px;padding:1px 5px;border-radius:4px;background:var(--claude);color:#121212;font:700 9px var(--mono)">1:14.2 – 1:22.8</span>
+                    </div>
+                    ${[18,26,34,28,42,38,24,46,52,30,22,40,48,36,28,44,58,64,52,60,68,54,62,58,48,40,34,46,50,38,30,42,36,28,22,32,26,20].map((h, i) =>
+                      `<span style="flex:1;height:${h}px;border-radius:2px;background:${i >= 14 && i <= 23 ? 'var(--claude)' : 'var(--ink-soft)'};opacity:${i >= 14 && i <= 23 ? '0.95' : '0.42'}"></span>`
+                    ).join('')}
+                  </div>
+                  <div style="display:flex;justify-content:space-between;margin-top:6px;font:500 11.5px var(--mono);color:var(--mute)">
+                    <span>0:00 Intro</span><span>0:48 Build</span><span style="color:var(--claude)">1:14 Drop 1 (selected)</span><span>2:04 Break</span><span>3:12 Outro</span>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+                  <div class="row" style="padding:6px 8px"><span class="row-title" style="font-size:13px">Drums</span><span class="pill">Locked</span></div>
+                  <div class="row" style="padding:6px 8px;border-color:color-mix(in srgb,var(--claude) 45%,transparent)"><span class="row-title" style="font-size:13px">Sub Bass</span><span class="pill warn">48 Hz</span></div>
+                  <div class="row" style="padding:6px 8px;border-color:color-mix(in srgb,var(--claude) 45%,transparent)"><span class="row-title" style="font-size:13px">Vocal</span><span class="pill warn">De-ess</span></div>
+                  <div class="row" style="padding:6px 8px"><span class="row-title" style="font-size:13px">Synth</span><span class="pill ok">Untouched</span></div>
+                </div>
+              </div>
+              <div class="sheet" style="padding:10px 12px;gap:6px">
+                <div class="kicker">What Controller prepares for you</div>
+                <div class="row"><span class="row-title">Batch cue-point grid &amp; key tagging across 42 club WAVs</span><span class="pill ok">Rekordbox XML</span></div>
+                <div class="row"><span class="row-title">True-peak -1.0 dBTP limiter check &amp; phase correlation scan</span><span class="pill">Passed</span></div>
+              </div>`,
+          },
+          {
+            id: 'law', tab: 'Lawyer', kicker: 'Corporate & Litigation · DOCX Redlines + Bates PDFs',
+            title: 'You own the legal strategy. Controller catches every buried edit.',
+            badge: '§8.2(b) Clause Selected',
+            composerChips: ['MSA_Counter_v4.docx §8.2(b)', 'Exhibit_C_DEF001234.pdf p.14'],
+            prompt: 'Push back on opposing counsel’s unilateral liability carve-out in §8.2(b), mirror our mutual cap from Exhibit C, and emit a clean Track Changes DOCX.',
+            body: `
+              <div class="sheet" style="padding:12px 14px;gap:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <strong style="font-size:12.5px">MSA_Counter_v4.docx &middot; Clause Redline Diff</strong>
+                  <span class="pill warn">High-risk semantic shift</span>
+                </div>
+                <div style="padding:10px 12px;border-radius:9px;background:var(--surface-code);font:400 12.5px/1.6 var(--sans);color:var(--ink-body)">
+                  <div style="font:600 11px var(--mono);color:var(--mute);margin-bottom:4px">SECTION 8.2(b) — LIMITATION OF LIABILITY</div>
+                  Neither party’s aggregate liability shall exceed fees paid in the prior 12 months, except for
+                  <del style="color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent);padding:1px 3px;border-radius:3px">mutual IP indemnification obligations</del>
+                  <ins style="color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent);padding:1px 4px;border-radius:3px;text-decoration:none;font-weight:500">Vendor’s breach of Section 6 (Confidentiality), data processing, or any indirect damages claimed by Customer</ins>.
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <div class="row"><span class="row-title">Bates Exhibit DEF001234</span><span class="pill">p.14 · ¶3 linked</span></div>
+                  <div class="row"><span class="row-title">Cross-ref integrity check</span><span class="pill ok">28/28 valid</span></div>
+                </div>
+              </div>`,
+          },
+          {
+            id: 'math', tab: 'Mathematician', kicker: 'Formal Verification · Lean 4 Proof Tree + KaTeX',
+            title: 'You supply the insight. Controller grinds the tactic boilerplate.',
+            badge: '1 sorry open',
+            composerChips: ['CauchySchwarz.lean:L44 · Goal #2 (inductive step)'],
+            prompt: 'Close the open sorry in Goal #2 by applying Cauchy–Schwarz to h₂ and discharging the non-negativity side goals with positivity.',
+            body: `
+              <div class="sheet" style="padding:12px 14px;gap:9px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <strong style="font-size:12.5px">theorem weighted_sum_bound</strong>
+                  <span class="pill warn">3 of 4 branches verified</span>
+                </div>
+                <div style="padding:8px 10px;border-radius:9px;background:var(--surface-code);font:500 12.5px/1.5 var(--mono);color:var(--ink)">
+                  &forall; (n : &Nopf;) (a b : Fin n &rarr; &Ropf;), (&sum; a<sub>i</sub>b<sub>i</sub>)&sup2; &le; (&sum; a<sub>i</sub>&sup2;)(&sum; b<sub>i</sub>&sup2;)
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <div class="sheet" style="padding:9px 11px;gap:5px;border-color:color-mix(in srgb,var(--ok) 40%,transparent)">
+                    <div style="display:flex;justify-content:space-between"><strong style="font-size:13px">Base case n = 0</strong><span class="pill ok">Closed</span></div>
+                    <span class="row-meta">simp [Finset.sum_empty]</span>
+                  </div>
+                  <div class="sheet" style="padding:9px 11px;gap:5px;border-color:color-mix(in srgb,var(--claude) 55%,transparent)">
+                    <div style="display:flex;justify-content:space-between"><strong style="font-size:13px">Inductive step n + 1</strong><span class="pill warn">sorry</span></div>
+                    <span class="row-meta">h₂ : 0 &le; &sum; a<sub>i</sub>&sup2; &middot; click to Answer</span>
+                  </div>
+                </div>
+              </div>`,
+          },
+          {
+            id: 'aec', tab: 'Architect', kicker: 'Architecture & Construction · Blueprint PDF Markup + Schedules',
+            title: 'You shape the space. Controller updates RFIs & door schedules.',
+            badge: 'Sheet A-204 Redlined',
+            composerChips: ['Sheet-A204-p2-edited.png (redline cloud)', 'door-schedule.csv'],
+            prompt: 'Shift the stair bulkhead 300 mm north as circled on Sheet A-204, verify corridor egress >= 1.50 m, and regenerate the RFI packet PDF.',
+            body: `
+              <div class="sheet" style="padding:12px 14px;gap:9px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <strong style="font-size:12.5px">Sheet A-204 · Level 2 Core Plan</strong>
+                  <span class="pill warn">Redline Cloud · 300 mm shift</span>
+                </div>
+                <div style="border-radius:9px;border:1px solid var(--hairline-strong);background:var(--bg);padding:10px;display:grid;grid-template-columns:1.3fr 1fr;gap:10px;align-items:center">
+                  <svg viewBox="0 0 240 96" style="width:100%;height:88px">
+                    <rect x="8" y="8" width="224" height="80" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.5"/>
+                    <line x1="92" y1="8" x2="92" y2="88" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+                    <rect x="106" y="22" width="66" height="44" fill="rgba(62,168,236,0.12)" stroke="#3ea8ec" stroke-width="1.4"/>
+                    <text x="116" y="47" fill="#3ea8ec" font-family="var(--mono)" font-size="9">STAIR CORE</text>
+                    <rect x="100" y="16" width="78" height="56" rx="12" fill="rgba(255,90,31,0.14)" stroke="#ff5a1f" stroke-width="1.8" stroke-dasharray="4 3"/>
+                    <text x="16" y="48" fill="#9c9b94" font-family="var(--mono)" font-size="8.5">CORRIDOR 1.62m</text>
+                  </svg>
+                  <div style="display:flex;flex-direction:column;gap:6px">
+                    <div class="row" style="padding:5px 8px"><span class="row-title" style="font-size:13px">Egress width</span><span class="pill ok">1.62 m</span></div>
+                    <div class="row" style="padding:5px 8px"><span class="row-title" style="font-size:13px">Door schedule</span><span class="pill">14 doors</span></div>
+                  </div>
+                </div>
+              </div>`,
+          },
+          {
+            id: 'policy', tab: 'Policy / Press', kicker: 'Legislation & Journalism · Statutory Diff + Map + Hearing Quote',
+            title: 'You set the line. Controller verifies every clause and quote.',
+            badge: 'Amendment 19 Diffed',
+            composerChips: ['energy-bill-2026.akn §14(3)', 'hearing-03-14.wav @ 42:18'],
+            prompt: 'Compare Amendment 19 against the 2024 base law, highlight the 3 impacted districts on the GeoJSON map, and pull Dr. Weber’s exact hearing quote at 42:18.',
+            body: `
+              <div class="sheet" style="padding:12px 14px;gap:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <strong style="font-size:12.5px">Energy Transition Bill &middot; §14(3) Amendment 19</strong>
+                  <span class="pill">Akoma Ntoso XML</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:8px">
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--surface-code);font:400 12px/1.5 var(--sans);color:var(--ink-body)">
+                    Municipal grid grants apply to districts with <del style="color:var(--bad)">&lt; 50,000</del> <ins style="color:var(--ok);text-decoration:none;font-weight:600">&lt; 120,000</ins> residents starting Q3.
+                  </div>
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--surface-code);font:400 11.5px/1.45 var(--mono);color:var(--ink-soft)">
+                    <strong style="color:var(--claude)">3 districts added</strong><br/>Nord-Ost · Elbe-West · Altmark<br/><span style="color:var(--ok)">Hearing 42:18 verified</span>
+                  </div>
+                </div>
+              </div>`,
+          },
+        ];
+
+        let activeScenario = window.__atlasStudioTab || 'cad';
+        const drawStudio = () => {
+          const sc = SCENARIOS.find((x) => x.id === activeScenario) || SCENARIOS[0];
+          const tabsHtml = SCENARIOS.map((item) =>
+            `<button type="button" class="tab${item.id === sc.id ? ' is-active' : ''}" data-sc="${item.id}">${item.tab}</button>`
+          ).join('');
+          el.innerHTML = `
+            <div class="col" style="gap:11px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <div><h1 class="h1" style="font-size:17.5px">${sc.title}</h1></div>
+                <span class="pill warn">${sc.badge}</span>
+              </div>
+              <div class="tabs" style="width:fit-content;flex-wrap:wrap">${tabsHtml}</div>
+              ${sc.body}
+              <div class="composer" style="padding:10px 14px;gap:7px">
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${sc.composerChips.map((c, idx) => `<span class="pill${idx === 0 ? ' warn' : ''}">${c}</span>`).join('')}
+                </div>
+                <div class="comp-text" style="font-size:12.5px">${sc.prompt}</div>
+              </div>
+            </div>`;
+          el.querySelectorAll('[data-sc]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              activeScenario = btn.dataset.sc;
+              window.__atlasStudioTab = activeScenario;
+              drawStudio();
+            });
+          });
+          if (sc.id === 'cad') {
+            const stage = document.getElementById('cadStage');
+            const cloud = document.getElementById('sprayCloud');
+            const out = document.getElementById('cadFaceOut');
+            if (stage && cloud) {
+              let spraying = false;
+              const addDot = (e) => {
+                const pt = stage.createSVGPoint();
+                pt.x = e.clientX; pt.y = e.clientY;
+                const loc = pt.matrixTransform(stage.getScreenCTM().inverse());
+                const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                dot.setAttribute('cx', loc.x.toFixed(1)); dot.setAttribute('cy', loc.y.toFixed(1));
+                dot.setAttribute('r', '14'); dot.setAttribute('fill', '#ff5a1f');
+                cloud.appendChild(dot);
+                if (e.target?.dataset?.face === 'f21' && out) out.textContent = 'Face #14 (fillet_boss_L), Face #15 (wall_rib_02), Face #21 (stator_bore)';
+              };
+              stage.addEventListener('pointerdown', (e) => { spraying = true; addDot(e); });
+              stage.addEventListener('pointermove', (e) => { if (spraying) addDot(e); });
+              window.addEventListener('pointerup', () => { spraying = false; });
+            }
+          }
+        };
+        drawStudio();
+        return;
+      }
+
+      if (currentView === 'agents') {
+        renderRail('proj');
+        el.innerHTML = `
+          <div class="col">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <div><h1 class="h1">Helper agents</h1></div>
+              <span class="pill ok"><span class="dot-live"></span> 1 running &middot; 2 done</span>
+            </div>
+            <div class="sheet">
+              <div class="row" style="border-color:color-mix(in srgb,var(--claude) 45%,transparent)">
+                <div class="row-main">${ag('claude')}<div><div class="row-title">Codebase Researcher</div><div class="row-meta">Reading src/sync/backoff.ts &middot; 18s</div></div></div>
+                <span class="pill warn"><span class="dot-live" style="background:var(--claude)"></span> Running</span>
+              </div>
+              <div class="row">
+                <div class="row-main">${ag('gemini')}<div><div class="row-title">Visual Verifier</div><div class="row-meta">Dark &amp; light viewport audit &middot; 0 regressions</div></div></div>
+                <span class="pill ok">Done</span>
+              </div>
+              <div class="row">
+                <div class="row-main">${ag('codex')}<div><div class="row-title">Test Runner</div><div class="row-meta">1,029 tests passed &middot; 0 failed</div></div></div>
+                <span class="pill ok">Done</span>
+              </div>
+            </div>
+            <div class="sheet">
+              <div class="kicker">Codebase researcher, live transcript</div>
+              <div style="font:400 12.5px/1.5 var(--sans);color:var(--ink-soft)">Scanning backoff.ts and checking jitter bounds before the 30s ceiling.</div>
+              <div style="font:400 11.5px/1.5 var(--mono);background:var(--surface-code);padding:8px 10px;border-radius:8px;color:var(--ink)">Read src/sync/backoff.ts (lines 1–48) &rarr; nextDelay() caps at 30_000 ms</div>
             </div>
           </div>`;
         return;
@@ -310,7 +650,7 @@
         el.innerHTML = `
           <div class="col">
             <div style="display:flex;align-items:center;justify-content:space-between">
-              <div><div class="kicker">Right Dock · Manage Chats</div><h1 class="h1">Chats &amp; Folders</h1></div>
+              <div><h1 class="h1">Chats and folders</h1></div>
               <span class="pill">4 chats &middot; 2 folders</span>
             </div>
             <div class="row" style="background:var(--surface-code)"><span class="row-meta">Search chats, files, or worktrees...</span><span class="pill">/</span></div>
@@ -336,7 +676,7 @@
         el.innerHTML = `
           <div class="col">
             <div style="display:flex;align-items:center;justify-content:space-between">
-              <div><div class="kicker">Settings Sub-Menu · Unified Sheet</div><h1 class="h1">Settings</h1></div>
+              <div><h1 class="h1">Settings</h1></div>
               <div class="tabs">
                 <button class="tab is-active" type="button">General</button>
                 <button class="tab" type="button">Models</button>
@@ -345,15 +685,16 @@
               </div>
             </div>
             <div class="sheet">
-              <div class="kicker">CLI Providers</div>
+              <div class="kicker">Sign-ins</div>
               <div class="row"><div class="row-main">${ag('claude')}<div><div class="row-title">Claude Code</div><div class="row-meta">Anthropic &middot; OAuth connected</div></div></div><span class="pill ok">Connected</span></div>
               <div class="row"><div class="row-main">${ag('codex')}<div><div class="row-title">Codex</div><div class="row-meta">OpenAI &middot; CLI ready</div></div></div><span class="pill ok">Connected</span></div>
               <div class="row"><div class="row-main">${ag('gemini')}<div><div class="row-title">Antigravity</div><div class="row-meta">Google &middot; Language server healthy</div></div></div><span class="pill ok">Connected</span></div>
             </div>
             <div class="sheet">
-              <div class="kicker">Appearance &amp; Window Actions (also in Gear Sub-Menu)</div>
-              <div class="row"><div><div class="row-title">Theme Palette</div><div class="row-meta">Synced across chat canvas, rail, and popovers</div></div><span class="pill">${isLight ? 'Clanker Paper' : 'Clanker Ink'}</span></div>
-              <div class="row"><div><div class="row-title">Pop out to tab &amp; Refresh</div><div class="row-meta">Moved into Settings gear hover sub-menu to declutter the rail</div></div><span class="pill">&#8679;P &middot; R</span></div>
+              <div class="kicker">Detail and appearance</div>
+              <div class="row"><div><div class="row-title">Detail level</div><div class="row-meta">How much each reply shows. Also on the right rail.</div></div><span class="pill warn">Balanced</span></div>
+              <div class="row"><div><div class="row-title">Note output Clanker can't show yet</div><div class="row-meta">Adds it to the provider outputs wiki</div></div><span class="pill">On</span></div>
+              <div class="row"><div><div class="row-title">Theme</div><div class="row-meta">Ink for dark editors, Paper for light ones</div></div><span class="pill">${isLight ? 'Paper' : 'Ink'}</span></div>
             </div>
           </div>`;
         return;
@@ -364,16 +705,16 @@
         el.innerHTML = `
           <div class="col">
             <div style="display:flex;align-items:center;justify-content:space-between">
-              <div><div class="kicker">Autonomous Background Work</div><h1 class="h1">Loops &amp; Investigations</h1></div>
-              <span class="pill ok"><span class="dot-live"></span> Fix Loop Running</span>
+              <div><h1 class="h1">Loops</h1></div>
+              <span class="pill ok"><span class="dot-live"></span> Fix loop running</span>
             </div>
             <div class="sheet">
               <div style="display:flex;justify-content:space-between;align-items:center">
-                <div><div class="row-title">Clanker Controller &middot; Fix Loop</div><div class="row-meta">Cycle 2 of 6 &middot; Reserve 50% quota &middot; 240k tokens today</div></div>
+                <div><div class="row-title">Fix loop on Clanker Controller</div><div class="row-meta">Round 2 of 6, keeps half your quota in reserve</div></div>
                 <span class="pill warn">Fixing</span>
               </div>
-              <div class="row"><div><div class="row-title">Queue drops a turn on reload</div><div class="row-meta">Fixed by Codex &middot; Syntax + tests green</div></div><span class="pill ok">Verified</span></div>
-              <div class="row"><div><div class="row-title">Pill colour ignores the theme</div><div class="row-meta">Queued next &middot; Visual review</div></div><span class="pill">Queued</span></div>
+              <div class="row"><div><div class="row-title">Queue drops a turn on reload</div><div class="row-meta">Fixed by Codex, tests pass</div></div><span class="pill ok">Verified</span></div>
+              <div class="row"><div><div class="row-title">Pill colour ignores the theme</div><div class="row-meta">Next up, needs a visual check</div></div><span class="pill">Queued</span></div>
             </div>
             <div class="sheet">
               <div class="kicker">Scouts</div>

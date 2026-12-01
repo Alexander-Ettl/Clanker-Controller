@@ -1,0 +1,262 @@
+{
+  "_note": "Single 10-turn Clanker Controller chat showing a full bedside FM/AM alarm radio built from industrial design to printable STL, orderable PCB Gerbers, and flashable ESP32-S3 firmware.",
+  "project": "Takt-R1 Radio",
+  "branch": "main",
+  "clients": "VS Code · Figma · KiCad · CAD",
+  "scrollTop": true,
+  "turns": [
+    {
+      "stage": "1 · Industrial design",
+      "user": "Let's build a real bedside FM/AM alarm radio I can 3D-print at home, order the PCB for online, and flash myself. Start with three compact concepts in Figma: matte housing, amber dot-matrix display, top snooze bar, side rotary tuner/dimmer, under 125 mm wide.",
+      "userAt": 58,
+      "agent": "claude",
+      "model": "Claude Opus 5.5",
+      "worked": "42s",
+      "at": 57,
+      "tools": [
+        ["Figma", "create_frame takt-r1-concepts (3 variants)", "14s", "122×64×52 mm", "done"],
+        ["Figma", "export_png out/takt-r1-concepts.png @2x", "4s", "1440×820", "done"]
+      ],
+      "text": "Sketched three desktop studies in Figma under 125 mm wide: **Concept A** (raw bead-blasted aluminum), **Concept B** (Warm Sand matte shell + charcoal speaker face + brass snooze bar), and **Concept C** (slate monolith). Mark up whichever one you want to lock.",
+      "media": {
+        "kind": "figma",
+        "file": "design/takt-r1-concepts.svg",
+        "url": "/assets/takt-r1-concepts.svg",
+        "badge": "Figma · 3 concepts",
+        "caption": "Concept B (Warm Sand) · 122 × 64 × 52 mm"
+      }
+    },
+    {
+      "stage": "1 · Industrial design",
+      "userChips": ["takt-r1-concepts-edited.png · marked up"],
+      "user": "Go with Concept B. I circled the side dial and top edge: enlarge the rotary tuning knob to 24 mm knurled brass and tighten the outer bezel chamfer to R2.5 mm so it prints crisply.",
+      "userAt": 54,
+      "agent": "claude",
+      "model": "Claude Opus 5.5",
+      "worked": "28s",
+      "at": 53,
+      "tools": [
+        ["Figma", "update_node Concept_B/RotaryDial (Ø24 mm knurled)", "6s", "applied", "done"],
+        ["Figma", "update_node Concept_B/ShellBezel (chamfer R2.5 mm)", "5s", "applied", "done"],
+        ["Figma", "export_spec design/takt-r1-spec.pdf", "4s", "4 pages", "done"]
+      ],
+      "text": "Locked **Concept B** with the 24 mm knurled brass dial and R2.5 mm bezel chamfer. Exported `design/takt-r1-spec.pdf` with exact cutout coordinates so the PCB and enclosure match from turn one."
+    },
+    {
+      "stage": "2 · Custom PCB",
+      "user": "Now design the 4-layer custom PCB in KiCad around an ESP32-S3, Si4735 FM/AM/SW receiver, MAX98357A I2S class-D amp, USB-C 5 V, and the rotary encoder + OLED header so I can order it assembled from JLCPCB.",
+      "userAt": 49,
+      "agent": "codex",
+      "model": "GPT-6.1-Sol",
+      "worked": "1m 18s",
+      "at": 47,
+      "tools": [
+        ["KiCad", "python tools/gen_sch.py + gen_pcb.py (ESP32-S3 + Si4735 + MAX98357A)", "9s", "54 parts · 39 nets", "done"],
+        ["KiCad", "tools/route.sh (Freerouting, 4-layer 108×48 mm)", "34s", "100% routed", "done"],
+        ["KiCad", "export_fab.py → fab/bom-lcsc.csv", "8s", "43 parts with LCSC #", "done"]
+      ],
+      "text": "Routed the 4-layer board (`108 × 48 mm`, `pcb/takt-r1.kicad_pcb`): GND and 3V3 planes on the inner layers, the ESP32 antenna keep-out over the board edge. Inspect the layout below before we freeze Gerbers. The Si4735 is digital-out over I2S to the ESP32, which feeds the MAX98357A.",
+      "media": {
+        "kind": "cad",
+        "file": "pcb/takt-r1-pcb.dxf",
+        "url": "/assets/takt-r1-pcb.dxf",
+        "badge": "DXF · 4-Layer PCB",
+        "caption": "U1 ESP32-S3 · U4 Si4735 · U3 MAX98357A · J1 USB-C"
+      },
+      "table": [
+        ["U1 · ESP32-S3-WROOM-1", "Wi-Fi/BLE MCU + 8 MB Flash (`C2913198`, check stock)", "check"],
+        ["U4 · Si4735-D60-GU", "FM/AM/SW RDS digital radio tuner (`C1526089`, check stock)", "~$12"],
+        ["U3 · MAX98357A", "3.2 W I2S Class-D mono amp (`C910544`)", "Extended"]
+      ]
+    },
+    {
+      "stage": "2 · Custom PCB",
+      "userChips": ["takt-r1-pcb-edited.png · marked up"],
+      "user": "Clean placement. Run DRC and export the JLCPCB Gerber + BOM + CPL zip.",
+      "userAt": 44,
+      "agent": "codex",
+      "model": "GPT-6.1-Sol",
+      "worked": "39s",
+      "at": 43,
+      "tools": [
+        ["KiCad", "gen_pcb.py: place R2/R3 clear of the USB-C courtyard, drill min 0.2 mm", "6s", "applied", "done"],
+        ["KiCad", "kicad-cli pcb drc pcb/takt-r1.kicad_pcb", "6s", "0 err · 0 warn · 0 unconnected", "done"],
+        ["KiCad", "python3 tools/export_fab.py", "8s", "zip + BOM + CPL", "done"]
+      ],
+      "text": "First DRC flagged the USB-C CC resistors against the connector courtyard and the ESP32 thermal vias; moved the resistors and set the 4-layer drill limit. **DRC now passes (0 errors, 0 warnings, 0 unconnected).** The bundle is `fab/takt-r1-jlcpcb-gerbers.zip` + `bom-lcsc.csv` + `cpl-pos.csv`. Check the passive LCSC numbers and the CPL rotations in JLCPCB's preview before paying."
+    },
+    {
+      "stage": "3 · Enclosure design",
+      "user": "Build the 3D-printable enclosure around `pcb/takt-r1.kicad_pcb` with M2.5 heat-set insert bosses, an acoustic chamber for the 40 mm speaker, and 0.25 mm print clearances.",
+      "userAt": 38,
+      "agent": "gemini",
+      "model": "Gemini 4 Hydrogen",
+      "worked": "54s",
+      "at": 37,
+      "tools": [
+        ["CAD", "cadquery build cad/enclosure.py --pcb pcb/takt-r1.kicad_pcb", "24s", "4 parts", "done"],
+        ["CAD", "export cad/takt-r1-enclosure.step + cad/takt-r1-enclosure.obj", "7s", "122×64×52 mm", "done"]
+      ],
+      "text": "Generated the four-part parametric housing (`Housing_Body`, `Front_Bezel`, `Speaker_Baffle`, `Tuning_Knob`) aligned to the KiCad mounting holes and USB-C port. Orbit or click any part to highlight changes.",
+      "media": {
+        "kind": "cad",
+        "file": "cad/takt-r1-enclosure.obj",
+        "url": "/assets/takt-r1-enclosure.obj",
+        "badge": "3D OBJ · 5 parts",
+        "parts": ["Housing_Body", "Front_Bezel", "Speaker_Baffle", "Snooze_Bar", "Tuning_Knob"]
+      }
+    },
+    {
+      "stage": "3 · Enclosure design",
+      "userQuote": "CAD selection (OBJ): cad/takt-r1-enclosure.obj — parts: Speaker_Baffle, Tuning_Knob",
+      "user": "I highlighted the baffle and tuning knob: thicken the acoustic baffle ribs from 1.6 mm to 2.4 mm so they don't buzz at high volume, add a 45° chamfer under the USB-C cutout so it prints support-free, and export print-ready `.stl` files.",
+      "userAt": 33,
+      "agent": "gemini",
+      "model": "Gemini 4 Hydrogen",
+      "worked": "36s",
+      "at": 32,
+      "tools": [
+        ["CAD", "edit cad/enclosure.py (rib_mm=2.4, usbc_overhang=45°)", "9s", "rebuilt", "done"],
+        ["CAD", "slice_check out/takt-r1-housing-print.stl (0.2 mm PLA)", "11s", "0 supports · 2h 48m", "done"]
+      ],
+      "text": "Thickened the baffle ribs to **2.4 mm** and chamfered the USB-C opening to 45°. Verified zero supports required on a standard 0.4 mm nozzle (`2h 48m` total print time). Exported `out/takt-r1-housing-print.stl` and `cad/takt-r1-enclosure-rev2.step`.",
+      "media": [
+        {
+          "kind": "cad",
+          "file": "out/takt-r1-housing-print.stl",
+          "url": "/assets/takt-r1-housing-print.stl",
+          "badge": "3D STL · Print ready",
+          "caption": "0.2 mm PLA · 0 supports · 2h 48m"
+        },
+        {
+          "kind": "cad",
+          "file": "cad/takt-r1-enclosure-rev2.step",
+          "url": "/assets/takt-r1-enclosure-rev2.step",
+          "badge": "3D STEP · Rev 2 B-Rep",
+          "parts": ["Housing_Body_Rev2", "Front_Bezel", "Speaker_Baffle_2_4mm", "Snooze_Bar", "Tuning_Knob", "OLED_Display", "OLED_Clock_0715"]
+        }
+      ]
+    },
+    {
+      "stage": "4 · Software engineering",
+      "user": "Write the ESP32-S3 firmware: Si4735 FM/RDS tuning on the rotary dial, auto-dimming OLED clock, gentle wake-up alarm ramp on the I2S amp, and a one-command USB-C flash script.",
+      "userAt": 26,
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "worked": "1m 12s",
+      "at": 25,
+      "tools": [
+        ["Write", "fw/src/main.cpp + fw/src/alarm_ramp.h + fw/src/pins.h + flash.sh", "22s", "(+330 −0)", "done"],
+        ["Bash", "pio run (esp32-s3, Arduino)", "19s", "Flash 10.5% · RAM 6.3%", "done"]
+      ],
+      "text": "Firmware compiles (`Flash 10.5%`, `RAM 6.3%`): Si4735 FM with RDS station names, quadrature decoding at 1 kHz, an I2S pass-through that scales the tuner audio for the amp, OLED clock with LDR dimming, alarm menu, and `./flash.sh`. It is not run on hardware yet. Open `fw/src/alarm_ramp.h` and mark any lines you want tuned."
+    },
+    {
+      "stage": "4 · Software engineering",
+      "userQuote": "Code: fw/src/alarm_ramp.h:5-7",
+      "user": "I marked lines 5–7 in `alarm_ramp.h`. The ramp is too abrupt at 6 AM — make it a 45-second perceptual logarithmic curve, and make mute and snooze fade out over 250 ms instead of clicking.",
+      "userAt": 20,
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "worked": "24s",
+      "at": 19,
+      "tools": [
+        ["Edit", "fw/src/alarm_ramp.h + main.cpp audioTask", "4s", "(+12 −6)", "done"],
+        ["Bash", "g++ test/test_ramp.cpp && pio run", "14s", "5 / 5 pass · build ok", "done"]
+      ],
+      "text": "The ramp is now linear in dB from −50 dB to full over 45 s (`alarm_ramp.h`), and the I2S task slew-limits the gain so a full-scale change takes 250 ms. Mute, snooze and volume jumps no longer click. The host test checks the curve.",
+      "media": {
+        "kind": "diff",
+        "file": "fw/src/alarm_ramp.h:5-7",
+        "removed": "g = volToGain(cfg.alarmVol) * r * r;  // r = elapsed / 60 s",
+        "added": "g = volToGain(cfg.alarmVol) * perceptualGain(elapsedMs, 45000);  // -50 dB to 0 dB"
+      }
+    },
+    {
+      "stage": "5 · Audio design",
+      "user": "Synthesize three calm acoustic wake-up chimes as `.wav` files (warm marimba, soft felt piano, analog bell) so I can audition them right here before baking one into flash.",
+      "userAt": 12,
+      "agent": "codex",
+      "model": "GPT-6.1-Sol",
+      "worked": "31s",
+      "at": 11,
+      "tools": [
+        ["Audio", "render_chimes audio/chime-{marimba,felt-piano,analog-bell}.wav", "16s", "24 kHz mono", "done"]
+      ],
+      "text": "Rendered all three chimes inline (24 kHz 16-bit mono, -14 LUFS). Drag a region on any waveform to trim before embedding into the ESP32 flash partition.",
+      "media": {
+        "kind": "audio",
+        "file": "audio/chime-felt-piano.wav",
+        "url": "/assets/chime-felt-piano.wav",
+        "duration": "3.80 s",
+        "range": "2.40 s – 3.80 s tail"
+      }
+    },
+    {
+      "stage": "5 · Audio design · Ready to build",
+      "userQuote": "Audio clip: audio/chime-felt-piano.wav @ 2.40s–3.80s (1.4s tail)",
+      "user": "Love `chime-felt-piano.wav`. Trim that trailing decay tail after 2.40 s, then give me the final print, PCB order, and flash checklist.",
+      "userAt": 4,
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "worked": "29s",
+      "at": 2,
+      "tools": [
+        ["Audio", "trim audio/chime-felt-piano.wav --end 2.40 --fade-out 18ms", "3s", "114 KB", "done"],
+        ["Bash", "pio run && cp .pio/build/takt-r1/firmware.bin out/takt-r1-fw.bin", "15s", "352 KB", "done"]
+      ],
+      "checklist": [
+        { "text": "Trimmed chime-felt-piano.wav to 2.40 s (114 KB, zero-crossing fade)", "state": "done" },
+        { "text": "Chime is a separate asset: the firmware wakes you with the radio, not with this sample", "state": "done" },
+        { "text": "Bundled printable STL + JLCPCB Gerbers + USB-C flasher", "state": "done" }
+      ],
+      "text": "Your **Takt-R1 bedside FM/AM alarm radio** is ready to manufacture and assemble — all built from one Clanker Controller chat:",
+      "table": [
+        ["out/takt-r1-housing-print.stl", "3D print at home · 0.2 mm PLA, 0 supports (2h 48m)", "Print ready"],
+        ["out/takt-r1-jlcpcb-gerbers.zip", "Upload to JLCPCB with `bom-lcsc.csv` + `cpl-pos.csv`; solder the encoder, headers and LED by hand", "DRC 0 / 0"],
+        ["out/takt-r1-fw.bin", "Plug in USB-C and run `./flash.sh --port auto`", "Builds"]
+      ]
+    }
+  ],
+  "queue": [],
+  "composerPlaceholder": "Ask anything about Takt-R1, or drop a photo of the first print…",
+  "composerModel": { "agent": "claude", "label": "Claude Sonnet High" },
+  "quotas": [
+    { "agent": "claude", "name": "Claude Code", "left": 58, "reset": "2h 14m", "resetSeconds": 8040, "weekly": 76, "primaryLabel": "5-hour window", "secondaryLabel": "7-day pool" },
+    { "agent": "codex", "name": "Codex (OpenAI)", "left": 64, "reset": "1h 42m", "resetSeconds": 6120, "weekly": 71, "primaryLabel": "5-hour window", "secondaryLabel": "Weekly pool" },
+    { "agent": "gemini", "name": "Antigravity", "left": 42, "reset": "3h 10m", "resetSeconds": 11400, "weekly": 85, "primaryLabel": "Gemini pool", "secondaryLabel": "Claude / GPT pool" }
+  ],
+  "projects": [
+    { "id": "takt", "name": "Takt-R1 Radio", "icon": "/img/projects/clanker.svg", "branch": "main", "current": true },
+    { "id": "clanker", "name": "Clanker Controller", "icon": "/img/projects/clanker.svg", "branch": "main" },
+    { "id": "portfolio", "name": "Portfolio 2026", "icon": "/img/projects/portfolio.svg", "branch": "main" }
+  ],
+  "folders": [
+    { "id": "hardware", "name": "Hardware Builds", "color": "#ffa66b" },
+    { "id": "client", "name": "Advisory", "color": "#3ea8ec" }
+  ],
+  "recent": [
+    {
+      "id": "radio",
+      "project": "takt",
+      "folder": "hardware",
+      "title": "Build Takt-R1 bedside radio",
+      "agent": "claude",
+      "model": "Claude Sonnet 5.5",
+      "ago": "2 min ago",
+      "user": "Trim chime-felt-piano.wav and pack print + PCB + flash kit",
+      "text": "STL, JLCPCB Gerbers, and USB-C firmware ready."
+    },
+    {
+      "id": "consultant",
+      "project": "portfolio",
+      "folder": "client",
+      "title": "Q3 EU launch & MSA brief",
+      "agent": "claude",
+      "model": "Claude Opus 5.5",
+      "ago": "14:20",
+      "user": "Redline MSA §8.2(b) and package board deck",
+      "text": "Board PDF, unit economics sheet, and DOCX redline ready."
+    }
+  ]
+}

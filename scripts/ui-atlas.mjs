@@ -2,6 +2,8 @@
 // Local-only Clanker Controller UI Atlas & Style Guide server.
 // Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
 // Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mjs [--port=4173])
+import { buildWiki } from './atlas-wiki.mjs';
+import { compareStream } from './atlas-compare-stream.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,12 +22,19 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.woff2': 'font/woff2',
+  '.obj': 'text/plain; charset=utf-8',
+  '.stl': 'application/octet-stream',
+  '.step': 'text/plain; charset=utf-8',
+  '.dxf': 'text/plain; charset=utf-8',
+  '.wav': 'audio/wav',
 };
 
 function safeJoin(base, rel) {
@@ -53,13 +62,31 @@ function serveFile(res, filePath, transform) {
   }
 }
 
+let wikiFiles;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
+  if (compareStream(req, res, url)) return;
   const p = decodeURIComponent(url.pathname);
 
   // 1. Atlas UI files
-  if (p === '/' || p === '/index.html') {
+  if (p === '/atlas/wiki' || p.startsWith('/atlas/wiki/')) {
+    if (!p.endsWith('/') && !path.extname(p)) {
+      res.writeHead(308, { Location: p + '/' }); return res.end();
+    }
+    try {
+      const key = p.slice('/atlas/wiki/'.length) + (p.endsWith('/') ? 'index.html' : '');
+      if (!wikiFiles || key.endsWith('index.html')) wikiFiles = buildWiki();
+      const data = wikiFiles.get(key);
+      res.writeHead(data === undefined ? 404 : 200, { 'Content-Type': MIME[path.extname(key)] || 'text/plain', 'Cache-Control': 'no-store' });
+      return res.end(data ?? 'Not found');
+    } catch (error) { res.writeHead(500); return res.end(error.message); }
+  }
+  if (p === '/' || p === '/atlas/' || p === '/index.html') {
     return serveFile(res, path.join(atlasDir, 'index.html'));
+  }
+  // Auto routing flowchart (source of truth lives in docs/).
+  if (p === '/model-selector-flow.html') {
+    return serveFile(res, path.join(root, 'docs', 'model-selector-flow.html'));
   }
   if (p === '/v03-views.html' || p === '/atlas-v02-bridge.js') {
     return serveFile(res, safeJoin(atlasDir, p.slice(1)));
@@ -97,5 +124,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Clanker UI Atlas (local-only, read-only) running at http://127.0.0.1:${PORT}`);
+  console.log(`Clanker UI Atlas (local only) running at http://127.0.0.1:${server.address().port}`);
 });

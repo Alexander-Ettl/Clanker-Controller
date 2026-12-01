@@ -255,7 +255,7 @@
       pending.delete(data.requestId);
       clearTimeout(entry.timer);
       if (data.unavailable) { unavailable = data.error; render(); }
-      else if (data.state) setSnapshot(data.state);
+      else if (data.state && (data.action !== 'options' || !snapshot)) setSnapshot(data.state);
       if (data.ok) entry.resolve(data.result);
       else entry.reject(Object.assign(new Error(data.error || 'The request failed.'), { unavailable: Boolean(data.unavailable) }));
     }
@@ -284,9 +284,8 @@
       try {
         const [state, offered] = await Promise.all([request({ action: 'list' }), request({ action: 'options' })]);
         options = offered;
-        formNode = null;
         loaded = true;
-        setSnapshot(state);
+        if (!snapshot) setSnapshot(state); else render();
       } catch (error) { loaded = true; if (!error.unavailable) say(error.message, 'error'); render(); }
     }
 
@@ -501,11 +500,12 @@
       overview.append(row);
       const actions = el('div', 'cs-actions inv-actions');
       const start = button(formOpen ? 'Close' : 'New loop',() => { formOpen = !formOpen; formNode = null; if (formOpen) editing = null; render(); if (formOpen) formHost.querySelector('.cs-dd-trigger, input')?.focus(); },
-        { className: formOpen ? '' : 'is-primary', iconName: formOpen ? '' : 'plus', key: 'start', disabled: !snapshot || Boolean(unavailable) });
+        { className: formOpen ? '' : 'is-primary', iconName: formOpen ? '' : 'plus', key: 'start', disabled: !loaded || !snapshot || !options || Boolean(unavailable) });
       start.setAttribute('aria-expanded', String(formOpen));
       actions.append(start);
       overview.append(actions);
-      if (snapshot && !snapshot.jobs.length) {
+      if (!loaded) overview.append(el('p', 'cs-connection-note', 'Loading loop options…'));
+      else if (snapshot && !snapshot.jobs.length) {
         overview.append(el('p', 'cs-connection-note', 'No loops yet. Pick what it should do, choose a project and press Start. A loop does a few bounded passes, one at a time, and yields to your own chats.'));
       }
     }
@@ -915,6 +915,7 @@
       return card;
     }
     function render() {
+      root.setAttribute('aria-busy', String(!loaded));
       const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
       const now = Date.now();
       if (unavailable) {
@@ -924,7 +925,6 @@
         resultsHost.replaceChildren(renderUnavailable());
       } else {
         renderBar(); renderOverview(now); renderForm(); renderJobs(now); renderResults(now);
-        if (!snapshot && !loaded) overview.append(el('p', 'cs-connection-note', 'Loading…'));
       }
       if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     }

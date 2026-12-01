@@ -56,7 +56,8 @@ test('unlimited, missing or unreadable quotas give no reading rather than a made
 });
 
 test('the ring gets the reading shaped like every other window, with the counts kept', () => {
-  const shaped = shapeQuotas({ copilot: parseCopilotUsage({ ...FREE, quota_snapshots: { ...FREE.quota_snapshots, chat: { entitlement: 200, remaining: 150, percent_remaining: 75, has_quota: true } } }, NOW) });
+  // shapeQuotas judges the window against the real clock, so this reset date must stay in the future.
+  const shaped = shapeQuotas({ copilot: parseCopilotUsage({ ...FREE, quota_reset_date_utc: '2099-01-01T00:00:00.000Z', quota_snapshots: { ...FREE.quota_snapshots, chat: { entitlement: 200, remaining: 150, percent_remaining: 75, has_quota: true } } }, NOW) });
   assert.equal(shaped.copilot.remaining, 75);
   assert.equal(shaped.copilot.windowLabel, 'month');
   assert.equal(shaped.copilot.detail.used, 50);

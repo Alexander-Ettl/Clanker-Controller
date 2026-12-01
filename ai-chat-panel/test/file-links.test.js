@@ -58,3 +58,35 @@ test('a file written after the list was remembered is still found', async () => 
   const written = put('sub/notes/out.md');
   assert.equal(await resolveFileRef('notes/out.md', root), written);
 });
+
+test('POSIX file:// URIs, spaces, ~/ paths, missing leading slash, project-prefixed paths and out/ files resolve', async () => {
+  clearFileListCache();
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'file-links space '));
+  const root = path.join(base, 'Fingerprint Reader Linux');
+  const html = path.join(root, 'pressmatch-gui', 'prototypes', 'oled-fillet.html');
+  const outImg = path.join(root, 'out', 'v2-ready-full.png');
+  fs.mkdirSync(path.dirname(html), { recursive: true });
+  fs.mkdirSync(path.dirname(outImg), { recursive: true });
+  fs.writeFileSync(html, '<h1>OLED</h1>');
+  fs.writeFileSync(outImg, 'png');
+  try {
+    const posixUrl = 'file://' + encodeURI(html.split(path.sep).join('/').replace(/^(?!\/)/, '/'));
+    assert.equal(await resolveFileRef(posixUrl, root), html, 'standard file:///path URI with spaces');
+    assert.equal(await resolveFileRef(posixUrl.replace('file://', 'file://localhost'), root), html, 'file://localhost/path URI');
+    assert.equal(await resolveFileRef(`${posixUrl}#L10-L20`, root), html, 'strips #L line range');
+    // Missing leading slash (e.g. "home/alex/dev/Fingerprint Reader Linux/...") recovers on POSIX and via root-prefix stripping.
+    const noLeadingSlash = html.split(path.sep).join('/').replace(/^\//, '');
+    assert.equal(await resolveFileRef(noLeadingSlash, root), html, 'recovers path missing leading slash');
+    assert.equal(await resolveFileRef('Fingerprint Reader Linux/pressmatch-gui/prototypes/oled-fillet.html', root), html, 'strips overlapping project folder prefix');
+    assert.equal(await resolveFileRef('oled-fillet.html', root), html, 'bare HTML filename resolves inside project');
+    assert.equal(await resolveFileRef('v2-ready-full.png', root), outImg, 'bare image filename inside out/ resolves via fallback walk');
+    if (process.platform !== 'win32') {
+      const homeFile = path.relative(os.homedir(), html);
+      if (!homeFile.startsWith('..') && !path.isAbsolute(homeFile)) {
+        assert.equal(await resolveFileRef('~/' + homeFile, root), html, '~/ home path resolves');
+      }
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -9,6 +9,7 @@ One list, one place per capability. The README, the site and the store page copy
 - **Cross-vendor agents.** `clanker-load-agent` starts a Claude, Codex, Antigravity or GitHub Copilot task from inside another agent. The chat's **Agents** sheet shows the running tasks and Copilot tool activity. Bridge tests use fake CLIs. [Agent bridge guide](agent-bridge.md)
 - **`/architect <task>`**: one model plans and another builds ([`aiChatPanel.architectModel`, `editorModel`](../ai-chat-panel/package.json)). Other slash commands: `/undo`, `/verify`, `/loop` (repeat a prompt, see Quota and scheduling), `/remote-control`, `/grillme`.
 - **Sign-in help.** A signed-out CLI shows a red ring, a card in the chat and a sign-in action (on Linux, Antigravity's browser sign-in runs in a setup terminal). Code: `lib/auth-gate.js`, `lib/cli-accounts.js`.
+- **Multiple accounts for ToS-permitted providers.** Add, switch, rename, and remove accounts for **Antigravity (Gemini)**, **Codex**, and **GitHub Copilot** under Settings → Your CLIs, or run **Switch Provider Account** / **Switch Gemini Account** from the Command Palette. Each added account keeps its credentials isolated (`HOME` + file token storage for Antigravity, `CODEX_HOME` for Codex, `COPILOT_HOME` for Copilot) while sharing rules/skills; quotas and idle app servers switch cleanly with the account. **Claude Code** stays single-account in line with Anthropic's Consumer Terms of Service against multi-account rate-limit cycling. Code: `lib/provider-accounts.js`, `lib/gemini-accounts.js`.
 
 ## Quota and scheduling
 

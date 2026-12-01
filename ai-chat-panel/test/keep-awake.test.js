@@ -48,10 +48,11 @@ test('missing acknowledgement retries, and release cancels retries', async () =>
 });
 
 test('Linux holds a sleep inhibitor that ends with the IDE, and macOS asks caffeinate; other systems skip', () => {
-  const run = (platform) => { let command; const child = helper(); const hold = keepAwake({ platform, spawnImpl: (cmd, args) => { command = { cmd, args }; return child; } }); return { hold, command, child }; };
-  const linux = run('linux');
+  const run = (platform, extra = {}) => { let command; const child = helper(); const hold = keepAwake({ platform, ...extra, spawnImpl: (cmd, args) => { command = { cmd, args }; return child; } }); return { hold, command, child }; };
+  const linux = run('linux', { reason: 'Chat run 12345678' });
   assert.equal(linux.command.cmd, 'systemd-inhibit');
   assert.ok(linux.command.args.includes('--what=sleep') && linux.command.args.includes('--mode=block'));
+  assert.ok(linux.command.args.includes('--why=Chat run 12345678'));
   assert.match(linux.command.args.at(-1), new RegExp(`kill -0 ${process.pid}`));
   linux.child.stdout.emit('data', 'awake\n');
   assert.equal(linux.hold.active, true);

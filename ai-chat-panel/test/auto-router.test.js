@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setModelCatalog, setFavoriteModels, setEnabledAgents } = require('../lib/model-catalog');
 const { route, routeBest } = require('../lib/auto-router');
+require('./model-fixture').seedModels();
 const fast = { id: 'new-model-low', agent: 'codex', model: 'new-model', effort: 'low' };
 const deep = { id: 'other-model-xhigh', agent: 'codex', model: 'other-model', effort: 'xhigh' };
 const visual = { id: 'future-model', agent: 'gemini', model: 'future-model', effort: 'high' };
@@ -72,4 +73,31 @@ test('the classifier receives the live candidates and task context and returns a
     global.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = originalKey;
   }
+});
+
+test('Auto selects a live favorite, avoids low quota, and leaves task scope unrestricted', () => {
+  const { route } = require('../lib/auto-router.js');
+  const ui = route('Improve the CSS layout animation', { claude: { remaining: 80 } }, 'auto');
+  assert.ok(require('../lib/model-catalog').MODEL_CATALOG.some(model => model.id === ui.modelId));
+  assert.equal(ui.prompt, 'Improve the CSS layout animation');
+  assert.equal(ui.directive, '');
+  const backend = route('Fix the AST parser schema', { codex: { remaining: 10 } }, 'auto');
+  assert.notEqual(backend.agent, 'codex');
+  const split = route('Connect the UI CSS with the backend IPC parser', {}, 'auto');
+  assert.equal(split.split, false);
+  assert.equal(split.contract, '');
+  for (const agent of ['claude', 'codex', 'gemini']) {
+    const manual = route('Change the UI and backend together', {}, agent);
+    assert.equal(manual.agent, agent);
+    assert.equal(manual.prompt, 'Change the UI and backend together');
+    assert.equal(manual.directive, '');
+    assert.equal(manual.contract, '');
+    assert.equal(manual.roleName, null);
+  }
+});
+
+test('offline fallback reads the user\'s own lines, not a quoted answer', () => {
+  seed();
+  assert.equal(route('> Fixed: debug the server crash\n\nfix the typo in the title', {}).modelId, fast.id);
+  assert.equal(route('debug the server crash', {}).modelId, deep.id);
 });

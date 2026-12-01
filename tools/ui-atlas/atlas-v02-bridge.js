@@ -4,10 +4,215 @@
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
+  if (!params.has('state')) return;
   let activeState = params.get('state') || 'active';
 
   const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
   const connected = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };
+  const demoCode = 'atlas-demo';
+  const demoSignedOut = { ...connected, auth: 'signin', note: `Try browser sign-in with the Atlas demo code ${demoCode}.` };
+  let geminiConnection = demoSignedOut;
+  const expiredGemini = {
+    type: 'authHold', chatId: 'atlas-auth-hold', agent: 'gemini',
+    title: 'Gemini / Antigravity · Sign-in expired',
+    message: 'Gemini / Antigravity ended your sign-in while Clanker was working. Sign in to resume the waiting prompt.',
+    button: 'Sign in to Gemini / Antigravity',
+  };
+  let authHoldVisible = false;
+  const settingsDemo = () => ['settings', 'settings-general', 'settings-models'].includes(activeState);
+
+  function sendConnections() {
+    post({ type: 'cliConnections', setupNeeded: false, checking: false,
+      providers: { claude: connected, codex: connected, gemini: settingsDemo() ? geminiConnection : connected } });
+  }
+
+  function sendFleet() {
+    const clis = Object.fromEntries([
+      ['claude', 'claude'], ['codex', 'codex'], ['gemini', 'agy'],
+    ].map(([agent, cli]) => [agent, { path: `/atlas/bin/${cli}` }]));
+    post({ type: 'fleet', models: window.MODEL_CATALOG || [], clis });
+  }
+
+  const ATLAS_FAVORITE_SKILLS = [
+    { name: 'web-frontend-design', label: 'Front-End Design', description: 'Polished UI layout, visual direction, and responsive verification', favorite: true, insert: '/web-frontend-design ' },
+    { name: 'cad-review', label: '3D CAD Review', description: 'Inspect STEP/OBJ/STL tolerances, wall thickness, and printability', favorite: true, insert: '/cad-review ' },
+    { name: 'ship-check', label: 'Ship Check', description: 'Verify consequential issues before committing or releasing', favorite: true, insert: '/ship-check ' },
+  ];
+  const ATLAS_SKILLS_PAYLOAD = {
+    type: 'skills',
+    favorites: ATLAS_FAVORITE_SKILLS,
+    skills: ATLAS_FAVORITE_SKILLS,
+    extensions: {
+      mcps: [{ name: 'figma-mcp' }, { name: 'kicad-mcp' }],
+      plugins: [{ name: 'cad-export' }],
+    },
+  };
+
+  let bridgeHooked = false;
+  function ensureBridgeInterceptor() {
+    if (bridgeHooked || !window.acquireVsCodeApi) return;
+    bridgeHooked = true;
+    const api = window.acquireVsCodeApi();
+    // The fake host returns a fresh API on each call. Share this one with main.js.
+    window.acquireVsCodeApi = () => api;
+    const origPost = api.postMessage.bind(api);
+    api.postMessage = (m) => {
+      if (!m || typeof m !== 'object') return origPost(m);
+      if (m.type === 'previewFile') {
+        const p = String(m.path || '');
+        const base = p.split(/[\\/]/).pop() || p;
+        setTimeout(() => {
+          if (/\.obj$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: '/assets/takt-r1-enclosure.obj', mime: 'model/obj', kind: 'cad', name: base, size: 36031 });
+          else if (/\.stl$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: '/assets/takt-r1-housing-print.stl', mime: 'model/stl', kind: 'cad', name: base, size: 4605204 });
+          else if (/\.(?:step|stp)$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: '/assets/takt-r1-enclosure-rev2.step', mime: 'model/step', kind: 'cad', name: base, size: 940872 });
+          else if (/\.dxf$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: '/assets/takt-r1-pcb.dxf', mime: 'image/vnd.dxf', kind: 'cad', name: base, size: 2240 });
+          else if (/\.wav$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: '/assets/chime-felt-piano.wav', mime: 'audio/wav', kind: 'audio', name: base, size: 60844 });
+          else if (/takt-r1-concepts/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: '/assets/takt-r1-concepts.svg', mime: 'image/svg+xml', kind: 'image', name: base, size: 2940 });
+          else if (/\.csv$/i.test(p)) {
+            const csv = 'provider,model,latency_ms,tokens_s\nClaude,Sonnet 4.6,340,78.4\nCodex,GPT-5.4,290,92.1\nGemini,3.8 Flash,185,148.0\nCopilot,GPT-5.2,410,64.2';
+            post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:text/csv;base64,' + btoa(csv), mime: 'text/csv', kind: 'table', name: base, size: csv.length, text: csv, truncated: false });
+          } else if (/\.pdf$/i.test(p)) {
+            post({ type: 'filePreview', requestId: m.requestId, path: p, error: 'PDF badge only in Atlas' });
+          } else {
+            const c = document.createElement('canvas'); c.width = 360; c.height = 180;
+            const g = c.getContext('2d');
+            if (g) { g.fillStyle = '#182030'; g.fillRect(0, 0, 360, 180); g.fillStyle = '#ff5a1f'; g.fillRect(22, 22, 130, 50); g.fillStyle = '#fff'; g.font = 'bold 16px sans-serif'; g.fillText(base, 34, 52); }
+            post({ type: 'filePreview', requestId: m.requestId, path: p, uri: c.toDataURL('image/png'), mime: 'image/png', kind: 'image', name: base, size: 24200 });
+          }
+        }, 12);
+        return;
+      }
+      if (m.type === 'saveMarkup' && m.data) {
+        const base = String(m.path || 'view').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+        post({
+          type: 'attachmentSaved',
+          attachment: {
+            path: `/atlas/tmp/${base}-cad-edited.png`,
+            name: `${base}-cad-edited.png`,
+            mime: 'image/png',
+            uri: m.data,
+            size: Math.round(m.data.length * 0.75),
+            dims: m.markup?.width && m.markup?.height ? `${m.markup.width}×${m.markup.height}` : '1280×800',
+            markup: m.markup || { version: 1, items: [] },
+          },
+        });
+        return;
+      }
+      if (m.type === 'send' && m.text) {
+        queueMicrotask(() => {
+          const demo = activeState === 'auth-hold' && m.chatId === expiredGemini.chatId;
+          const model = demo && (window.MODEL_CATALOG || []).find(option => option.id === m.modelId && option.agent !== 'auto');
+          const next = model ? { agent: model.agent, label: model.label } : { agent: 'claude', label: 'Claude Sonnet 5.5 High' };
+          const contextHandoff = demo && authHoldVisible && next.agent !== 'gemini'
+            ? { from: { agent: 'gemini', label: 'Gemini / Antigravity' }, to: next } : undefined;
+          if (demo && authHoldVisible) {
+            authHoldVisible = false;
+            post({ type: 'authHold', chatId: expiredGemini.chatId, cleared: true });
+          }
+          post({ type: 'userMessage', text: m.text, clientTurnId: m.clientTurnId, at: new Date().toISOString(), contextHandoff });
+          if (demo) {
+            post({ type: 'routing', agentId: next.agent, modelLabel: next.label });
+            post({ type: 'delta', model: next.agent, text: 'The new message started and the previous sign-in warning cleared.' });
+          }
+          post({ type: 'turn_complete' });
+        });
+        return;
+      }
+      if (activeState === 'auth-hold' && (m.type === 'authAction' || m.type === 'authRecheck')) {
+        post({ ...expiredGemini, error: 'Sign-in is simulated in this preview. Send the draft to dismiss the warning.' });
+        return;
+      }
+      if (m.type === 'requestFleet') {
+        queueMicrotask(sendFleet);
+        return;
+      }
+      if (m.type === 'findInChat' && m.chatId === 'atlas-find') {
+        // The sample has no unloaded history. The real webview counts all loaded hits.
+        queueMicrotask(() => post({ type: 'findResults', chatId: m.chatId, requestId: m.requestId, turns: [] }));
+        return;
+      }
+      if (m.type === 'repairClanker' || m.type === 'resetClanker') {
+        // Atlas has no storage to repair: answer like the host would, with a plausible result.
+        const reset = m.type === 'resetClanker';
+        setTimeout(() => post(reset
+          ? { type: 'repairResult', action: 'reset', ok: true, fixed: ['reset 38 settings and the saved layout'], errors: [], backup: 'clanker-settings.backup-2026-12-01.json' }
+          : { type: 'repairResult', action: 'repair', ok: true, fixed: ['removed 2 leftover temp files', 'set aside scheduler-queue.json, which no longer parsed'], errors: [] }), 450);
+        return;
+      }
+      if (settingsDemo() && (m.type === 'requestCliConnections' || m.type === 'checkCliConnections')) {
+        queueMicrotask(sendConnections);
+        return;
+      }
+      if (settingsDemo() && m.agent === 'gemini') {
+        if (m.type === 'connectCli' || m.type === 'fixCli') {
+          geminiConnection = { ...demoSignedOut, login: { stage: 'waiting' } };
+          sendConnections();
+          post({ type: 'loginWaiting' });
+          return;
+        }
+        if (m.type === 'cancelLogin') {
+          geminiConnection = demoSignedOut;
+          sendConnections();
+          return;
+        }
+        if (m.type === 'submitLoginCode') {
+          if (geminiConnection.login?.stage !== 'waiting') return;
+          const valid = m.code === demoCode;
+          const verifying = { ...demoSignedOut, login: { stage: 'verifying' } };
+          geminiConnection = verifying;
+          sendConnections();
+          setTimeout(() => {
+            if (geminiConnection !== verifying) return;
+            geminiConnection = valid ? connected
+              : { ...demoSignedOut, login: { stage: 'failed', error: `Use ${demoCode} to try sign-in in the Atlas.` } };
+            if (!settingsDemo()) return;
+            sendConnections();
+            if (valid) post({ type: 'toast', text: 'Antigravity connected in this Atlas demo.' });
+          }, 300);
+          return;
+        }
+      }
+      if (m.type === 'pickAttachments') {
+        post({
+          type: 'attachmentSaved',
+          chatId: m.chatId,
+          attachment: {
+            path: 'cad/takt-r1-enclosure.obj',
+            name: 'takt-r1-enclosure.obj',
+            mime: 'model/obj',
+            uri: '/assets/takt-r1-enclosure.obj',
+            size: 4120,
+            kind: 'cad',
+          },
+        });
+        return;
+      }
+      if (m.type === 'requestSkills' || m.type === 'getSkills' || m.type === 'listSkills') {
+        post(ATLAS_SKILLS_PAYLOAD);
+        return;
+      }
+      return origPost(m);
+    };
+  }
+
+  function loadSample(id, messages, draft) {
+    post({ type: 'chatLoaded', running: null, chat: {
+      id: `atlas-${id}`, modelId: 'claude-sonnet-5-5-high', messages, draft,
+      turnQueue: { paused: false, turns: [] },
+    } });
+  }
+
+  function showLatestSteps() {
+    post({ type: 'detailLevel', level: 2 });
+    post({ type: 'thought', text: 'First I’ll establish the retry timing from the simulation.' });
+    const updateSteps = (toolId, command, output) => {
+      post({ type: 'tool_start', name: 'update_steps', toolId, command });
+      post({ type: 'tool_end', toolId, output });
+    };
+    updateSteps('atlas-plan-initial', 'Verify retry timing (1/3)', '✓ Read the retry policy\n▶ Simulate a throttled API\n○ Check the 45-second case');
+    updateSteps('atlas-plan-latest', 'Verify retry timing (2/3)', '✓ Read the retry policy\n✓ Simulate a throttled API\n▶ Check the 45-second case');
+    post({ type: 'thought', text: 'The simulation stayed below the cap. I’m checking the 45-second case against the retry header.' });
+  }
 
   function closeOverlays() {
     document.querySelectorAll('.fs-modal:not([hidden]) .fs-modal-close, #settingsClose, #historyClose, #loopsClose, #agentsClose').forEach((btn) => {
@@ -15,9 +220,10 @@
     });
     document.querySelectorAll('.fs-modal').forEach((el) => { el.hidden = true; });
     const modelMenu = document.getElementById('modelMenu');
-    if (modelMenu) modelMenu.hidden = true;
-    const findBar = document.querySelector('.chat-find, #chatFindBar');
-    if (findBar) findBar.hidden = true;
+    if (modelMenu) { modelMenu.classList.remove('is-open'); modelMenu.removeAttribute('hidden'); }
+    const plusMenu = document.getElementById('plusMenu');
+    if (plusMenu) { plusMenu.classList.remove('is-open'); plusMenu.removeAttribute('hidden'); }
+    document.querySelector('.chat-find:not([hidden]) [data-find="close"]')?.click();
   }
 
   function sendLoopsSample() {
@@ -65,6 +271,22 @@
     activeState = stateName || 'active';
     closeOverlays();
 
+    if (activeState === 'active') {
+      showLatestSteps();
+      return;
+    }
+
+    if (activeState === 'auth-hold') {
+      loadSample('auth-hold', [
+        { role: 'user', text: 'Check how the app handles sign-in.' },
+        { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini / Antigravity', text: 'Gemini error: authentication failed or timed out' },
+      ], 'Continue with Claude.');
+      authHoldVisible = true;
+      post({ type: 'detailLevel', level: 4 });
+      post(expiredGemini);
+      return;
+    }
+
     if (activeState === 'empty') {
       post({
         type: 'chatLoaded',
@@ -75,17 +297,229 @@
     }
 
     if (activeState === 'composer') {
-      const ta = document.querySelector('#input, textarea.chat-input, textarea');
-      if (ta) {
-        ta.value = 'Run the 45s retry regression test against @src/sync/backoff.ts and attach the latency histogram.';
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const excerpt = 'Keep the retry cap at 30 seconds.';
+      const quote = (turn, body) => `> [Claude Sonnet 5.5](#reply-${turn}-1)\n> ${excerpt}\n\n${body}`;
+      loadSample('composer', [
+        { role: 'user', text: 'What did the first backoff review recommend?' },
+        { role: 'assistant', agent: 'claude', text: `The first review covered the worker in production. ${excerpt}` },
+        { role: 'user', text: 'What about the replay tool?' },
+        { role: 'assistant', agent: 'claude', text: `The replay tool uses the same policy. ${excerpt}` },
+        { role: 'user', text: quote(0, 'Does the worker need a test for the 45-second case?') },
+        { role: 'assistant', agent: 'claude', text: 'Yes. Give the API a 45-second retry hint and assert the worker waits 30 seconds.' },
+      ], quote(1, 'Apply that to the replay tool as well.'));
+      post({ type: 'composerLayout', layout: {
+        pins: ['model', 'skill:ship-check'], pinsRight: ['schedule', 'mic'],
+      } });
+      const canvas = document.createElement('canvas');
+      canvas.width = 240; canvas.height = 140;
+      const g = canvas.getContext('2d');
+      if (g) {
+        g.fillStyle = '#1d2432'; g.fillRect(0, 0, 240, 140);
+        g.fillStyle = '#3b82f6'; g.fillRect(20, 20, 110, 44);
+        g.strokeStyle = '#ff3b30'; g.lineWidth = 4; g.strokeRect(16, 16, 118, 52);
       }
-      const pill = document.getElementById('modelPill');
-      if (pill) {
-        // Trigger model menu cleanly by removing hidden if click is swallowed
-        const menu = document.getElementById('modelMenu');
-        if (menu) menu.hidden = false;
+      post({
+        type: 'attachmentSaved',
+        attachment: { path: '/tmp/hero-card-edited.png', name: 'hero-card-edited.png', mime: 'image/png', uri: canvas.toDataURL('image/png'), size: 18400, dims: '1280 × 720', markup: { version: 1, width: 1280, height: 720, items: [{ kind: 'pen', color: '#ff3b30', size: 8, points: [[40, 40], [200, 120]] }] } },
+      });
+      return;
+    }
+
+    if (activeState === 'media') {
+      // Synthesize a valid tiny WAV tone + CSV table + PDF stub + SVG preview so inline media players hydrate live in Atlas!
+      const makeWav = () => {
+        const sr = 8000, n = 16000, ds = n * 2, b = new Uint8Array(44 + ds), v = new DataView(b.buffer);
+        const w = (o, s) => [...s].forEach((c, i) => { b[o + i] = c.charCodeAt(0); });
+        w(0, 'RIFF'); v.setUint32(4, 36 + ds, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+        v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, ds, true);
+        for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(Math.sin(i * 0.35) * 4500), true);
+        let bin = ''; for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+        return 'data:audio/wav;base64,' + btoa(bin);
+      };
+      const csvText = 'provider,model,latency_ms,tokens_s\nClaude,Sonnet 4.6,340,78.4\nCodex,GPT-5.4,290,92.1\nGemini,3.8 Flash,185,148.0\nCopilot,GPT-5.2,410,64.2';
+      const mdText = '# Release notes\n\nThe **Auto router** now compares only the benchmarks that matter.\n\n- Faster picks\n- Cheaper picks\n\n| Model | Score |\n| --- | --- |\n| Sonnet | 91 |\n| Flash | 84 |\n\n```js\nrouter.pick(task);\n```\n';
+      const origAcquire = window.acquireVsCodeApi;
+      if (origAcquire) {
+        const api = origAcquire();
+        const origPost = api.postMessage.bind(api);
+        api.postMessage = (m) => {
+          if (m?.type === 'previewFile') {
+            const p = String(m.path || '');
+            setTimeout(() => {
+              if (/\.wav$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: makeWav(), mime: 'audio/wav', kind: 'audio', name: 'voiceover-intro.wav', size: 32044 });
+              else if (/\.csv$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:text/csv;base64,' + btoa(csvText), mime: 'text/csv', kind: 'table', name: 'benchmarks.csv', size: csvText.length, text: csvText, truncated: false });
+              else if (/\.pdf$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:application/pdf;base64,', mime: 'application/pdf', kind: 'pdf', name: 'release-brief.pdf', size: 184320 });
+              else {
+                const c = document.createElement('canvas'); c.width = 320; c.height = 170;
+                const g = c.getContext('2d');
+                if (g) { g.fillStyle = '#182030'; g.fillRect(0, 0, 320, 170); g.fillStyle = '#ff5a1f'; g.fillRect(22, 22, 130, 50); g.fillStyle = '#fff'; g.font = 'bold 16px sans-serif'; g.fillText('After Preview', 34, 52); }
+                post({ type: 'filePreview', requestId: m.requestId, path: p, uri: c.toDataURL('image/png'), mime: 'image/png', kind: 'image', name: p.split('/').pop(), size: 24200 });
+              }
+            }, 20);
+            return;
+          }
+          return origPost(m);
+        };
       }
+      post({
+        type: 'chatLoaded',
+        running: null,
+        chat: {
+          id: 'atlas-media',
+          modelId: 'gemini-3.8-flash-high',
+          messages: [
+            { role: 'user', text: '> Use a floating Liquid Glass pill with translucent backdrop blur\n\nExport the voiceover, benchmark table, brief PDF, and updated mockup. Notes are in the attached file.', files: [{ name: 'release-notes.md', path: 'release-notes.md', size: mdText.length, uri: 'data:text/markdown;base64,' + btoa(mdText) }] },
+            {
+              role: 'assistant',
+              agent: 'gemini',
+              text: [
+                'All four outputs are ready — play audio, inspect data, mark up the mockup, or right-click any file to reveal in Dolphin:',
+                '',
+                '![After Preview](out/after-preview.png)',
+                '',
+                '- Voiceover: [voiceover-intro.wav](out/voiceover-intro.wav)',
+                '- Summary PDF: [release-brief.pdf](out/release-brief.pdf)',
+                '- Benchmark data: [benchmarks.csv](out/benchmarks.csv)',
+              ].join('\n'),
+            },
+          ],
+          turnQueue: { paused: false, turns: [] },
+        },
+      });
+      return;
+    }
+
+    if (activeState === 'radio' || activeState === 'consultant') {
+      ensureBridgeInterceptor();
+      post(ATLAS_SKILLS_PAYLOAD);
+      fetch(`/scenarios/${activeState}.json`).then((r) => r.json()).then((scene) => {
+        const messages = [];
+        for (const t of scene.turns || []) {
+          const prefix = [t.userQuote ? `> ${t.userQuote}` : '', t.userChips?.length ? `> Attached: ${t.userChips.join(', ')}` : ''].filter(Boolean).join('\n');
+          messages.push({ role: 'user', text: prefix ? `${prefix}\n\n${t.user}` : t.user });
+          const body = [t.text];
+          const mediaList = Array.isArray(t.media) ? t.media : (t.media ? [t.media] : []);
+          for (const media of mediaList) {
+            if (media.kind === 'figma') {
+              body.push(`\n![${media.caption || media.file}](${media.file})`);
+            } else if (media.kind === 'cad') {
+              body.push(`\n- Interactive CAD: [${media.file.split('/').pop()}](${media.file})`);
+            } else if (media.kind === 'audio') {
+              body.push(`\n- Audio: [${media.file.split('/').pop()}](${media.file})`);
+            } else if (media.kind === 'diff') {
+              body.push(`\n\`\`\`diff\n- ${media.removed}\n+ ${media.added}\n\`\`\``);
+            }
+          }
+          if (Array.isArray(t.table) && t.table.length) {
+            body.push('\n| Item | Detail | Status |\n|---|---|---|\n' + t.table.map(([a, b, c]) => `| \`${a}\` | ${b} | ${c} |`).join('\n'));
+          }
+          messages.push({ role: 'assistant', agent: t.agent, modelLabel: t.model, text: body.join('\n') });
+        }
+        post({
+          type: 'chatLoaded',
+          running: null,
+          chat: { id: `atlas-${activeState}`, modelId: 'claude-sonnet-5-5-high', messages, turnQueue: { paused: false, turns: [] } },
+        });
+        setTimeout(() => {
+          const tr = document.getElementById('transcript');
+          if (tr) tr.scrollTop = 0;
+        }, 120);
+      }).catch(() => {});
+      return;
+    }
+
+    if (activeState === 'studio') {
+      const csvStress = 'region,von_mises_MPa,yield_MPa,safety_factor\nBoss_L_root,114.2,275.0,2.41\nRib_02_fillet,168.5,275.0,1.63\nFlange_bolt_4,82.0,275.0,3.35';
+      const origAcquire = window.acquireVsCodeApi;
+      if (origAcquire) {
+        const api = origAcquire();
+        const origPost = api.postMessage.bind(api);
+        api.postMessage = (m) => {
+          if (m?.type === 'previewFile') {
+            const p = String(m.path || '');
+            setTimeout(() => {
+              if (/\.csv$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:text/csv;base64,' + btoa(csvStress), mime: 'text/csv', kind: 'table', name: 'fea-stress.csv', size: csvStress.length, text: csvStress, truncated: false });
+              else {
+                const c = document.createElement('canvas'); c.width = 360; c.height = 180;
+                const g = c.getContext('2d');
+                if (g) {
+                  g.fillStyle = '#141821'; g.fillRect(0, 0, 360, 180);
+                  g.strokeStyle = '#3ea8ec'; g.lineWidth = 2; g.strokeRect(56, 36, 150, 96);
+                  g.strokeStyle = '#9c9b94'; g.strokeRect(184, 52, 92, 64);
+                  g.fillStyle = 'rgba(255,90,31,0.38)'; g.beginPath(); g.arc(192, 86, 26, 0, Math.PI * 2); g.fill();
+                  g.fillStyle = '#ecebe7'; g.font = '600 12px monospace'; g.fillText('motor-chassis-rev4.step (2D render)', 20, 162);
+                }
+                post({ type: 'filePreview', requestId: m.requestId, path: p, uri: c.toDataURL('image/png'), mime: 'image/png', kind: 'image', name: 'chassis-iso.png', size: 28400 });
+              }
+            }, 20);
+            return;
+          }
+          return origPost(m);
+        };
+      }
+      post({
+        type: 'chatLoaded',
+        running: null,
+        chat: {
+          id: 'atlas-studio',
+          modelId: 'claude-sonnet-5-5-high',
+          messages: [
+            { role: 'user', text: 'Generate rev4 of the motor chassis, update the controller PCB, and verify rib safety factor >= 2.0.' },
+            {
+              role: 'assistant',
+              agent: 'claude',
+              text: [
+                'Built rev4 CAD, updated the 4-layer motor controller PCB, and ran FEA + firmware checks:',
+                '',
+                '- CAD assembly: [motor-chassis-rev4.step](cad/motor-chassis-rev4.step)',
+                '- PCB layout: [motor-ctrl-rev2.kicad_pcb](pcb/motor-ctrl-rev2.kicad_pcb)',
+                '- Firmware FOC loop: [foc_drive.c](firmware/src/foc_drive.c#L48)',
+                '- FEA table: [fea-stress.csv](sim/fea-stress.csv)',
+                '',
+                '![Motor Chassis Iso](cad/chassis-iso.png)',
+              ].join('\n'),
+            },
+          ],
+          turnQueue: { paused: false, turns: [] },
+        },
+      });
+      return;
+    }
+
+    if (activeState === 'agents') {
+      const now = Date.now();
+      post({
+        type: 'subagentReplay',
+        events: [
+          { type: 'subagent_start', id: 'sa-3', description: 'Test Runner', subagentType: 'Test Runner', agent: 'codex', prompt: 'Run unit suite and check syntax across ai-chat-panel', at: now - 62000 },
+          { type: 'subagent_event', id: 'sa-3', at: now - 58000, event: { type: 'tool_start', toolId: 'st3a', name: 'Run', command: 'npm run check', at: now - 58000 } },
+          { type: 'subagent_event', id: 'sa-3', at: now - 54000, event: { type: 'tool_end', toolId: 'st3a', durationMs: 4000 } },
+          { type: 'subagent_event', id: 'sa-3', at: now - 54000, event: { type: 'tool_start', toolId: 'st3b', name: 'Run', command: 'npm test', at: now - 54000 } },
+          { type: 'subagent_event', id: 'sa-3', at: now - 27000, event: { type: 'tool_end', toolId: 'st3b', durationMs: 27000, output: 'Tests 1,029 passed (1,029)' } },
+          { type: 'subagent_event', id: 'sa-3', at: now - 27000, event: { type: 'delta', text: '1,029 tests passed, 0 failed.' } },
+          { type: 'subagent_end', id: 'sa-3', at: now - 62000 },
+
+          { type: 'subagent_start', id: 'sa-2', description: 'Visual Verifier', subagentType: 'Visual Verifier', agent: 'gemini', prompt: 'Capture dark & light screenshots of composer and detail rail', at: now - 45000 },
+          { type: 'subagent_event', id: 'sa-2', at: now - 40000, event: { type: 'tool_start', toolId: 'st2a', name: 'Run', command: 'npx playwright screenshot --dark --light', at: now - 40000 } },
+          { type: 'subagent_event', id: 'sa-2', at: now - 21000, event: { type: 'tool_end', toolId: 'st2a', durationMs: 19000 } },
+          { type: 'subagent_event', id: 'sa-2', at: now - 21000, event: { type: 'tool_start', toolId: 'st2b', name: 'View', command: 'composer-dark.png composer-light.png', at: now - 21000 } },
+          { type: 'subagent_event', id: 'sa-2', at: now - 20000, event: { type: 'tool_end', toolId: 'st2b', durationMs: 1000 } },
+          { type: 'subagent_event', id: 'sa-2', at: now - 20000, event: { type: 'delta', text: 'Verified 0 regressions across dark and light viewports.' } },
+          { type: 'subagent_end', id: 'sa-2', at: now - 45000 },
+
+          { type: 'subagent_start', id: 'sa-1', description: 'Codebase Researcher', subagentType: 'Codebase Researcher', agent: 'claude', prompt: 'Audit retry jitter ceiling across backoff.ts and rate-limit guards', at: now - 18000 },
+          { type: 'subagent_event', id: 'sa-1', at: now - 14000, event: { type: 'tool_start', toolId: 'st1', name: 'Read', file: 'src/sync/backoff.ts', at: now - 14000 } },
+          { type: 'subagent_event', id: 'sa-1', at: now - 12000, event: { type: 'tool_end', toolId: 'st1', durationMs: 2000, output: '1: export function nextDelay(attempt) {\n2:   return Math.min(30_000, 1000 * 2 ** attempt);\n3: }' } },
+          { type: 'subagent_event', id: 'sa-1', at: now - 11000, event: { type: 'delta', text: 'Reading src/sync/backoff.ts: nextDelay() caps at 30,000 ms.' } },
+        ],
+      });
+      const openAgents = () => {
+        const btn = document.getElementById('agentsBtn');
+        if (btn) { btn.hidden = false; btn.click(); }
+      };
+      setTimeout(openAgents, 120);
+      setTimeout(openAgents, 320);
       return;
     }
 
@@ -102,12 +536,23 @@
     }
 
     if (activeState === 'settings' || activeState === 'settings-general') {
-      post({ type: 'cliConnections', setupNeeded: false, checking: false, providers: { claude: connected, codex: connected, gemini: connected } });
+      geminiConnection = demoSignedOut;
+      sendConnections();
       post({ type: 'openSettings', tab: 'general' });
+      requestAnimationFrame(() => {
+        document.querySelector('[data-role="providers"] .cs-provider[data-agent="gemini"]')?.scrollIntoView({ block: 'center' });
+      });
+      return;
+    }
+
+    if (activeState === 'settings-developer') {
+      post({ type: 'openSettings', tab: 'developer' });
+      requestAnimationFrame(() => document.querySelector('[data-role="repairClanker"]')?.closest('.cs-card')?.scrollIntoView({ block: 'center' }));
       return;
     }
 
     if (activeState === 'settings-models') {
+      sendConnections();
       post({ type: 'openSettings', tab: 'models' });
       return;
     }
@@ -130,11 +575,21 @@
     }
 
     if (activeState === 'find') {
-      post({ type: 'openFind' });
-      const findBtn = document.getElementById('findBtn');
-      const findBar = document.querySelector('.chat-find, #chatFindBar');
-      if (findBar) findBar.hidden = false;
-      else if (findBtn) findBtn.dispatchEvent(new MouseEvent('click', { bubbles: false }));
+      loadSample('find', [
+        { role: 'user', text: 'Check the backoff under a burst of retries.' },
+        { role: 'assistant', agent: 'claude', text: 'The backoff stops at 30 seconds even when all 500 jobs retry together.' },
+        { role: 'tool', done: true, offset: 0, event: {
+          type: 'tool_start', toolId: 'atlas-sim', name: 'Bash', command: 'npm test -- sync', output: 'PASS burst backoff regression',
+        } },
+        { role: 'user', text: 'What does the worker do with the retry header?' },
+        { role: 'assistant', agent: 'claude', text: 'The worker clamps the backoff to 30 seconds when the API asks it to wait 45.' },
+      ]);
+      document.getElementById('findBtn')?.click();
+      const input = document.querySelector('.chat-find-input');
+      if (input) {
+        input.value = 'backoff';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
       return;
     }
   }
@@ -149,11 +604,16 @@
     }
   });
 
-  // Apply initial state shortly after deck-host.js finishes feeding scenario.json (600ms)
-  const boot = () => {
-    if (activeState && activeState !== 'active') {
-      setTimeout(() => applyState(activeState), 900);
-    }
-  };
-  if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
+  // Install before deferred main.js acquires the fake VS Code API. Apply the initial
+  // screen after the deck's chat, queue and subagents have been replayed.
+  ensureBridgeInterceptor();
+  function afterDeckChat(event) {
+    if (event.data?.type !== 'chatLoaded' || event.data.chat?.id !== 'live') return;
+    window.removeEventListener('message', afterDeckChat);
+    queueMicrotask(() => {
+      post(ATLAS_SKILLS_PAYLOAD);
+      applyState(activeState);
+    });
+  }
+  window.addEventListener('message', afterDeckChat);
 })();

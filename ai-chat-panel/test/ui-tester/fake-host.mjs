@@ -113,7 +113,7 @@ export function installFakeHost() {
       fake.state = { ...state, jobs: state.jobs.map((item) => item.id === request.id ? { ...item, enabled: false, reason: 'Paused by user' } : item) };
     } else if (request.action === 'handoff') result = { projectId: 'clanker', prompt: 'Review these findings' };
     else if (request.action === 'review') result = { projectId: 'clanker', modelId: request.modelId };
-    reply({ ok: true, result, state: request.action === 'options' ? undefined : fake.state });
+    reply({ ok: true, result, state: fake.state });
   };
   window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); if (message.type === 'investigations') setTimeout(() => answer(message), 0); }, getState: () => ({}), setState() {} });
   window.setFakeState = (name) => { window.fake.state = window.fake.states[name]; };

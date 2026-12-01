@@ -28,11 +28,16 @@ const HIDDEN_TOOLS = new Set(['report_intent']);
 /** Copilot's edit/create/patch calls use the same file and diff cards as the other providers. */
 function toolStart(data) {
   // Lazy: the stream engine loads the providers.
-  const { toolTarget, editDiff } = require('../stream-engine.js');
+  const { toolTarget, editDiff, stepsLabel, stepsChecklist } = require('../stream-engine.js');
   const input = data.arguments && typeof data.arguments === 'object' ? data.arguments : {};
   const name = text(data.toolName) || 'tool';
   const file = text(input.path) || text(input.file_path) || text(input.filePath);
   const base = { type: 'tool_start', toolId: text(data.toolCallId), agent: 'copilot' };
+  const todos = Array.isArray(input.todos) ? input.todos : Array.isArray(input.steps) ? input.steps : Array.isArray(input.items) ? input.items : null;
+  if (/^(update_?todo|todo_?write|update_?plan)$/i.test(name) && todos?.length) {
+    const checklist = stepsChecklist(todos);
+    return { ...base, name: 'update_plan', command: stepsLabel(todos) || text(data.toolTitle) || 'Todo', file: '', diff: '', ...(checklist ? { checklist, output: checklist } : {}) };
+  }
   const command = text(input.command) || text(input.question) || text(input.prompt) || toolTarget(input) || file || text(data.toolTitle);
   if (data.mcpServerName) return { ...base, name: `mcp__${data.mcpServerName}__${text(data.mcpToolName) || name}`, command, file: '', diff: '' };
   if (name === 'edit' || name === 'create') {
@@ -54,10 +59,12 @@ function toolStart(data) {
 }
 
 function toolOutput(result) {
+  const { extractInlineImages } = require('../stream-engine.js');
   const blocks = Array.isArray(result?.contents) ? result.contents : [];
+  const images = extractInlineImages(blocks);
   const content = blocks.map((block) => text(block?.text) || text(block?.output) || text(block?.uri)
-    || (block?.type === 'image' ? '[Image output]' : block?.type === 'audio' ? '[Audio output]' : '')).filter(Boolean).join('\n');
-  return text(result?.detailedContent) || content || text(result?.content);
+    || (block?.type === 'image' && !images.length ? '[Image output]' : block?.type === 'audio' ? '[Audio output]' : '')).filter(Boolean).join('\n');
+  return { text: text(result?.detailedContent) || content || text(result?.content), images };
 }
 
 function usage(raw) {
@@ -93,20 +100,27 @@ function normalizeEvent(raw, { nested = false } = {}) {
     }
     case 'tool.execution_complete': {
       if (!data.toolCallId || HIDDEN_TOOLS.has(data.toolName)) return null;
-      const content = toolOutput(data.result);
+      const { text: content, images } = toolOutput(data.result);
       const error = data.success === false ? text(data.error?.message) : '';
       const output = [error, content].filter((value, index, all) => value && all.indexOf(value) === index).join('\n\n');
-      return { type: 'tool_end', toolId: text(data.toolCallId), output, error: data.success === false, diff: '', agent: 'copilot' };
+      return { type: 'tool_end', toolId: text(data.toolCallId), output, ...(images.length ? { images } : {}), error: data.success === false, diff: '', agent: 'copilot' };
     }
     case 'session.error':
       return { type: 'delta', text: `Copilot error: ${text(data.message) || 'request failed'}`, block: true, model: 'copilot', agent: 'copilot' };
     case 'session.warning':
+    case 'session.info':
       return text(data.message) ? { type: 'notice', text: data.message, agent: 'copilot' } : null;
     case 'session.usage_info':
       return data.currentTokens > 0 && data.tokenLimit > 0 ? { type: 'usage', contextTokens: data.currentTokens, contextWindow: data.tokenLimit, agent: 'copilot' } : null;
     case 'session.compaction_complete':
       return data.success === true ? { type: 'context_reset', kind: 'native', preTokens: data.preCompactionTokens, agent: 'copilot' }
         : text(data.error) ? { type: 'notice', text: `Copilot compaction failed: ${data.error}`, agent: 'copilot' } : null;
+    case 'session.truncation':
+      return { type: 'context_reset', kind: 'native', preTokens: Number(data.tokensRemovedDuringTruncation) || 0, agent: 'copilot' };
+    case 'hook.end':
+      return data.success === false && text(data.error?.message || data.error)
+        ? { type: 'notice', text: `Hook failed: ${text(data.error?.message || data.error).slice(0, 300)}`, agent: 'copilot' }
+        : null;
     case 'result':
       return { type: 'turn_complete', agent: 'copilot' };
     default:

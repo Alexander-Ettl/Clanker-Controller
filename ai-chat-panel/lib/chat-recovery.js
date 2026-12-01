@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { SUFFIX } = require('./markup.js');
+const { SUFFIX, readMarkup } = require('./markup.js');
 
 const SEAL = Buffer.from(',"_clankerSeal":"');
 const END = Buffer.from('"}');
@@ -158,6 +158,10 @@ class ChatRecovery {
     }
   }
 
+  undelete(file) {
+    try { fs.unlinkSync(this.marker(file)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+
   projectBackup() { return path.join(this.dir, 'projects.json'); }
 
   saveProjects(items) {
@@ -194,7 +198,7 @@ class ChatRecovery {
     return [];
   }
 
-  assets(chat) {
+  assets(chat, sidecarRoot = this.sessionDir) {
     const files = new Set();
     for (const message of chat.messages) {
       for (const file of message.attachments || []) files.add(file);
@@ -203,13 +207,30 @@ class ChatRecovery {
     }
     for (const file of chat.draftAttachments || []) files.add(file);
     for (const turn of chat.turnQueue?.turns || []) for (const file of turn.attachments || []) files.add(file);
-    return [...files].filter(file => typeof file === 'string' && path.isAbsolute(file)).map(file => path.relative(this.sessionDir, file))
-      .filter(file => /^(?:attachments|projects[\\/][a-zA-Z0-9_-]+[\\/]attachments|chats[\\/]tool-output)[\\/]/.test(file))
-      .flatMap(file => /^(?:attachments|projects)[\\/]/.test(file) ? [file, file + SUFFIX] : [file]);
+    const attachment = /^(?:attachments|projects[\\/][a-zA-Z0-9_-]+[\\/]attachments)[\\/]/;
+    const assets = new Set();
+    for (const file of files) {
+      if (typeof file !== 'string' || !path.isAbsolute(file)) continue;
+      const relative = path.relative(this.sessionDir, file);
+      if (/^chats[\\/]tool-output[\\/]/.test(relative)) assets.add(relative);
+      if (!attachment.test(relative)) continue;
+      assets.add(relative);
+      assets.add(relative + SUFFIX);
+      const markup = readMarkup(path.join(sidecarRoot, relative));
+      if (!markup || !path.isAbsolute(markup.original)) continue;
+      const original = path.relative(this.sessionDir, markup.original);
+      if (!attachment.test(original)) continue;
+      try {
+        const source = fs.realpathSync(path.join(sidecarRoot, original));
+        const resolved = path.relative(fs.realpathSync(sidecarRoot), source);
+        if (attachment.test(resolved) && fs.statSync(source).isFile()) assets.add(original);
+      } catch { /* A missing original does not prevent recovery of the flattened copy. */ }
+    }
+    return assets;
   }
 
   restoreAssets(chat) {
-    for (const file of this.assets(chat)) {
+    for (const file of this.assets(chat, this.dir)) {
       const source = path.join(this.dir, file);
       const target = path.join(this.sessionDir, file);
       if (fs.existsSync(target) || !fs.existsSync(source)) continue;

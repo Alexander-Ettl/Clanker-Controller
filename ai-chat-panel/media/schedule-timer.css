@@ -31,7 +31,7 @@
 .timer-card {
   box-sizing: border-box;
   width: 100%;
-  padding: 6px 6px 10px 10px;
+  padding: 8px 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -40,7 +40,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.timer-head, .timer-body { padding-right: 4px; }
+.timer-head, .timer-body { padding-right: 0; }
 .timer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .timer-title { font-weight: 600; font-size: 12.5px; white-space: nowrap; }
 .timer-off {

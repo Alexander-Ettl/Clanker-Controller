@@ -17,7 +17,10 @@
     const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
     page.cleanup();
     return canvas;
   }
@@ -36,30 +39,42 @@
     }
     return thumbnails.get(uri);
   }
-  function viewer(uri, name) {
+  async function renderPage(uri, number = 1, width = 1400) {
+    const task = await load(uri);
+    try {
+      const pdf = await task.promise;
+      const pageNumber = Math.max(1, Math.min(Math.round(Number(number) || 1), pdf.numPages));
+      const canvas = await render(pdf, pageNumber, width);
+      return { pageNumber, numPages: pdf.numPages, dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
+    } finally { await task.destroy(); }
+  }
+  function viewer(uri, name, unit = 'page') {
     const element = document.createElement('div'); element.className = 'pdf-preview';
     const content = document.createElement('div'); content.className = 'pdf-preview-page';
     const status = document.createElement('span'); status.setAttribute('role', 'status'); status.textContent = 'Loading PDF…';
     const controls = document.createElement('div'); controls.className = 'pdf-preview-controls';
-    const previous = document.createElement('button'); previous.type = 'button'; previous.textContent = '‹'; previous.setAttribute('aria-label', 'Previous page');
-    const next = document.createElement('button'); next.type = 'button'; next.textContent = '›'; next.setAttribute('aria-label', 'Next page');
+    const previous = document.createElement('button'); previous.type = 'button'; previous.textContent = '‹'; previous.setAttribute('aria-label', 'Previous ' + unit);
+    const next = document.createElement('button'); next.type = 'button'; next.textContent = '›'; next.setAttribute('aria-label', 'Next ' + unit);
     controls.append(previous, status, next); element.append(content, controls);
-    let pdf, task, number = 1, disposed = false, busy = false;
+    let pdf, task, number = 1, disposed = false, busy = false, currentCanvas = null, inflight = null;
     const buttons = () => { previous.disabled = busy || !pdf || number === 1; next.disabled = busy || !pdf || number === pdf.numPages; };
-    const draw = async () => {
+    const draw = () => {
       busy = true; buttons();
-      try {
-        const width = Math.min(1000, Math.max(240, window.innerWidth - 80)) * Math.min(window.devicePixelRatio || 1, 2);
-        const canvas = await render(pdf, number, width);
-        canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', `${name}, page ${number}`);
-        if (!disposed) { content.replaceChildren(canvas); status.textContent = `Page ${number} of ${pdf.numPages}`; }
-      } catch { if (!disposed) status.textContent = 'Could not render this PDF page'; }
-      finally { busy = false; buttons(); }
+      inflight = (async () => {
+        try {
+          const width = Math.min(1000, Math.max(240, window.innerWidth - 80)) * Math.min(window.devicePixelRatio || 1, 2);
+          const canvas = await render(pdf, number, width);
+          canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', `${name}, ${unit} ${number}`);
+          if (!disposed) { currentCanvas = canvas; content.replaceChildren(canvas); status.textContent = `${unit === 'slide' ? 'Slide' : 'Page'} ${number} of ${pdf.numPages}`; }
+        } catch { if (!disposed) status.textContent = 'Could not render this PDF page'; }
+        finally { busy = false; buttons(); }
+      })();
+      return inflight;
     };
     previous.onclick = () => { if (!busy && number > 1) { number--; void draw(); } };
     next.onclick = () => { if (!busy && number < pdf.numPages) { number++; void draw(); } };
     buttons();
-    void (async () => {
+    const ready = (async () => {
       try {
         task = await load(uri);
         if (disposed) { await task.destroy(); return; }
@@ -67,7 +82,13 @@
         if (!disposed) await draw();
       } catch { if (!disposed) status.textContent = 'Preview unavailable (unreadable or password-protected PDF)'; }
     })();
-    return { element, dispose: () => { disposed = true; if (task) void task.destroy(); } };
+    const capturePage = async () => {
+      await ready;
+      if (inflight) await inflight;
+      if (!currentCanvas || !pdf) return null;
+      return { pageNumber: number, numPages: pdf.numPages, dataUrl: currentCanvas.toDataURL('image/png'), width: currentCanvas.width, height: currentCanvas.height };
+    };
+    return { element, capturePage, dispose: () => { disposed = true; if (task) void task.destroy(); } };
   }
-  window.attachmentPdf = { thumbnail, viewer };
+  window.attachmentPdf = { thumbnail, renderPage, viewer };
 })();

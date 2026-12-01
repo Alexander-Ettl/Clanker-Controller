@@ -168,6 +168,32 @@ try {
   await page.clock.runFor(secondsLeft * 1000 + 500);
   assert.equal(await saveCount(), before + 1, 'leaving the notice lets the countdown finish and save');
   assert.equal((await latest('voiceDictionarySave')).term, 'SimTalk');
+  await post({ type: 'chatLoaded', chat: { id: 'replacement-check', messages: [] } });
+  await post({ type: 'skills', skills: [{ name: 'web-frontend-design' }], favorites: [], extensions: { mcps: [], plugins: [] } });
+  await post({ type: 'composerLayout', layout: { pins: ['skill:web-frontend-design'], showSkillNames: true } });
+  await post({ type: 'voiceResult', output: { cleanedPrompt: 'review the layout' } });
+  const beforeSkill = await latest('voiceDraftEdited');
+  await page.locator('[data-pin="skill:web-frontend-design"]').click();
+  assert.equal(await page.locator('.voice-dictionary-bud').isVisible(), false);
+  const skillChip = page.locator('.attachment-strip').getByText('web-frontend-design', { exact: true });
+  await skillChip.waitFor();
+  const chip = await skillChip.boundingBox();
+  const composer = await page.locator('.composer').first().boundingBox();
+  const y = Math.min(chip.y, composer.y) - 5;
+  await page.screenshot({ path: path.join(os.tmpdir(), 'clanker-skill-dictionary.png'), clip: {
+    x: composer.x, y, width: composer.width, height: Math.max(composer.y + composer.height, chip.y + chip.height) - y,
+  } });
+  await input.press('Enter');
+  await page.clock.runFor(11000);
+  assert.deepEqual(await latest('voiceDraftEdited'), beforeSkill, 'sending a skill does not run correction learning');
+  await input.fill('simtalk');
+  await input.press('ControlOrMeta+a');
+  await input.press('Backspace');
+  await page.clock.runFor(850);
+  assert.deepEqual(await latest('voiceDraftEdited'), beforeSkill, 'deleting alone does not suggest a word');
+  await page.keyboard.insertText('SimTalk');
+  await suggestions();
+  await page.getByRole('button', { name: 'Cancel adding SimTalk to voice dictionary' }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Voice dictionary: ten-second countdown, late trash cancellation, hidden-window pause, hover hold, no restart on typing, persistence, retry, typed prefixes, chat switching, stale responses and narrow layout passed.');
 } finally {

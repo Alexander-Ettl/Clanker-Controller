@@ -7,14 +7,19 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { TerminalSessionManager } = require('./lib/pty-session.js');
+const { repairStorage, describe: describeRepair } = require('./lib/repair.js');
+const { createSettingsFile, schemaFrom: settingsSchemaFrom, SCHEMA_FILE: SETTINGS_SCHEMA_FILE } = require('./lib/settings-file.js');
 const log = require('./lib/log.js'); // the Logs popup and the "Clanker Controller" output channel
-const { readQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge } = require('./lib/quota-bridge.js');
-const { stopOwnHub } = require('./lib/antigravity-quota.js');
+const { ResetCredits } = require('./lib/reset-credits.js');
+const { readQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.js');
+const { stopOwnHub, resetConnection: resetQuotaConnection } = require('./lib/antigravity-quota.js');
 const { probeClaudeUsage } = require('./lib/claude-usage.js');
 const { configureCliTelemetry } = require('./lib/cli-telemetry.js');
+const unrenderedTracker = require('./lib/unrendered-tracker.js');
 const { repairGitConfigEnv } = require('./lib/git-env.js');
 const { configureAppRoot } = require('./lib/cli-env.js');
-const cliTelemetryEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('cliTelemetry', false);
+const cliTelemetryEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('cliTelemetry', true) !== false;
+const flagUnrenderedEventsEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('flagUnrenderedEvents', false);
 
 // Claude's real usage after a restart or a quiet spell: `claude -p /usage` is a local command
 // (0 tokens), so it's asked whenever the last real reading is 15+ minutes old or a window rolled over.
@@ -27,10 +32,12 @@ function refreshClaudeUsage(cwd, maxAge = USAGE_PROBE_AFTER_MS) {
   return usageProbe;
 }
 const { readMarkup, writeMarkup, cleanMarkup, sidecarPath } = require('./lib/markup.js');
+const editorHooks = require('./lib/editor-hooks.js');
 const { VoiceCapture } = require('./lib/voice-capture.js');
 const { LocalSttManager, DEFAULT_LOCAL_MODEL, LOCAL_STT_MODELS } = require('./lib/local-stt.js');
-const { learnedTerms } = require('./lib/voice-learn.js');
+const { learnedTerms, learnedCorrections } = require('./lib/voice-learn.js');
 const providers = require('./lib/providers'); // the coding-agent CLIs Clanker drives (docs/adding-a-provider.md)
+const { launchFailure } = require('./lib/providers/shared.js');
 const { VoiceHotkey, createHotkeyHandlers } = require('./lib/voice-hotkey.js');
 const { DictateSocket } = require('./lib/dictate-socket.js');
 const { GroqAccount } = require('./lib/groq-account.js');
@@ -53,32 +60,44 @@ const { execFile, spawn } = require('node:child_process');
 const { StreamEngine } = require('./lib/stream-engine.js');
 const { OomGuard } = require('./lib/oom-guard.js');
 const { locate, refresh: refreshBinaries, resolveShim, terminalCommand } = require('./lib/binary-locator.js');
-const { ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');
+const { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');
 const chatFolders = require('./lib/chat-folders.js');
 const { CodexThreadTitles, codexThreadTitle } = require('./lib/codex-thread-titles.js');
 const { readAgentTitle, hasAgentTitles } = require('./lib/agent-titles.js');
 const { CodexChatSync, inputHash, repairImportedPrompts } = require('./lib/codex-chat-sync.js');
 const { historyPage, historyPageForward } = require('./lib/chat-history.js');
+const { subagentDetails } = require('./lib/subagent-details.js');
 const { ChatFind, historyWindow } = require('./lib/chat-find.js');
 const chatFind = new ChatFind(); // find in chat: one cache of normalised message text, keyed by the message objects
 const TOOL_PREVIEW_MAX = 2000, TOOL_PREVIEW_CHARS = 1200; // longer outputs are sent in full only when the card is opened
-const { route, routeBest } = require('./lib/auto-router.js');
-const { runtime: routingRuntime, projectStack } = require('./lib/routing-runtime.js');
+const { route, routeBest, favoriteAgents } = require('./lib/auto-router.js');
+const { runtime: routingRuntime, projectStack, routedImages, continuedPrompt } = require('./lib/routing-runtime.js');
 const { contextAssets } = require('./lib/work-context.js');
 let contextAssetsJson = null; // the rail's category list and icons, read once from media/context-icons
-const { windowOf, GROQ_MODEL } = require('./lib/routing.js');
-const { MODEL_CATALOG, AVAILABLE_MODELS, defaultModel, modelOption, resolveModel, quotaFor } = require('./lib/model-catalog.js');
-const { CliHub, providerBusy, checkDesktopApps } = require('./lib/cli-tools.js');
+const { windowOf, GROQ_MODEL, capped: routingCapped } = require('./lib/routing.js');
+// Waiting for usage with no named reset: the usage readings end the wait; this re-check is only the fallback.
+const USAGE_RECHECK_MS = 15 * 60 * 1000;
+const { MODEL_CATALOG, AVAILABLE_MODELS, defaultModel, modelOption, resolveModel, quotaFor, quotaPoolKey } = require('./lib/model-catalog.js');
+const { CliHub, runCli, providerBusy, checkDesktopApps } = require('./lib/cli-tools.js');
 const { CliAccounts } = require('./lib/cli-accounts.js');
-const { promptFor, permissionFor, appendInstructions } = require('./media/model-prompts.js');
+const { GeminiAccounts, setCurrent: setGeminiAccounts, accountEnv } = require('./lib/gemini-accounts.js');
+const { CodexAccounts, CopilotAccounts, setAccountManager } = require('./lib/provider-accounts.js');
+const { resetCopilotUsageCache } = require('./lib/copilot-usage.js');
+const { DEFAULT_SYSTEM_PROMPT, cleanPrompt, resolveSystemPrompt, promptFor, permissionFor, appendInstructions } = require('./media/model-prompts.js');
+const { discoverSkills } = require('./lib/skills-catalog.js');
+const { PRESET_LIST, presetIcons, normalizeSkillPrefs, skillIcon, generateSkillIcon } = require('./lib/skill-prefs.js');
+const { normalizeComposerLayout, togglePin, pinnedSkills } = require('./lib/composer-layout.js');
+const { connectCompare } = require('./lib/atlas-compare');
+const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
 const { CostMeter, chatTotal, chatCost, LEDGER_VERSION } = require('./lib/api-cost.js');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
-const { accessFailure } = require('./lib/provider-access.js');
+const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface, checkOnline } = require('./lib/provider-access.js');
 const { recordToolEnd, quotaAvailable } = require('./lib/turn-record.js');
 const { AuthGate } = require('./lib/auth-gate.js');
 const clankerAgent = require('./lib/clanker-agent.js');
 const { showAuthPrompt } = require('./lib/auth-prompt.js');
 const { SchedulerQueue, ACTIVE_STATUSES, isDue, resetObserved, firstPrompt } = require('./lib/scheduler-queue.js');
+const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./lib/attachments');
 const { keepAwake } = require('./lib/keep-awake');
 const { IdePresence, runnerActive } = require('./lib/runner-lock.js');
 const headlessRunner = require('./lib/headless-runner.js');
@@ -96,7 +115,7 @@ const { configureTelegram: setupTelegram, TOKEN_KEY, CHAT_KEY, OWNER_KEY } = req
 const { forwardRequest, bindTelegramControls } = require('./lib/telegram-control.js');
 const { resolveEditorTheme } = require('./lib/editor-theme.js');
 const { describeContextReset, isContextDrop } = require('./lib/context-reset.js');
-const { buildHandoff, buildCompactionHandoff, taskState, checkpointStart, estimateTokens, COMPACT_DIRECTIVE, COMPACT_TARGET_TOKENS } = require('./lib/chat-handoff.js');
+const { providerBriefing, buildHandoff, buildCompactionHandoff, taskState, checkpointStart, estimateTokens, COMPACT_DIRECTIVE, COMPACT_TARGET_TOKENS } = require('./lib/chat-handoff.js');
 const { CodexCommandCatalog } = require('./lib/codex-commands.js');
 const { SlashCommandCatalog } = require('./lib/slash-commands.js');
 
@@ -119,6 +138,18 @@ const turnDiff = require('./lib/turn-diff.js');
 const { parseLoopCommand, USAGE: LOOP_USAGE } = require('./lib/loop-command.js');
 const chatWorktree = require('./lib/chat-worktree.js');
 const { verifyInstruction, ARCHITECT_PREFIX, buildInstruction } = require('./lib/turn-extras.js');
+const { buildReviewPrompt } = require('./lib/local-review.js');
+const lifecycleHooks = require('./lib/lifecycle-hooks.js');
+const customAgents = require('./lib/custom-agents.js');
+const projectMemory = require('./lib/project-memory.js');
+const repoTrust = require('./lib/repo-trust.js');
+
+const PLAN_MODE_PREFIX = 'PLAN MODE (read-only): Inspect the codebase and propose a concise, step-by-step implementation plan with target files and checks. Do NOT edit files or run mutating commands until the user approves the plan.';
+const repoTrustFile = (dir) => {
+  const base = dir || SESSION_DIR;
+  return base ? path.join(base, 'repo-trust.json') : null;
+};
+const backgroundTerminals = []; // [{ id, name, command, terminal, startedAt }]
 
 // P17-X: clock locale + format shared by both webviews ('24h' default, 'auto' follows vscode.env.language).
 // Which Antigravity usage the launcher's Gemini ring draws (Settings > General): 'split' is one arc per pool (Gemini and
@@ -127,6 +158,11 @@ const ANTIGRAVITY_RINGS = ['split', 'argon', 'gemini', 'claude-gpt'];
 const antigravityRing = () => {
   const value = vscode.workspace.getConfiguration('aiChatPanel').get('antigravityRing', 'split');
   return ANTIGRAVITY_RINGS.includes(value) ? value : 'split';
+};
+const CAD_UP_AXES = ['z', 'y', 'x'];
+const cadUpAxis = () => {
+  const value = vscode.workspace.getConfiguration('aiChatPanel').get('cadUpAxis', 'z');
+  return CAD_UP_AXES.includes(value) ? value : 'z';
 };
 // Who names a new chat (Settings > General): 'agent' (default) uses the title the agent wrote itself where it writes one
 // (lib/agent-titles.js) and Groq elsewhere; 'groq' always asks Groq.
@@ -146,6 +182,27 @@ const railLimits = () => {
   return { projects: railLimit('railProjects', config.get('railProjects', RAIL_LIMIT_DEFAULTS.railProjects)), chats: railLimit('railChats', config.get('railChats', RAIL_LIMIT_DEFAULTS.railChats)) };
 };
 const openFailedToolCards = () => vscode.workspace.getConfiguration('aiChatPanel').get('openFailedToolCards', false) === true;
+const systemPromptConfig = () => {
+  const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+  return {
+    enabled: cfg.get('systemPromptEnabled', true) !== false,
+    text: cleanPrompt(cfg.get('systemPrompt', '')),
+    defaultText: DEFAULT_SYSTEM_PROMPT,
+  };
+};
+// Agents are told where the settings file is, so a user's complaint that a setting already fixes can be fixed on the spot.
+let settingsFileHint = '';
+const activeSystemPrompt = () => {
+  const base = resolveSystemPrompt(systemPromptConfig());
+  return base && settingsFileHint ? `${base}\n\n${settingsFileHint}` : base;
+};
+/** One Detail level for every window: saved once, and pushed to all open chats (sidebar, editor tabs, pop-outs) at once. */
+function setDetailLevelEverywhere(hosts, level) {
+  const next = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
+  for (const host of hosts || []) void host.panel.webview.postMessage({ type: 'detailLevel', level: next });
+  void vscode.workspace.getConfiguration('aiChatPanel').update('detailLevel', next, vscode.ConfigurationTarget.Global);
+}
+const detailLevel = () => Math.min(5, Math.max(1, Math.round(Number(vscode.workspace.getConfiguration('aiChatPanel').get('detailLevel', 3)) || 3)));
 // aiChatPanel.appearance: 'clanker' (every control) or 'halo' (the minimal look, media/halo.css and halo.js).
 const appearance = () => vscode.workspace.getConfiguration('aiChatPanel').get('appearance', 'clanker') === 'halo' ? 'halo' : 'clanker';
 // Halo greets you by your account name when it reads as a first name ("alex" -> "Alex"), otherwise with a plain hello.
@@ -155,27 +212,38 @@ const greetingName = () => {
   return /^[a-z][a-z'-]{1,19}$/i.test(name) && !/^(user|admin|root|owner|guest|dev|ubuntu|vagrant|runner)$/i.test(name) ? name[0].toUpperCase() + name.slice(1).toLowerCase() : '';
 };
 const chatFoldersEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('chatFolders', true) !== false;
+const fileManagerLabel = (platform = process.platform, env = process.env) => {
+  if (platform === 'win32') return 'Reveal in Explorer';
+  if (platform === 'darwin') return 'Reveal in Finder';
+  const desktop = `${env?.XDG_CURRENT_DESKTOP || ''} ${env?.DESKTOP_SESSION || ''}`;
+  if (/kde|plasma/i.test(desktop)) return 'Reveal in Dolphin';
+  if (/gnome|ubuntu|cinnamon/i.test(desktop)) return 'Reveal in Files';
+  if (/xfce/i.test(desktop)) return 'Reveal in Thunar';
+  return 'Reveal in File Manager';
+};
 const timePrefs = () => JSON.stringify({ locale: vscode.env.language || 'en', timeFormat: vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h') });
 
 const QUOTA_POLL_MS = 5000;
 const WATCHDOG_POLL_MS = 15000; // a timer that reaches 0 should not wait up to a minute for the next look
 
 class SchedulerWatchdog {
-  constructor({ queue, workspaceDir, getModels, getPermissionMode, getModelPrompts, getModelSettings, telegram, onQueueChange, chatStore, onHistoryChange, notify, resumeInChat, isChatBusy, getQueueState, isAgentEnabled, projects, authGate }) {
-    this.projects = projects; this.authGate = authGate || null;
+  constructor({ queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, chatStore, onHistoryChange, notify, resumeInChat, isChatBusy, getQueueState, isAgentEnabled, projects, authGate, chooseAutoTask }) {
+    this.projects = projects; this.authGate = authGate || null; this.chooseAutoTask = chooseAutoTask || null;
     this.isChatBusy = isChatBusy || (() => false);
     this.getQueueState = getQueueState || (id => chatStore?.load(id)?.turnQueue || {});
     this.isAgentEnabled = isAgentEnabled || (() => true);
     this.notify = notify || null;
     this.getModelSettings = getModelSettings;
     this.resumeInChat = resumeInChat || null;
-    this.queue = queue; this.workspaceDir = workspaceDir; this.getModels = getModels; this.getPermissionMode = getPermissionMode || null; this.getModelPrompts = getModelPrompts || null; this.telegram = telegram;
+    this.queue = queue; this.workspaceDir = workspaceDir; this.getModels = getModels; this.getPermissionMode = getPermissionMode || null; this.getSystemPrompt = getSystemPrompt || null; this.getModelPrompts = getModelPrompts || null; this.telegram = telegram;
     this.onQueueChange = onQueueChange || (() => {});
     this.chatStore = chatStore || null; this.onHistoryChange = onHistoryChange || (() => {});
-    this.timer = null; this.running = false; this.activeTaskId = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null;
+    this.timer = null; this.running = false; this.activeTaskId = null; this.activeAgent = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null;
     this.engine = new StreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'fullAccess' });
     this.engine.on('event', (event) => void this.handleEvent(event));
   }
+  enabledAgents() { return providers.ids().filter((agent) => this.isAgentEnabled(agent)); }
+  taskEnabled(task) { return task?.model === 'auto' ? this.enabledAgents().length > 0 : this.isAgentEnabled(task?.model); }
   start() { if (!this.timer) { this.timer = setInterval(() => void this.tick(), WATCHDOG_POLL_MS); void this.tick(); } }
   stop() {
     if (this.timer) clearInterval(this.timer);
@@ -186,7 +254,7 @@ class SchedulerWatchdog {
       Object.assign(this.reply, { interrupted: true, interruptionReason: 'host_shutdown', at: new Date().toISOString() });
       this.chatStore.save(this.chat);
     }
-    this.engine.dispose(); this.activeTaskId = null;
+    this.engine.dispose(); this.activeTaskId = null; this.activeAgent = null;
   }
   async tick() {
     if (this.running || this.activeTaskId) return;
@@ -194,7 +262,7 @@ class SchedulerWatchdog {
     if (runnerActive(this.queue.sessionDir)) { this.sawRunner = true; return; }
     this.running = true;
     try {
-      if (this.sawRunner) { this.sawRunner = false; await this.queue.reload(); this.onQueueChange(); }
+      if (this.sawRunner) { await this.queue.reload(); this.sawRunner = false; this.onQueueChange(); }
       await refreshClaudeUsage(this.workspaceDir); // real numbers before deciding a Claude task may run
       await this.releaseObservedResets();
       // A task that goes back into its chat is handed over once that chat is idle, and only one at a time: the model finishes
@@ -203,28 +271,43 @@ class SchedulerWatchdog {
         const queue = await this.queue.getQueue();
         const states = new Map(); // a chat without an open run is read from disk: once per chat, not once per due task
         const stateOf = (chatId) => { if (!states.has(chatId)) states.set(chatId, this.getQueueState(chatId)); return states.get(chatId); };
-        const due = queue.filter((task) => task.status === 'pending' && this.isAgentEnabled(task.model) && isDue(task, Date.now()) && this.projectAvailable(task) &&
+        const due = queue.filter((task) => task.status === 'pending' && this.taskEnabled(task) && isDue(task, Date.now()) && this.projectAvailable(task) &&
           (!task.chatId || firstPrompt(stateOf(task.chatId), queue.filter(item => item.chatId === task.chatId))?.id === task.id) && !(task.chatId && this.isChatBusy(task.chatId, task)));
         if (!due.length) return;
         // The first due task may wait on an exhausted model; it must not hold back tasks for models that still have quota.
         const quotas = await readQuotas();
+        const enabled = this.enabledAgents();
+        const autoAgents = due.some(task => task.model === 'auto') ? await this.checkAutoAgents(enabled) : [];
         // Signed out (or otherwise unusable) models keep their prompts pending: the gate tells you and sends them once it works again.
         let next = null;
-        for (const task of due) if (quotaAvailable(quotas, task) && !(await this.authGate?.check(task.model))) { next = task; break; }
+        for (const task of due) {
+          if (task.model === 'auto' && !autoAgents.length) continue;
+          if (!quotaAvailable(quotas, task, task.model === 'auto' ? autoAgents : enabled)) continue;
+          if (task.model !== 'auto' && await this.authGate?.check(task.model)) continue;
+          next = task;
+          break;
+        }
         if (!next) return;
-        await this.dispatch(next);
+        await this.dispatch(next, autoAgents);
         if (this.activeTaskId) return;
       }
     } catch (error) { this.failed = error.message; }
     finally { this.running = false; }
   }
+  checkAutoAgents(enabled = this.enabledAgents()) {
+    const agents = favoriteAgents(enabled);
+    return this.authGate?.accounts.checkAutoAgents(agents) ?? agents;
+  }
   /** A usage reset that comes early (you reset it by hand, or the provider did) frees the prompts waiting for the old reset time. */
   async releaseObservedResets() {
-    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now() && this.isAgentEnabled(task.model));
+    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now() && this.taskEnabled(task));
     if (!waiting.length) return;
-    if (waiting.some((task) => task.model === 'claude')) await refreshClaudeUsage(this.workspaceDir, WAITING_PROBE_AFTER_MS);
+    if (waiting.some((task) => task.model === 'claude' || task.model === 'auto')) await refreshClaudeUsage(this.workspaceDir, WAITING_PROBE_AFTER_MS);
     const quotas = await readQuotas();
-    const released = waiting.filter((task) => resetObserved(task, quotaFor(quotas, task.modelId, task.model)));
+    const enabled = this.enabledAgents();
+    const released = waiting.filter((task) => task.model === 'auto'
+      ? (task.resetAgent ? resetObserved(task, quotaFor(quotas, null, task.resetAgent)) : enabled.some((agent) => resetObserved(task, quotaFor(quotas, null, agent))))
+      : resetObserved(task, quotaFor(quotas, task.modelId, task.model)));
     if (!released.length) return;
     const now = new Date().toISOString(); // a time in the past reads as "ready" everywhere, not as the new window's countdown
     for (const task of released) await this.queue.update(task.id, (item) => { if (item.status === 'pending') item.notBefore = now; });
@@ -237,17 +320,18 @@ class SchedulerWatchdog {
     try {
       const task = (await this.queue.getQueue()).find((item) => item.id === taskId && item.status === 'interrupted');
       if (!task) return false;
-      await this.dispatch(task);
-      return true;
+      return await this.dispatch(task) !== false;
     } finally { this.running = false; }
   }
-  async dispatch(task) {
-    if (!this.isAgentEnabled(task.model)) throw new Error('This CLI was removed from Clanker. Add it in Settings before running this task.');
+  async dispatch(task, autoAgents) {
+    if (!this.taskEnabled(task)) throw new Error('This CLI was removed from Clanker. Add it in Settings before running this task.');
     const projectId = task.projectId || (task.chatId && this.chatStore?.load(task.chatId)?.projectId);
     const context = this.projects?.context(projectId, { worktree: task.chatId ? this.chatStore?.load(task.chatId)?.worktree : null });
     if (task.chatId && task.projectId && this.chatStore?.load(task.chatId)?.projectId !== task.projectId) throw new Error('Scheduled task project does not match its conversation.');
-    await this.waitForCliUpdate?.(task.model);
     await this.waitForMemory?.(); // likewise a scheduled prompt: see ChatRun's queue drain
+    const auto = task.model === 'auto' || task.modelId === 'auto';
+    const enabled = auto ? autoAgents ?? await this.checkAutoAgents() : null;
+    if (auto && !enabled.length) return false;
     if (task.chatId && this.isChatBusy(task.chatId, task)) return;
     await this.queue.markDispatched(task.id);
     this.onQueueChange();
@@ -258,7 +342,22 @@ class SchedulerWatchdog {
       this.onQueueChange();
       return;
     }
-    this.activeTaskId = task.id; this.output = ''; this.failed = ''; this.engine.models = this.getModels();
+    let agent = task.model;
+    let option;
+    if (auto) {
+      const quotas = await readQuotas();
+      const picked = this.chooseAutoTask
+        ? await this.chooseAutoTask(task, quotas, enabled)
+        : await routeBest(task.prompt, quotas, enabled);
+      agent = picked.agent;
+      option = modelOption(picked.modelId) || defaultModel(agent) || {};
+    } else {
+      const chosen = modelOption(task.modelId);
+      option = (chosen?.agent === agent ? chosen : defaultModel(agent)) || {};
+    }
+    const update = this.waitForCliUpdate?.(agent);
+    if (update) await update;
+    this.activeTaskId = task.id; this.activeAgent = agent; this.output = ''; this.failed = ''; this.engine.models = this.getModels();
     if (context) {
       this.engine.dispose(); // Native server sessions must not carry over between project directories.
       this.engine = new StreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess' });
@@ -267,15 +366,12 @@ class SchedulerWatchdog {
     this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'fullAccess';
     // P17-H: a headless run is a real chat, so it lands in the Recent tab.
     if (this.chatStore) {
-      this.reply = { role: 'assistant', text: '', agent: task.model, inProgress: true, hostPid: process.pid };
-      this.chat = this.chatStore.save({ ...this.chatStore.create(), projectId, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [{ role: 'user', text: task.prompt, agent: task.model }, this.reply] });
+      this.reply = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
+      this.chat = this.chatStore.save({ ...this.chatStore.create(), projectId, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [{ role: 'user', text: task.prompt, agent, ...(task.modelId ? { modelId: task.modelId } : {}) }, this.reply] });
       this.onHistoryChange();
     }
-    // The model the task was scheduled with; only a task without one (or a stale id) falls back to what Auto would run.
-    const chosen = modelOption(task.modelId);
-    const option = (chosen?.agent === task.model ? chosen : defaultModel(task.model)) || {};
     const { model, effort } = option;
-    this.engine.start({ agent: task.model, prompt: appendInstructions(task.prompt, { modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)) });
+    this.engine.start({ agent, prompt: appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)) });
   }
   projectAvailable(task) {
     if (!this.projects) return true;
@@ -313,7 +409,7 @@ class SchedulerWatchdog {
       if (outage.kind === 'auth') this.authGate?.expired(event.agent, outage.detail);
       else await this.authGate?.accounts.markUnavailable(event.agent, outage);
     }
-    const taskId = this.activeTaskId; this.activeTaskId = null;
+    const taskId = this.activeTaskId; this.activeTaskId = null; this.activeAgent = null;
     if (this.chat) {
       delete this.reply.inProgress;
       delete this.reply.hostPid;
@@ -518,9 +614,12 @@ function loadVoiceRouterModules() {
 // `projects` lets the dictionary give an old single-list file to the projects its words belong to, the first time it is read.
 let voiceProjectList = () => [];
 let voiceScanActive = false; // a project scan is running (in any chat window)
+let triggerAutoVoiceScan = () => {};
+const VOICE_AUTO_SCAN_CHECK_MS = 6 * 60 * 60 * 1000;
 const voicePaths = () => ({ dictionaryFile: path.join(SESSION_DIR, 'voice-dictionary.json'), projects: () => voiceProjectList() });
-// The words sent to the models are ranked per recording for the chat's project (lib/voice-dictionary.js); nobody picks them.
-const voiceVocabulary = (projectId) => voiceDictionary.vocabulary(voicePaths(), undefined, { projectId });
+const voiceAutoScanEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('voiceDictionaryAutoScan', false) === true;
+const voiceProjectName = (projectId) => (projectId ? voiceProjectList().find((project) => project.id === projectId)?.name || '' : '');
+const voiceVocabulary = (projectId, projectName = voiceProjectName(projectId)) => voiceDictionary.vocabulary(voicePaths(), undefined, { projectId, projectName });
 /** Words dictated or sent count as used. Bookkeeping only: it must never get in the way of a message. */
 const noteVoiceUse = (text, projectId) => { try { voiceDictionary.recordUse(voicePaths(), text, { projectId }); } catch { /* the dictionary file is optional */ } };
 
@@ -541,14 +640,33 @@ function safeAttachmentPaths(deps, paths) {
 }
 
 // Types the chat can preview itself; the CLI always receives the original file. Text and tables are recognised by extension in the webview.
+const { officePdf, formats: officeFormats } = require('./lib/office-preview');
 const ATTACHMENT_TYPES = {
-  '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif',
+  '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac',
+  '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.stl': 'model/stl', '.obj': 'model/obj', '.step': 'model/step', '.stp': 'model/step', '.igs': 'model/iges', '.iges': 'model/iges',
+  '.3mf': 'model/3mf', '.ply': 'model/ply', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.off': 'model/off', '.amf': 'application/x-amf',
+  '.dxf': 'image/vnd.dxf', '.dwg': 'image/vnd.dwg',
+  '.gtl': 'application/vnd.gerber', '.gbl': 'application/vnd.gerber', '.gts': 'application/vnd.gerber', '.gbs': 'application/vnd.gerber',
+  '.gto': 'application/vnd.gerber', '.gbo': 'application/vnd.gerber', '.gko': 'application/vnd.gerber', '.gtp': 'application/vnd.gerber',
+  '.gbp': 'application/vnd.gerber', '.gm1': 'application/vnd.gerber', '.gm2': 'application/vnd.gerber', '.g1': 'application/vnd.gerber',
+  '.g2': 'application/vnd.gerber', '.g3': 'application/vnd.gerber', '.g4': 'application/vnd.gerber', '.gbr': 'application/vnd.gerber',
+  '.drl': 'application/x-excellon', '.xln': 'application/x-excellon', '.pos': 'application/x-pick-and-place',
 };
+const CAD_PREVIEW_EXTS = new Set([
+  '.stl', '.obj', '.step', '.stp', '.igs', '.iges', '.3mf', '.ply', '.glb', '.gltf', '.off', '.amf', '.dxf', '.dwg',
+  '.gtl', '.gbl', '.gts', '.gbs', '.gto', '.gbo', '.gko', '.gtp', '.gbp', '.gm1', '.gm2', '.g1', '.g2', '.g3', '.g4', '.gbr',
+  '.drl', '.xln', '.pos',
+]);
 
 const PREVIEW_MAX_BYTES = 25 * 1048576;
+const LARGE_OBJ_LIMIT_MIB = 512;
+const TEXT_PREVIEW_BYTES = 256 * 1024;
+const TABLE_SNIPPET_BYTES = 128 * 1024;
+const TEXT_PREVIEW_EXT = /^\.(?:jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
 
 function cleanAttachmentName(name) {
   return path.basename(String(name || '')).replace(/^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[_-]|\d{10,}_)+/i, '') || 'image.png';
@@ -560,6 +678,24 @@ function cleanAttachmentName(name) {
  * own sends and by windowless runs (routed-prompt chats fed by routePrompt).
  * `message.modelId` is the picker's model ('auto' or a catalog id).
  */
+/**
+ * A CLI's sign-in page, opened again from Settings: straight to the browser with the system's opener (as the CLI itself does),
+ * not through the editor's external-link prompt; Clanker's own "ask before opening external links" still applies.
+ */
+async function openSignInPage(url) {
+  if (!/^https:\/\/accounts\.google\.com\//.test(url)) return;
+  if (vscode.workspace.getConfiguration('aiChatPanel').get('confirmExternalLinks', false)
+    && await vscode.window.showInformationMessage('Open this sign-in page?', { modal: true, detail: url }, 'Open') !== 'Open') return;
+  const [command, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const opened = await new Promise((resolve) => {
+    try {
+      const child = require('node:child_process').spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.once('error', () => resolve(false));
+      child.once('spawn', () => { child.unref(); resolve(true); });
+    } catch { resolve(false); }
+  });
+  if (!opened) await vscode.env.openExternal(vscode.Uri.parse(url));
+}
 /**
  * The model a chat was working with on `agent`: its last reply's exact model, else the picker's choice saved on the
  * chat, else that agent's default. A "continue" after a usage limit goes back to the same model (Sonnet stays Sonnet).
@@ -608,16 +744,33 @@ async function planTurn(run, message, deps) {
   const slashAgent = run.remote ? 'claude' : await deps.slashCommands?.owner(text, requested);
   if (slashAgent && accounts?.isEnabled(slashAgent) === false) throw new Error('The CLI for this action was removed. Add it in Settings > Models.');
   const codexCommand = slashAgent === 'codex' ? await deps.codexCommands.resolve(text) : null;
+  const auto = requested === 'auto' && !slashAgent;
+  const autoAccounts = accounts || deps.authGate?.accounts;
+  const favorites = auto ? favoriteAgents(autoAccounts?.enabledAgents()) : [];
+  const available = auto && autoAccounts
+    ? await run.gate('auth', 'Checking sign-in…', autoAccounts.checkAutoAgents(favorites))
+    : favorites;
+  if (auto && favorites.length && !available.length) {
+    const waiting = favorites.find(agent => autoAccounts?.fault(agent)?.kind === 'signin');
+    if (waiting && message.queued && deps.authGate) return { agent: waiting, blocked: await deps.authGate.check(waiting), auto, begin: null };
+    throw new Error('No favorite model is currently available to Auto. Check your CLI connections in Settings > Models.');
+  }
   let routingDecision = null;
   if (!slashAgent && deps.routing) {
     const previous = modelOption(run.chat.routingModelId) || chatModelFor(run.chat, run.chat.context?.agent);
     const attachments = safeAttachmentPaths(deps, message.attachments);
     // Favorites bound Auto's choices; a manually selected discovered model can
     // still be used after its favorite is removed or its effort is changed.
-    const candidates = MODEL_CATALOG.filter(m => !accounts || accounts.isEnabled(m.agent));
+    const candidates = MODEL_CATALOG.filter(m => auto ? available.includes(m.agent) : !accounts || accounts.isEnabled(m.agent));
     if (option && !candidates.some(m => m.id === option.id)) candidates.push(option);
-    routingDecision = await deps.routing.router.route({ prompt: text, project: run.chat.projectId || deps.workspaceDir, project_name: deps.projects?.get(run.chat.projectId)?.name, project_aliases: [deps.workspaceDir, deps.projects?.get(run.chat.projectId)?.name], stack: projectStack(deps.workspaceDir), language: vscode.env.language, recent_work: run.chat.messages.filter(m=>m.role==='user'||m.role==='assistant').slice(-deps.routing.getConfig().policy.recent_messages), previous, manual_pick: option?.id, screenshot: attachments.some(f => /\.(png|jpe?g|webp)$/i.test(f)), attachments, context_tokens: run.chat.context?.tokens || 0, context_windows: Object.fromEntries(candidates.map(m => [m.id, modelWindow(deps, m, run.chat.context)])), context_pct: previous ? (run.chat.context?.tokens || 0) / modelWindow(deps, previous, run.chat.context) * 100 : 0, turns_since_switch: run.chat.routingTurns || 0, retry: message.retry === true, new_chat: message.newChat === true }, candidates, quotas);
-    if (routingDecision.exhausted) throw new Error('No enabled model can accept this prompt with the remaining quota and image/context requirements.');
+    const routedText = continuedPrompt(run.chat.messages, text);
+    routingDecision = await deps.routing.router.route({ prompt: routedText, project: run.chat.projectId || deps.workspaceDir, project_name: deps.projects?.get(run.chat.projectId)?.name, project_aliases: [deps.workspaceDir, deps.projects?.get(run.chat.projectId)?.name], stack: projectStack(deps.workspaceDir), language: vscode.env.language, recent_work: run.chat.messages.filter(m=>m.role==='user'||m.role==='assistant').slice(-deps.routing.getConfig().policy.recent_messages), previous, manual_pick: option?.id, screenshot: routedImages(attachments).length > 0, attachments, context_tokens: run.chat.context?.tokens || 0, context_windows: Object.fromEntries(candidates.map(m => [m.id, modelWindow(deps, m, run.chat.context)])), context_pct: previous ? (run.chat.context?.tokens || 0) / modelWindow(deps, previous, run.chat.context) * 100 : 0, turns_since_switch: run.chat.routingTurns || 0, retry: message.retry === true, new_chat: message.newChat === true }, candidates, quotas);
+    if (routingDecision.exhausted) {
+      const error = new Error('No enabled model can accept this prompt with the remaining quota and image/context requirements.');
+      // Usage alone stands in the way: the queue waits for it to come back instead of pausing.
+      if (!option && routingDecision.waiting_on) Object.assign(error, { code: 'AUTO_USAGE_WAIT', retryAt: routingDecision.retry_at, waitingOn: routingDecision.waiting_on });
+      throw error;
+    }
     option = modelOption(routingDecision.pick) || (routingDecision.pick === GROQ_MODEL.id ? GROQ_MODEL : null);
     if (previous?.id !== option?.id) run.chat.routingTurns = 0;
     else run.chat.routingTurns = (run.chat.routingTurns || 0) + 1;
@@ -630,7 +783,7 @@ async function planTurn(run, message, deps) {
     : slashAgent
       ? { agent: slashAgent, directive: '', contract: '', roleName: null, split: false }
       : requested === 'auto'
-        ? await routeBest(text, quotas, accounts?.enabledAgents(), deps.chooseAutoModel || ((task, models, quotas) => chooseAutoModel(task, models, quotas, deps,
+        ? await routeBest(text, quotas, available, deps.chooseAutoModel || ((task, models, quotas) => chooseAutoModel(task, models, quotas, deps,
           run.chat.messages.slice(-4).map(entry => ({ role: entry.role, text: String(entry.text || '').slice(0, 1500) })))))
         : route(text, quotas, requested);
   const rerouted = Boolean(option && dispatch.agent !== option.agent);
@@ -645,8 +798,9 @@ async function planTurn(run, message, deps) {
   // Auto-Verify and Architect/Editor wrap the prompt the agent gets, never a slash command, and never the transcript.
   // Your text, then the answering model's own prompt (Settings > Models: only for this exact model), then Auto-Verify's / the
   // pipeline's suffix, which asks for the last step. A slash command goes as typed.
+  const systemPrompt = deps.getSystemPrompt?.() || '';
   const modelPrompt = promptFor(deps.getModelPrompts?.(), used);
-  if (!slashAgent && (message.promptPrefix || message.promptSuffix || modelPrompt)) promptText = [message.promptPrefix, appendInstructions(promptText, { modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
+  if (!slashAgent && (message.promptPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [message.promptPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
   // other agents answered.
@@ -665,27 +819,21 @@ async function planTurn(run, message, deps) {
   // Whatever a briefing shortens stays readable in the chat's transcript file (written once, only when a briefing is needed).
   let transcript;
   const transcriptFile = () => (transcript === undefined ? (transcript = deps.chatStore?.transcript?.(run.chat) || null) : transcript);
-  const briefing = (from) => {
-    const missed = run.chat.messages.slice(Math.max(from, checkpointStart(run.chat.messages)));
-    return [
-      `PROJECT: ${projectLabel}`,
-      !from && run.chat.messages.length ? `TASK STATE:\n${JSON.stringify(taskState(run.chat.messages, { transcript: transcriptFile() }))}` : '',
-      buildHandoff(missed, dispatch.agent, { structured: true, transcript: missed.length ? transcriptFile() : null }),
-    ].filter(Boolean).join('\n\n');
-  };
+  const briefing = from => providerBriefing(run.chat.messages, dispatch.agent, from, projectLabel, transcriptFile);
   const compose = (handoff, fresh) => [fresh ? dispatch.directive : '', dispatch.contract, handoff, promptText].filter(Boolean).join('\n\n');
   const prompt = codexCommand ? codexCommand.prompt : slashAgent ? promptText : session?.id ? compose(briefing(session.seen || 0), false) : compose(briefing(0), true);
   const freshPrompt = codexCommand || slashAgent ? null : session?.id ? compose(briefing(0), true) : null;
   return {
     agent: dispatch.agent,
+    auto,
     rerouted,
     begin: {
       contextReset: droppedContext,
       agent: dispatch.agent,
       user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}) },
       reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined) },
-      routing: { agentId: dispatch.agent, modelLabel: used?.label, roleName: session?.id ? null : dispatch.roleName, auto: requested === 'auto', split: dispatch.split },
-      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess') },
+      routing: { agentId: dispatch.agent, modelLabel: used?.label, roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
+      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode) },
     },
   };
 }
@@ -714,8 +862,9 @@ class ChatRun {
     this.queue = Array.isArray(chat.turnQueue?.turns) ? chat.turnQueue.turns.map((turn) => ({ ...turn, queued: true, editing: false, scheduling: false })) : [];
     this.queuePaused = chat.turnQueue?.paused === true;
     this.queueOrder = cleanQueueOrder(chat.turnQueue?.order);
-    this.authHold = null; // { agent, resend }: the queue waits for this CLI to be signed in (lib/auth-gate.js); `resend` is the turn that hit the sign-in error
+    this.authHold = null; // { agent, bannerDismissed }: the queue waits for this CLI to be signed in
     this.starting = false; // a queued message is being planned; its turn hasn't begun yet
+    this.schedulingReset = 0; // a limit-reset Continue/reschedule is being persisted ahead of later prompts
     this.planning = 0;
     this.startVersion = 0;
     this.subagentLog = []; // this chat's subagent events, for the agents viewer (not saved to disk)
@@ -753,7 +902,12 @@ class ChatRun {
   /** Sends to every window showing this chat (`except`: the one that already knows). */
   post(message, { except } = {}) {
     if (this.pendingDelta && message !== this.pendingDelta) this.flushDelta(); // nothing overtakes text that is waiting to go out
-    for (const host of this.hosts) if (host !== except) host.panel.webview.postMessage(message);
+    for (const host of this.hosts) {
+      if (host !== except) host.panel.webview.postMessage(message);
+      if (host.atlas && ['delta', 'notice', 'error', 'tool_start', 'tool_end', 'turn_complete', 'approval_required', 'question_required', 'subagent_start', 'subagent_end', 'upstream_error', 'limit'].includes(message.type)) {
+        host.atlas.send(message.type, message.text || message.detail || [message.type.replaceAll('_', ' '), message.name].filter(Boolean).join(' · '));
+      }
+    }
   }
   /**
    * Reply text goes to the windows in batches: the page draws once per frame anyway, and every message is a trip through the
@@ -808,7 +962,9 @@ class ChatRun {
       user.codexInputHashes = [run.prompt, run.freshPrompt].filter(Boolean).map(prompt => inputHash(attachmentPrompt(prompt, run.attachments)));
     }
     this.turnAgent = agent;
-    this.turnModel = run.model || null; // what this turn's tokens are priced as
+    this.turnModel = run.model || null;
+    this.upstreamFailure = null;
+    this.upstreamRetried = false;
     let contextEstimate = null;
     // The saved window was reported by the model that ran last turn; another model of the same vendor may have a different one.
     if (this.chat.context?.limit && (this.chat.context.model || null) !== (run.model || null)) delete this.chat.context.limit;
@@ -841,6 +997,10 @@ class ChatRun {
       void this.autoGenerateTitle(user.text);
     }
     if (!reply.compact) this.considerWorkContext(); // the category is predicted from the prompt as soon as it is sent
+    if (!reply.compact && this.authHold && !this.authHold.bannerDismissed) {
+      this.authHold.bannerDismissed = true;
+      this.postAuthHold(null);
+    }
     // Confirm local sends too: a replay during planning may have replaced their optimistic bubble.
     if (user.clientTurnId || user.scheduled || user.pipelineBuild || user.queued || user.contextHandoff) {
       for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff });
@@ -1021,12 +1181,14 @@ class ChatRun {
     this.deps.notifyHistory();
   }
   syncAwake() {
-    const needed = !this.disposed && (this.turn || this.starting || this.queue.length || this.streamEngine.hasBackgroundAgents);
-    if (needed && !this.awake && this.deps.keepAwake) this.awake = this.deps.keepAwake();
+    const runnableQueue = this.queue.length > 0 && (!this.queuePaused || this.queue[0]?.priority === true);
+    const needed = !this.disposed && Boolean(this.turn || this.starting || runnableQueue || this.streamEngine.hasBackgroundAgents);
+    if (needed && !this.awake && this.deps.keepAwake) this.awake = this.deps.keepAwake({ reason: `Chat run ${String(this.chat.id || '').slice(0, 8)}` });
     else if (!needed && this.awake) { this.awake.release(); this.awake = null; }
   }
   pauseQueue(paused) {
     this.queuePaused = Boolean(paused);
+    if (!this.queuePaused && this.usageWait) { clearTimeout(this.usageTimer); this.usageWait = null; } // Resume tries again now
     this.queueChanged();
     if (!this.queuePaused) {
       void this.drain();
@@ -1055,13 +1217,14 @@ class ChatRun {
   }
   editQueuedTurn(message) {
     const turn = this.queue.find(next => next.queued && next.id === message.turn?.id);
-    if (!turn) return;
+    if (!turn) return false;
     Object.assign(turn, { text: String(message.turn.text || ''), modelId: message.turn.modelId, attachments: safeAttachmentPaths(this.deps, message.turn.attachments), editing: message.editing === true,
       clientEditId: typeof message.turn.clientEditId === 'string' ? message.turn.clientEditId : undefined });
     // A saved edit with nothing left (no text, no files) removes the prompt: an empty one can never be sent.
-    if (!turn.editing && !turn.text.trim() && !turn.attachments?.length) { this.removeQueuedTurn(turn.id); return; }
+    if (!turn.editing && !turn.text.trim() && !turn.attachments?.length) { this.removeQueuedTurn(turn.id); return true; }
     this.queueChanged();
     if (!turn.editing) void this.drain();
+    return true;
   }
   reorderQueuedTurns(ids) {
     const turns = this.queue.filter((next) => next.queued);
@@ -1083,50 +1246,134 @@ class ChatRun {
     return { text: user.text, modelId: user.modelId, attachments: user.attachments };
   }
 
+  /** The turn behind `reply` was sent with Auto (the picker, not a chosen model). */
+  autoTurn(reply) {
+    if (!this.deps.routing) return false;
+    const user = this.chat.messages[this.chat.messages.indexOf(reply) - 1];
+    return user?.role === 'user' && !modelOption(user.modelId);
+  }
+
+  /** A CLI's limit notice spends that pool now, so the next routing decision already sees it (see recordUsageLimit). */
+  async recordLimit(agent, model, noticeText) {
+    try {
+      const weekly = /weekly/i.test(noticeText);
+      const pool = agent === 'claude' ? (/opus/i.test(noticeText) ? 'opus' : 'claude') : quotaPoolKey(model || { agent }, agent);
+      const named = resetsInMs(noticeText);
+      const quota = quotaFor(await readQuotas(), model?.id, agent);
+      const reading = weekly ? quota?.secondary?.resetsAt : quota?.resetsAt;
+      recordUsageLimit(pool, { resetsAtMs: named !== null ? Date.now() + named : typeof reading === 'number' ? reading * 1000 : null, weekly });
+    } catch (error) { log.warn('queue', 'Could not record the usage limit:', error.message); }
+  }
+
+  /**
+   * An Auto turn hit its model's limit: the selector decides again now, without that pool. "continue" (or the prompt the
+   * limit stopped before any work) goes first in this chat's queue as an Auto turn, and the queued Auto turns follow it;
+   * only prompts pinned to the spent model wait for its reset. With nothing left anywhere the queue waits for the first
+   * reset (drain → waitForUsage) instead of pausing.
+   */
+  async rerouteAfterLimit(reply, noticeText, { autoContinue = true, modelId } = {}) {
+    this.schedulingReset++;
+    this.startVersion++;
+    try {
+      await this.recordLimit(reply.agent, modelOption(modelId), noticeText);
+      if (this.queue.some((next) => next.queued && modelOption(next.modelId)?.agent === reply.agent)) await this.scheduleQueuedUntilReset(reply.agent, noticeText, { modelId });
+      const name = providers.get(reply.agent)?.name || reply.agent;
+      if (autoContinue) {
+        const unrun = this.unrunPrompt(reply);
+        const turn = { id: crypto.randomUUID(), text: unrun?.text || 'continue', modelId: 'auto', attachments: safeAttachmentPaths(this.deps, unrun?.attachments), queued: true };
+        this.queue.unshift(turn);
+        this.queueOrder = [`turn:${turn.id}`, ...this.queueOrder];
+        this.post({ type: 'notice', text: `${name} is out of usage. Auto is choosing again for ${unrun ? 'your last prompt' : 'Continue'}${this.queue.length > 1 ? ' and the prompts queued after it' : ''}.` });
+      } else if (this.queue.length || this.hasPendingScheduled()) this.queuePaused = true;
+      this.queueChanged();
+    } catch (error) {
+      log.error('queue', 'Could not route again after a usage limit:', error);
+    } finally {
+      this.schedulingReset = Math.max(0, this.schedulingReset - 1);
+      if (!this.schedulingReset) setImmediate(() => this.drain());
+    }
+  }
+
+  /**
+   * Every model Auto could use is out of usage: the queue stays as it is (not paused) and routes again once one of them is
+   * back, at its reset or as soon as a usage reading shows it (usageChanged), whichever comes first.
+   */
+  waitForUsage(error) {
+    clearTimeout(this.usageTimer);
+    const first = !this.usageWait;
+    const at = Number.isFinite(error.retryAt) && error.retryAt > Date.now() ? error.retryAt : null;
+    this.usageWait = { until: at, models: error.waitingOn || [] };
+    // No named reset: the usage readings (usageChanged) are what end the wait; this is only a fallback re-check.
+    const delay = Math.min((at ? at - Date.now() : USAGE_RECHECK_MS) + 5000, 2 ** 31 - 1);
+    this.usageTimer = setTimeout(() => { this.usageWait = null; void this.drain(); }, delay);
+    this.usageTimer.unref?.();
+    if (first) this.post({ type: 'notice', text: `Every model Auto can use is out of usage. The queue stays as it is and Auto chooses again ${at ? `when the first one resets (${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : 'as soon as one has usage again'}.` });
+  }
+  usageChanged(quotas) {
+    if (!this.usageWait || !this.usageWait.models.some((id) => { const model = modelOption(id); return model && !routingCapped(model, quotas); })) return;
+    clearTimeout(this.usageTimer);
+    this.usageWait = null;
+    void this.drain();
+  }
+
   async scheduleQueuedUntilReset(agent, noticeText, { continueTask = false, modelId, unrun = null, notBefore: savedReset } = {}) {
     const scheduler = this.deps.schedulerQueue;
-    const turns = this.queue.filter((next) => next.queued && (!next.modelId || next.modelId === 'auto' || modelOption(next.modelId)?.agent === agent));
+    // Only prompts pinned to this CLI wait for its reset. Auto ones stay queued and are routed again when they come up
+    // (behind a scheduled "continue", which holds the rows beneath it).
+    const turns = this.queue.filter((next) => next.queued && modelOption(next.modelId)?.agent === agent);
     if (!scheduler || (!turns.length && !continueTask && !unrun)) return;
-    this.queue = this.queue.filter((next) => !turns.includes(next)); // out of the queue at once, so nothing starts behind the limit
-    this.queueChanged();
-    const quota = quotaFor(await readQuotas(), modelId, agent);
-    const resetsAt = /weekly/i.test(noticeText) ? quota?.secondary?.resetsAt : quota?.resetsAt;
-    // agy names its own reset ("Resets in 4h43m1s"); the rail's Gemini pool is not the one Claude and GPT run on through agy.
-    const named = resetsInMs(noticeText);
-    const notBefore = savedReset || (named !== null ? new Date(Date.now() + named).toISOString() : typeof resetsAt === 'number' && resetsAt * 1000 > Date.now() ? new Date(resetsAt * 1000).toISOString() : undefined);
-    const front = []; // "continue", the prompt that never ran, then what was queued in the chat: all ahead of what was scheduled for this chat earlier
-    if (continueTask) {
-      try {
-        front.push((await scheduler.enqueue({ model: agent, modelId: modelId || chatModelFor(this.chat, agent)?.id, prompt: 'continue', chatId: this.chat.id, projectId: this.chat.projectId, workspaceDir: this.deps.workspaceDir, dispatchTrigger: 'quota-reset', ...(notBefore ? { notBefore } : {}) })).id);
-        this.post({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
-      } catch (error) {
-        this.post({ type: 'notice', text: `Could not schedule Continue: ${error.message}. Use Continue when the limit resets to try again.` });
+    // Hold queue draining and watchdog dispatch until Continue (and any reset-bound prompts) are saved at #1.
+    this.schedulingReset++;
+    this.startVersion++;
+    try {
+      this.queue = this.queue.filter((next) => !turns.includes(next)); // out of the queue at once, so nothing starts behind the limit
+      this.queueChanged();
+      const quota = quotaFor(await readQuotas(), modelId, agent);
+      const resetsAt = /weekly/i.test(noticeText) ? quota?.secondary?.resetsAt : quota?.resetsAt;
+      // agy names its own reset ("Resets in 4h43m1s"); the rail's Gemini pool is not the one Claude and GPT run on through agy.
+      const named = resetsInMs(noticeText);
+      const notBefore = savedReset || (named !== null ? new Date(Date.now() + named).toISOString() : typeof resetsAt === 'number' && resetsAt * 1000 > Date.now() ? new Date(resetsAt * 1000).toISOString() : undefined);
+      const front = []; // "continue", the prompt that never ran, then what was queued in the chat: all ahead of what was scheduled for this chat earlier
+      let continueFailed = false;
+      if (continueTask) {
+        try {
+          front.push((await scheduler.enqueue({ model: agent, modelId: modelId || chatModelFor(this.chat, agent)?.id, prompt: 'continue', chatId: this.chat.id, projectId: this.chat.projectId, workspaceDir: this.deps.workspaceDir, dispatchTrigger: 'quota-reset', ...(notBefore ? { notBefore } : {}) })).id);
+          this.post({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
+        } catch (error) {
+          continueFailed = true;
+          this.post({ type: 'notice', text: `Could not schedule Continue: ${error.message}. Use Continue when the limit resets to try again.` });
+        }
       }
+      const schedule = (turn) => scheduler.enqueue({ model: agent, modelId: modelOption(turn.modelId)?.agent === agent ? turn.modelId : chatModelFor(this.chat, agent)?.id, prompt: turn.text, chatId: this.chat.id, projectId: this.chat.projectId, workspaceDir: this.deps.workspaceDir, dispatchTrigger: 'quota-reset', ...(notBefore ? { notBefore } : {}) }, safeAttachmentPaths(this.deps, turn.attachments));
+      let rescheduled = 0;
+      if (unrun) {
+        try { front.push((await schedule(unrun)).id); rescheduled++; } catch (error) { this.post({ type: 'notice', text: `Could not schedule your last prompt again: ${error.message}` }); }
+      }
+      const failed = [];
+      for (const turn of turns) {
+        try {
+          const task = await schedule(turn);
+          front.push(task.id);
+          this.queueOrder = this.queueOrder.map(key => key === `turn:${turn.id}` ? `scheduled:${task.id}` : key);
+          rescheduled++;
+        } catch { failed.push(turn); }
+      }
+      const prepend = Boolean(continueTask || unrun);
+      if (prepend && front.length && scheduler.getQueue && scheduler.reorder) {
+        const mine = (await scheduler.getQueue()).filter((item) => item.status === 'pending' && item.chatId === this.chat.id && !front.includes(item.id));
+        await scheduler.reorder([...front, ...mine.map((item) => item.id)]);
+      }
+      if (failed.length) this.queue.unshift(...failed); // could not be scheduled: they stay queued
+      // The strip ranks by queueOrder and puts unranked prompts last: "continue" and the others must be ranked at the very top.
+      if (prepend && front.length) this.queueOrder = [...front.map(id => `scheduled:${id}`), ...this.queueOrder.filter(key => !front.includes(key.slice(key.indexOf(':') + 1)))];
+      if (continueFailed && (this.queue.length || this.hasPendingScheduled())) this.queuePaused = true;
+      this.queueChanged();
+      this.deps.notifySchedulerQueue?.();
+      if (rescheduled) this.post({ type: 'notice', text: `${rescheduled} prompt${rescheduled === 1 ? '' : 's'} will send when usage resets, one after the other.` });
+    } finally {
+      this.schedulingReset = Math.max(0, this.schedulingReset - 1);
+      if (!this.schedulingReset) setImmediate(() => this.drain());
     }
-    const schedule = (turn) => scheduler.enqueue({ model: agent, modelId: modelOption(turn.modelId)?.agent === agent ? turn.modelId : chatModelFor(this.chat, agent)?.id, prompt: turn.text, chatId: this.chat.id, projectId: this.chat.projectId, workspaceDir: this.deps.workspaceDir, dispatchTrigger: 'quota-reset', ...(notBefore ? { notBefore } : {}) }, safeAttachmentPaths(this.deps, turn.attachments));
-    let rescheduled = 0;
-    if (unrun) {
-      try { front.push((await schedule(unrun)).id); rescheduled++; } catch (error) { this.post({ type: 'notice', text: `Could not schedule your last prompt again: ${error.message}` }); }
-    }
-    const failed = [];
-    for (const turn of turns) {
-      try {
-        const task = await schedule(turn);
-        front.push(task.id);
-        this.queueOrder = this.queueOrder.map(key => key === `turn:${turn.id}` ? `scheduled:${task.id}` : key);
-        rescheduled++;
-      } catch { failed.push(turn); }
-    }
-    if (front.length > 1) {
-      const mine =(await scheduler.getQueue()).filter((item) => item.status === 'pending' && item.chatId === this.chat.id && !front.includes(item.id));
-      await scheduler.reorder([...front, ...mine.map((item) => item.id)]);
-    }
-    if (failed.length) this.queue.unshift(...failed); // could not be scheduled: they stay queued
-    // The strip ranks by queueOrder and puts unranked prompts last: "continue" and the others must be ranked at the very top.
-    if (front.length) this.queueOrder = [...front.map(id => `scheduled:${id}`), ...this.queueOrder.filter(key => !front.includes(key.slice(key.indexOf(':') + 1)))];
-    this.queueChanged();
-    this.deps.notifySchedulerQueue?.();
-    if (rescheduled) this.post({ type: 'notice', text: `${rescheduled} prompt${rescheduled === 1 ? '' : 's'} will send when usage resets, one after the other.` });
   }
 
   /** FIFO: a message runs once every earlier one in this chat has finished. */
@@ -1141,6 +1388,10 @@ class ChatRun {
     this.queue.push(message);
     this.queueChanged();
     void this.drain();
+  }
+
+  hasPendingScheduled() {
+    return Boolean(this.deps.schedulerQueue?.tasks?.some((task) => task.status === 'pending' && task.chatId === this.chat.id));
   }
 
   pendingUsageReset(modelId) {
@@ -1158,14 +1409,20 @@ class ChatRun {
    */
   holdForAuth(agent, block, resend = null) {
     this.authHold = { agent };
-    if (resend) { this.queue.unshift({ id: crypto.randomUUID(), text: resend.text, modelId: resend.modelId, attachments: resend.attachments || [], queued: true }); this.queueChanged(); }
+    if (resend) this.queueAccessRetry(resend);
     this.postAuthHold(block);
+  }
+  queueAccessRetry(resend) {
+    const turn = { id: crypto.randomUUID(), ...resend, attachments: resend.attachments || [], queued: true };
+    this.queue.unshift(turn);
+    this.queueOrder.unshift(`turn:${turn.id}`);
+    this.queueChanged();
   }
   authHoldMessage(block) {
     return block ? { type: 'authHold', chatId: this.chat.id, ...block, held: this.queue.length } : { type: 'authHold', chatId: this.chat.id, cleared: true };
   }
   postAuthHold(block) { this.post(this.authHoldMessage(block)); }
-  authChanged(block) { if (this.authHold?.agent === block.agent) this.postAuthHold(block); }
+  authChanged(block) { if (this.authHold?.agent === block.agent && !this.authHold.bannerDismissed) this.postAuthHold(block); }
   authResolved(agent) {
     if (this.authHold?.agent !== agent) return;
     this.authHold = null;
@@ -1183,9 +1440,10 @@ class ChatRun {
   }
 
   drain() {
-    if (this.turn || this.starting || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
+    if (this.turn || this.starting || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
     const priority = this.queue[0]?.priority === true;
     if (this.queuePaused && !priority) return;
+    if (this.usageWait && !priority) return;
     const scheduler = this.deps.schedulerQueue;
     // Scheduled prompts only order the queue. A scheduler file that cannot be read must not hold back what you queued yourself.
     if (!priority && scheduler && !scheduler.loaded && !this.schedulerUnreadable) {
@@ -1204,8 +1462,11 @@ class ChatRun {
     return this.startTurn({ ...next, steer: true }, { queued: next })
       .then((started) => { if (started === false) setImmediate(() => this.drain()); })
       .catch((error) => {
+        if (error.code === 'AUTO_USAGE_WAIT') { this.waitForUsage(error); return; }
         log.error('queue', 'A queued turn failed to start:', error);
-        this.post({ type: /out of usage/i.test(error.message) ? 'queueUsageWarning' : 'notice', chatId: this.chat.id, id: next.id, agent: modelOption(next.modelId)?.agent || this.activeAssistantMessage?.agent, text: 'Could not start the queued task: ' + error.message + ' It is still in the queue.' });
+        const outOfUsage = /out of usage|remaining quota/i.test(error.message);
+        if (outOfUsage) this.pauseQueue(true);
+        this.post({ type: outOfUsage ? 'queueUsageWarning' : 'notice', chatId: this.chat.id, id: next.id, agent: modelOption(next.modelId)?.agent || this.activeAssistantMessage?.agent, text: 'Could not start the queued task: ' + error.message + ' It is still in the queue.' });
       })
       .finally(() => { this.deps.chatWindowManager.release(this); this.deps.notifyHistory(); });
   }
@@ -1237,11 +1498,50 @@ class ChatRun {
     if (this.externalCodexTurn) { if (!queued) this.enqueue({ ...message, text }); return false; }
     if (this.waitingQuestion) { this.enqueue({ ...message, text }); return; }
     this.requireProject();
+    // Repo trust guard: gate repo-local MCP configs and hooks behind explicit trust before launching a CLI.
+    let repoTrusted = true;
+    const trustStore = repoTrustFile(this.deps.sessionDir);
+    if (trustStore && this.deps.workspaceDir && typeof vscode.window?.showWarningMessage === 'function') {
+      const trust = repoTrust.checkRepoTrust(trustStore, this.deps.workspaceDir);
+      if (trust.needsTrust) {
+        if (queued) {
+          repoTrusted = false;
+        } else {
+          const verb = trust.changed ? 'changed since you last trusted them' : 'have not been trusted yet';
+          const choice = await vscode.window.showWarningMessage(
+            `Untrusted repo configs in ${path.basename(this.deps.workspaceDir)}`,
+            { modal: true, detail: `Project MCP/hook files (${trust.files.join(', ')}) ${verb}.` },
+            'Trust this repo',
+            'Run without project hooks',
+          );
+          if (choice === 'Trust this repo') {
+            repoTrust.trustRepo(trustStore, this.deps.workspaceDir);
+            repoTrusted = true;
+          } else if (choice === 'Run without project hooks') {
+            repoTrusted = false;
+          } else {
+            this.post({ type: 'turn_complete' });
+            return false;
+          }
+        }
+      }
+    }
+    // PrePrompt lifecycle hooks (secret guards and custom pre-flight checks).
+    if (this.deps.workspaceDir) {
+      const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
+      const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: this.deps.workspaceDir, allowCommands: repoTrusted });
+      if (verdict.blocked) {
+        this.post({ type: 'notice', text: verdict.reason });
+        this.post({ type: 'turn_complete' });
+        return false;
+      }
+    }
     if (!queued) this.suggestWorktree();
     if (!queued) noteVoiceUse(text, this.chat.projectId);
     if (this.turn?.compact) { this.afterCompact = message; return; }
-    if (message.steer === false && (this.turn || this.starting)) { this.enqueue({ ...message, text }); return; }
+    if (message.steer === false && (this.turn || this.starting || this.queuePaused || this.queue.length || this.hasPendingScheduled())) { this.enqueue({ ...message, text, queued: true }); return; }
     const version = ++this.startVersion;
+    const startup = this.startup = { agent: null };
     this.planning++;
     this.starting = true;
     this.syncAwake();
@@ -1261,20 +1561,48 @@ class ChatRun {
         selected = message.agentId === 'auto' ? 'auto' : modelOption(selected)?.agent === message.agentId ? selected : defaultModel(message.agentId)?.id || selected;
       }
       const verifyCommand = config.get('verifyCommand', '');
-      const extras = message.pipelineBuild ? { promptPrefix: message.promptPrefix, promptSuffix: message.promptSuffix }
-        : message.pipeline ? { promptPrefix: ARCHITECT_PREFIX, promptSuffix: undefined }
-          : { promptPrefix: undefined, promptSuffix: message.verify ? verifyInstruction(verifyCommand) : undefined };
+      const activeProfile = this.chat.customAgent ? customAgents.discoverCustomAgents({ workspaceDir: this.deps.workspaceDir }).find((a) => a.name.toLowerCase() === String(this.chat.customAgent).toLowerCase()) : null;
+      if (activeProfile?.model && selected === 'auto' && !message.modelId) selected = activeProfile.model;
+      const profilePrefix = activeProfile ? `CUSTOM AGENT PROFILE (${activeProfile.name}):\n${activeProfile.body}${activeProfile.tools.length ? `\nPreferred tools: ${activeProfile.tools.join(', ')}` : ''}` : '';
+      const planPrefix = message.planMode ? PLAN_MODE_PREFIX : '';
+      const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? ARCHITECT_PREFIX : '';
+      const combinedPrefix = [profilePrefix, planPrefix, basePrefix].filter(Boolean).join('\n\n') || undefined;
+      const extras = message.pipelineBuild ? { promptPrefix: combinedPrefix, promptSuffix: message.promptSuffix }
+        : message.pipeline ? { promptPrefix: combinedPrefix, promptSuffix: undefined }
+          : { promptPrefix: combinedPrefix, promptSuffix: message.verify ? verifyInstruction(verifyCommand) : undefined };
       const modelId = message.pipeline ? pipelineModel('architectModel', 'claude') : pinned ? pipelineModel('editorModel', 'codex') : selected;
       const plan = await planTurn(this, { ...message, text, ...extras, modelId }, this.deps);
+      if (version !== this.startVersion) return false;
+      if (!plan.begin) {
+        if (plan.blocked && this.queue[0] === queued && !this.queuePaused) this.holdForAuth(plan.agent, plan.blocked);
+        return false;
+      }
+      startup.agent = plan.agent;
+      this.turnPlanMode = Boolean(message.planMode && !message.pipeline && !message.pipelineBuild);
+      this.turnRepoTrusted = repoTrusted;
       // A provider picked while its idle update is finishing starts on the new binary.
       await this.gate('update', `Updating ${providers.get(plan.agent)?.name || plan.agent}…`, this.deps.waitForCliUpdate?.(plan.agent));
       // Nobody is watching a queued prompt start: when memory is short it waits (up to 10 minutes) instead of tipping the machine into the OOM killer.
       if (queued && !queued.priority) await this.gate('memory', 'Waiting for free memory…', this.deps.waitForMemory?.());
       // Look before sending what nobody is watching (queued, scheduled, "continue"): a signed-out CLI keeps it queued and says why.
-      const blocked = queued ? await this.gate('auth', 'Checking sign-in…', this.deps.authGate?.check(plan.agent)) : null;
+      const blocked = queued && !plan.auto ? await this.gate('auth', 'Checking sign-in…', this.deps.authGate?.check(plan.agent)) : null;
       // Pause, delete, or reorder during planning takes effect before a task starts.
-      if (version !== this.startVersion || (queued && (queued.editing || this.turn || (this.queuePaused && !queued.priority) || this.queue[0] !== queued))) return false;
+      if (version !== this.startVersion || (queued && (queued.editing || this.turn || this.schedulingReset || (this.queuePaused && !queued.priority) || this.queue[0] !== queued))) return false;
       if (blocked) { if (this.deps.authGate.incident(plan.agent)) this.holdForAuth(plan.agent, blocked); return false; } // false: drain looks again, and holds or sends
+      if (this.deps.checkOnline && !hasPhysicalNetworkInterface()) {
+        const net = await this.deps.checkOnline({ timeoutMs: 900 });
+        if (version !== this.startVersion) return false;
+        if (!net.online) {
+          if (queued) {
+            this.pauseQueue(true);
+            this.post({ type: 'notice', text: 'No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — retry or resume when back online.' });
+          } else {
+            this.post({ type: 'upstream_error', kind: 'offline', agent: plan.agent, detail: 'No Wi-Fi or internet connection detected.' });
+            this.post({ type: 'turn_complete' });
+          }
+          return false;
+        }
+      }
       if (queued) {
         this.queue.shift();
         this.queueOrder = this.queueOrder.filter((key) => key !== `turn:${queued.id}` && key !== `scheduled:${queued.id}`);
@@ -1290,11 +1618,27 @@ class ChatRun {
       if (message.pipeline) this.post({ type: 'notice', text: `Architect: ${modelOption(modelId).shortLabel} plans, then ${modelOption(this.pipeline.editorModel).shortLabel} builds. Stop ends it; the models are set in Settings (aiChatPanel.architectModel, aiChatPanel.editorModel).` });
       return true;
     } finally {
+      if (this.startup === startup) this.startup = null;
       this.planning--;
       this.starting = this.planning > 0;
       this.syncAwake();
       if (!queued && !this.turn) setImmediate(() => this.drain());
     }
+  }
+
+  async catchOfflineError(reply, errLine, onlyLine) {
+    try {
+      const net = await this.deps.checkOnline({ timeoutMs: 1200 });
+      if (net.online) return;
+      this.pipeline = null;
+      if (onlyLine && reply) { reply.text = ''; this.save(); }
+      this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine) });
+      const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
+      if (this.queue.length || hasPendingScheduled) {
+        this.pauseQueue(true);
+        this.post({ type: 'notice', text: 'No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — retry or resume when back online.' });
+      }
+    } catch { /* ignore probe failure */ }
   }
 
   respond(actionId, reply) {
@@ -1381,6 +1725,10 @@ class ChatRun {
     if (event.type === 'turn_complete' && this.subagentLog.length) this.rememberSubagent({ type: 'subagent_settle', interrupted: Boolean(event.interrupted) });
     this.deps.onTelegramEvent?.(this, event);
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
+    if (event.type === 'delta' && event.agyQuotaError && event.agent === 'gemini' && this.turnAgent === 'gemini') {
+      const model = modelOption(this.activeAssistantMessage?.modelId) || { agent: 'gemini', model: this.turnModel };
+      recordAntigravityLimit(quotaPoolKey(model), event.agyQuotaError);
+    }
     if (event.type === 'remote_prompt') { this.beginRemoteTurn(event.text, Boolean(event.background)); return; }
     if (event.type === 'remote_state') {
       // The live process ended or the bridge dropped: say so, and fall back to per-turn runs.
@@ -1393,7 +1741,16 @@ class ChatRun {
       if (isContextDrop(this.contextBaseline, event.contextTokens)) this.recordContextReset({ kind: 'drop', agent: event.agent, before: this.contextBaseline, after: event.contextTokens });
       if (this.contextBaseline) this.contextBaseline = event.contextTokens;
     }
-    if (event.type === 'upstream_error' && event.agent === this.turnAgent && LIMIT_RE.test(event.detail || '')) this.limitNotice = event.detail;
+    if (event.type === 'notice' && event.agent === this.turnAgent && /upstream is unavailable\. Retrying/i.test(event.text || '')) this.upstreamRetried = true;
+    if (event.type === 'upstream_error' && event.agent === this.turnAgent) {
+      if (LIMIT_RE.test(event.detail || '')) this.limitNotice = event.detail;
+      else this.upstreamFailure = { agent: event.agent, kind: event.kind || 'upstream', detail: String(event.detail || '').trim() };
+    }
+    if (event.type === 'upstream_error' && event.kind === 'verify') void this.deps.cliAccounts?.check();
+    if (event.type === 'session' && event.claudeExtensions) {
+      this.claudeExtensions = event.claudeExtensions;
+      this.hosts.forEach((host) => host.settingsPane?.postSkills());
+    }
     if (event.type === 'session' && event.agent === 'claude' && this.deps.slashCommands?.recordClaude(event.slashCommands)) {
       void this.deps.slashCommands.list().then((commands) => this.post({ type: 'slashCommands', commands }));
     }
@@ -1423,7 +1780,15 @@ class ChatRun {
     // `offset`: how much reply text came before this tool, so a reload shows them in order.
     if (event.type === 'tool_start') {
       if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
-      this.chat.messages.push({ role: 'tool', event, offset: this.activeAssistantMessage?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
+      const existing = event.update && event.toolId
+        ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId)
+        : null;
+      if (existing) {
+        existing.event = { ...existing.event, ...event };
+        existing.done = Boolean(event.done);
+      } else {
+        this.chat.messages.push({ role: 'tool', event, offset: this.activeAssistantMessage?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
+      }
     }
     if (event.type === 'question_required' && event.deferred) {
       event.modelId = this.activeAssistantMessage?.modelId || AVAILABLE_MODELS.find(option => option.agent === event.agent && option.label === this.activeAssistantMessage?.modelLabel)?.id || this.chat.modelId;
@@ -1510,12 +1875,20 @@ class ChatRun {
       const reply = this.activeAssistantMessage;
       const limitNotice = this.limitNotice || (isLimitNotice(reply?.text) ? reply.text : null);
       this.limitNotice = null;
-      // The plan ended, credits ran out or the sign-in broke: this CLI drops out of the picker, the rail and Auto until it is tried again.
+      const upstreamFailure = this.upstreamFailure;
+      const upstreamRetried = this.upstreamRetried;
+      this.upstreamFailure = null;
+      this.upstreamRetried = false;
       const outage = !event.interrupted && reply && !reply.compact ? accessFailure(reply.text) : null;
-      if (outage) this.pipeline = null; // A failed architect response must never become a build plan.
-      // A sign-in that ended mid-run is not a lost CLI: the popup offers the browser sign-in, and the turn that hit it (or
-      // "continue" after partial work) is sent again with whatever waits behind it once you are signed in.
-      if (outage?.kind === 'blocked') {
+      if (outage) this.pipeline = null;
+      const accounts = this.deps.cliAccounts || this.deps.authGate?.accounts;
+      const alternatives = outage && this.turn?.auto && accounts
+        && accounts.autoAgents(favoriteAgents(accounts.enabledAgents()).filter(agent => agent !== reply.agent));
+      if (alternatives?.length) {
+        if (outage.kind === 'auth') accounts.markSignedOut(reply.agent, outage.detail);
+        else void accounts.markUnavailable(reply.agent, outage);
+        this.queueAccessRetry({ ...this.resendAfterAuth(reply), modelId: 'auto' });
+      } else if (outage?.kind === 'blocked') {
         this.pauseQueue(true);
         const resend = this.resendAfterAuth(reply);
         this.queue.unshift({ id: crypto.randomUUID(), ...resend, attachments: resend.attachments || [], queued: true });
@@ -1524,15 +1897,59 @@ class ChatRun {
         this.post({ type: 'notice', text: `${outage.reason} The provider rejected the request before a normal API response. This does not establish that your login expired. Queue paused; the failed task is kept first and no follow-up will be sent automatically. Check https://status.claude.com/ before allowing a retry and resuming the queue.` });
       } else if (outage?.kind === 'auth' && this.deps.authGate) this.holdForAuth(reply.agent, this.deps.authGate.expired(reply.agent, outage.detail), this.resendAfterAuth(reply));
       else if (outage) { this.pauseQueue(true); void this.deps.cliAccounts?.markUnavailable(reply.agent, outage); }
-      // A CLI that dies with an exit code (not signed in, damaged install) turns its usage ring red: re-check it now, not at the next 30-minute round.
-      else if (!event.interrupted && /\bexited with code [1-9]/i.test(reply?.text || '')) void this.deps.cliAccounts?.check();
+      else if (!event.interrupted && /\bexited with code [1-9]/i.test(reply?.text || '')) {
+        void this.deps.cliAccounts?.check();
+        // A CLI that cannot start fails every prompt behind it the same way: hold the queue instead of burning it.
+        if (/\bexited with code 12[67]\b/i.test(reply.text) || launchFailure(reply.text)) {
+          if (this.queue.length || this.hasPendingScheduled()) {
+            this.pauseQueue(true);
+            this.post({ type: 'notice', text: `${providers.get(reply.agent)?.name || reply.agent} could not start. Queue paused with your queued prompts unchanged; fix the install, then resume.` });
+          }
+        }
+      }
+      const connectionError = !event.interrupted && reply && !reply.compact && !outage && !limitNotice
+        ? (upstreamFailure
+          || networkFailure(reply.text)
+          || (upstreamRetried && !String(reply.text || '').trim()
+            ? { agent: reply.agent, kind: 'upstream', detail: `${reply.agent} disconnected after automatic retries.` }
+            : null))
+        : null;
+      if (connectionError) {
+        this.pipeline = null;
+        if (!upstreamFailure) {
+          const isNet = connectionError.kind === 'network';
+          if (isNet && connectionError.onlyLine) reply.text = '';
+          if (isNet || !String(reply.text || '').trim()) {
+            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine) });
+          }
+        }
+        const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
+        if (this.queue.length || hasPendingScheduled) {
+          this.pauseQueue(true);
+          const name = providers.get(reply.agent)?.name || reply.agent;
+          const reason = connectionError.detail ? `: ${connectionError.detail}` : '';
+          this.post({ type: 'notice', text: `Connection error (${name}${reason}). Queue paused with your queued prompts unchanged — retry or resume when back online.` });
+        }
+      } else if (!event.interrupted && reply && !reply.compact && !outage && !limitNotice && this.deps.checkOnline) {
+        const cliErr = cliErrorLine(reply.text);
+        if (cliErr) void this.catchOfflineError(reply, cliErr.line, cliErr.onlyLine);
+      }
       const autoContinue = vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true);
-      if (!event.interrupted && reply && !reply.compact && limitNotice) void this.scheduleQueuedUntilReset(reply.agent, limitNotice, {
-        continueTask: autoContinue,
-        modelId: AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel)?.id,
-        unrun: autoContinue ? this.unrunPrompt(reply) : null,
-      });
+      const limitModel = reply && limitNotice ? AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel) || modelOption(reply.modelId) : null;
+      if (!event.interrupted && reply && !reply.compact && limitNotice && this.autoTurn(reply)) void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id });
+      else if (!event.interrupted && reply && !reply.compact && limitNotice) {
+        void this.recordLimit(reply.agent, limitModel, limitNotice);
+        if (!autoContinue && (this.queue.length || this.hasPendingScheduled())) this.pauseQueue(true);
+        void this.scheduleQueuedUntilReset(reply.agent, limitNotice, {
+          continueTask: autoContinue,
+          modelId: AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel)?.id,
+          unrun: autoContinue ? this.unrunPrompt(reply) : null,
+        });
+      }
       undoCount = this.recordUndo(this.activeAssistantMessage);
+      const finishedPlanMode = Boolean(this.turnPlanMode && !event.interrupted && this.activeAssistantMessage?.text?.trim());
+      const finishedRepoTrusted = Boolean(this.turnRepoTrusted);
+      this.turnPlanMode = false;
       this.continuePipeline(event, this.activeAssistantMessage);
       if (event.interrupted && this.activeAssistantMessage) this.activeAssistantMessage.interrupted = true;
       this.chat.lastRunAt = new Date().toISOString();
@@ -1541,6 +1958,18 @@ class ChatRun {
       this.activeAssistantMessage = null;
       this.turn = null;
       this.pending.clear();
+      if (finishedPlanMode) this.pendingPlanReview = true;
+      if (undoCount && finishedRepoTrusted && this.deps.workspaceDir) {
+        const trustStore = repoTrustFile(this.deps.sessionDir);
+        const stillTrusted = !trustStore || repoTrust.checkRepoTrust(trustStore, this.deps.workspaceDir).trusted;
+        if (stillTrusted) {
+          const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
+          const postVerdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PostTurn', subject: String(undoCount), cwd: this.deps.workspaceDir, allowCommands: true });
+          for (const out of postVerdict.outputs) {
+            this.post({ type: 'notice', text: `Hook "${out.hook}" ${out.ok ? 'passed' : 'failed'}${out.output ? `: ${out.output.split('\n')[0]}` : '.'}` });
+          }
+        }
+      }
     }
     // Session IDs and tool boundaries are saved within moments, text and context during the turn even when no window shows it.
     // All go through the throttled, off-thread checkpoint: a full synchronous save of a long chat (stringify, fsync, parse of
@@ -1550,6 +1979,7 @@ class ChatRun {
     if (event.type === 'session') this.retitle();
     this.postEvent(autoCompact ? { ...event, compacting: true } : event);
     if (undoCount) { this.post({ type: 'undoOffer', count: undoCount, diff: this.turnDiffSummary || null }); this.turnDiffSummary = null; }
+    if (this.pendingPlanReview) { this.pendingPlanReview = false; this.post({ type: 'planReviewOffer' }); }
     if (compacted || contextEstimate) this.post(usageEventOf(compacted || contextEstimate));
     // An agent past 90% of its window compacts before the next turn can overflow it.
     if (autoCompact) this.compact(autoCompact.agent, autoCompact);
@@ -1578,7 +2008,7 @@ class ChatRun {
  * window or across many (P13-J).
  */
 /** Webview messages sent too often (each keystroke, each scroll) to be worth a debug line each. */
-const QUIET_MESSAGES = new Set(['composerActivity', 'saveDraft', 'saveScroll', 'requestQuotas', 'requestFleet', 'requestApiValue', 'windowActive']);
+const QUIET_MESSAGES = new Set(['composerActivity', 'saveDraft', 'saveScroll', 'requestQuotas', 'requestFleet', 'requestApiValue', 'requestSkills', 'windowActive']);
 
 class ChatWindowHost {
   constructor({ panel, extensionUri, run, deps }) {
@@ -1590,6 +2020,7 @@ class ChatWindowHost {
     this.activeModelId = 'auto'; // a MODEL_CATALOG id, or 'auto'
     this.lastRoutedAgent = 'claude';
     this.pollTimer = null;
+    this.lastQuotasJson = '';
     this.investigationBridge = createInvestigationBridge({
       getInvestigations: () => { const installed = deps.chatWindowManager.deps.investigations; return installed?.manager ? installed : null; },
       getOptions: () => this.investigationOptions(),
@@ -1600,6 +2031,7 @@ class ChatWindowHost {
     if (launcherDeps) {
       this.settingsPane = new LauncherViewProvider(extensionUri, launcherDeps);
       this.settingsPane.view = { webview: panel.webview };
+      this.settingsPane.chatHost = this;
     }
 
     panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'clanker.svg'), dark: vscode.Uri.joinPath(extensionUri, 'media', 'clanker-dark.svg') };
@@ -1610,15 +2042,8 @@ class ChatWindowHost {
     this.logsOpen = false; // whether this window's Logs popup is showing, and so wants each new entry
     panel.webview.onDidReceiveMessage((message) => this.receive(message));
     panel.webview.html = this.renderHtml(panel.webview, run);
-    panel.onDidDispose(() => {
-      this.investigationBridge.dispose();
-      this.releaseQueueEdits();
-      if (this.pollTimer) clearInterval(this.pollTimer);
-      this.pollTimer = null;
-      // A running turn carries on in the background (or in the other windows showing it); Manage Chats reopens it.
-      this.run.hosts.delete(this);
-      this.deps.chatWindowManager.release(this.run);
-    });
+    panel.onDidDispose(() => this.closePanel());
+    panel.onDidChangeViewState?.(() => this.postWebviewVisibility());
 
     void this.pushQuotas();
     void this.pushRoutingMode();
@@ -1630,6 +2055,31 @@ class ChatWindowHost {
     if (meter) panel.webview.postMessage(meter.message());
     void this.pushSchedulerQueue();
     this.pollTimer = setInterval(() => this.pushQuotas(), QUOTA_POLL_MS);
+  }
+
+  postWebviewVisibility() {
+    if (!this.webviewReady || this.panelDisposed) return;
+    const visible = this.panel.visible !== false;
+    this.panel.webview.postMessage({ type: 'webviewVisibility', visible });
+    if (visible) void this.pushQuotas();
+  }
+
+  closePanel() {
+    this.atlas?.close();
+    this.panelDisposed = true;
+    const previewCleanup = this.previewDir && Promise.allSettled(this.previewCopies.values()).then(() => this.previewDir)
+      .then(dir => fs.promises.rm(dir, { recursive: true, force: true }))
+      .catch(error => log.debug('preview', 'Could not remove preview files:', error));
+    for (const id of this.pendingDrops?.keys() || []) {
+      try { this.recoverDrop(id); } catch (error) { log.error('composer', 'Could not save a pending drop:', error); }
+    }
+    this.investigationBridge?.dispose();
+    this.releaseQueueEdits();
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+    this.run.hosts.delete(this);
+    this.deps.chatWindowManager.release(this.run);
+    return previewCleanup;
   }
 
   async pushRoutingMode() {
@@ -1675,12 +2125,26 @@ class ChatWindowHost {
     switch (message.type) {
       // Initial postMessage calls can precede the webview's message listener,
       // especially when several editor/pop-out windows restore together.
+      case 'atlasFeedback': this.atlas?.send('control', message.text); break;
+      case 'atlasCatalog':
+        if (this.atlas && Array.isArray(message.features)) {
+          this.atlas.send('catalogStart');
+          for (let index = 0; index < message.features.length; index += 16) this.atlas.send('catalog', JSON.stringify(message.features.slice(index, index + 16)));
+          this.atlas.send('catalogEnd');
+        }
+        break;
       case 'chatReady':
+        this.webviewReady = true;
+        this.postWebviewVisibility();
+        if (this.atlas) this.panel.webview.postMessage({ type: 'atlasComposer', feature: 'connected' });
         this.replay();
         this.postHistory();
         void this.pushRoutingMode();
         void this.pushSchedulerQueue();
         this.panel.webview.postMessage({ type: 'setActive', modelId: this.activeModelId });
+        if (this.pendingQuotes?.length) {
+          for (const quote of this.pendingQuotes.splice(0)) this.panel.webview.postMessage({ type: 'addReplyQuote', ...quote });
+        }
         break;
       // Picking a model in the composer stays headless: it never reveals the
       // real VS Code terminal (only the Terminal button does). 'auto' is the
@@ -1694,16 +2158,28 @@ class ChatWindowHost {
       case 'requestRoutingMode': void this.pushRoutingMode(); break;
       case 'send': await this.startTurn(message); break;
       case 'saveDraft': {
+        if (message.dropId) {
+          const drop = this.pendingDrops?.get(message.dropId);
+          if (!drop || drop.chatId !== message.chatId) break;
+          if (message.chatId !== this.chat.id || typeof message.text !== 'string') {
+            this.recoverDrop(message.dropId);
+            break;
+          }
+        }
         if (message.chatId !== this.chat.id || typeof message.text !== 'string') break;
-        this.chat.draft = message.text;
-        if (message.userInput === true && message.text.length) this.chat.textEntered = true;
+        const chat = message.dropId ? { ...this.chat } : this.chat;
+        chat.draft = message.text;
+        if (message.userInput === true && message.text.length) chat.textEntered = true;
         // Attached files are part of the draft: a chat holding only images must not read as empty.
         if (Array.isArray(message.attachments)) {
           const files = this.safeAttachmentPaths(message.attachments.filter(file => typeof file === 'string'));
-          if (files.length) this.chat.draftAttachments = files; else delete this.chat.draftAttachments;
+          if (files.length) chat.draftAttachments = files; else delete chat.draftAttachments;
         }
-        delete this.chat.hasTypedMessage;
-        this.deps.chatStore.checkpoint(this.chat, { settled: this.run.settledCount() });
+        delete chat.hasTypedMessage;
+        if (message.dropId) {
+          this.run.chat = this.deps.chatStore.save(chat);
+          this.pendingDrops.delete(message.dropId);
+        } else this.deps.chatStore.checkpoint(chat, { settled: this.run.settledCount() });
         break;
       }
       case 'stop': this.run.stop(); break;
@@ -1749,6 +2225,9 @@ class ChatWindowHost {
       case 'requestHistory': this.postHistory(); break;
       case 'restoreChat': this.restoreChat(message.id); break;
       case 'deleteChat': this.deps.chatWindowManager.deleteChat(message.id); break;
+      case 'restoreDeletedChat': this.deps.chatWindowManager.restoreDeletedChat(message.id); break;
+      case 'purgeDeletedChat': this.deps.chatWindowManager.purgeDeletedChat(message.id); break;
+      case 'emptyDeletedChats': this.deps.chatWindowManager.emptyDeletedChats(); break;
       case 'renameChat': this.deps.renameChat(message.id, message.title); break;
       case 'pinChat': await this.deps.chatWindowManager.pinChat(message.id, message.pinned); break;
       case 'createChatFolder': await this.deps.chatWindowManager.createChatFolder(message.name, message.chatIds); break;
@@ -1772,12 +2251,18 @@ class ChatWindowHost {
         break;
       }
       case 'pickAttachments': await this.pickAttachments(message); break;
-      case 'attachUris': await this.attachUris(message); break;
+      case 'attachUris':
+      case 'mentionUris':
+      case 'dropIdeUris': await this.handleUriDrop(message); break;
       case 'attachmentData': await this.saveAttachment(message); break;
       case 'removeAttachment': this.removeAttachment(message.path); break;
       case 'renameAttachment': this.renameAttachment(message.path, message.name); break;
-      case 'saveMarkup': this.saveMarkup(message); break;
-      case 'downloadAttachment': await this.downloadAttachment(message.path, message.name); break;
+      case 'saveMarkup': await this.saveMarkup(message); break;
+      case 'setDetailLevel': {
+        setDetailLevelEverywhere(this.deps.chatWindowManager.hosts, message.level);
+        break;
+      }
+      case 'downloadAttachment': await this.downloadAttachment(message.path, message.name, message.dataUrl); break;
       case 'copyAttachment': await this.copyAttachment(message.path, { silent: message.silent === true }); break;
       case 'queueTurn': {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
@@ -1793,32 +2278,43 @@ class ChatWindowHost {
         const key = `${message.chatId}:${message.turn?.id}`;
         this.queueEdits ||= new Map();
         if (message.editing) this.queueEdits.set(key, { run, id: message.turn?.id }); else this.queueEdits.delete(key);
-        run?.editQueuedTurn(message);
+        if (run?.editQueuedTurn(message)) {
+          for (const id of this.dropIdsFor(message)) this.pendingDrops.delete(id);
+        }
         break;
       }
       case 'saveScheduledDraft': {
+        const drops = this.dropIdsFor(message);
+        for (const id of drops) this.pendingDrops.get(id).writes++;
         try {
           const task = (await this.deps.schedulerQueue.getQueue()).find(item => item.id === message.taskId);
           const scope = this.deps.projects && task ? this.deps.projects.context(task.projectId || this.deps.chatStore.load(task.chatId)?.projectId) : this.deps;
-          let turn = message.turn;
-          if (!message.editing && turn?.modelId === 'auto') {
-            try {
-              const routed = route(String(turn.text || task?.prompt || ''), await readQuotas(), 'auto', this.deps.cliAccounts?.enabledAgents());
-              if (routed?.modelId) turn = { ...turn, modelId: routed.modelId };
-            } catch { /* keep the task's current model if Auto has no usable favorite */ }
-          }
+          const turn = message.turn;
           let schedule = !message.editing && message.schedule && ['fixed-time', 'quota-reset'].includes(message.schedule.dispatchTrigger) ? { ...message.schedule } : null;
           if (schedule?.dispatchTrigger === 'quota-reset') {
-            const targetModelId = turn?.modelId && turn.modelId !== 'auto' ? turn.modelId : task?.modelId;
-            const targetModel = modelOption(targetModelId)?.agent || task?.model;
+            const isAuto = turn?.modelId === 'auto' || (!turn?.modelId && task?.model === 'auto');
+            const targetModelId = isAuto ? 'auto' : (turn?.modelId || task?.modelId);
+            const targetModel = isAuto ? 'auto' : (modelOption(targetModelId)?.agent || task?.model);
             const targetRun = (task?.chatId && this.deps.chatWindowManager?.runFor(task.chatId)) || this.run;
-            const notBefore = targetModel ? await this.quotaResetNotBefore({ model: targetModel, modelId: targetModelId, resetWindow: schedule.resetWindow }, targetRun) : null;
+            const notBefore = targetModel ? await this.quotaResetNotBefore({ model: targetModel, modelId: targetModelId, resetWindow: schedule.resetWindow, resetAgent: schedule.resetAgent || task?.resetAgent }, targetRun) : null;
             if (notBefore) schedule.notBefore = notBefore;
           }
-          await this.deps.schedulerQueue.saveDraft(message.taskId, turn, safeAttachmentPaths(scope, turn?.attachments), message.editing, { clearReset: message.clearReset === true, ...(schedule ? { schedule } : {}) });
+          const saved = await this.deps.schedulerQueue.saveDraft(message.taskId, turn, safeAttachmentPaths(scope, turn?.attachments), message.editing, { clearReset: message.clearReset === true, ...(schedule ? { schedule } : {}) });
+          if (saved) {
+            for (const id of drops) this.pendingDrops.delete(id);
+            if (drops.length && this.panelDisposed && message.editing) await this.deps.schedulerQueue.update(message.taskId, task => { task.editing = false; });
+          }
           if (!message.editing) this.scheduledEdits?.delete(message.taskId);
           this.deps.notifySchedulerQueue?.(!message.editing);
         } catch (error) { this.panel.webview.postMessage({ type: 'scheduleTaskFailed', error: error.message }); }
+        finally {
+          for (const id of drops) {
+            const drop = this.pendingDrops.get(id);
+            if (!drop) continue;
+            drop.writes--;
+            if (this.panelDisposed) this.recoverDrop(id);
+          }
+        }
         break;
       }
       case 'reorderQueuedTurns': this.deps.chatWindowManager.runFor(message.chatId)?.reorderQueuedTurns(message.ids); break;
@@ -1837,6 +2333,11 @@ class ChatWindowHost {
       case 'steerQueuedTurn': {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
         const queued = run?.queue.find(turn => turn.id === message.id);
+        const accounts = run?.deps.cliAccounts || run?.deps.authGate?.accounts;
+        if (queued?.modelId === 'auto' && accounts && !(await accounts.checkAutoAgents(favoriteAgents(accounts.enabledAgents()))).length) {
+          run.post({ type: 'notice', text: 'No favorite model is currently available to Auto. This prompt remains queued.' });
+          break;
+        }
         const waiting = queued && !queued.scheduled && run.pendingUsageReset(queued.modelId);
         if (waiting) {
           await run.scheduleQueuedUntilReset(waiting.model, '', { notBefore: waiting.notBefore });
@@ -1846,8 +2347,9 @@ class ChatWindowHost {
         if (turn) await run.startTurn({ ...turn, steer: true });
         break;
       }
-      case 'openFile': await this.openFile(message.path, message.line); break;
-      case 'previewFile': await this.previewFile(message.path, message.requestId); break;
+      case 'openFile': await this.openFile(message.path, message.line, { edit: message.edit === true }); break;
+      case 'revealFile': await this.revealFile(message.path); break;
+      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true); break;
       case 'copyFilePath': await this.copyFileRef(message.path, message.mode); break;
       case 'openUrl': {
         if (typeof message.url !== 'string' || !/^(https?:|mailto:)/i.test(message.url)) break;
@@ -1858,7 +2360,8 @@ class ChatWindowHost {
           );
           if (action !== 'Open') break;
         }
-        await vscode.env.openExternal(uri);
+        const opened = await vscode.env.openExternal(uri);
+        if (!opened && /^mailto:/i.test(message.url)) vscode.window.showWarningMessage('Could not open your default mail app.');
         break;
       }
       case 'queryFiles': await this.postWorkspaceFiles(); break;
@@ -1868,19 +2371,28 @@ class ChatWindowHost {
         if (this.run === run) this.panel.webview.postMessage({ type: 'slashCommands', commands });
         break;
       }
-      case 'mentionUris': this.postMentions((message.uris || []).map((uri) => vscode.Uri.parse(uri))); break;
-      case 'requestQuotas': await this.pushQuotas(); break;
+      case 'openExplorer': void vscode.commands.executeCommand('workbench.view.explorer'); break;
+      case 'requestQuotas': await this.pushQuotas({ force: true }); break;
       case 'windowActive': this.deps.chatWindowManager.setActive(this); break;
       case 'micToggle': await this.handleMicToggle(); break;
       case 'micCancel': await this.handleMicCancel(); break;
       case 'polishPrompt': await this.polishPrompt(message); break;
       case 'voiceDraftEdited': {
-        const known = new Set(voiceDictionary.listEnabledTerms(voicePaths(), this.chat.projectId));
-        const terms = learnedTerms(message.original, message.edited).filter(term => term.length <= 60 && !known.has(term));
+        const paths = voicePaths();
+        const projectId = this.chat.projectId || '';
+        const known = new Set(voiceDictionary.listEnabledTerms(paths, projectId).map((term) => term.toLowerCase()));
+        const corrections = learnedCorrections(message.original, message.edited, message.source).filter((item) => item.term.length <= 60);
+        // If the user corrected a mishearing of a term already in the dictionary, remember the phonetic alias passively.
+        for (const item of corrections) {
+          if (item.misheard && known.has(item.term.toLowerCase())) {
+            try { voiceDictionary.recordCorrection(paths, { term: item.term, misheard: item.misheard, projectId }); } catch {}
+          }
+        }
+        const terms = corrections.filter((item) => !known.has(item.term.toLowerCase())).map((item) => item.term);
         this.panel.webview.postMessage({ type: 'voiceDictionarySuggestions', requestId: message.requestId, terms });
         break;
       }
-      case 'voiceDictionarySave': await this.learnVoiceCorrections(message.original, message.edited, message.term, message.requestId); break;
+      case 'voiceDictionarySave': await this.learnVoiceCorrections(message.original, message.edited, message.term, message.requestId, message.source); break;
       case 'scheduleTask': await this.scheduleTask(message); break;
       case 'authAction': if (providers.has(message.agent)) void this.deps.authGate?.act(message.agent); break; // the sign-in banner's main button
       case 'authRecheck': if (providers.has(message.agent)) void this.deps.authGate?.recheck(message.agent); break;
@@ -1891,8 +2403,9 @@ class ChatWindowHost {
         turn.scheduling = true;
         turn.editing = true; // Hold its slot until the scheduled copy is safely persisted.
         const draft = message.turn || turn;
-        const model = modelOption(draft.modelId)?.agent || message.task?.model || message.agent || chatModelFor(run.chat, 'claude')?.agent || 'claude';
-        const saved = await this.scheduleTask({ task: { ...message.task, model, modelId: draft.modelId === 'auto' ? undefined : draft.modelId, prompt: draft.text, dispatchTrigger: message.task?.dispatchTrigger || 'quota-reset' }, attachments: draft.attachments, run });
+        const isAuto = draft.modelId === 'auto' || message.task?.model === 'auto';
+        const model = isAuto ? 'auto' : (modelOption(draft.modelId)?.agent || message.task?.model || message.agent || chatModelFor(run.chat, 'claude')?.agent || 'claude');
+        const saved = await this.scheduleTask({ task: { ...message.task, model, modelId: isAuto ? 'auto' : draft.modelId, ...(isAuto && !message.task?.resetAgent && message.agent ? { resetAgent: message.agent } : {}), prompt: draft.text, dispatchTrigger: message.task?.dispatchTrigger || 'quota-reset' }, attachments: draft.attachments, run });
         if (saved) run.removeQueuedTurn(turn.id);
         else { delete turn.scheduling; turn.editing = false; run.queueChanged(); }
         this.queueEdits?.delete(`${message.chatId}:${turn.id}`);
@@ -1902,6 +2415,16 @@ class ChatWindowHost {
       case 'remoteControl': void this.run.toggleRemote(); break;
       case 'undoTurn': void this.undoLastTurn(); break;
       case 'openTurnDiff': void this.openTurnDiff(message.index); break;
+      case 'requestTurnHunks': void this.sendTurnHunks(message.index); break;
+      case 'revertTurnHunk': void this.revertTurnHunk(message.fileIndex, message.hunkIndex); break;
+      case 'reviewCommand': void this.reviewCommand(message.args, message.modelId); break;
+      case 'hooksCommand': void this.hooksCommand(); break;
+      case 'memoryCommand': void this.memoryCommand(); break;
+      case 'initCommand': void this.initCommand(); break;
+      case 'agentCommand': void this.agentCommand(message.args); break;
+      case 'tasksCommand': void this.tasksCommand(); break;
+      case 'trustCommand': void this.trustCommand(); break;
+      case 'backgroundShellTool': void this.backgroundShellTool(message); break;
       case 'loopCommand': void this.loopCommand(message.args, message.modelId); break;
       case 'worktreeCommand': void this.worktreeCommand(message.args); break;
       case 'requestWorktree': this.pushWorktreeState(); break;
@@ -1911,6 +2434,14 @@ class ChatWindowHost {
         const entry = message.chatId === this.chat.id && Number.isSafeInteger(message.index) ? this.chat.messages[message.index] : null;
         const valid = entry?.role === 'tool' && typeof entry.event?.output === 'string' && (!message.toolId || entry.event.toolId === message.toolId);
         this.panel.webview.postMessage({ type: 'toolOutput', chatId: message.chatId, index: message.index, ...(valid ? { text: entry.event.output } : { error: 'This output is no longer available.' }) });
+        break;
+      }
+      case 'requestSubagentDetails': {
+        if (message.chatId !== this.chat.id || typeof message.id !== 'string') break;
+        const chatId = this.chat.id;
+        subagentDetails(this.chat.messages, message.id, { cwd: this.run.streamEngine.cwd }).then((details) => {
+          if (this.chat.id === chatId && (details.output || details.model)) this.panel.webview.postMessage({ type: 'subagentDetails', chatId, id: message.id, ...details });
+        }, () => {});
         break;
       }
       case 'requestChatHistory': {
@@ -1929,7 +2460,13 @@ class ChatWindowHost {
       }
       case 'findInChat': {
         if (message.chatId !== this.chat.id || typeof message.query !== 'string') break;
-        this.panel.webview.postMessage({ type: 'findResults', chatId: this.chat.id, requestId: message.requestId, turns: chatFind.find(this.chat.messages, message.query.slice(0, 500)) });
+        const toolMatches = [];
+        const turns = chatFind.find(this.chat.messages, message.query.slice(0, 500), {
+          previewMax: TOOL_PREVIEW_MAX, previewChars: TOOL_PREVIEW_CHARS,
+          repliesOnly: Boolean(message.repliesOnly),
+          onLazyToolMatch: (turn, index, count) => toolMatches.push([turn, index, count]),
+        });
+        this.panel.webview.postMessage({ type: 'findResults', chatId: this.chat.id, requestId: message.requestId, turns, toolMatches });
         break;
       }
       case 'verifyInfo': this.panel.webview.postMessage({ type: 'verifyInfo', command: vscode.workspace.getConfiguration('aiChatPanel').get('verifyCommand', '') }); break;
@@ -1949,7 +2486,7 @@ class ChatWindowHost {
       case 'unscheduleToComposer': await this.takeScheduledTask(message.taskId, false, message.chooseModel === true); break;
       case 'dispatchNowWithAutoRoute': await this.takeScheduledTask(message.taskId, true); break;
       case 'requestChatDetail': this.panel.webview.postMessage({ type: 'chatDetail', chat: this.deps.chatStore.load(message.id) }); break;
-      case 'revertToMessage': this.revertToMessage(message.index); break;
+      case 'revertToMessage': void this.revertToMessage(message.index); break;
       case 'forkChat': {
         const source = this.deps.chatStore.load(message.id);
         if (!source) break;
@@ -1982,7 +2519,14 @@ class ChatWindowHost {
     // A limit-reset "continue" belongs to this chat (the webview may not know a fresh chat's id yet).
     // A scheduled prompt belongs to the chat it was written in (it comes back there, in the queue strip) and a "continue"
     // goes in front of the others.
-    task = { ...task, chatId: run.chat.id, projectId: run.chat.projectId, workspaceDir: run.deps.workspaceDir, modelId: task.modelId || chatModelFor(run.chat, task.model)?.id };
+    const isAuto = task?.model === 'auto' || task?.modelId === 'auto';
+    task = {
+      ...task,
+      chatId: run.chat.id,
+      projectId: run.chat.projectId,
+      workspaceDir: run.deps.workspaceDir,
+      ...(isAuto ? { model: 'auto', modelId: 'auto' } : { modelId: task.modelId || chatModelFor(run.chat, task.model)?.id }),
+    };
     try {
       const scope = this.deps.projects?.context(run.chat.projectId) || run.deps;
       const continuing = /^\s*continue\s*[.!]?\s*$/i.test(task.prompt);
@@ -2005,6 +2549,9 @@ class ChatWindowHost {
       if (continuing) {
         const mine = (await this.deps.schedulerQueue.getQueue()).filter((item) => item.status === 'pending' && item.chatId === task.chatId && item.id !== saved.id);
         await this.deps.schedulerQueue.reorder([saved.id, ...mine.map((item) => item.id)]);
+        run.startVersion++;
+        run.queueOrder = [`scheduled:${saved.id}`, ...run.queueOrder.filter(key => key.slice(key.indexOf(':') + 1) !== saved.id)];
+        run.queueChanged();
       }
       this.panel.webview.postMessage({ type: 'taskScheduled' });
       this.deps.notifySchedulerQueue?.();
@@ -2017,7 +2564,25 @@ class ChatWindowHost {
 
   /** Resolves the reset deadline ISO string for a quota-reset task from the latest limit notice or live quota. */
   async quotaResetNotBefore(task, run = this.run) {
-    const quota = quotaFor(await readQuotas(), task.modelId, task.model);
+    const quotas = await readQuotas();
+    if (task.model === 'auto') {
+      const refAgent = task.resetAgent && providers.has(task.resetAgent) ? task.resetAgent : null;
+      if (refAgent) {
+        const quota = quotaFor(quotas, null, refAgent);
+        const resetsAt = task.resetWindow === '7d' ? quota?.secondary?.resetsAt : quota?.resetsAt;
+        if (typeof resetsAt === 'number' && resetsAt * 1000 > Date.now()) return new Date(resetsAt * 1000).toISOString();
+      }
+      const enabled = this.deps.cliAccounts ? this.deps.cliAccounts.enabledAgents() : providers.ids();
+      const windows = enabled.map(agent => {
+        const quota = quotaFor(quotas, null, agent);
+        const win = task.resetWindow === '7d' ? quota?.secondary : quota;
+        return { remaining: win?.remaining, resetsAt: win?.resetsAt };
+      }).filter(win => typeof win.resetsAt === 'number' && win.resetsAt * 1000 > Date.now());
+      const exhausted = windows.filter(win => typeof win.remaining === 'number' && win.remaining <= 0);
+      const pool = exhausted.length ? exhausted : windows;
+      return pool.length ? new Date(Math.min(...pool.map(win => win.resetsAt)) * 1000).toISOString() : null;
+    }
+    const quota = quotaFor(quotas, task.modelId, task.model);
     const resetsAt = task.resetWindow === '7d' ? quota?.secondary?.resetsAt : quota?.resetsAt; // the week's reset, or the 5-hour window's
     const lastReply = run?.chat?.messages?.findLast(item => item.role === 'assistant');
     const sameSource = lastReply && lastReply.agent === task.model && (task.model !== 'gemini' || !lastReply.modelLabel || !task.modelId || modelOption(task.modelId)?.label === lastReply.modelLabel);
@@ -2032,9 +2597,25 @@ class ChatWindowHost {
   async takeScheduledTask(taskId, sendNow, chooseModel = false) {
     const task = (await this.deps.schedulerQueue.getQueue()).find((item) => item.id === taskId && item.status === 'pending');
     if (!task) return;
+    let autoAgents;
+    if (sendNow && task.model === 'auto') {
+      const accounts = this.deps.cliAccounts || this.deps.authGate?.accounts;
+      const favorites = favoriteAgents(accounts?.enabledAgents());
+      autoAgents = await (accounts?.checkAutoAgents(favorites) ?? favorites);
+      if (!autoAgents.length) {
+        this.panel.webview.postMessage({ type: 'notice', text: 'No favorite model is currently available to Auto. This prompt remains scheduled.' });
+        return;
+      }
+    }
     if (sendNow && task.dispatchTrigger === 'quota-reset') {
-      const quota = quotaFor(await readQuotas(), task.modelId, task.model);
-      if (Date.parse(task.notBefore) > Date.now() || quota?.remaining === 0 || quota?.secondary?.remaining === 0) {
+      const quotas = await readQuotas();
+      const blocked = task.model === 'auto'
+        ? (Date.parse(task.notBefore) > Date.now() || !quotaAvailable(quotas, task, autoAgents))
+        : (() => {
+            const quota = quotaFor(quotas, task.modelId, task.model);
+            return Date.parse(task.notBefore) > Date.now() || quota?.remaining === 0 || quota?.secondary?.remaining === 0;
+          })();
+      if (blocked) {
         this.panel.webview.postMessage({ type: 'notice', text: 'This prompt is waiting for its usage reset. It remains scheduled.' });
         return;
       }
@@ -2068,8 +2649,8 @@ class ChatWindowHost {
     if (sendNow) await this.deps.schedulerQueue.dequeue(taskId);
     this.deps.notifySchedulerQueue?.();
     this.panel.reveal(undefined, false);
-    // Sent now, it keeps the provider it was scheduled for; Auto would reroute it by quota (e.g. to Gemini).
-    const modelId = task.modelId || defaultModel(task.model)?.id || 'auto';
+    // Sent now, it keeps Auto or the provider it was scheduled for.
+    const modelId = task.model === 'auto' || task.modelId === 'auto' ? 'auto' : (task.modelId || defaultModel(task.model)?.id || 'auto');
     const schedule = {
       dispatchTrigger: task.dispatchTrigger,
       ...(task.dispatchTime ? { dispatchTime: task.dispatchTime } : {}),
@@ -2124,6 +2705,7 @@ class ChatWindowHost {
         this.attach(manager.runFor(recent?.id || null, project.id));
       }
       this.postHistory();
+      triggerAutoVoiceScan({ priorityId: project.id });
       // Opening a project shows its folder in the Explorer, adding it to the workspace if needed.
       if (project.root) await this.openProjectExplorer(project.id);
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
@@ -2246,7 +2828,8 @@ class ChatWindowHost {
       const binary = locate(agent).path;
       if (!binary) throw new Error('Add this CLI in Settings before opening its terminal.');
       const shim = /\.cmd$/i.test(binary) ? resolveShim(binary) : null;
-      vscode.window.createTerminal({ name: `${project.name} · ${agent}`, cwd: workspaceDir, shellPath: shim?.command || binary, shellArgs: shim?.args || [] }).show(true);
+      const env = accountEnv(agent);
+      vscode.window.createTerminal({ name: `${project.name} · ${agent}`, cwd: workspaceDir, shellPath: shim?.command || binary, shellArgs: shim?.args || [], ...(Object.keys(env).length ? { env } : {}) }).show(true);
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
   }
   releaseQueueEdits() {
@@ -2263,6 +2846,7 @@ class ChatWindowHost {
    * a turn in progress comes back with its partial reply and any card still waiting on you. */
   attach(run) {
     const previous = this.run;
+    if (previous !== run && this.atlas) { this.atlas.close(); this.atlas = null; this.panel.webview.postMessage({ type: 'atlasComposer', feature: 'disconnected' }); }
     this.deps = { ...this.deps, ...run.deps };
     previous?.hosts.delete(this);
     run.focus(this);
@@ -2288,10 +2872,17 @@ class ChatWindowHost {
     this.postProject();
     this.postTurnQueue();
     void run.drain();
-    const hold = run.authHold && this.deps.authGate?.incident(run.authHold.agent);
+    const hold = run.authHold && !run.authHold.bannerDismissed && this.deps.authGate?.incident(run.authHold.agent);
     if (hold) this.panel.webview.postMessage(run.authHoldMessage(hold));
     for (const event of run.pending.values()) this.panel.webview.postMessage(event);
     if (run.subagentLog.length) this.panel.webview.postMessage({ type: 'subagentReplay', events: run.subagentLog });
+    const mic = this.deps.chatWindowManager?.mic;
+    if (mic) {
+      const target = this === this.deps.voiceCapture?.owner;
+      this.panel.webview.postMessage(target
+        ? { type: 'micState', ...mic, cue: false, target: true }
+        : { type: 'micState', state: 'idle', target: false, elsewhere: mic.state === 'processing' ? 'processing' : 'recording' });
+    }
   }
 
   /** What the Loops tab offers (lib/investigation-bridge.js decides which models are Flash and which may review). */
@@ -2335,13 +2926,30 @@ class ChatWindowHost {
     if (total > 150) log.info('chat open', `${total} ms for ${id}: ${loaded - started} ms to load it, ${total - (loaded - started)} ms to hand it to this window`);
   }
 
-  /** Revert on the Nth user message: a fork holding everything before it opens
-   * here, and that message goes back into the composer. The original chat stays in history. */
-  revertToMessage(index) {
+  /** Revert on the Nth user message: when turns after it touched files, offers unified code+chat checkpoint rewind or chat-only fork. */
+  async revertToMessage(index) {
     const at = this.chat.messages.reduce((found, entry, i) => (entry.role === 'user' ? [...found, i] : found), [])[index];
     if (at === undefined) return;
     const message = this.chat.messages[at];
     const text = message.text || '';
+    const firstUndo = this.chat.messages.slice(at).find((entry) => entry.role === 'assistant' && !entry.compact && entry.undo?.bases?.length && !entry.undone)?.undo || null;
+    let rewindPlans = null;
+    if (firstUndo && typeof vscode.window?.showWarningMessage === 'function') {
+      const plans = planUndo(firstUndo.bases, firstUndo.startedAt);
+      const count = plans.some((p) => p.missing) ? 0 : fileCount(plans);
+      if (count > 0) {
+        const files = fileList(plans, this.deps.workspaceDir);
+        const shown = files.slice(0, 10).join('\n') + (files.length > 10 ? `\n… and ${files.length - 10} more` : '');
+        const choice = await vscode.window.showWarningMessage(
+          `Rewind to this checkpoint?`,
+          { modal: true, detail: `${count} file${count === 1 ? '' : 's'} changed since this message:\n${shown}` },
+          'Rewind code + chat',
+          'Fork chat only',
+        );
+        if (!choice) return;
+        if (choice === 'Rewind code + chat') rewindPlans = plans;
+      }
+    }
     const files = [];
     try {
       // Composer remove/rename actions must never change the original message's files.
@@ -2356,9 +2964,15 @@ class ChatWindowHost {
       this.panel.webview.postMessage({ type: 'notice', text: `Could not restore attachments: ${error.message}` });
       return;
     }
+    let rewindNote = '';
+    if (rewindPlans) {
+      const done = applyUndo(rewindPlans);
+      rewindNote = `Rewound checkpoint: ${done.restored} restored, ${done.removed} removed${done.failed.length ? `, ${done.failed.length} failed` : ''}.`;
+    }
     const fork = this.deps.chatStore.save({ ...this.deps.chatStore.create(), projectId: this.chat.projectId, forkedFrom: this.chat.id, messages: this.chat.messages.slice(0, at).map((entry) => ({ ...entry })) });
     this.restoreChat(fork.id);
     this.postHistory();
+    if (rewindNote) this.panel.webview.postMessage({ type: 'notice', text: rewindNote });
     this.panel.webview.postMessage({ type: 'prefillPrompt', text, files });
   }
 
@@ -2409,20 +3023,31 @@ class ChatWindowHost {
     const at = messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact);
     const last = messages[at];
     if (!last?.undo || last.undone || messages.slice(at).some((entry) => entry.role === 'user' && !entry.compact)) return notice('Nothing to undo: the last turn changed no files.');
-    const plans = planUndo(last.undo.bases, last.undo.startedAt);
+    const remaining = last.undo.remaining;
+    const tail = messages.at(-1);
+    const plans = planUndo(last.undo.bases, last.undo.startedAt, remaining);
+    if (plans.some(plan => plan.missing)) return notice('A Git snapshot from before this turn is unavailable. Undo needs all affected snapshots.');
     const count = fileCount(plans);
     if (!count) {
+      last.undone = true;
+      delete last.undo.remaining;
+      run.save();
       post({ type: 'undoOffer', count: 0 });
-      return notice(plans.some((plan) => plan.missing) ? 'Git no longer has the snapshot from before that turn, so it can\'t be undone.' : 'Those files already match how they were before the turn.');
+      return notice('Those files already match how they were before the turn.');
     }
     const files = fileList(plans, this.deps.workspaceDir);
     const shown = files.slice(0, 12).join('\n') + (files.length > 12 ? `\n… and ${files.length - 12} more` : '');
     const answer = await vscode.window.showWarningMessage(`Undo the last turn? ${count} file${count === 1 ? '' : 's'} go back to how they were before it.`, { modal: true, detail: `${shown}\n\nEdits of your own in these files since the turn started are undone too.` }, 'Undo turn');
     if (answer !== 'Undo turn') return;
+    if (this.run !== run || run.turn || last.undone || run.chat.messages.at(-1) !== tail || last.undo.remaining !== remaining) return notice('The chat changed. Review its latest turn before undoing.');
     const done = applyUndo(plans);
-    last.undone = true;
+    last.undone = !done.failed.length;
+    if (done.failed.length) {
+      last.undo.remaining = done.failed;
+      last.undo.count = done.failed.length;
+    } else delete last.undo.remaining;
     run.save();
-    post({ type: 'undoOffer', count: 0 });
+    post({ type: 'undoOffer', count: done.failed.length });
     notice(`Undid the last turn: ${done.restored} restored, ${done.removed} removed${done.failed.length ? `, ${done.failed.length} could not be changed (${done.failed.slice(0, 3).join(', ')})` : ''}.`);
   }
 
@@ -2438,12 +3063,14 @@ class ChatWindowHost {
       this.deps.notifySchedulerQueue?.();
       return notice(stopped ? `Stopped ${stopped === 1 ? 'the repeating prompt' : `${stopped} repeating prompts`} in this chat.` : 'No repeating prompt in this chat.');
     }
-    const option = modelOption(modelId) || modelOption(this.activeModelId);
-    const model = option?.agent && option.agent !== 'auto' ? option.agent : this.lastRoutedAgent || run.chat.context?.agent || 'claude';
+    const selectedId = modelId || this.activeModelId;
+    const option = selectedId === 'auto' ? null : (modelOption(modelId) || modelOption(this.activeModelId));
+    const isAuto = selectedId === 'auto' && !option;
+    const model = isAuto ? 'auto' : (option?.agent && option.agent !== 'auto' ? option.agent : this.lastRoutedAgent || run.chat.context?.agent || 'claude');
     const recurrence = { everyMinutes: parsed.everyMinutes, ...(parsed.maxRuns ? { maxRuns: parsed.maxRuns } : {}), ...(parsed.forMinutes ? { expiresAt: new Date(Date.now() + parsed.forMinutes * 60000).toISOString() } : {}) };
     // The first run is due now; the queue adds the next one an interval after each run ends.
-    const ok = await this.scheduleTask({ task: { model, modelId: option?.id, prompt: parsed.prompt, dispatchTrigger: 'fixed-time', dispatchTime: new Date().toISOString(), recurrence, resumeHere: true }, attachments: [], run });
-    if (ok) notice(`Repeating every ${parsed.everyMinutes < 1 ? `${Math.round(parsed.everyMinutes * 60)} seconds` : `${parsed.everyMinutes} minute${parsed.everyMinutes === 1 ? '' : 's'}`}${parsed.maxRuns ? `, at most ${parsed.maxRuns} times` : ''}. "/loop stop" ends it; it only runs while the editor is open.`);
+    const ok = await this.scheduleTask({ task: { model, modelId: isAuto ? 'auto' : option?.id, prompt: parsed.prompt, dispatchTrigger: 'fixed-time', dispatchTime: new Date().toISOString(), recurrence, resumeHere: true }, attachments: [], run });
+    if (ok) notice(`Repeating every ${parsed.everyMinutes < 1 ? `${Math.round(parsed.everyMinutes * 60)} seconds` : `${parsed.everyMinutes} minute${parsed.everyMinutes === 1 ? '' : 's'}`}${parsed.maxRuns ? `, at most ${parsed.maxRuns} times` : ''}. "/loop stop" ends it; it also runs with the editor closed when the scheduled runner is enabled.`);
   }
 
   /**
@@ -2514,15 +3141,17 @@ class ChatWindowHost {
 
   /** The chip's menu: what you can do with this chat's worktree. */
   async worktreeMenu() {
-    const record = this.run.chat.worktree;
-    if (!record) return;
-    const pick = await vscode.window.showQuickPick([
+    const run = this.run;
+    if (!run?.chat) return;
+    const record = run.chat.worktree;
+    const pick = await vscode.window.showQuickPick(record ? [
       { label: 'Show changes', detail: 'Open a changed file as a diff against where this worktree started', id: 'diff' },
       { label: 'Open in a new window', detail: record.path, id: 'open' },
       { label: 'Status', detail: `${record.branch}: uncommitted files and commits`, id: 'status' },
       { label: 'Remove worktree', detail: 'Deletes it when nothing would be lost; /worktree remove --force deletes it anyway', id: 'remove' },
-    ], { title: `Worktree ${record.branch}` });
-    if (pick) await this.worktreeCommand(pick.id);
+    ] : [{ label: 'Create isolated worktree', detail: 'Start a new branch for this chat in its own folder', id: 'new' },
+      { label: 'Status', detail: 'Show the current working location', id: 'status' }], { title: record ? `Worktree ${record.branch}` : 'Git worktree' });
+    if (pick && this.run === run) await this.worktreeCommand(pick.id);
   }
 
   /** The chip beside the project: branch, uncommitted files and commits for this chat's worktree, read off the UI path. */
@@ -2557,11 +3186,224 @@ class ChatWindowHost {
     await vscode.commands.executeCommand('vscode.diff', before, now, title, { preview: true, preserveFocus: false });
   }
 
+  /** Sends parsed unified diff hunks for one file from the last turn so the user can keep or revert individual hunks inline. */
+  async sendTurnHunks(index) {
+    const run = this.run;
+    const last = run.chat.messages[run.chat.messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact)];
+    if (!last?.undo || last.undone) return;
+    const summary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
+    const entry = summary.files[Number(index)];
+    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    if (!entry || !snapshot) return;
+    const hunks = entry.status === 'M' ? turnDiff.fileHunks(entry.root, snapshot, entry.file) : [];
+    this.panel.webview.postMessage({
+      type: 'turnFileHunks',
+      fileIndex: Number(index),
+      path: entry.path,
+      status: entry.status,
+      hunks: hunks.map(({ index: hi, header, context, add, del, lines }) => ({ index: hi, header, context, add, del, lines })),
+    });
+  }
+
+  /** Reverts a single hunk of a file modified in the last turn, then refreshes both hunk drawer and turn diff summary. */
+  async revertTurnHunk(fileIndex, hunkIndex) {
+    const run = this.run;
+    const notice = (text) => run.post({ type: 'notice', text });
+    if (run.turn) return notice('Wait for the running turn to finish before reverting a hunk.');
+    const last = run.chat.messages[run.chat.messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact)];
+    if (!last?.undo || last.undone) return notice('There is no turn left to revert.');
+    const summary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
+    const entry = summary.files[Number(fileIndex)];
+    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    if (!entry || !snapshot) return notice('That file is no longer part of the turn.');
+    const res = turnDiff.revertFileHunk(entry.root, snapshot, entry.file, hunkIndex);
+    if (!res.ok) return notice(`Could not revert hunk: ${res.error}`);
+    const nextSummary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
+    if (!nextSummary.count) {
+      last.undone = true;
+      run.save();
+    }
+    run.post({ type: 'undoOffer', count: nextSummary.count, diff: nextSummary.count ? turnDiff.publicSummary(nextSummary) : null });
+    const nextIndex = nextSummary.files.findIndex((f) => f.path === entry.path);
+    if (nextIndex >= 0) await this.sendTurnHunks(nextIndex);
+    notice(`Reverted hunk in ${entry.path}.`);
+  }
+
+  /** /review [staged|branch|last|<ref>]: runs a focused local P0–P2 code review over the workspace git diff. */
+  async reviewCommand(args, modelId) {
+    const built = buildReviewPrompt(this.deps.workspaceDir, args);
+    if (!built.ok) return this.run.post({ type: 'notice', text: built.error });
+    this.run.post({ type: 'notice', text: `Reviewing ${built.label}${built.truncated ? ' (truncated to 48 KB)' : ''}…` });
+    await this.startTurn({ text: built.prompt, modelId, planMode: false, attachments: [] });
+  }
+
+  /** /hooks: inspect, toggle, or add built-in lifecycle hooks (.clanker/hooks.json + Claude settings). */
+  async hooksCommand() {
+    const workspaceDir = this.deps.workspaceDir;
+    if (!workspaceDir) return this.run.post({ type: 'notice', text: 'Pick a project folder before configuring hooks.' });
+    const { hooks, claudeHooks, file } = lifecycleHooks.loadHooks(workspaceDir);
+    const items = [
+      ...lifecycleHooks.PRESETS.filter((p) => !hooks.some((h) => h.id === p.id)).map((p) => ({
+        label: `$(add) Add preset: ${p.name}`,
+        description: `${p.event} · ${p.action}`,
+        detail: p.command || p.message,
+        run: () => { lifecycleHooks.addPresetHook(workspaceDir, p.id); this.run.post({ type: 'notice', text: `Added "${p.name}" hook to .clanker/hooks.json.` }); },
+      })),
+      ...(hooks.length ? [{ label: 'Project hooks (.clanker/hooks.json)', kind: vscode.QuickPickItemKind.Separator }] : []),
+      ...hooks.map((h) => ({
+        label: `${h.enabled ? '$(check)' : '$(circle-slash)'} ${h.name}`,
+        description: `${h.event} · ${h.action}${h.enabled ? '' : ' · disabled'}`,
+        detail: h.command || h.matcher,
+        run: () => { const next = lifecycleHooks.toggleHook(workspaceDir, h.id); if (next) this.run.post({ type: 'notice', text: `Hook "${next.name}" ${next.enabled ? 'enabled' : 'disabled'}.` }); },
+      })),
+      ...(claudeHooks.length ? [{ label: 'Claude Code hooks (read-only)', kind: vscode.QuickPickItemKind.Separator }] : []),
+      ...claudeHooks.map((h) => ({
+        label: `$(symbol-event) ${h.name}`,
+        description: 'Claude settings',
+        detail: h.command || h.file,
+        run: () => void vscode.window.showTextDocument(vscode.Uri.file(h.file)),
+      })),
+      { label: '$(file-code) Open .clanker/hooks.json', description: file, run: () => { if (!fs.existsSync(file)) lifecycleHooks.saveHooks(workspaceDir, hooks); void vscode.window.showTextDocument(vscode.Uri.file(file)); } },
+    ];
+    const picked = await vscode.window.showQuickPick(items, { title: 'Lifecycle hooks (PrePrompt, PreToolUse, PostTurn)' });
+    await picked?.run?.();
+  }
+
+  /** /memory: inspect, open, and sync AGENTS.md, CLAUDE.md, GEMINI.md, and Copilot instructions. */
+  async memoryCommand() {
+    const workspaceDir = this.deps.workspaceDir;
+    if (!workspaceDir) return this.run.post({ type: 'notice', text: 'Pick a project folder before managing project rules.' });
+    const { files, primary } = projectMemory.inspectMemory(workspaceDir);
+    const items = [
+      ...(primary ? [{
+        label: `$(sync) Sync ${primary.rel} to all 4 provider files`,
+        description: 'AGENTS.md · CLAUDE.md · GEMINI.md · copilot-instructions.md',
+        run: () => { const res = projectMemory.syncMemory(workspaceDir, { sourceId: primary.id }); this.run.post({ type: 'notice', text: `Synced ${res.source} → ${res.written.join(', ')}.` }); },
+      }] : [{
+        label: '$(sparkle) Initialize AGENTS.md (/init)',
+        description: 'Scaffold project rules from detected toolchain',
+        run: () => this.initCommand(),
+      }]),
+      { label: 'Provider instruction files', kind: vscode.QuickPickItemKind.Separator },
+      ...files.map((f) => ({
+        label: `$(file-text) ${f.rel}`,
+        description: f.exists ? `${f.lines} lines · ${f.status}` : 'missing',
+        detail: f.label,
+        run: () => {
+          if (!f.exists) { fs.mkdirSync(path.dirname(f.file), { recursive: true }); fs.writeFileSync(f.file, primary ? fs.readFileSync(primary.file, 'utf8') : `# ${path.basename(workspaceDir)}\n\n`, 'utf8'); }
+          void vscode.window.showTextDocument(vscode.Uri.file(f.file));
+        },
+      })),
+    ];
+    const picked = await vscode.window.showQuickPick(items, { title: 'Project rules & memory manager' });
+    await picked?.run?.();
+  }
+
+  /** /init: scaffold AGENTS.md (and optionally mirror to CLAUDE.md, GEMINI.md, Copilot instructions). */
+  async initCommand() {
+    const workspaceDir = this.deps.workspaceDir;
+    if (!workspaceDir) return this.run.post({ type: 'notice', text: 'Pick a project folder before running /init.' });
+    const projectName = this.deps.projects?.get(this.chat.projectId)?.name || path.basename(workspaceDir);
+    const res = projectMemory.initProjectRules(workspaceDir, projectName);
+    if (!res.created) {
+      this.run.post({ type: 'notice', text: 'AGENTS.md already exists. Opening it — use /memory to sync across providers.' });
+    } else {
+      this.run.post({ type: 'notice', text: 'Created AGENTS.md. Use /memory to sync it to CLAUDE.md, GEMINI.md and Copilot instructions.' });
+    }
+    void vscode.window.showTextDocument(vscode.Uri.file(res.file));
+  }
+
+  /** /agent [name]: select, clear, or author custom .agent.md personas for this chat. */
+  async agentCommand(args = '') {
+    const workspaceDir = this.deps.workspaceDir;
+    const profiles = customAgents.discoverCustomAgents({ workspaceDir });
+    const query = String(args || '').trim();
+    if (query) {
+      if (/^(off|none|clear)$/i.test(query)) {
+        delete this.chat.customAgent;
+        this.run.save();
+        return this.run.post({ type: 'notice', text: 'Cleared custom agent profile for this chat.' });
+      }
+      const match = profiles.find((p) => p.name.toLowerCase() === query.toLowerCase());
+      if (match) {
+        this.chat.customAgent = match.name;
+        this.run.save();
+        return this.run.post({ type: 'notice', text: `Active custom agent: ${match.name}${match.model ? ` (${match.model})` : ''}. Use /agent clear to reset.` });
+      }
+    }
+    const items = [
+      ...(this.chat.customAgent ? [{ label: '$(close) Clear active agent', description: `Currently: ${this.chat.customAgent}`, run: () => { delete this.chat.customAgent; this.run.save(); this.run.post({ type: 'notice', text: 'Cleared custom agent profile.' }); } }] : []),
+      { label: '$(add) New custom agent (.agent.md)…', description: 'Create in .clanker/agents/', run: async () => {
+        const name = await vscode.window.showInputBox({ prompt: 'Agent profile name', placeHolder: 'security-auditor' });
+        if (!name?.trim()) return;
+        const description = (await vscode.window.showInputBox({ prompt: 'Short description (optional)', placeHolder: 'Reviews auth, input validation, and secrets' })) || '';
+        const saved = customAgents.saveCustomAgent({ workspaceDir, name, description });
+        this.chat.customAgent = saved.name;
+        this.run.save();
+        this.run.post({ type: 'notice', text: `Created and activated custom agent "${saved.name}".` });
+        void vscode.window.showTextDocument(vscode.Uri.file(saved.file));
+      } },
+      ...(profiles.length ? [{ label: 'Discovered .agent.md profiles', kind: vscode.QuickPickItemKind.Separator }] : []),
+      ...profiles.map((p) => ({
+        label: `${this.chat.customAgent === p.name ? '$(check) ' : '$(robot) '}${p.name}`,
+        description: `${p.source}${p.model ? ` · ${p.model}` : ''}`,
+        detail: p.description || p.file,
+        run: () => { this.chat.customAgent = p.name; this.run.save(); this.run.post({ type: 'notice', text: `Active custom agent: ${p.name}.` }); },
+      })),
+    ];
+    const picked = await vscode.window.showQuickPick(items, { title: 'Custom agent profiles (.agent.md)' });
+    await picked?.run?.();
+  }
+
+  /** Moves a slow running shell command into an integrated background terminal without losing its process. */
+  async backgroundShellTool({ command = '' } = {}) {
+    const cmd = String(command || '').trim();
+    if (!cmd) return this.run.post({ type: 'notice', text: 'No shell command found to move to background.' });
+    const label = cmd.length > 36 ? `${cmd.slice(0, 35)}…` : cmd;
+    const terminal = vscode.window.createTerminal({ name: `Clanker BG · ${label}`, cwd: this.deps.workspaceDir || undefined });
+    terminal.show(true);
+    terminal.sendText(cmd, true);
+    const task = { id: `bg-${Date.now()}`, name: label, command: cmd, terminal, startedAt: Date.now() };
+    backgroundTerminals.push(task);
+    if (this.run.turn) this.run.streamEngine.interrupt();
+    this.run.post({ type: 'notice', text: `Moved to background terminal: \`${label}\`. Use /tasks to focus or stop it.` });
+  }
+
+  /** /tasks: focus or stop terminals previously offloaded with Background (Ctrl+B). */
+  async tasksCommand() {
+    const live = backgroundTerminals.filter((t) => !t.disposed);
+    if (!live.length) return this.run.post({ type: 'notice', text: 'No background shell tasks running. Press Ctrl+B or click Background on a running shell card.' });
+    const picked = await vscode.window.showQuickPick(
+      live.flatMap((t) => [
+        { label: `$(terminal) Focus: ${t.name}`, description: t.command, run: () => t.terminal.show(false) },
+        { label: `$(trash) Stop: ${t.name}`, description: 'Close terminal', run: () => { t.disposed = true; t.terminal.dispose(); } },
+      ]),
+      { title: 'Background shell tasks' },
+    );
+    await picked?.run?.();
+  }
+
+  /** /trust: inspect, trust, or revoke trust for repo-local MCP and hook configs. */
+  async trustCommand() {
+    const workspaceDir = this.deps.workspaceDir;
+    if (!workspaceDir) return this.run.post({ type: 'notice', text: 'Pick a project folder first.' });
+    const trustStore = repoTrustFile(this.deps.sessionDir);
+    if (!trustStore) return this.run.post({ type: 'notice', text: 'Trust store unavailable.' });
+    const info = repoTrust.checkRepoTrust(trustStore, workspaceDir);
+    if (!info.files.length) return this.run.post({ type: 'notice', text: 'This project has no repo-local MCP or hook configs (.mcp.json, .claude/settings.json, .clanker/hooks.json).' });
+    const picked = await vscode.window.showQuickPick([
+      ...(info.trusted ? [{ label: '$(shield) Revoke repo trust', description: info.files.join(', '), run: () => { repoTrust.revokeRepoTrust(trustStore, workspaceDir); this.run.post({ type: 'notice', text: 'Revoked project trust for repo-local MCPs and hooks.' }); } }]
+        : [{ label: '$(verified) Trust repo configs', description: info.files.join(', '), run: () => { repoTrust.trustRepo(trustStore, workspaceDir); this.run.post({ type: 'notice', text: 'Trusted repo-local MCP and hook configs for this project.' }); } }]),
+    ], { title: `Repo trust · ${info.trusted ? 'Trusted' : 'Untrusted'}` });
+    await picked?.run?.();
+  }
+
   postHistory() {
     const enabled = chatFoldersEnabled();
     this.panel.webview.postMessage({
       type: 'history',
       sessions: this.deps.chatWindowManager.listChats(),
+      deletedSessions: this.deps.chatWindowManager.listDeletedChats(),
       folders: enabled ? this.deps.chatWindowManager.listFolders() : [],
       chatFoldersEnabled: enabled,
     });
@@ -2612,18 +3454,112 @@ class ChatWindowHost {
     if (this.chat.id !== chatId) return;
     this.panel.webview.postMessage({ type: 'workspaceFiles', root: root.split(path.sep).join('/'), files });
   }
-  /** Dropped or Explorer-sent files become @-mentions: workspace-relative when inside it, absolute otherwise. */
-  postMentions(uris) {
-    const paths = uris.filter((uri) => uri?.scheme === 'file').map((uri) => {
-      const relative = path.relative(this.deps.workspaceDir, uri.fsPath);
-      return (relative.startsWith('..') || path.isAbsolute(relative) ? uri.fsPath : relative).split(path.sep).join('/');
+  async handleUriDrop(message) {
+    const { chatId, uriDropId, uris } = message;
+    let ok = false;
+    try {
+      if (message.type === 'attachUris') ok = await this.attachUris(message);
+      else if (message.type === 'dropIdeUris') ok = await this.dropIdeUris(message);
+      else ok = await this.postMentions((uris || []).map(uri => vscode.Uri.parse(uri)), chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run, uriDropId);
+    } finally {
+      if (uriDropId && !this.panelDisposed) await this.panel.webview.postMessage({ type: 'uriDropFinished', chatId, uriDropId, ok });
+    }
+  }
+  /** Dropped or Explorer-sent files, folders and projects become @-mentions: trailing slash marks directories/projects. */
+  async postMentions(uris, run = this.run, uriDropId) {
+    if (!run) return false;
+    const { workspaceDir } = run.deps;
+    const chatId = run.chat.id;
+    const paths = [];
+    for (const uri of uris || []) {
+      if (!uri || uri.scheme !== 'file') continue;
+      let isDir = false;
+      try { isDir = (await fs.promises.stat(uri.fsPath)).isDirectory(); } catch { /* may be virtual or unsaved */ }
+      const relative = path.relative(workspaceDir, uri.fsPath);
+      let ref = (relative.startsWith('..') || path.isAbsolute(relative) ? uri.fsPath : relative).split(path.sep).join('/');
+      if (!ref || ref === '.') ref = uri.fsPath.split(path.sep).join('/');
+      if (isDir && !ref.endsWith('/')) ref += '/';
+      paths.push(ref);
+    }
+    if (!paths.length) return false;
+    return this.postDropResult(chatId, dropId => {
+      if (this.chat.id === chatId) this.panel.reveal?.(undefined, false);
+      return this.panel.webview.postMessage({ type: 'insertMentions', chatId, paths, dropId, uriDropId });
+    }, chat => {
+      const draft = chat.draft || '';
+      const separator = draft && !/\s$/.test(draft) ? ' ' : '';
+      chat.draft = draft + separator + paths.map(file => `@${file} `).join('');
+      chat.textEntered = true;
     });
-    if (!paths.length) return;
+  }
+  async postDropResult(chatId, deliver, updateDraft) {
+    if (this.panelDisposed) { this.saveDroppedDraft(chatId, updateDraft); return false; }
+    const id = crypto.randomUUID();
+    this.pendingDrops ||= new Map();
+    this.pendingDrops.set(id, { chatId, updateDraft, writes: 0 });
+    try { if (await deliver(id) !== false) return true; } catch (error) {
+      log.warn('composer', 'Could not deliver dropped files to the panel:', error);
+    }
+    this.recoverDrop(id);
+    return false;
+  }
+  dropIdsFor(message) {
+    return Array.isArray(message.dropIds) ? [...new Set(message.dropIds)].filter(id => this.pendingDrops?.get(id)?.chatId === message.chatId) : [];
+  }
+  recoverDrop(id) {
+    const drop = this.pendingDrops?.get(id);
+    if (!drop || drop.writes) return;
+    this.saveDroppedDraft(drop.chatId, drop.updateDraft);
+    this.pendingDrops.delete(id);
+  }
+  saveDroppedDraft(chatId, updateDraft) {
+    const { chatStore, chatWindowManager } = this.deps;
+    const saved = chatStore.load(chatId);
+    if (!saved || ownedByAnotherHost(saved)) return;
+    const run = chatWindowManager.runs.get(chatId);
+    const chat = { ...(run?.chat || saved) };
+    updateDraft(chat);
+    const updated = chatStore.save(chat);
+    if (run) run.chat = updated;
+  }
+  /** Handles Explorer / editor / tree drops: media, CAD and documents attach like Dolphin; code, folders and projects become @-mentions. */
+  async dropIdeUris({ uris, chatId, uriDropId } = {}) {
+    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    if (!run || !Array.isArray(uris) || !uris.length) return false;
+    const { fileURLToPath } = require('node:url');
+    const ATTACH_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico', 'pdf', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'wav', 'mp3', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov', 'doc', 'docx', 'xls', 'xlsx', 'pptx']);
+    const attach = [];
+    const mention = [];
+    for (const raw of uris) {
+      if (typeof raw !== 'string' || !/^file:/i.test(raw.trim())) continue;
+      let fsPath = '';
+      try { fsPath = fileURLToPath(raw.trim()); } catch {
+        try { const parsed = vscode.Uri.parse(raw.trim()); if (parsed.scheme === 'file') fsPath = parsed.fsPath; } catch { /* ignore */ }
+      }
+      if (!fsPath) continue;
+      let stat = null;
+      try { stat = await fs.promises.stat(fsPath); } catch { /* ignore */ }
+      const ext = path.extname(fsPath).slice(1).toLowerCase();
+      if (stat?.isFile() && ATTACH_EXTS.has(ext)) attach.push(raw.trim());
+      else mention.push(vscode.Uri.file(fsPath));
+    }
+    const attached = !attach.length || await this.attachUris({ uris: attach, chatId: run.chat.id, uriDropId });
+    const mentioned = !mention.length || await this.postMentions(mention, run, uriDropId);
+    return attached && mentioned && attach.length + mention.length === uris.length;
+  }
+  /** Structured snippet from the editor, diagnostics, terminal, or Git diff: lands in the composer's reply bud. */
+  postReplyQuote(quote) {
+    if (!quote?.text) return;
     this.panel.reveal?.(undefined, false);
-    this.panel.webview.postMessage({ type: 'insertMentions', paths });
+    if (this.webviewReady) {
+      this.panel.webview.postMessage({ type: 'addReplyQuote', ...quote });
+    } else {
+      this.pendingQuotes ||= [];
+      this.pendingQuotes.push(quote);
+    }
   }
   /** File links: PDFs use the editor's registered viewer, HTML opens in the browser, source opens at the line. */
-  async openFile(file, line) {
+  async openFile(file, line, { edit = false } = {}) {
     if (typeof file !== 'string' || !file) return;
     // Relative references resolve against this chat's project, searching its folders when the root alone misses.
     const resolved = await resolveFileRef(file, this.deps.workspaceDir);
@@ -2633,6 +3569,14 @@ class ChatWindowHost {
       return;
     }
     const uri = vscode.Uri.file(resolved);
+    try {
+      if (fs.statSync(resolved).isDirectory()) {
+        try { await vscode.commands.executeCommand('revealInExplorer', uri); return; }
+        catch { /* fall through to OS file manager */ }
+        await this.revealFile(resolved);
+        return;
+      }
+    } catch { /* stat race: continue normal open */ }
     // Markdown reads best formatted: the Office Viewer's markdown editor. A line reference wants the text editor.
     if (/\.(md|markdown)$/i.test(uri.fsPath) && !line && vscode.extensions.getExtension('cweijan.vscode-office')) {
       try { await vscode.commands.executeCommand('vscode.openWith', uri, 'cweijan.markdownViewer', vscode.ViewColumn.One); return; }
@@ -2644,31 +3588,167 @@ class ChatWindowHost {
       } catch (error) { vscode.window.showWarningMessage(`Could not open PDF: ${file} (${error.message})`); }
       return;
     }
-    if (/\.html?$/i.test(uri.fsPath) && !line) {
+    if (/\.html?$/i.test(uri.fsPath) && !line && !edit) {
       if (!await vscode.env.openExternal(uri)) vscode.window.showWarningMessage(`Could not open in browser: ${file}`);
+      return;
+    }
+    if (/\.ics$/i.test(uri.fsPath) && !line && !edit) {
+      if (!await vscode.env.openExternal(uri)) vscode.window.showWarningMessage(`Could not open a calendar app for: ${file}`);
+      return;
+    }
+    const ext = path.extname(uri.fsPath).toLowerCase();
+    if (!line && ATTACHMENT_TYPES[ext]?.startsWith('image/') && !CAD_PREVIEW_EXTS.has(ext)) {
+      try {
+        await vscode.commands.executeCommand('vscode.open', uri, vscode.ViewColumn.One);
+      } catch (error) { vscode.window.showWarningMessage(`Could not open image: ${file} (${error.message})`); }
       return;
     }
     const row = Math.max(0, (Number(line) || 1) - 1);
     try {
-      await vscode.window.showTextDocument(uri, { preview: true, viewColumn: vscode.ViewColumn.One, selection: new vscode.Range(row, 0, row, 0) });
+      await vscode.window.showTextDocument(uri, { preview: !edit, viewColumn: vscode.ViewColumn.One, selection: new vscode.Range(row, 0, row, 0) });
     } catch {
       await vscode.commands.executeCommand('vscode.open', uri, vscode.ViewColumn.One); // images and other binaries
     }
   }
-  /** A picture a tool card names (the agent viewed or wrote it): the file as a data URI for the preview. Images only, capped. */
-  async previewFile(file, requestId) {
+  async previewUri(file, stat) {
+    const webview = this.panel?.webview;
+    if (this.panelDisposed || typeof webview?.asWebviewUri !== 'function') return null;
+    const realFile = await fs.promises.realpath(file);
+    const sessionDir = this.deps.sessionDir;
+    const relative = path.relative(sessionDir, realFile);
+    if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+      return webview.asWebviewUri(vscode.Uri.file(realFile)).toString();
+    }
+    if (this.panelDisposed) return null;
+    // Adding a resource root to an open VS Code webview reloads its contents.
+    const key = crypto.createHash('sha256').update(JSON.stringify([realFile, stat.size, stat.mtimeMs, stat.ctimeMs])).digest('hex');
+    this.previewCopies ||= new Map();
+    this.previewDir ||= fs.promises.mkdtemp(path.join(sessionDir, 'preview-'));
+    if (!this.previewCopies.has(key)) {
+      const copy = this.previewDir.then(async dir => {
+        const target = path.join(dir, key + path.extname(realFile));
+        await fs.promises.copyFile(realFile, target, fs.constants.COPYFILE_FICLONE);
+        return target;
+      });
+      this.previewCopies.set(key, copy);
+      void copy.catch(() => this.previewCopies.delete(key));
+    }
+    const target = await this.previewCopies.get(key);
+    return this.panelDisposed ? null : webview.asWebviewUri(vscode.Uri.file(target)).toString();
+  }
+  /** A picture, audio/video clip, PDF, or CSV/TSV table named in chat or a tool card: resolves and serves a preview URI. */
+  async previewFile(file, requestId, officeLayout = false) {
     const reply = (data) => this.panel?.webview.postMessage({ type: 'filePreview', requestId, path: file, ...data });
     try {
       const resolved = typeof file === 'string' && file ? await resolveFileRef(file, this.deps.workspaceDir) : null;
       if (!resolved) return reply({ error: 'File not found' });
       const ext = path.extname(resolved).toLowerCase();
-      const mime = ext === '.ico' ? 'image/x-icon' : ATTACHMENT_TYPES[ext];
-      if (!mime?.startsWith('image/')) return reply({ error: 'Not a picture' });
+      const mime = ext === '.csv' ? 'text/csv'
+        : ext === '.tsv' ? 'text/tab-separated-values'
+          : ATTACHMENT_TYPES[ext] || (TEXT_PREVIEW_EXT.test(ext) ? 'text/plain' : null);
+      if (!mime) return reply({ error: 'Preview not supported' });
       const stat = await fs.promises.stat(resolved);
-      if (stat.size > PREVIEW_MAX_BYTES) return reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
-      const bytes = await fs.promises.readFile(resolved);
-      reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, name: path.basename(resolved), size: stat.size, path: resolved });
+      if (!stat.isFile()) return reply({ error: 'Preview not supported' });
+      const name = path.basename(resolved);
+      const recordPreviewed = (p) => {
+        if (!p) return;
+        const set = this._previewedFiles || (this._previewedFiles = new Set());
+        set.add(p);
+        try { set.add(fs.realpathSync(p)); } catch {}
+      };
+      if (officeLayout) {
+        const pdf = await officePdf(resolved, PREVIEW_MAX_BYTES);
+        return reply({ uri: 'data:application/pdf;base64,' + pdf.toString('base64') });
+      }
+      recordPreviewed(resolved);
+      if (mime.startsWith('image/') && !CAD_PREVIEW_EXTS.has(ext)) {
+        if (stat.size > PREVIEW_MAX_BYTES) return reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
+        const bytes = await fs.promises.readFile(resolved);
+        const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+        return reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, mime, kind: 'image', name, size: stat.size, path: resolved, hash });
+      }
+      if (mime.startsWith('text/')) {
+        const fh = await fs.promises.open(resolved, 'r');
+        let bytes;
+        try {
+          const buffer = Buffer.alloc(Math.min(stat.size, TEXT_PREVIEW_BYTES));
+          const { bytesRead } = await fh.read(buffer);
+          bytes = buffer.subarray(0, bytesRead);
+        } finally { await fh.close(); }
+        const uri = `data:${mime};base64,${bytes.toString('base64')}`;
+        const previewTruncated = stat.size > bytes.length;
+        const preview = { uri, mime, name, size: stat.size, path: resolved, previewTruncated };
+        if (mime === 'text/plain') return reply(preview);
+        const text = bytes.subarray(0, TABLE_SNIPPET_BYTES).toString('utf8');
+        const hash = crypto.createHash('sha256').update(`${stat.size}:${text}`).digest('hex').slice(0, 16);
+        return reply({ ...preview, kind: 'table', hash, text, truncated: stat.size > Math.min(bytes.length, TABLE_SNIPPET_BYTES) });
+      }
+      const kind = mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'pdf' : CAD_PREVIEW_EXTS.has(ext) ? 'cad' : undefined;
+      const tooLarge = () => reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
+      const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
+      if ((officeFormats.has(ext) || CAD_PREVIEW_EXTS.has(ext)) && stat.size > previewLimit) return tooLarge();
+      let servePath = resolved;
+      let convertedFormat = '';
+      if (ext === '.dwg') {
+        try {
+          const cacheDir = path.join(os.tmpdir(), 'clanker-cad-cache');
+          fs.mkdirSync(cacheDir, { recursive: true });
+          const tag = crypto.createHash('sha1').update(`${resolved}:${stat.mtimeMs}:${stat.size}`).digest('hex').slice(0, 14);
+          const dxfOut = path.join(cacheDir, `${tag}.dxf`);
+          if (!fs.existsSync(dxfOut)) {
+            await new Promise((resolve) => {
+              const child = require('node:child_process').spawn('dwg2dxf', ['-o', dxfOut, resolved], { stdio: 'ignore', windowsHide: true });
+              const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(); }, 8000);
+              child.on('error', () => { clearTimeout(timer); resolve(); });
+              child.on('close', () => { clearTimeout(timer); resolve(); });
+            });
+          }
+          if (fs.existsSync(dxfOut) && fs.statSync(dxfOut).size > 32) {
+            servePath = dxfOut;
+            convertedFormat = 'dxf';
+          }
+        } catch {}
+      }
+      let hash = '';
+      if (stat.size <= PREVIEW_MAX_BYTES) {
+        try {
+          const h = crypto.createHash('sha256');
+          await new Promise((resolve) => {
+            const rs = fs.createReadStream(resolved);
+            rs.on('data', (chunk) => h.update(chunk));
+            rs.on('end', () => { hash = h.digest('hex').slice(0, 16); resolve(); });
+            rs.on('error', () => resolve());
+          });
+        } catch {}
+      }
+      const uri = await this.previewUri(servePath, stat);
+      if (uri) {
+        return reply({ uri, mime, kind, name, size: stat.size, path: resolved, ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}) });
+      }
+      if (this.panelDisposed) return;
+      if (stat.size > PREVIEW_MAX_BYTES) return tooLarge();
+      const bytes = await fs.promises.readFile(servePath);
+      if (!hash) hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+      return reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, mime, kind, name, size: stat.size, path: resolved, hash, ...(convertedFormat ? { convertedFormat } : {}) });
     } catch (error) { reply({ error: error.message || 'Could not read the file' }); }
+  }
+  /** Right-click "Reveal in Dolphin / Explorer / Finder": highlights the file in the OS file manager for drag-and-drop. */
+  async revealFile(file) {
+    if (typeof file !== 'string' || !file) return;
+    const resolved = await resolveFileRef(file, this.deps.workspaceDir);
+    const notify = (text, error = false) => this.panel?.webview.postMessage({ type: 'toast', text, error });
+    if (!resolved) { notify(`File not found: ${file}`, true); return; }
+    const uri = vscode.Uri.file(resolved);
+    try {
+      await vscode.commands.executeCommand('revealFileInOS', uri);
+    } catch {
+      try {
+        const isDir = fs.statSync(resolved).isDirectory();
+        await vscode.env.openExternal(vscode.Uri.file(isDir ? resolved : path.dirname(resolved)));
+      } catch (error) {
+        notify(`Could not reveal file: ${error.message}`, true);
+      }
+    }
   }
   /** Right-click on a file badge: its full path as text, or the file itself so the file manager can paste it. */
   async copyFileRef(file, mode) {
@@ -2720,33 +3800,43 @@ class ChatWindowHost {
   }
   async saveAttachment({ name, mime, data, chatId, requestId } = {}) {
     const failed = error => this.panel.webview.postMessage({ type: 'attachmentFailed', chatId, requestId, error });
-    if (typeof data !== 'string' || data.length > 28 * 1024 * 1024) { failed('Attachment is too large or invalid.'); return; }
+    if (typeof data !== 'string') { failed('Invalid attachment data.'); return; }
+    const payload = data.replace(/^data:[^,]+,/, '');
+    const sizeError = `This file exceeds the ${ATTACHMENT_LIMIT_MIB} MiB upload limit.`;
+    if (payload.length > 4 * Math.ceil(MAX_ATTACHMENT_BYTES / 3)) { failed(sizeError); return; }
     const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
     if (!run) { failed('The attachment’s chat is no longer available.'); return; }
     const filename = path.basename(String(name || 'attachment.bin')).replace(/[^a-zA-Z0-9._-]/g, '_');
     const file = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${filename}`);
     try {
-      await fs.promises.writeFile(file, Buffer.from(data.replace(/^data:[^,]+,/, ''), 'base64'));
+      const bytes = Buffer.from(payload, 'base64');
+      if (bytes.length > MAX_ATTACHMENT_BYTES) { failed(sizeError); return; }
+      await fs.promises.writeFile(file, bytes);
       this.panel.webview.postMessage({ type: 'attachmentSaved', chatId: run.chat.id, requestId, attachment: this.attachmentMetadata(file, mime) });
     } catch (error) { failed(`Could not save attachment (${error.message}).`); }
   }
   async pickAttachments({ chatId } = {}) {
     const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
     if (!run) return;
-    const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { 'All files': ['*'], Images: ['png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg'], Documents: ['md', 'json', 'jsonl', 'csv', 'tsv', 'yaml', 'pdf', 'docx', 'xlsx', 'ts', 'js', 'txt', 'log'], 'Audio and video': ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov'] } });
+    const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { 'All files': ['*'], Images: ['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico'], Documents: ['md', 'json', 'jsonl', 'csv', 'tsv', 'yaml', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'ts', 'js', 'txt', 'log'], 'Audio and video': ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov'] } });
     for (const uri of files || []) {
       const filename = path.basename(uri.fsPath).replace(/[^a-zA-Z0-9._-]/g, '_');
       const target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${filename}`);
-      fs.copyFileSync(uri.fsPath, target);
-      this.panel.webview.postMessage({ type: 'attachmentSaved', chatId: run.chat.id, attachment: this.attachmentMetadata(target) });
+      try {
+        await fs.promises.copyFile(uri.fsPath, target);
+        this.panel.webview.postMessage({ type: 'attachmentSaved', chatId: run.chat.id, attachment: this.attachmentMetadata(target) });
+      } catch (error) {
+        this.panel.webview.postMessage({ type: 'attachmentFailed', chatId: run.chat.id, error: `Could not attach ${path.basename(uri.fsPath)} (${error.message}).` });
+      }
     }
   }
   /** Local file URIs dropped or pasted from an OS file manager (e.g. Linux Dolphin/GTK text/uri-list): regular files attach, folders become @-mentions. */
-  async attachUris({ uris, chatId } = {}) {
+  async attachUris({ uris, chatId, uriDropId } = {}) {
     const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
-    if (!run || !Array.isArray(uris) || !uris.length) return;
+    if (!run || !Array.isArray(uris) || !uris.length) return false;
     const { fileURLToPath } = require('node:url');
     const dirs = [];
+    let saved = 0;
     for (const raw of uris) {
       if (typeof raw !== 'string' || !/^file:/i.test(raw.trim())) continue;
       let fsPath = '';
@@ -2758,20 +3848,27 @@ class ChatWindowHost {
       try { stat = await fs.promises.stat(fsPath); } catch { continue; }
       if (stat.isDirectory()) { dirs.push(vscode.Uri.file(fsPath)); continue; }
       if (!stat.isFile()) continue;
-      if (stat.size > 20 * 1024 * 1024) {
-        this.panel.webview.postMessage({ type: 'attachmentFailed', chatId: run.chat.id, error: `${path.basename(fsPath)} is larger than 20 MB.` });
+      const limit = /\.obj$/i.test(fsPath) ? LARGE_OBJ_LIMIT_MIB : ATTACHMENT_LIMIT_MIB;
+      if (stat.size > limit * 1048576) {
+        if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'attachmentFailed', chatId: run.chat.id, uriDropId, error: `${path.basename(fsPath)} exceeds ${limit} MiB.` });
         continue;
       }
       const filename = path.basename(fsPath).replace(/[^a-zA-Z0-9._-]/g, '_');
       const target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${filename}`);
       try {
         await fs.promises.copyFile(fsPath, target);
-        this.panel.webview.postMessage({ type: 'attachmentSaved', chatId: run.chat.id, attachment: this.attachmentMetadata(target) });
       } catch (error) {
-        this.panel.webview.postMessage({ type: 'attachmentFailed', chatId: run.chat.id, error: `Could not attach ${path.basename(fsPath)} (${error.message}).` });
+        if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'attachmentFailed', chatId: run.chat.id, uriDropId, error: `Could not attach ${path.basename(fsPath)} (${error.message}).` });
+        continue;
       }
+      const chatId = run.chat.id;
+      const delivered = await this.postDropResult(chatId, dropId => this.panel.webview.postMessage({ type: 'attachmentSaved', chatId, attachment: this.attachmentMetadata(target), dropId }), chat => {
+        chat.draftAttachments = [...(chat.draftAttachments || []), target];
+      });
+      if (delivered) saved++;
     }
-    if (dirs.length) this.postMentions(dirs);
+    if (dirs.length && await this.postMentions(dirs, run, uriDropId)) saved += dirs.length;
+    return saved === uris.length;
   }
   /** A name the user gave an attached image: the file keeps its timestamp prefix (so names never collide) and its extension. */
   renameAttachment(file, name) {
@@ -2804,21 +3901,35 @@ class ChatWindowHost {
    * overwritten. Re-marking an already marked image starts again from its original and replaces only the flattened copy.
    * Sending no marks puts the original back.
    */
-  saveMarkup({ chatId, path: file, data, markup } = {}) {
+  async saveMarkup({ chatId, path: file, data, markup, source, page, cad } = {}) {
     const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
-    const [safe] = run ? safeAttachmentPaths(run.deps, [file]) : [];
-    if (!safe) return;
-    const previous = readMarkup(safe);
+    if (!run) return;
+    const isChatImage = source === 'chat';
+    const pageNum = Number.isInteger(Number(page)) && Number(page) >= 1 ? Math.round(Number(page)) : undefined;
+    let safe = null;
+    if (isChatImage) {
+      safe = typeof file === 'string' && file ? await resolveFileRef(file, run.deps.workspaceDir || this.deps.workspaceDir) : null;
+      if (!safe || !fs.existsSync(safe)) return;
+    } else {
+      [safe] = safeAttachmentPaths(run.deps, [file]);
+      if (!safe) return;
+    }
+    const previous = isChatImage ? null : readMarkup(safe);
     const original = previous && fs.existsSync(previous.original) ? previous.original : safe;
-    const clean = cleanMarkup(markup);
+    const clean = cleanMarkup({ ...(markup || {}), ...(pageNum ? { page: pageNum } : {}), ...(cad ? { cad } : {}) });
     if (!clean) return;
-    const post = (attachment) => this.panel.webview.postMessage({ type: 'attachmentMarkedUp', chatId: run.chat.id, from: file, attachment });
-    // Earlier composites may still belong to sent messages, drafts or queued turns; retention owns their cleanup.
+    const post = (attachment) => this.panel.webview.postMessage(
+      isChatImage || Boolean(cad)
+        ? { type: 'attachmentSaved', chatId: run.chat.id, attachment }
+        : { type: 'attachmentMarkedUp', chatId: run.chat.id, from: file, attachment },
+    );
     try {
-      if (!clean?.items.length) { post(this.attachmentMetadata(original)); return; }
+      if (!clean?.items.length && !clean?.cad) { if (!isChatImage) post(this.attachmentMetadata(original)); return; }
       if (typeof data !== 'string' || data.length > 40 * 1024 * 1024) return;
-      const base = cleanAttachmentName(path.basename(original)).replace(/\.[^.]+$/, '').replace(/-markup$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'image';
-      const target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${base}-markup.png`);
+      fs.mkdirSync(run.deps.attachmentsDir, { recursive: true });
+      const base = cleanAttachmentName(path.basename(original)).replace(/\.[^.]+$/, '').replace(/-(?:p\d+-|cad-)?(?:markup|edited)$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'image';
+      const suffix = clean.cad ? '-cad-edited' : isChatImage ? `${pageNum ? `-p${pageNum}` : ''}-edited` : '-markup';
+      const target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${base}${suffix}.png`);
       const png = Buffer.from(data.replace(/^data:[^,]+,/, ''), 'base64');
       if (!png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return;
       fs.writeFileSync(target, png);
@@ -2834,13 +3945,35 @@ class ChatWindowHost {
     }
     return null;
   }
-  async downloadAttachment(file, name) {
-    const safe = this.safeReadableAttachmentPath(file);
-    if (!safe) {
-      this.panel?.webview.postMessage({ type: 'notice', text: 'Could not download image: file not found.' });
+  async downloadAttachment(file, name, dataUrl = '') {
+    let rawBytes = null;
+    if (typeof dataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(dataUrl)) {
+      const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      if (b64.length <= 4 * Math.ceil(MAX_ATTACHMENT_BYTES / 3)) rawBytes = Buffer.from(b64, 'base64');
+    }
+    let safe = rawBytes ? null : this.safeReadableAttachmentPath(file);
+    if (!rawBytes && !safe && typeof file === 'string' && file) {
+      const wsDir = this.run?.deps?.workspaceDir || this.deps.workspaceDir;
+      const resolved = await resolveFileRef(file, wsDir);
+      if (resolved && fs.existsSync(resolved)) {
+        let realFile = resolved;
+        try { realFile = fs.realpathSync(resolved); } catch {}
+        let allowed = Boolean(this._previewedFiles?.has(resolved) || this._previewedFiles?.has(realFile));
+        if (!allowed && wsDir) {
+          try {
+            const realWs = fs.realpathSync(wsDir);
+            const rel = path.relative(realWs, realFile);
+            if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) allowed = true;
+          } catch {}
+        }
+        if (allowed) safe = realFile;
+      }
+    }
+    if (!rawBytes && (!safe || !fs.existsSync(safe))) {
+      this.panel?.webview.postMessage({ type: 'notice', text: 'Could not download file: file not found.' });
       return null;
     }
-    const cleanName = cleanAttachmentName(name || path.basename(safe)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const cleanName = cleanAttachmentName(name || (safe ? path.basename(safe) : 'image.png')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
     const downloadsDir = path.join(os.homedir(), 'Downloads');
     const baseDir = this.lastDownloadDir && fs.existsSync(this.lastDownloadDir)
       ? this.lastDownloadDir
@@ -2849,16 +3982,17 @@ class ChatWindowHost {
     const target = await vscode.window.showSaveDialog({
       defaultUri: vscode.Uri.file(path.join(baseDir, cleanName)),
       saveLabel: 'Download',
-      ...(ext ? { filters: { Images: [ext], 'All files': ['*'] } } : {}),
+      ...(ext ? { filters: { [`${ext.toUpperCase()} files`]: [ext], 'All files': ['*'] } } : {}),
     });
     if (!target?.fsPath) return null;
     try {
       this.lastDownloadDir = path.dirname(target.fsPath);
-      await fs.promises.copyFile(safe, target.fsPath);
+      if (rawBytes) await fs.promises.writeFile(target.fsPath, rawBytes);
+      else await fs.promises.copyFile(safe, target.fsPath);
       this.panel?.webview.postMessage({ type: 'attachmentDownloaded', name: path.basename(target.fsPath), path: target.fsPath });
       return target.fsPath;
     } catch (error) {
-      vscode.window.showErrorMessage?.(`Clanker Controller: could not save image (${error.message}).`);
+      vscode.window.showErrorMessage?.(`Clanker Controller: could not save file (${error.message}).`);
       return null;
     }
   }
@@ -2897,10 +4031,11 @@ class ChatWindowHost {
   postMic(message) { this.deps.chatWindowManager.broadcastMic(this, message); }
 
   /** Save only the correction the user accepted; never report a failed write as learned. */
-  async learnVoiceCorrections(original, edited, term, requestId) {
-    if (!learnedTerms(original, edited).includes(term)) return;
+  async learnVoiceCorrections(original, edited, term, requestId, source = '') {
+    const match = learnedCorrections(original, edited, String(source || '')).find((item) => item.term === term);
+    if (!match) return;
     try {
-      voiceDictionary.addTerm(voicePaths(), term, { replaceSpelling: true, source: 'learned', projectId: this.chat.projectId || '' }); // a correction belongs to the project it was made in
+      voiceDictionary.addTerm(voicePaths(), term, { replaceSpelling: true, source: 'learned', projectId: this.chat.projectId || '', alias: match.misheard || '' }); // a correction belongs to the project it was made in
       this.panel.webview.postMessage({ type: 'voiceTermsLearned', terms: [term], requestId });
     } catch (error) {
       this.panel.webview.postMessage({ type: 'voiceDictionaryError', term, requestId, message: `Could not save to voice dictionary: ${error.message}` });
@@ -2983,10 +4118,11 @@ class ChatWindowHost {
       : 'whisper-large-v3-turbo';
     const localModel = cfg.get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
     const ffmpeg = this.deps.voiceCapture.ffmpeg();
-    // P17-ZA: saved spellings bias Whisper's decoding and the cleanup pass repairs toward them.
-    const terms = await voiceVocabulary(this.chat.projectId); // ranked, so only what the models take (voiceDictionary.LIMITS) is used, however long the dictionary is
-    const vocabularyPrompt = voiceDictionary.promptTerms(terms).join(', ');
+    const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
+    const terms = await voiceVocabulary(this.chat.projectId, projectName);
+    const vocabularyPrompt = voiceDictionary.whisperPrompt(terms, { projectName });
     const dictionaryTerms = terms.slice(0, voiceDictionary.LIMITS.cleanupTerms);
+    const aliases = voiceDictionary.learnedAliases(voicePaths(), this.chat.projectId || '');
     const hasCloudCleanup = Boolean(
       groqAccount?.snapshot?.().source
       || process.env.GROQ_API_KEY
@@ -2994,18 +4130,18 @@ class ChatWindowHost {
     );
     const transcribe = provider === 'local'
       ? voiceArchive.withSilenceTrim(
-        (file) => this.deps.localStt.transcribe(file, { modelId: localModel, vocabularyPrompt, ffmpeg }),
+        (file, signal) => this.deps.localStt.transcribe(file, { signal, modelId: localModel, vocabularyPrompt, ffmpeg }),
         { ffmpeg, format: 'wav' },
       )
       : voiceArchive.withSilenceTrim(
-        (file) => transcribeAudio(file, { vocabularyPrompt, model: groqModel }),
+        (file, signal) => transcribeAudio(file, { signal, vocabularyPrompt, model: groqModel }),
         { ffmpeg },
       );
     // In local mode, run optional cloud cleanup only when a Groq or Cloudflare key is already configured;
     // otherwise keep dictation 100% offline with zero API key requirement.
     const clean = (provider === 'local' && !hasCloudCleanup)
       ? async (text) => text
-      : (text, { number, multi }) => cleanDictationPart(text, { dictionaryTerms, ...(multi ? { number } : {}) });
+      : (text, { number, multi }, signal) => cleanDictationPart(text, { signal, projectName, aliases, dictionaryTerms, ...(multi ? { number } : {}) });
     return new voiceArchive.DictationPipeline(dir, {
       transcribe,
       clean,
@@ -3051,17 +4187,23 @@ class ChatWindowHost {
     if (draft.length > POLISH_MAX_CHARS) return fail(`That draft is too long to polish (${draft.length.toLocaleString('en')} of ${POLISH_MAX_CHARS.toLocaleString('en')} characters).`);
     try {
       const [, { cleanDictation }] = await loadVoiceRouterModules();
-      const terms = (await voiceVocabulary(this.chat.projectId)).slice(0, voiceDictionary.LIMITS.cleanupTerms);
-      const polished = await cleanDictation(draft, { dictionaryTerms: terms, written: true });
+      const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
+      const terms = (await voiceVocabulary(this.chat.projectId, projectName)).slice(0, voiceDictionary.LIMITS.cleanupTerms);
+      const aliases = voiceDictionary.learnedAliases(voicePaths(), this.chat.projectId || '');
+      const polished = await cleanDictation(draft, { projectName, aliases, dictionaryTerms: terms, written: true });
       this.panel.webview.postMessage({ type: 'polishResult', requestId, text: polished });
     } catch (error) {
       fail(`Could not polish the prompt: ${error.message}`);
     }
   }
 
-  async pushQuotas() {
-    const quotas = await readQuotas();
-    this.panel.webview.postMessage({ type: 'quotas', quotas });
+  async pushQuotas({ quotas = null, force = false } = {}) {
+    if (this.panelDisposed || (!force && this.panel.visible === false)) return;
+    const next = quotas || await readQuotas();
+    const json = JSON.stringify(next);
+    if (!force && json === this.lastQuotasJson) return;
+    this.lastQuotasJson = json;
+    this.panel.webview.postMessage({ type: 'quotas', quotas: next });
   }
 
   selectModel(modelId) {
@@ -3094,6 +4236,7 @@ class ChatWindowHost {
 
   renderHtml(webview, run = this.run) {
     const initialQueueLoading = this.pendingQueueCount(run);
+    const composerFeaturesUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-features.js'));
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'main.js'));
     const errorReportUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'error-report.js'));
     const logViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'log-viewer.js'));
@@ -3105,7 +4248,10 @@ class ChatWindowHost {
     const chatFindUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat-find.js'));
     const look = appearance();
     const attachmentDocsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-docs.js'));
+    const cadParsersUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-parsers.js'));
+    const cadViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-viewer.js'));
     const attachmentMarkupUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-markup.js'));
+    const inlineMediaUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'inline-media.js'));
     const mascotUri =webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-mascot.js'));
     const iconsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'agent-icons.js'));
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'style.css'));
@@ -3142,7 +4288,7 @@ class ChatWindowHost {
 <html lang="en" data-ui-loading>
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} blob:; img-src ${webview.cspSource} data: blob:; media-src ${webview.cspSource} data: blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; frame-src data: blob:; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} blob:; img-src ${webview.cspSource} data: blob:; media-src ${webview.cspSource} data: blob:;">
 <style>html[data-ui-loading] { background: var(--vscode-editor-background, #111216); } html[data-ui-loading] body { opacity: 0; pointer-events: none; } .startup-error { padding: 16px; font: 13px var(--vscode-font-family, sans-serif); color: var(--vscode-editor-foreground, #ddd); }</style>
 <link rel="stylesheet" href="${katexCssUri}">
 <link rel="stylesheet" href="${styleUri}">
@@ -3167,7 +4313,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
     <div class="composer glass">
       <textarea id="promptInput" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
       <div class="composer-bar">
-      <div class="composer-tools">
+      <div class="composer-tools" role="toolbar" aria-label="Pinned tools. Drag, or Alt+Arrow keys, to reorder">
         <button class="model-picker" id="modelPill" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu">
           <span class="model-picker-icon" aria-hidden="true"></span><span class="model-picker-label"></span>
           <svg class="model-picker-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 10 8 6.5l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -3177,8 +4323,10 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
           <span class="agents-chip-count">0</span>
         </button>
         <button class="perm-chip" id="permBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="permMenu" data-mode="fullAccess"></button>
-      </div>
-      <div class="composer-actions">
+        <button class="plan-chip" id="planBtn" type="button" aria-pressed="false" title="Plan Mode (Shift+Tab): read-only planning before edits">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4h10M3 8h7M3 12h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="m10.5 11.2 1.3 1.3 2.5-2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="plan-chip-label">Plan</span>
+        </button>
         <span class="mic-wrap" id="micWrap">
           <button class="composer-icon-btn polish-btn" id="polishBtn" type="button" title="Polish prompt: restructure what you typed (Ctrl+Z undoes it)" aria-label="Polish prompt">
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -3194,6 +4342,9 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
             </svg>
           </button>
         </span>
+      </div>
+      <div class="composer-tools composer-tools-end" role="toolbar" aria-label="Pinned tools next to send. Drag, or Alt+Arrow keys, to reorder"></div>
+      <div class="composer-actions">
         <button class="composer-icon-btn send-btn" id="sendBtn" title="Send">
           <svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <path d="M2.5 8h10.5M8.5 3.5 13 8l-4.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -3205,9 +4356,10 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   </div>
 
   <script nonce="${nonce}" src="${errorReportUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.CLANKER_APPEARANCE = ${JSON.stringify(look)}; window.CLANKER_GREETING_NAME = ${JSON.stringify(greetingName())}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_APPEARANCE = ${JSON.stringify(look)}; window.CLANKER_GREETING_NAME = ${JSON.stringify(greetingName())}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
+  <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${liquidGlassUri}"></script>
   <script defer nonce="${nonce}" src="${copyTargetsUri}"></script>
   <script defer nonce="${nonce}" src="${toolTargetsUri}"></script>
@@ -3229,10 +4381,15 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${bubbleUri}"></script>
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentPreviewUri}"></script>
+  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576};</script>
+  <script defer nonce="${nonce}" src="${cadParsersUri}"></script>
+<script defer nonce="${nonce}" src="${cadViewerUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentDocsUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentMarkupUri}"></script>
+<script defer nonce="${nonce}" src="${inlineMediaUri}"></script>
 <script defer nonce="${nonce}" src="${logViewerUri}"></script>
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
+<script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
 <script defer nonce="${nonce}" src="${scriptUri}"></script>
   ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
   ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}
@@ -3271,6 +4428,7 @@ function viewAsPanel(view) {
     set title(value) { view.title = String(value).startsWith(APP_TITLE_PREFIX) ? String(value).slice(APP_TITLE_PREFIX.length) : value; },
     set iconPath(_) { /* a view takes its icon from its container */ },
     get active() { return view.visible; },
+    get visible() { return view.visible; },
     reveal: (_column, preserveFocus) => view.show(preserveFocus),
     onDidDispose: (listener) => view.onDidDispose(listener),
     onDidChangeViewState: (listener) => view.onDidChangeVisibility(() => listener({ webviewPanel: panel })),
@@ -3550,6 +4708,35 @@ class ChatWindowManager {
     this.deps.notifyHistory();
   }
 
+  listDeletedChats() {
+    const projectOf = this.deps.projects?.resolver();
+    return (this.deps.chatStore.listDeleted?.(projectOf) || []).map((session) => ({
+      ...session,
+      projectName: this.deps.projects?.get(session.projectId)?.name || (this.deps.projects ? 'Choose project' : null),
+      projectNames: [...new Set([...(session.touchedProjectIds || []), session.projectId])].map((id) => this.deps.projects?.get(id)?.name).filter(Boolean),
+    }));
+  }
+
+  restoreDeletedChat(id) {
+    if (typeof id !== 'string' || !id) return null;
+    const restored = this.deps.chatStore.restoreDeleted?.(id) || null;
+    this.deps.notifyHistory();
+    return restored;
+  }
+
+  purgeDeletedChat(id) {
+    if (typeof id !== 'string' || !id) return false;
+    const removed = this.deps.chatStore.purgeDeleted?.(id) || false;
+    this.deps.notifyHistory();
+    return removed;
+  }
+
+  emptyDeletedChats() {
+    const removed = this.deps.chatStore.emptyTrash?.() || 0;
+    this.deps.notifyHistory();
+    return removed;
+  }
+
   /**
    * The chat in the secondary sidebar (aiChatPanel.chatView): the default home for chats, so they
    * sit beside the code instead of in an editor tab. It shows one chat at a time, remembered per
@@ -3685,8 +4872,15 @@ class ChatWindowManager {
       return true;
     }
     const routingDeps = this.deps.projects ? { ...this.deps, ...this.projectDeps(projectId) } : this.deps;
-    const { agent, modelId } = this.deps.routing ? { agent: 'routing', modelId: targetModel } : selected ? { agent: selected.agent, modelId: selected.id } : await routeBest(text, await readQuotas(), this.deps.cliAccounts?.enabledAgents(),
-      this.deps.chooseAutoModel || ((task, models, quotas) => chooseAutoModel(task, models, quotas, routingDeps)));
+    let destination = { agent: 'routing', modelId: targetModel };
+    if (!this.deps.routing) {
+      const accounts = this.deps.cliAccounts;
+      const favorites = favoriteAgents(accounts?.enabledAgents());
+      const available = selected ? null : await (accounts?.checkAutoAgents(favorites) ?? favorites);
+      destination = selected || await routeBest(text, await readQuotas(), available,
+        this.deps.chooseAutoModel || ((task, models, quotas) => chooseAutoModel(task, models, quotas, routingDeps)));
+    }
+    const { agent, id, modelId = id } = destination;
     const lanesFile = path.join(this.deps.sessionDir, 'routed-chats.json');
     let lanes = {};
     try { lanes = JSON.parse(fs.readFileSync(lanesFile, 'utf8')) || {}; } catch { /* first use */ }
@@ -3708,7 +4902,7 @@ class ChatWindowManager {
   /** Also holds scheduled work while an unanswered deferred question is saved in an unloaded chat. */
   isChatBusy(chatId, scheduled = null) {
     const run = this.runs.get(chatId);
-    return Boolean(run ? (run.turn || run.starting || run.externalCodexTurn || run.waitingQuestion || run.queuePaused || run.authHold || (!scheduled && run.queue.length)) : this.deps.chatStore.load(chatId)?.messages.some(entry => entry.event?.deferred && entry.event.type === 'question_required' && !entry.event.settled));
+    return Boolean(run ? (run.turn || run.starting || run.schedulingReset || run.externalCodexTurn || run.waitingQuestion || run.queuePaused || run.authHold || (!scheduled && run.queue.length)) : scheduledChatHeld(this.deps.chatStore.load(chatId)));
   }
 
   /** A scheduled task bound to a chat (limit-reset "continue"): queued into that chat, false if the chat is gone. */
@@ -3730,7 +4924,8 @@ class ChatWindowManager {
       if (at < 0) run.queueOrder.push(`scheduled:${task.id}`);
       else run.queueOrder.splice(at, 0, `scheduled:${task.id}`);
     }
-    run.enqueue({ id: task.id, text: task.prompt, modelId: task.modelId || chatModelFor(run.chat, task.model)?.id || 'auto', attachments, scheduled: true, queued: true });
+    const modelId = task.model === 'auto' || task.modelId === 'auto' ? 'auto' : (task.modelId || chatModelFor(run.chat, task.model)?.id || 'auto');
+    run.enqueue({ id: task.id, text: task.prompt, modelId, attachments, scheduled: true, queued: true });
     this.deps.notifyHistory();
     return true;
   }
@@ -3874,6 +5069,7 @@ class LauncherViewProvider {
       entries: voiceDictionary.listTerms(paths).map(({ term, enabled, source, project, projectId, uses }) => ({ term, enabled, source, project, projectId: projectId || '', uses: uses || 0 })),
       usage: voiceDictionary.usage(paths),
       suggestions: { add: add.filter((item) => known.has(item.projectId)), share: share.filter((item) => known.has(item.projectId)) },
+      autoScan: voiceAutoScanEnabled(),
       projects, current: this.deps.chatWindowManager.activeHost?.chat?.projectId || '',
       ...extra,
     });
@@ -3969,7 +5165,23 @@ class LauncherViewProvider {
       case 'openSettings': this.showInChat('openSettings'); break;
       case 'openChat': this.deps.chatWindowManager.open(message.id); break;
       case 'deleteChat': this.deps.chatWindowManager.deleteChat(message.id); break;
+      case 'restoreDeletedChat': this.deps.chatWindowManager.restoreDeletedChat(message.id); break;
+      case 'purgeDeletedChat': this.deps.chatWindowManager.purgeDeletedChat(message.id); break;
+      case 'emptyDeletedChats': this.deps.chatWindowManager.emptyDeletedChats(); break;
       case 'renameChat': this.deps.renameChat(message.id, message.title); break;
+      case 'pinChat': void this.deps.chatWindowManager.pinChat(message.id, message.pinned); break;
+      case 'forkChat': {
+        const source = this.deps.chatWindowManager.runs.get(message.id)?.chat || this.deps.chatStore.load(message.id);
+        if (!source) break;
+        const fork = this.deps.chatStore.save({ ...this.deps.chatStore.create(), projectId: source.projectId, forkedFrom: source.id, messages: (source.messages || []).map((entry) => ({ ...entry })) });
+        this.deps.chatWindowManager.open(fork.id);
+        this.postHistory();
+        break;
+      }
+      case 'stopChat': this.deps.chatWindowManager.runs.get(message.id)?.stop(); break;
+      case 'renameChatFolder': void this.deps.chatWindowManager.renameChatFolder(message.id, message.name); break;
+      case 'deleteChatFolder': void this.deps.chatWindowManager.deleteChatFolder(message.id); break;
+      case 'pinChatFolder': void this.deps.chatWindowManager.pinChatFolder(message.id, message.pinned); break;
       case 'requestHistory': this.postHistory(); break;
       case 'requestQuotas': void this.pushQuotas(); break;
       case 'requestApiValue': {
@@ -4002,10 +5214,17 @@ class LauncherViewProvider {
         void this.deps.cliAccounts.check();
         break;
       case 'connectCli': void this.deps.cliAccounts.connect(message.agent); break;
+      case 'submitLoginCode': if (providers.has(message.agent)) this.deps.cliAccounts.submitLoginCode(message.agent, message.code); break;
+      case 'cancelLogin': if (providers.has(message.agent)) this.deps.cliAccounts.cancelLogin(message.agent); break;
+      case 'openLoginLink': { const url = this.deps.cliAccounts.logins.get(message.agent)?.url; if (url) void openSignInPage(url); break; }
+      case 'copyLoginLink': { const url = this.deps.cliAccounts.logins.get(message.agent)?.url; if (url) void vscode.env.clipboard.writeText(url); break; }
       case 'fixCli': if (providers.has(message.agent)) void this.deps.authGate.act(message.agent); break; // the rail's sign-in button: the same fix as the popup's
       case 'connectAllClis': void this.deps.cliAccounts.connectAll(); break;
       case 'removeCli': void this.deps.cliAccounts.remove(message.agent); break;
+      case 'geminiAccount': void this.deps.geminiAccounts.act(message); break;
+      case 'providerAccount': void this.deps.providerAccounts?.[message.agent]?.act(message); break;
       case 'restoreCli': void this.deps.cliAccounts.restore(message.agent); break;
+      case 'verifyAccount': void this.deps.cliAccounts.fix(message.agent); break;
       case 'checkCliConnections': void this.deps.cliAccounts.check(); break;
       case 'completeCliSetup': void this.deps.cliAccounts.complete(); break;
       case 'checkCliUpdates': void this.deps.cliHub.check(); break;
@@ -4015,6 +5234,33 @@ class LauncherViewProvider {
       case 'refreshModels': void this.deps.cliHub.refreshModels(); break;
       case 'toggleFavoriteModel': this.deps.cliHub.toggleFavorite(message.id); break;
       case 'setModelPrompt': this.deps.cliHub.setPrompt(message.model, message.label, message.text); break;
+      case 'setSystemPromptEnabled':
+        if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('systemPromptEnabled', message.enabled, vscode.ConfigurationTarget.Global);
+        break;
+      case 'setSystemPrompt':
+        if (typeof message.text === 'string') {
+          const cleaned = cleanPrompt(message.text);
+          const stored = cleaned === DEFAULT_SYSTEM_PROMPT ? '' : cleaned;
+          void vscode.workspace.getConfiguration('aiChatPanel').update('systemPrompt', stored, vscode.ConfigurationTarget.Global);
+        }
+        break;
+      case 'requestSkills': this.postSkills(); break;
+      case 'toggleFavoriteSkill': this.saveComposerLayout(togglePin(this.getComposerLayout() || normalizeComposerLayout(null), `skill:${String(message.name || '').trim()}`)); break;
+      case 'toggleComposerPin': this.saveComposerLayout(togglePin(this.getComposerLayout() || normalizeComposerLayout(null), String(message.id || ''), typeof message.pinned === 'boolean' ? message.pinned : undefined)); break;
+      case 'setComposerLayout': this.saveComposerLayout(message.layout); break;
+      case 'setQueueHeight': this.saveQueueHeight(message.height); break;
+      case 'setSkillIcon': this.setSkillIcon(message.name, message.icon); break;
+      case 'generateSkillIcon': void this.handleGenerateSkillIcon(message); break;
+      case 'addMcpServerFlow': void this.runAddMcpServerFlow(); break;
+      case 'manageCliExtensions': void this.runManageCliExtensions().catch((error) => log.error('cli-extensions', error)); break;
+      case 'useSkillInChat':
+        if (typeof message.name === 'string' && message.name.trim() && !/[\r\n]/.test(message.name)) this.showInChat('attachSkill', { name: message.name.trim() });
+        break;
+      case 'openSkillFile':
+        if (typeof message.file === 'string' && message.file && fs.existsSync(message.file)) {
+          void vscode.window.showTextDocument(vscode.Uri.file(message.file)).then(undefined, () => {});
+        }
+        break;
       case 'setModelSettings': this.deps.cliHub.setModelSettings(message.id, message.permissionMode); break;
       case 'changeFavoriteModel': this.deps.cliHub.changeFavorite(message.id, message.nextId); break;
       case 'pingClis': void this.pushFleet(true); break;
@@ -4082,25 +5328,37 @@ class LauncherViewProvider {
           break;
         }
         const shim = /\.cmd$/i.test(binary) ? resolveShim(binary) : null;
+        const env = accountEnv('gemini');
         const terminal = vscode.window.createTerminal({
           name: 'Agy /config · Telemetry',
           cwd: this.deps.workspaceDir,
           shellPath: shim?.command || binary,
           shellArgs: shim?.args || [],
+          ...(Object.keys(env).length ? { env } : {}),
           message: 'Type /config and toggle Enable Telemetry, then type /exit (or press Ctrl+D twice) to close.',
         });
         terminal.show(false);
         break;
       }
+      case 'requestResets': this.view?.webview.postMessage({ type: 'resets', credits: this.deps.resetCredits.list() }); break;
+      case 'addReset': this.deps.resetCredits.addManual({ provider: String(message.provider), title: message.title, expiresAt: Number(message.expiresAt) }); this.deps.broadcastResets(); break;
+      case 'removeReset': if (this.deps.resetCredits.remove(String(message.id))) this.deps.broadcastResets(); break;
+      case 'setResetNotifications': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('resetNotifications', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCompletionSound': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('completionSound', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setAppearance': if (message.appearance === 'clanker' || message.appearance === 'halo') void vscode.workspace.getConfiguration('aiChatPanel').update('appearance', message.appearance, vscode.ConfigurationTarget.Global); break;
       case 'setOpenFailedToolCards': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('openFailedToolCards', message.enabled, vscode.ConfigurationTarget.Global); break;
+      case 'setDetailLevel': {
+        setDetailLevelEverywhere(this.deps.chatWindowManager.hosts, message.level);
+        break;
+      }
+      case 'setFlagUnrenderedEvents': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('flagUnrenderedEvents', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setWorkContextIcons': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('workContextIcons', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setChatFolders': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('chatFolders', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCompliance': if (COMPLIANCE_SETTINGS[message.key]) void vscode.workspace.getConfiguration('aiChatPanel').update(COMPLIANCE_SETTINGS[message.key], Boolean(message.value), vscode.ConfigurationTarget.Global); break;
       case 'setRailLimit': if (Object.hasOwn(RAIL_LIMIT_DEFAULTS, message.key) && Number.isInteger(message.value) && message.value >= 0) void vscode.workspace.getConfiguration('aiChatPanel').update(message.key, railLimit(message.key, message.value), vscode.ConfigurationTarget.Global); break;
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
+      case 'setCadUpAxis': if (CAD_UP_AXES.includes(message.axis)) void vscode.workspace.getConfiguration('aiChatPanel').update('cadUpAxis', message.axis, vscode.ConfigurationTarget.Global); break;
       case 'setTimeFormat': {
         if (message.format) {
           void vscode.workspace.getConfiguration('aiChatPanel').update('timeFormat', message.format, vscode.ConfigurationTarget.Global);
@@ -4157,6 +5415,17 @@ class LauncherViewProvider {
       case 'requestVoiceDictionary': void this.postVoiceDictionary(); break;
       case 'voiceDictionaryAdd': case 'voiceDictionaryEdit': case 'voiceDictionaryRemove': case 'voiceDictionaryMove': case 'voiceDictionaryClearScanned': case 'voiceDictionarySuggestion': void this.changeVoiceDictionary(message); break;
       case 'voiceDictionaryScan': void this.scanVoiceDictionary(message); break;
+      case 'voiceDictionarySetAutoScan': {
+        const enabled = Boolean(message.enabled);
+        void vscode.workspace.getConfiguration('aiChatPanel').update('voiceDictionaryAutoScan', enabled, vscode.ConfigurationTarget.Global)
+          .then(async () => {
+            if (enabled) {
+              triggerAutoVoiceScan({ priorityId: this.deps.chatWindowManager.activeHost?.chat?.projectId || '' });
+            }
+            await this.postVoiceDictionary({ autoScan: enabled });
+          });
+        break;
+      }
       case 'voiceDictionaryWithAI': {
         const projectList = (this.deps.chatWindowManager.deps.projects?.list() || []).map((project) => `${project.id}: ${project.name}`).join('; ') || 'none yet';
         this.showInChat('prefillPrompt', { closeSettings: true, text: `Help me edit my dictation dictionary, the spellings speech-to-text should favour. It is the JSON file ${voicePaths().dictionaryFile}: { "version": 2, "terms": [{ "term": "SimTalk", "enabled": true, "addedAt": 0, "projectId": "<project id>", "source": "ai" }], "ignored": [], "pending": {} }. My projects, as id: name, are ${projectList}. Read the file first and keep every entry and field you are not asked to change (entries with "source": "scan" came from a project scan, and "weight" ranks them). A word belongs to one project (set its "projectId") or is shared by every project (leave "projectId" out); shared words get only a small part of each recording's slots, so share only what I use everywhere. A term is one word or short name of at most ${voiceDictionary.MAX_TERM_LENGTH} characters, spelled exactly as it should appear, and appears once per project and once among the shared words, ignoring case. Keep the file under ${voiceDictionary.LIMITS.entries} entries. Clanker ranks the words itself for every recording (recent use, the chat's project), so the order does not matter and there is nothing to prioritise; the fields uses, lastUsedAt, usedIn, shareDismissed and pending are its own bookkeeping, so leave them as they are. Set "enabled": false instead of deleting a word I might want back. Write valid JSON and nothing else to the file. My requested changes: ` });
@@ -4182,6 +5451,11 @@ class LauncherViewProvider {
         }
         break;
       }
+      case 'settingsFileExport': void this.exportSettingsFile(); break;
+      case 'settingsFileEdit': void this.editSettingsFile(); break;
+      case 'settingsFileImport': void this.importSettingsFile(); break;
+      case 'repairClanker': void this.repairClanker(); break;
+      case 'resetClanker': void this.resetClanker(); break;
       case 'openTerminal': {
         const brand = message.brand;
         const agent = message.agentId || 'claude';
@@ -4221,9 +5495,13 @@ class LauncherViewProvider {
       cliTelemetry: cliTelemetryEnabled(),
       confirmExternalLinks: vscode.workspace.getConfiguration('aiChatPanel').get('confirmExternalLinks', false),
       completionSound: vscode.workspace.getConfiguration('aiChatPanel').get('completionSound', true),
+      resetNotifications: vscode.workspace.getConfiguration('aiChatPanel').get('resetNotifications', true),
       workContextIcons: vscode.workspace.getConfiguration('aiChatPanel').get('workContextIcons', false),
       chatFolders: chatFoldersEnabled(),
       openFailedToolCards: openFailedToolCards(),
+      systemPrompt: systemPromptConfig(),
+      detailLevel: detailLevel(),
+      flagUnrenderedEvents: flagUnrenderedEventsEnabled(),
       appearance: appearance(),
       rail: railLimits(),
       sessionWarmup: this.deps.getSessionWarmup?.(),
@@ -4242,11 +5520,340 @@ class LauncherViewProvider {
     } catch (error) { vscode.window.showWarningMessage(error.message); }
   }
 
+  extensionConfig(workspaceDir) {
+    return { workspaceDir, env: { ...process.env, ...accountEnv('codex'), ...accountEnv('copilot') }, geminiHome: accountEnv('gemini').HOME || os.homedir() };
+  }
+
+  activeWorkspaceDir() {
+    const active = this.chatHost || this.deps.chatWindowManager?.activeHost;
+    if (active?.run?.deps?.workspaceDir) return active.run.deps.workspaceDir;
+    const project = active?.chat?.projectId && this.deps.chatWindowManager?.deps?.projects?.get(active.chat.projectId);
+    return project?.root || this.deps.chatWindowManager?.deps?.workspaceDir || this.deps.workspaceDir || '';
+  }
+
+  getSkillPrefs() {
+    return normalizeSkillPrefs(this.deps.skillPrefsStore?.get());
+  }
+
+  saveSkillPrefs(prefs) {
+    const clean = normalizeSkillPrefs(prefs);
+    this.deps.skillPrefsStore?.set(clean);
+    this.broadcastSkills();
+    return clean;
+  }
+
+  broadcastSkills() {
+    const seen = new Set();
+    const push = (pane) => {
+      if (!pane?.view?.webview || seen.has(pane.view.webview)) return;
+      seen.add(pane.view.webview);
+      pane.postSkills();
+    };
+    push(this);
+    for (const host of this.deps.chatWindowManager?.hosts || []) push(host.settingsPane);
+  }
+
+  settingsFileResult(result) { void this.view?.webview.postMessage({ type: 'settingsFileResult', ...result }); }
+
+  /** Export: a copy of the current settings file, wherever the user saves it. */
+  async exportSettingsFile() {
+    const settingsFile = this.deps.settingsFile;
+    if (!settingsFile) return;
+    const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), 'Downloads', 'clanker-settings.json')), saveLabel: 'Export', filters: { 'JSON files': ['json'] } });
+    if (!target?.fsPath) return;
+    try {
+      await fs.promises.writeFile(target.fsPath, settingsFile.text());
+      this.settingsFileResult({ action: 'export', ok: true, path: target.fsPath });
+    } catch (error) { this.settingsFileResult({ action: 'export', ok: false, errors: [`Could not save the file: ${error.message}`] }); }
+  }
+
+  /** Edit: the live file opens in the editor; saving it applies the change. */
+  async editSettingsFile() {
+    const settingsFile = this.deps.settingsFile;
+    if (!settingsFile) return;
+    try {
+      settingsFile.text();
+      await vscode.window.showTextDocument(vscode.Uri.file(settingsFile.file), { preview: false });
+      this.settingsFileResult({ action: 'edit', ok: true, path: settingsFile.file });
+    } catch (error) { this.settingsFileResult({ action: 'edit', ok: false, errors: [`Could not open the file: ${error.message}`] }); }
+  }
+
+  /** Import: the picked file is checked first; one mistake and nothing changes. */
+  async importSettingsFile() {
+    const settingsFile = this.deps.settingsFile;
+    if (!settingsFile) return;
+    const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: 'Import', filters: { 'JSON files': ['json'], 'All files': ['*'] } });
+    const source = picked?.[0]?.fsPath;
+    if (!source) return;
+    let text;
+    try { text = await fs.promises.readFile(source, 'utf8'); } catch (error) { this.settingsFileResult({ action: 'import', ok: false, errors: [`Could not read the file: ${error.message}`] }); return; }
+    this.settingsFileResult({ action: 'import', ...(await settingsFile.applyText(text, { trusted: true, source: 'import' })), path: source });
+  }
+
+  repairResult(result) { void this.view?.webview.postMessage({ type: 'repairResult', ...result }); }
+
+  /** Reload is offered, never forced: a chat may be running in this window. */
+  offerReload(text) {
+    void vscode.window.showInformationMessage(text, 'Reload Window').then((pick) => { if (pick) void vscode.commands.executeCommand('workbench.action.reloadWindow'); });
+  }
+
+  /**
+   * Repair: fix what a crash leaves behind (leftover temp files, dead locks, state files that no longer parse, a damaged
+   * settings file) and look everything up again (CLI paths, CLI status, models). Chats, projects, accounts and setting values are not touched.
+   */
+  async repairClanker() {
+    try {
+      const result = repairStorage(SESSION_DIR);
+      let settingsFileFixed = false;
+      try { settingsFileFixed = Boolean(this.deps.settingsFile?.repair()); } catch (error) { result.failed.push(`clanker-settings.json (${error.code || error.message})`); }
+      refreshBinaries();
+      void this.deps.cliHub?.refreshModels?.();
+      void this.pushFleet(true);
+      const fixed = describeRepair(result, { settingsFileFixed });
+      log.info('repair', fixed.length ? `Repaired: ${fixed.join('; ')}.` : 'Repair found nothing to fix.', result.failed.length ? `Failed: ${result.failed.join('; ')}` : '');
+      this.repairResult({ action: 'repair', ok: result.failed.length === 0, fixed, errors: result.failed });
+      if (result.restored.length || result.movedAside.length || settingsFileFixed) this.offerReload('Clanker Controller repaired damaged files. Reload the window so every part starts clean.');
+    } catch (error) {
+      log.error('repair', 'Repair failed:', error);
+      this.repairResult({ action: 'repair', ok: false, fixed: [], errors: [error.message] });
+    }
+  }
+
+  /** Reset: every Clanker setting and the saved layout (composer pins, queue height) back to its default. Chats, projects and accounts stay. */
+  async resetClanker() {
+    try {
+      const settingsFile = this.deps.settingsFile;
+      if (!settingsFile) throw new Error('The settings file is not available.');
+      const result = await settingsFile.resetAll();
+      this.deps.composerLayoutStore?.set(null);
+      this.saveQueueHeight(null);
+      for (const host of this.deps.chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'composerLayout', layout: this.getComposerLayout() });
+      refreshBinaries();
+      void this.pushFleet(true);
+      log.info('repair', `Reset ${result.applied.length} settings to their defaults; previous values saved in ${result.backup}`);
+      this.repairResult({ action: 'reset', ok: result.ok, fixed: [`reset ${result.applied.length} ${result.applied.length === 1 ? 'setting' : 'settings'} and the saved layout`], backup: path.basename(result.backup), errors: result.errors });
+      this.offerReload('Clanker Controller was reset to its defaults. Reload the window to apply everything.');
+    } catch (error) {
+      log.error('repair', 'Reset failed:', error);
+      this.repairResult({ action: 'reset', ok: false, fixed: [], errors: [error.message] });
+    }
+  }
+
+  /** The composer's pins, shared by every chat window; null without a store (a bare test page shows every control). */
+  getComposerLayout() {
+    const store = this.deps.composerLayoutStore;
+    return store ? normalizeComposerLayout(store.get(), { favorites: this.getSkillPrefs().favorites }) : null;
+  }
+
+  /** The height the user dragged the queue to (px), shared by every chat window; null means automatic. */
+  getQueueHeight() {
+    const px = Math.round(Number(this.deps.queueHeightStore?.get()));
+    return Number.isFinite(px) && px >= 40 && px <= 4000 ? px : null;
+  }
+
+  saveQueueHeight(height) {
+    const store = this.deps.queueHeightStore;
+    if (!store) return;
+    const px = Math.round(Number(height));
+    const clean = height !== null && Number.isFinite(px) && px >= 40 && px <= 4000 ? px : null;
+    store.set(clean);
+    for (const host of this.deps.chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'queueHeight', height: clean });
+  }
+
+  saveComposerLayout(layout) {
+    const store = this.deps.composerLayoutStore;
+    if (!store) return;
+    const before = this.getComposerLayout();
+    const clean = normalizeComposerLayout(layout && typeof layout === 'object' ? { ...before, ...layout } : before);
+    store.set(clean);
+    for (const host of this.deps.chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'composerLayout', layout: clean });
+    // Settings marks the pinned skills, so it hears about a change to them.
+    if (pinnedSkills(before).join('\n') !== pinnedSkills(clean).join('\n') || before.showSkillNames !== clean.showSkillNames) this.broadcastSkills();
+  }
+
+  setSkillIcon(name, icon) {
+    const key = String(name || '').trim();
+    if (!key) return;
+    const prefs = this.getSkillPrefs();
+    const icons = { ...prefs.icons };
+    if (!icon) delete icons[key];
+    else icons[key] = icon;
+    this.saveSkillPrefs({ ...prefs, icons });
+  }
+
+  async handleGenerateSkillIcon(message) {
+    const name = String(message?.name || '').trim();
+    if (!name) return;
+    const groqKey = (await this.deps.groqAccount?.getKey?.()) || process.env.GROQ_API_KEY || '';
+    const result = await generateSkillIcon({
+      skill: { name, description: String(message?.description || '') },
+      groqKey,
+    });
+    if (result?.svg) {
+      this.setSkillIcon(name, { kind: 'svg', svg: result.svg });
+      this.view?.webview.postMessage({ type: 'skillIconGenerated', name, svg: result.svg, source: result.source });
+    }
+  }
+
+  async runAddMcpServerFlow() {
+    const workspaceDir = this.activeWorkspaceDir();
+    const targets = [
+      ...(workspaceDir ? [{ label: 'Workspace (.mcp.json)', description: 'Shared project MCP config (Claude / Antigravity / tools)', id: 'workspace' }] : []),
+      { label: 'Claude Code', description: '~/.claude.json', id: 'claude' },
+      { label: 'Codex', description: '~/.codex/config.toml', id: 'codex' },
+      { label: 'Antigravity (Gemini)', description: '~/.gemini/antigravity-cli/settings.json', id: 'gemini' },
+      { label: 'GitHub Copilot', description: '~/.copilot/mcp-config.json', id: 'copilot' },
+    ];
+    const target = await vscode.window.showQuickPick(targets, { placeHolder: 'Where should this MCP server be added?' });
+    if (!target) return;
+    const name = await vscode.window.showInputBox({ prompt: 'MCP server name', placeHolder: 'e.g. figma, github, postgres' });
+    if (!name?.trim()) return;
+    const transport = await vscode.window.showQuickPick([
+      { label: 'stdio (command)', description: 'Run a local command such as npx or uvx', id: 'stdio' },
+      { label: 'HTTP URL', description: 'Connect to a Streamable HTTP endpoint', id: 'http' },
+      ...(['workspace', 'claude'].includes(target.id) ? [{ label: 'SSE URL', description: 'Connect to a legacy SSE endpoint', id: 'sse' }] : []),
+    ], { placeHolder: 'Choose MCP transport' });
+    if (!transport) return;
+    let command = '';
+    let args = [];
+    let url = '';
+    if (transport.id !== 'stdio') {
+      url = (await vscode.window.showInputBox({ prompt: 'MCP server URL', placeHolder: 'https://mcp.example.com/mcp' })) || '';
+      if (!url.trim()) return;
+    } else {
+      command = (await vscode.window.showInputBox({ prompt: 'Executable name or full path', placeHolder: 'npx' }))?.trim();
+      if (!command) return;
+      const input = await vscode.window.showInputBox({ prompt: 'Arguments as a JSON array', value: '[]', placeHolder: '["-y", "server-package"]',
+        validateInput: value => { try { const a = JSON.parse(value); if (Array.isArray(a) && a.every(v => typeof v === 'string')) return; } catch {} return 'Enter a JSON array of strings.'; } });
+      if (input === undefined) return;
+      args = JSON.parse(input);
+    }
+    try {
+      const added = addMcpServer({ target: target.id, name, transport: transport.id, command, args, url, ...this.extensionConfig(workspaceDir) });
+      this.broadcastSkills();
+      const action = await vscode.window.showInformationMessage(`Added MCP server "${added.name}" to ${path.basename(added.file)}.`, 'Open config');
+      if (action === 'Open config') void vscode.window.showTextDocument(vscode.Uri.file(added.file));
+    } catch (error) {
+      vscode.window.showErrorMessage(`Could not add MCP server: ${error.message}`);
+    }
+  }
+
+  async runManageCliExtensions() {
+    const workspaceDir = this.activeWorkspaceDir();
+    const { mcps, plugins, paths } = discoverCliExtensions(this.extensionConfig(workspaceDir));
+    const runInTerminal = (title, cmd) => {
+      const term = vscode.window.createTerminal({ name: title, cwd: workspaceDir || undefined });
+      term.show(true);
+      term.sendText(cmd, true);
+    };
+    const openConfig = (file, defaultContent = '{}\n') => {
+      if (!file) return;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (!fs.existsSync(file)) fs.writeFileSync(file, defaultContent, 'utf8');
+      void vscode.window.showTextDocument(vscode.Uri.file(file));
+    };
+    const runClaude = async args => {
+      const binary = locate('claude').path;
+      if (!binary) return vscode.window.showWarningMessage('Claude Code is unavailable. Check the CLI connection in Settings.');
+      const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Claude Code · ' + args.slice(0, 2).join(' ') },
+        () => runCli(binary, args, 120000, undefined, '', 'claude', workspaceDir || undefined));
+      const content = (result.stdout + '\n' + result.stderr).trim() || (result.ok ? 'No entries.' : 'Claude Code did not return a result.');
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ content, language: 'plaintext' }), { preview: true });
+    };
+    const manageClaude = async () => {
+      const actions = [
+        ['plugin', 'install'], ['plugin', 'enable'], ['plugin', 'disable'], ['plugin', 'update'],
+        ['plugin', 'uninstall'], ['mcp', 'login'], ['mcp', 'logout'],
+      ];
+      const pick = await vscode.window.showQuickPick(actions.map(args => ({ label: args.join(' '), args })), { title: 'Manage Claude Code plugins and MCP access' });
+      if (!pick) return;
+      const plugin = pick.args[0] === 'plugin';
+      const name = await vscode.window.showInputBox({ prompt: plugin ? 'Plugin name or plugin@marketplace' : 'MCP server name',
+        validateInput: value => /^[a-zA-Z0-9][a-zA-Z0-9._:@-]*$/.test(value) ? undefined : 'Enter a plugin or server identifier.' });
+      if (!name) return;
+      const args = [...pick.args, name];
+      if (plugin) {
+        const scope = await vscode.window.showQuickPick(['user', 'project', 'local'], { title: 'Claude plugin installation scope' });
+        if (!scope) return;
+        args.push('--scope', scope);
+      }
+      if (pick.args[1] === 'uninstall' && await vscode.window.showWarningMessage('Uninstall ' + name + '?', { modal: true }, 'Uninstall') !== 'Uninstall') return;
+      await runClaude(args);
+      this.broadcastSkills();
+    };
+    const runtime = (this.chatHost || this.deps.chatWindowManager?.activeHost)?.run?.claudeExtensions;
+    const items = [
+      { label: '$(add) Add MCP server…', description: 'Claude Code, Codex, Antigravity, Copilot, or workspace', run: () => void this.runAddMcpServerFlow() },
+      { label: 'Claude Code · Manage plugin or MCP access…', description: 'Install, update or toggle a plugin, or authenticate a server', run: manageClaude },
+      { label: 'Claude Code · Check MCP connections', description: 'Query the installed CLI in this chat’s working folder', run: () => runClaude(['mcp', 'list']) },
+      { label: 'Claude Code · List installed plugins', description: 'Show the native plugin inventory, including disabled entries', run: () => runClaude(['plugin', 'list', '--json']) },
+      ...(runtime ? [
+        { label: 'Last Claude session in this chat', kind: vscode.QuickPickItemKind.Separator },
+        ...[...runtime.mcps.map(m => ({ ...m, kind: 'MCP' })), ...runtime.plugins.map(p => ({ ...p, kind: 'plugin' }))].map(item =>
+          ({ label: item.name, description: item.kind + ' · ' + item.status, run: () => runClaude(item.kind === 'MCP' ? ['mcp', 'list'] : ['plugin', 'list', '--json']) })),
+      ] : []),
+      { label: '$(terminal) Codex: MCP CLI', description: 'Runs codex mcp list', run: () => runInTerminal('Codex MCP', 'codex mcp list') },
+      { label: '$(terminal) GitHub Copilot: Plugins CLI', description: 'Runs copilot plugin list', run: () => runInTerminal('Copilot Plugins', 'copilot plugin list') },
+      { label: 'Configured MCP Servers & Plugins', kind: vscode.QuickPickItemKind.Separator },
+      ...mcps.map((m) => ({ label: `$(plug) ${m.name}`, description: `${m.provider} · ${m.transport}`, detail: m.target, run: () => openConfig(m.file) })),
+      ...plugins.map((p) => ({ label: `$(extensions) ${p.name}`, description: `${p.provider} plugin`, detail: p.file, run: () => openConfig(p.file) })),
+      { label: 'Open Provider Config Files', kind: vscode.QuickPickItemKind.Separator },
+      ...(paths.workspaceMcp ? [{ label: '$(file-code) Workspace .mcp.json', description: paths.workspaceMcp, run: () => openConfig(paths.workspaceMcp, '{\n  "mcpServers": {}\n}\n') }] : []),
+      { label: '$(file-code) Claude Code (~/.claude.json)', description: paths.claudeMcp, run: () => openConfig(paths.claudeMcp, '{\n  "mcpServers": {}\n}\n') },
+      { label: '$(file-code) Claude Plugins (~/.claude/settings.json)', description: paths.claudeSettings, run: () => openConfig(paths.claudeSettings, '{\n  "enabledPlugins": {}\n}\n') },
+      { label: '$(file-code) Codex (~/.codex/config.toml)', description: paths.codexConfig, run: () => openConfig(paths.codexConfig, '# Codex MCP configuration\n') },
+      { label: '$(file-code) Antigravity (~/.gemini/antigravity-cli/settings.json)', description: paths.geminiSettings, run: () => openConfig(paths.geminiSettings, '{\n  "mcpServers": {}\n}\n') },
+      { label: '$(file-code) GitHub Copilot (~/.copilot/mcp-config.json)', description: paths.copilotMcp, run: () => openConfig(paths.copilotMcp, '{\n  "mcpServers": {}\n}\n') },
+    ];
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: `MCP servers (${mcps.length}) & plugins (${plugins.length}) across Claude, Codex, Antigravity & Copilot`, matchOnDescription: true, matchOnDetail: true });
+    await picked?.run?.();
+  }
+
+  postSkills() {
+    const workspaceDir = this.activeWorkspaceDir();
+    const bundledDir = path.join(this.extensionUri.fsPath, 'skills');
+    const catalog = discoverSkills({ workspaceDir, bundledDir });
+    const prefs = this.getSkillPrefs();
+    const presets = presetIcons();
+    const pinned = pinnedSkills(this.getComposerLayout() || { pins: prefs.favorites.map((name) => `skill:${name}`) });
+    const favSet = new Set(pinned);
+    const skills = (catalog.skills || []).map((skill) => {
+      const icon = prefs.icons[skill.name] || null;
+      const shown = skillIcon(skill.name, icon, presets);
+      return {
+        ...skill,
+        favorite: favSet.has(skill.name),
+        icon,
+        iconSvg: shown.svg,
+        iconSource: shown.source,
+      };
+    });
+    const byName = new Map(skills.map((s) => [s.name, s]));
+    const favorites = pinned.map((name) => byName.get(name)).filter(Boolean);
+    const { mcps, plugins } = discoverCliExtensions(this.extensionConfig(workspaceDir));
+    const runtime = (this.chatHost || this.deps.chatWindowManager?.activeHost)?.run?.claudeExtensions;
+    for (const [list, loaded] of [[mcps, runtime?.mcps], [plugins, runtime?.plugins]]) {
+      for (const item of loaded || []) {
+        if (!list.some(entry => entry.name === item.name && (entry.provider.startsWith('claude') || entry.provider === 'workspace'))) list.push({ ...item, provider: 'claude' });
+      }
+    }
+    this.view?.webview.postMessage({
+      type: 'skills',
+      ...catalog,
+      skills,
+      favorites,
+      showSkillNames: this.getComposerLayout()?.showSkillNames !== false,
+      presets: PRESET_LIST.map(([id, label]) => ({ id, label, svg: presets[id] || '' })),
+      extensions: { mcps, plugins },
+    });
+  }
+
   postHistory() {
     const enabled = chatFoldersEnabled();
     this.view?.webview.postMessage({
       type: 'history',
       sessions: this.deps.chatWindowManager.listChats(),
+      deletedSessions: this.deps.chatWindowManager.listDeletedChats(),
       folders: enabled ? this.deps.chatWindowManager.listFolders() : [],
       chatFoldersEnabled: enabled,
     });
@@ -4322,11 +5929,13 @@ function railMarkup(buttons) {
     ${buttons.find}
     ${buttons.queue}
     ${buttons.loops}
-    <button class="round-btn" id="settingsBtn" type="button" title="Chat settings" aria-label="Chat settings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <button class="round-btn round-btn-notice" id="settingsBtn" type="button" title="Chat settings" aria-label="Chat settings">
+      <svg class="set-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/>
         <circle cx="12" cy="12" r="3"/>
       </svg>
+      <span class="set-badge" aria-hidden="true">!</span>
+      <span class="upd-pill set-pill" aria-hidden="true"><span class="set-rows"></span></span>
     </button>
     <button class="round-btn round-btn-update" id="updatesBtn" type="button" aria-label="CLI updates" hidden>
       <svg class="upd-icon upd-up" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
@@ -4370,6 +5979,9 @@ function activate(context) {
     storageDir: context.globalStorageUri.fsPath,
     legacyDirs: [process.env.ASTRO_CONTENT_EDITOR_SESSION_DIR, path.join(workspaceDir, 'site', '.astro', 'session'), path.join(workspaceDir, '.astro', 'session')],
   });
+  const repoWikiPath = path.resolve(fs.realpathSync(__dirname), '..', 'docs', 'provider-outputs-wiki.md');
+  unrenderedTracker.configure({ sessionDir: SESSION_DIR, flagInChat: flagUnrenderedEventsEnabled, wikiPath: fs.existsSync(repoWikiPath) ? repoWikiPath : null });
+  context.subscriptions.push({ dispose: () => unrenderedTracker.flush() });
   const recovery = new ChatRecovery(SESSION_DIR);
   const chatStore = new ChatStore(SESSION_DIR, recovery);
   chatStore.seedRecovery();
@@ -4378,8 +5990,67 @@ function activate(context) {
   const workspaceProjects = (vscode.workspace.workspaceFolders || []).filter(folder => fs.existsSync(folder.uri.fsPath)).map(folder => projects.add(folder.name, folder.uri.fsPath));
   const rememberedProject = context.workspaceState.get('selectedProjectId');
   const defaultProjectId = projects.get(rememberedProject)?.id || workspaceProjects[0]?.id || null;
+  const geminiAccounts = new GeminiAccounts({
+    store: { get: () => context.globalState.get('geminiAccounts'), set: (value) => context.globalState.update('geminiAccounts', value) },
+    root: path.join(context.globalStorageUri.fsPath, 'gemini-accounts'),
+    onChange: () => cliAccounts?.push(),
+    onSwitch: async (kind, account) => {
+      resetQuotaConnection(account);
+      if (kind === 'add') {
+        republishQuotas();
+        await cliAccounts.accountChanged('gemini', { signedOut: true });
+        if (geminiAccounts.active === account) await cliAccounts.connect('gemini', { force: true });
+        return;
+      }
+      refreshQuotas();
+      const usage = Promise.race([readQuotas(), new Promise((resolve) => setTimeout(resolve, 30_000))]);
+      await cliAccounts.accountChanged('gemini');
+      if (cliAccounts.auth.gemini === 'signin') return;
+      await usage;
+      refreshQuotas();
+    },
+  });
+  setGeminiAccounts(geminiAccounts);
+  const disposeIdleCodexServers = () => {
+    const engines = [...(chatWindowManager?.runs.values() || [])].map((run) => run.streamEngine).concat(watchdog?.engine).filter(Boolean);
+    for (const engine of engines) {
+      if (engine.codexServer && !engine.codexActive) {
+        engine.codexServer.dispose();
+        engine.codexServer = null;
+        engine.codexServerAccount = null;
+        engine.codexThreadId = null;
+      }
+    }
+  };
+  const codexAccounts = new CodexAccounts({
+    store: { get: () => context.globalState.get('codexAccounts'), set: (value) => context.globalState.update('codexAccounts', value) },
+    root: path.join(context.globalStorageUri.fsPath, 'codex-accounts'),
+    onChange: () => cliAccounts?.push(),
+    onSwitch: async (kind, account) => {
+      disposeIdleCodexServers();
+      refreshQuotas();
+      await cliAccounts.accountChanged('codex');
+      if (kind === 'add' && codexAccounts.active === account) await cliAccounts.connect('codex', { force: true });
+      refreshQuotas();
+    },
+  });
+  const copilotAccounts = new CopilotAccounts({
+    store: { get: () => context.globalState.get('copilotAccounts'), set: (value) => context.globalState.update('copilotAccounts', value) },
+    root: path.join(context.globalStorageUri.fsPath, 'copilot-accounts'),
+    onChange: () => cliAccounts?.push(),
+    onSwitch: async (kind, account) => {
+      resetCopilotUsageCache();
+      refreshQuotas();
+      await cliAccounts.accountChanged('copilot');
+      if (kind === 'add' && copilotAccounts.active === account) await cliAccounts.connect('copilot', { force: true });
+      refreshQuotas();
+    },
+  });
+  setAccountManager('codex', codexAccounts);
+  setAccountManager('copilot', copilotAccounts);
+  const providerAccounts = { gemini: geminiAccounts, codex: codexAccounts, copilot: copilotAccounts };
   const cliAccounts = new CliAccounts({
-    vscode, cwd: workspaceDir,
+    vscode, cwd: workspaceDir, profiles: providerAccounts,
     store: { get: () => context.globalState.get('cliConnections'), set: (value) => context.globalState.update('cliConnections', value) },
     existingUser: Boolean(context.globalState.get('discoveredModels', []).length || context.globalState.get('favoriteModels', []).length || chatStore.list().length),
     broadcast: (message) => {
@@ -4391,6 +6062,18 @@ function activate(context) {
       if (!cliHub.modelsBusy) cliHub.ready = cliHub.refreshModels();
       return cliHub.ready;
     },
+    // The CLI opens the sign-in page itself; with "ask before opening external links" on, Clanker asks before it starts.
+    confirmOpen: async (agent) => !vscode.workspace.getConfiguration('aiChatPanel').get('confirmExternalLinks', false)
+      || await vscode.window.showInformationMessage(`Open the ${providers.get(agent)?.accountName || agent} sign-in page in your browser?`, { modal: true, detail: 'You sign in there, then paste the code it shows into Clanker\'s Settings.' }, 'Open') === 'Open',
+    onLoginShown: () => {
+      const target = chatWindowManager?.activeHost || [...(chatWindowManager?.hosts || [])][0];
+      if (target) void target.panel.webview.postMessage({ type: 'loginWaiting' });
+      else launcher?.showInChat('loginWaiting');
+    },
+    onSignedIn: (agent) => {
+      if (agent === 'gemini') resetQuotaConnection(geminiAccounts.active, { force: true });
+      refreshQuotas();
+    },
   });
   context.subscriptions.push(cliAccounts,
     vscode.window.onDidCloseTerminal((terminal) => cliAccounts.terminalClosed(terminal)),
@@ -4399,6 +6082,9 @@ function activate(context) {
     }),
   );
   const voiceCapture = new VoiceCapture();
+  const voiceConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
+  const chooseMic = () => { voiceCapture.setPreferred(voiceConfig().get('voiceMicDevice', '')); void voiceCapture.warm(); }; // probe early in parallel with activate(), not on the first F9/click
+  chooseMic();
   const attachmentsDir = path.join(SESSION_DIR, 'attachments');
   fs.mkdirSync(attachmentsDir, { recursive: true });
   const voiceDir = path.join(SESSION_DIR, 'voice'); // every dictation's audio and transcripts, kept 7 days (lib/voice-archive.js)
@@ -4411,6 +6097,8 @@ function activate(context) {
   const sweepVoice = () => {
     const removed = voiceArchive.sweepVoiceArchive(voiceDir);
     if (removed.recordings) console.log(`[ai-chat-panel] voice archive: removed ${removed.recordings} recordings older than 7 days (${(removed.bytes / 1048576).toFixed(1)} MB)`);
+    const expiredChats = chatStore.pruneDeleted();
+    if (expiredChats) console.log(`[ai-chat-panel] chat trash: permanently removed ${expiredChats} chat${expiredChats === 1 ? '' : 's'} older than 7 days`);
   };
   setTimeout(sweepVoice, 60000).unref?.();
   setInterval(sweepVoice, 6 * 60 * 60 * 1000).unref?.(); // IDE windows stay open for days
@@ -4460,16 +6148,42 @@ function activate(context) {
     if (dispatch === true) void watchdog.tick();
   }
 
+  // Usage resets held across providers: Codex's and Antigravity's are synced from each quota read, the rest are added by hand.
+  const resetCredits = new ResetCredits({ store: { get: () => context.globalState.get('resetCredits'), set: (state) => void context.globalState.update('resetCredits', state) } });
+  const broadcastResets = () => {
+    const message = { type: 'resets', credits: resetCredits.list() };
+    void launcher?.view?.webview.postMessage(message);
+    for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage(message);
+  };
+  const remindAboutResets = (quotas) => {
+    if (vscode.workspace.getConfiguration('aiChatPanel').get('resetNotifications', true) === false) return;
+    const alerts = resetCredits.takeAlerts(quotas);
+    if (!alerts.length) return;
+    void vscode.window.showInformationMessage(`Clanker Controller: ${alerts.map((alert) => alert.text).join(' ')}`, 'Show resets', 'Turn off reminders').then((choice) => {
+      if (choice === 'Show resets') launcher?.showInChat('openSettings', { tab: 'usage' });
+      else if (choice === 'Turn off reminders') void vscode.workspace.getConfiguration('aiChatPanel').update('resetNotifications', false, vscode.ConfigurationTarget.Global);
+    });
+  };
+
   // P16-M: quota poll -> launcher gauges and chat headers, live.
-  context.subscriptions.push(onDidChangeQuotas((quotas) => {
+  context.subscriptions.push(onDidChangeQuotas((quotas, raw) => {
     void launcher?.pushQuotas(quotas);
-    for (const host of chatWindowManager?.hosts || []) host.panel.webview.postMessage({ type: 'quotas', quotas });
+    for (const run of chatWindowManager?.runs?.values() || []) run.usageChanged(quotas); // a queue waiting for usage routes again
+    for (const [agent, since] of cliAccounts.usagePending) {
+      const freshLive = (raw?.polledAt || 0) >= since
+        && typeof raw?.[agent]?.remaining === 'number'
+        && (agent !== 'gemini' || raw.antigravityAccount === geminiAccounts.active);
+      if (freshLive) cliAccounts.usageArrived(agent);
+    }
+    for (const host of chatWindowManager?.hosts || []) void host.pushQuotas({ quotas });
+    if (['codex', 'antigravity'].map((provider) => resetCredits.sync(provider, quotas.resetCredits?.[provider])).includes(true)) broadcastResets();
+    remindAboutResets(quotas);
   }));
 
   let watchdog;
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, defaultProjectId, cliAccounts, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: () => void watchdog?.tick(), renameChat, getEditorTheme: () => editorTheme, notify, notifyHistory, onTelegramEvent, keepAwake,
-    authGate,
+    sessionManager, chatStore, projects, defaultProjectId, cliAccounts, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: () => void watchdog?.tick(), renameChat, getEditorTheme: () => editorTheme, notify, notifyHistory, onTelegramEvent, keepAwake,
+    authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
     setScheduleMode: (mode) => { if (['reset', 'timer', 'calendar'].includes(mode)) void context.globalState.update('scheduleMode', mode); },
@@ -4489,6 +6203,23 @@ function activate(context) {
   context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('aiChatPanel.chatWindow', {
     async deserializeWebviewPanel(panel, state) { chatWindowManager.restore(panel, state?.chatId || null); },
   }));
+  // Linux: bind the dictation socket early so F9 works right after VS Code restarts.
+  try { require('./lib/dictate-socket').publishScript(); } catch { /* the shortcut script is optional */ }
+  const dictateHandlers = createHotkeyHandlers({
+    mode: () => 'toggle',
+    isRecording: () => voiceCapture.isRecording(),
+    begin: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
+    finish: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
+    cancel: () => chatWindowManager.getOrCreateActive().handleMicCancel(),
+  });
+  const dictateSocket = new DictateSocket({
+    commands: { toggle: () => dictateHandlers.onDown() },
+    onError: (reason) => console.warn(`Clanker Controller: the dictation socket failed (${reason}).`),
+  });
+  dictateSocket.start();
+  context.subscriptions.push({ dispose: () => dictateSocket.stop() }, vscode.window.onDidChangeWindowState((state) => { if (state.focused) dictateSocket.touch(); }));
+  // Warm the ESM transcription/cleanup modules once startup settles so the first short dictation pays zero cold import lag.
+  setTimeout(() => { void loadVoiceRouterModules().catch(() => {}); }, 1500).unref?.();
   let telegram = null;
   const tunnelStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, -2);
   // Off unless `aiChatPanel.showStatusBar` is on (Chat Settings > General has the switch).
@@ -4514,12 +6245,20 @@ function activate(context) {
         void host.settingsPane?.pushFleet();
       }
     }
+    if (event.affectsConfiguration('aiChatPanel.cadUpAxis')) {
+      const axis = cadUpAxis();
+      for (const host of chatWindowManager?.hosts || []) {
+        host.panel.webview.postMessage({ type: 'cadUpAxis', axis });
+        void host.settingsPane?.pushFleet();
+      }
+      void launcher?.pushFleet();
+    }
     if (event.affectsConfiguration('aiChatPanel.sessionWarmup')) {
       void sessionWarmup.tick();
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
-    if (event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks')) {
+    if (event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents')) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
@@ -4575,7 +6314,20 @@ function activate(context) {
     launcher?.postHistory();
     for (const host of chatWindowManager?.hosts || []) host.postHistory();
   }
-  watchdog = new SchedulerWatchdog({ queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task), isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task), getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || chatStore.load(id)?.turnQueue || {}, authGate });
+  watchdog = new SchedulerWatchdog({
+    queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task), isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task), getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || chatStore.load(id)?.turnQueue || {}, authGate,
+    chooseAutoTask: async (task, quotas, enabled) => {
+      const candidates = MODEL_CATALOG.filter((entry) => enabled.includes(entry.agent));
+      if (routing?.router && candidates.length) {
+        const attachments = (task.attachments || []).map((a) => a.absolutePath || a.relativePath);
+        const decision = await routing.router.route({ prompt: continuedPrompt(task.chatId && chatStore.load(task.chatId)?.messages, task.prompt), project: task.projectId || workspaceDir, stack: projectStack(task.workspaceDir || workspaceDir), language: vscode.env.language, recent_work: [], screenshot: routedImages(attachments).length > 0, attachments }, candidates, quotas);
+        const picked = modelOption(decision.pick);
+        if (picked) return { agent: picked.agent, modelId: picked.id };
+      }
+      return routeBest(task.prompt, quotas, enabled);
+    },
+  });
+  const waitForCliUpdate = agent => cliHub.pendingUpdate(agent);
   const warmupConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const warmupChanged = () => { void launcher?.pushFleet(); for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet(); };
   const cloudWarmup = new CloudWarmup({ context, vscode, models: () => AVAILABLE_MODELS, locate: agent => locate(agent).path || '',
@@ -4587,6 +6339,7 @@ function activate(context) {
     models: () => AVAILABLE_MODELS, agents: () => cliAccounts.enabledAgents().filter(agent => !cloudWarmup.owns(agent)), locate: (agent) => locate(agent).path || '', readQuotas, record: (_agent, windows) => recordClaudeUsage(windows),
     subscription: (agent) => subscriptionBilled(agent),
     hasScheduled: async (agent) => cloudWarmup.coolingDown(agent) || Boolean(cliHub.updating[agent]) || (await schedulerQueue.getQueue()).some((task) => task.status === 'pending' && task.model === agent && task.dispatchTrigger === 'quota-reset'),
+    waitForUpdate: waitForCliUpdate,
     store: { get: () => context.globalState.get('sessionWarmup', {}), set: (value) => context.globalState.update('sessionWarmup', value) },
     onChange: () => { void launcher?.pushFleet(); for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet(); },
   });
@@ -4766,6 +6519,7 @@ function activate(context) {
     },
     timeFormat: vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h'),
     antigravityRing: antigravityRing(),
+    cadUpAxis: cadUpAxis(),
     chatNames: chatNameSource(),
     permissionMode: getPermissionMode(),
   });
@@ -4778,7 +6532,7 @@ function activate(context) {
     autoUpdateEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', true),
     autoUpdateAppsEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateApps', false),
     checkAppsImpl: checkDesktopApps,
-    isBusy: agent => watchdog.running || Boolean(watchdog.activeTaskId) || sessionWarmup.busy
+    isBusy: agent => watchdog.activeAgent === agent || sessionWarmup.activeAgent === agent
       || Boolean(investigations.manager?.actives.size)
       || providerBusy(agent, { runs: chatWindowManager.runs.values(), hosts: chatWindowManager.hosts }),
     beforeUpdate: async agent => {
@@ -4820,7 +6574,8 @@ function activate(context) {
   // What the headless runner cannot read from VS Code's settings: written whenever it could have changed.
   const publishRunnerSettings = () => {
     try {
-      headlessRunner.publishSettings({ sessionDir: SESSION_DIR, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched,
+      const sp = systemPromptConfig();
+      headlessRunner.publishSettings({ sessionDir: SESSION_DIR, recoveryDir: recovery.dir, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), systemPromptEnabled: sp.enabled, systemPrompt: sp.text, modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched, favorites: MODEL_CATALOG,
         cliTelemetry: cliTelemetryEnabled(), enabledAgents: providers.ids().filter((agent) => cliAccounts.isEnabled(agent) !== false) });
       runDueCli.publishLauncher();
     } catch { /* the runner is optional */ }
@@ -4832,8 +6587,8 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => clearInterval(runnerTimer) });
   cliHub.ready = cliHub.refreshModels();
   chatWindowManager.deps.ensureModels = () => cliHub.ready;
-  chatWindowManager.deps.waitForCliUpdate = agent => cliHub.updatePromises.get(agent);
-  watchdog.waitForCliUpdate = chatWindowManager.deps.waitForCliUpdate;
+  chatWindowManager.deps.waitForCliUpdate = waitForCliUpdate;
+  watchdog.waitForCliUpdate = waitForCliUpdate;
   // Linux: keep the editor alive through a memory shortage (lib/oom-guard.js). Work = a turn running, starting or waiting in a
   // chat's queue, background agents, a scheduled task, or a loop; while there is any, other desktop apps are killed first.
   const oomGuard = new OomGuard({
@@ -4877,7 +6632,6 @@ function activate(context) {
   const installedVersionTimer = setInterval(() => void cliHub.refreshInstalled(), 60000);
   context.subscriptions.push({ dispose: () => { clearInterval(updateTimer); clearInterval(autoUpdateTimer); clearInterval(installedVersionTimer); } });
   // Dictation (Settings > Voice): the Groq key and its usage, and the global hotkey that starts and stops recording.
-  const voiceConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const hotkeyMode = () => (voiceConfig().get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle');
   // The hotkey starts and ends dictation in the window used last (ChatWindowManager.setActive), never a fixed one.
   const voiceHotkey = new VoiceHotkey({
@@ -4913,32 +6667,18 @@ function activate(context) {
     secrets: context.secrets,
     store: { get: () => context.globalState.get('groqUsage', null), set: (usage) => void context.globalState.update('groqUsage', usage) },
     loadEnv: loadVoiceRouterEnv,
-    onChange: broadcastVoice,
+    onChange: () => { broadcastVoice(); routing.notifyChange(); },
   });
-  void groqAccount.init();
+  routing.attachGroqAccount(groqAccount);
+  void groqAccount.init().then(() => routing.notifyChange());
   voiceHotkey.start(voiceConfig().get('voiceHotkey', ''));
-  // Linux: a desktop shortcut runs ~/.clanker/clanker-dictate (published below), which toggles dictation through this socket.
-  try { require('./lib/dictate-socket').publishScript(); } catch { /* the shortcut script is optional */ }
-  const dictateHandlers = createHotkeyHandlers({
-    mode: () => 'toggle',
-    isRecording: () => voiceCapture.isRecording(),
-    begin: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
-    finish: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
-    cancel: () => chatWindowManager.getOrCreateActive().handleMicCancel(),
-  });
-  const dictateSocket = new DictateSocket({
-    commands: { toggle: () => dictateHandlers.onDown() },
-    onError: (reason) => console.warn(`Clanker Controller: the dictation socket failed (${reason}).`),
-  });
-  dictateSocket.start();
-  context.subscriptions.push({ dispose: () => dictateSocket.stop() }, vscode.window.onDidChangeWindowState((state) => { if (state.focused) dictateSocket.touch(); }));
   const describeRecording = (recording) => `${recording.name} · ${Math.max(1, Math.round(recording.seconds / 60))} min · ${recording.status}`;
   async function recoverVoiceRecording(dir) {
     if (voiceCapture.isRecording()) { void vscode.window.showWarningMessage('Stop the current dictation first.'); return; }
     if (!dir) {
       const recordings = voiceArchive.listRecordings(voiceDir).filter((recording) => recording.segments);
       if (!recordings.length) { void vscode.window.showInformationMessage('No voice recordings from the last 7 days.'); return; }
-      const pick = await vscode.window.showQuickPick(recordings.map((recording) => ({ label: recording.name, description: `${Math.max(1, Math.round(recording.seconds / 60))} min · ${recording.status}`, detail: recording.needsAttention ? 'Not fully transcribed' : 'Done; picking it puts the text in the chat again', recording })), { placeHolder: 'Which voice recording should go into the chat?' });
+      const pick = await vscode.window.showQuickPick(recordings.map((recording) => ({ label: recording.name, description: `${Math.max(1, Math.round(recording.seconds / 60))} min · ${recording.status}`, detail: recording.needsAttention ? (recording.meta.cleanupFailed ? 'Retry transcript cleanup' : 'Retry transcription') : 'Done; picking it puts the text in the chat again', recording })), { placeHolder: 'Which voice recording should go into the chat?' });
       if (!pick) return;
       dir = pick.recording.dir;
     }
@@ -4948,17 +6688,15 @@ function activate(context) {
   }
   // A recording that never got its text (the IDE closed, the network was down) is offered once, 20 s after start.
   setTimeout(() => {
-    const pending = voiceArchive.listRecordings(voiceDir).filter((recording) => recording.needsAttention && !recording.meta.noticed && !(voiceCapture.isRecording() && recording.status === 'recording'));
+    const pending = voiceArchive.listRecordings(voiceDir).filter((recording) => recording.needsAttention && !recording.meta.noticed && !(voiceCapture.isRecording() && recording.dir === voiceCapture.dir));
     if (!pending.length) return;
     for (const recording of pending) voiceArchive.updateMeta(recording.dir, { noticed: true });
-    const text = pending.length === 1 ? `A voice recording was never fully transcribed (${describeRecording(pending[0])}). The audio is kept for 7 days.` : `${pending.length} voice recordings were never fully transcribed. The audio is kept for 7 days.`;
-    void vscode.window.showInformationMessage(text, 'Transcribe newest', 'Open folder').then((choice) => {
-      if (choice === 'Transcribe newest') void recoverVoiceRecording(pending[0].dir);
+    const text = pending.length === 1 ? `A voice recording needs recovery (${describeRecording(pending[0])}). The audio is kept for 7 days.` : `${pending.length} voice recordings need recovery. The audio is kept for 7 days.`;
+    void vscode.window.showInformationMessage(text, 'Recover newest', 'Open folder').then((choice) => {
+      if (choice === 'Recover newest') void recoverVoiceRecording(pending[0].dir);
       else if (choice === 'Open folder') void vscode.commands.executeCommand('aiChatPanel.openVoiceRecordings');
     });
   }, 20000).unref?.();
-  const chooseMic = () => { voiceCapture.setPreferred(voiceConfig().get('voiceMicDevice', '')); void voiceCapture.warm(); }; // the probe runs now, not on the first click
-  chooseMic();
   context.subscriptions.push(
     { dispose: () => { void voiceCapture.dispose(); } },
     { dispose: () => voiceHotkey.stop() },
@@ -4967,14 +6705,55 @@ function activate(context) {
       if (event.affectsConfiguration('aiChatPanel.voiceMicDevice')) chooseMic();
       if (event.affectsConfiguration('aiChatPanel.appearance')) for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'appearance', appearance: appearance() });
       if (event.affectsConfiguration('aiChatPanel.openFailedToolCards')) for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'toolPrefs', openFailed: openFailedToolCards() });
+      if (event.affectsConfiguration('aiChatPanel.systemPromptEnabled') || event.affectsConfiguration('aiChatPanel.systemPrompt')) {
+        void launcher?.pushFleet();
+        for (const host of chatWindowManager.hosts) void host.settingsPane?.pushFleet();
+      }
+      if (event.affectsConfiguration('aiChatPanel.detailLevel')) {
+        const lvl = detailLevel();
+        for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'detailLevel', level: lvl });
+        void launcher.sendFleet(false);
+      }
       if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceGroqModel', 'voiceLocalModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) broadcastVoice();
     }),
   );
+  // Clanker's settings as one plain JSON file in the session folder: edits apply live, no restart.
+  const broadcastSettingsFile = (result) => {
+    const seen = new Set();
+    for (const pane of [launcher, ...(chatWindowManager?.hosts || []).map((host) => host.settingsPane)]) {
+      const webview = pane?.view?.webview;
+      if (!webview || seen.has(webview)) continue;
+      seen.add(webview);
+      void webview.postMessage({ type: 'settingsFileResult', ...result });
+    }
+  };
+  const settingsFile = createSettingsFile({
+    dir: SESSION_DIR,
+    schema: settingsSchemaFrom(context.extension.packageJSON),
+    get: (key) => vscode.workspace.getConfiguration('aiChatPanel').get(key.slice('aiChatPanel.'.length)),
+    set: (key, value) => Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update(key.slice('aiChatPanel.'.length), value, vscode.ConfigurationTarget.Global)),
+    onResult: broadcastSettingsFile,
+    log: (message) => log.info('settings file', message),
+  });
+  settingsFile.start();
+  settingsFileHint = `Clanker settings: ${settingsFile.file} holds Clanker Controller's settings as JSON ("aiChatPanel.*" keys; allowed values in ${path.join(SESSION_DIR, SETTINGS_SCHEMA_FILE)}). When a user reports a problem that one of these settings fixes, edit the value there: it applies at once, no reload. A null value resets a key. permissionMode and verifyCommand can only be changed by the user.`;
+  let settingsFileTimer;
+  context.subscriptions.push(
+    { dispose: () => { clearTimeout(settingsFileTimer); settingsFile.dispose(); } },
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (!event.affectsConfiguration('aiChatPanel')) return;
+      clearTimeout(settingsFileTimer);
+      settingsFileTimer = setTimeout(() => settingsFile.sync(), 150);
+    }),
+  );
   const launcherDeps = {
-    groqAccount, localStt, getVoice: voiceState, listMicDevices: () => voiceCapture.probe(), routing, cloudWarmup,
-    cliHub, cliAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
+    settingsFile, groqAccount, resetCredits, broadcastResets, localStt, getVoice: voiceState, listMicDevices: () => voiceCapture.probe(), routing, cloudWarmup,
+    cliHub, cliAccounts, geminiAccounts, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(),
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
+    skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void context.globalState.update('skillPrefs', value) },
+    queueHeightStore: { get: () => context.globalState.get('queueHeight', null), set: (value) => void context.globalState.update('queueHeight', value) },
+    composerLayoutStore: { get: () => context.globalState.get('composerLayout', null), set: (value) => void context.globalState.update('composerLayout', value) },
   };
   launcher = new LauncherViewProvider(context.extensionUri, launcherDeps);
   chatWindowManager.launcherDeps = launcherDeps; // the chat windows' Chat Settings popup runs on the same handlers
@@ -4988,8 +6767,56 @@ function activate(context) {
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }
+  // Passive project dictionary auto-scan: initial scan on startup (or toggle-on/project switch), then occasional refresh.
+  const runAutoVoiceScan = async ({ priorityId = '' } = {}) => {
+    if (!voiceAutoScanEnabled() || voiceScanActive) return;
+    const paths = voicePaths();
+    const due = voiceDictionary.projectsNeedingScan(paths, projects.list(), { priorityId });
+    if (!due.length) return;
+    voiceScanActive = true;
+    try {
+      await scanProjects(due, { paths });
+      launcher.refreshVoiceDictionary();
+    } catch (error) {
+      log.debug('voice-scan', 'Background dictionary scan failed:', error);
+    } finally {
+      voiceScanActive = false;
+    }
+  };
+  let autoScanDelayTimer = null;
+  triggerAutoVoiceScan = (opts = {}) => {
+    clearTimeout(autoScanDelayTimer);
+    autoScanDelayTimer = setTimeout(() => void runAutoVoiceScan(opts), 1500);
+    autoScanDelayTimer.unref?.();
+  };
+  const startupScanTimer = setTimeout(() => void runAutoVoiceScan({ priorityId: chatWindowManager.activeHost?.chat?.projectId || '' }), 8000);
+  startupScanTimer.unref?.();
+  const periodicScanTimer = setInterval(() => void runAutoVoiceScan({ priorityId: chatWindowManager.activeHost?.chat?.projectId || '' }), VOICE_AUTO_SCAN_CHECK_MS);
+  periodicScanTimer.unref?.();
+  context.subscriptions.push({ dispose: () => { clearTimeout(autoScanDelayTimer); clearTimeout(startupScanTimer); clearInterval(periodicScanTimer); triggerAutoVoiceScan = () => {}; } });
   void setLauncherHeaderHidden(false); // a window closed while the launcher was showing leaves its header colour behind
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('aiChatPanel.mainView', launcher));
+  context.subscriptions.push(vscode.commands.registerCommand('aiChatPanel.connectCompare', async () => {
+    const host = chatWindowManager.getOrCreateActive();
+    const run = host.run;
+    const code = await vscode.window.showInputBox({ title: 'Connect this chat to local Atlas Compare', prompt: 'Paste the code from your local Atlas tab. It can operate this composer and display new replies and tool activity until disconnected.', ignoreFocusOut: true });
+    if (!code || host.run !== run || host.panelDisposed) return;
+    host.atlas?.close();
+    try {
+      const channel = connectCompare(code.trim(), feature => {
+        if (host.atlas !== channel || host.run !== run || host.panelDisposed) return;
+        if (feature !== 'connected') host.panel.reveal(undefined, false);
+        host.panel.webview.postMessage({ type: 'atlasComposer', feature });
+      }, error => {
+        if (host.atlas === channel) {
+          host.atlas = null;
+          if (!host.panelDisposed) host.panel.webview.postMessage({ type: 'atlasComposer', feature: 'disconnected' });
+        }
+        if (error) vscode.window.showWarningMessage(error);
+      });
+      host.atlas = channel;
+    } catch (error) { vscode.window.showWarningMessage(error.message); }
+  }));
   context.subscriptions.push(vscode.commands.registerCommand('aiChatPanel.investigationsManage', () => launcher.showInChat('openLoops')));
   // The chat itself lives in the secondary sidebar. Kept alive while hidden so a streaming reply survives a toggle.
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('aiChatPanel.chatView', { resolveWebviewView: (view) => chatWindowManager.attachSidebar(view) }, { webviewOptions: { retainContextWhenHidden: true } }));
@@ -5000,6 +6827,40 @@ function activate(context) {
   const sidebarRetry = setTimeout(showSidebarChat, 4000);
   context.subscriptions.push({ dispose: () => clearTimeout(sidebarRetry) });
 
+  // Track the latest completed shell command per terminal (VS Code Shell Integration API, when available)
+  // so "Send to Clanker Controller" can attach command + exit code alongside any selected output.
+  const lastTerminalExecs = new WeakMap();
+  if (typeof vscode.window.onDidEndTerminalShellExecution === 'function') {
+    context.subscriptions.push(
+      vscode.window.onDidEndTerminalShellExecution((event) => {
+        if (!event?.terminal) return;
+        const commandLine = String(event.execution?.commandLine?.value || '').trim();
+        lastTerminalExecs.set(event.terminal, {
+          commandLine,
+          exitCode: typeof event.exitCode === 'number' ? event.exitCode : null,
+          at: Date.now(),
+        });
+      }),
+    );
+  }
+
+  const switchAccountFor = async (agent) => {
+    const manager = providerAccounts[agent];
+    if (!manager) return;
+    const title = providers.get(agent)?.accountName || agent;
+    const { active, accounts } = manager.snapshot();
+    const rename = { label: '$(edit) Rename active account…', op: 'rename', id: active };
+    const add = { label: '$(add) Add account…', op: 'add' };
+    const picked = await vscode.window.showQuickPick(
+      [...accounts.map((a) => ({ label: a.label, description: a.id === active ? 'active' : '', op: 'use', id: a.id })), rename, add],
+      { title: `${title} account`, placeHolder: `Switch the ${title} account Clanker uses` },
+    );
+    if (!picked) return;
+    const label = picked.op === 'add' ? await vscode.window.showInputBox({ prompt: 'Name for the new account (you sign in next)', placeHolder: 'Work' })
+      : picked.op === 'rename' ? await vscode.window.showInputBox({ prompt: 'New name for this account', value: manager.labelOf(active) }) : undefined;
+    if (picked.op !== 'use' && label === undefined) return;
+    await manager.act({ op: picked.op, id: picked.id, label });
+  };
   context.subscriptions.push(
     vscode.commands.registerCommand('aiChatPanel.open', () => {
       void vscode.commands.executeCommand('workbench.view.extension.aiChatPanel');
@@ -5036,6 +6897,18 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('aiChatPanel.openVoiceRecordings', () => { fs.mkdirSync(voiceDir, { recursive: true }); return vscode.env.openExternal(vscode.Uri.file(voiceDir)); }),
     vscode.commands.registerCommand('aiChatPanel.chooseProject', () => chatWindowManager.getOrCreateActive().chooseProject()),
+    vscode.commands.registerCommand('aiChatPanel.switchGeminiAccount', async () => switchAccountFor('gemini')),
+    vscode.commands.registerCommand('aiChatPanel.switchProviderAccount', async () => {
+      const picked = await vscode.window.showQuickPick(
+        Object.keys(providerAccounts).map((agent) => ({
+          label: providers.get(agent)?.accountName || agent,
+          description: providerAccounts[agent].labelOf(),
+          agent,
+        })),
+        { title: 'Switch provider account', placeHolder: 'Choose a provider that supports multiple accounts' },
+      );
+      if (picked) await switchAccountFor(picked.agent);
+    }),
     vscode.commands.registerCommand('aiChatPanel.manageProjects', () => chatWindowManager.getOrCreateActive().manageProjects()),
     vscode.commands.registerCommand('aiChatPanel.listProjects', () => projects.list()),
     vscode.commands.registerCommand('aiChatPanel.newChatWindow', () => {
@@ -5044,8 +6917,81 @@ function activate(context) {
     // Explorer right-click: the selection lands as @-mentions in the focused chat window.
     vscode.commands.registerCommand('aiChatPanel.addToChat', (uri, uris) => {
       const picked = Array.isArray(uris) && uris.length ? uris : uri ? [uri] : [];
-      chatWindowManager.getOrCreateActive().postMentions(picked);
+      const urisStrings = picked.map((item) => {
+        const u = item?.resourceUri || item;
+        return u && typeof u.toString === 'function' ? u.toString() : '';
+      }).filter((u) => /^file:/i.test(u));
+      if (urisStrings.length) void chatWindowManager.getOrCreateActive().dropIdeUris({ uris: urisStrings });
+      else void chatWindowManager.getOrCreateActive().postMentions(picked);
     }),
+    // Wave 1 native VS Code editor hooks: editor selection, diagnostic Quick Fix, terminal selection, and Git diff.
+    vscode.commands.registerCommand('aiChatPanel.addSelectionToChat', () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const host = chatWindowManager.getOrCreateActive();
+      const quote = editorHooks.formatSelectionQuote(editor, host.deps.workspaceDir);
+      if (!quote) {
+        if (editor.document.uri?.scheme === 'file') host.postMentions([editor.document.uri]);
+        return;
+      }
+      host.postReplyQuote(quote);
+    }),
+    vscode.commands.registerCommand('aiChatPanel.fixDiagnostic', async (uri, range, diagnostics) => {
+      try {
+        const doc = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
+        if (!doc) return;
+        const list = Array.isArray(diagnostics) && diagnostics.length
+          ? diagnostics
+          : vscode.languages.getDiagnostics(doc.uri).filter((d) => !range || d.range.intersection(range));
+        const host = chatWindowManager.getOrCreateActive();
+        const quote = editorHooks.formatDiagnosticQuote(doc, range, list, host.deps.workspaceDir);
+        if (quote) host.postReplyQuote(quote);
+      } catch (error) {
+        vscode.window.showWarningMessage(`Clanker Controller: could not read diagnostic (${error.message}).`);
+      }
+    }),
+    vscode.commands.registerCommand('aiChatPanel.sendTerminalToChat', async () => {
+      const terminal = vscode.window.activeTerminal;
+      const lastExec = terminal ? lastTerminalExecs.get(terminal) : null;
+      let selected = '';
+      try {
+        const prevClip = await vscode.env.clipboard.readText();
+        const sentinel = `__clanker_term_${Date.now()}_${Math.random()}__`;
+        await vscode.env.clipboard.writeText(sentinel);
+        try {
+          await vscode.commands.executeCommand('workbench.action.terminal.copySelection');
+          const copied = await vscode.env.clipboard.readText();
+          if (copied && copied !== sentinel) selected = copied;
+        } finally {
+          await vscode.env.clipboard.writeText(prevClip);
+        }
+      } catch { /* fall back to last shell execution metadata */ }
+      const quote = editorHooks.formatTerminalQuote(selected, lastExec);
+      if (!quote) {
+        vscode.window.showInformationMessage('Clanker Controller: select output in the terminal first (or run a command with shell integration).');
+        return;
+      }
+      chatWindowManager.getOrCreateActive().postReplyQuote(quote);
+    }),
+    vscode.commands.registerCommand('aiChatPanel.reviewGitDiff', async (resourceState) => {
+      const host = chatWindowManager.getOrCreateActive();
+      const targetUri = resourceState?.resourceUri || (resourceState?.scheme === 'file' ? resourceState : null);
+      const cwd = targetUri?.fsPath
+        ? (vscode.workspace.getWorkspaceFolder(targetUri)?.uri.fsPath || host.deps.workspaceDir || path.dirname(targetUri.fsPath))
+        : (host.deps.workspaceDir || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '');
+      const { diff, label } = await editorHooks.readGitDiff(cwd, targetUri?.fsPath || '');
+      const quote = editorHooks.formatGitDiffQuote(diff, label);
+      if (!quote) {
+        vscode.window.showInformationMessage('Clanker Controller: no Git diff found for that target.');
+        return;
+      }
+      host.postReplyQuote(quote);
+    }),
+    vscode.languages.registerCodeActionsProvider(
+      [{ scheme: 'file' }, { scheme: 'untitled' }],
+      editorHooks.createCodeActionProvider(vscode),
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
+    ),
     vscode.commands.registerCommand('aiChatPanel.configureTelegram', () => configureTelegram()),
     vscode.commands.registerCommand('aiChatPanel.startTunnel', async () => {
       try { await tunnel.start(); }
