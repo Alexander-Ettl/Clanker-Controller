@@ -728,7 +728,8 @@
     .sheet[data-kind="settings"] { container-type: inline-size; }
     .settings-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .settings-layout .sh-tabs { padding-inline: 8px; }
-    .settings-layout .sh-tab { flex: 1; min-width: 0; padding-inline: 2px; font-size: clamp(11px, 3.2cqi, 12.5px); }
+    .settings-layout .sh-tabs { overflow-x: auto; scrollbar-width: none; }
+    .settings-layout .sh-tab { flex: 1 0 auto; padding-inline: 10px; white-space: nowrap; }
     .settings-layout .sh-search input { min-width: 0; }
     .settings-pane-title { display: none; margin: 12px 0 0; color: var(--ink); font: 600 18px var(--sans); }
     .setting-result { display: flex; width: 100%; flex-direction: column; gap: 3px; border: 0; border-top: 1px solid var(--hairline); background: transparent; color: var(--ink); padding: 9px 5px; text-align: left; cursor: pointer; font: 500 13px var(--sans); }
@@ -737,7 +738,7 @@
     .settings-layout .row.is-setting-target { outline: 1px solid var(--claude); outline-offset: 3px; border-radius: 6px; }
     @container (min-width: 600px) {
       .settings-layout { display: grid; grid-template-columns: minmax(138px, 28%) minmax(0, 1fr); }
-      .settings-layout .sh-tabs { flex-direction: column; gap: 4px; padding: 12px 8px; border: 0; border-right: 1px solid var(--hairline); }
+      .settings-layout .sh-tabs { flex-direction: column; gap: 4px; padding: 12px 8px; border: 0; border-right: 1px solid var(--hairline); overflow: visible; }
       .settings-layout .sh-tab { flex: none; text-align: left; padding: 8px 12px; border: 0; border-radius: 8px; }
       .settings-layout .sh-tab[aria-selected="true"] { background: var(--surface-code); }
       .settings-pane-title { display: block; }
@@ -923,6 +924,48 @@
     .solo-theme { background: var(--surface-pop); box-shadow: none; }
     .back-link { display: none; }
     @media (prefers-reduced-motion: reduce) { * { transition-duration: 0s !important; animation: none !important; } }
+
+    /* Parity with v0.2: Developer, Skills, approvals, hand-offs and Markdown files */
+    .rr-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rr-status { margin: 10px 0 0; display: block; font: 400 12px/1.45 var(--sans); color: var(--ink-soft); }
+    .rr-status .st { margin-right: 8px; }
+    .rr-status .act { border: 0; background: transparent; color: var(--ink); font: 500 12px var(--sans); text-decoration: underline; cursor: pointer; padding: 0 0 0 4px; }
+    .rr-status[hidden], .rr-confirm[hidden], .fav-edit[hidden] { display: none; }
+    .rr-confirm { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-code); font: 400 12px/1.5 var(--sans); color: var(--ink-soft); }
+    .rr-confirm b { color: var(--ink); font-weight: 500; }
+    .rr-confirm .rr-actions { margin-top: 8px; }
+    .btn.is-danger { border-color: color-mix(in srgb, var(--bad) 55%, transparent); color: var(--bad); }
+    .btn.is-danger:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+    .fav-edit { display: grid; gap: 10px; padding: 4px 0 14px 20px; }
+    .fav-edit label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 500 11.5px var(--sans); color: var(--mute); }
+    .fav-edit textarea, .field { width: 100%; box-sizing: border-box; border: 1px solid var(--hairline-strong); background: var(--surface-code); color: var(--ink); border-radius: 8px; font: 400 12px var(--sans); padding: 6px 8px; resize: vertical; }
+    .field { font-family: var(--mono); }
+    .field-row { display: block; margin-top: 8px; }
+    .handoff { display: flex; align-items: center; gap: 10px; margin: 20px 0 0; font: 400 11.5px var(--sans); color: var(--mute); }
+    .handoff::before, .handoff::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+    .handoff b { color: var(--ink-soft); font-weight: 500; }
+    .approval { margin: 16px 0 2px 26px; padding: 2px 0 2px 12px; border-left: 2px solid var(--amber); display: flex; flex-direction: column; gap: 7px; }
+    .approval .ap-t { font: 500 13px var(--sans); color: var(--ink); }
+    .approval .ap-t code { font: 400 12px var(--mono); background: var(--surface-code); padding: 1px 6px; border-radius: 5px; }
+    .approval .ap-s { font: 400 11.5px var(--sans); color: var(--mute); }
+    .approval.is-done { border-left-color: var(--hairline-strong); }
+    .md-card .md-head .seg { margin-left: 4px; }
+    .md-doc { padding: 2px 16px 14px; font: 400 13px/1.6 var(--sans); color: var(--ink-body); max-height: 430px; overflow: auto; }
+    .md-doc h1, .md-doc h2, .md-doc h3 { color: var(--ink); font-weight: 600; letter-spacing: -0.01em; margin: 14px 0 5px; }
+    .md-doc h1 { font-size: 18px; } .md-doc h2 { font-size: 15px; } .md-doc h3 { font-size: 13px; }
+    .md-doc p { margin: 6px 0; } .md-doc ul, .md-doc ol { margin: 6px 0; padding-left: 20px; }
+    .md-doc code { font: 400 12px var(--mono); background: var(--surface-code); padding: 1px 5px; border-radius: 5px; }
+    .md-doc pre { margin: 8px 0; padding: 9px 12px; border-radius: 8px; background: var(--surface-code); overflow: auto; }
+    .md-doc pre code { background: none; padding: 0; }
+    .md-doc blockquote { margin: 8px 0; padding-left: 12px; border-left: 2px solid var(--hairline-strong); color: var(--ink-soft); }
+    .md-doc table { border-collapse: collapse; margin: 8px 0; font-size: 12px; } .md-doc th, .md-doc td { text-align: left; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--hairline); } .md-doc th { color: var(--mute); font-weight: 500; }
+    .md-doc a { color: var(--codex); text-decoration: none; } .md-doc a:hover { text-decoration: underline; }
+    .md-src { margin: 0; padding: 6px 0 10px; font: 400 12px/1.6 var(--mono); max-height: 330px; overflow: auto; color: var(--ink-body); counter-reset: ln; }
+    .md-src span { display: block; position: relative; padding: 0 16px 0 52px; white-space: pre; }
+    .md-src span::before { counter-increment: ln; content: counter(ln); position: absolute; left: 0; width: 38px; text-align: right; color: var(--mute); }
+    .model-pick .agent-logo, .mm .comp-pop-item .agent-logo { flex: none; }
+    .row .tx b .skill-mark.is-mono { width: 24px; height: 16px; color: #a88bf3; background: color-mix(in srgb, #a88bf3 14%, transparent); font-size: 8px; }
+    @media (prefers-reduced-motion: reduce) { .approval, .handoff { animation: none; } }
   </style>
 </head>
 <body data-detail="3">
@@ -969,6 +1012,9 @@
               </button>
               <button class="icon-btn" type="button" id="polishBtn" data-pin="polish" title="Format with LLM">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 3.75h11M2.5 7.75h7M2.5 11.75h4"/><path d="M12 8.5c.84 2.16.84 2.16 3 3-2.16.84-2.16.84-3 3-.84-2.16-.84-2.16-3-3 2.16-.84 2.16-.84 3-3z" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <button class="icon-btn" type="button" id="planBtn" data-pin="plan" title="Plan mode: think first, change nothing" aria-pressed="false">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3.4" y="2.8" width="9.2" height="10.8" rx="2"/><path d="M6.2 2.8h3.6M5.9 8.2l1.5 1.5 2.7-3"/></svg>
               </button>
               <button class="icon-btn" type="button" id="queueBtn" data-pin="queue" title="Queue instead of steering (Shift+Enter)" aria-pressed="false">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 4h8M2.5 8h8M2.5 12h5M12.5 9.5v4M10.5 11.5h4"/></svg>
@@ -1017,6 +1063,42 @@
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const inlineMd = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     const agentIcon = (agent) => (window.AGENT_ICONS && window.AGENT_ICONS[agent]) || '';
+    // Auto's mark, the same Prism as v0.2: one glass crystal split into the three providers' colours. Every use gets its own
+    // gradient ids, so a copy in a closed menu never leaves another one blank.
+    const AUTO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true" focusable="false"><defs><clipPath id="auto-prism-clip"><path d="M10.83 5.34 Q12.00 3.30 13.17 5.34 L20.18 17.46 Q21.35 19.50 19.00 19.50 L5.00 19.50 Q2.65 19.50 3.82 17.46 Z"/></clipPath><linearGradient id="auto-prism-left" x1="20%" y1="5%" x2="65%" y2="95%"><stop offset="0%" stop-color="#FFA552"/><stop offset="55%" stop-color="#F25A29"/><stop offset="100%" stop-color="#DE3768"/></linearGradient><linearGradient id="auto-prism-right" x1="25%" y1="5%" x2="88%" y2="92%"><stop offset="0%" stop-color="#B492FF"/><stop offset="52%" stop-color="#7652FA"/><stop offset="100%" stop-color="#453CE0"/></linearGradient><linearGradient id="auto-prism-bot" x1="8%" y1="50%" x2="94%" y2="50%"><stop offset="0%" stop-color="#1FD0E8"/><stop offset="52%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#2563EB"/></linearGradient><radialGradient id="auto-prism-gleam" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.18"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs><g clip-path="url(#auto-prism-clip)"><path d="M12 2.2L12 14.3L1.5 20.5L1.5 2.2Z" fill="url(#auto-prism-left)"/><path d="M12 2.2L22.5 2.2L22.5 20.5L12 14.3Z" fill="url(#auto-prism-right)"/><path d="M1.5 20.5L12 14.3L22.5 20.5L22.5 22L1.5 22Z" fill="url(#auto-prism-bot)"/><path d="M12 3.3V14.3M12 14.3L2.65 19.5M12 14.3L21.35 19.5" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="0.68" fill="none"/><circle cx="12" cy="14.3" r="3.2" fill="url(#auto-prism-gleam)"/></g></svg>';
+    let autoIconCopy = 0;
+    const autoIcon = () => { const n = ++autoIconCopy; return AUTO_ICON_SVG.replace(/\bid="([^"]+)"/g, `id="$1-${n}"`).replace(/url\(#([^)]+)\)/g, `url(#$1-${n})`); };
+    const modelIcon = (agent) => (agent ? agentIcon(agent) : autoIcon());
+    // A small Markdown renderer for .md files: headings, lists, quotes, code, tables, bold, italics, code spans and links.
+    // Raw HTML is never passed through; everything goes through esc() first.
+    const mdInline = (t) => inlineMd(t).replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|[#./][^)\s]*)\)/g, '<a href="$2" rel="noreferrer">$1</a>');
+    function mdToHtml(src) {
+      const L = String(src).replace(/\r/g, '').split('\n'), out = [];
+      const isBlock = (l) => /^(#{1,3}\s|```|>\s?|\s*[-*]\s|\s*\d+\.\s|\s*\|)/.test(l);
+      for (let i = 0; i < L.length;) {
+        const l = L[i];
+        let m;
+        if (/^```/.test(l)) { const buf = []; i++; while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]); i++; out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`); }
+        else if ((m = /^(#{1,3})\s+(.*)$/.exec(l))) { out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++; }
+        else if (/^\s*\|/.test(l) && /^\s*\|?[\s:|-]+\|?\s*$/.test(L[i + 1] || '')) {
+          const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => mdInline(c.trim()));
+          const head = cells(l); i += 2; const rows = [];
+          while (i < L.length && /^\s*\|/.test(L[i])) rows.push(cells(L[i++]));
+          out.push(`<table><thead><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+        }
+        else if (/^>\s?/.test(l)) { const buf = []; while (i < L.length && /^>\s?/.test(L[i])) buf.push(L[i++].replace(/^>\s?/, '')); out.push(`<blockquote>${mdInline(buf.join(' '))}</blockquote>`); }
+        else if (/^\s*[-*]\s+/.test(l) || /^\s*\d+\.\s+/.test(l)) {
+          const ordered = /^\s*\d+\./.test(l), re = ordered ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/, items = [];
+          while (i < L.length && re.test(L[i])) items.push(L[i++].replace(re, ''));
+          out.push(`<${ordered ? 'ol' : 'ul'}>${items.map((t) => `<li>${mdInline(t)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`);
+        }
+        else if (!l.trim()) i++;
+        else { const buf = []; while (i < L.length && L[i].trim() && !isBlock(L[i])) buf.push(L[i++]); if (!buf.length) buf.push(L[i++]); out.push(`<p>${mdInline(buf.join(' '))}</p>`); }
+      }
+      return out.join('');
+    }
+    const MD_SAMPLE = ['# Release notes 0.2.1', '', 'This build adds **Reset & repair** to Settings and opens `.md` files formatted.', '', '## What changed', '', '- Repair clears crash leftovers and sets damaged state files aside', '- Reset saves a backup, then returns every setting to its default', '- Chats, projects and accounts are never touched', '', '## Checks', '', '| Suite | Result |', '| --- | --- |', '| Unit | 1,330 passed |', '| Browser | Dark and light |', '', '> Reload the window after a reset so every panel picks up the defaults.', '', 'Details: [Reset and repair](#)'].join('\n');
+    const mdCardHtml = (name, src) => `<div class="md-card" data-md-card><div class="md-head"><b>${esc(name)}</b><span class="sp"></span><span class="seg" role="group" aria-label="Markdown view"><button type="button" data-md-view="preview" aria-pressed="true">Preview</button><button type="button" data-md-view="source" aria-pressed="false">Source</button></span></div><div class="md-doc">${mdToHtml(src)}</div><pre class="md-src" hidden>${src.split('\n').map((l) => `<span>${esc(l) || ' '}</span>`).join('')}</pre></div>`;
     const agentVar = (agent) => agent === 'claude' ? 'var(--claude)' : agent === 'codex' ? 'var(--codex)' : 'var(--gemini)';
     const $ = (id) => document.getElementById(id);
     const params = new URLSearchParams(location.search);
@@ -1101,7 +1183,7 @@
       return `<button class="user-quote" type="button" data-quote-target="${esc(target)}" title="Jump to quoted reply">${esc(text)}</button>`;
     }
 
-    function turnHtml(t, idx, now, quote) {
+    function turnHtml(t, idx, now, quote, handoff = '') {
       const parts = [];
       const hasTools = Array.isArray(t.tools) && t.tools.length > 0;
       const stepsMeta = hasTools ? `<span class="sep">&middot;</span><button class="steps-trigger" type="button" data-steps="stepsList_${idx}" aria-controls="stepsList_${idx}" aria-expanded="false">${t.tools.length} steps ${ICON.chev}</button>` : '';
@@ -1112,7 +1194,7 @@
       const userQuote = quote ? quoteHtml(quote) : t.userQuote ? quoteHtml({ text: t.userQuote }) : '';
       const extraFoot = idx === 0 ? '<button class="foot-btn" type="button">Diff</button><button class="foot-btn" type="button">Undo</button>' : '';
       parts.push(`
-        <div class="turn-user" style="flex-direction:column;align-items:flex-end">${userChips}${userQuote}<div class="user-msg">${esc(t.user)}</div></div>
+        <div class="turn-user" style="flex-direction:column;align-items:flex-end">${userChips}${userQuote}<div class="user-msg">${esc(t.user)}</div></div>${handoff}
         <div class="turn-ai" id="reply_${idx}" tabindex="-1">
           <div class="ai-head">${agentIcon(t.agent)}<span class="ai-name">${esc(t.model)}</span><span class="ai-meta"><span>${esc(t.worked)}</span>${stepsMeta}</span></div>
           ${stepsList}${checklist}
@@ -1182,14 +1264,15 @@
     function mediaTurnsHtml(now) {
       const rows = [['Claude', 'Sonnet 4.6', 340, '78.4'], ['Codex', 'GPT-5.4', 290, '92.1'], ['Gemini', '3.8 Flash', 185, '148.0'], ['Copilot', 'GPT-5.2', 410, '64.2']];
       return `
-        <div class="turn-user" style="flex-direction:column;align-items:flex-end"><div class="user-quote">Use a floating Liquid Glass pill with translucent backdrop blur</div><div class="user-msg">Export the voiceover, benchmark table, brief PDF, and updated mockup.</div></div>
+        <div class="turn-user" style="flex-direction:column;align-items:flex-end"><div class="user-meta"><span class="user-chip">release-notes.md</span></div><div class="user-quote">Use a floating Liquid Glass pill with translucent backdrop blur</div><div class="user-msg">Export the voiceover, benchmark table, brief PDF, and updated mockup.</div></div>
         <div class="turn-ai">
           <div class="ai-head">${agentIcon('gemini')}<span class="ai-name">Gemini 3.8 Flash</span><span class="ai-meta"><span>1m</span></span></div>
           <div class="ai-prose">
-            <p class="ai-reply">The exports are ready. Play the voiceover, inspect the benchmark table, or review the brief and mockup.</p>
+            <p class="ai-reply">The exports are ready. Play the voiceover, inspect the benchmark table, or review the brief, notes and mockup.</p>
             <div class="md-card md-img"><img src="${previewPng()}" alt="After Preview" /></div>
             <ul><li>Voiceover: <a href="#">voiceover-intro.wav</a></li><li>Summary PDF: <a href="#">release-brief.pdf</a></li><li>Benchmark data: <a href="#">benchmarks.csv</a></li></ul>
             <div class="md-card"><div class="md-head"><b>voiceover-intro.wav</b><span class="sp"></span><span>31 KB</span></div><audio preload="auto" src="${makeWav()}"></audio><div class="ap"><button class="ap-play" type="button" aria-label="Play"><svg viewBox="0 0 10 10" fill="currentColor"><path d="M2 1l7 4-7 4z"/></svg></button><span class="ap-wave">${Array.from({ length: 48 }, (_, i) => `<i style="height:${30 + Math.round(60 * Math.abs(Math.sin(i * 0.7) * Math.cos(i * 0.23)))}%"></i>`).join('')}</span><span class="ap-time">0:00 / 0:02</span></div></div>
+            ${mdCardHtml('release-notes.md', MD_SAMPLE)}
             <div class="md-card"><div class="md-head"><span class="pdf">PDF</span><b>release-brief.pdf</b><span class="sp"></span><span>180 KB</span><button class="foot-btn" type="button">Open</button></div></div>
             <div class="md-card"><div class="md-head"><b>benchmarks.csv</b><span class="sp"></span><span>4 cols · 4 rows</span></div>
               <table><thead><tr><th>provider</th><th>model</th><th class="n">latency_ms</th><th class="n">tokens_s</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="n">${r[2]}</td><td class="n">${r[3]}</td></tr>`).join('')}</tbody></table></div>
@@ -1207,6 +1290,25 @@
       card.querySelector('.ap-wave').addEventListener('click', (e) => { const r = e.currentTarget.getBoundingClientRect(); if (audio.duration) audio.currentTime = ((e.clientX - r.left) / r.width) * audio.duration; sync(); });
       for (const ev of ['timeupdate', 'play', 'pause', 'ended', 'loadedmetadata']) audio.addEventListener(ev, sync);
     }
+    const AGENT_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Antigravity', copilot: 'Copilot' };
+    // Permissions set to Ask: the running turn waits for you, as in v0.2.
+    function renderApproval() {
+      const col = $('threadCol');
+      col.querySelector('.approval')?.remove();
+      const live = sceneData?.live;
+      if (perm !== 'ask' || !live || VIEW === 'empty' || VIEW === 'media') return;
+      const el = document.createElement('div');
+      el.className = 'approval'; el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Permission request');
+      el.innerHTML = `<div class="ap-t">${esc(live.modelPicker || live.model || 'Claude')} wants to run <code>npm test -- sync</code></div><div class="ap-s">Permissions are set to Ask, so the turn waits for you.</div><div class="ap-a rr-actions"><button class="btn" type="button" data-ap="once">Allow once</button><button class="btn is-quiet" type="button" data-ap="always">Always allow</button><button class="btn is-quiet" type="button" data-ap="deny">Deny</button></div>`;
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ap]');
+        if (!b) return;
+        el.classList.add('is-done');
+        el.querySelector('.ap-a').outerHTML = `<div class="ap-s" role="status">${({ once: 'Allowed once', always: 'Always allowed for this chat', deny: 'Denied, the agent was told' })[b.dataset.ap]}</div>`;
+      });
+      col.append(el);
+      const tr = $('transcript'); tr.scrollTop = tr.scrollHeight;
+    }
     function renderTranscript(scene) {
       const now = Date.now();
       const col = $('threadCol');
@@ -1223,14 +1325,17 @@
       }
       if (VIEW === 'media') { col.innerHTML = mediaTurnsHtml(now); col.querySelectorAll('.md-card audio').forEach(wirePlayer); return; }
       const parts = [];
-      let lastStage = '';
+      let lastStage = '', lastAgent = '';
       scene.turns.forEach((t, idx) => {
+        const handoff = lastAgent && t.agent && t.agent !== lastAgent ? `<div class="handoff" role="note">Handed off to <b>${esc(t.model)}</b> with a summary of what ${esc(AGENT_LABEL[lastAgent] || lastAgent)} did</div>` : '';
+        if (t.agent) lastAgent = t.agent;
         if (t.stage && t.stage !== lastStage) { parts.push(`<div class="stage-rule">${esc(t.stage)}</div>`); lastStage = t.stage; }
         const quote = VIEW === 'composer' && !params.has('scenario') && idx === 2 ? demoQuote : null;
-        parts.push(turnHtml(t, idx, now, quote));
+        parts.push(turnHtml(t, idx, now, quote, handoff));
       });
       if (scene.live) parts.push(liveHtml(scene.live, !params.has('scenario')));
       col.innerHTML = parts.join('');
+      renderApproval();
       hydrateStoryCadCards(col);
       col.querySelectorAll('.steps-trigger').forEach((btn) => btn.addEventListener('click', () => {
         setSummaryOpen(btn, btn.getAttribute('aria-expanded') !== 'true');
@@ -1536,16 +1641,18 @@
     }
     function renderModelPop() {
       const pop = $('modelPop');
-      const item = (id, agent, label, sub) => `<button class="comp-pop-item${id === currentModel.id ? ' is-active' : ''}" type="button" role="option" data-model-id="${esc(id)}" data-agent="${agent}" data-label="${esc(label)}">${agent ? agentIcon(agent) : '<span style="width:13px;text-align:center;color:var(--claude)">✦</span>'}<span>${esc(label)}${sub ? `<span class="mm-sub">${esc(sub)}</span>` : ''}</span>${id === currentModel.id ? '<span class="chk">✓</span>' : ''}</button>`;
+      const item = (id, agent, label, sub) => `<button class="comp-pop-item${id === currentModel.id ? ' is-active' : ''}" type="button" role="option" data-model-id="${esc(id)}" data-agent="${agent}" data-label="${esc(label)}">${modelIcon(agent)}<span>${esc(label)}${sub ? `<span class="mm-sub">${esc(sub)}</span>` : ''}</span>${id === currentModel.id ? '<span class="chk">✓</span>' : ''}</button>`;
       pop.innerHTML = item('auto', '', 'Auto', 'Picks a model for each task') + MODEL_GROUPS.map((g) => `<div class="mm-group"><span>${esc(g.label)}</span><b${g.left <= 5 ? ' style="color:var(--bad)"' : ''}>${g.left}%</b></div>${g.models.map((m) => item(m.id, g.agent, m.label)).join('')}`).join('')
+        + `<div class="mm-group"><span>GitHub Copilot</span><b style="color:var(--mute)">Signed out</b></div><button class="comp-pop-item" type="button" data-signin>${agentIcon('copilot') || '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="M5.6 8.4h.01M10.4 8.4h.01"/></svg>'}<span>Sign in to use Copilot<span class="mm-sub">Opens Settings, General</span></span></button>`
         + `<div class="mm-verify"><div>Auto-Verify<small>Check the work after every change, for every model</small></div><button class="tg" type="button" role="switch" id="autoVerify" aria-checked="${autoVerify}" aria-label="Auto-Verify"></button></div>`;
       pop.querySelectorAll('[data-model-id]').forEach((b) => b.addEventListener('click', (e) => {
         e.stopPropagation();
-        currentModel = { id: b.dataset.modelId, label: b.dataset.label, agent: b.dataset.agent || 'claude' };
-        $('modelPickIcon').innerHTML = b.dataset.agent ? agentIcon(b.dataset.agent) : '✦';
+        currentModel = { id: b.dataset.modelId, label: b.dataset.label, agent: b.dataset.agent || (b.dataset.modelId === 'auto' ? '' : 'claude') };
+        $('modelPickIcon').innerHTML = modelIcon(b.dataset.agent);
         $('modelPickLabel').textContent = b.dataset.label;
         closePops();
       }));
+      pop.querySelector('[data-signin]').addEventListener('click', (e) => { e.stopPropagation(); closePops(); revealSetting('general', 3); });
       $('autoVerify').addEventListener('click', (e) => { e.stopPropagation(); autoVerify = !autoVerify; e.currentTarget.setAttribute('aria-checked', String(autoVerify)); });
     }
     function renderPermPop() {
@@ -1555,6 +1662,7 @@
         perm = b.dataset.perm;
         $('permLabel').textContent = PERMS.find((p) => p[0] === perm)[1];
         $('permPick').style.color = perm === 'full' ? 'var(--amber)' : 'var(--ink-soft)';
+        renderApproval();
         closePops();
       }));
     }
@@ -1572,6 +1680,13 @@
       const thread = $('threadCol');
       thread.addEventListener('mousedown', (e) => { if (e.target.closest('[data-reply]')) e.preventDefault(); });
       thread.addEventListener('click', (e) => {
+        const mdView = e.target.closest('[data-md-view]');
+        if (mdView) {
+          const card = mdView.closest('[data-md-card]'), src = mdView.dataset.mdView === 'source';
+          card.querySelectorAll('[data-md-view]').forEach((b) => b.setAttribute('aria-pressed', String(b === mdView)));
+          card.querySelector('.md-doc').hidden = src; card.querySelector('.md-src').hidden = !src;
+          return;
+        }
         const jump = e.target.closest('[data-quote-target]');
         if (jump) jumpToQuote(jump.dataset.quoteTarget);
         const button = e.target.closest('[data-reply]');
@@ -1612,6 +1727,11 @@
       document.querySelector('.stop-circle').addEventListener('click', (e) => { e.stopPropagation(); send(); });
       $('subagentPick').addEventListener('click', (e) => { e.stopPropagation(); openSheet('agents'); });
       document.addEventListener('click', (e) => { if (!e.target.closest('.comp-pop, #plusBtn, #modelPick, #permPick')) closePops(); });
+      $('planBtn').addEventListener('click', () => {
+        const b = $('planBtn'), on = b.getAttribute('aria-pressed') !== 'true';
+        b.setAttribute('aria-pressed', String(on));
+        input.placeholder = on ? 'Plan mode: describe the goal, nothing is changed until you approve' : (sceneData?.composerPlaceholder || 'Ask anything, @ to mention, / for actions');
+      });
       $('polishBtn').addEventListener('click', () => {
         const b = $('polishBtn');
         if (!input.value.trim() || b.classList.contains('is-busy')) return;
@@ -1648,7 +1768,7 @@
       { name: 'ship-check', icon: TB_ICONS.testing },
       { name: 'anki-deck-builder' },
     ];
-    const TB_CONTROLS = { model: 'modelPick', agents: 'subagentWrap', perm: 'permPick', schedule: 'schedBtn', polish: 'polishBtn', queue: 'queueBtn', mic: 'micBtn' };
+    const TB_CONTROLS = { model: 'modelPick', agents: 'subagentWrap', perm: 'permPick', schedule: 'schedBtn', polish: 'polishBtn', plan: 'planBtn', queue: 'queueBtn', mic: 'micBtn' };
     const TB_DEFAULT = { left: ['model', 'agents', 'skill:web-frontend-design'], right: ['mic'], names: false };
     let tb = (() => { try { const v = JSON.parse(localStorage.getItem('atlas.composerLayout') || 'null'); if (Array.isArray(v?.left) && Array.isArray(v?.right)) return v; } catch {} return structuredClone(TB_DEFAULT); })();
     const tbSave = () => { try { localStorage.setItem('atlas.composerLayout', JSON.stringify(tb)); } catch {} };
@@ -1710,10 +1830,11 @@
       const svgOf = (id) => $(TB_CONTROLS[id]).querySelector('svg')?.outerHTML || '';
       const count = (ids) => { const n = ids.filter(tbPinned).length; return n ? `<span style="float:right;text-transform:none;letter-spacing:0">${n} pinned</span>` : ''; };
       const controls = [
-        ['model', $('modelPickIcon').innerHTML || '✦', 'Model', $('modelPickLabel').textContent],
+        ['model', $('modelPickIcon').innerHTML, 'Model', $('modelPickLabel').textContent],
         ['perm', svgOf('perm'), 'Permissions', $('permLabel').textContent],
         ['schedule', svgOf('schedule'), 'Schedule send', $('schedBtn').getAttribute('aria-pressed') === 'true' ? 'At reset' : ''],
         ['polish', svgOf('polish'), 'Format with LLM', ''],
+        ['plan', svgOf('plan'), 'Plan mode', $('planBtn').getAttribute('aria-pressed') === 'true' ? 'On' : 'Think first, change nothing'],
         ['queue', svgOf('queue'), 'Queue instead of steering', ''],
         ['mic', svgOf('mic'), 'Dictate', ''],
         ['agents', svgOf('agents'), 'Agents', `${$('subagentCount').textContent} running`],
@@ -1802,7 +1923,7 @@
       }
       if (VIEW === 'media') currentModel = { id: 'gemini-3-8-flash-high', label: 'Gemini 3.8 Flash High', agent: 'gemini' };
       else if (live) currentModel = { id: live.modelId, label: live.modelPicker || live.model, agent: live.agent };
-      $('modelPickIcon').innerHTML = agentIcon(currentModel.agent);
+      $('modelPickIcon').innerHTML = modelIcon(currentModel.agent);
       $('modelPickLabel').textContent = currentModel.label;
       const subs = live?.subagents || [];
       $('subagentWrap').style.display = subs.length ? '' : 'none';
@@ -1911,7 +2032,7 @@
       sheet.hidden = false;
       sheet.dataset.kind = kind;
       if (kind === 'manage') { sheet.innerHTML = manageSheet(); $('railManage')?.setAttribute('aria-pressed', 'true'); wireManage(); }
-      else if (kind === 'settings') { sheet.innerHTML = settingsSheet(opts.tab || 'general'); $('railSettings')?.setAttribute('aria-pressed', 'true'); wireSettings(); }
+      else if (kind === 'settings') { sheet.innerHTML = settingsSheet(opts.tab || 'general'); $('railSettings')?.setAttribute('aria-pressed', 'true'); wireSettings(); sheet.querySelector('.sh-tab[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
       else if (kind === 'agents') { sheet.innerHTML = agentsSheet(opts.agent || 'sa-1'); wireAgents(); }
       else if (kind === 'loops') { sheet.innerHTML = loopsSheet(); }
       sheet.querySelector('[data-close]')?.addEventListener('click', closeSheet);
@@ -2006,12 +2127,26 @@
     };
     const row = (title, desc, ctl, icon) => `<div class="row"><div class="tx"><b>${icon || ''}${esc(title)}</b>${desc ? `<span>${esc(desc)}</span>` : ''}</div><div class="ctl">${ctl || ''}</div></div>`;
     const grp = (title, rows, act) => `<div class="grp"><div class="grp-h"><span>${esc(title)}</span>${act || ''}</div>${rows.join('')}</div>`;
+    const SKILL_CATALOG = [
+      ['web-frontend-design', 'Global', 'Design and build polished websites and web apps'],
+      ['ship-check', 'Global', 'Investigate, fix and verify a batch before a commit or release'],
+      ['council', 'Global', 'Convene independent Claude, Codex and Gemini reviewers'],
+      ['clanker-load-agent', 'Global', 'Hand a task to a model from another vendor'],
+      ['liquid-glass-ui', 'Global', 'Apple Liquid Glass look for web apps and dashboards'],
+      ['cad-review', 'Project', 'Check a CAD model against the drawing'],
+      ['anki-deck-builder', 'Global', 'Build exam-ready flashcard decks from notes'],
+    ];
+    const favRow = (m, g) => {
+      const effort = /Medium/.test(m.label) ? 'Medium' : /Low/.test(m.label) ? 'Low' : 'High';
+      return row(m.label, g.label, `<button class="btn is-quiet" type="button" data-fav-edit="${esc(m.id)}" aria-expanded="false">Edit</button>${S.toggle(true, m.label)}`, agentIcon(g.agent))
+        + `<div class="fav-edit" id="fav_${esc(m.id)}" hidden><label>Reasoning ${S.seg(['Low', 'Medium', 'High'], effort)}</label><label>Permissions ${S.seg(['Ask', 'Auto', 'Full Access'], 'Full Access')}</label><textarea rows="2" aria-label="Instructions for ${esc(m.label)}" placeholder="Instructions added for this model only"></textarea></div>`;
+    };
     const SETTINGS = {
       general: () => [
         grp('Your CLIs', [
-          row('Claude Code', 'Anthropic · signed in · v2.4.1', S.st('Connected', 'ok'), agentIcon('claude')),
-          row('Codex', 'OpenAI · switch between separately signed-in accounts', S.st('Connected', 'ok'), agentIcon('codex')),
-          row('Antigravity', 'Google · browser sign-in with an inline code or callback field', S.st('Connected', 'ok'), agentIcon('gemini')),
+          row('Claude Code', 'Anthropic · signed in · v2.4.1 · one account, as Anthropic’s terms require', S.st('Connected', 'ok'), agentIcon('claude')),
+          row('Codex', 'OpenAI · each account keeps its own credentials', S.st('Connected', 'ok') + S.sel(['Personal', 'Work']) + S.btn('Add account', true), agentIcon('codex')),
+          row('Antigravity', 'Google · browser sign-in with an inline code or callback field', S.st('Connected', 'ok') + S.sel(['Personal', 'Studio']) + S.btn('Add account', true), agentIcon('gemini')),
           row('GitHub Copilot', 'Optional · not installed', S.btn('Set up')),
         ], '<span><button class="act" type="button">Set up all</button><button class="act" type="button">Check</button></span>'),
         grp('Groq', [
@@ -2031,6 +2166,7 @@
           row('Look', 'Clanker shows every control. Halo is the minimal look, with fewer buttons and folded steps.', S.seg(['Clanker', 'Halo'], 'Clanker')),
           row('Content detail level', 'Minimal keeps replies and the latest checklist. Clean adds expandable step summaries.', `<span class="seg" role="group" aria-label="Content detail level">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-detail-pick="${n}" aria-label="${DETAIL[n]}" title="${DETAIL[n]}" aria-pressed="${Number(document.body.dataset.detail) === n}">${n}</button>`).join('')}</span>`),
           row('Time format', '', S.seg(['12-hour', '24-hour'], '24-hour')),
+          row('3D viewer height axis', 'Which axis points up in 3D CAD previews: Z for mechanical CAD, Y for OBJ and SolidWorks exports', S.seg(['Z up', 'Y up'], 'Z up')),
           row('Chat names', 'Use the agent’s title when available, or generate one with Groq', S.seg(['Agent', 'Groq'], 'Agent')),
           row('Work-context icons', 'An icon per chat from what it is about', S.toggle(true, 'Work-context icons')),
           row('Project icons', 'Use each project’s favicon or logo', S.toggle(true, 'Project icons')),
@@ -2044,7 +2180,6 @@
           row('Chat folders', '', S.toggle(true, 'Chat folders')),
           row('Projects in the sidebar', '', S.sel(['3', '5', '8'])),
           row('Recent chats in the sidebar', '', S.sel(['3', '5', '8'])),
-          row('Agent terminal', 'Open a terminal in the chat’s worktree', S.toggle(false, 'Agent terminal')),
         ]),
         grp('Usage and updates', [
           row('Usage resets', 'When a limit is hit, queue the turn for the reset', S.seg(['Reset', 'Fixed time'], 'Reset')),
@@ -2062,14 +2197,23 @@
       ],
       models: () => [
         grp('Favorite models', [
-          ...MODEL_GROUPS.flatMap((g) => g.models.map((m) => row(m.label, g.label, S.toggle(true, m.label), agentIcon(g.agent)))),
+          ...MODEL_GROUPS.flatMap((g) => g.models.map((m) => favRow(m, g))),
         ]),
         grp('Behaviour', [
           row('System prompt', 'Added to every turn, for every model', S.btn('Edit')),
-          row('Favorite instructions', 'Set instructions, reasoning and permissions per favorite model', ''),
-          row('Skills', 'Use or pin a skill from the catalog. Choose a preset icon or generate one with Groq.', S.btn('Manage')),
-          row('Show skill names in composer', 'Icon only, like a taskbar, or icon and name', `<button class="tg" type="button" role="switch" data-skill-names aria-checked="${Boolean(tb.names)}" aria-label="Show skill names in composer"></button>`),
+          row('Skills', 'Use or pin a skill from the catalog. Choose a preset icon or generate one with Groq.', '<button class="btn" type="button" data-goto-tab="skills">Manage</button>'),
           row('Used today', 'Claude 2h 14m · Codex 48m · Gemini 12m', ''),
+        ]),
+        grp('Plan and build', [
+          row('Architect model', '/architect plans the task with this model. Empty uses the chat’s model.', S.sel(['Chat’s model', 'Claude Opus 5.5 Medium', 'GPT 6.1 Sol High'])),
+          row('Editor model', '/architect hands the plan to this model to build. Empty uses the chat’s model.', S.sel(['Chat’s model', 'Claude Sonnet High', 'Gemini 3.8 Flash High'])),
+          `<div class="row" style="display:block"><div class="tx"><b>Auto-Verify command</b><span>What Auto-Verify asks the agent to run after each change. Empty lets the agent choose.</span></div><label class="field-row"><input class="field" type="text" value="npm run check && npm test" aria-label="Auto-Verify command" spellcheck="false" /></label></div>`,
+        ]),
+      ],
+      skills: () => [
+        grp('Installed skills', SKILL_CATALOG.map(([name, scope, desc]) => row(name, `${scope} · ${desc}`, `<button class="tg" type="button" role="switch" data-skill-pin="${esc(name)}" aria-checked="${tbPinned('skill:' + name)}" aria-label="Pin ${esc(name)} to the composer"></button>`, `<span class="skill-mark is-mono">${esc(tbAbbr(name))}</span>`)), '<span>Pinned skills sit in the composer</span>'),
+        grp('Composer', [
+          row('Show skill names in composer', 'Icon only, like a taskbar, or icon and name', `<button class="tg" type="button" role="switch" data-skill-names aria-checked="${Boolean(tb.names)}" aria-label="Show skill names in composer"></button>`),
         ]),
       ],
       routing: () => [
@@ -2104,6 +2248,7 @@
         grp('Dictionary', [
           row('Dictionary', 'Every project has its own words, plus a few shared ones · 12 words', S.btn('Edit')),
           row('Scan your projects', 'Learn names from code, docs and commit messages', S.btn('Scan')),
+          row('Auto-scan projects', 'Refresh project vocabulary locally. Recurring words from chat are added as you work.', S.toggle(true, 'Auto-scan projects')),
         ]),
         grp('Recording recovery', [
           row('Recover Voice Recording', 'Open the Command Palette to retry partial recordings or restore a draft from the last seven days.', ''),
@@ -2121,8 +2266,22 @@
           row('Fixes per cycle', '', S.sel(['3', '5', '8'])),
         ]),
       ],
+      developer: () => [
+        grp('Debugging', [
+          row('Agent terminal', 'Raw session output, for debugging', S.toggle(false, 'Agent terminal')),
+          row('Logs', 'Every CLI run, with its command, exit status and output', S.btn('Show logs')),
+        ]),
+        grp('Settings file', [
+          row('Settings file', 'All Clanker settings as one JSON file. Saving applies the change at once, and agents can edit it.', S.btn('Open') + S.btn('Export', true) + S.btn('Import', true)),
+        ]),
+        grp('Reset & repair', [
+          row('Something broken?', 'Repair clears leftovers of a crash, sets damaged files aside and looks up your CLIs again. Reset returns every setting to its default after saving a backup. Chats, projects and accounts stay.', '<span class="rr-actions"><button class="btn" type="button" data-rr="repair">Repair</button><button class="btn is-danger" type="button" data-rr="reset">Reset…</button></span>')
+          + '<div class="rr-confirm" data-rr-confirm hidden><b>Reset every Clanker setting?</b> Your current settings are saved to <b>clanker-settings.backup</b> first, and Import restores them. Composer pins and the queue height are cleared too.<div class="rr-actions"><button class="btn is-danger" type="button" data-rr="reset-yes">Reset settings</button><button class="btn is-quiet" type="button" data-rr="reset-no">Cancel</button></div></div>'
+          + '<div class="rr-status" data-rr-status role="status" aria-live="polite" hidden></div>',
+        ]),
+      ],
     };
-    const TABS = [['general', 'General'], ['models', 'Models'], ['routing', 'Routing'], ['voice', 'Voice'], ['remote', 'Remote'], ['loops', 'Loops']];
+    const TABS = [['general', 'General'], ['models', 'Models'], ['skills', 'Skills'], ['routing', 'Routing'], ['voice', 'Voice'], ['remote', 'Remote'], ['loops', 'Loops'], ['developer', 'Developer']];
     function settingsSheet(tab) {
       const title = TABS.find(([id]) => id === tab)?.[1];
       const extra = `<button class="sh-x" type="button" title="Pop out to an editor tab" data-act="popout">${ICON.popout}</button><button class="sh-x" type="button" title="Refresh and reformat the chat" data-act="refresh">${ICON.refresh}</button>`;
@@ -2139,6 +2298,23 @@
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'center' });
       setTimeout(() => target.classList.remove('is-setting-target'), 2200);
+    }
+    // Reset & repair, as in v0.2: Repair runs at once; Reset asks first, saves a backup, and never touches chats, projects or accounts.
+    function repairAction(kind) {
+      const box = $('sheet'), status = box.querySelector('[data-rr-status]'), confirm = box.querySelector('[data-rr-confirm]');
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+      const show = (html) => { status.hidden = false; status.innerHTML = html; };
+      const reload = ' <button class="act" type="button" onclick="location.reload()">Reload Window</button>';
+      if (kind === 'reset') { confirm.hidden = false; status.hidden = true; confirm.querySelector('[data-rr="reset-yes"]').focus(); return; }
+      if (kind === 'reset-no') { confirm.hidden = true; return; }
+      confirm.hidden = true;
+      if (kind === 'repair') {
+        show('<span class="st run">Repairing…</span>');
+        setTimeout(() => show(`<span class="st ok">Repaired</span> Removed 3 temp files and 1 stale lock, set <b>scheduler-queue.json</b> aside as <b>.broken-${stamp}</b>, restored projects.json from its backup and looked up your CLIs again.${reload}`), 600);
+      } else if (kind === 'reset-yes') {
+        tb = structuredClone(TB_DEFAULT); tbSave(); tbApply(); window.setDetail?.(3);
+        show(`<span class="st ok">Reset</span> Saved your settings to <b>clanker-settings.backup-${stamp}.json</b>, then set every setting to its default and cleared composer pins. Reload the window to finish. Import restores the backup.${reload}`);
+      }
     }
     function wireSettings() {
       const sheet = $('sheet');
@@ -2158,7 +2334,14 @@
           revealSetting('general', 4);
           return;
         }
+        const goto = e.target.closest('[data-goto-tab]');
+        if (goto) { openSheet('settings', { tab: goto.dataset.gotoTab }); return; }
+        const fav = e.target.closest('[data-fav-edit]');
+        if (fav) { const box = $('fav_' + fav.dataset.favEdit), open = box.hidden; box.hidden = !open; fav.setAttribute('aria-expanded', String(open)); fav.textContent = open ? 'Done' : 'Edit'; return; }
+        const rr = e.target.closest('[data-rr]');
+        if (rr) { repairAction(rr.dataset.rr); return; }
         const tg = e.target.closest('.tg');
+        if (tg?.dataset.skillPin) tbSetPinned('skill:' + tg.dataset.skillPin, tg.getAttribute('aria-checked') !== 'true');
         if (tg) tg.setAttribute('aria-checked', String(tg.getAttribute('aria-checked') !== 'true'));
         if (tg?.hasAttribute('data-skill-names')) window.setSkillNames(tg.getAttribute('aria-checked') === 'true');
         const segBtn = e.target.closest('.seg button');

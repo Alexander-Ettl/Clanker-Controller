@@ -19,7 +19,11 @@
   const newChatBtn = document.getElementById('newChatBtn');
   const historyBtn = document.getElementById('historyBtn');
   const AGENT_ICONS = window.AGENT_ICONS || {};
-  const AUTO_ICON = '<svg class="agent-logo" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.5 9.2 5l3.5 1.2-3.5 1.2L8 10.9 6.8 7.4 3.3 6.2l3.5-1.2L8 1.5Z" fill="currentColor"/><path d="M13 10.5 13.6 12l1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5Z" fill="currentColor"/></svg>';
+  // Auto's mark: the Prism, one glass crystal split into the three providers' colours. Each read gets its own ids,
+  // as with AGENT_ICONS, so a copy inside a closed menu never leaves another one without its gradients.
+  const AUTO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true" focusable="false"><defs><clipPath id="auto-prism-clip"><path d="M10.83 5.34 Q12.00 3.30 13.17 5.34 L20.18 17.46 Q21.35 19.50 19.00 19.50 L5.00 19.50 Q2.65 19.50 3.82 17.46 Z"/></clipPath><linearGradient id="auto-prism-left" x1="20%" y1="5%" x2="65%" y2="95%"><stop offset="0%" stop-color="#FFA552"/><stop offset="55%" stop-color="#F25A29"/><stop offset="100%" stop-color="#DE3768"/></linearGradient><linearGradient id="auto-prism-right" x1="25%" y1="5%" x2="88%" y2="92%"><stop offset="0%" stop-color="#B492FF"/><stop offset="52%" stop-color="#7652FA"/><stop offset="100%" stop-color="#453CE0"/></linearGradient><linearGradient id="auto-prism-bot" x1="8%" y1="50%" x2="94%" y2="50%"><stop offset="0%" stop-color="#1FD0E8"/><stop offset="52%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#2563EB"/></linearGradient><radialGradient id="auto-prism-gleam" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.18"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs><g clip-path="url(#auto-prism-clip)"><path d="M12 2.2L12 14.3L1.5 20.5L1.5 2.2Z" fill="url(#auto-prism-left)"/><path d="M12 2.2L22.5 2.2L22.5 20.5L12 14.3Z" fill="url(#auto-prism-right)"/><path d="M1.5 20.5L12 14.3L22.5 20.5L22.5 22L1.5 22Z" fill="url(#auto-prism-bot)"/><path d="M12 3.3V14.3M12 14.3L2.65 19.5M12 14.3L21.35 19.5" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="0.68" fill="none"/><circle cx="12" cy="14.3" r="3.2" fill="url(#auto-prism-gleam)"/></g></svg>';
+  let autoIconCopy = 0;
+  const autoIcon = () => { const n = ++autoIconCopy; return AUTO_ICON_SVG.replace(/\bid="([^"]+)"/g, `id="$1-${n}"`).replace(/url\(#([^)]+)\)/g, `url(#$1-${n})`); };
   // Composer model picker: 'auto' plus lib/model-catalog.js (injected by the host).
   const MODEL_OPTIONS = [{ id: 'auto', agent: 'auto', label: 'Auto', hint: 'Best available favorite for each task' }, ...(window.MODEL_CATALOG || [])];
   let availableModels = window.AVAILABLE_MODELS || [];
@@ -883,7 +887,7 @@
     const pill = document.createElement('span');
     pill.className = `model-pill model-${brand}`;
     pill.dataset.brand = brand;
-    pill.innerHTML = isAuto ? AUTO_ICON : ((window.AGENT_ICONS && window.AGENT_ICONS[model]) || `<span class="dot dot-${model}"></span>`);
+    pill.innerHTML = isAuto ? autoIcon() : ((window.AGENT_ICONS && window.AGENT_ICONS[model]) || `<span class="dot dot-${model}"></span>`);
     const exact = !isAuto && modelId && (window.MODEL_CATALOG || []).find((entry) => entry.id === modelId);
     pill.append(isAuto ? 'Auto' : (exact ? exact.label : MODEL_LABELS[model] || model));
     return pill;
@@ -1119,7 +1123,7 @@
       group.className = 'queue-group';
       const groupHead = document.createElement('header');
       groupHead.className = 'queue-group-head';
-      groupHead.innerHTML = agent === 'auto' ? AUTO_ICON : (AGENT_ICONS[agent] || '');
+      groupHead.innerHTML = agent === 'auto' ? autoIcon() : (AGENT_ICONS[agent] || '');
       const name = document.createElement('span');
       name.className = 'queue-group-name';
       name.textContent = agent === 'auto' ? 'Auto' : (AGENT_NAMES[agent] || agent);
@@ -2666,7 +2670,7 @@
 
   const optionFor = (id) => MODEL_OPTIONS.find((option) => option.id === id) || availableModels.find((option) => option.id === id);
   const brandOf = (option) => option.agent; // one mark and accent per company: Opus looks like any Claude model
-  const iconFor = (brand) => (brand === 'auto' ? AUTO_ICON : AGENT_ICONS[brand] || '');
+  const iconFor = (brand) => (brand === 'auto' ? autoIcon() : AGENT_ICONS[brand] || '');
   function quotaText(agent) {
     const quota = lastQuotas[agent];
     return typeof quota?.remaining === 'number' ? `${Math.round(quota.remaining)}% ${quota.windowLabel || ''}`.trim() : '';

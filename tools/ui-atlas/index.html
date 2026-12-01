@@ -3,1053 +3,971 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Clanker Controller — Local UI Atlas &amp; Style Guide</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Clanker Atlas</title>
+  <link rel="icon" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <script src="/real-ui/agent-icons.js"></script>
+  <script src="/atlas-data.js"></script>
+  <script defer src="/media/composer-features.js"></script>
+  <script defer src="/compare-composer.js"></script>
   <style>
-    /* ============================================================
-       CLANKER UI ATLAS — READ-ONLY FIGMA-INSPIRED WORKBENCH
-       Always-split 2-pane v0.2 vs v0.3 + Flow Map + Nested Style Guide
-       ============================================================ */
+    /* Clanker Ink and Clanker Paper, the same tokens as ai-chat-panel/media/style.css. */
     :root {
-      --bg: #0b0c10;
-      --bg-bar: #111319;
-      --bg-board: #0d0f14;
-      --dot-grid: rgba(255, 255, 255, 0.055);
-      --card: #151821;
-      --card-hover: #1b1f2b;
-      --card-active: #1e2230;
-      --surface-code: rgba(255, 255, 255, 0.068);
-      --ink: #ecebe7;
-      --ink-body: #d4d3cd;
-      --ink-soft: #9c9b94;
-      --mute: #6d6c67;
-      --hairline: rgba(255, 255, 255, 0.08);
-      --hairline-strong: rgba(255, 255, 255, 0.16);
-      --claude: #ffa66b;
-      --codex: #8f84ff;
-      --gemini: #3ea8ec;
-      --ok: #3fcf8e;
-      --bad: #ff7a60;
-      --edge: rgba(255, 255, 255, 0.2);
-      --edge-hi: #ffa66b;
-      --shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+      --bg: #0f1014; --surface: #13151c; --surface-hover: #191c26; --surface-sunk: #0b0c0f;
+      --ink: #ecebe7; --ink-body: #d9d8d2; --ink-soft: #a3a29b; --mute: #7c7b75;
+      --hairline: rgba(255, 255, 255, 0.075); --hairline-strong: rgba(255, 255, 255, 0.14);
+      --accent: #ffa66b; --accent-ink: #1a1009; --accent-soft: rgba(255, 166, 107, 0.12);
+      --sans: "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+      --text-l: 15px; --text-m: 14px; --text-s: 13px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      color-scheme: dark;
     }
-
-    html.theme-light {
-      --bg: #ece9e1;
-      --bg-bar: #f7f5f0;
-      --bg-board: #f1eee7;
-      --dot-grid: rgba(11, 11, 12, 0.075);
-      --card: #ffffff;
-      --card-hover: #faf8f4;
-      --card-active: #fff8f3;
-      --surface-code: rgba(11, 11, 12, 0.06);
-      --ink: #16161a;
-      --ink-body: #2c2c30;
-      --ink-soft: #5f5e5a;
-      --mute: #8a8882;
-      --hairline: rgba(11, 11, 12, 0.09);
-      --hairline-strong: rgba(11, 11, 12, 0.18);
-      --claude: #d96436;
-      --codex: #6254e8;
-      --gemini: #1d7ed6;
-      --ok: #18864b;
-      --bad: #c93b22;
-      --edge: rgba(11, 11, 12, 0.22);
-      --edge-hi: #d96436;
-      --shadow: 0 10px 28px rgba(11, 11, 12, 0.1);
+    html.paper {
+      --bg: #f4f2ec; --surface: #fbfaf7; --surface-hover: #ffffff; --surface-sunk: #ebe8e0;
+      --ink: #16161a; --ink-body: #2c2c30; --ink-soft: #57564f; --mute: #77756e;
+      --hairline: rgba(11, 11, 12, 0.08); --hairline-strong: rgba(11, 11, 12, 0.15);
+      --accent: #c4552a; --accent-ink: #ffffff; --accent-soft: rgba(196, 85, 42, 0.1);
+      color-scheme: light;
     }
-
     * { box-sizing: border-box; }
-    html, body {
-      margin: 0; padding: 0; height: 100%; overflow: hidden;
-      background: var(--bg); color: var(--ink);
-      font: 13px/1.45 var(--sans); -webkit-font-smoothing: antialiased;
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--ink); font: 400 var(--text-m)/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+    button { font: inherit; color: inherit; }
+    a { color: inherit; }
+    code { font: 400 var(--text-s) var(--mono); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+    .app { height: 100vh; display: grid; grid-template-rows: 56px 1fr; }
+
+    /* Top line: wordmark, page switch, theme switch. */
+    .top { display: flex; align-items: center; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--hairline); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; text-decoration: none; }
+    .brand img { width: 26px; height: 26px; }
+    .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface-sunk); border: 1px solid var(--hairline); }
+    .seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 7px; font-size: var(--text-s); font-weight: 500; color: var(--ink-soft); cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease); }
+    .seg button:hover { color: var(--ink); }
+    .seg button:is([aria-selected="true"], [aria-checked="true"]) { background: var(--surface-hover); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--hairline); }
+    .top .spacer { flex: 1; }
+    .top .hint { color: var(--mute); font-size: var(--text-s); }
+    kbd { font: 500 12px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--hairline-strong); color: var(--ink-soft); }
+
+    /* Pages share one layout: a list on the left, the stage on the right. */
+    .page { display: grid; grid-template-columns: 272px 1fr; min-height: 0; }
+    .page[hidden] { display: none; }
+    .page-solo { grid-template-columns: minmax(0, 1fr); }
+    .page-solo iframe { width: 100%; height: 100%; border: 0; display: block; }
+    .list { border-right: 1px solid var(--hairline); overflow-y: auto; padding: 18px 12px 32px; }
+    .list h2 { font-size: var(--text-s); font-weight: 600; color: var(--mute); margin: 18px 10px 6px; }
+    .list h2:first-child { margin-top: 0; }
+    .item { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 9px 10px 10px 12px; border-radius: 9px; cursor: pointer; position: relative; transition: background-color 160ms var(--ease); }
+    .item:hover { background: var(--surface); }
+    .item[aria-current="true"] { background: var(--surface-hover); box-shadow: inset 0 0 0 1px var(--hairline); }
+    .item[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent); }
+    .item b { display: block; font-weight: 500; font-size: var(--text-m); color: var(--ink); }
+    .item span { display: block; font-size: var(--text-s); color: var(--ink-soft); line-height: 1.4; margin-top: 1px; }
+
+    .stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto 1fr; }
+    .stage-head { display: flex; align-items: flex-end; gap: 24px; padding: 22px 28px 18px; }
+    .stage-head .text { flex: 1; min-width: 0; }
+    h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
+    .lede { margin: 8px 0 0; max-width: 65ch; color: var(--ink-body); font-size: var(--text-l); }
+    .next { margin: 8px 0 0; font-size: var(--text-s); color: var(--mute); }
+    .next button { border: 0; background: none; padding: 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; cursor: pointer; }
+    .next button:hover { color: var(--ink); text-decoration-color: currentColor; }
+
+    /* Screens: today and target side by side, each in a panel-sized frame. */
+    .panes { display: flex; gap: 20px; padding: 0 28px 24px; min-height: 0; justify-content: center; }
+    .pane { flex: 1 1 0; max-width: 620px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pane[hidden] { display: none; }
+    .pane-label { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-s); color: var(--ink-soft); }
+    .pane-label b { color: var(--ink); font-weight: 600; }
+    .pane-label a { margin-left: auto; color: var(--mute); text-decoration: none; }
+    .pane-label a:hover { color: var(--ink); }
+    .frame { flex: 1; min-height: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--hairline-strong); background: var(--bg); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22); }
+    .frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+
+    /* In other apps: both screenshots share the same frame and coordinates. */
+    .shot { padding: 0 28px 28px; min-height: 0; overflow-y: auto; }
+    .shot-tools { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 3px 0 12px; background: var(--bg); color: var(--ink-soft); font-size: var(--text-s); }
+    .shot-tools button { min-height: 42px; border: 1px solid var(--hairline-strong); border-radius: 8px; padding: 6px 12px; background: var(--surface); color: var(--ink); cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+    .shot-tools button:enabled:hover { background: var(--surface-hover); border-color: var(--accent); }
+    .shot-tools button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+    .shot-tools button:disabled { opacity: .5; cursor: default; }
+    .shot figure { margin: 0; }
+    .shot-image { display: block; position: relative; width: min(100%, var(--image-width)); aspect-ratio: var(--image-ratio); overflow: hidden; border-radius: 10px; background: var(--surface-sunk); box-shadow: 0 0 0 1px var(--hairline-strong); cursor: zoom-in; }
+    .shot-image img { display: block; width: 100%; height: 100%; }
+    .shot-image img[hidden] { display: none; }
+    .shot-marks { position: absolute; inset: 0; pointer-events: none; }
+    .shot-marks::before { content: ""; position: absolute; inset: 0; clip-path: var(--outside); background: rgba(9, 11, 16, .58); }
+    .shot-marks span { position: absolute; border-radius: 3px; outline: 2px solid #ffa66b; box-shadow: 0 0 0 3px rgba(9, 11, 16, .65); }
+    .shot .how { margin-top: 12px; font-size: var(--text-s); color: var(--ink-soft); max-width: 90ch; }
+    #hostDetails { margin: 0 0 4px; color: var(--ink); }
+    @media (hover: none) { .shot-shortcut { display: none; } }
+
+    /* Style guide. */
+    .doc { min-width: 0; overflow-y: auto; padding: 22px 28px 64px; }
+    .doc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; max-width: 1180px; margin: 0 0 28px; padding-bottom: 16px; border-bottom: 1px solid var(--hairline); }
+    .doc-head p { margin: 6px 0 0; color: var(--ink-soft); max-width: 66ch; }
+    .doc section { max-width: 1180px; margin: 0 0 52px; scroll-margin-top: 16px; }
+    .doc h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
+    .doc section > p { margin: 0 0 16px; color: var(--ink-soft); max-width: 68ch; }
+    .cmp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .doc[data-style-ver="v02"] .cmp-grid, .doc[data-style-ver="v03"] .cmp-grid { grid-template-columns: minmax(0, 1fr); }
+    .doc[data-style-ver="v02"] [data-ver="v03"], .doc[data-style-ver="v03"] [data-ver="v02"] { display: none !important; }
+    .cmp-col { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; min-width: 0; }
+    .table-wrap { overflow-x: auto; }
+    .tok-role { font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.35; }
+    .cmp-col-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--hairline); background: var(--surface-sunk); font-size: var(--text-s); }
+    .cmp-col-head b { color: var(--ink); font-weight: 600; }
+    .cmp-col-head span { color: var(--mute); font-family: var(--mono); font-size: 11.5px; }
+    .spec-grid { display: flex; flex-direction: column; gap: 16px; }
+    .spec-card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; }
+    .spec-card-head { padding: 12px 16px; border-bottom: 1px solid var(--hairline); display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .spec-card-head b { font-size: var(--text-l); font-weight: 600; color: var(--ink); }
+    .spec-card-head span { font-size: var(--text-s); color: var(--ink-soft); }
+    .spec-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .doc[data-style-ver="v02"] .spec-pair, .doc[data-style-ver="v03"] .spec-pair { grid-template-columns: minmax(0, 1fr); }
+    .spec-side { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .spec-side[data-ver="v02"] { border-right: 1px solid var(--hairline); background: #111216; color: #f5f5f7; }
+    html.paper .spec-side[data-ver="v02"] { background: #eef0f3; color: #1d1d1f; }
+    .spec-side[data-ver="v03"] { background: var(--bg); color: var(--ink); }
+    .spec-tag { font: 600 11px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); display: flex; justify-content: space-between; gap: 8px; }
+    .v02-spec-frame { width: 100%; height: 150px; border: 0; border-radius: 10px; display: block; background: transparent; overflow: hidden; }
+    .v2-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .v3-box { border-radius: 12px; border: 1px solid var(--hairline-strong); background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .v3-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 7px; font: 500 12px var(--sans); border: 1px solid var(--hairline-strong); background: var(--surface-hover); color: var(--ink); }
+    .v3-pill.is-accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+    .v3-bubble { align-self: flex-end; max-width: 86%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: rgba(255,255,255,0.048); border: 1px solid var(--hairline); font-size: 13.5px; }
+    html.paper .v3-bubble { background: rgba(11,11,12,0.055); }
+    .v3-step { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--surface); font: 400 11.5px var(--mono); color: var(--ink-soft); }
+    .v3-rule { display: flex; align-items: center; gap: 10px; font: 500 11.5px var(--sans); color: var(--mute); }
+    .v3-rule::before, .v3-rule::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-size: var(--text-s); font-weight: 600; color: var(--mute); padding: 8px 10px; border-bottom: 1px solid var(--hairline-strong); }
+    td { padding: 9px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
+    tr.copy { cursor: copy; }
+    tr.copy:hover td { background: var(--surface-hover); }
+    .sw { display: inline-flex; align-items: center; gap: 9px; font: 400 12px var(--mono); color: var(--ink-soft); white-space: nowrap; }
+    .sw i { width: 20px; height: 20px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--hairline-strong); display: block; flex: none; }
+    .sample { color: var(--ink); }
+    .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 4px; }
+    .icon { border: 0; background: transparent; border-radius: 10px; padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 9px; cursor: copy; color: var(--ink); transition: background-color 160ms var(--ease); }
+    .icon:hover { background: var(--surface); }
+    .icon svg { width: 22px; height: 22px; }
+    .icon img { width: 30px; height: 30px; }
+    .icon span { font-size: var(--text-s); color: var(--ink-soft); }
+    .agents { display: flex; flex-wrap: wrap; gap: 18px 28px; }
+    .agent { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+    .agent svg { width: 26px; height: 26px; }
+    @media (max-width: 980px) {
+      .cmp-grid, .spec-pair { grid-template-columns: minmax(0, 1fr); }
+      .spec-side[data-ver="v02"] { border-right: 0; border-bottom: 1px solid var(--hairline); }
     }
 
-    .app { display: flex; flex-direction: column; height: 100%; width: 100%; }
+    /* Competitor matrix. */
+    .cmp-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; max-width: 1180px; margin: 0 0 18px; }
+    .cmp-kpi { text-align: left; border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface); padding: 12px 14px; cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+    .cmp-kpi:hover { background: var(--surface-hover); border-color: var(--hairline-strong); }
+    .cmp-kpi[aria-pressed="true"] { background: var(--surface-hover); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+    .cmp-kpi .k-num { display: block; font: 650 24px/1.1 var(--sans); letter-spacing: -0.02em; color: var(--ink); }
+    .cmp-kpi .k-lbl { display: flex; align-items: center; gap: 6px; margin-top: 6px; font: 500 12.5px/1.3 var(--sans); color: var(--ink-soft); }
+    .cmp-kpi .k-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .cmp-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 1180px; margin: 0 0 16px; }
+    .cmp-search { flex: 1 1 240px; min-width: 0; height: 36px; border: 1px solid var(--hairline-strong); border-radius: 9px; background: var(--surface); color: var(--ink); padding: 0 12px; font: 400 var(--text-s)/1 var(--sans); }
+    .cmp-search::placeholder { color: var(--mute); }
+    .cmp-search:focus { outline: none; border-color: var(--accent); }
+    .cmp-count { font: 500 12px var(--mono); color: var(--mute); white-space: nowrap; }
+    .cmp-matrix-card { max-width: 1180px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; }
+    .cmp-table { width: 100%; border-collapse: collapse; min-width: 860px; }
+    .cmp-table th { position: sticky; top: 0; background: var(--surface-sunk); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 12px; border-bottom: 1px solid var(--hairline-strong); white-space: nowrap; }
+    .cmp-table th.is-clanker { color: var(--ink); background: var(--accent-soft); }
+    .cmp-table td { padding: 12px; border-bottom: 1px solid var(--hairline); vertical-align: top; font-size: 12.5px; line-height: 1.45; }
+    .cmp-table tr:last-child td { border-bottom: 0; }
+    .cmp-table td.is-clanker { background: rgba(255, 166, 107, 0.04); }
+    html.paper .cmp-table td.is-clanker { background: rgba(196, 85, 42, 0.04); }
+    .cmp-feat-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cmp-feat-name { font-weight: 600; font-size: 13.5px; color: var(--ink); }
+    .cmp-feat-cat { font: 500 11px var(--mono); color: var(--mute); }
+    .cmp-feat-note { margin-top: 4px; color: var(--ink-soft); font-size: 12.5px; max-width: 44ch; }
+    .cmp-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; font: 600 10.5px/1.3 var(--mono); letter-spacing: 0.02em; text-transform: uppercase; border: 1px solid transparent; }
+    .cmp-badge.is-gap { color: #ff8c73; background: rgba(255, 122, 96, 0.14); border-color: rgba(255, 122, 96, 0.28); }
+    .cmp-badge.is-partial { color: #f6c16a; background: rgba(246, 193, 106, 0.14); border-color: rgba(246, 193, 106, 0.28); }
+    .cmp-badge.is-have { color: #67d9a7; background: rgba(63, 207, 142, 0.13); border-color: rgba(63, 207, 142, 0.26); }
+    .cmp-badge.is-edge { color: #ffb37f; background: rgba(255, 166, 107, 0.15); border-color: rgba(255, 166, 107, 0.3); }
+    .cmp-badge.is-cut { color: var(--ink-soft); background: var(--surface-sunk); border-color: var(--hairline-strong); }
+    html.paper .cmp-badge.is-gap { color: #b52d17; background: rgba(201, 59, 34, 0.1); border-color: rgba(201, 59, 34, 0.24); }
+    html.paper .cmp-badge.is-partial { color: #8c5500; background: rgba(180, 114, 0, 0.1); border-color: rgba(180, 114, 0, 0.24); }
+    html.paper .cmp-badge.is-have { color: #126b3c; background: rgba(24, 134, 75, 0.1); border-color: rgba(24, 134, 75, 0.24); }
+    html.paper .cmp-badge.is-edge { color: #a4411b; background: rgba(196, 85, 42, 0.1); border-color: rgba(196, 85, 42, 0.24); }
+    .cmp-prio { font: 600 10.5px/1.3 var(--mono); padding: 2px 6px; border-radius: 5px; background: var(--surface-sunk); color: var(--ink); border: 1px solid var(--hairline-strong); }
+    .cmp-cell { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-body); white-space: nowrap; }
+    .cmp-cell.is-no { color: var(--mute); }
+    .cmp-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
+    .cmp-dot.is-yes { background: #3fcf8e; }
+    .cmp-dot.is-part { background: linear-gradient(90deg, #f6c16a 50%, transparent 50%); box-shadow: inset 0 0 0 1.2px #f6c16a; }
+    .cmp-dot.is-no { background: transparent; box-shadow: inset 0 0 0 1.2px var(--hairline-strong); }
+    html.paper .cmp-dot.is-yes { background: #18864b; }
+    html.paper .cmp-dot.is-part { background: linear-gradient(90deg, #b87400 50%, transparent 50%); box-shadow: inset 0 0 0 1.2px #b87400; }
+    .cmp-clanker-cell { font-weight: 500; color: var(--ink); }
+    .cmp-empty { padding: 36px 20px; text-align: center; color: var(--ink-soft); }
+    .item .item-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .item .item-ct { font: 500 11.5px var(--mono); color: var(--mute); }
 
-    /* ---------- Top Figma-style Bar ---------- */
-    .topbar {
-      flex: none; height: 46px; padding: 0 14px;
-      background: var(--bg-bar); border-bottom: 1px solid var(--hairline-strong);
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      z-index: 40;
-    }
-    .tb-left, .tb-center, .tb-right { display: flex; align-items: center; gap: 8px; }
-    .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; letter-spacing: -0.01em; }
-    .brand img { width: 18px; height: 18px; border-radius: 4px; display: block; }
-    .local-tag {
-      font: 600 9.5px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
-      padding: 3px 6px; border-radius: 5px;
-      background: color-mix(in srgb, var(--ok) 14%, transparent);
-      color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 34%, transparent);
-    }
+    .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 8px); padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: var(--text-s); font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease), transform 160ms var(--ease); }
+    .toast.is-show { opacity: 1; transform: translate(-50%, 0); }
 
-    .seg {
-      display: inline-flex; padding: 3px; border-radius: 9px;
-      background: var(--surface-code); border: 1px solid var(--hairline);
+    @media (max-width: 980px) {
+      .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+      .list { border-right: 0; border-bottom: 1px solid var(--hairline); display: flex; gap: 4px; overflow-x: auto; padding: 10px; min-width: 0; }
+      .list h2, .item span { display: none; }
+      .item { white-space: nowrap; width: auto; }
+      .cmp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .top .hint, [data-compare="both"] { display: none; }
+      #page-screens .stage-head { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+      #page-screens .stage-head .text { flex: 1 1 440px; }
     }
-    .seg-btn {
-      border: 0; background: transparent; color: var(--ink-soft);
-      font: 500 12px/1 var(--sans); padding: 5px 10px; border-radius: 6px;
-      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-      transition: background 0.14s, color 0.14s;
+    @media (max-width: 640px) {
+      .app { grid-template-rows: auto 1fr; }
+      .top { flex-wrap: wrap; gap: 10px 12px; padding: 10px 14px; min-width: 0; }
+      .brand { white-space: nowrap; font-size: 17px; }
+      .top .spacer { display: none; }
+      .top nav.seg { order: 3; width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+      .top nav.seg::-webkit-scrollbar { display: none; }
+      .top nav.seg button { flex: 1 0 auto; padding: 6px 8px; font-size: 12px; white-space: nowrap; }
+      .top [role="radiogroup"] { margin-left: auto; }
+      .stage-head { padding: 16px 16px 12px; }
+      h1 { font-size: 26px; }
+      .panes, .shot { padding: 0 12px 16px; }
+      .doc { padding: 16px 14px 48px; }
+      .cmp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .cmp-toolbar .seg { width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+      .cmp-toolbar .seg button { flex: 1 0 auto; white-space: nowrap; padding: 6px 10px; }
+      .pane { min-height: 320px; }
+      .shot-image { width: 100%; }
     }
-    .seg-btn:hover { color: var(--ink); }
-    .seg-btn.is-active { background: var(--card); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,0.22); }
-    .seg-btn .gem { width: 7px; height: 7px; border-radius: 2px; transform: rotate(45deg); background: var(--claude); }
-
-    .ctrl-btn {
-      border: 1px solid var(--hairline-strong); background: var(--card); color: var(--ink-body);
-      font: 500 11.5px/1 var(--sans); padding: 6px 10px; border-radius: 8px;
-      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-      transition: background 0.14s, border-color 0.14s, color 0.14s;
-    }
-    .ctrl-btn:hover { background: var(--card-hover); color: var(--ink); }
-    .ctrl-btn.is-on { border-color: var(--claude); color: var(--ink); }
-    .ctrl-btn svg { width: 13px; height: 13px; }
-    .screen-pill {
-      font: 500 12px/1 var(--sans); color: var(--ink);
-      padding: 5px 10px; border-radius: 8px; background: var(--surface-code);
-      display: inline-flex; align-items: center; gap: 7px;
-    }
-    .screen-pill code { font: 600 10.5px var(--mono); color: var(--claude); }
-
-    /* ---------- Main Workspace: Flow Whiteboard + Always-Split 2 Panes ---------- */
-    .workspace {
-      flex: 1 1 auto; min-height: 0;
-      display: flex; flex-direction: column;
-      position: relative;
-    }
-    .workspace[hidden], .style-view[hidden] { display: none; }
-
-    /* Read-Only Flow Map Whiteboard (compact strip or expanded full-canvas) */
-    .flow-wrap {
-      flex: none; height: 228px; position: relative; overflow: hidden;
-      background-color: var(--bg-board);
-      background-image: radial-gradient(var(--dot-grid) 1.2px, transparent 1.2px);
-      background-size: 20px 20px;
-      border-bottom: 1px solid var(--hairline-strong);
-      transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-      user-select: none; cursor: grab;
-    }
-    .flow-wrap:active { cursor: grabbing; }
-    .flow-wrap.is-expanded { height: calc(100% - 42px); }
-    .flow-wrap.is-collapsed { height: 0; border-bottom-width: 0; }
-
-    .flow-hud {
-      position: absolute; left: 12px; top: 10px; z-index: 15;
-      display: flex; align-items: center; gap: 6px; pointer-events: none;
-    }
-    .flow-hud > * { pointer-events: auto; }
-    .hud-chip {
-      font: 500 10.5px/1 var(--mono); color: var(--ink-soft);
-      padding: 4px 8px; border-radius: 6px;
-      background: color-mix(in srgb, var(--bg-bar) 88%, transparent);
-      backdrop-filter: blur(10px); border: 1px solid var(--hairline-strong);
-    }
-    .flow-zoom {
-      position: absolute; right: 12px; top: 10px; z-index: 15;
-      display: flex; align-items: center; gap: 4px;
-    }
-    .flow-zoom button {
-      border: 1px solid var(--hairline-strong); background: color-mix(in srgb, var(--bg-bar) 90%, transparent);
-      color: var(--ink-soft); font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px; cursor: pointer;
-    }
-    .flow-zoom button:hover { color: var(--ink); border-color: var(--claude); }
-
-    .flow-viewport {
-      position: absolute; inset: 0;
-      transform-origin: 0 0;
-    }
-    .flow-svg {
-      position: absolute; left: 0; top: 0; width: 1600px; height: 640px;
-      overflow: visible; pointer-events: none;
-    }
-    .flow-edge {
-      fill: none; stroke: var(--edge); stroke-width: 1.6;
-      transition: stroke 0.16s, stroke-width 0.16s;
-    }
-    .flow-edge.is-hi { stroke: var(--edge-hi); stroke-width: 2.2; }
-    .flow-edge-label {
-      font: 500 9.5px var(--mono); fill: var(--mute);
-      paint-order: stroke; stroke: var(--bg-board); stroke-width: 5px; stroke-linejoin: round;
-    }
-    .flow-edge-label.is-hi { fill: var(--claude); }
-
-    .flow-node {
-      position: absolute; width: 176px;
-      padding: 9px 11px; border-radius: 11px;
-      background: var(--card); border: 1px solid var(--hairline-strong);
-      box-shadow: var(--shadow);
-      cursor: pointer; text-align: left; color: var(--ink);
-      display: flex; flex-direction: column; gap: 4px;
-      transition: border-color 0.15s, background 0.15s, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .flow-node:hover { background: var(--card-hover); transform: translateY(-2px); border-color: var(--ink-soft); }
-    .flow-node.is-active {
-      background: var(--card-active);
-      border-color: var(--claude);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--claude) 28%, transparent), var(--shadow);
-    }
-    .flow-node.is-kit {
-      border-style: dashed;
-      border-color: color-mix(in srgb, var(--codex) 55%, var(--hairline-strong));
-    }
-    .flow-node.is-kit:hover { border-color: var(--codex); }
-    .fn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .fn-num { font: 600 9.5px/1 var(--mono); color: var(--claude); }
-    .flow-node.is-kit .fn-num { color: var(--codex); }
-    .fn-group { font: 500 9px/1 var(--mono); color: var(--mute); text-transform: uppercase; letter-spacing: 0.05em; }
-    .fn-title { font: 600 12px/1.25 var(--sans); color: var(--ink); }
-    .fn-sub { font: 400 10.5px/1.3 var(--sans); color: var(--ink-soft); }
-
-    /* ---------- Always-Split Two-Pane Comparison Stage ---------- */
-    .split-stage {
-      flex: 1 1 auto; min-height: 0;
-      display: flex; flex-direction: column;
-      background: var(--bg);
-    }
-    .stage-bar {
-      flex: none; height: 36px; padding: 0 14px;
-      background: var(--bg-bar); border-bottom: 1px solid var(--hairline);
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      font-size: 11.5px; color: var(--ink-soft);
-    }
-    .stage-bar strong { color: var(--ink); font-weight: 600; }
-    .stage-diff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-    .panes {
-      flex: 1 1 auto; min-height: 0;
-      display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
-      background: var(--hairline-strong);
-    }
-    .panes.is-sidebar {
-      grid-template-columns: 440px 440px;
-      justify-content: center;
-      background: var(--bg-board);
-      gap: 18px; padding: 14px;
-    }
-    .pane {
-      position: relative; min-width: 0; min-height: 0;
-      display: flex; flex-direction: column;
-      background: var(--bg);
-      overflow: hidden;
-    }
-    .panes.is-sidebar .pane {
-      border-radius: 14px; border: 1px solid var(--hairline-strong); box-shadow: var(--shadow);
-    }
-    .pane-head {
-      flex: none; height: 30px; padding: 0 12px;
-      background: var(--bg-bar); border-bottom: 1px solid var(--hairline);
-      display: flex; align-items: center; justify-content: space-between;
-      font: 500 11px/1 var(--mono); color: var(--ink-soft);
-    }
-    .pane-head b { color: var(--ink); }
-    .pane-badge {
-      padding: 2px 6px; border-radius: 4px; font-size: 9.5px;
-      background: var(--surface-code); color: var(--ink-soft);
-    }
-    .pane-badge.v03 { color: var(--claude); background: color-mix(in srgb, var(--claude) 14%, transparent); }
-    .pane iframe { flex: 1 1 auto; width: 100%; height: 100%; border: 0; display: block; }
-
-    /* ============================================================
-       NESTED WHITEBOARD: STYLE GUIDE & ELEMENTS KIT (FIGMA PATTERN)
-       ============================================================ */
-    .style-view {
-      flex: 1 1 auto; min-height: 0;
-      display: grid; grid-template-columns: 210px minmax(0, 1fr);
-      background: var(--bg-board);
-    }
-    .sg-nav {
-      border-right: 1px solid var(--hairline-strong);
-      background: var(--bg-bar);
-      padding: 16px 12px;
-      display: flex; flex-direction: column; gap: 4px;
-      overflow-y: auto;
-    }
-    .sg-nav-label {
-      font: 600 10px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
-      color: var(--mute); padding: 8px 8px 4px;
-    }
-    .sg-link {
-      border: 0; background: transparent; color: var(--ink-soft);
-      font: 500 12.5px/1.2 var(--sans); padding: 7px 9px; border-radius: 7px;
-      cursor: pointer; text-align: left; display: flex; align-items: center; justify-content: space-between;
-      text-decoration: none;
-    }
-    .sg-link:hover, .sg-link.is-active { background: var(--surface-code); color: var(--ink); }
-    .sg-link span { font: 500 10px var(--mono); color: var(--mute); }
-
-    .sg-board {
-      overflow-y: auto; padding: 28px 36px 60px;
-      background-color: var(--bg-board);
-      background-image: radial-gradient(var(--dot-grid) 1.2px, transparent 1.2px);
-      background-size: 22px 22px;
-      display: flex; flex-direction: column; gap: 34px;
-    }
-    .sg-section {
-      max-width: 1120px; width: 100%; margin: 0 auto;
-      background: var(--card); border: 1px solid var(--hairline-strong);
-      border-radius: 16px; padding: 22px 24px; box-shadow: var(--shadow);
-      display: flex; flex-direction: column; gap: 18px;
-    }
-    .sg-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--hairline); padding-bottom: 12px; }
-    .sg-kicker { font: 600 10.5px/1 var(--mono); color: var(--claude); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 4px; }
-    .sg-title { font: 600 18px/1.2 var(--sans); letter-spacing: -0.02em; margin: 0; }
-    .sg-desc { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
-
-    /* 01. Colors: Side-by-side Ink vs Paper Modes */
-    .color-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    .color-table th {
-      text-align: left; font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: 0.06em;
-      color: var(--mute); padding: 6px 10px 10px; border-bottom: 1px solid var(--hairline-strong);
-    }
-    .color-table td { padding: 8px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
-    .color-table tr:last-child td { border-bottom: 0; }
-    .tok-btn {
-      border: 1px solid var(--hairline); background: var(--surface-code); color: var(--ink);
-      font: 500 11px var(--mono); padding: 3px 7px; border-radius: 5px; cursor: pointer;
-    }
-    .tok-btn:hover { border-color: var(--claude); }
-    .swatch-cell { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; padding: 3px 7px; border-radius: 7px; }
-    .swatch-cell:hover { background: var(--surface-code); }
-    .swatch {
-      width: 24px; height: 24px; border-radius: 6px; flex: none;
-      border: 1px solid rgba(128,128,128,0.35);
-    }
-    .swatch-hex { font: 500 11px var(--mono); color: var(--ink-soft); }
-
-    /* 02. Typography */
-    .type-list { display: flex; flex-direction: column; gap: 10px; }
-    .type-row {
-      display: grid; grid-template-columns: 170px minmax(0, 1fr) 230px; gap: 16px; align-items: center;
-      padding: 12px 14px; border-radius: 10px; border: 1px solid var(--hairline);
-      background: color-mix(in srgb, var(--bg-board) 50%, transparent);
-    }
-    .type-meta { font: 500 11px/1.5 var(--mono); color: var(--ink-soft); }
-    .type-meta strong { display: block; color: var(--ink); font-family: var(--sans); font-size: 12.5px; }
-
-    /* 03. Icons */
-    .icon-group-title { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--mute); margin: 4px 0 8px; }
-    .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(106px, 1fr)); gap: 8px; }
-    .icon-tile {
-      border: 1px solid var(--hairline); background: color-mix(in srgb, var(--bg-board) 55%, transparent);
-      border-radius: 10px; padding: 12px 8px 9px; cursor: pointer;
-      display: flex; flex-direction: column; align-items: center; gap: 8px;
-      color: var(--ink); transition: border-color 0.14s, background 0.14s, transform 0.14s;
-    }
-    .icon-tile:hover { border-color: var(--claude); background: var(--card-hover); transform: translateY(-1px); }
-    .icon-box {
-      width: 28px; height: 28px; border-radius: 7px; border: 1px dashed var(--hairline-strong);
-      display: grid; place-items: center;
-    }
-    .icon-box svg { width: 16px; height: 16px; display: block; }
-    .icon-box img { width: 18px; height: 18px; object-fit: contain; display: block; }
-    .icon-name { font: 500 10px/1.2 var(--mono); color: var(--ink-soft); text-align: center; word-break: break-word; }
-
-    /* 04 & 05. Buttons & Components Showcase */
-    .comp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-    .comp-box {
-      padding: 14px 16px; border-radius: 12px; border: 1px solid var(--hairline);
-      background: color-mix(in srgb, var(--bg-board) 55%, transparent);
-      display: flex; flex-direction: column; gap: 12px;
-    }
-    .comp-label { font: 600 11px/1 var(--mono); color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.06em; }
-    .comp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-
-    /* Live specimen styles matching v0.3 tokens */
-    .agent-logo { width: 15px; height: 15px; flex: none; display: block; }
-    .sp-stop { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: radial-gradient(circle at 35% 30%, #ff7a60, #e63a22); display: grid; place-items: center; cursor: pointer; }
-    .sp-stop i { width: 10px; height: 10px; border-radius: 2px; background: #fff; display: block; }
-    .sp-icon-btn { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--hairline-strong); background: transparent; color: var(--ink-soft); display: grid; place-items: center; cursor: pointer; }
-    .sp-icon-btn:hover { background: var(--surface-code); color: var(--ink); }
-    .sp-model { border: 1px solid var(--hairline-strong); background: var(--card); color: var(--ink); padding: 5px 10px; border-radius: 9px; font: 500 12.5px var(--sans); display: inline-flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; }
-    .sp-model svg { width: 14px; height: 14px; flex: none; display: block; }
-    .sp-dock { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--hairline-strong); background: var(--surface-code); color: var(--ink-soft); display: grid; place-items: center; cursor: pointer; transition: transform 0.16s cubic-bezier(0.22,1,0.36,1), border-color 0.14s; }
-    .sp-dock svg { width: 12px; height: 12px; display: block; }
-    .sp-dock:hover { transform: scale(1.45); border-color: var(--claude); color: var(--ink); }
-    .sp-chip { border: 1px solid var(--hairline-strong); background: transparent; color: var(--ink-soft); border-radius: 999px; padding: 3px 9px; font: 500 10.5px var(--sans); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-    .sp-chip.is-in { background: color-mix(in srgb, var(--claude) 18%, transparent); border-color: color-mix(in srgb, var(--claude) 45%, transparent); color: var(--ink); }
-    .sp-chip i { width: 5px; height: 5px; border-radius: 50%; background: var(--claude); display: block; }
-    .sp-card {
-      padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
-      display: flex; flex-direction: column; gap: 6px; font-size: 11.5px;
-    }
-    .sp-composer {
-      border-radius: 18px; padding: 11px 13px; border: 1px solid var(--hairline-strong);
-      background: linear-gradient(180deg, color-mix(in srgb, var(--card-hover) 85%, transparent), var(--card));
-      display: flex; flex-direction: column; gap: 10px;
-    }
-
-    .toast {
-      position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%) translateY(10px);
-      padding: 7px 13px; border-radius: 999px; background: var(--ink); color: var(--bg);
-      font: 500 11.5px var(--mono); opacity: 0; pointer-events: none; z-index: 90;
-      transition: opacity 0.16s, transform 0.16s;
-    }
-    .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    #composerCompare { margin: 16px 0; padding: 15px 18px; border: 1px solid var(--hairline-strong); border-radius: 14px; background: var(--surface); }
+    #composerCompare summary { cursor: pointer; font-size: 16px; font-weight: 650; }
+    #composerCount { margin-left: 8px; color: var(--ink-soft); font-size: 12px; font-weight: 500; }
+    .composer-connect { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 16px 0 10px; }
+    #composerConnect { padding: 6px 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; color: var(--ink); background: var(--surface-hover); cursor: pointer; }
+    #composerConnection, #composerFeatures span { color: var(--ink-soft); font-size: 12px; }
+    #composerCode { max-width: 100%; width: 38ch; font: 500 12px var(--mono); padding: 5px 10px; border: 1px solid var(--hairline-strong); border-radius: 7px; background: var(--surface-sunk); color: var(--ink); }
+    #composerFilter { width: 100%; max-width: 380px; }
+    #composerFeatures { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); max-height: 300px; overflow: auto; gap: 8px; margin-top: 10px; }
+    #composerFeatures button { display: grid; align-content: start; gap: 4px; padding: 10px 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; text-align: left; background: var(--surface-sunk); color: inherit; font: inherit; transition: border-color 140ms var(--ease); }
+    #composerFeatures button:enabled:hover { cursor: pointer; border-color: var(--accent); }
+    .composer-guide { display: inline-block; font-size: 12px; color: var(--accent); margin-top: 10px; }
+    #composerFeed { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-sunk); font: 400 12px/1.5 var(--mono); color: var(--ink-body); }
   </style>
 </head>
 <body>
   <div class="app">
-    <header class="topbar">
-      <div class="tb-left">
-        <div class="brand">
-          <img src="/img/projects/clanker.svg" alt="Clanker" />
-          <span>Clanker UI Atlas</span>
-        </div>
-        <span class="local-tag">Local &middot; Read-Only</span>
-        <div class="seg" role="tablist" aria-label="Atlas Pages">
-          <button class="seg-btn is-active" id="tabCompare" type="button" role="tab" aria-selected="true">Flow Map + Split</button>
-          <button class="seg-btn" id="tabStyle" type="button" role="tab" aria-selected="false"><span class="gem"></span>Style Guide</button>
-        </div>
-      </div>
-
-      <div class="tb-center" id="compareNav">
-        <button class="ctrl-btn" id="prevScreen" type="button" title="Previous screen (&larr;)">&larr;</button>
-        <div class="screen-pill" id="screenPill"><code>02</code><span>Active Chat &amp; Tool Drawer</span></div>
-        <button class="ctrl-btn" id="nextScreen" type="button" title="Next screen (&rarr;)">&rarr;</button>
-      </div>
-
-      <div class="tb-right">
-        <button class="ctrl-btn" id="btnMapSize" type="button" title="Expand or collapse Flow Map (M)">Expand Map</button>
-        <button class="ctrl-btn" id="btnWidth" type="button" title="Toggle 1:1 split vs 440px sidebar width">1:1 Split</button>
-        <button class="ctrl-btn" id="btnTheme" type="button" title="Toggle Clanker Ink / Clanker Paper (T)">Clanker Ink</button>
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/projects/clanker.svg" alt="" />Clanker Atlas</a>
+      <nav class="seg" role="tablist" aria-label="Atlas pages">
+        <button role="tab" data-page="screens" aria-selected="true">Screens</button>
+        <button role="tab" data-page="hosts" aria-selected="false">In other apps</button>
+        <button role="tab" data-page="walkthrough" aria-selected="false">Walkthrough</button>
+        <button role="tab" data-page="style" aria-selected="false">Style guide</button>
+        <button role="tab" data-page="compare" aria-selected="false">Compare</button>
+        <button role="tab" data-page="auto" aria-selected="false">Auto routing</button>
+      </nav>
+      <a href="/atlas/wiki/" style="color:var(--ink);font-weight:600;text-underline-offset:4px">Wiki</a>
+      <span class="spacer"></span>
+      <span class="hint"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>T</kbd> for theme</span>
+      <div class="seg" role="radiogroup" aria-label="Theme">
+        <button role="radio" data-theme="ink" aria-selected="true">Ink</button>
+        <button role="radio" data-theme="paper" aria-selected="false">Paper</button>
       </div>
     </header>
 
-    <!-- ============================================================
-         PAGE 1: READ-ONLY FLOW MAP + ALWAYS-SPLIT v0.2 vs v0.3 STAGE
-         ============================================================ -->
-    <section class="workspace" id="viewCompare">
-      <div class="flow-wrap" id="flowWrap" aria-label="Read-only screen flow whiteboard">
-        <div class="flow-hud">
-          <span class="hud-chip">FLOW WHITEBOARD &middot; 8 CORE SCREENS + NESTED STYLE GUIDE</span>
-          <span class="hud-chip">Drag to pan &middot; Scroll to zoom &middot; Click any screen to compare</span>
-        </div>
-        <div class="flow-zoom">
-          <button type="button" id="zoomOut">&minus;</button>
-          <button type="button" id="zoomReset">Fit</button>
-          <button type="button" id="zoomIn">+</button>
-        </div>
-        <div class="flow-viewport" id="flowViewport">
-          <svg class="flow-svg" id="flowSvg">
-            <defs>
-              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge)" />
-              </marker>
-              <marker id="arrHi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--edge-hi)" />
-              </marker>
-            </defs>
-          </svg>
-          <div id="flowNodes"></div>
-        </div>
-      </div>
-
-      <div class="split-stage">
-        <div class="stage-bar">
-          <div class="stage-diff" id="stageDiff"><strong>v0.2 &rarr; v0.3:</strong> Containerless transcript, clickable command drawer, centered 20px rail, dual 5h/7d ring pills.</div>
-          <span style="font-family:var(--mono);font-size:10.5px;color:var(--mute)">Synced Ink/Paper &middot; Real v0.2 renderer on left</span>
-        </div>
-        <div class="panes" id="panes">
-          <div class="pane">
-            <div class="pane-head"><span><b>Clanker v0.2</b> &middot; Real Extension UI</span><span class="pane-badge" id="v02Tag">/real-ui/?state=active</span></div>
-            <iframe id="v02Frame" title="Clanker v0.2 Real UI"></iframe>
+    <main class="page" id="page-screens">
+      <nav class="list" id="screenList" aria-label="Screens"></nav>
+      <section class="stage">
+        <div class="stage-head">
+          <div class="text">
+            <h1 id="screenTitle"></h1>
+            <p class="lede" id="screenLede"></p>
+            <p class="next" id="screenNext"></p>
           </div>
-          <div class="pane">
-            <div class="pane-head"><span><b>Clanker v0.3</b> &middot; Target Mockup</span><span class="pane-badge v03" id="v03Tag">/v1-ui.html</span></div>
-            <iframe id="v03Frame" title="Clanker v0.3 Target Mockup"></iframe>
+          <div class="seg" role="radiogroup" aria-label="Compare">
+            <button role="radio" data-compare="both" aria-checked="true">Side by side</button>
+            <button role="radio" data-compare="today" aria-checked="false">Today</button>
+            <button role="radio" data-compare="target" aria-checked="false">Target</button>
           </div>
         </div>
-      </div>
-    </section>
+        <div class="panes">
+          <div class="pane" id="paneToday">
+            <div class="pane-label"><b>Today</b>v0.2, the real extension UI<a id="todayOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="todayFrame" title="Clanker v0.2"></iframe></div>
+          </div>
+          <div class="pane" id="paneTarget">
+            <div class="pane-label"><b>Target</b>v0.3 design<a id="targetOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="targetFrame" title="Clanker v0.3"></iframe></div>
+          </div>
+        </div>
+      </section>
+    </main>
 
-    <!-- ============================================================
-         PAGE 2: NESTED WHITEBOARD — STYLE GUIDE & ELEMENTS KIT
-         ============================================================ -->
-    <section class="style-view" id="viewStyle" hidden>
-      <nav class="sg-nav" aria-label="Style guide sections">
-        <div class="sg-nav-label">00 · Nested Kit</div>
-        <button class="sg-link" type="button" id="backToMap">&larr; Back to Flow Map</button>
-        <div class="sg-nav-label">01 · Foundations</div>
-        <a class="sg-link is-active" href="#sg-colors">Colors &amp; Themes <span>16</span></a>
-        <a class="sg-link" href="#sg-type">Typography <span>7</span></a>
-        <a class="sg-link" href="#sg-icons">Iconography <span>50+</span></a>
-        <div class="sg-nav-label">02 · Elements</div>
-        <a class="sg-link" href="#sg-buttons">Buttons &amp; Controls <span>8</span></a>
-        <a class="sg-link" href="#sg-components">Core Components <span>6</span></a>
+    <main class="page" id="page-hosts" hidden>
+      <nav class="list" id="hostList" aria-label="Host apps"></nav>
+      <section class="stage">
+        <div class="stage-head"><div class="text"><h1 id="hostTitle"></h1><p class="lede" id="hostLede"></p></div></div>
+        <div class="shot">
+          <div class="shot-tools">
+            <button id="hostHighlight" type="button" aria-pressed="false" aria-controls="hostMarks">Highlight Clanker additions</button>
+            <button id="hostOriginal" type="button" aria-pressed="false" aria-controls="hostLink" aria-keyshortcuts="Space" disabled>Original view</button>
+            <span class="shot-shortcut" id="hostShortcut">Hold <kbd>Space</kbd> to peek at the original</span>
+          </div>
+          <figure>
+            <a class="shot-image" id="hostLink" target="_blank" rel="noopener">
+              <img id="hostImg" alt="" />
+              <img id="hostBefore" alt="" hidden />
+              <span class="shot-marks" id="hostMarks" aria-hidden="true" hidden></span>
+            </a>
+            <figcaption class="how"><p id="hostDetails" hidden></p><span id="hostHow"></span></figcaption>
+          </figure>
+        </div>
+      </section>
+    </main>
+
+    <main class="page" id="page-style" hidden>
+      <nav class="list" aria-label="Style guide sections">
+        <button class="item" data-jump="components"><b>Components</b><span>v0.2 Liquid Glass vs v0.3</span></button>
+        <button class="item" data-jump="colors"><b>Colors</b><span>v0.2 &amp; v0.3 dark/light tokens</span></button>
+        <button class="item" data-jump="type"><b>Type</b><span>System SF Pro vs Inter</span></button>
+        <button class="item" data-jump="system"><b>Radii &amp; motion</b><span>Surfaces, corners, easing</span></button>
+        <button class="item" data-jump="icons"><b>Icons</b><span>One stroke set, 16px grid</span></button>
+        <button class="item" data-jump="marks"><b>Agent &amp; project marks</b><span>v0.2 vs v0.3 accents</span></button>
       </nav>
-
-      <div class="sg-board" id="sgBoard">
-        <!-- 01. COLORS & THEMES -->
-        <article class="sg-section" id="sg-colors">
-          <div class="sg-head">
-            <div>
-              <div class="sg-kicker">01 · Foundations / Color Variables &amp; Modes</div>
-              <h2 class="sg-title">Clanker Ink &amp; Clanker Paper</h2>
-            </div>
-            <p class="sg-desc">Two-tier semantic tokens following Figma Modes. Click any token or hex swatch to copy.</p>
-          </div>
-          <table class="color-table">
-            <thead>
-              <tr><th>Semantic Token</th><th>Role</th><th>Clanker Ink (Dark)</th><th>Clanker Paper (Light)</th></tr>
-            </thead>
-            <tbody id="colorRows"></tbody>
-          </table>
-        </article>
-
-        <!-- 02. TYPOGRAPHY -->
-        <article class="sg-section" id="sg-type">
-          <div class="sg-head">
-            <div>
-              <div class="sg-kicker">02 · Foundations / Typography</div>
-              <h2 class="sg-title">Semantic Type Scale (Inter + JetBrains Mono)</h2>
-            </div>
-            <p class="sg-desc">Named by hierarchy &amp; role rather than pixel size. Click any row to copy its CSS font shorthand.</p>
-          </div>
-          <div class="type-list" id="typeList"></div>
-        </article>
-
-        <!-- 03. ICONOGRAPHY -->
-        <article class="sg-section" id="sg-icons">
-          <div class="sg-head">
-            <div>
-              <div class="sg-kicker">03 · Foundations / Iconography</div>
-              <h2 class="sg-title">All Clanker Icons (Single Source of Truth)</h2>
-            </div>
-            <p class="sg-desc">Standardized 20px / 24px optical bounding boxes. Click any icon tile to copy its SVG markup.</p>
-          </div>
+      <div class="doc" id="styleDoc" data-style-ver="both">
+        <div class="doc-head">
           <div>
-            <div class="icon-group-title">Provider Marks (from agent-icons.js)</div>
-            <div class="icon-grid" id="iconProviders"></div>
+            <h1>Style guide: v0.2 vs v0.3</h1>
+            <p>Compare the shipped v0.2 Liquid Glass system (<code>ai-chat-panel/media/style.css</code>) side by side with the target v0.3 Ink &amp; Paper tokens and components.</p>
           </div>
-          <div>
-            <div class="icon-group-title">Brand &amp; Project Icons (Light / Dark Aware)</div>
-            <div class="icon-grid" id="iconProjects"></div>
+          <div class="seg" role="radiogroup" aria-label="Style guide version">
+            <button role="radio" data-style-ver="both" aria-selected="true">Side by side</button>
+            <button role="radio" data-style-ver="v02" aria-selected="false">Today (v0.2)</button>
+            <button role="radio" data-style-ver="v03" aria-selected="false">Target (v0.3)</button>
           </div>
-          <div>
-            <div class="icon-group-title">Rail, Composer &amp; Core UI Icons (1.45px stroke, rounded caps)</div>
-            <div class="icon-grid" id="iconUi"></div>
-          </div>
-        </article>
+        </div>
 
-        <!-- 04. BUTTONS & CONTROLS -->
-        <article class="sg-section" id="sg-buttons">
-          <div class="sg-head">
-            <div>
-              <div class="sg-kicker">04 · Atoms / Buttons &amp; Interactive Controls</div>
-              <h2 class="sg-title">Buttons, Pills &amp; Rail Tiles</h2>
-            </div>
-            <p class="sg-desc">Interactive specimens rendered with active Ink/Paper tokens. Hover tiles to test motion.</p>
-          </div>
-          <div class="comp-grid" id="buttonGrid"></div>
-        </article>
+        <section id="components">
+          <h2>Components</h2>
+          <p>Live specimens rendered in the active theme (toggle <strong>Ink</strong> / <strong>Paper</strong> above). Click interactive toggles to feel the difference in surfaces, radii, and accents.</p>
+          <div class="spec-grid" id="componentSpecs"></div>
+        </section>
 
-        <!-- 05. CORE COMPONENTS -->
-        <article class="sg-section" id="sg-components">
-          <div class="sg-head">
-            <div>
-              <div class="sg-kicker">05 · Molecules / Core UI Components</div>
-              <h2 class="sg-title">Reusable Clanker v0.3 Patterns</h2>
+        <section id="colors">
+          <h2>Colors</h2>
+          <p>Real CSS custom properties from both versions. Click any row to copy its token.</p>
+          <div class="cmp-grid">
+            <div class="cmp-col" data-ver="v02">
+              <div class="cmp-col-head"><b>Today (v0.2 · Liquid Glass)</b><span>ai-chat-panel/media/style.css</span></div>
+              <div class="table-wrap"><table><thead><tr><th>Token</th><th>Dark</th><th>Light</th></tr></thead><tbody id="v02ColorRows"></tbody></table></div>
             </div>
-            <p class="sg-desc">Composed strictly from foundation tokens and atoms above.</p>
+            <div class="cmp-col" data-ver="v03">
+              <div class="cmp-col-head"><b>Target (v0.3 · Ink &amp; Paper)</b><span>v0.3 design tokens</span></div>
+              <div class="table-wrap"><table><thead><tr><th>Token</th><th>Ink</th><th>Paper</th></tr></thead><tbody id="colorRows"></tbody></table></div>
+            </div>
           </div>
-          <div class="comp-grid" id="compGrid"></div>
-        </article>
+        </section>
+
+        <section id="type">
+          <h2>Type</h2>
+          <p>v0.2 leans on native system SF Pro + SF Mono / Cascadia; v0.3 standardizes on Inter + JetBrains Mono across platforms.</p>
+          <div class="cmp-grid">
+            <div class="cmp-col" data-ver="v02">
+              <div class="cmp-col-head"><b>Today (v0.2)</b><span>SF Pro Text · SF Mono</span></div>
+              <div class="table-wrap"><table><thead><tr><th>Style</th><th>Sample</th><th>Spec</th></tr></thead><tbody id="v02TypeRows"></tbody></table></div>
+            </div>
+            <div class="cmp-col" data-ver="v03">
+              <div class="cmp-col-head"><b>Target (v0.3)</b><span>Inter · JetBrains Mono</span></div>
+              <div class="table-wrap"><table><thead><tr><th>Style</th><th>Sample</th><th>Spec</th></tr></thead><tbody id="typeRows"></tbody></table></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="system">
+          <h2>Radii, surfaces &amp; motion</h2>
+          <p>Key architectural shifts between the current extension UI and the target language.</p>
+          <div class="cmp-col">
+            <table><thead><tr><th>Dimension</th><th data-ver="v02">Today (v0.2)</th><th data-ver="v03">Target (v0.3)</th></tr></thead><tbody id="systemRows"></tbody></table>
+          </div>
+        </section>
+
+        <section id="icons">
+          <h2>Icons</h2>
+          <p>Drawn on a 16px grid with a 1.45 stroke so they sit next to VS Code's codicons. Click one to copy its SVG.</p>
+          <div class="icons" id="iconGrid"></div>
+        </section>
+
+        <section id="marks">
+          <h2>Agent and project marks</h2>
+          <p>Provider marks shift from saturated v0.2 accents to calmer v0.3 tones while preserving provider identity.</p>
+          <div class="cmp-grid" style="margin-bottom:20px">
+            <div class="cmp-col" data-ver="v02" style="padding:16px">
+              <div class="spec-tag" style="margin-bottom:12px"><span>Today (v0.2 accents)</span><span>#f97316 · #8b5cf6 · #0ea5e9</span></div>
+              <div class="agents" id="v02AgentMarks"></div>
+            </div>
+            <div class="cmp-col" data-ver="v03" style="padding:16px">
+              <div class="spec-tag" style="margin-bottom:12px"><span>Target (v0.3 accents)</span><span>#ffa66b · #8f84ff · #3ea8ec</span></div>
+              <div class="agents" id="agentMarks"></div>
+            </div>
+          </div>
+          <div class="icons" id="projectGrid"></div>
+        </section>
       </div>
-    </section>
-  </div>
+    </main>
 
-  <div class="toast" id="toast">Copied</div>
+    <main class="page page-solo" id="page-auto" hidden>
+      <iframe id="autoFrame" title="How Auto picks a model" loading="lazy"></iframe>
+    </main>
+
+    <main class="page" id="page-compare" hidden>
+      <nav class="list" id="compareList" aria-label="Comparison filters"></nav>
+      <div class="doc" id="compareDoc">
+        <div class="doc-head">
+          <div>
+            <h1>Provider capabilities</h1>
+            <p>Compare Clanker workflows across CLI providers. Each provider column describes its integration in Clanker. Unverified cells mark gaps in the available evidence.</p>
+          </div>
+          <span class="cmp-count" id="compareShown"></span>
+        </div>
+
+        <details id="composerCompare">
+          <summary>Live Composer <span id="composerCount"></span></summary>
+          <div class="composer-connect">
+            <button type="button" id="composerConnect">Connect chat</button>
+            <span id="composerConnection" role="status">Connect a Clanker chat to use its controls and follow its stream.</span>
+            <input id="composerCode" readonly hidden aria-label="Atlas pairing code">
+          </div>
+          <input class="cmp-search" id="composerFilter" type="search" aria-label="Filter composer features" placeholder="Find a control, skill or slash command">
+          <div id="composerFeatures"></div>
+          <a class="composer-guide" href="/atlas/wiki/providers/composer-capabilities/">Provider capability guide ↗</a>
+          <pre id="composerFeed" role="log" aria-label="Live Clanker output" hidden></pre>
+        </details>
+
+        <div class="cmp-kpis" id="compareKpis" role="group" aria-label="Verdict summary"></div>
+
+        <div class="cmp-toolbar">
+          <input class="cmp-search" id="compareSearch" type="search" placeholder="Filter by feature, command, or provider note (e.g. Shift+Tab, hooks, /review)..." aria-label="Search comparison matrix" />
+          <div class="seg" role="radiogroup" aria-label="Filter by provider" id="compareProviders">
+            <button role="radio" data-cmp-provider="all" aria-selected="true">All</button>
+            <button role="radio" data-cmp-provider="claude" aria-selected="false">Claude</button>
+            <button role="radio" data-cmp-provider="codex" aria-selected="false">Codex</button>
+            <button role="radio" data-cmp-provider="gemini" aria-selected="false">Antigravity</button>
+            <button role="radio" data-cmp-provider="copilot" aria-selected="false">Copilot</button>
+          </div>
+        </div>
+
+        <div class="cmp-matrix-card">
+          <div class="table-wrap">
+            <table class="cmp-table">
+              <thead>
+                <tr>
+                  <th style="min-width:360px">Capability &amp; decision</th>
+                  <th class="is-clanker">Clanker Controller</th>
+                  <th>Claude Code</th>
+                  <th>Codex</th>
+                  <th>Antigravity</th>
+                  <th>Copilot</th>
+                </tr>
+              </thead>
+              <tbody id="compareRows"></tbody>
+            </table>
+          </div>
+          <div class="cmp-empty" id="compareEmpty" hidden>No capabilities match the current filter.</div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
 
   <script>
-    /* ============================================================
-       1. CONSOLIDATED SCREEN MAP (8 CORE VIEWS + FLOW EDGES)
-       ============================================================ */
     const SCREENS = [
-      {
-        id: 'empty', num: '01', group: 'Entry', title: 'Start / Empty Chat',
-        sub: 'New chat landing & starters', x: 30, y: 54,
-        v02State: 'empty', v03Url: '/v03-views.html?view=empty',
-        diff: 'Replaces dense launcher cards with a calm centered project anchor, 4 contextual starters, and an uncluttered Liquid Glass composer.'
-      },
-      {
-        id: 'active', num: '02', group: 'Core', title: 'Active Chat & Commands',
-        sub: 'Turns, thinking, 15 commands', x: 266, y: 54,
-        v02State: 'active', v03Url: '/v1-ui.html?embed=1',
-        diff: 'Containerless prose, clickable "Ran 15 commands" drawer with per-command output, compact queue rows, and composer-only Background Agents.'
-      },
-      {
-        id: 'composer', num: '03', group: 'Input', title: 'Composer & Model Picker',
-        sub: 'Typing, upward picker, queue', x: 502, y: 12,
-        v02State: 'composer', v03Url: '/v03-views.html?view=composer',
-        diff: 'Upward chevron + upward model picker showing 5h/7d quotas, inline @mentions/chips, and zero duplicate agent buttons.'
-      },
-      {
-        id: 'find', num: '04', group: 'Core', title: 'Find in Chat',
-        sub: 'Inline search & match jumps', x: 502, y: 126,
-        v02State: 'find', v03Url: '/v03-views.html?view=find',
-        diff: 'Floating frosted match pill that searches both prose turns and collapsed command outputs without pushing the layout.'
-      },
-      {
-        id: 'voice', num: '05', group: 'Input', title: 'Voice & Dictation',
-        sub: 'F9 hold, live polish, dictionary', x: 738, y: 12,
-        v02State: 'voice', v03Url: '/v03-views.html?view=voice',
-        diff: 'Focused glass listening pill with live waveform, project dictionary tag, and auto-polish feedback.'
-      },
-      {
-        id: 'manage', num: '06', group: 'Rail', title: 'Manage Chats & Folders',
-        sub: 'History, folders, worktrees', x: 738, y: 126,
-        v02State: 'manage', v03Url: '/v03-views.html?view=manage',
-        diff: 'Promoted straight onto the right dock with quick hover list + full grouped folder/worktree organizer.'
-      },
-      {
-        id: 'settings', num: '07', group: 'Rail', title: 'Settings & Sub-Menus',
-        sub: 'Gear menu, CLI auth, themes', x: 974, y: 12,
-        v02State: 'settings', v03Url: '/v03-views.html?view=settings',
-        diff: 'Pop-out, Refresh/reformat, and Ink/Paper switch live in the gear hover sub-menu; clean 4-tab sheet for CLI connections.'
-      },
-      {
-        id: 'loops', num: '08', group: 'Auto', title: 'Loops / Investigations',
-        sub: 'Autonomous review & fix cycles', x: 974, y: 126,
-        v02State: 'loops', v03Url: '/v03-views.html?view=loops',
-        diff: 'Calm status cards separating active fix cycle, verified findings, and scout badges with clear quota reserve.'
-      },
-      {
-        id: 'style-kit', num: 'KIT', group: 'Nested Board', title: 'Style Guide & Elements',
-        sub: 'Icons, fonts, Ink/Paper, UI kit', x: 1214, y: 66,
-        isKit: true
+      { id: 'empty', guide: 'chat/composer-and-editor-input/', group: 'Start', title: 'Start a chat', sub: 'Project, starters and composer', v02: 'empty', v03: '/v1-ui.html?embed=1&view=empty',
+        lede: 'A calm start: the project you are in, four starters that fit it, and the composer. The old launcher cards are gone.', next: ['active'] },
+      { id: 'active', guide: 'chat/history-and-recovery/#read-thoughts-and-steps', group: 'Working in a chat', title: 'Active chat', sub: 'Progress checklists and thought visibility', v02: 'active', v03: '/v1-ui.html?embed=1&detail=2',
+        lede: 'At detail level 2, follow the latest checklist in each turn. Open a step count to inspect the work. A thought posted after the checklist stays visible until the next update or reply.', next: ['composer', 'media', 'find'] },
+      { id: 'composer', guide: 'chat/composer-and-editor-input/#compose-send-and-steer', group: 'Working in a chat', title: 'Composer, quotes and markup', sub: 'Jump to a quoted answer and pin tools', v02: 'composer', v03: '/v1-ui.html?embed=1&view=composer',
+        lede: 'Click a sent reply quote to return to its source. Use the composer’s + menu to attach a skill or pin a control beside the draft.', next: ['agents', 'voice'] },
+      { id: 'media', guide: 'chat/composer-and-editor-input/#attach-mark-up-and-open-files', group: 'Working in a chat', title: 'Media and files', sub: 'Audio, CAD, documents and tables', v02: 'media', v03: '/v1-ui.html?embed=1&view=media',
+        lede: 'Inspect media and documents in the reply. Markdown files open formatted, with a Source toggle. The radio walkthrough includes PCB drawings and 3D enclosure previews.', next: ['find'] },
+      { id: 'find', guide: 'chat/history-and-recovery/#restore-search-and-fork', group: 'Working in a chat', title: 'Find in chat', sub: 'Search the transcript or just replies', v02: 'find', v03: '/v1-ui.html?embed=1&view=find',
+        lede: 'Open Find with Ctrl+F. Choose Replies to skip prompts, tool output and thoughts, then press Enter to move to the next match.', next: ['radio'] },
+      { id: 'radio', guide: 'atlas/screens-and-walkthroughs/#build-a-radio', group: 'Walkthroughs', title: 'Build a radio', sub: '10-turn chat: Figma, PCB, CAD, code & audio', v02: 'radio', v03: '/v1-ui.html?embed=1&scenario=radio',
+        lede: 'One continuous 10-turn chat from Figma concept to a working FM/AM bedside radio: KiCad 4-layer PCB ready for JLCPCB, 3D-printable STL enclosure, ESP32-S3 firmware, and trimmed WAV wake-up chime.', next: ['consultant'] },
+      { id: 'consultant', guide: 'atlas/screens-and-walkthroughs/#consultant-brief', group: 'Walkthroughs', title: 'Consultant brief', sub: '6-turn chat: pricing, Excel, redline & deck', v02: 'consultant', v03: '/v1-ui.html?embed=1&scenario=consultant',
+        lede: 'One chat for strategy and advisory work: EU competitor CSV, 3-year Excel unit economics, marked-up supplier MSA redline, quoted interview audio, and a board-ready PDF deck.', next: ['agents'] },
+      { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#cross-vendor-job-lifecycle', group: 'Agents', title: 'Managing agents', sub: 'Live helpers and their transcripts', v02: 'agents', v03: '/v1-ui.html?embed=1&view=agents',
+        lede: 'See every helper agent the model started, what it is doing right now, and open any of their transcripts.', next: ['loops'] },
+      { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', v02: 'loops', v03: '/v1-ui.html?embed=1&view=loops',
+        lede: 'Long review and fix cycles show the current round, what was verified, and how much quota they keep in reserve.', next: [] },
+      { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Microphone, transcription and dictionary', v02: 'voice', v03: '/v1-ui.html?embed=1&view=voice',
+        lede: 'Choose a microphone and transcription provider. Add project terms to the voice dictionary and review the transcript in the composer.', next: ['settings'] },
+      { id: 'manage', guide: 'chat/projects-and-worktrees/', group: 'Organize', title: 'Chats and folders', sub: 'History, folders and worktrees', v02: 'manage', v03: '/v1-ui.html?embed=1&view=manage',
+        lede: 'Recent chats sit one click away on the right. The full organizer groups them by folder and worktree.', next: ['settings'] },
+      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Provider accounts, Groq and routing', v02: 'settings', v03: '/v1-ui.html?embed=1&view=settings',
+        lede: 'Manage CLI accounts and the shared Groq key in General. Open Routing to inspect Auto model selection and Voice to choose a transcription provider.', next: [] },
+      { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', v02: 'settings-developer', v03: '/v1-ui.html?embed=1&view=settings&tab=developer',
+        lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
+    ];
+
+    const HOSTS = [
+      { id: 'blender', title: 'Blender', sub: 'A storybook material study', size: [2560, 1412],
+        regions: [[1734, 105, 368, 722], [2151, 318, 397, 193], [701, 285, 625, 401]],
+        details: 'Clanker sidebar, the cottage roof with its new glaze and ivory flecks, and the material in Blender’s Properties editor.',
+        lede: 'Select the roof of a storybook mushroom cottage and ask Clanker for a poppy-red glaze with ivory flecks. Compare it with the original rose clay.',
+        how: 'Captured in Blender 5.0. The cottage and materials are built in Blender, and the sample conversation is staged in a native sidebar.' },
+      { id: 'onshape', title: 'Onshape', sub: 'A panel beside the feature tree', size: [1930, 937],
+        regions: [[1452, 46, 438, 852], [1892, 552, 36, 40], [998, 264, 208, 94]],
+        details: 'Clanker chat panel, launcher tile, and the marker on the parts Clanker is reading.',
+        lede: 'In Onshape, Clanker opens as a right-hand panel like the built-in ones. The parts you select are what it reads, and its answer can become a feature.',
+        how: 'Real Onshape Part Studio screenshot from the Onshape help centre. The panel is drawn in Onshape\'s font and controls (tools/ui-atlas/hosts/compose.html).' },
+      { id: 'ableton', title: 'Ableton Live', sub: 'A Max for Live device', size: [2559, 1364],
+        regions: [[14, 1112, 1150, 209], [1005, 337, 81, 104], [1005, 105, 81, 14]],
+        details: 'Clanker device, selected vocal passage, and its marker in the timeline ruler.',
+        lede: 'In Live, Clanker is a device on the track. Select a time range, say what bothers you, and only that range changes. Locked stems stay untouched.',
+        how: 'Real Ableton Live 12 screenshot (Wikimedia Commons, CC0). Clips and the device are drawn in Live\'s style over the empty set (tools/ui-atlas/hosts/compose.html).' },
+    ];
+
+    const STORY_IDS = new Set(['radio', 'consultant']);
+
+    const $ = (id) => document.getElementById(id);
+    const state = { page: 'screens', screen: 'active', host: 'blender', compare: 'both', paper: false,
+      highlight: false, original: false, spaceHeld: false,
+      cmpStatus: 'all', cmpCategory: 'all', cmpProvider: 'all', cmpQuery: '' };
+    const theme = () => (state.paper ? 'light' : 'dark');
+
+    function toast(text) {
+      const t = $('toast'); t.textContent = text; t.classList.add('is-show');
+      clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('is-show'), 1400);
+    }
+    function copy(text, label) { navigator.clipboard?.writeText(text).catch(() => {}); toast(`Copied ${label}`); }
+    function select(group, attr, value) {
+      document.querySelectorAll(`[${attr}]`).forEach((b) => b.setAttribute('aria-selected', String(b.getAttribute(attr) === value)));
+    }
+
+    function renderList(el, items, current, onPick, grouped) {
+      el.innerHTML = '';
+      let last = null;
+      for (const s of items) {
+        if (grouped && s.group !== last) { const h = document.createElement('h2'); h.textContent = s.group; el.append(h); last = s.group; }
+        const b = document.createElement('button');
+        b.className = 'item'; b.dataset.id = s.id;
+        b.innerHTML = `<b>${s.title}</b><span>${s.sub}</span>`;
+        b.setAttribute('aria-current', String(s.id === current));
+        b.addEventListener('click', () => onPick(s.id));
+        el.append(b);
       }
-    ];
-
-    const EDGES = [
-      { from: 'empty', to: 'active', label: 'Send prompt' },
-      { from: 'active', to: 'composer', label: 'Type / Model ⌃' },
-      { from: 'active', to: 'find', label: 'Ctrl+F' },
-      { from: 'composer', to: 'voice', label: 'F9 Mic' },
-      { from: 'active', to: 'manage', label: 'Dock: Manage' },
-      { from: 'manage', to: 'settings', label: 'Dock: Gear' },
-      { from: 'manage', to: 'loops', label: 'Loops' },
-      { from: 'settings', to: 'style-kit', label: 'Design tokens' },
-    ];
-
-    /* ============================================================
-       2. STATE & SYNCED THEME / SCREEN SWITCHING
-       ============================================================ */
-    let activeScreenId = 'active';
-    let isLight = false;
-    let mapMode = 'strip'; // 'strip' | 'expanded' | 'collapsed'
-    let widthMode = 'split'; // 'split' | 'sidebar'
-
-    const v02Frame = document.getElementById('v02Frame');
-    const v03Frame = document.getElementById('v03Frame');
-    const flowWrap = document.getElementById('flowWrap');
-    const flowViewport = document.getElementById('flowViewport');
-
-    function showToast(msg) {
-      const t = document.getElementById('toast');
-      t.textContent = msg;
-      t.classList.add('is-show');
-      clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => t.classList.remove('is-show'), 1400);
-    }
-    function copyText(text, label) {
-      navigator.clipboard?.writeText(text).catch(() => {});
-      showToast(`Copied ${label || text}`);
     }
 
-    function openPage(page) {
-      const isStyle = page === 'style';
-      document.getElementById('viewCompare').hidden = isStyle;
-      document.getElementById('viewStyle').hidden = !isStyle;
-      document.getElementById('compareNav').style.visibility = isStyle ? 'hidden' : 'visible';
-      document.getElementById('btnMapSize').style.display = isStyle ? 'none' : '';
-      document.getElementById('btnWidth').style.display = isStyle ? 'none' : '';
-      document.getElementById('tabCompare').classList.toggle('is-active', !isStyle);
-      document.getElementById('tabStyle').classList.toggle('is-active', isStyle);
+    function showScreen(id) {
+      const s = SCREENS.find((x) => x.id === id) || SCREENS[1];
+      state.screen = s.id;
+      renderList($('screenList'), SCREENS, s.id, showScreen, true);
+      $('screenTitle').textContent = s.title;
+      $('screenLede').textContent = s.lede;
+      const nexts = s.next.map((n) => SCREENS.find((x) => x.id === n)).filter(Boolean);
+      $('screenNext').innerHTML = nexts.length ? 'Leads to ' + nexts.map((n) => `<button data-go="${n.id}">${n.title.toLowerCase()}</button>`).join(', ') : '';
+      const guide = document.createElement('a');
+      guide.href = '/atlas/wiki/' + s.guide;
+      guide.textContent = 'Workflow guide';
+      $('screenNext').append(nexts.length ? ' · ' : '', guide);
+      if (s.id === 'radio') {
+        const stages = document.createElement('a');
+        stages.id = 'radioStages';
+        stages.href = '/alarm-clock.html?theme=' + theme();
+        stages.textContent = 'Explore design stages';
+        $('screenNext').append(' · ', stages);
+      }
+      $('screenNext').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.go)));
+      const today = `/real-ui/?state=${encodeURIComponent(s.v02)}&theme=${theme()}&embed=1`;
+      const target = `${s.v03}${s.v03.includes('?') ? '&' : '?'}theme=${theme()}`;
+      $('todayFrame').src = today; $('todayOpen').href = today;
+      $('targetFrame').src = target; $('targetOpen').href = target;
+      select('page', 'data-page', STORY_IDS.has(s.id) ? 'walkthrough' : 'screens');
+      history.replaceState(null, '', `#screens/${s.id}`);
     }
 
-    function selectScreen(id) {
-      const s = SCREENS.find((x) => x.id === id);
-      if (!s) return;
-      if (s.isKit) { openPage('style'); return; }
-      activeScreenId = id;
-      const theme = isLight ? 'light' : 'dark';
-      document.getElementById('screenPill').innerHTML = `<code>${s.num}</code><span>${s.title}</span>`;
-      document.getElementById('stageDiff').innerHTML = `<strong>v0.2 &rarr; v0.3:</strong> ${s.diff}`;
-
-      const v02Src = `/real-ui/?state=${encodeURIComponent(s.v02State)}&theme=${theme}&embed=1`;
-      const sep = s.v03Url.includes('?') ? '&' : '?';
-      const v03Src = `${s.v03Url}${sep}theme=${theme}`;
-      document.getElementById('v02Tag').textContent = `/real-ui/?state=${s.v02State}`;
-      document.getElementById('v03Tag').textContent = s.v03Url;
-      v02Frame.src = v02Src;
-      v03Frame.src = v03Src;
-
-      if (mapMode === 'expanded') setMapMode('strip');
-      renderFlowHighlights();
+    function updateHostView() {
+      const original = state.original || state.spaceHeld;
+      const highlight = state.highlight && !original;
+      $('hostImg').hidden = original;
+      $('hostBefore').hidden = !original;
+      $('hostLink').href = (original ? $('hostBefore') : $('hostImg')).src;
+      $('hostOriginal').setAttribute('aria-pressed', String(original));
+      $('hostHighlight').setAttribute('aria-pressed', String(highlight));
+      $('hostMarks').hidden = !highlight;
+      $('hostDetails').hidden = !highlight;
     }
 
-    function applyTheme(light) {
-      isLight = light;
-      document.documentElement.classList.toggle('theme-light', isLight);
-      document.getElementById('btnTheme').textContent = isLight ? 'Clanker Paper' : 'Clanker Ink';
-      const msg = { deckTheme: isLight ? 'light' : 'dark' };
-      try { v02Frame.contentWindow?.postMessage(msg, location.origin); } catch {}
-      try { v03Frame.contentWindow?.postMessage(msg, location.origin); } catch {}
+    function showHost(id) {
+      const h = HOSTS.find((x) => x.id === id) || HOSTS[0];
+      state.host = h.id;
+      renderList($('hostList'), HOSTS, h.id, showHost, false);
+      $('hostTitle').textContent = `Clanker in ${h.title}`;
+      $('hostLede').textContent = h.lede;
+      $('hostHow').textContent = h.how;
+      $('hostDetails').textContent = h.details;
+      const [width, height] = h.size;
+      const frame = $('hostLink');
+      frame.style.setProperty('--image-ratio', width / height);
+      frame.style.setProperty('--image-width', `calc(${width / height} * max(240px, 100dvh - 330px))`);
+      const marks = $('hostMarks');
+      const regions = h.regions.map(([x, y, w, h]) => [100 * x / width, 100 * y / height, 100 * w / width, 100 * h / height]);
+      // Each cutout returns along the same line to the origin, leaving only the outer scrim visible.
+      const cutouts = regions.map(([x, y, w, h]) => `${x}% ${y}%, ${x + w}% ${y}%, ${x + w}% ${y + h}%, ${x}% ${y + h}%, ${x}% ${y}%, 0 0`);
+      marks.style.setProperty('--outside', `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${cutouts.join(', ')})`);
+      marks.replaceChildren(...regions.map(([x, y, w, h]) => {
+        const mark = document.createElement('span');
+        Object.assign(mark.style, { left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` });
+        return mark;
+      }));
+      const img = $('hostImg');
+      const before = $('hostBefore');
+      state.original = false;
+      state.spaceHeld = false;
+      img.src = `/img/hosts/${h.id}.png`;
+      img.alt = `${h.title} with Clanker Controller. Open full-size screenshot.`;
+      before.src = `/img/hosts/${h.id}-before.png`;
+      before.alt = `Original ${h.title} view. Open full-size screenshot.`;
+      $('hostOriginal').disabled = true;
+      $('hostShortcut').hidden = true;
+      before.decode().then(() => {
+        if (state.host !== h.id) return;
+        $('hostOriginal').disabled = false;
+        $('hostShortcut').hidden = false;
+      }).catch(() => {});
+      updateHostView();
+      history.replaceState(null, '', `#hosts/${h.id}`);
     }
 
-    function setMapMode(mode) {
-      mapMode = mode;
-      flowWrap.classList.toggle('is-expanded', mode === 'expanded');
-      flowWrap.classList.toggle('is-collapsed', mode === 'collapsed');
-      const btn = document.getElementById('btnMapSize');
-      btn.textContent = mode === 'expanded' ? 'Split View' : mode === 'collapsed' ? 'Show Map' : 'Expand Map';
-      btn.classList.toggle('is-on', mode === 'expanded');
-      setTimeout(fitFlow, 230);
+    function showPage(page) {
+      releaseHostPreview();
+      if (page === 'walkthrough') {
+        state.page = 'screens';
+        if (!STORY_IDS.has(state.screen)) state.screen = 'radio';
+      } else {
+        state.page = page;
+        if (page === 'screens' && STORY_IDS.has(state.screen) && location.hash === '#screens') state.screen = 'active';
+      }
+      for (const p of ['screens', 'hosts', 'style', 'compare', 'auto']) $(`page-${p}`).hidden = p !== state.page;
+      select('page', 'data-page', page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen)) ? 'walkthrough' : state.page);
+      document.querySelector('.top .hint').style.visibility = ['style', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
+      if (state.page === 'screens') showScreen(state.screen);
+      if (state.page === 'hosts') showHost(state.host);
+      if (state.page === 'style') history.replaceState(null, '', '#style');
+      if (state.page === 'compare') renderCompare(true);
+      if (state.page === 'auto') {
+        if (!$('autoFrame').src) $('autoFrame').src = '/model-selector-flow.html?theme=' + theme();
+        history.replaceState(null, '', '#auto');
+      }
     }
 
-    /* ============================================================
-       3. READ-ONLY PAN / ZOOM FLOW MAP WHITEBOARD
-       ============================================================ */
-    let panX = 16, panY = 12, scale = 0.88;
-    function updateTransform() {
-      flowViewport.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
-    }
-    function fitFlow() {
-      const rect = flowWrap.getBoundingClientRect();
-      if (rect.height < 40) return;
-      const bw = 1420, bh = 232;
-      scale = Math.min((rect.width - 36) / bw, (rect.height - 46) / bh, 1.05);
-      scale = Math.max(0.45, scale);
-      panX = Math.max(16, (rect.width - bw * scale) / 2);
-      panY = Math.max(34, (rect.height - bh * scale) / 2 + 8);
-      updateTransform();
+    function setTheme(paper) {
+      state.paper = paper;
+      document.documentElement.classList.toggle('paper', paper);
+      select('theme', 'data-theme', paper ? 'paper' : 'ink');
+      if ($('radioStages')) $('radioStages').href = '/alarm-clock.html?theme=' + theme();
+      const msg = { deckTheme: theme() };
+      for (const f of [$('todayFrame'), $('targetFrame'), $('autoFrame'), ...document.querySelectorAll('.v02-spec-frame')]) {
+        try { f.contentWindow?.postMessage(msg, location.origin); } catch {}
+      }
     }
 
-    function renderFlowBoard() {
-      const nodesEl = document.getElementById('flowNodes');
-      const svg = document.getElementById('flowSvg');
-      const byId = Object.fromEntries(SCREENS.map((s) => [s.id, s]));
-
-      nodesEl.innerHTML = SCREENS.map((s) => `
-        <button class="flow-node${s.isKit ? ' is-kit' : ''}${s.id === activeScreenId ? ' is-active' : ''}" data-node="${s.id}" type="button" style="left:${s.x}px;top:${s.y}px">
-          <div class="fn-top"><span class="fn-num">${s.num}</span><span class="fn-group">${s.group}</span></div>
-          <div class="fn-title">${s.title}</div>
-          <div class="fn-sub">${s.sub}</div>
-        </button>
-      `).join('');
-
-      nodesEl.querySelectorAll('.flow-node').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          selectScreen(btn.dataset.node);
-        });
-      });
-
-      const paths = EDGES.map((e, i) => {
-        const a = byId[e.from], b = byId[e.to];
-        const x1 = a.x + 176, y1 = a.y + 38;
-        const x2 = b.x - 4, y2 = b.y + 38;
-        const dx = Math.max(36, (x2 - x1) * 0.48);
-        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - 7;
-        return `
-          <path class="flow-edge" data-from="${e.from}" data-to="${e.to}" d="${d}" marker-end="url(#arr)" />
-          <text class="flow-edge-label" data-from="${e.from}" data-to="${e.to}" x="${mx}" y="${my}" text-anchor="middle">${e.label}</text>
-        `;
-      }).join('');
-      svg.insertAdjacentHTML('beforeend', paths);
-      renderFlowHighlights();
-      fitFlow();
+    const narrowStage = matchMedia('(max-width: 980px)');
+    function setCompare(requested) {
+      state.compare = requested;
+      const mode = narrowStage.matches && requested === 'both' ? 'today' : requested;
+      for (const button of document.querySelectorAll('[data-compare]')) {
+        button.setAttribute('aria-checked', String(button.dataset.compare === mode));
+      }
+      $('paneToday').hidden = mode === 'target';
+      $('paneTarget').hidden = mode === 'today';
     }
 
-    function renderFlowHighlights() {
-      document.querySelectorAll('.flow-node').forEach((n) => n.classList.toggle('is-active', n.dataset.node === activeScreenId));
-      document.querySelectorAll('.flow-edge').forEach((p) => {
-        const hi = p.dataset.from === activeScreenId || p.dataset.to === activeScreenId;
-        p.classList.toggle('is-hi', hi);
-        p.setAttribute('marker-end', hi ? 'url(#arrHi)' : 'url(#arr)');
-      });
-      document.querySelectorAll('.flow-edge-label').forEach((t) => {
-        t.classList.toggle('is-hi', t.dataset.from === activeScreenId || t.dataset.to === activeScreenId);
+    function setStyleVer(ver) {
+      $('styleDoc').dataset.styleVer = ver;
+      document.querySelectorAll('[data-style-ver]').forEach((b) => {
+        if (b.tagName === 'BUTTON') b.setAttribute('aria-selected', String(b.dataset.styleVer === ver));
       });
     }
-
-    // Pan & wheel zoom on flow whiteboard
-    let dragging = false, sx = 0, sy = 0, spx = 0, spy = 0;
-    flowWrap.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button')) return;
-      dragging = true; sx = e.clientX; sy = e.clientY; spx = panX; spy = panY;
-      flowWrap.setPointerCapture(e.pointerId);
-    });
-    flowWrap.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      panX = spx + (e.clientX - sx);
-      panY = spy + (e.clientY - sy);
-      updateTransform();
-    });
-    flowWrap.addEventListener('pointerup', () => { dragging = false; });
-    flowWrap.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const f = e.deltaY < 0 ? 1.09 : 0.92;
-      scale = Math.min(1.6, Math.max(0.4, scale * f));
-      updateTransform();
-    }, { passive: false });
-
-    document.getElementById('zoomIn').addEventListener('click', () => { scale = Math.min(1.6, scale * 1.15); updateTransform(); });
-    document.getElementById('zoomOut').addEventListener('click', () => { scale = Math.max(0.4, scale * 0.85); updateTransform(); });
-    document.getElementById('zoomReset').addEventListener('click', fitFlow);
-
-    /* ============================================================
-       4. NESTED STYLE GUIDE & ELEMENTS KIT DATA + RENDERER
-       ============================================================ */
-    const COLOR_TOKENS = [
-      ['--bg', 'Canvas background', '#0f1014', '#f4f2ec'],
-      ['--surface-card', 'Elevated card / command drawer', '#13151c', '#f7f5f0'],
-      ['--surface-card-hover', 'Card hover surface', '#191c26', '#ffffff'],
-      ['--surface-pop', 'Floating popover / frosted pill', 'rgba(20, 22, 29, 0.96)', 'rgba(252, 251, 248, 0.96)'],
-      ['--surface-user', 'User prompt bubble', 'rgba(255, 255, 255, 0.048)', 'rgba(11, 11, 12, 0.055)'],
-      ['--surface-code', 'Inline code / badge well', 'rgba(255, 255, 255, 0.068)', 'rgba(11, 11, 12, 0.065)'],
-      ['--ink', 'Primary text & active icons', '#ecebe7', '#16161a'],
-      ['--ink-body', 'Assistant prose body', '#d9d8d2', '#2c2c30'],
-      ['--ink-soft', 'Secondary labels & rail icons', '#9c9b94', '#5f5e5a'],
-      ['--mute', 'Timestamps, hints, counts', '#6d6c67', '#8a8882'],
-      ['--hairline', 'Subtle divider & row rule', 'rgba(255, 255, 255, 0.075)', 'rgba(11, 11, 12, 0.08)'],
-      ['--hairline-strong', 'Card border & focus rule', 'rgba(255, 255, 255, 0.14)', 'rgba(11, 11, 12, 0.14)'],
-      ['--claude', 'Claude accent & primary focus', '#ffa66b', '#d96436'],
-      ['--codex', 'Codex accent', '#8f84ff', '#6254e8'],
-      ['--gemini', 'Antigravity / Gemini accent', '#3ea8ec', '#1d7ed6'],
-      ['--ok', 'Live agent / passing check', '#3fcf8e', '#18864b'],
-      ['--bad', 'Failed command / error text', '#ff7a60', '#c93b22'],
-    ];
-
-    const TYPE_SCALE = [
-      { name: 'Heading / Sheet', role: 'Modal & sheet title', css: '600 20px/1.25 Inter', style: 'font:600 20px/1.25 var(--sans);letter-spacing:-0.02em', sample: 'Clanker Controller v0.3' },
-      { name: 'Composer / Input', role: 'Prompt textarea', css: '400 14.5px/1.45 Inter', style: 'font:400 14.5px/1.45 var(--sans)', sample: 'Ask anything, @ to mention, / for actions' },
-      { name: 'Body / Prose', role: 'Assistant markdown reply', css: '400 14px/1.6 Inter', style: 'font:400 14px/1.6 var(--sans)', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
-      { name: 'UI / Label', role: 'Buttons, model picker, headings', css: '600 13px/1.3 Inter', style: 'font:600 13px/1.3 var(--sans)', sample: 'Claude Sonnet High · Ran 15 commands' },
-      { name: 'Meta / Secondary', role: 'Checklist, queue meta, timestamps', css: '400 12px/1.45 Inter', style: 'font:400 12px/1.45 var(--sans);color:var(--ink-soft)', sample: '4 queued · sends after this turn · 343k / 1.0M context' },
-      { name: 'Mono / Command', role: 'Shell commands, files, code', css: '400 11.5px/1.5 JetBrains Mono', style: 'font:400 11.5px/1.5 var(--mono)', sample: 'npm test -- sync/backoff-45s --reporter=verbose' },
-      { name: 'Micro / Rail', role: 'Usage ring %, folder badges, kbd', css: '600 10px/1 JetBrains Mono', style: 'font:600 10px/1 var(--mono);letter-spacing:0.04em', sample: '44% · 71%  |  57m  |  CTRL+F' },
-    ];
-
-    const svgWrap = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
-    const UI_ICONS = [
-      ['new-chat', svgWrap('<path d="M8 3.2v9.6M3.2 8h9.6"/>')],
-      ['manage-chats', svgWrap('<path d="M2.5 4h11M2.5 8h7.5M2.5 12h11"/><circle cx="12.2" cy="8" r="1.4"/>')],
-      ['find', svgWrap('<circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/>')],
-      ['settings', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>'],
-      ['pop-out', svgWrap('<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V5.3A1.3 1.3 0 0 1 3.8 4H7"/>')],
-      ['refresh', svgWrap('<path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.8M13.5 2.5v2.7h-2.7"/>')],
-      ['folder', svgWrap('<path d="M2 5.2A1.6 1.6 0 0 1 3.6 3.6h2.2l1.3 1.5h5.3A1.6 1.6 0 0 1 14 6.7v4.7a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.4z"/>')],
-      ['agents', svgWrap('<rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/>')],
-      ['mic', svgWrap('<rect x="6" y="2.5" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')],
-      ['chevron-up', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg>'],
-      ['chevron-right', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>'],
-      ['copy', svgWrap('<rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/>')],
-      ['trash', svgWrap('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"/>')],
-      ['pencil', svgWrap('<path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z"/>')],
-      ['send-now', svgWrap('<path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>')],
-      ['loop', svgWrap('<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.5 2l2.5 2.5-2.5 2.5M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.5 9 3 11.5 5.5 14"/>')],
-      ['terminal', svgWrap('<path d="M3 4.5 6.5 8 3 11.5M8 11.5h5"/>')],
-      ['shield', svgWrap('<path d="M8 2.2 3 4.2v4.3c0 3.3 2.1 6.3 5 7.3 2.9-1 5-4 5-7.3V4.2z"/>')],
-      ['clock', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.3"/>')],
-      ['globe', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.7 1.6 2.5 3.4 2.5 5.5S9.7 11.9 8 13.5M8 2.5C6.3 4.1 5.5 5.9 5.5 8s.8 3.9 2.5 5.5"/>')],
-      ['tunnel', svgWrap('<path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.3 5z"/>')],
-      ['server', svgWrap('<rect x="2.5" y="3" width="11" height="4" rx="1.2"/><rect x="2.5" y="9" width="11" height="4" rx="1.2"/><path d="M5 5h.01M5 11h.01"/>')],
-      ['sliders', svgWrap('<path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/>')],
-      ['plug', svgWrap('<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/>')],
-      ['route', svgWrap('<circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h3.4a2.5 2.5 0 0 1 0 5H7a2.5 2.5 0 0 0 0 5h3.4"/>')],
-      ['bolt', svgWrap('<path d="M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z"/>')],
-      ['lock', svgWrap('<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')],
-      ['image', svgWrap('<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.1"/><path d="m3 12 3.5-3.2 2.5 2.2 1.5-1.4 3 2.4"/>')],
-      ['layers', svgWrap('<path d="m8 2.5 5.5 3L8 8.5l-5.5-3zM2.5 8.2 8 11.2l5.5-3M2.5 10.8 8 13.8l5.5-3"/>')],
-      ['gauge', svgWrap('<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11 10.5 6.5"/>')],
-      ['sun', svgWrap('<circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>')],
-      ['moon', svgWrap('<path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.2 5.2 0 1 0 6.6 6.6z"/>')],
-    ];
-
-    const PROJECT_ICONS = [
-      ['clanker.svg', '/img/projects/clanker.svg'],
-      ['clanker-dark.svg', '/media/clanker-dark.svg'],
-      ['visor.svg', '/img/projects/visor.svg'],
-      ['visor-dark.svg', '/img/projects/visor-dark.svg'],
-      ['portfolio.svg', '/img/projects/portfolio.svg'],
-      ['eb-tech.svg', '/img/projects/eb-tech.svg'],
-    ];
 
     function renderStyleGuide() {
-      // 01. Colors
-      document.getElementById('colorRows').innerHTML = COLOR_TOKENS.map(([tok, role, dark, light]) => `
-        <tr>
-          <td><button class="tok-btn" type="button" data-copy="var(${tok})">${tok}</button></td>
-          <td style="color:var(--ink-soft)">${role}</td>
-          <td><span class="swatch-cell" data-copy="${dark}"><span class="swatch" style="background:${dark}"></span><span class="swatch-hex">${dark}</span></span></td>
-          <td><span class="swatch-cell" data-copy="${light}"><span class="swatch" style="background:${light}"></span><span class="swatch-hex">${light}</span></span></td>
-        </tr>
-      `).join('');
+      const renderColorRows = (rows) => rows.map(([tok, role, dark, light]) => `
+        <tr class="copy" data-copy="var(${tok})"><td><code>${tok}</code><div class="tok-role">${role}</div></td>
+          <td><span class="sw"><i style="background:${dark}"></i>${dark}</span></td>
+          <td><span class="sw"><i style="background:${light}"></i>${light}</span></td></tr>`).join('');
+      const renderTypeRows = (rows) => rows.map((t) => `
+        <tr class="copy" data-copy="${t.css}"><td><b style="font-weight:500">${t.name}</b><br><span style="color:var(--ink-soft);font-size:12px">${t.role}</span></td>
+          <td class="sample" style="${t.style}">${t.sample}</td><td><code>${t.css}</code></td></tr>`).join('');
+      $('v02ColorRows').innerHTML = renderColorRows(V02_COLOR_TOKENS);
+      $('colorRows').innerHTML = renderColorRows(COLOR_TOKENS);
+      $('v02TypeRows').innerHTML = renderTypeRows(V02_TYPE_SCALE);
+      $('typeRows').innerHTML = renderTypeRows(TYPE_SCALE);
+      $('systemRows').innerHTML = STYLE_SYSTEM_DIFF.map(([dim, v2, v3]) => `
+        <tr><td><b>${dim}</b></td><td data-ver="v02" style="color:var(--ink-body)">${v2}</td><td data-ver="v03" style="color:var(--ink-body)">${v3}</td></tr>`).join('');
 
-      // 02. Typography
-      document.getElementById('typeList').innerHTML = TYPE_SCALE.map((t) => `
-        <div class="type-row" style="cursor:pointer" data-copy="${t.css}">
-          <div class="type-meta"><strong>${t.name}</strong>${t.role}</div>
-          <div style="${t.style}">${t.sample}</div>
-          <div class="type-meta" style="text-align:right">${t.css}</div>
-        </div>
-      `).join('');
+      const ag = (id, color) => `<span style="color:${color};display:inline-flex;align-items:center;width:14px;height:14px">${(window.AGENT_ICONS && window.AGENT_ICONS[id]) || ''}</span>`;
+      const specs = [
+        {
+          part: 'composer', height: 138,
+          title: 'Composer & Dynamic Island',
+          note: 'Real v0.2 .composer.glass (style.css) vs target v0.3 flat box',
+          v03: `
+            <div class="v3-box">
+              <div style="font-size:14px;color:var(--mute)">Ask anything, @ to mention, / for actions</div>
+              <div class="v2-row">
+                <span class="v3-pill">${ag('claude', '#ffa66b')} Claude Sonnet High</span>
+                <span class="v3-pill">Full Access</span>
+                <span class="v3-pill is-accent" style="margin-left:auto">Send</span>
+              </div>
+            </div>`,
+        },
+        {
+          part: 'messages', height: 185,
+          title: 'Messages & Reply Hierarchy',
+          note: 'Real v0.2 .msg-user & .msg-assistant (style.css) vs target v0.3 prose',
+          v03: `
+            <div class="v3-bubble">Verify the retry cap and keep queue order intact on Wi-Fi drop.</div>
+            <div style="display:flex;align-items:center;gap:6px;font:500 12px var(--sans);color:var(--ink-soft)">${ag('codex', '#8f84ff')}<span>GPT 6.1 Sol High</span></div>
+            <div style="font:400 14px/1.6 var(--sans);color:var(--ink-body)">Backoff is capped at <code>30s</code> and network failures now pause the queue unchanged so follow-up prompts wait for your confirmation.</div>`,
+        },
+        {
+          part: 'tools', height: 175,
+          title: 'Tool Steps & Command Cards',
+          note: 'Real v0.2 .tool-card (passed, edit, standalone failed card) vs target v0.3',
+          v03: `
+            <div class="v3-step"><span style="color:var(--ok)">✓</span><span style="flex:1;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">npm test -- turn-queue.test.js</span><span>1.4s</span></div>
+            <div class="v3-step" style="border-color:rgba(255,122,96,0.38)"><span style="color:var(--bad)">×</span><span style="flex:1;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">git push origin main</span><span style="color:var(--bad)">exit 1</span></div>`,
+        },
+        {
+          part: 'controls', height: 196,
+          title: 'Buttons, Switches & Detail Slider',
+          note: 'Real v0.2 .cs-btn, .cs-switch & concentric .detail-slider (settings.css + style.css)',
+          v03: `
+            <div class="v2-row">
+              <button class="v3-pill is-accent" type="button">Primary</button>
+              <button class="v3-pill" type="button">Secondary</button>
+              <button class="v3-pill" type="button" style="background:transparent">Quiet</button>
+              <span class="v3-pill" style="font-family:var(--mono);font-size:11px">L3 · Balanced</span>
+            </div>`,
+        },
+        {
+          part: 'notices', height: 136,
+          title: 'Transient Notices & Context Handoff',
+          note: 'Real v0.2 .chat-notice.is-schedule & .model-handoff-divider (style.css)',
+          v03: `
+            <div class="v3-rule">Continue scheduled for usage reset</div>
+            <div class="v3-rule">Handoff · Claude Sonnet → GPT 6.1 Sol</div>`,
+        },
+      ];
 
-      // 03. Icons
-      const provs = [['claude', 'Claude'], ['codex', 'Codex'], ['gemini', 'Antigravity']];
-      document.getElementById('iconProviders').innerHTML = provs.map(([id, label]) => {
-        const svg = (window.AGENT_ICONS && window.AGENT_ICONS[id]) || '';
-        return `<button class="icon-tile" type="button" data-copy-svg="${id}"><span class="icon-box">${svg}</span><span class="icon-name">${label}</span></button>`;
-      }).join('');
-      document.getElementById('iconProjects').innerHTML = PROJECT_ICONS.map(([name, src]) => `
-        <button class="icon-tile" type="button" data-copy="${src}"><span class="icon-box"><img src="${src}" alt="${name}" /></span><span class="icon-name">${name}</span></button>
-      `).join('');
-      document.getElementById('iconUi').innerHTML = UI_ICONS.map(([name, svg]) => `
-        <button class="icon-tile" type="button" data-copy-ui="${name}"><span class="icon-box">${svg}</span><span class="icon-name">${name}</span></button>
-      `).join('');
+      $('componentSpecs').innerHTML = specs.map((s) => `
+        <article class="spec-card">
+          <div class="spec-card-head"><b>${s.title}</b><span>${s.note}</span></div>
+          <div class="spec-pair">
+            <div class="spec-side" data-ver="v02"><div class="spec-tag"><span>Today · v0.2 (real CSS)</span><span>ai-chat-panel/media</span></div><iframe class="v02-spec-frame" data-v02-part="${s.part}" style="height:${s.height}px" src="/v02-components.html?part=${s.part}&theme=${theme()}" title="${s.title} (real v0.2 component)"></iframe></div>
+            <div class="spec-side" data-ver="v03"><div class="spec-tag"><span>Target · v0.3</span><span>Ink &amp; Paper</span></div>${s.v03}</div>
+          </div>
+        </article>`).join('');
 
-      // 04. Buttons & Controls
-      const claudeSvg = (window.AGENT_ICONS && window.AGENT_ICONS.claude) || '';
-      document.getElementById('buttonGrid').innerHTML = `
-        <div class="comp-box">
-          <div class="comp-label">Composer Actions</div>
-          <div class="comp-row">
-            <button class="sp-icon-btn" type="button" title="Attach">+</button>
-            <button class="sp-model" type="button">${claudeSvg}<span>Claude Sonnet High</span><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg></button>
-            <button class="sp-model" type="button" style="color:var(--ink-soft)">${UI_ICONS[7][1]}<span>2</span><span style="width:5px;height:5px;border-radius:50%;background:var(--ok)"></span></button>
-            <button class="sp-stop" type="button" title="Stop"><i></i></button>
-          </div>
-        </div>
-        <div class="comp-box">
-          <div class="comp-label">Magnifying Rail Tiles (20px &rarr; 1.45&times; hover)</div>
-          <div class="comp-row">
-            <button class="sp-dock" type="button" title="New Chat">${UI_ICONS[0][1]}</button>
-            <button class="sp-dock" type="button" title="Manage Chats">${UI_ICONS[1][1]}</button>
-            <button class="sp-dock" type="button" title="Find">${UI_ICONS[2][1]}</button>
-            <button class="sp-dock" type="button" title="Settings">${UI_ICONS[3][1]}</button>
-            <button class="sp-dock" type="button" title="Folder" style="color:var(--claude)">${UI_ICONS[6][1]}</button>
-          </div>
-        </div>
-        <div class="comp-box">
-          <div class="comp-label">Folder Chips &amp; Status Badges</div>
-          <div class="comp-row">
-            <button class="sp-chip is-in" type="button"><i></i>v1.0 Launch</button>
-            <button class="sp-chip" type="button"><i style="background:var(--gemini)"></i>UI &amp; Design</button>
-            <button class="sp-chip" type="button">Remove from folder</button>
-          </div>
-        </div>
-      `;
-
-      // 05. Core Components
-      document.getElementById('compGrid').innerHTML = `
-        <div class="comp-box">
-          <div class="comp-label">Dual 5h / 7d Usage Gauge</div>
-          <div class="comp-row">
-            <div style="position:relative;width:40px;height:40px;display:grid;place-items:center">
-              <svg viewBox="0 0 36 36" style="width:40px;height:40px;transform:rotate(-90deg)">
-                <circle cx="18" cy="18" r="15.2" fill="none" stroke="var(--hairline-strong)" stroke-width="2.5"/>
-                <circle cx="18" cy="18" r="15.2" fill="none" stroke="var(--claude)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="95.5" stroke-dashoffset="53.5"/>
-                <circle cx="18" cy="18" r="10.6" fill="none" stroke="var(--hairline-strong)" stroke-width="2.1"/>
-                <circle cx="18" cy="18" r="10.6" fill="none" stroke="var(--claude)" stroke-opacity="0.56" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="66.6" stroke-dashoffset="19.3"/>
-              </svg>
-              <span style="position:absolute;inset:0;display:grid;place-items:center">${claudeSvg}</span>
-            </div>
-            <div style="font:500 11.5px/1.4 var(--mono);color:var(--ink-soft)">
-              <div><strong style="color:var(--ink)">5h</strong> 44% &middot; resets 57m</div>
-              <div><strong style="color:var(--ink)">7d</strong> 71% &middot; resets 4d</div>
-            </div>
-          </div>
-        </div>
-        <div class="comp-box">
-          <div class="comp-label">Chat Preview Card (win-card)</div>
-          <div class="sp-card">
-            <div style="display:flex;justify-content:space-between;align-items:center"><strong>Retry timing proof</strong><span style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span></div>
-            <div style="color:var(--ink-soft)">Simulating 500 jobs against a rate-limited API...</div>
-            <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid var(--hairline);font:400 10px var(--mono);color:var(--mute)"><span>Claude Sonnet 5.5</span><span>v1.0 Launch</span></div>
-          </div>
-        </div>
-        <div class="comp-box">
-          <div class="comp-label">Liquid Glass Composer Shell</div>
-          <div class="sp-composer">
-            <div style="font-size:13px;color:var(--mute)">Ask anything, @ to mention, / for actions</div>
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-size:12px;display:inline-flex;align-items:center;gap:6px">${claudeSvg} Claude Sonnet High &#8963;</span>
-              <span class="sp-stop" style="width:26px;height:26px"><i style="width:8px;height:8px"></i></span>
-            </div>
-          </div>
-        </div>
-      `;
-
-      // Copy interactions
-      document.querySelectorAll('[data-copy]').forEach((el) => {
-        el.addEventListener('click', () => copyText(el.dataset.copy));
+      $('iconGrid').innerHTML = UI_ICONS.map(([name, svg]) => `<button class="icon" data-icon="${name}">${svg}<span>${name}</span></button>`).join('');
+      $('projectGrid').innerHTML = PROJECT_ICONS.map(([name, src]) => `<button class="icon" data-copy="${src}"><img src="${src}" alt=""><span>${name}</span></button>`).join('');
+      const v02Marks = [['claude', 'Claude', '#f97316'], ['codex', 'Codex', '#8b5cf6'], ['gemini', 'Antigravity', '#0ea5e9']];
+      const marks = [['claude', 'Claude', '#ffa66b'], ['codex', 'Codex', '#8f84ff'], ['gemini', 'Antigravity', '#3ea8ec']];
+      const renderMarks = (list) => list.map(([id, label, color]) => `<span class="agent" style="color:${color}">${(window.AGENT_ICONS && window.AGENT_ICONS[id]) || ''}<span style="color:var(--ink)">${label}</span></span>`).join('');
+      $('v02AgentMarks').innerHTML = renderMarks(v02Marks);
+      $('agentMarks').innerHTML = renderMarks(marks);
+      const icons = Object.fromEntries(UI_ICONS);
+      $('styleDoc').addEventListener('click', (e) => {
+        const verBtn = e.target.closest('button[data-style-ver]');
+        if (verBtn) { setStyleVer(verBtn.dataset.styleVer); return; }
+        const icon = e.target.closest('[data-icon]');
+        if (icon) return copy(icons[icon.dataset.icon], `${icon.dataset.icon} icon`);
+        const row = e.target.closest('[data-copy]');
+        if (row) copy(row.dataset.copy, row.dataset.copy);
       });
-      document.querySelectorAll('[data-copy-svg]').forEach((el) => {
-        el.addEventListener('click', () => copyText(window.AGENT_ICONS[el.dataset.copySvg] || '', el.dataset.copySvg + ' SVG'));
-      });
-      const uiMap = Object.fromEntries(UI_ICONS);
-      document.querySelectorAll('[data-copy-ui]').forEach((el) => {
-        el.addEventListener('click', () => copyText(uiMap[el.dataset.copyUi] || '', el.dataset.copyUi + ' SVG'));
-      });
+      document.querySelectorAll('[data-jump]').forEach((b) => b.addEventListener('click', () => $(b.dataset.jump).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })));
     }
 
-    /* ============================================================
-       5. WIRE CONTROLS & KEYBOARD SHORTCUTS
-       ============================================================ */
-    const compareScreens = SCREENS.filter((s) => !s.isKit);
-    const stepScreen = (delta) => {
-      const i = compareScreens.findIndex((s) => s.id === activeScreenId);
-      const next = compareScreens[(i + delta + compareScreens.length) % compareScreens.length];
-      selectScreen(next.id);
-    };
+    const CMP_DOT = { gap: '#ff7a60', partial: '#f6c16a', have: '#3fcf8e', edge: '#ffa66b', cut: '#8a8882' };
+    const CMP_STATUS_LABEL = Object.fromEntries(COMPETITOR_STATUSES.map((s) => [s.id, s.short]));
+    const CMP_CATEGORIES = [...new Set(COMPETITOR_MATRIX.map((r) => r.category))];
 
-    document.getElementById('tabCompare').addEventListener('click', () => openPage('compare'));
-    document.getElementById('tabStyle').addEventListener('click', () => openPage('style'));
-    document.getElementById('backToMap').addEventListener('click', () => openPage('compare'));
-    document.getElementById('prevScreen').addEventListener('click', () => stepScreen(-1));
-    document.getElementById('nextScreen').addEventListener('click', () => stepScreen(1));
-    document.getElementById('btnTheme').addEventListener('click', () => applyTheme(!isLight));
-    document.getElementById('btnMapSize').addEventListener('click', () => {
-      setMapMode(mapMode === 'strip' ? 'expanded' : mapMode === 'expanded' ? 'collapsed' : 'strip');
-    });
-    document.getElementById('btnWidth').addEventListener('click', () => {
-      widthMode = widthMode === 'split' ? 'sidebar' : 'split';
-      document.getElementById('panes').classList.toggle('is-sidebar', widthMode === 'sidebar');
-      document.getElementById('btnWidth').textContent = widthMode === 'sidebar' ? '440px Sidebar' : '1:1 Split';
-    });
+    function renderCompare(syncHash) {
+      const counts = { all: COMPETITOR_MATRIX.length };
+      for (const s of COMPETITOR_STATUSES) {
+        if (s.id !== 'all') counts[s.id] = COMPETITOR_MATRIX.filter((r) => r.status === s.id).length;
+      }
+      const list = $('compareList');
+      list.innerHTML = '<h2>Verdict</h2>' + COMPETITOR_STATUSES.map((s) => `
+        <button class="item" data-cmp-status="${s.id}" aria-current="${state.cmpCategory === 'all' && state.cmpStatus === s.id}">
+          <div class="item-row"><b>${s.label}</b><span class="item-ct">${counts[s.id]}</span></div>
+          <span>${s.sub}</span>
+        </button>`).join('') + '<h2>Category</h2>' + CMP_CATEGORIES.map((cat) => {
+        const ct = COMPETITOR_MATRIX.filter((r) => r.category === cat).length;
+        return `<button class="item" data-cmp-cat="${cat}" aria-current="${state.cmpCategory === cat}">
+          <div class="item-row"><b>${cat}</b><span class="item-ct">${ct}</span></div>
+        </button>`;
+      }).join('');
 
-    document.querySelectorAll('.sg-link[href^="#"]').forEach((a) => {
-      a.addEventListener('click', () => {
-        document.querySelectorAll('.sg-link').forEach((x) => x.classList.remove('is-active'));
-        a.classList.add('is-active');
+      $('compareKpis').innerHTML = COMPETITOR_STATUSES.filter((s) => s.id !== 'all').map((s) => `
+        <button class="cmp-kpi" type="button" data-cmp-kpi="${s.id}" aria-pressed="${state.cmpStatus === s.id && state.cmpCategory === 'all'}">
+          <span class="k-num">${counts[s.id]}</span>
+          <span class="k-lbl"><i class="k-dot" style="background:${CMP_DOT[s.id]}"></i>${s.label}</span>
+        </button>`).join('');
+
+      select('cmp-provider', 'data-cmp-provider', state.cmpProvider);
+
+      const q = state.cmpQuery.trim().toLowerCase();
+      const rows = COMPETITOR_MATRIX.filter((r) => {
+        if (state.cmpStatus !== 'all' && r.status !== state.cmpStatus) return false;
+        if (state.cmpCategory !== 'all' && r.category !== state.cmpCategory) return false;
+        if (state.cmpProvider !== 'all' && r.providers[state.cmpProvider][0] === 'no') return false;
+        if (q) {
+          const hay = [r.name, r.category, r.clanker, r.verdict, ...Object.values(r.providers).map((p) => p[1])].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
       });
+
+      $('compareShown').textContent = `${rows.length} / ${COMPETITOR_MATRIX.length} shown`;
+      $('compareEmpty').hidden = rows.length > 0;
+      const cell = ([st, note]) => `<td><span class="cmp-cell is-${st}"><i class="cmp-dot is-${st}"></i><span>${note}</span></span></td>`;
+      $('compareRows').innerHTML = rows.map((r) => `
+        <tr>
+          <td>
+            <div class="cmp-feat-top">
+              <span class="cmp-feat-name">${r.name}</span>
+              <span class="cmp-badge is-${r.status}">${CMP_STATUS_LABEL[r.status]}</span>
+              ${r.priority ? `<span class="cmp-prio">${r.priority}</span>` : ''}
+            </div>
+            <div class="cmp-feat-cat">${r.category}</div>
+            <div class="cmp-feat-note">${r.verdict}</div>
+          </td>
+          <td class="is-clanker"><span class="cmp-clanker-cell">${r.clanker}</span></td>
+          ${cell(r.providers.claude)}
+          ${cell(r.providers.codex)}
+          ${cell(r.providers.gemini)}
+          ${cell(r.providers.copilot)}
+        </tr>`).join('');
+
+      if (syncHash) {
+        const suffix = state.cmpStatus !== 'all' ? `/${state.cmpStatus}` : '';
+        history.replaceState(null, '', `#compare${suffix}`);
+      }
+    }
+
+    $('compareList').addEventListener('click', (e) => {
+      const st = e.target.closest('[data-cmp-status]');
+      if (st) { state.cmpStatus = st.dataset.cmpStatus; state.cmpCategory = 'all'; renderCompare(true); return; }
+      const cat = e.target.closest('[data-cmp-cat]');
+      if (cat) {
+        state.cmpCategory = state.cmpCategory === cat.dataset.cmpCat ? 'all' : cat.dataset.cmpCat;
+        state.cmpStatus = 'all';
+        renderCompare(true);
+      }
+    });
+    $('compareKpis').addEventListener('click', (e) => {
+      const k = e.target.closest('[data-cmp-kpi]');
+      if (!k) return;
+      state.cmpCategory = 'all';
+      state.cmpStatus = state.cmpStatus === k.dataset.cmpKpi ? 'all' : k.dataset.cmpKpi;
+      renderCompare(true);
+    });
+    $('compareProviders').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cmp-provider]');
+      if (!b) return;
+      state.cmpProvider = b.dataset.cmpProvider;
+      renderCompare(false);
+    });
+    $('compareSearch').addEventListener('input', (e) => {
+      state.cmpQuery = e.target.value;
+      renderCompare(false);
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (e.target.closest('input, textarea')) return;
-      if (e.key === 't' || e.key === 'T') applyTheme(!isLight);
-      else if (e.key === 'm' || e.key === 'M') setMapMode(mapMode === 'expanded' ? 'strip' : 'expanded');
-      else if (e.key === 'ArrowRight') stepScreen(1);
-      else if (e.key === 'ArrowLeft') stepScreen(-1);
+    document.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
+    document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme === 'paper')));
+    document.querySelectorAll('[data-compare]').forEach((b) => b.addEventListener('click', () => setCompare(b.dataset.compare)));
+    $('hostHighlight').addEventListener('click', () => {
+      state.highlight = state.original || !state.highlight;
+      state.original = false;
+      updateHostView();
     });
-    window.addEventListener('resize', fitFlow);
+    $('hostOriginal').addEventListener('click', () => {
+      state.original = !state.original;
+      updateHostView();
+    });
 
-    renderFlowBoard();
+    function releaseHostPreview() {
+      if (!state.spaceHeld) return;
+      state.spaceHeld = false;
+      updateHostView();
+    }
+    document.addEventListener('keyup', (e) => { if (e.code === 'Space') releaseHostPreview(); });
+    window.addEventListener('blur', releaseHostPreview);
+    document.addEventListener('visibilitychange', releaseHostPreview);
+    // Space still activates a button reached with the keyboard. Clicking a control leaves the preview shortcut available.
+    let keyboardButton = null;
+    document.addEventListener('focusin', (e) => { keyboardButton = e.target.closest('button:focus-visible'); });
+    document.addEventListener('pointerdown', () => { keyboardButton = null; });
+
+    function step(delta) {
+      const list = state.page === 'hosts' ? HOSTS : SCREENS;
+      const cur = state.page === 'hosts' ? state.host : state.screen;
+      const i = list.findIndex((x) => x.id === cur);
+      const next = list[(i + delta + list.length) % list.length].id;
+      (state.page === 'hosts' ? showHost : showScreen)(next);
+      document.querySelector(`.page:not([hidden]) .item[data-id="${next}"]`)?.focus({ preventScroll: false });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (state.page === 'hosts' && e.code === 'Space' && !$('hostOriginal').disabled && e.target !== keyboardButton) {
+        e.preventDefault();
+        if (!e.repeat) {
+          state.original = false;
+          state.spaceHeld = true;
+          updateHostView();
+        }
+        return;
+      }
+      if (e.key === 't' || e.key === 'T') setTheme(!state.paper);
+      if (['style', 'compare', 'auto'].includes(state.page)) return;
+      if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); step(1); }
+      if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); step(-1); }
+    });
+    // Arrow keys pressed inside an embedded screen come back as deckKey messages.
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin) return;
+      if (e.data?.v02Height && e.data?.part) {
+        const frame = document.querySelector(`.v02-spec-frame[data-v02-part="${e.data.part}"]`);
+        if (frame) frame.style.height = `${Math.max(88, Math.ceil(e.data.v02Height))}px`;
+        return;
+      }
+      if (e.data?.deckKey === 'ArrowDown' || e.data?.deckKey === 'ArrowRight') step(1);
+      if (e.data?.deckKey === 'ArrowUp' || e.data?.deckKey === 'ArrowLeft') step(-1);
+    });
+
+    narrowStage.addEventListener('change', () => setCompare(state.compare));
+    setCompare(state.compare);
     renderStyleGuide();
-    selectScreen('active');
+    function applyHash() {
+      const [page, item] = location.hash.slice(1).split('/');
+      if (page === 'hosts' && item) state.host = item;
+      if (page === 'screens' && item) state.screen = item;
+      if (page === 'walkthrough') state.screen = item === 'consultant' ? 'consultant' : 'radio';
+      if (page === 'compare' && COMPETITOR_STATUSES.some((s) => s.id === item)) state.cmpStatus = item;
+      showPage(['screens', 'hosts', 'walkthrough', 'style', 'compare', 'auto'].includes(page) ? page : 'screens');
+    }
+    window.addEventListener('hashchange', applyHash);
+    applyHash();
   </script>
 </body>
 </html>
