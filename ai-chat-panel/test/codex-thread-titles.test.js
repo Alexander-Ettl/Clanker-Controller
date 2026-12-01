@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { CodexThreadTitles, codexThreadTitle } = require('../lib/codex-thread-titles');
 
 test('saved title repair stays outside activation and yields between chats', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const reads = [], calls = [];
   const sync = new CodexThreadTitles({ server: { async request(method, params) { calls.push({ method, ...params }); }, dispose() {} } });
   sync.repairSaved({
