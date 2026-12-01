@@ -307,7 +307,7 @@ test('a mismatched project never receives the chat prompt and does not hold an u
   assert.deepEqual((await w.run({ createEngine: recordLaunches(launches) })).ran, [
     { id: mismatch.id, status: 'failed' }, { id: unrelated.id, status: 'done' },
   ]);
-  assert.deepEqual(launches.map(launch => launch.cwd), [w.projectDir]);
+  assert.deepEqual(launches.map(launch => launch.cwd), [w.project.root]);
   assert.deepEqual(w.chats.load(chat.id).messages, []);
   assert.match((await w.fresh().getQueue()).find(task => task.id === mismatch.id).error, /does not match/);
 });

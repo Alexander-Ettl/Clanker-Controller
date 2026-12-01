@@ -121,7 +121,27 @@ function commitChat(file, temporary, { trusted = null, recovery } = {}) {
     if (trusted) try { fresh = Date.now() - fs.statSync(file + '.bak').mtimeMs < BACKUP_EVERY_MS; } catch { /* no backup yet */ }
     if (!fresh) fs.copyFileSync(file, file + '.bak');
   }
-  fs.renameSync(temporary, file);
+  try {
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    // Windows scanners can briefly block replacement. Keep the write atomic and never retry over a newer snapshot.
+    if (!isRenameContention(error)) throw error;
+    const before = snapshotStamp(file);
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    for (const delay of [15, 30, 60, 120]) {
+      Atomics.wait(wait, 0, 0, delay);
+      if (recovery?.deleted(file) || snapshotStamp(file) !== before) throw error;
+      try { fs.renameSync(temporary, file); return; }
+      catch (retryError) { if (!isRenameContention(retryError)) throw retryError; }
+    }
+    throw error;
+  }
+}
+
+/** @param {unknown} error */
+function isRenameContention(error) {
+  const code = codeOf(error);
+  return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
 }
 
 /** @param {string} file @param {unknown} chat @param {import('./chat-recovery').ChatRecovery} [recovery] */

@@ -59,6 +59,26 @@ test('P13-F: ChatStore persists, lists, reloads, and deletes a session', () => {
   assert.equal(store.list().length, 0);
 });
 
+test('a chat save retries a temporarily blocked atomic replacement', (t) => {
+  const { ChatStore } = require('../lib/chat-store');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-chat-rename-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new ChatStore(root);
+  const chat = store.save(store.create());
+  const file = store.fileFor(chat.id);
+  const rename = fs.renameSync;
+  let attempts = 0;
+  t.mock.method(fs, 'renameSync', (source, target) => {
+    if (target === file && ++attempts === 1) throw Object.assign(new Error('File is temporarily in use'), { code: 'EPERM' });
+    return rename(source, target);
+  });
+  chat.messages.push({ role: 'user', text: 'Keep this update' });
+  store.save(chat);
+  assert.equal(attempts, 2);
+  assert.equal(store.load(chat.id).messages[0].text, 'Keep this update');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file + '.bak', 'utf8')).messages, []);
+});
+
 test('Manage Chats: ChatStore provides separate title and lastMessage preview, tracking user/assistant', () => {
   const { ChatStore, deriveFallbackTitle, findLastMessage } = require('../lib/chat-store.js');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-chat-preview-'));
