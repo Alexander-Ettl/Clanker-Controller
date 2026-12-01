@@ -16,7 +16,7 @@ test('inline-media classifies audio, video, pdf, and table extensions cleanly', 
   for (const ext of ['mp4', 'm4v', 'webm', 'mov', 'ogv', '.MP4']) {
     assert.equal(kindForExt(ext), 'video');
   }
-  for (const ext of ['doc', '.DOCX', 'xls', 'XLSX', 'pptx']) assert.equal(kindForExt(ext), 'office');
+  for (const ext of ['doc', '.DOCX', 'xls', 'XLSX', 'pptx', 'pages', '.NUMBERS', 'key']) assert.equal(kindForExt(ext), 'office');
   assert.equal(kindForExt('pdf'), 'pdf');
   assert.equal(kindForExt('csv'), 'table');
   assert.equal(kindForExt('tsv'), 'table');

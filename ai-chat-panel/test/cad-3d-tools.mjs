@@ -193,9 +193,38 @@ try {
   // 1. Activate Smart Fill -> paint right side face Teal (#1f9d97)
   await stlCard.locator('.cad-tool-btn[data-tool="fill"]').click();
   await stlCard.locator('.cad-swatch[title="teal"]').click();
+  const viewport = stlCard.locator('.cad-viewport');
+  const previewRegion = () => viewport.evaluate(({ _cadViewport: { state } }) => {
+    if (!state.fillPreview) return null;
+    return Array.from({ length: state.fillPaint.length / 12 }, (_, tri) => tri)
+      .filter(tri => state.fillPreview[tri * 12 + 3] && !state.fillPaint[tri * 12 + 3]);
+  });
+  const capture = () => viewport.evaluate(async ({ _cadViewport }) => (await _cadViewport.captureView()).dataUrl);
+  const before = await canvas.screenshot({ animations: 'disabled' });
+  const exportBefore = await capture();
   const [rx, ry] = await pt(0.67, 0.71);
+  await page.mouse.move(rx, ry);
+  await expectPreview(true);
+  const region = await previewRegion();
+  assert.ok(region.length > 0, 'hover finds a fill region before the click');
+  assert.deepEqual(await viewport.evaluate(el => el._cadViewport.metadata().paintedRegions), []);
+  assert.equal(await capture(), exportBefore, 'export omits the hover tint');
+  assert.ok(!(await canvas.screenshot({ animations: 'disabled' })).equals(before), 'the viewport visibly tints the hovered region');
+  await stlCard.locator('.cad-swatch[title="teal"]').hover();
+  await expectPreview(false);
+  assert.ok((await canvas.screenshot({ animations: 'disabled' })).equals(before), 'leaving the canvas restores its appearance');
+  await page.mouse.move(rx, ry);
+  await expectPreview(true);
+  await stlCard.locator('.cad-stage').screenshot({ path: path.join(outDir, 'cad-smart-fill-hover.png') });
   await page.mouse.click(rx, ry);
-  await page.waitForTimeout(100);
+  await expectPreview(false);
+  const committed = await viewport.evaluate(({ _cadViewport: { state } }) =>
+    Array.from({ length: state.fillPaint.length / 12 }, (_, tri) => tri).filter(tri => state.fillPaint[tri * 12 + 3]));
+  assert.deepEqual(committed, region, 'the click commits exactly the previewed triangles');
+
+  async function expectPreview(active) {
+    await page.waitForFunction(active => Boolean(document.querySelector('.cad-viewport')._cadViewport.state.fillPreview) === active, active);
+  }
 
   // Smart Fill -> paint top snooze bar Charcoal (#3d434d)
   await stlCard.locator('.cad-swatch[title="charcoal"]').click();

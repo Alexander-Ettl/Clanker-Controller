@@ -56,6 +56,11 @@ body {
   --shadow-popover: 0 8px 24px rgb(0 0 0 / calc(0.35 * var(--shadow-k)));
   --glass-edge: rgb(var(--sheen) / 0.06);
   --control-edge: rgb(var(--sheen) / 0.12);
+  /* Passive containers (sidebar trays, thinking pill, detail slider housing): sheer flush glass that recedes calmly behind interactive controls. */
+  --passive-fill: rgb(var(--panel) / 0.11);
+  --passive-top: linear-gradient(155deg, rgb(var(--sheen) / 0.032), rgb(var(--sheen) / 0.005) 50%, rgb(var(--sheen) / 0.014));
+  --passive-border: rgb(var(--ink) / 0.065);
+  --passive-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
 
   --surface-primary: var(--eo-surface-solid);
   --surface-secondary: var(--eo-surface);
@@ -143,6 +148,10 @@ body.vscode-high-contrast-light {
   --shadow-popover: 0 4px 12px rgb(0 0 0 / calc(0.4 * var(--shadow-k)));
   --glass-edge: rgb(var(--sheen) / 0.65);
   --control-edge: rgb(var(--sheen) / 0.7);
+  --passive-fill: rgb(255 255 255 / 0.14);
+  --passive-top: linear-gradient(155deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.03) 50%, rgb(255 255 255 / 0.09));
+  --passive-border: rgb(var(--ink) / 0.065);
+  --passive-shadow: inset 0 1px 0 rgb(255 255 255 / 0.36);
   --text-primary: #1d1d1f;
   --text-secondary: #6e6e73;
   --text-tertiary: #636366;
@@ -177,8 +186,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) {
   --well-k: 0;
   --eo-border: var(--vscode-contrastBorder, rgb(var(--ink) / 0.75));
   --charcoal-rim: var(--vscode-contrastBorder, rgb(var(--ink) / 0.75));
+  --passive-fill: var(--eo-surface-solid);
+  --passive-top: none;
+  --passive-border: var(--eo-border);
+  --passive-shadow: none;
 }
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.glass, .cs-card, .fs-modal-sheet, .model-menu, .image-context-menu) {
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.glass, .cs-card, .fs-modal-sheet, .model-menu, .image-context-menu, .msg-pending) {
   background: var(--eo-surface-solid);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -877,6 +890,11 @@ body.vscode-light .agents-task { background: rgba(15, 23, 42, 0.05); }
 .model-option-icon .agent-logo {
   width: 14px;
   height: 14px;
+}
+
+[data-agent='auto'] > .model-option-icon .agent-logo {
+  width: 17px;
+  height: 17px;
 }
 
 [data-agent='claude'] > .model-picker-icon, [data-agent='claude'] > .model-option-icon { color: var(--claude-color); }
@@ -3054,11 +3072,13 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, :has(.msg-acti
   max-width: calc(100% - 8px);
   margin-left: 4px;
   padding: 7px 14px 7px 9px;
-  border: 1px solid var(--eo-border);
+  border: 1px solid var(--passive-border);
   border-radius: var(--pill);
-  /* The same fill as the tool cards above it (the IDE-derived --charcoal), so the pill stays legible over any transcript. */
-  background: var(--charcoal);
-  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.08), 0 6px 20px rgb(0 0 0 / calc(0.22 * var(--shadow-k)));
+  /* Passive status pill: sheer frosted veil so it sits calmly alongside the transcript without competing with interactive buttons. */
+  background: var(--passive-top), var(--passive-fill);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--passive-shadow);
 }
 
 /* The pop-in plays only when the pill first appears, not each time it hops to the end of the transcript. */
@@ -3383,6 +3403,15 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, :has(.msg-acti
   white-space: pre-wrap;
   max-height: 260px;
   overflow-y: auto;
+}
+/* Light mode: sheer, luminous paper tint so expanded code/output blends calmly with the canvas while sharpening ink contrast. */
+body.vscode-light:not(.vscode-high-contrast-light) .tool-card:not(.tool-todo) .tool-body {
+  --code-bg: color-mix(in srgb, #ffffff 48%, var(--chat-bg));
+  background: rgb(255 255 255 / 0.38);
+  border: 1px solid rgb(var(--ink) / 0.08);
+}
+body.vscode-light:not(.vscode-high-contrast-light) .tv-shell > .tv-bar {
+  background: rgb(var(--ink) / 0.028);
 }
 
 .diff-stat {
@@ -3991,13 +4020,13 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .kind-tile { backgro
 .turn-queue-strip {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   max-height: min(calc(34vh - 20px), var(--queue-max-h, 34vh));
   overflow-y: auto;
   scrollbar-width: thin;
   /* The lifted row is scaled up while dragging; transforms count as scrollable overflow, so without this a horizontal bar appears. */
   overflow-x: hidden;
-  padding: 6px;
+  padding: 6px 8px;
   border-radius: 20px;
   animation: msg-in 0.28s var(--eo-ease);
 }
@@ -4058,23 +4087,25 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px 2px 6px;
-  font: 600 10.5px var(--font-text);
-  letter-spacing: 0.02em;
+  padding: 2px 4px 6px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgb(var(--ink) / 0.08);
+  font: 500 11px var(--font-text);
+  letter-spacing: 0.01em;
   color: var(--text-secondary);
 }
 
 .turn-queue-item {
   container: queued-turn / inline-size;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px 6px;
-  min-height: 32px;
+  gap: 6px;
+  min-height: 34px;
   padding: 4px 6px;
-  border-radius: 12px;
-  background: rgb(var(--ink) / 0.045);
-  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.045);
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
 }
 
 .turn-queue-item.is-entering { animation: msg-in 0.28s var(--eo-ease); }
@@ -4103,11 +4134,11 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
 /* P17-M: drag to reorder. Siblings spring aside on transform alone. The whole row is the handle (anything that is not a
    control), so there is no grip. The left column shows the place in the send order, #1 first, with a step up above it and a
    step down below it; it is as tall as the row and the row reserves its width. */
-.turn-queue-item:not(.turn-queue-skeleton) { position: relative; padding-left: 34px; cursor: var(--cursor-grab); user-select: none; }
+.turn-queue-item:not(.turn-queue-skeleton) { position: relative; padding-left: 32px; cursor: var(--cursor-grab); user-select: none; }
 .turn-queue-rank {
   position: absolute;
-  inset: 0 auto 0 4px;
-  width: 26px;
+  inset: 0 auto 0 6px;
+  width: 22px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4117,29 +4148,40 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
   cursor: default;
 }
 .turn-queue-num {
-  font: 600 11px/14px var(--font-text);
+  position: absolute;
+  font: 500 11px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
+  opacity: 0.72;
+  pointer-events: none;
+  transition: opacity 0.15s var(--eo-ease), transform 0.15s var(--eo-ease);
 }
 .turn-queue-move {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 14px;
+  width: 20px;
+  height: 15px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: inherit;
-  opacity: 0.55;
+  opacity: 0;
+  pointer-events: none;
   cursor: pointer;
-  transition: opacity 0.15s var(--eo-ease), background 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
+  transition: opacity 0.15s var(--eo-ease), background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
 }
-.turn-queue-move svg { width: 12px; height: 12px; }
-.turn-queue-item:hover .turn-queue-move { opacity: 0.85; }
+.turn-queue-move svg { width: 11px; height: 11px; }
+.turn-queue-item:has(.turn-queue-move:not([hidden])):is(:hover, :focus-within) .turn-queue-num {
+  opacity: 0;
+  transform: scale(0.84);
+}
+.turn-queue-item:is(:hover, :focus-within) .turn-queue-move:not([hidden]) {
+  opacity: 0.78;
+  pointer-events: auto;
+}
 .turn-queue-move:hover { opacity: 1; background: rgb(var(--ink) / 0.1); color: var(--text-primary); }
-.turn-queue-move:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 0; }
-/* An end of the list keeps its slot (so the number never shifts) but shows no arrow. */
+.turn-queue-move:focus-visible { opacity: 1; pointer-events: auto; outline: 2px solid var(--accent); outline-offset: 0; }
+/* An end of the list keeps its slot (so the arrow geometry never shifts) but stays hidden. */
 .turn-queue-move[hidden] { display: grid; visibility: hidden; }
 
 .turn-queue-strip.is-sorting .turn-queue-item {
@@ -4320,16 +4362,35 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
   justify-content: center;
   gap: 10px;
   padding: 24px;
-  background: rgb(0 0 0 / calc(0.55 * var(--well-k)));
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
+  /* Theme-matched frosted veil + tighter blur avoids Chromium's 8-bit wide-blur contour banding. */
+  background: color-mix(in srgb, var(--chat-bg) 76%, rgb(0 0 0 / 0.34));
+  -webkit-backdrop-filter: blur(10px) saturate(1.18);
+  backdrop-filter: blur(10px) saturate(1.18);
   cursor: zoom-out;
   opacity: 0;
   transition: opacity 0.22s var(--eo-ease);
 }
+body.vscode-light .image-lightbox,
+body.vscode-high-contrast-light .image-lightbox {
+  background: color-mix(in srgb, var(--chat-bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.12);
+  backdrop-filter: blur(10px) saturate(1.12);
+}
+/* Imperceptible ~1 LSB monochrome dither breaks up any residual 8-bit blur quantization rings. */
+.image-lightbox::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 128px 128px;
+}
 .image-lightbox.is-open { opacity: 1; }
 .image-lightbox-frame {
   position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -4392,10 +4453,10 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
 }
 .image-lightbox.is-open img { transform: scale(1); }
 .image-lightbox img.attachment-svg-preview { width: min(600px, calc(100vw - 48px), calc(100vh - 148px)); height: min(600px, calc(100vw - 48px), calc(100vh - 148px)); padding: 24px; }
-.image-lightbox-caption { font: 11px var(--font-mono); color: var(--text-secondary); white-space: pre; }
+.image-lightbox-caption { position: relative; z-index: 1; font: 11px var(--font-mono); color: var(--text-secondary); white-space: pre; }
 .image-lightbox:has(.image-lightbox-nav) { padding-bottom: 76px; }
 .image-lightbox.is-gallery .image-lightbox-caption { max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
-.image-lightbox-nav { position: absolute; inset: auto 0 18px; display: flex; align-items: center; justify-content: center; gap: 12px; pointer-events: none; }
+.image-lightbox-nav { position: absolute; z-index: 1; inset: auto 0 18px; display: flex; align-items: center; justify-content: center; gap: 12px; pointer-events: none; }
 .image-lightbox-nav .image-lightbox-step { width: 40px; height: 40px; pointer-events: auto; }
 .image-lightbox-step:first-child svg { transform: rotate(180deg); }
 .image-lightbox-step[aria-disabled="true"] { opacity: 0.45; cursor: default; }
@@ -5039,8 +5100,8 @@ body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3'
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .compact-divider.is-auto { display: none !important; }
 body:is([data-detail-level='1'], [data-detail-level='2']) .compact-divider.is-manual { display: none !important; }
 
-/* Level 2 shows the newest thought only when it follows the latest checklist. */
-body[data-detail-level='2'] .turn > .thought-fold:not(.tool-todo ~ .thought-fold:not(:has(~ :is(.thought-fold, .tool-todo, .msg-assistant)))),
+/* Level 2 shows the latest thought unless superseded by a newer thought, checklist, or final answer. */
+body[data-detail-level='2'] .turn > .thought-fold:has(~ :is(.thought-fold, .tool-todo, .msg-assistant)),
 body[data-detail-level='2'] .turn > .tool-card:not(.tool-todo):not(.is-error),
 body[data-detail-level='2'] .msg-role-chip,
 body[data-detail-level='2'] .unrendered-flag { display: none !important; }
@@ -5052,9 +5113,8 @@ body[data-detail-level='2'] .turn > .tool-card.is-error + .tool-card.is-error { 
 /* Level 3 shows the current thought and active stretch of tools; earlier thoughts and steps roll into one collapsed "N steps" row. */
 body[data-detail-level='3'] .turn > .tool-card:not(.tool-todo):has(~ :is(.msg-assistant, .tool-todo, .thought-fold)),
 body[data-detail-level='3'] .turn.is-done > .tool-card:not(.tool-todo) { display: none; }
-/* Level 3, Atlas v0.3: a stretch of steps is one line behind a vertical rule: chevron, count, a few facts, and one bar per
-   step (green done, red failed, pulsing running). The live strip (main.js "Detail level 3") folds the current cards; the
-   "N steps" rows of finished stretches share its look. The rule takes the agent's colour on hover and while open. */
+/* Level 3, Atlas v0.3: a stretch of steps is one line: chevron, count, and a few facts.
+   The live strip (main.js "Detail level 3") folds the current cards; the "N steps" rows of finished stretches share its look. */
 .step-strip { display: none; }
 body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary:not(.is-empty) > summary) {
   display: flex;
@@ -5063,53 +5123,42 @@ body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary:not(.is-empty
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 3px 6px 3px 10px;
+  padding: 3px 6px;
   border: 0;
-  border-left: 2px solid rgb(var(--ink) / 0.14);
-  border-radius: 0 8px 8px 0;
+  border-radius: 8px;
   background: none;
   font: 400 12px var(--font-text);
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.18s var(--eo-ease), background-color 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
+  transition: background-color 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
 }
 body[data-detail-level='3'] .turn > .work-summary:not(.is-empty) { align-self: stretch; margin: 0; }
 body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary):hover {
-  border-left-color: var(--rail);
   background: rgb(var(--ink) / 0.04);
   color: var(--text-secondary);
 }
-body[data-detail-level='3'] :is(.step-strip.is-open, .turn > .work-summary[open] > summary) { border-left-color: var(--rail); }
 body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary) .work-chevron { order: -1; flex: none; width: 12px; height: 12px; margin-left: -2px; color: var(--text-tertiary); transition: transform 0.18s var(--eo-ease), color 0.15s var(--eo-ease); }
+body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary) .work-chevron { order: -1; flex: none; width: 12px; height: 12px; color: var(--text-tertiary); transition: transform 0.18s var(--eo-ease), color 0.15s var(--eo-ease); }
 body[data-detail-level='3'] .step-strip.is-open .work-chevron { transform: rotate(90deg); }
 body[data-detail-level='3'] :is(.step-strip.is-open, .turn > .work-summary[open] > summary) .work-chevron { color: var(--rail); }
 .step-count, .turn > .work-summary > summary > .work-label { flex: none; font-weight: 600; white-space: nowrap; }
 body[data-detail-level='3'] :is(.step-count, .turn > .work-summary:not(.is-empty) > summary > .work-label) { color: var(--text-primary); }
-.step-facts, .step-bars { display: none; }
+.step-facts { display: none; }
 body[data-detail-level='3'] .step-facts { display: block; }
-body[data-detail-level='3'] .step-bars { display: inline-flex; }
+body[data-detail-level='3'] .step-facts:empty { display: none; }
 .step-facts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step-facts .is-failed { color: var(--fg-red); }
-.step-bars { flex: none; align-items: center; gap: 3px; margin-left: auto; }
-.step-bars > i { width: 4px; height: 12px; border-radius: 2px; background: rgb(var(--ink) / 0.16); transition: height 0.2s var(--eo-ease), background-color 0.2s var(--eo-ease); }
-.step-bars > .ok { background: color-mix(in srgb, var(--fg-green) 62%, transparent); }
-.step-bars > .bad { background: var(--fg-red); }
-.step-bars > .run { background: var(--accent); animation: step-bar-pulse 1s ease-in-out infinite; }
-:is(.step-strip, summary):hover > .step-bars > i, .step-strip.is-open > .step-bars > i { height: 15px; }
-@keyframes step-bar-pulse { 50% { opacity: 0.35; } }
-/* Closed, the strip hides its cards except the one still running; open, they hang off the same rule. */
+/* Closed, the strip hides its cards except the one still running; open, they sit cleanly underneath. */
 body[data-detail-level='3'] .step-strip:not(.is-open) ~ .tool-card:not(.tool-todo):not(.is-running) { display: none; }
 body[data-detail-level='3'] .step-strip + .tool-card:not(.tool-todo) { margin-top: -6px; }
-body[data-detail-level='3'] .step-strip.is-open ~ .tool-card:not(.tool-todo) { margin-top: -10px; padding-left: 10px; border-left: 2px solid var(--rail); }
+body[data-detail-level='3'] .step-strip.is-open ~ .tool-card:not(.tool-todo) { margin-top: -10px; padding-left: 6px; border-left: 0; }
 body[data-detail-level='3'] .step-strip.is-open ~ .tool-card:not(.tool-todo) summary { padding-left: 0; }
-body[data-detail-level='3'] .turn > .work-summary > .work-steps { margin: 0; padding-left: 10px; gap: 1px; border-left: 2px solid var(--rail); }
+body[data-detail-level='3'] .turn > .work-summary > .work-steps { margin: 0; padding-left: 6px; gap: 1px; border-left: 0; }
 body[data-detail-level='3'] .turn > .work-summary > .work-steps > .tool-card { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .step-bars > .run { animation: none; }
-  .step-bars > i, .step-strip, .step-strip .work-chevron { transition: none; }
+  .step-strip, .step-strip .work-chevron { transition: none; }
 }
 body[data-detail-level='3'] .unrendered-flag,
 body[data-detail-level='4'] .unrendered-flag { display: none; }
@@ -5129,16 +5178,11 @@ body[data-detail-level='5'] .msg-time { opacity: 1 !important; }
   display: grid;
   place-items: center;
   border-radius: 999px;
-  border: 1px solid rgb(var(--ink) / 0.12);
-  background:
-    linear-gradient(160deg, rgb(var(--sheen) / 0.14), rgb(var(--sheen) / 0.025) 42%, transparent 68%, rgb(var(--sheen) / 0.06)),
-    rgb(var(--panel) / 0.68);
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  box-shadow:
-    0 6px 18px rgb(0 0 0 / calc(0.28 * var(--shadow-k))),
-    inset 1px 1px 0 rgb(var(--sheen) / 0.26),
-    inset -1px -1px 0 rgb(var(--sheen) / 0.08);
+  border: 1px solid var(--passive-border);
+  background: var(--passive-top), var(--passive-fill);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--passive-shadow);
   cursor: ns-resize;
   user-select: none;
   touch-action: none;
@@ -5146,16 +5190,9 @@ body[data-detail-level='5'] .msg-time { opacity: 1 !important; }
 }
 body.vscode-light .detail-slider {
   --vivid-accent: color-mix(in srgb, var(--accent) 78%, #fff);
-  border-color: transparent;
-  background:
-    linear-gradient(155deg, rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.56) 46%, rgb(255 255 255 / 0.78)),
-    rgb(255 255 255 / 0.62);
-  box-shadow:
-    0 4px 14px -2px rgb(0 0 0 / 0.08),
-    0 1px 2px rgb(0 0 0 / 0.04),
-    inset 1px 1px 0 rgb(255 255 255 / 0.96),
-    inset -1px -1px 0 rgb(255 255 255 / 0.55),
-    inset 0 0 0 1px rgb(var(--ink) / 0.055);
+  border-color: var(--passive-border);
+  background: var(--passive-top), var(--passive-fill);
+  box-shadow: var(--passive-shadow);
 }
 @supports (color: oklch(from red l c h)) {
   body.vscode-light .detail-slider {
@@ -5163,12 +5200,12 @@ body.vscode-light .detail-slider {
   }
 }
 body.vscode-light .detail-track {
-  background: rgb(var(--ink) / 0.085);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08), 0 1px 0 rgb(255 255 255 / 0.9);
+  background: rgb(var(--ink) / 0.065);
+  box-shadow: inset 0 1px 2.5px rgb(0 0 0 / 0.13), 0 0.75px 0 rgb(255 255 255 / 0.6);
 }
 body.vscode-light .detail-fill {
   background: linear-gradient(180deg, color-mix(in srgb, var(--vivid-accent) 74%, #fff), var(--vivid-accent));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--vivid-accent) 34%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--vivid-accent) 30%, transparent);
 }
 body.vscode-light .detail-thumb {
   background:
@@ -5192,22 +5229,21 @@ body.vscode-light .detail-slider:hover .detail-thumb {
 .detail-slider:hover,
 .detail-slider.is-dragging,
 .detail-slider:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 52%, rgb(var(--ink) / 0.14));
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--passive-border));
   box-shadow:
-    0 8px 22px rgb(0 0 0 / calc(0.32 * var(--shadow-k))),
-    0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
-    inset 1px 1px 0 rgb(var(--sheen) / 0.32),
-    inset -1px -1px 0 rgb(var(--sheen) / 0.1);
+    0 4px 14px rgb(0 0 0 / calc(0.2 * var(--shadow-k))),
+    0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent),
+    inset 1px 1px 0 rgb(var(--sheen) / 0.22);
   outline: none;
 }
-.detail-slider:focus-visible { box-shadow: 0 0 0 2px var(--accent), inset 1px 1px 0 rgb(var(--sheen) / 0.32); }
+.detail-slider:focus-visible { box-shadow: 0 0 0 2px var(--accent), inset 1px 1px 0 rgb(var(--sheen) / 0.22); }
 .detail-track {
   position: relative;
-  width: 6px;
+  width: 8px;
   height: 66px;
   border-radius: 999px;
-  background: rgb(var(--ink) / 0.12);
-  box-shadow: inset 0 1px 3px rgb(0 0 0 / calc(0.36 * var(--shadow-k))), 0 1px 0 rgb(var(--sheen) / 0.1);
+  background: rgb(var(--ink) / 0.09);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / calc(0.42 * var(--shadow-k))), 0 1px 0 rgb(var(--sheen) / 0.08);
 }
 .detail-fill {
   position: absolute;
@@ -5217,14 +5253,15 @@ body.vscode-light .detail-slider:hover .detail-thumb {
   height: var(--detail-pct);
   border-radius: 999px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 42%, transparent);
-  transition: height 0.14s var(--eo-ease);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 38%, transparent);
+  /* Atlas v0.3 detent glide: keep active during drag so the thumb and fill settle smoothly into each dimple. */
+  transition: height 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.detail-slider.is-dragging .detail-fill,
-.detail-slider.is-dragging .detail-thumb { transition: none; }
+/* Five transparent detent indents milled into the rail (rack-and-pinion notches where the thumb seats).
+   4px circles inside the 8px track give exact 2px left/right symmetry and sit centered inside the 4px endcaps. */
 .detail-pips {
   position: absolute;
-  inset: -2px 0;
+  inset: 2px 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -5235,9 +5272,33 @@ body.vscode-light .detail-slider:hover .detail-thumb {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: rgb(var(--ink) / 0.32);
+  background: transparent;
+  box-shadow:
+    inset 0 1px 1.2px rgb(0 0 0 / 0.58),
+    inset 0 -0.5px 0.75px rgb(var(--sheen) / 0.12),
+    0 0.5px 0 rgb(var(--sheen) / 0.09);
 }
-.detail-pip.is-filled { background: rgb(255 255 255 / 0.78); }
+.detail-pip.is-filled {
+  background: transparent;
+  box-shadow:
+    inset 0 1px 1.5px rgb(0 0 0 / 0.36),
+    inset 0 -0.5px 0.75px rgb(255 255 255 / 0.32),
+    0 0.5px 0 rgb(255 255 255 / 0.26);
+}
+body.vscode-light .detail-pip {
+  background: transparent;
+  box-shadow:
+    inset 0 1px 1.25px rgb(0 0 0 / 0.22),
+    inset 0 -0.5px 0.75px rgb(255 255 255 / 0.62),
+    0 0.5px 0 rgb(255 255 255 / 0.58);
+}
+body.vscode-light .detail-pip.is-filled {
+  background: transparent;
+  box-shadow:
+    inset 0 1px 1.5px rgb(0 0 0 / 0.30),
+    inset 0 -0.5px 0.75px rgb(255 255 255 / 0.36),
+    0 0.5px 0 rgb(255 255 255 / 0.30);
+}
 .detail-thumb {
   position: absolute;
   left: 50%;
@@ -5245,22 +5306,26 @@ body.vscode-light .detail-slider:hover .detail-thumb {
   transform: translate(-50%, 50%);
   width: 22px;
   height: 22px;
+  box-sizing: border-box;
   border-radius: 50%;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 1px;
   background:
     radial-gradient(66% 50% at 34% 24%, rgb(255 255 255 / 0.58), rgb(255 255 255 / 0.14) 48%, transparent 72%),
     radial-gradient(58% 42% at 68% 84%, rgb(255 255 255 / 0.22), transparent 68%),
     linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent) 52%, color-mix(in srgb, var(--accent) 76%, #000));
   color: var(--theme-on-accent, #fff);
-  font: 700 10.5px/1 var(--font-mono);
+  font: 700 11px/1 var(--font-text);
+  font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 1.5px rgb(0 0 0 / 0.25);
   box-shadow:
     inset 0 1px 0.75px rgb(255 255 255 / 0.68),
     inset 0 -1.5px 2.5px rgb(0 0 0 / 0.28),
     0 3px 10px rgb(0 0 0 / calc(0.42 * var(--shadow-k))),
     0 1px 2px rgb(0 0 0 / calc(0.24 * var(--shadow-k)));
-  transition: bottom 0.14s var(--eo-ease), transform 0.16s var(--eo-ease), box-shadow 0.16s var(--eo-ease);
+  transition: bottom 0.16s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s var(--eo-ease);
   pointer-events: none;
 }
 .detail-slider:hover .detail-thumb {
@@ -5450,11 +5515,11 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.detail-slider, 
 .tool-card.tool-todo .tool-body {
   margin: 0;
   padding: 0;
+  border: 0;
   border-radius: 0;
   overflow: visible;
   font: 400 12.5px/1.5 var(--font-text);
   background: transparent;
-  border-top: 0;
   cursor: pointer;
   transition: max-height 0.26s var(--eo-ease), padding 0.26s var(--eo-ease), opacity 0.2s var(--eo-ease);
 }
@@ -5810,32 +5875,31 @@ body.vscode-light .chat-image-card.is-generating[data-agent='codex'] {
   border-bottom: 1px solid rgb(var(--ink) / 0.06);
   background: linear-gradient(180deg, rgb(var(--sheen) / 0.06), transparent);
 }
-.chat-image-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.chat-image-actions { display: flex; align-items: center; gap: 3px; flex: none; }
 .chat-image-popout,
 .chat-image-download,
 .chat-image-markup {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid rgb(var(--ink) / 0.14);
-  border-radius: 50%;
-  background: rgb(var(--panel-raised) / 0.55);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: color 0.15s var(--eo-ease), background 0.16s var(--eo-ease), border-color 0.16s var(--eo-ease), transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: color 0.15s var(--eo-ease), background 0.16s var(--eo-ease), border-color 0.16s var(--eo-ease), transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .chat-image-popout:hover,
 .chat-image-download:hover,
 .chat-image-markup:hover {
   color: var(--text-primary);
-  background: rgb(var(--panel-raised) / 0.85);
-  border-color: rgb(var(--ink) / 0.24);
-  transform: scale(1.08);
+  background: rgb(var(--ink) / 0.08);
+  transform: scale(1.06);
 }
-.chat-image-markup:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, transparent); }
+.chat-image-markup:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .chat-image-popout:active,
 .chat-image-download:active,
 .chat-image-markup:active { transform: scale(0.94); }
@@ -6773,10 +6837,20 @@ body.vscode-light .msg .quote-card.is-cad { --quote-tint: #0284c7; }
 }
 .tool-body .tool-hit { color: inherit; text-decoration-color: rgb(var(--ink) / 0.22); }
 .tool-body .tool-hit:hover { color: var(--accent); }
+.tool-trail { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; flex-shrink: 0; }
+.tool-card summary:has(.tool-peek) .tool-trail { min-width: 56px; }
+.tool-trail .diff-stat { margin-left: 0; }
+.tool-chevron { display: inline-grid; place-items: center; flex-shrink: 0; width: 14px; height: 14px; color: var(--text-tertiary); opacity: 0.62; transition: transform 0.18s var(--eo-ease), opacity 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
+.tool-chevron svg { width: 12px; height: 12px; }
+.tool-card > summary:hover .tool-chevron, .tool-card[open] > summary .tool-chevron { opacity: 1; color: var(--text-secondary); }
+.tool-card[open] > summary .tool-chevron { transform: rotate(180deg); }
+.tool-card.tool-todo > summary .tool-chevron { display: none; }
+@media (prefers-reduced-motion: reduce) { .tool-chevron { transition: none; } }
 .tool-time { flex-shrink: 0; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
 .tool-time:empty { display: none; }
 .tool-card.is-running .tool-time { color: var(--text-secondary); }
 .tool-state { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; }
+.tool-card:not(.is-running):not(.is-error) .tool-state { display: none; }
 .tool-card.is-running .tool-state { background: transparent; border: 1.5px solid rgb(var(--ink) / 0.25); border-top-color: var(--accent); animation: tool-spin 0.8s linear infinite; }
 .tool-card.is-error .tool-state { background: var(--fg-red); }
 .tool-card.is-error .tool-icon, .tool-card.is-error .tool-name { color: var(--fg-red); }
@@ -7310,42 +7384,68 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
   color: var(--text-secondary);
 }
 
+/* Atlas v0.3 flat editorial table: borderless and unboxed, structured only by crisp horizontal hairlines. */
 .table-wrap {
-  margin: 0.8em 0;
+  margin: 0.75em 0;
   overflow-x: auto;
-  border: 1px solid var(--eo-border);
-  border-radius: 12px;
-  background: rgb(var(--ink) / 0.02);
-  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
 }
 
-.msg table {
+:is(.msg, .tv-md) table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
+  line-height: 1.5;
   overflow-wrap: normal;
 }
 
-.msg th,
-.msg td {
-  padding: 7px 12px;
-  border-bottom: 1px solid rgb(var(--ink) / 0.06);
+:is(.msg, .tv-md) th,
+:is(.msg, .tv-md) td {
+  padding: 9px 10px;
+  border-bottom: 1px solid rgb(var(--ink) / 0.075);
+  vertical-align: top;
   font-variant-numeric: tabular-nums;
 }
 
-.msg th {
-  font-weight: 600;
-  color: var(--text-primary);
-  background: rgb(var(--ink) / 0.04);
+:is(.msg, .tv-md) th:first-child,
+:is(.msg, .tv-md) td:first-child {
+  padding-left: 0;
+}
+
+:is(.msg, .tv-md) th:last-child,
+:is(.msg, .tv-md) td:last-child {
+  padding-right: 0;
+}
+
+:is(.msg, .tv-md) th {
+  padding-top: 4px;
+  padding-bottom: 8px;
+  border-bottom-color: rgb(var(--ink) / 0.14);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
   white-space: nowrap;
 }
 
-.msg tbody tr:last-child td {
-  border-bottom: none;
+:is(.msg, .tv-md) td {
+  color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
 }
 
-.msg tbody tr:hover td {
-  background: rgb(var(--ink) / 0.025);
+:is(.msg, .tv-md) td :is(strong, code) {
+  color: var(--text-primary);
+}
+
+:is(.msg, .tv-md) :is(th, td) code {
+  border-color: transparent;
+}
+
+:is(.msg, .tv-md) th code {
+  color: inherit;
+  font-size: 0.94em;
+}
+
+:is(.msg, .tv-md) tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .msg details {
@@ -7798,26 +7898,107 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
 .turn-queue-when .turn-queue-clock { flex: none; width: 13px; height: 13px; }
 .turn-queue-when:not(:has(.turn-queue-clock)):has(.turn-queue-when-text:empty) { display: none; } /* a due prompt is just queued: no time to show */
 
-/* Every prompt is two lines, at any width, never three. Line 1 is the prompt, with the full width. Line 2 reads left to right:
-   model, files, time, then the actions pushed to the right edge: delete, edit, send. The number column spans both lines. A row
-   that gets tight sheds text instead of wrapping, in this order: the files word ("1 photo" becomes "1"), then "at reset"
-   (only the countdown stays), then the time itself (only the clock stays; the row's tooltip says it), then the model's name. */
+/* Atlas v0.3 flat single-line queued prompts: calm, unboxed rows separated by subtle hairlines,
+   with reorder arrows and action buttons sliding in smoothly on hover or keyboard focus. */
 .turn-queue-strip { container: queue-strip / inline-size; }
 .turn-queue-item:not(.turn-queue-skeleton) {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: 6px 0;
-  padding: 8px 8px 7px 34px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  align-items: center;
+  gap: 0;
+  min-height: 34px;
+  padding: 4px 6px 4px 32px;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  transition: background 0.14s var(--eo-ease);
+}
+.turn-queue-item:not(.turn-queue-skeleton) + .turn-queue-item:not(.turn-queue-skeleton)::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 1px;
+  background: rgb(var(--ink) / 0.065);
+  pointer-events: none;
+  transition: opacity 0.14s var(--eo-ease);
+}
+.turn-queue-item:not(.turn-queue-skeleton):is(:hover, :focus-within) {
+  background: rgb(var(--ink) / 0.055);
+}
+.turn-queue-item:is(:hover, :focus-within, .is-dragging)::before,
+.turn-queue-item:is(:hover, :focus-within, .is-dragging) + .turn-queue-item::before {
+  opacity: 0;
 }
 .turn-queue-item .turn-queue-controls { display: contents; }
 .turn-queue-item .turn-queue-text {
-  grid-area: 1 / 1 / 2 / -1;
-  font: 400 13px/1.25 var(--font-text);
+  grid-area: 1 / 1;
+  min-width: 0;
+  font: 400 13px/1.3 var(--font-text);
+  color: var(--text-primary);
 }
-.turn-queue-item .model-pill { grid-area: 2 / 1; margin-right: 8px; }
-.turn-queue-item .turn-queue-files { grid-area: 2 / 2; margin-right: 8px; }
-.turn-queue-item .turn-queue-when { grid-area: 2 / 3; min-width: 0; margin-right: 8px; }
-.turn-queue-item .turn-queue-actions { grid-area: 2 / 4; }
+.turn-queue-item .model-pill {
+  grid-area: 1 / 2;
+  margin-left: 10px;
+  margin-right: 0;
+  padding: 2px 6px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.turn-queue-item .turn-queue-files {
+  grid-area: 1 / 3;
+  margin-left: 8px;
+  margin-right: 0;
+  padding: 0 2px;
+  font-size: 11.5px;
+}
+.turn-queue-item .turn-queue-when {
+  grid-area: 1 / 4;
+  min-width: 0;
+  margin-left: 8px;
+  margin-right: 0;
+  font-size: 11.5px;
+}
+.turn-queue-item .turn-queue-actions {
+  grid-area: 1 / 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: end;
+  max-width: 0;
+  margin-left: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: translateX(6px);
+  pointer-events: none;
+  transition:
+    max-width 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.15s ease-out,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.turn-queue-item:is(:hover, :focus-within) .turn-queue-actions {
+  max-width: 84px;
+  margin-left: 8px;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.turn-queue-item .turn-queue-actions .turn-queue-btn.is-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+@media (hover: none) {
+  .turn-queue-item .turn-queue-actions {
+    max-width: 84px;
+    margin-left: 8px;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
 .turn-queue-item .turn-queue-when-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .turn-queue-item .model-pill-label { min-width: 0; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 /* Bare, like the composer's bottom bar: the model, the file count and Send are plain text and glyphs with no outline or
@@ -7829,41 +8010,29 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
   box-shadow: none;
   border-color: transparent;
 }
-.turn-queue-item .model-pill { padding: 0 4px; margin-left: -4px; white-space: nowrap; }
-.turn-queue-item .turn-queue-files { padding: 0 4px; }
 .turn-queue-item .model-pill.is-changeable:hover { background: rgb(var(--ink) / 0.08); box-shadow: none; }
 .turn-queue-item .turn-queue-btn.is-primary:hover { background: rgb(var(--ink) / 0.08); }
 .turn-queue-item .turn-queue-when { color: var(--text-secondary); }
 .turn-queue-item .turn-queue-when .turn-queue-clock { color: var(--fg-cyan); }
-.turn-queue-item .turn-queue-actions { justify-self: end; }
 
-/* The row's own width (its container) decides what is still shown on line 2. */
-@container queued-turn (max-width: 280px) {
+/* Narrow rows gracefully shed secondary labels while keeping every prompt on one clean line. */
+@container queued-turn (max-width: 380px) {
+  .turn-queue-item .turn-queue-files-word { display: none; }
+}
+@container queued-turn (max-width: 320px) {
   .turn-queue-item .tq-lead { display: none; } /* "at reset · 45m 43s" becomes "45m 43s" */
 }
-/* Then only the clock (the row's tooltip on it says the time). A countdown is short; a date or "waiting for usage" is long,
-   and a files badge takes room too, so those go sooner. */
-@container queued-turn (max-width: 210px) {
+@container queued-turn (max-width: 270px) {
   .turn-queue-item .turn-queue-when-text { display: none; }
 }
-@container queued-turn (max-width: 240px) {
-  .turn-queue-item:has(.tq-lead):has(.turn-queue-files) .turn-queue-when-text,
-  .turn-queue-item:not(:has(.tq-lead)) .turn-queue-when-text { display: none; }
-}
-@container queued-turn (max-width: 270px) {
-  .turn-queue-item:not(:has(.tq-lead)):has(.turn-queue-files) .turn-queue-when-text { display: none; }
-}
-@container queued-turn (max-width: 185px) {
+@container queued-turn (max-width: 225px) {
   .turn-queue-item .model-pill-label { display: none; } /* only the model's logo (its tooltip names it) */
 }
-
-/* Barely wider than the three buttons: trim the number gutter and the gaps so the action group still fits. */
-@container queue-strip (max-width: 230px) {
-  .turn-queue-item:not(.turn-queue-skeleton) { padding: 8px 5px 7px 28px; }
-  .turn-queue-item .model-pill, .turn-queue-item .turn-queue-files, .turn-queue-item .turn-queue-when { margin-right: 4px; }
-  .turn-queue-item .turn-queue-actions { gap: 3px; }
-  .turn-queue-item .turn-queue-btn { padding: 0 7px; }
-  .turn-queue-item .turn-queue-btn.is-icon { padding: 0; }
+@container queue-strip (max-width: 250px) {
+  .turn-queue-item:not(.turn-queue-skeleton) { padding: 4px 4px 4px 26px; }
+  .turn-queue-item .model-pill, .turn-queue-item .turn-queue-files, .turn-queue-item .turn-queue-when { margin-left: 5px; }
+  .turn-queue-item:is(:hover, :focus-within) .turn-queue-actions { margin-left: 5px; }
+  .turn-queue-item .turn-queue-btn.is-icon { width: 22px; height: 22px; padding: 0; }
 }
 
 /* Hover the pill with prompts scheduled in several chats: it grows leftward into one card listing those chats (main.js). The card
@@ -7979,15 +8148,23 @@ body.lg-on:not(.has-rail, .vscode-high-contrast, .vscode-high-contrast-light) .t
   padding-top: 58px;
 }
 
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle, .rail :is(.project-pill, .history-list, .api-value-figure)) {
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle) {
   border-color: transparent;
   background: var(--lg-top), rgb(var(--panel) / var(--lg-fill));
   -webkit-backdrop-filter: var(--lg-bd, blur(24px) saturate(180%));
   backdrop-filter: var(--lg-bd, blur(24px) saturate(180%));
   box-shadow: var(--shadow-control), var(--lg-rim);
 }
-body.lg-on.vscode-light:not(.vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle, .rail :is(.project-pill, .history-list, .api-value-figure)) {
+body.lg-on.vscode-light:not(.vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle) {
   box-shadow: 0 4px 12px -2px rgb(0 0 0 / 0.075), 0 1px 2px rgb(0 0 0 / 0.045), var(--lg-rim);
+}
+/* Passive rail trays stay sheer and quiet in Liquid Glass mode so interactive tiles carry the visual focus. */
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.project-pill, .history-list, .api-value-figure) {
+  border-color: var(--passive-border);
+  background: var(--passive-top), var(--passive-fill);
+  -webkit-backdrop-filter: var(--lg-bd, blur(14px) saturate(135%));
+  backdrop-filter: var(--lg-bd, blur(14px) saturate(135%));
+  box-shadow: var(--passive-shadow);
 }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle):hover { background: var(--lg-top), rgb(var(--panel-raised) / var(--lg-fill-hover)); }
 /* The clamped text fades to a floor instead of to nothing, or the glass would have no lines to bend. */
@@ -7998,7 +8175,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .msg-user.is-
 /* Show more: a pill of glass, not a rounded box; the lit rim replaces its border. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.2; border-color: transparent; border-radius: 999px; padding-inline: 12px; }
 body.lg-on.vscode-light:not(.vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.42; }
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.project-pill, .history-list, .api-value-figure) { border-color: transparent; }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .image-context-menu { -webkit-backdrop-filter: var(--lg-bd, blur(20px) saturate(180%)); backdrop-filter: var(--lg-bd, blur(20px) saturate(180%)); }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .round-btn:focus-visible { box-shadow: 0 0 0 2px var(--accent), var(--lg-rim); }
 
@@ -8008,7 +8184,7 @@ body.lg-on.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light
 }
 body.lg-on.lg-lightweight.vscode-light { --lg-fill: 0.42; --lg-fill-hover: 0.62; }
 .lg-lightweight :is(.round-btn, .msg-clamp-toggle, .rail :is(.project-pill, .history-list, .api-value-figure)) { --lg-bd: none; }
-.lg-lightweight .detail-slider { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.lg-lightweight :is(.detail-slider, .msg-pending) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* ---------- The island as glass (liquid-glass.js adds body.lg-island once it has drawn the dock's silhouette) ----------
    Same fused shape as the Dynamic Island's goo (docs/dynamic-island-composer-spec.md), but clear instead of charcoal.
@@ -8036,8 +8212,8 @@ body.lg-island.vscode-light:not(.vscode-high-contrast-light) {
   --ig-upper-alpha: 0.62;
   --ig-tint: linear-gradient(160deg, rgb(255 255 255 / 0.58), rgb(255 255 255 / 0.26) 48%, rgb(255 255 255 / 0.42)), rgb(var(--panel) / var(--ig-lower-alpha));
   --ig-upper-tint: linear-gradient(160deg, rgb(255 255 255 / 0.68), rgb(255 255 255 / 0.34) 48%, rgb(255 255 255 / 0.5)), rgb(var(--panel) / var(--ig-upper-alpha));
-  --ig-blur: blur(14px) saturate(165%) brightness(1.03);
-  --ig-upper-blur: blur(14px) saturate(165%) brightness(1.04);
+  --ig-blur: blur(10px) saturate(165%) brightness(1.03);
+  --ig-upper-blur: blur(10px) saturate(165%) brightness(1.04);
 }
 body.lg-island.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --ig-blur: blur(5px);
@@ -8058,6 +8234,19 @@ body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.ig-f
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.ig-frost, .ig-tint, .ig-light) { inset: 0; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-frost { -webkit-backdrop-filter: var(--ig-blur); backdrop-filter: var(--ig-blur); }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-tint { z-index: 1; background: var(--ig-tint); }
+/* Buds stacked above the composer (attachments, mentions, replies, queue) sit only on the lower slab while the composer
+   also gets the upper slab; match the upper veil above --ig-composer-seam so attachments share the composer's readability. */
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass:not(.island-glass-upper) .ig-tint {
+  background:
+    linear-gradient(to bottom, rgb(var(--panel) / var(--ig-upper-alpha)) calc(var(--ig-composer-seam, 0px) - 2px), transparent calc(var(--ig-composer-seam, 0px) + 2px)),
+    var(--ig-tint);
+}
+body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass:not(.island-glass-upper) .ig-tint {
+  background:
+    linear-gradient(to bottom, rgb(255 255 255 / 0.48) calc(var(--ig-composer-seam, 0px) - 2px), transparent calc(var(--ig-composer-seam, 0px) + 2px)),
+    linear-gradient(to bottom, rgb(var(--panel) / var(--ig-upper-alpha)) calc(var(--ig-composer-seam, 0px) - 2px), transparent calc(var(--ig-composer-seam, 0px) + 2px)),
+    var(--ig-tint);
+}
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-light { z-index: 2; background: 0 0 / 100% 100% no-repeat; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper { z-index: 3; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper .ig-frost { -webkit-backdrop-filter: var(--ig-upper-blur); backdrop-filter: var(--ig-upper-blur); }

@@ -82,12 +82,16 @@ class ChatRecovery {
 
   digest(bytes) { return crypto.createHmac('sha256', this.key).update(bytes).digest(); }
 
+  getCryptoKey() {
+    const { subtle } = crypto.webcrypto;
+    this.signingKey ??= subtle.importKey('raw', this.key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+    return this.signingKey;
+  }
+
   async signCheckpoint(value) {
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
     const body = bytes.subarray(0, -1);
-    const { subtle } = crypto.webcrypto;
-    this.signingKey ??= subtle.importKey('raw', this.key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const digest = Buffer.from(await subtle.sign('HMAC', await this.signingKey, body));
+    const digest = Buffer.from(await crypto.webcrypto.subtle.sign('HMAC', await this.getCryptoKey(), body));
     return [body, footer(digest)];
   }
 
@@ -113,6 +117,22 @@ class ChatRecovery {
     return { bytes, sealed };
   }
 
+  async inspectAsync(bytes) {
+    const boundary = bytes.length - SIGNATURE_LENGTH;
+    const sealed = boundary > 0 && bytes.subarray(boundary, boundary + SEAL.length).equals(SEAL);
+    if (!sealed) {
+      let end = bytes.length;
+      while (end && [9, 10, 13, 32].includes(bytes[end - 1])) end--;
+      return { bytes: bytes.subarray(0, end), sealed };
+    }
+    const body = bytes.subarray(0, boundary);
+    const seal = Buffer.from(bytes.toString('ascii', boundary + SEAL.length, bytes.length - END.length), 'hex');
+    if (seal.length !== 32 || !bytes.subarray(-END.length).equals(END) || !(await crypto.webcrypto.subtle.verify('HMAC', await this.getCryptoKey(), seal, body))) {
+      throw new Error('Invalid Clanker snapshot seal');
+    }
+    return { bytes, sealed };
+  }
+
   read(file, validate) {
     const raw = fs.readFileSync(file);
     const { bytes, sealed } = this.inspect(raw);
@@ -121,6 +141,23 @@ class ChatRecovery {
       const saved = [archive, archive + '.bak'].find(candidate => fs.existsSync(candidate));
       if (saved) {
         const previous = this.inspect(fs.readFileSync(saved));
+        if (!previous.sealed || !bytes.subarray(0, -1).equals(previous.bytes.subarray(0, -SIGNATURE_LENGTH))) {
+          throw new Error('Unverified change to protected Clanker snapshot');
+        }
+      }
+      if (!saved) this.enqueue(file, validate, { seed: true });
+    }
+    return validate(bytes);
+  }
+
+  async readAsync(file, validate) {
+    const raw = await fs.promises.readFile(file);
+    const { bytes, sealed } = await this.inspectAsync(raw);
+    if (!sealed) {
+      const archive = this.file(file);
+      const saved = [archive, archive + '.bak'].find(candidate => fs.existsSync(candidate));
+      if (saved) {
+        const previous = await this.inspectAsync(await fs.promises.readFile(saved));
         if (!previous.sealed || !bytes.subarray(0, -1).equals(previous.bytes.subarray(0, -SIGNATURE_LENGTH))) {
           throw new Error('Unverified change to protected Clanker snapshot');
         }
@@ -142,6 +179,7 @@ class ChatRecovery {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         initialiseKey(this.localKey, this.key);
         atomicWrite(file, raw);
+        this.restoreAssets(chat);
         return chat;
       } catch (error) { if (error.code !== 'ENOENT') failure = error; }
     }

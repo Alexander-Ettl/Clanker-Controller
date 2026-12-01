@@ -1,0 +1,123 @@
+// Visual + interaction test for the sidebar Tree button and Onshape-style Versions & History modal.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { chromium } from 'playwright';
+import { openChat } from './ui-tester/boot.mjs';
+
+const require = createRequire(import.meta.url);
+const gitTree = require('../lib/git-tree.js');
+
+const out = process.argv[2] || 'out/ui-review/git-tree';
+fs.mkdirSync(out, { recursive: true });
+
+const now = Date.now();
+const commits = [
+  { sha: 'a111111111111111', shortSha: 'a111111', parents: ['a222222222222222'], author: 'Alex Ettl', at: now - 2 * 60e3, subject: 'ECO23-04: refine housing clearance', isHead: true, refs: [{ name: 'ECO23-04', isRemote: false, isCurrent: true, worktreePath: null }] },
+  { sha: 'b111111111111111', shortSha: 'b111111', parents: ['c222222222222222'], author: 'Alex Ettl', at: now - 5 * 60e3, subject: 'Mainline release prep v0.2.4', isHead: false, refs: [{ name: 'main', isRemote: false, isCurrent: false, worktreePath: null }, { name: 'origin/main', isRemote: true, isCurrent: false, worktreePath: null }] },
+  { sha: 'd111111111111111', shortSha: 'd111111', parents: ['c111111111111111'], author: 'Alex Ettl', at: now - 14 * 60e3, subject: 'Rear features & snap-fit tabs', isHead: false, refs: [{ name: 'clanker/rear-features', isRemote: false, isCurrent: false, worktreePath: '/workspace/.clanker/worktrees/rear-features' }] },
+  { sha: 'c111111111111111', shortSha: 'c111111', parents: ['a222222222222222'], author: 'Alex Ettl', at: now - 25 * 60e3, subject: 'Rect cutout tolerance pass', isHead: false, refs: [{ name: 'rect-cutout', isRemote: false, isCurrent: false, worktreePath: null }] },
+  { sha: 'a222222222222222', shortSha: 'a222222', parents: ['c222222222222222'], author: 'Alex Ettl', at: now - 45 * 60e3, subject: 'Top & side vent slots', isHead: false, refs: [] },
+  { sha: 'c222222222222222', shortSha: 'c222222', parents: ['e111111111111111'], author: 'Alex Ettl', at: now - 95 * 60e3, subject: 'Shell wall thickness 2.4 mm', isHead: false, refs: [] },
+  { sha: 'e111111111111111', shortSha: 'e111111', parents: [], author: 'Alex Ettl', at: now - 24 * 3600e3, subject: 'Initial block', isHead: false, refs: [] },
+];
+const lanes = gitTree.computeLanes(commits, { headSha: commits[0].sha, mainSha: commits[1].sha });
+
+const mockTree = {
+  mode: 'git',
+  workspaceDir: '/workspace/Clanker-Controller',
+  repoRoot: '/workspace/Clanker-Controller',
+  headBranch: 'ECO23-04',
+  headSha: commits[0].sha,
+  detached: false,
+  dirtyFiles: [
+    { status: 'M', staged: true, unstaged: false, path: 'ai-chat-panel/extension.js' },
+    { status: 'A', staged: false, unstaged: true, path: 'ai-chat-panel/lib/git-tree.js' },
+    { status: 'M', staged: false, unstaged: true, path: 'ai-chat-panel/media/style.css' },
+  ],
+  branches: [
+    { name: 'ECO23-04', sha: commits[0].sha, isRemote: false, isCurrent: true },
+    { name: 'main', sha: commits[1].sha, isRemote: false, isCurrent: false },
+    { name: 'clanker/rear-features', sha: commits[2].sha, isRemote: false, isCurrent: false },
+    { name: 'rect-cutout', sha: commits[3].sha, isRemote: false, isCurrent: false },
+  ],
+  worktrees: [],
+  commits,
+  lanes,
+  chats: [
+    { id: 'chat-eco', title: 'Housing clearance fork', updatedAt: new Date(now - 60e3).toISOString(), messageCount: 14, latestAgent: 'claude', forkedFrom: 'chat-main', forkedAtIndex: 3, forkedAtCommit: commits[0].sha, gitBranch: 'ECO23-04', gitCommit: commits[0].sha, active: true },
+    { id: 'chat-rear', title: 'Snap-fit tabs', updatedAt: new Date(now - 12 * 60e3).toISOString(), messageCount: 9, latestAgent: 'codex', forkedFrom: 'chat-main', forkedAtIndex: 2, forkedAtCommit: commits[2].sha, worktreeBranch: 'clanker/rear-features', active: false },
+    { id: 'chat-main', title: 'Mainline release prep', updatedAt: new Date(now - 30 * 60e3).toISOString(), messageCount: 22, latestAgent: 'gemini', gitBranch: 'main', gitCommit: commits[1].sha, active: false },
+  ],
+  hasMore: false,
+};
+
+const browser = await chromium.launch({ headless: true });
+try {
+  for (const theme of ['light', 'dark']) {
+    const { page, problems } = await openChat(browser, { width: 1020, height: 740, scale: 2, rail: true });
+    if (theme === 'light') {
+      await page.evaluate(() => { document.body.classList.remove('vscode-dark'); document.body.classList.add('vscode-light'); });
+    }
+    await page.clock.resume();
+    await page.evaluate(({ tree }) => {
+      const orig = window.vscode?.postMessage;
+      // Intercept tree requests so the modal renders our deterministic fixture cleanly
+      const api = window.acquireVsCodeApi?.();
+      if (api) {
+        const realPost = api.postMessage.bind(api);
+        api.postMessage = (msg) => {
+          realPost(msg);
+          if (msg?.type === 'requestGitTree') {
+            setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'gitTreeData', tree } })), 20);
+          } else if (msg?.type === 'requestCommitChanges') {
+            setTimeout(() => window.dispatchEvent(new MessageEvent('message', {
+              data: {
+                type: 'gitCommitChanges',
+                sha: msg.sha,
+                files: [
+                  { status: 'M', path: 'cad/housing.step', add: 42, del: 11 },
+                  { status: 'A', path: 'cad/clearance-notes.md', add: 18, del: 0 },
+                ],
+              },
+            })), 20);
+          }
+        };
+      }
+      return Boolean(orig);
+    }, { tree: mockTree });
+
+    const treeBtn = page.locator('#treeBtn');
+    assert.equal(await treeBtn.isVisible(), true, 'sidebar Tree button is visible');
+    await treeBtn.click();
+    await page.locator('#treeModal .gt-row').first().waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(200);
+
+    // Expand "Show changes..." on the first commit row to verify lazy diff list
+    await page.locator('#treeModal .gt-changes-btn').nth(1).click();
+    await page.locator('#treeModal .gt-file-row').first().waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(150);
+
+    // Screenshot the modal sheet tightly
+    const sheet = page.locator('#treeModal .fs-modal-sheet');
+    await sheet.screenshot({ path: path.join(out, `tree-modal-${theme}.png`) });
+
+    // Also test Chats tab renders the conversation fork tree cleanly
+    await page.locator('#treeModal .gt-tab', { hasText: 'Chats' }).click();
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator('#treeModal .gt-row').count(), 3, 'Chats tab shows all 3 conversation nodes');
+
+    // Test inline Commit drawer opens cleanly
+    await page.locator('#treeModal .gt-tab', { hasText: 'All branches' }).click();
+    await page.waitForTimeout(120);
+    await page.locator('#treeModal .gt-btn', { hasText: 'Commit (3)' }).click();
+    assert.equal(await page.locator('#treeModal .gt-composer').isVisible(), true, 'Commit drawer opens inline');
+
+    assert.deepEqual(problems, [], `No browser errors in ${theme} theme`);
+    await page.close();
+  }
+  console.log('git-tree-ui ok');
+} finally {
+  await browser.close();
+}

@@ -165,6 +165,7 @@ try {
   await prompt.press('Enter');
   const queued = await page.evaluate(() => window.sent.findLast(msg => msg.type === 'queueTurn').turn);
   assert.equal(queued.text, 'use skill ship-check');
+  await page.locator('.turn-queue-item').first().hover();
   await page.getByRole('button', { name: 'Move back into the composer' }).click();
   assert.equal(await chips.locator('.attachment-name').textContent(), 'ship-check');
   assert.equal(await prompt.inputValue(), '');

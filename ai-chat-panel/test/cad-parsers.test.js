@@ -633,3 +633,83 @@ test('parses a ZIP64 3MF with production-extension components and transforms', (
   assert.ok(Math.abs(scene.bounds.min[0] - 5) < 1e-6 && Math.abs(scene.bounds.min[1] - 5) < 1e-6);
   assert.ok(Math.abs(scene.bounds.max[0] - 55) < 1e-6, `max x ${scene.bounds.max[0]}`);
 });
+
+test('Gerber G36/G37 sets union=true and finalizeScene remaps cadFeatures.circles parts after pruning empty layers', () => {
+  const gerber = [
+    '%FSLAX46Y46*%',
+    '%MOMM*%',
+    '%LPD*%',
+    '%TA.AperFunction,ViaPad*%',
+    '%ADD10C,1.000000*%',
+    '%TD*%',
+    'G36*',
+    'X0Y0D02*G01*X10000000Y0D01*X10000000Y10000000D01*X0Y10000000D01*X0Y0D01*',
+    'X5000000Y0D02*G01*X15000000Y0D01*X15000000Y10000000D01*X5000000Y10000000D01*X5000000Y0D01*',
+    'G37*',
+    'D10*X20000000Y5000000D03*',
+    'M02*',
+  ].join('\n');
+  const gScene = cad.parseCad(gerber, 'pour.gtl');
+  const pourFill = gScene.fills.find((f) => f.rings.length === 2);
+  assert.ok(pourFill, 'emits multi-contour G36/G37 region fill');
+  assert.equal(pourFill.union, true, 'marks G36/G37 region fill with union: true for nonzero winding');
+
+  // DXF with empty layers before a CIRCLE layer so finalizeScene prunes empty parts and must remap circle.part
+  const dxf = [
+    '0', 'SECTION', '2', 'TABLES',
+    '0', 'TABLE', '2', 'LAYER',
+    '0', 'LAYER', '2', 'EMPTY_A', '62', '1',
+    '0', 'LAYER', '2', 'EMPTY_B', '62', '2',
+    '0', 'LAYER', '2', 'HOLES', '62', '3',
+    '0', 'ENDTAB', '0', 'ENDSEC',
+    '0', 'SECTION', '2', 'ENTITIES',
+    '0', 'CIRCLE', '8', 'HOLES', '10', '12.5', '20', '7.5', '40', '2.0',
+    '0', 'ENDSEC', '0', 'EOF',
+  ].join('\n');
+  const dScene = cad.parseCad(dxf, 'remapped-circle.dxf');
+  assert.equal(dScene.parts.length, 1);
+  assert.equal(dScene.parts[0].name, 'HOLES');
+  assert.equal(dScene.cadFeatures.circles.length, 1);
+  assert.equal(dScene.cadFeatures.circles[0].part, 0, 'circle.part is remapped to pruned part index 0');
+});
+
+test('extracts hierarchical assemblyTree from 3MF components and slash-delimited OBJ paths', () => {
+  // 1. 3MF nested component subassembly -> assemblyTree
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" name="Spring"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="4" y="0" z="0"/><vertex x="0" y="4" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
+    <object id="2" name="Triangle"><mesh><vertices><vertex x="0" y="0" z="2"/><vertex x="4" y="0" z="2"/><vertex x="0" y="4" z="2"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
+    <object id="3" name="Sub_Sub_Assembly"><components><component objectid="1"/><component objectid="2"/></components></object>
+    <object id="4" name="Frame"><mesh><vertices><vertex x="0" y="0" z="6"/><vertex x="6" y="0" z="6"/><vertex x="0" y="6" z="6"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
+    <object id="5" name="Main_Assembly"><components><component objectid="3"/><component objectid="4"/></components></object>
+  </resources>
+  <build><item objectid="5"/></build>
+</model>`;
+  const mfScene = cad.parseCad(xml, 'nested.3mf');
+  assert.equal(mfScene.parts.length, 3);
+  assert.ok(Array.isArray(mfScene.assemblyTree), '3MF emits assemblyTree');
+  assert.equal(mfScene.assemblyTree[0].kind, 'assembly');
+  assert.equal(mfScene.assemblyTree[0].name, 'Main_Assembly');
+  assert.equal(mfScene.assemblyTree[0].children[0].kind, 'assembly');
+  assert.equal(mfScene.assemblyTree[0].children[0].name, 'Sub_Sub_Assembly');
+  assert.equal(mfScene.assemblyTree[0].children[0].children.length, 2);
+
+  // 2. OBJ path-delimited subassemblies -> inferred assemblyTree
+  const obj = [
+    'v 0 0 0', 'v 5 0 0', 'v 0 5 0',
+    'v 0 0 5', 'v 5 0 5', 'v 0 5 5',
+    'v 0 0 10', 'v 5 0 10', 'v 0 5 10',
+    'o Assembly/Sub_Assembly/Spring',
+    'f 1 2 3',
+    'o Assembly/Sub_Assembly/Pentagon',
+    'f 4 5 6',
+    'o Assembly/Part_1',
+    'f 7 8 9',
+  ].join('\n');
+  const objScene = cad.parseCad(obj, 'nested.obj');
+  assert.equal(objScene.parts.length, 3);
+  assert.equal(objScene.assemblyTree?.[0]?.name, 'Assembly');
+  assert.equal(objScene.assemblyTree?.[0]?.children?.[0]?.name, 'Sub_Assembly');
+  assert.equal(objScene.assemblyTree?.[0]?.children?.[0]?.children?.length, 2);
+});

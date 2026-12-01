@@ -19,9 +19,10 @@
   const newChatBtn = document.getElementById('newChatBtn');
   const historyBtn = document.getElementById('historyBtn');
   const AGENT_ICONS = window.AGENT_ICONS || {};
-  // Auto's mark: the Prism, one glass crystal split into the three providers' colours. Each read gets its own ids,
-  // as with AGENT_ICONS, so a copy inside a closed menu never leaves another one without its gradients.
-  const AUTO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="agent-logo" aria-hidden="true" focusable="false"><defs><clipPath id="auto-prism-clip"><path d="M10.83 5.34 Q12.00 3.30 13.17 5.34 L20.18 17.46 Q21.35 19.50 19.00 19.50 L5.00 19.50 Q2.65 19.50 3.82 17.46 Z"/></clipPath><linearGradient id="auto-prism-left" x1="20%" y1="5%" x2="65%" y2="95%"><stop offset="0%" stop-color="#FFA552"/><stop offset="55%" stop-color="#F25A29"/><stop offset="100%" stop-color="#DE3768"/></linearGradient><linearGradient id="auto-prism-right" x1="25%" y1="5%" x2="88%" y2="92%"><stop offset="0%" stop-color="#B492FF"/><stop offset="52%" stop-color="#7652FA"/><stop offset="100%" stop-color="#453CE0"/></linearGradient><linearGradient id="auto-prism-bot" x1="8%" y1="50%" x2="94%" y2="50%"><stop offset="0%" stop-color="#1FD0E8"/><stop offset="52%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#2563EB"/></linearGradient><radialGradient id="auto-prism-gleam" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.18"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs><g clip-path="url(#auto-prism-clip)"><path d="M12 2.2L12 14.3L1.5 20.5L1.5 2.2Z" fill="url(#auto-prism-left)"/><path d="M12 2.2L22.5 2.2L22.5 20.5L12 14.3Z" fill="url(#auto-prism-right)"/><path d="M1.5 20.5L12 14.3L22.5 20.5L22.5 22L1.5 22Z" fill="url(#auto-prism-bot)"/><path d="M12 3.3V14.3M12 14.3L2.65 19.5M12 14.3L21.35 19.5" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="0.68" fill="none"/><circle cx="12" cy="14.3" r="3.2" fill="url(#auto-prism-gleam)"/></g></svg>';
+  // Auto's mark: the Prism, one glass crystal split into the three providers' colours, rotated 90° clockwise
+  // to point right like a play button. Each read gets its own ids, as with AGENT_ICONS, so a copy inside a
+  // closed menu never leaves another one without its gradients.
+  const AUTO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2.8 2.8 18.4 18.4" class="agent-logo" aria-hidden="true" focusable="false"><defs><clipPath id="auto-prism-clip"><path d="M10.83 5.34 Q12.00 3.30 13.17 5.34 L20.18 17.46 Q21.35 19.50 19.00 19.50 L5.00 19.50 Q2.65 19.50 3.82 17.46 Z"/></clipPath><linearGradient id="auto-prism-left" x1="20%" y1="5%" x2="65%" y2="95%"><stop offset="0%" stop-color="#FFA552"/><stop offset="55%" stop-color="#F25A29"/><stop offset="100%" stop-color="#DE3768"/></linearGradient><linearGradient id="auto-prism-right" x1="25%" y1="5%" x2="88%" y2="92%"><stop offset="0%" stop-color="#B492FF"/><stop offset="52%" stop-color="#7652FA"/><stop offset="100%" stop-color="#453CE0"/></linearGradient><linearGradient id="auto-prism-bot" x1="8%" y1="50%" x2="94%" y2="50%"><stop offset="0%" stop-color="#1FD0E8"/><stop offset="52%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#2563EB"/></linearGradient><radialGradient id="auto-prism-gleam" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.18"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs><g transform="rotate(90 12 12)"><g clip-path="url(#auto-prism-clip)"><path d="M12 2.2L12 14.3L1.5 20.5L1.5 2.2Z" fill="url(#auto-prism-left)"/><path d="M12 2.2L22.5 2.2L22.5 20.5L12 14.3Z" fill="url(#auto-prism-right)"/><path d="M1.5 20.5L12 14.3L22.5 20.5L22.5 22L1.5 22Z" fill="url(#auto-prism-bot)"/><path d="M12 3.3V14.3M12 14.3L2.65 19.5M12 14.3L21.35 19.5" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="0.68" fill="none"/><circle cx="12" cy="14.3" r="3.2" fill="url(#auto-prism-gleam)"/></g></g></svg>';
   let autoIconCopy = 0;
   const autoIcon = () => { const n = ++autoIconCopy; return AUTO_ICON_SVG.replace(/\bid="([^"]+)"/g, `id="$1-${n}"`).replace(/url\(#([^)]+)\)/g, `url(#$1-${n})`); };
   // Composer model picker: 'auto' plus lib/model-catalog.js (injected by the host).
@@ -66,18 +67,21 @@
   worktreeChip.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg><span></span>';
   worktreeChip.addEventListener('click', () => vscode.postMessage({ type: 'worktreeMenu' }));
   projectBar.append(worktreeChip);
-  // The rail is one glass pill with a squircle tile per registered project, drawn like the chat tiles under it. The
-  // chat's own project wears the white rim. While a turn runs, a ring glides to the project the agent's tools are
-  // editing (matched by file path against the project roots), so a hop into Visor or Clanker shows itself as the
-  // ring. The chat stays bound to its own project. Fed by 'project' and the history snapshots.
+  // The right rail is one unified Projects tree: Project Folders -> Projects -> Chats dropdowns.
+  // Clicking a project toggles its chats dropdown; clicking a folder toggles its projects; clicking a chat restores it.
+  // Each chat sits beneath its project, so individual chat bubbles lead with their provider logo instead of repeating the project icon.
   const projectList = document.createElement('div');
-  projectList.className = 'project-pill'; projectList.setAttribute('role', 'list');
-  let railPinnedProjects = [], projectModal = null;
+  projectList.className = 'project-pill'; projectList.setAttribute('role', 'tree');
+  let railPinnedProjects = [], railProjectFolders = [], projectModal = null;
   let railProjectsLoaded = false;
-  // A pushpin standing upright: the head fills when the project is pinned (CSS), the needle stays a line.
+  // A pushpin standing upright: the head fills when pinned (CSS), the needle stays a line.
   const PIN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>';
   const SEARCH_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>';
   const PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+  const CHEVRON_DOWN_SVG = '<svg viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1.5 1.2 3.5 3.6 3.5-3.6"/></svg>';
+  const PROJECT_FOLDER_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/></svg>';
+  const PROJECT_FOLDER_OPEN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 9.8 3.5-3.6 3.5 3.6"/></svg>';
+  const UNASSIGNED_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9.5V5.2A1.7 1.7 0 0 1 4.2 3.5h7.6a1.7 1.7 0 0 1 1.7 1.7v4.3l-1.3 2.8a1.2 1.2 0 0 1-1.1.7H4.9a1.2 1.2 0 0 1-1.1-.7z"/><path d="M2.6 9.5h3.1l1 1.6h2.6l1-1.6h3.1"/></svg>';
   const projectFocus = document.createElement('span');
   projectFocus.className = 'project-focus'; projectFocus.setAttribute('aria-hidden', 'true');
   const railIconsLoaded = new Map(); // icon data URI -> whether it is too dark to read on the tile
@@ -95,6 +99,39 @@
     } catch { return false; }
   }
   let railProjects = [], railActiveProject = null, railChatId = null, railSessions = [], railWorking = null, railWorkingShown = null;
+  const savedRailState = (() => { try { return vscode.getState?.() || {}; } catch { return {}; } })();
+  let railExpandedProjectId = typeof savedRailState.railExpandedProjectId === 'string' ? savedRailState.railExpandedProjectId : null;
+  let railExpandedFolderId = typeof savedRailState.railExpandedFolderId === 'string' ? savedRailState.railExpandedFolderId : null;
+  let railLastAutoProject = null;
+  let railUserCollapsedProject = null;
+  let railWasExpandedProject = null;
+  let railWasExpandedFolder = null;
+  let railPendingRenameFolderIds = null; // folder ids present before a drag-create so we auto-rename the new one
+  let railDraggingProjectId = null;
+  let railDraggingFromFolderId = null;
+  const saveRailTreeState = () => {
+    try {
+      const prev = vscode.getState?.() || {};
+      vscode.setState?.({ ...prev, railExpandedProjectId, railExpandedFolderId });
+    } catch { /* webview state optional in headless tests */ }
+  };
+  const folderContainingProject = (projectId) => railProjectFolders.find((folder) => Array.isArray(folder.projectIds) && folder.projectIds.includes(projectId)) || null;
+  function syncActiveRailBranch() {
+    if (!railActiveProject) return;
+    if (railActiveProject !== railLastAutoProject) {
+      railLastAutoProject = railActiveProject;
+      railUserCollapsedProject = null;
+      railExpandedProjectId = railActiveProject;
+      const parentFolder = folderContainingProject(railActiveProject);
+      if (parentFolder) railExpandedFolderId = parentFolder.id;
+      saveRailTreeState();
+    } else if (railExpandedProjectId === null && railUserCollapsedProject !== railActiveProject) {
+      railExpandedProjectId = railActiveProject;
+      const parentFolder = folderContainingProject(railActiveProject);
+      if (parentFolder) railExpandedFolderId = parentFolder.id;
+      saveRailTreeState();
+    }
+  }
   const railPath = (file) => String(file || '').replace(/\\/g, '/').toLowerCase();
   function noteWorkingFile(file) {
     if (!file || !/^([a-z]:[\\/]|\/)/i.test(file)) return;
@@ -128,7 +165,27 @@
     }
     return mark;
   }
-  // The rail's recent chats (launcher.js) wear the same project marks in their hover preview.
+  function projectFolderMiniGrid(members) {
+    if (!members.length) {
+      const icon = document.createElement('span');
+      icon.className = 'project-folder-empty-mark';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = PROJECT_FOLDER_SVG;
+      return icon;
+    }
+    const grid = document.createElement('span');
+    grid.className = 'project-folder-grid';
+    grid.setAttribute('aria-hidden', 'true');
+    for (const member of members.slice(0, 4)) {
+      const cell = document.createElement('span');
+      cell.className = 'project-folder-cell';
+      cell.style.setProperty('--hue', projectHue(member.id));
+      cell.append(projectMark(member));
+      grid.append(cell);
+    }
+    return grid;
+  }
+  // Exposed for Manage Chats and cross-project hover previews.
   let railMarks = '';
   window.railProjectsReady = () => railProjectsLoaded;
   window.railProjectMark = (id) => {
@@ -139,49 +196,312 @@
     icon.append(projectMark(project));
     return icon;
   };
-  // The card's width comes from its name. It is set before the hover, so the width transition never has to change its target.
-  const sizePeek = (item) => { const label = item.querySelector('.project-peek-text span'); if (label) item.style.setProperty('--peek-w', `${Math.min(260, Math.max(150, label.scrollWidth + 18 + 34 + 40 + 6))}px`); };
+  const openManageChatsForProject = (projectId) => {
+    if (typeof historyFilter !== 'undefined') {
+      historyFilter.projects.clear();
+      historyFilter.projects.add(projectId === '__unassigned__' ? '' : projectId);
+      renderFilterPanel?.();
+    }
+    if (historyModal.el.hidden) toggleModal(historyModal);
+    else renderHistory(historySessions);
+    vscode.postMessage({ type: 'requestHistory' });
+  };
+  // The card's width comes from its name & meta. Set before hover so the width transition stays stable.
+  const sizePeek = (item) => {
+    const label = item.querySelector('.project-peek-title');
+    const sub = item.querySelector('.project-peek-sub');
+    const textW = Math.max(label ? label.scrollWidth : 0, sub ? sub.scrollWidth : 0);
+    if (textW) item.style.setProperty('--peek-w', `${Math.min(280, Math.max(168, textW + 18 + 34 + 44 + 8))}px`);
+  };
+  const clearRailDropTargets = () => {
+    projectList.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+    projectList.classList.remove('is-ungroup-drop');
+  };
+  const setRailDragging = (active) => {
+    const railEl = document.querySelector('.rail');
+    if (railEl) railEl.classList.toggle('is-dragging', active);
+    if (!active) {
+      railDraggingProjectId = null;
+      railDraggingFromFolderId = null;
+      clearRailDropTargets();
+    }
+  };
+  const requestCreateFolderWithProjects = (projectIds, defaultName = 'New folder') => {
+    railPendingRenameFolderIds = new Set(railProjectFolders.map((f) => f.id));
+    vscode.postMessage({ type: 'createProjectFolder', name: defaultName, projectIds });
+  };
+  function buildProjectContextEntries(project, { active, startRename, inFolder } = {}) {
+    const pinned = railPinnedProjects.includes(project.id);
+    const pinFull = !pinned && railPinnedProjects.length >= 2;
+    const entries = [
+      { icon: PLUS_SVG, text: 'New chat', action: 'newChatInProject', run: () => { if (editingQueue) finishQueueEdit(); vscode.postMessage({ type: 'newChat', projectId: project.id }); } },
+    ];
+    if (inFolder) {
+      entries.push({ icon: PROJECT_FOLDER_SVG, text: `Remove from ${inFolder.name}`, action: 'removeFromFolder', run: () => vscode.postMessage({ type: 'setProjectFolder', projectId: project.id, folderId: null }) });
+    }
+    for (const folder of railProjectFolders) {
+      if (inFolder && folder.id === inFolder.id) continue;
+      entries.push({ icon: PROJECT_FOLDER_SVG, text: `Move to ${folder.name}`, action: 'moveToFolder', run: () => vscode.postMessage({ type: 'setProjectFolder', projectId: project.id, folderId: folder.id }) });
+    }
+    entries.push({
+      icon: PROJECT_FOLDER_SVG,
+      text: 'New folder with project…',
+      action: 'newFolderWithProject',
+      run: () => requestCreateFolderWithProjects([project.id], `${project.name} group`),
+    });
+    if (startRename) entries.push({ icon: PENCIL_SVG, text: 'Rename', action: 'renameProject', run: () => startRename() });
+    entries.push({ icon: PIN_SVG, text: pinned ? 'Unpin' : 'Pin', action: 'pinProject', disabled: pinFull, hint: pinFull ? '2/2' : '', run: () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }) });
+    if (project.root) {
+      entries.push({ icon: FOLDER_ICON, text: 'Open in Explorer', action: 'openProjectExplorer', run: () => vscode.postMessage({ type: 'openProjectExplorer', projectId: project.id }) });
+      entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'revealProject', run: () => vscode.postMessage({ type: 'revealFile', path: project.root }) });
+    }
+    if (!active) {
+      entries.push({ icon: TRASH_SVG, text: 'Remove', action: 'removeProject', danger: true, run: () => vscode.postMessage({ type: 'removeProject', projectId: project.id }) });
+    }
+    return entries;
+  }
+
   function renderProjectList() {
     if (!railProjectsLoaded) return;
-    if (projectEditing) return;
+    if (projectEditing || window.railChatRenderer?.isRenaming?.()) return;
+    const before = new Map();
+    for (const el of projectList.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+      const key = el.dataset.folderId ? `f:${el.dataset.folderId}` : el.classList.contains('project-item') ? `p:${el.dataset.id}` : `c:${el.dataset.id}`;
+      before.set(key, el.getBoundingClientRect().top);
+    }
+    const now = Date.now();
+    const isRecent = (session) => Number(session.recentUntil) > now;
     const chat = railSessions.find((session) => session.id === railChatId);
     const touched = new Set(chat?.touchedProjectIds || []);
-    const running = new Set(railSessions.filter((session) => session.state && session.id !== railChatId).map((session) => session.projectId));
     const target = busy ? railWorking || railActiveProject : null;
-    const recentIds = [...railSessions].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)).map(session => session.projectId);
-    // The chat's own project always stays, then the pinned favorites, then the most recent; Settings sets how many fit (0 = all).
-    const unique = (ids) => ids.map(id => railProjects.find(project => project.id === id)).filter((project, index, projects) => project && projects.findIndex(item => item?.id === project.id) === index);
-    const limit = window.RAIL_LIMITS?.projects || Infinity;
-    const keep = new Set(unique([railActiveProject, ...railPinnedProjects, ...recentIds, ...railProjects.map(project => project.id)]).slice(0, limit));
-    const visible = unique([...railPinnedProjects, railActiveProject, ...recentIds, ...railProjects.map(project => project.id)]).filter(project => keep.has(project));
-    const items = visible.map((project) => {
+    const projectById = new Map(railProjects.map((project) => [project.id, project]));
+    const sortSessions = (list) => {
+      const pinned = list.filter((s) => s.pinned).sort((a, b) => a.pinOrder - b.pinOrder);
+      const rest = list.filter((s) => !s.pinned);
+      const rank = (s) => (s.selected ? 0 : (s.state === 'waiting' || s.state === 'running' || isRecent(s)) ? 1 : 2);
+      rest.sort((a, b) => (rank(a) - rank(b)) || ((Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)));
+      return [...pinned, ...rest];
+    };
+    const chatsByProject = new Map();
+    const unassignedChats = [];
+    for (const session of railSessions) {
+      if (session.projectId && projectById.has(session.projectId)) {
+        const list = chatsByProject.get(session.projectId) || [];
+        list.push(session);
+        chatsByProject.set(session.projectId, list);
+      } else {
+        unassignedChats.push(session);
+      }
+    }
+    const statsFor = (projectId, sessions) => {
+      const sorted = sortSessions(sessions);
+      const waiting = sorted.some((s) => s.state === 'waiting');
+      const runningSession = sorted.find((s) => s.state === 'running');
+      const running = Boolean(runningSession);
+      const recent = sorted.some((s) => isRecent(s));
+      const latestAt = sorted.reduce((best, s) => Math.max(best, Date.parse(s.updatedAt) || 0), 0);
+      const lead = sorted.find((s) => s.state === 'waiting') || runningSession || sorted.find((s) => s.selected) || sorted[0];
+      const latestAgent = lead?.latestAgent || (lead?.models || []).at(-1) || null;
+      return { sessions: sorted, waiting, running, recent, latestAt, latestAgent, active: projectId === railActiveProject };
+    };
+    const projectStats = new Map(railProjects.map((p) => [p.id, statsFor(p.id, chatsByProject.get(p.id) || [])]));
+    const unassignedStats = statsFor('__unassigned__', unassignedChats);
+
+    if (railExpandedFolderId && !railProjectFolders.some((f) => f.id === railExpandedFolderId)) railExpandedFolderId = null;
+    if (railExpandedProjectId && railExpandedProjectId !== '__unassigned__' && !projectById.has(railExpandedProjectId)) railExpandedProjectId = null;
+    if (railExpandedProjectId === '__unassigned__' && !unassignedStats.sessions.length) railExpandedProjectId = null;
+
+    // Partition projects into foldered and standalone entries.
+    const folderOfProject = new Map();
+    const folderEntries = [];
+    for (const folder of railProjectFolders) {
+      const members = (folder.projectIds || []).map((id) => projectById.get(id)).filter(Boolean);
+      for (const m of members) folderOfProject.set(m.id, folder);
+      if (!members.length && !folder.pinned && folder.id !== railExpandedFolderId) continue;
+      let waiting = false, running = false, recent = false, active = false, working = false, latestAt = Date.parse(folder.updatedAt) || 0, totalChats = 0, latestAgent = null;
+      for (const m of members) {
+        const st = projectStats.get(m.id);
+        if (st.waiting) waiting = true;
+        if (st.running) { running = true; if (!latestAgent) latestAgent = st.latestAgent; }
+        if (st.recent) recent = true;
+        if (st.active) active = true;
+        if (m.id === target) working = true;
+        if (st.latestAt > latestAt) { latestAt = st.latestAt; if (!running && st.latestAgent) latestAgent = st.latestAgent; }
+        totalChats += st.sessions.length;
+      }
+      folderEntries.push({ kind: 'folder', id: folder.id, folder, members, pinned: Boolean(folder.pinned), pinnedAt: folder.pinnedAt ?? 0, active, waiting, running, recent, working, latestAt, totalChats, latestAgent });
+    }
+    const standaloneEntries = railProjects.filter((p) => !folderOfProject.has(p.id)).map((project) => {
+      const st = projectStats.get(project.id);
+      const pinIndex = railPinnedProjects.indexOf(project.id);
+      return { kind: 'project', id: project.id, project, stats: st, pinned: pinIndex >= 0, pinIndex, active: st.active, waiting: st.waiting, running: st.running, recent: st.recent, working: project.id === target, latestAt: st.latestAt };
+    });
+
+    const pinnedEntries = [
+      ...folderEntries.filter((e) => e.pinned).sort((a, b) => a.pinnedAt - b.pinnedAt),
+      ...standaloneEntries.filter((e) => e.pinned).sort((a, b) => a.pinIndex - b.pinIndex),
+    ];
+    const unpinnedEntries = [...folderEntries.filter((e) => !e.pinned), ...standaloneEntries.filter((e) => !e.pinned)].sort((a, b) => {
+      const rank = (e) => (e.active ? 0 : (e.waiting || e.running || e.working) ? 1 : 2);
+      return (rank(a) - rank(b)) || (b.latestAt - a.latestAt);
+    });
+    const allTopEntries = [...pinnedEntries, ...unpinnedEntries];
+    const topLimit = window.RAIL_LIMITS?.projects || Infinity;
+    const mustKeep = (e) => e.pinned || e.active || e.waiting || e.running || e.working || (e.kind === 'folder' ? e.id === railExpandedFolderId : e.id === railExpandedProjectId);
+    const mandatory = allTopEntries.filter(mustKeep);
+    const visibleSet = new Set(mandatory);
+    for (const entry of allTopEntries) {
+      if (visibleSet.size >= Math.max(topLimit, mandatory.length)) break;
+      visibleSet.add(entry);
+    }
+    const visibleTop = allTopEntries.filter((e) => visibleSet.has(e));
+    const visibleProjectIds = new Set();
+    for (const entry of visibleTop) {
+      if (entry.kind === 'project') visibleProjectIds.add(entry.id);
+      else for (const m of entry.members) visibleProjectIds.add(m.id);
+    }
+
+    const chatLimit = window.RAIL_LIMITS?.chats || Infinity;
+    const renderChatsTray = (parentId, parentName, sessions, { allowNewChat = true } = {}) => {
+      const tray = document.createElement('div');
+      tray.className = `project-chats-tray${railWasExpandedProject !== parentId ? ' is-opening' : ''}`;
+      tray.setAttribute('role', 'group');
+      tray.setAttribute('aria-label', `${parentName} chats`);
+      const mustShow = sessions.filter((s) => s.pinned || s.selected || s.state === 'waiting' || s.state === 'running');
+      const limit = Math.max(chatLimit, mustShow.length);
+      const shown = [];
+      const shownIds = new Set();
+      for (const s of sessions) {
+        if (shown.length < limit || s.pinned || s.selected || s.state === 'waiting' || s.state === 'running') {
+          if (!shownIds.has(s.id)) { shownIds.add(s.id); shown.push(s); }
+        }
+      }
+      const chatRenderer = window.railChatRenderer;
+      if (chatRenderer) {
+        for (const session of shown) {
+          tray.append(chatRenderer.renderChatItem(session, isRecent, { parentProjectId: parentId }));
+        }
+      }
+      const overflow = sessions.length - shown.length;
+      if (overflow > 0) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'project-chats-more';
+        more.textContent = `+${overflow}`;
+        more.title = `Show all ${sessions.length} chats in ${parentName}`;
+        more.setAttribute('aria-label', more.title);
+        more.addEventListener('click', (e) => { e.stopPropagation(); openManageChatsForProject(parentId); });
+        tray.append(more);
+      }
+      if (allowNewChat) {
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'project-chats-add';
+        addBtn.innerHTML = PLUS_SVG;
+        addBtn.title = `New chat in ${parentName}`;
+        addBtn.setAttribute('aria-label', `New chat in ${parentName}`);
+        addBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (editingQueue) finishQueueEdit();
+          vscode.postMessage({ type: 'newChat', projectId: parentId });
+        });
+        tray.append(addBtn);
+      }
+      tray.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          railExpandedProjectId = null;
+          railUserCollapsedProject = parentId;
+          saveRailTreeState();
+          renderProjectList();
+          projectList.querySelector(`.project-item[data-id="${CSS.escape(parentId)}"] .project-tile`)?.focus();
+        }
+      });
+      return tray;
+    };
+
+    const renderProjectBranch = (project, { inFolder = null } = {}) => {
+      const st = projectStats.get(project.id);
+      const expanded = railExpandedProjectId === project.id;
       const active = project.id === railActiveProject;
+      const branch = document.createElement('div');
+      branch.className = `project-branch${expanded ? ' is-expanded' : ''}`;
+      branch.dataset.id = project.id;
+      branch.style.setProperty('--hue', projectHue(project.id));
+
       const item = document.createElement('div');
-      item.className = 'project-item'; item.setAttribute('role', 'listitem'); item.dataset.id = project.id;
+      item.className = `project-item${expanded ? ' is-expanded' : ''}${st.waiting && !expanded ? ' is-waiting' : ''}`;
+      item.setAttribute('role', 'treeitem');
+      item.setAttribute('aria-expanded', String(expanded));
+      item.setAttribute('aria-level', inFolder ? '2' : '1');
+      item.dataset.id = project.id;
+      if (st.latestAgent) item.dataset.agent = st.latestAgent;
       item.style.setProperty('--hue', projectHue(project.id));
+      item.draggable = true;
+
       const tile = document.createElement('button');
       tile.type = 'button'; tile.className = 'project-tile';
       tile.classList.toggle('is-active', active);
+      tile.classList.toggle('is-expanded', expanded);
       tile.classList.toggle('is-touched', !active && touched.has(project.id));
       tile.classList.toggle('is-working', project.id === target);
-      tile.title = `${project.name}${project.root ? `\n${project.root}` : '\nPlanning project'}${project.id === target && !active ? '\nThe agent is working here' : ''}`;
-      tile.setAttribute('aria-label', `${project.name}${active ? ' (this chat)' : ''}${project.id === target ? ', working here now' : ''}`);
+      tile.classList.toggle('is-waiting', !expanded && st.waiting);
+      tile.classList.toggle('is-recent', !expanded && !active && !st.waiting && st.recent);
+      const countText = st.sessions.length ? `${st.sessions.length} chat${st.sessions.length === 1 ? '' : 's'}` : 'No chats yet';
+      const liveText = st.waiting ? ' · Needs input' : st.running ? ' · Running' : '';
+      tile.title = `${project.name} · ${countText}${liveText}${project.root ? `\n${project.root}` : '\nPlanning project'}`;
+      tile.setAttribute('aria-label', `${project.name} · ${countText}${active ? ' (current project)' : ''}${liveText}`);
+      tile.setAttribute('aria-expanded', String(expanded));
       if (active) tile.setAttribute('aria-current', 'true');
-      else tile.addEventListener('click', () => { if (editingQueue) finishQueueEdit(); vscode.postMessage({ type: 'openProject', projectId: project.id }); });
+
+      const toggleProject = () => {
+        if (item.classList.contains('is-editing')) return;
+        if (expanded) {
+          railExpandedProjectId = null;
+          railUserCollapsedProject = project.id;
+        } else {
+          railExpandedProjectId = project.id;
+          railUserCollapsedProject = null;
+          if (inFolder) railExpandedFolderId = inFolder.id;
+        }
+        saveRailTreeState();
+        renderProjectList();
+      };
+      tile.addEventListener('click', toggleProject);
+      tile.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && expanded) {
+          e.preventDefault(); e.stopPropagation();
+          railExpandedProjectId = null; railUserCollapsedProject = project.id;
+          saveRailTreeState(); renderProjectList();
+          projectList.querySelector(`.project-item[data-id="${CSS.escape(project.id)}"] .project-tile`)?.focus();
+        }
+      });
       tile.append(projectMark(project));
-      // Hover: the tile grows to the left into a card with the name beside the icon, drawn like a chat's preview in the Recent
-      // list (launcher.js historyPeek). Its width is set from the name, so a short name gets a short card.
+
+      const chev = document.createElement('span');
+      chev.className = `project-chevron-pip${expanded ? ' is-open' : ''}`;
+      chev.setAttribute('aria-hidden', 'true');
+      chev.innerHTML = CHEVRON_DOWN_SVG;
+
       const peek = document.createElement('div');
       peek.className = 'project-peek'; peek.setAttribute('aria-hidden', 'true');
-      for (const state of ['is-active', 'is-touched', 'is-working']) peek.classList.toggle(state, tile.classList.contains(state));
+      for (const state of ['is-active', 'is-touched', 'is-working', 'is-waiting']) peek.classList.toggle(state, tile.classList.contains(state));
       const clipId = `project-peek-${++projectPeekCount}`;
-      peek.innerHTML = `<svg class="project-peek-shape"><defs><clipPath id="${clipId}"><path/></clipPath></defs><g clip-path="url(#${clipId})"><path class="project-peek-fill"/><path class="project-peek-rim"/></g></svg><div class="project-peek-text"><span></span></div><button type="button" class="project-edit" title="Rename project" aria-label="Rename project">${PENCIL_SVG}</button><span class="project-peek-mark"></span>`;
-      const label = peek.querySelector('.project-peek-text span');
+      peek.innerHTML = `<svg class="project-peek-shape"><defs><clipPath id="${clipId}"><path/></clipPath></defs><g clip-path="url(#${clipId})"><path class="project-peek-fill"/><path class="project-peek-rim"/></g></svg><div class="project-peek-text"><span class="project-peek-title"></span><span class="project-peek-sub"></span></div><button type="button" class="project-new-chat" title="New chat in ${project.name.replace(/"/g, '&quot;')}" aria-label="New chat in ${project.name.replace(/"/g, '&quot;')}">${PLUS_SVG}</button><span class="project-peek-mark"></span>`;
+      const label = peek.querySelector('.project-peek-title');
       label.textContent = project.name;
+      peek.querySelector('.project-peek-sub').textContent = `${countText}${liveText}`;
       peek.querySelector('.project-peek-mark').append(projectMark(project));
-      peek.addEventListener('click', () => tile.click());
+      peek.addEventListener('click', toggleProject);
+      peek.querySelector('.project-new-chat').addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (editingQueue) finishQueueEdit();
+        vscode.postMessage({ type: 'newChat', projectId: project.id });
+      });
       projectPeekShapes.observe(peek);
       item.addEventListener('mouseenter', () => { if (!item.classList.contains('is-editing')) sizePeek(item); });
+
       const startRename = (event) => {
         event?.stopPropagation?.();
         const input = document.createElement('input');
@@ -201,71 +521,355 @@
         projectEditing = true; item.classList.add('is-editing'); item.style.setProperty('--peek-w', '260px');
         label.replaceChildren(input); input.focus(); input.select();
       };
-      peek.querySelector('.project-edit').addEventListener('click', startRename);
+
       item.addEventListener('contextmenu', (event) => {
         if (event.target?.tagName === 'INPUT') return;
-        event.preventDefault();
-        event.stopPropagation();
-        const pinned = railPinnedProjects.includes(project.id);
-        const pinFull = !pinned && railPinnedProjects.length >= 2;
-        const entries = [
-          { icon: PENCIL_SVG, text: 'Rename', action: 'renameProject', run: () => startRename() },
-          { icon: PIN_SVG, text: pinned ? 'Unpin' : 'Pin', action: 'pinProject', disabled: pinFull, hint: pinFull ? '2/2' : '', run: () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }) },
-        ];
-        if (project.root) {
-          entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'revealProject', run: () => vscode.postMessage({ type: 'revealFile', path: project.root }) });
-        }
-        if (!active) {
-          entries.push({ icon: TRASH_SVG, text: 'Remove', action: 'removeProject', danger: true, run: () => vscode.postMessage({ type: 'removeProject', projectId: project.id }) });
-        }
-        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, entries);
+        event.preventDefault(); event.stopPropagation();
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename, inFolder }));
       });
-      item.append(tile, peek);
-      if (running.has(project.id)) { const dot = document.createElement('i'); dot.className = 'project-live'; dot.title = 'A chat is running here'; item.append(dot); }
-      if (!active) {
-        const remove = document.createElement('button');
-        remove.type = 'button'; remove.className = 'project-x'; remove.textContent = '×';
-        remove.title = `Remove ${project.name} from Clanker`; remove.setAttribute('aria-label', remove.title);
-        remove.addEventListener('click', () => vscode.postMessage({ type: 'removeProject', projectId: project.id }));
-        item.append(remove);
+
+      // Drag-and-drop: drag project onto another standalone project to bundle, onto a folder to add, or out to ungroup.
+      item.addEventListener('dragstart', (event) => {
+        if (projectEditing) { event.preventDefault(); return; }
+        railDraggingProjectId = project.id;
+        railDraggingFromFolderId = inFolder?.id || null;
+        event.dataTransfer?.setData('text/x-clanker-project', project.id);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+        item.classList.add('is-drag-source');
+        setRailDragging(true);
+      });
+      item.addEventListener('dragend', () => {
+        item.classList.remove('is-drag-source');
+        setRailDragging(false);
+      });
+      item.addEventListener('dragover', (event) => {
+        if (!railDraggingProjectId || railDraggingProjectId === project.id) return;
+        if (inFolder) return; // dropping inside a folder is handled by the folder group itself
+        event.preventDefault(); event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        clearRailDropTargets();
+        item.classList.add('is-drop-target');
+      });
+      item.addEventListener('drop', (event) => {
+        if (!railDraggingProjectId || railDraggingProjectId === project.id || inFolder) return;
+        event.preventDefault(); event.stopPropagation();
+        const sourceId = railDraggingProjectId;
+        setRailDragging(false);
+        requestCreateFolderWithProjects([project.id, sourceId], 'New folder');
+      });
+
+      item.append(tile, chev, peek);
+      if (railPinnedProjects.includes(project.id) && !inFolder) {
+        const pin = document.createElement('span');
+        pin.className = 'history-pin project-pin-badge';
+        pin.setAttribute('aria-hidden', 'true');
+        pin.innerHTML = PIN_SVG;
+        item.append(pin);
       }
-      return item;
-    });
+      if (!expanded && st.running) {
+        const orb = document.createElement('span');
+        orb.className = 'pending-orb history-spinner';
+        orb.setAttribute('aria-hidden', 'true');
+        item.append(orb);
+      }
+      branch.append(item);
+      if (expanded) branch.append(renderChatsTray(project.id, project.name, st.sessions, { allowNewChat: true }));
+      return branch;
+    };
+
+    const renderFolderBranch = (entry) => {
+      const { folder, members } = entry;
+      const expanded = railExpandedFolderId === folder.id;
+      const group = document.createElement('div');
+      group.className = `project-folder-group${expanded ? ' is-expanded' : ''}`;
+      group.dataset.folderId = folder.id;
+
+      const item = document.createElement('div');
+      item.className = `project-item is-folder-item${expanded ? ' is-expanded' : ''}${entry.waiting && !expanded ? ' is-waiting' : ''}`;
+      item.setAttribute('role', 'treeitem');
+      item.setAttribute('aria-expanded', String(expanded));
+      item.setAttribute('aria-level', '1');
+      item.dataset.folderId = folder.id;
+      if (entry.latestAgent) item.dataset.agent = entry.latestAgent;
+
+      const tile = document.createElement('button');
+      tile.type = 'button'; tile.className = `project-tile is-folder-tile${expanded ? ' is-expanded' : ''}`;
+      tile.classList.toggle('is-active', !expanded && entry.active);
+      tile.classList.toggle('is-working', !expanded && entry.working);
+      tile.classList.toggle('is-waiting', !expanded && entry.waiting);
+      tile.classList.toggle('is-recent', !expanded && !entry.active && !entry.waiting && entry.recent);
+      const metaText = `${members.length} project${members.length === 1 ? '' : 's'}${entry.totalChats ? ` · ${entry.totalChats} chat${entry.totalChats === 1 ? '' : 's'}` : ''}${entry.waiting ? ' · Needs input' : entry.running ? ' · Running' : ''}`;
+      tile.title = `${folder.name} · ${metaText}`;
+      tile.setAttribute('aria-label', `Folder: ${folder.name} · ${metaText}`);
+      tile.setAttribute('aria-expanded', String(expanded));
+      if (expanded) {
+        const openMark = document.createElement('span');
+        openMark.className = 'project-folder-open-mark';
+        openMark.innerHTML = PROJECT_FOLDER_OPEN_SVG;
+        tile.append(openMark);
+      } else {
+        tile.append(projectFolderMiniGrid(members));
+      }
+
+      const toggleFolder = () => {
+        if (item.classList.contains('is-editing')) return;
+        railExpandedFolderId = expanded ? null : folder.id;
+        saveRailTreeState();
+        renderProjectList();
+      };
+      tile.addEventListener('click', toggleFolder);
+      tile.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && expanded) {
+          e.preventDefault(); e.stopPropagation();
+          railExpandedFolderId = null; saveRailTreeState(); renderProjectList();
+          projectList.querySelector(`.project-item[data-folder-id="${CSS.escape(folder.id)}"] .project-tile`)?.focus();
+        }
+      });
+
+      const folderLabel = document.createElement('span');
+      folderLabel.className = 'project-folder-label';
+      folderLabel.textContent = folder.name;
+
+      const peek = document.createElement('div');
+      peek.className = `project-peek is-folder-peek${!expanded && entry.active ? ' is-active' : ''}${!expanded && entry.waiting ? ' is-waiting' : ''}`;
+      peek.setAttribute('aria-hidden', 'true');
+      const clipId = `project-peek-${++projectPeekCount}`;
+      peek.innerHTML = `<svg class="project-peek-shape"><defs><clipPath id="${clipId}"><path/></clipPath></defs><g clip-path="url(#${clipId})"><path class="project-peek-fill"/><path class="project-peek-rim"/></g></svg><div class="project-peek-text"><span class="project-peek-title"></span><span class="project-peek-sub"></span></div><span class="project-peek-mark"></span>`;
+      const peekTitle = peek.querySelector('.project-peek-title');
+      peekTitle.textContent = folder.name;
+      peek.querySelector('.project-peek-sub').textContent = metaText;
+      const peekMark = peek.querySelector('.project-peek-mark');
+      if (expanded) {
+        const openMark = document.createElement('span');
+        openMark.className = 'project-folder-open-mark';
+        openMark.innerHTML = PROJECT_FOLDER_OPEN_SVG;
+        peekMark.append(openMark);
+      } else {
+        peekMark.append(projectFolderMiniGrid(members));
+      }
+      peek.addEventListener('click', toggleFolder);
+      projectPeekShapes.observe(peek);
+      item.addEventListener('mouseenter', () => { if (!item.classList.contains('is-editing')) sizePeek(item); });
+
+      const startFolderRename = (event) => {
+        event?.stopPropagation?.();
+        const input = document.createElement('input');
+        input.className = 'project-rename'; input.value = folder.name; input.maxLength = 60; input.spellcheck = false;
+        input.setAttribute('aria-label', 'Folder name');
+        let done = false;
+        const finish = (save) => {
+          if (done) return; done = true;
+          projectEditing = false; item.classList.remove('is-editing');
+          const next = input.value.trim();
+          if (save && next && next !== folder.name) vscode.postMessage({ type: 'renameProjectFolder', id: folder.id, name: next });
+          renderProjectList();
+        };
+        input.addEventListener('keydown', (key) => { if (key.key === 'Enter') finish(true); else if (key.key === 'Escape') finish(false); key.stopPropagation(); });
+        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('click', (click) => click.stopPropagation());
+        projectEditing = true; item.classList.add('is-editing'); item.style.setProperty('--peek-w', '250px');
+        peekTitle.replaceChildren(input); input.focus(); input.select();
+      };
+      item._startFolderRename = startFolderRename;
+
+      item.addEventListener('contextmenu', (event) => {
+        if (event.target?.tagName === 'INPUT') return;
+        event.preventDefault(); event.stopPropagation();
+        showContextMenu(event.clientX, event.clientY, `Actions for ${folder.name}`, [
+          { icon: PENCIL_SVG, text: 'Rename folder', action: 'renameProjectFolder', run: startFolderRename },
+          { icon: PIN_SVG, text: folder.pinned ? 'Unpin folder' : 'Pin folder', action: 'pinProjectFolder', run: () => vscode.postMessage({ type: 'pinProjectFolder', id: folder.id, pinned: !folder.pinned }) },
+          { icon: PROJECT_FOLDER_SVG, text: 'Manage projects…', action: 'manageFolderProjects', run: () => { projectGalleryEditFolderId = folder.id; renderProjectGallery(); if (projectModal.el.hidden) toggleModal(projectModal); } },
+          { icon: TRASH_SVG, text: 'Ungroup folder', action: 'deleteProjectFolder', danger: true, run: () => { if (railExpandedFolderId === folder.id) railExpandedFolderId = null; vscode.postMessage({ type: 'deleteProjectFolder', id: folder.id }); } },
+        ]);
+      });
+
+      // Drop any project onto the folder group to add it to this folder.
+      group.addEventListener('dragover', (event) => {
+        if (!railDraggingProjectId || railDraggingFromFolderId === folder.id) return;
+        event.preventDefault(); event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        clearRailDropTargets();
+        group.classList.add('is-drop-target');
+      });
+      group.addEventListener('drop', (event) => {
+        if (!railDraggingProjectId || railDraggingFromFolderId === folder.id) return;
+        event.preventDefault(); event.stopPropagation();
+        const sourceId = railDraggingProjectId;
+        setRailDragging(false);
+        railExpandedFolderId = folder.id;
+        saveRailTreeState();
+        vscode.postMessage({ type: 'setProjectFolder', projectId: sourceId, folderId: folder.id });
+      });
+
+      item.append(tile, peek);
+      if (folder.pinned) {
+        const pin = document.createElement('span');
+        pin.className = 'history-pin project-pin-badge';
+        pin.setAttribute('aria-hidden', 'true');
+        pin.innerHTML = PIN_SVG;
+        item.append(pin);
+      }
+      if (!expanded && entry.running) {
+        const orb = document.createElement('span');
+        orb.className = 'pending-orb history-spinner';
+        orb.setAttribute('aria-hidden', 'true');
+        item.append(orb);
+      }
+      group.append(item, folderLabel);
+      if (expanded) {
+        const contents = document.createElement('div');
+        contents.className = `project-folder-contents${railWasExpandedFolder !== folder.id ? ' is-opening' : ''}`;
+        contents.setAttribute('role', 'group');
+        contents.setAttribute('aria-label', `${folder.name} projects`);
+        if (members.length) {
+          for (const member of members) contents.append(renderProjectBranch(member, { inFolder: folder }));
+        } else {
+          const empty = document.createElement('span');
+          empty.className = 'history-folder-empty-rail';
+          empty.textContent = 'Empty';
+          contents.append(empty);
+        }
+        group.append(contents);
+      }
+      return group;
+    };
+
+    const nodes = visibleTop.map((entry) => (entry.kind === 'folder' ? renderFolderBranch(entry) : renderProjectBranch(entry.project)));
+
+    // Conditional Unassigned group: shown only when projectless/orphaned chats exist.
+    if (unassignedStats.sessions.length) {
+      const expanded = railExpandedProjectId === '__unassigned__';
+      const branch = document.createElement('div');
+      branch.className = `project-branch is-unassigned${expanded ? ' is-expanded' : ''}`;
+      branch.dataset.id = '__unassigned__';
+      const item = document.createElement('div');
+      item.className = `project-item is-unassigned${expanded ? ' is-expanded' : ''}${unassignedStats.waiting && !expanded ? ' is-waiting' : ''}`;
+      item.setAttribute('role', 'treeitem');
+      item.setAttribute('aria-expanded', String(expanded));
+      item.dataset.id = '__unassigned__';
+      if (unassignedStats.latestAgent) item.dataset.agent = unassignedStats.latestAgent;
+      const tile = document.createElement('button');
+      tile.type = 'button'; tile.className = `project-tile is-unassigned-tile${expanded ? ' is-expanded' : ''}${!expanded && unassignedStats.waiting ? ' is-waiting' : ''}`;
+      const countText = `${unassignedStats.sessions.length} chat${unassignedStats.sessions.length === 1 ? '' : 's'}`;
+      tile.title = `Unassigned · ${countText}`;
+      tile.setAttribute('aria-label', `Unassigned chats · ${countText}`);
+      tile.setAttribute('aria-expanded', String(expanded));
+      const mark = document.createElement('span');
+      mark.className = 'project-mark';
+      mark.innerHTML = UNASSIGNED_SVG;
+      tile.append(mark);
+      const toggleUnassigned = () => {
+        railExpandedProjectId = expanded ? null : '__unassigned__';
+        saveRailTreeState();
+        renderProjectList();
+      };
+      tile.addEventListener('click', toggleUnassigned);
+      const chev = document.createElement('span');
+      chev.className = `project-chevron-pip${expanded ? ' is-open' : ''}`;
+      chev.setAttribute('aria-hidden', 'true');
+      chev.innerHTML = CHEVRON_DOWN_SVG;
+      const peek = document.createElement('div');
+      peek.className = 'project-peek'; peek.setAttribute('aria-hidden', 'true');
+      const clipId = `project-peek-${++projectPeekCount}`;
+      peek.innerHTML = `<svg class="project-peek-shape"><defs><clipPath id="${clipId}"><path/></clipPath></defs><g clip-path="url(#${clipId})"><path class="project-peek-fill"/><path class="project-peek-rim"/></g></svg><div class="project-peek-text"><span class="project-peek-title">Unassigned</span><span class="project-peek-sub"></span></div><span class="project-peek-mark"><span class="project-mark">${UNASSIGNED_SVG}</span></span>`;
+      peek.querySelector('.project-peek-sub').textContent = countText;
+      peek.addEventListener('click', toggleUnassigned);
+      projectPeekShapes.observe(peek);
+      item.addEventListener('mouseenter', () => sizePeek(item));
+      item.append(tile, chev, peek);
+      if (!expanded && unassignedStats.running) {
+        const orb = document.createElement('span');
+        orb.className = 'pending-orb history-spinner';
+        orb.setAttribute('aria-hidden', 'true');
+        item.append(orb);
+      }
+      branch.append(item);
+      if (expanded) branch.append(renderChatsTray('__unassigned__', 'Unassigned', unassignedStats.sessions, { allowNewChat: false }));
+      nodes.push(branch);
+    }
+
     const all = document.createElement('div');
-    all.className = 'project-item is-all'; all.setAttribute('role', 'listitem');
-    const hiddenRunning = railProjects.filter(project => !visible.includes(project) && (running.has(project.id) || project.id === target)).length;
-    const label = `All projects · ${railProjects.length}${hiddenRunning ? ` · ${hiddenRunning} hidden project${hiddenRunning === 1 ? '' : 's'} running` : ''}`;
+    all.className = 'project-item is-all'; all.setAttribute('role', 'treeitem');
+    const hiddenLive = railProjects.filter((project) => !visibleProjectIds.has(project.id) && (projectStats.get(project.id)?.running || projectStats.get(project.id)?.waiting || project.id === target)).length;
+    const allLabel = `All projects · ${railProjects.length}${hiddenLive ? ` · ${hiddenLive} hidden project${hiddenLive === 1 ? '' : 's'} running` : ''}`;
     all.innerHTML = '<button type="button" class="project-tile" id="allProjectsBtn" aria-haspopup="dialog"><span class="project-mark"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg></span></button>';
-    all.firstChild.title = label; all.firstChild.setAttribute('aria-label', label);
+    all.firstChild.title = allLabel; all.firstChild.setAttribute('aria-label', allLabel);
     all.firstChild.setAttribute('aria-expanded', String(projectModal?.el.hidden === false));
     all.firstChild.addEventListener('click', () => { renderProjectGallery(); toggleModal(projectModal); });
-    if (hiddenRunning) { const dot = document.createElement('i'); dot.className = 'project-overflow-live'; all.append(dot); }
-    projectList.replaceChildren(projectFocus, ...items, all);
-    items.forEach(sizePeek);
-    const focusItem = target && items.find((item) => item.dataset.id === target);
-    projectList.classList.toggle('is-busy', Boolean(focusItem));
-    if (focusItem) {
-      projectFocus.style.transform = `translateY(${focusItem.offsetTop - 4}px)`;
-      if (railWorkingShown && railWorkingShown !== target) focusItem.firstChild.animate([{ scale: '0.9' }, { scale: '1.06', offset: 0.55 }, { scale: '1' }], { duration: 520, easing: 'cubic-bezier(0.34, 1.36, 0.64, 1)' });
+    if (hiddenLive) { const dot = document.createElement('i'); dot.className = 'project-overflow-live'; all.append(dot); }
+
+    projectList.replaceChildren(projectFocus, ...nodes, all);
+    projectList.querySelectorAll('.project-item').forEach(sizePeek);
+
+    // Position the gliding focus ring on the working project (or its collapsed parent folder).
+    let focusEl = null;
+    if (target) {
+      focusEl = projectList.querySelector(`.project-item[data-id="${CSS.escape(target)}"]`);
+      if (!focusEl) {
+        const f = folderOfProject.get(target);
+        if (f) focusEl = projectList.querySelector(`.project-item[data-folder-id="${CSS.escape(f.id)}"]`);
+      }
+    }
+    projectList.classList.toggle('is-busy', Boolean(focusEl));
+    if (focusEl) {
+      const y = focusEl.getBoundingClientRect().top - projectList.getBoundingClientRect().top - 4;
+      projectFocus.style.transform = `translateY(${Math.round(y)}px)`;
+      if (railWorkingShown && railWorkingShown !== target) focusEl.firstChild?.animate([{ scale: '0.9' }, { scale: '1.06', offset: 0.55 }, { scale: '1' }], { duration: 520, easing: 'cubic-bezier(0.34, 1.36, 0.64, 1)' });
     }
     railWorkingShown = target;
+    railWasExpandedProject = railExpandedProjectId;
+    railWasExpandedFolder = railExpandedFolderId;
+    window.railChatRenderer?.glide?.(before, projectList);
+
+    // If a drag-create just produced a new folder, immediately open inline rename on it.
+    if (railPendingRenameFolderIds) {
+      const created = railProjectFolders.find((f) => !railPendingRenameFolderIds.has(f.id));
+      if (created) {
+        railPendingRenameFolderIds = null;
+        const folderItem = projectList.querySelector(`.project-item[data-folder-id="${CSS.escape(created.id)}"]`);
+        if (folderItem?._startFolderRename) requestAnimationFrame(() => folderItem._startFolderRename());
+      }
+    }
     renderProjectGallery();
   }
+
+  // Dragging a project out of an expanded folder tray onto the outer pill ungroups it.
+  projectList.addEventListener('dragover', (event) => {
+    if (!railDraggingProjectId || !railDraggingFromFolderId) return;
+    if (event.target?.closest?.('.project-folder-group')) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    clearRailDropTargets();
+    projectList.classList.add('is-ungroup-drop');
+  });
+  projectList.addEventListener('drop', (event) => {
+    if (!railDraggingProjectId || !railDraggingFromFolderId) return;
+    if (event.target?.closest?.('.project-folder-group')) return;
+    event.preventDefault();
+    const sourceId = railDraggingProjectId;
+    setRailDragging(false);
+    vscode.postMessage({ type: 'setProjectFolder', projectId: sourceId, folderId: null });
+  });
+  window.addEventListener('rail-chat-renderer-ready', () => renderProjectList());
+  window.addEventListener('rail-rename-done', () => renderProjectList());
+
   const topbar = document.querySelector('.topbar');
   const railScroll = document.querySelector('.rail-scroll');
   if (railScroll) {
-    // The sidebar chat keeps its project under the usage, labelled like the other sections.
-    projectBar.classList.add('launcher-section', 'is-rail');
+    // Unified Projects section under Usage: Folders -> Projects -> Chats dropdowns.
+    projectBar.classList.add('launcher-section', 'is-rail', 'is-grow');
     const label = document.createElement('div');
-    label.className = 'launcher-label'; label.textContent = 'Project';
+    label.className = 'launcher-label'; label.textContent = 'Projects';
     projectBar.prepend(label);
     projectBar.insertBefore(projectList, projectBtn);
     projectBar.hidden = false;
     projectBtn.hidden = true;
     projectList.setAttribute('aria-busy', 'true');
-    projectList.setAttribute('aria-label', 'Projects');
+    projectList.setAttribute('aria-label', 'Projects and chats');
     projectList.innerHTML = Array.from({ length: 3 }, () => '<div class="project-item rail-skeleton" aria-hidden="true"><i class="rail-skeleton-tile skeleton"></i></div>').join('');
-    railScroll.querySelector('.launcher-section.is-grow').before(projectBar);
+    const legacyGrow = railScroll.querySelector('.launcher-section.is-grow');
+    if (legacyGrow) legacyGrow.before(projectBar);
+    else railScroll.append(projectBar);
   } else if (topbar) topbar.prepend(projectBar); else transcriptEl.before(projectBar);
 
   // ---------- 5-level Real-Time Content Detail / Priority Slider ----------
@@ -280,11 +884,10 @@
   let detailSliderEl = null;
 
   // ---------- Detail level 3: a stretch of steps as one line (Atlas v0.3) ----------
-  // Chevron, how many steps, a few facts and one small bar per step (green done, red failed, pulsing running).
+  // Chevron, how many steps, and a few facts (e.g. failure count).
   // The current stretch (tool cards after the last thought or checklist) gets a strip before it that folds the cards;
   // finished stretches reuse the "N steps" row. Cards stay where they are, so every other step routine is unaffected.
   const STEP_CARD = '.tool-card:not(.tool-todo)';
-  const STEP_BARS = 24;
   const openStepRuns = new WeakSet(); // first card of a stretch whose strip the reader opened
   const stepSync = { queued: false, all: false, turns: new Set() };
   const stepObserver = new MutationObserver((records) => {
@@ -336,40 +939,22 @@
     return run;
   }
 
-  function stepBarState(card) {
-    return card.classList.contains('is-running') ? 'run' : card.classList.contains('is-error') ? 'bad' : card.classList.contains('is-cancelled') ? 'off' : 'ok';
-  }
-
-  // Fills a line's facts and bars from its cards; touches the DOM only when something changed.
+  // Fills a line's facts from its cards; touches the DOM only when something changed.
   function fillStepLine(line, cards) {
-    let commands = 0, failed = 0, ms = 0;
-    const states = [];
-    for (const card of cards) {
-      if (card.classList.contains('tool-shell')) commands += 1;
-      if (card.classList.contains('is-error')) failed += 1;
-      ms += Number(card.dataset.durationMs) || 0;
-      states.push(stepBarState(card));
-    }
-    const shown = cards.slice(-STEP_BARS);
-    const sig = `${commands}|${failed}|${Math.round(ms / 1000)}|${states.slice(-STEP_BARS).join('')}`;
+    let failed = 0;
+    for (const card of cards) if (card.classList.contains('is-error')) failed += 1;
+    const sig = String(failed);
     if (line.dataset.stepSig === sig) return;
     line.dataset.stepSig = sig;
     let facts = line.querySelector(':scope > .step-facts');
-    let bars = line.querySelector(':scope > .step-bars');
     if (!facts) { facts = document.createElement('span'); facts.className = 'step-facts'; line.append(facts); }
-    if (!bars) { bars = document.createElement('span'); bars.className = 'step-bars'; bars.setAttribute('aria-hidden', 'true'); line.append(bars); }
-    const parts = [];
-    if (commands) parts.push(`${commands} command${commands === 1 ? '' : 's'}`);
-    if (failed) { const bad = document.createElement('span'); bad.className = 'is-failed'; bad.textContent = `${failed} failed`; parts.push(bad); }
-    if (ms >= 1000) parts.push(formatDuration(ms));
     facts.replaceChildren();
-    parts.forEach((part, i) => { if (i) facts.append(' · '); facts.append(part); });
-    bars.replaceChildren(...shown.map((card, i) => {
-      const bar = document.createElement('i');
-      bar.className = states[states.length - shown.length + i];
-      bar.title = card.querySelector('.tool-label')?.textContent?.trim() || '';
-      return bar;
-    }));
+    if (failed) {
+      const bad = document.createElement('span');
+      bad.className = 'is-failed';
+      bad.textContent = `${failed} failed`;
+      facts.append(bad);
+    }
   }
 
   function syncStepLines(turn) {
@@ -741,10 +1326,11 @@
     const others = [...document.querySelectorAll('.fs-modal:not([hidden])')].filter((el) => el !== modal.el);
     if (!others.length) lastFocus = document.activeElement; // the first popup remembers where focus was; a switch keeps that
     others.forEach((el) => {
-      if (['historyModal', 'projectsModal', 'agentsModal', 'logsModal'].includes(el.id)) closeModal(el);
+      if (['historyModal', 'projectsModal', 'agentsModal', 'logsModal', 'treeModal'].includes(el.id)) closeModal(el);
       else el.hidden = true;
     });
     document.getElementById('loopsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'loopsModal'));
+    document.getElementById('treeBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'treeModal'));
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
     modal.el.hidden = false;
     if (modal === settingsModal) chatSettings.mountModelPicker();
@@ -775,6 +1361,10 @@
     if (el.id === 'agentsModal') { agentPane.replaceChildren(); agentLog = null; }
     if (el.id === 'projectsModal') projectModal.body.querySelector('.project-gallery').replaceChildren();
     if (el.id === 'loopsModal') document.getElementById('loopsBtn')?.setAttribute('aria-expanded', 'false');
+    if (el.id === 'treeModal') {
+      document.getElementById('treeBtn')?.setAttribute('aria-expanded', 'false');
+      vscode.postMessage({ type: 'closeGitTree' });
+    }
     if (el.id === 'projectsModal') document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', 'false');
     if (el.id === 'cliSetupModal') { chatSettings.mountModelPicker(); vscode.postMessage({ type: 'completeCliSetup' }); }
     if (el.id === 'logsModal') logViewer?.hide();
@@ -782,30 +1372,111 @@
     else if (el.id === 'projectsModal') document.getElementById('allProjectsBtn')?.focus();
   }
   projectModal = createModal('projectsModal', 'All projects');
-  projectModal.body.innerHTML = `<div class="project-gallery-tools"><label class="project-gallery-searchbox">${SEARCH_SVG}<input class="project-gallery-search cs-field" type="search" aria-label="Search projects" placeholder="Find a project…"></label><span class="project-gallery-quota" title="Pinned favorites">${PIN_SVG}<span></span></span></div><p class="project-gallery-note">Pin up to two favorites. The current project always stays visible, and the others keep running.</p><div class="project-gallery"></div><div class="project-gallery-actions"><button type="button" class="cs-btn" data-action="add">${PLUS_SVG}Add project</button><button type="button" class="cs-btn is-quiet" data-action="manage">Manage projects</button></div>`;
+  projectModal.body.innerHTML = `<div class="project-gallery-tools"><label class="project-gallery-searchbox">${SEARCH_SVG}<input class="project-gallery-search cs-field" type="search" aria-label="Search projects" placeholder="Find a project…"></label><button type="button" class="cs-btn is-quiet project-folder-add-btn" data-action="newFolder">${PROJECT_FOLDER_SVG}<span>New folder</span></button><span class="project-gallery-quota" title="Pinned favorites">${PIN_SVG}<span></span></span></div><div class="project-folder-creator" hidden></div><p class="project-gallery-note">Pin favorites or group projects into folders. Clicking a project in the rail opens its chats dropdown.</p><div class="project-gallery-folders"></div><div class="project-gallery"></div><div class="project-gallery-actions"><button type="button" class="cs-btn" data-action="add">${PLUS_SVG}Add project</button><button type="button" class="cs-btn is-quiet" data-action="manage">Manage projects</button></div>`;
   const projectSearch = projectModal.body.querySelector('.project-gallery-search');
+  const projectFolderCreator = projectModal.body.querySelector('.project-folder-creator');
+  let projectGalleryEditFolderId = null;
+  let projectGalleryDragId = null;
   projectSearch.addEventListener('input', () => renderProjectGallery());
   for (const action of ['add', 'manage']) projectModal.body.querySelector(`[data-action="${action}"]`).addEventListener('click', () => {
     closeModal(projectModal.el);
     if (editingQueue) finishQueueEdit();
     vscode.postMessage({ type: action === 'add' ? 'addProject' : 'manageProjects' });
   });
+  function openProjectFolderEditor(folder = null) {
+    const selected = new Set(folder ? folder.projectIds : []);
+    projectFolderCreator.hidden = false;
+    projectFolderCreator.innerHTML = `
+      <div class="project-folder-creator-head">
+        <input class="cs-field project-folder-name-input" type="text" maxlength="60" placeholder="Folder name (e.g. Work, Hardware…)" aria-label="Folder name">
+        <button type="button" class="cs-btn project-folder-save">${folder ? 'Save' : 'Create'}</button>
+        <button type="button" class="cs-btn is-quiet project-folder-cancel">Cancel</button>
+      </div>
+      <div class="project-folder-picks" role="group" aria-label="Projects in folder"></div>
+    `;
+    const nameInput = projectFolderCreator.querySelector('.project-folder-name-input');
+    const saveBtn = projectFolderCreator.querySelector('.project-folder-save');
+    const cancelBtn = projectFolderCreator.querySelector('.project-folder-cancel');
+    const picks = projectFolderCreator.querySelector('.project-folder-picks');
+    nameInput.value = folder ? folder.name : '';
+    const updateSave = () => { saveBtn.disabled = !nameInput.value.trim(); };
+    updateSave();
+    nameInput.addEventListener('input', updateSave);
+    for (const project of railProjects) {
+      const chip = document.createElement('label');
+      chip.className = `project-folder-pick${selected.has(project.id) ? ' is-picked' : ''}`;
+      chip.style.setProperty('--hue', projectHue(project.id));
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.checked = selected.has(project.id);
+      box.addEventListener('change', () => {
+        if (box.checked) selected.add(project.id); else selected.delete(project.id);
+        chip.classList.toggle('is-picked', box.checked);
+      });
+      const text = document.createElement('span');
+      text.textContent = project.name;
+      chip.append(box, projectMark(project), text);
+      picks.append(chip);
+    }
+    const closeEditor = () => { projectFolderCreator.hidden = true; projectFolderCreator.replaceChildren(); projectGalleryEditFolderId = null; };
+    const commit = () => {
+      const name = nameInput.value.trim();
+      if (!name) return;
+      const ids = [...selected];
+      if (folder) {
+        if (name !== folder.name) vscode.postMessage({ type: 'renameProjectFolder', id: folder.id, name });
+        vscode.postMessage({ type: 'setFolderProjects', id: folder.id, projectIds: ids });
+      } else {
+        vscode.postMessage({ type: 'createProjectFolder', name, projectIds: ids });
+      }
+      closeEditor();
+    };
+    saveBtn.addEventListener('click', commit);
+    cancelBtn.addEventListener('click', closeEditor);
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeEditor(); }
+    });
+    nameInput.focus();
+    nameInput.select();
+  }
+  projectModal.body.querySelector('[data-action="newFolder"]').addEventListener('click', () => {
+    if (!projectFolderCreator.hidden && !projectGalleryEditFolderId) { projectFolderCreator.hidden = true; projectFolderCreator.replaceChildren(); return; }
+    projectGalleryEditFolderId = null;
+    openProjectFolderEditor(null);
+  });
   let galleryEditing = false;
   function renderProjectGallery(focusAfter) {
     if (!projectModal || projectModal.el.hidden || document.hidden) return;
     if (!projectModal || galleryEditing) return; // a rename in progress keeps its field; its own save redraws
+    const foldersWrap = projectModal.body.querySelector('.project-gallery-folders');
     const grid = projectModal.body.querySelector('.project-gallery');
     const focusId = focusAfter || document.activeElement.closest('.project-gallery-card')?.dataset.id;
     const focusSelector = focusAfter ? '.project-gallery-edit' : ['.project-gallery-pin', '.project-gallery-edit', '.project-gallery-remove'].find(selector => document.activeElement.matches(selector)) || '.project-gallery-open';
     const query = projectSearch.value.trim().toLocaleLowerCase();
-    const projects = railProjects.filter(project => `${project.name} ${project.root || ''}`.toLocaleLowerCase().includes(query));
+    const projectById = new Map(railProjects.map((p) => [p.id, p]));
+    if (projectGalleryEditFolderId) {
+      const targetFolder = railProjectFolders.find((f) => f.id === projectGalleryEditFolderId);
+      if (targetFolder && projectFolderCreator.hidden) openProjectFolderEditor(targetFolder);
+    }
     projectModal.count.textContent = String(railProjects.length);
     const quota = projectModal.body.querySelector('.project-gallery-quota');
     quota.lastElementChild.textContent = `${railPinnedProjects.length} / 2`;
     quota.classList.toggle('is-full', railPinnedProjects.length >= 2);
-    grid.replaceChildren(...projects.map(project => {
+
+    const buildProjectCard = (project, inFolder = null) => {
       const card = document.createElement('div'); card.className = 'project-gallery-card'; card.dataset.id = project.id;
       card.style.setProperty('--hue', projectHue(project.id));
+      card.draggable = true;
+      card.addEventListener('dragstart', (e) => {
+        projectGalleryDragId = project.id;
+        e.dataTransfer?.setData('text/x-clanker-project', project.id);
+        card.classList.add('is-dragging');
+      });
+      card.addEventListener('dragend', () => {
+        projectGalleryDragId = null;
+        card.classList.remove('is-dragging');
+        projectModal.body.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+      });
       const open = document.createElement('button'); open.type = 'button'; open.className = 'project-gallery-open';
       const active = project.id === railActiveProject;
       const sessions = railSessions.filter(session => session.projectId === project.id && session.state);
@@ -815,11 +1486,16 @@
       const name = document.createElement('span'); name.className = 'project-gallery-name'; name.textContent = project.name;
       const status = document.createElement('span'); status.className = 'project-gallery-status'; status.classList.toggle('is-running', Boolean(state));
       status.classList.toggle('is-waiting', state === 'Needs input');
-      status.textContent = active ? `Current project${state ? ` · ${state}` : ''}` : state || (project.root ? 'Ready' : 'Planning project');
+      const chatCount = railSessions.filter(session => session.projectId === project.id).length;
+      status.textContent = active ? `Current project${state ? ` · ${state}` : ''}` : state || (chatCount ? `${chatCount} chat${chatCount === 1 ? '' : 's'}` : (project.root ? 'Ready' : 'Planning project'));
       const text = document.createElement('span'); text.className = 'project-gallery-text'; text.append(name, status);
       open.append(projectMark(project), text);
       open.addEventListener('click', () => {
         closeModal(projectModal.el);
+        railExpandedProjectId = project.id;
+        if (inFolder) railExpandedFolderId = inFolder.id;
+        saveRailTreeState();
+        renderProjectList();
         if (!active) { if (editingQueue) finishQueueEdit(); vscode.postMessage({ type: 'openProject', projectId: project.id }); }
       });
       const pin = document.createElement('button'); pin.type = 'button'; pin.className = 'project-gallery-pin'; pin.innerHTML = PIN_SVG;
@@ -857,23 +1533,104 @@
         if (event.target?.tagName === 'INPUT') return;
         event.preventDefault();
         event.stopPropagation();
-        const entries = [
-          { icon: PENCIL_SVG, text: 'Rename', action: 'renameProject', run: startGalleryRename },
-          { icon: PIN_SVG, text: pinned ? 'Unpin' : 'Pin', action: 'pinProject', disabled: pin.disabled, hint: pin.disabled ? '2/2' : '', run: () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }) },
-        ];
-        if (project.root) {
-          entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'revealProject', run: () => vscode.postMessage({ type: 'revealFile', path: project.root }) });
-        }
-        if (!active) {
-          entries.push({ icon: TRASH_SVG, text: 'Remove', action: 'removeProject', danger: true, run: () => vscode.postMessage({ type: 'removeProject', projectId: project.id }) });
-        }
-        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, entries);
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder }));
       });
       card.append(open, more, pin);
       return card;
-    }));
-    if (!projects.length) { const empty = document.createElement('p'); empty.className = 'project-gallery-note'; empty.textContent = query ? 'No matching projects.' : 'Add a project to get started.'; grid.append(empty); }
-    if (focusId) [...grid.children].find(card => card.dataset.id === focusId)?.querySelector(focusSelector)?.focus();
+    };
+
+    const folderOfProject = new Map();
+    const folderNodes = [];
+    for (const folder of railProjectFolders) {
+      const members = (folder.projectIds || []).map((id) => projectById.get(id)).filter(Boolean);
+      for (const m of members) folderOfProject.set(m.id, folder);
+      const matchingMembers = query ? members.filter((p) => `${p.name} ${p.root || ''}`.toLocaleLowerCase().includes(query)) : members;
+      const folderMatches = !query || folder.name.toLocaleLowerCase().includes(query) || matchingMembers.length > 0;
+      if (!folderMatches) continue;
+      const shownMembers = query && !folder.name.toLocaleLowerCase().includes(query) ? matchingMembers : members;
+      const box = document.createElement('div');
+      box.className = `project-folder-card${folder.pinned ? ' is-pinned' : ''}`;
+      box.dataset.folderId = folder.id;
+      box.addEventListener('dragover', (e) => {
+        if (!projectGalleryDragId) return;
+        e.preventDefault();
+        box.classList.add('is-drop-target');
+      });
+      box.addEventListener('dragleave', () => box.classList.remove('is-drop-target'));
+      box.addEventListener('drop', (e) => {
+        if (!projectGalleryDragId) return;
+        e.preventDefault();
+        const pid = projectGalleryDragId;
+        box.classList.remove('is-drop-target');
+        vscode.postMessage({ type: 'setProjectFolder', projectId: pid, folderId: folder.id });
+      });
+      const head = document.createElement('div');
+      head.className = 'project-folder-card-head';
+      const thumb = document.createElement('span');
+      thumb.className = 'project-folder-card-thumb';
+      thumb.append(projectFolderMiniGrid(members));
+      const titleWrap = document.createElement('span');
+      titleWrap.className = 'project-folder-card-title';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = folder.name;
+      const countEl = document.createElement('span');
+      countEl.textContent = `${members.length} project${members.length === 1 ? '' : 's'}`;
+      titleWrap.append(titleEl, countEl);
+      const actions = document.createElement('span');
+      actions.className = 'project-folder-card-actions';
+      const mkBtn = (icon, label, cls, onClick) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = `project-gallery-tool ${cls}`; b.innerHTML = icon; b.title = label; b.setAttribute('aria-label', label);
+        b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+        return b;
+      };
+      const pinBtn = mkBtn(PIN_SVG, `${folder.pinned ? 'Unpin' : 'Pin'} ${folder.name}`, `project-folder-pin${folder.pinned ? ' is-active' : ''}`, () => vscode.postMessage({ type: 'pinProjectFolder', id: folder.id, pinned: !folder.pinned }));
+      pinBtn.setAttribute('aria-pressed', String(Boolean(folder.pinned)));
+      actions.append(
+        mkBtn(PENCIL_SVG, `Edit ${folder.name}`, '', () => { projectGalleryEditFolderId = folder.id; openProjectFolderEditor(folder); }),
+        pinBtn,
+        mkBtn(TRASH_SVG, `Ungroup ${folder.name}`, 'is-danger', () => vscode.postMessage({ type: 'deleteProjectFolder', id: folder.id })),
+      );
+      head.append(thumb, titleWrap, actions);
+      const body = document.createElement('div');
+      body.className = 'project-folder-card-grid';
+      if (shownMembers.length) body.append(...shownMembers.map((p) => buildProjectCard(p, folder)));
+      else {
+        const empty = document.createElement('p');
+        empty.className = 'project-gallery-note';
+        empty.textContent = 'Drag projects here or click Edit to add projects.';
+        body.append(empty);
+      }
+      box.append(head, body);
+      folderNodes.push(box);
+    }
+    foldersWrap.replaceChildren(...folderNodes);
+    foldersWrap.hidden = !folderNodes.length;
+
+    const standalone = railProjects
+      .filter((project) => !folderOfProject.has(project.id))
+      .filter((project) => `${project.name} ${project.root || ''}`.toLocaleLowerCase().includes(query));
+    grid.replaceChildren(...standalone.map((p) => buildProjectCard(p, null)));
+    grid.ondragover = (e) => {
+      if (!projectGalleryDragId || !folderOfProject.has(projectGalleryDragId)) return;
+      e.preventDefault();
+      grid.classList.add('is-drop-target');
+    };
+    grid.ondragleave = () => grid.classList.remove('is-drop-target');
+    grid.ondrop = (e) => {
+      if (!projectGalleryDragId || !folderOfProject.has(projectGalleryDragId)) return;
+      e.preventDefault();
+      const pid = projectGalleryDragId;
+      grid.classList.remove('is-drop-target');
+      vscode.postMessage({ type: 'setProjectFolder', projectId: pid, folderId: null });
+    };
+    if (!standalone.length && !folderNodes.length) {
+      const empty = document.createElement('p');
+      empty.className = 'project-gallery-note';
+      empty.textContent = query ? 'No matching projects.' : 'Add a project to get started.';
+      grid.append(empty);
+    }
+    if (focusId) [...projectModal.body.querySelectorAll('.project-gallery-card')].find(card => card.dataset.id === focusId)?.querySelector(focusSelector)?.focus();
   }
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
@@ -1309,6 +2066,17 @@
   function openLoops() { openModal(loopsModal); investigations.show(); }
   loopsBtn.addEventListener('click', () => { if (toggleModal(loopsModal)) investigations.show(); });
   investigations.watch();
+  const treeModal = createModal('treeModal', 'Versions and history');
+  const treeBtn = document.getElementById('treeBtn');
+  const gitTree = window.initGitTree ? window.initGitTree({
+    vscode,
+    root: treeModal.body,
+    onClose: () => closeModal(treeModal.el),
+    onSummary: (label) => { treeModal.count.textContent = label || ''; },
+  }) : null;
+  if (treeBtn && gitTree) {
+    treeBtn.addEventListener('click', () => { if (toggleModal(treeModal)) gitTree.show(); });
+  }
   const cliSetup = window.initCliSetup({
     vscode,
     body: cliSetupModal.body,
@@ -1832,7 +2600,7 @@
     closeBtn.setAttribute('aria-label', 'Close preview');
     closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
     let viewer = null, navigation = null, closed = false;
-    const close = () => {
+    const close = ({ restoreFocus = true } = {}) => {
       if (closed) return;
       closed = true;
       closeImageMenu?.();
@@ -1841,7 +2609,7 @@
       viewer?.dispose?.();
       box.classList.remove('is-open');
       document.removeEventListener('keydown', onKey, true);
-      previousFocus?.focus({ preventScroll: true });
+      if (restoreFocus) previousFocus?.focus({ preventScroll: true });
       setTimeout(() => box.remove(), 220);
     };
 
@@ -2032,7 +2800,7 @@
       updateNavigation?.();
       const show = (reply) => {
         if (closed || currentVisit !== visit) return;
-        render(...gallery.preview(item, reply));
+        render(...gallery.preview(item, reply, close));
       };
       if (!item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
       else {
@@ -2076,7 +2844,7 @@
   function openAttachedFileGallery(chip) {
     const items = [...chip.parentElement.children].filter(item => item._previewAttachment);
     openLightbox('', '', false, null, null, { gallery: {
-      items, index: items.indexOf(chip), preview: (item) => item._previewAttachment(),
+      items, index: items.indexOf(chip), preview: (item, _reply, close) => item._previewAttachment(close),
     } });
   }
   function renderAttachments(dropId) {
@@ -2181,12 +2949,13 @@
       void tile.ready.then((text) => { if (text && chip.isConnected !== false) meta.textContent = text; });
     }
     if (attachment.name || attachment.uri || attachment.path) {
-      chip._previewAttachment = () => {
+      chip._previewAttachment = (close) => {
         const caption = shownName(attachment.name);
         const { uri, path } = attachment;
         if (isImage) return [uri, caption, false, attachment, syncChip, { markup: canMark ? view => openMarkup(attachment, view) : null }];
         if (isPdf) return [uri, caption, true, attachment, syncChip, {}];
-        const viewer = window.attachmentDocs?.viewer(attachment, caption, formatSize, loadPreview) || attachmentPreviewStatus('Preview unavailable');
+        const hooks = cadPreviewHooks({ path, name: attachment.name || caption, source: 'attachment', close });
+        const viewer = window.attachmentDocs?.viewer(attachment, caption, formatSize, loadPreview, hooks) || attachmentPreviewStatus('Preview unavailable');
         return [uri, caption, false, attachment, syncChip, { viewer, noDownload: !uri && !path, source: 'attachment' }];
       };
       chip.classList.add('is-previewable');
@@ -3586,6 +4355,7 @@
   let queuePaused = false;
   let awaitingInterruptAck = false; // the host's turn_complete for a turn this window already closed out
   let turnQueue = []; // { id, text, modelId, attachments }
+  let pendingRevertSendFirst = false; // one-shot: after reverting with a paused carried queue, Enter sends the edited prompt first
   let queueOrder = []; // the strip's one list, as the user dragged it: "turn:<id>" / "scheduled:<id>" keys
   let pendingQueueOrder = null; // keep the drop visible through intermediate host snapshots
   const pendingQueueEdits = new Map();
@@ -4457,11 +5227,11 @@
     row.queueEntry = entry;
     renderQueueMark(row, scheduled);
     const option = optionFor(entry.modelId) || (scheduled && MODEL_OPTIONS.find(candidate => candidate.agent === entry.model)) || MODEL_OPTIONS[0];
-    const brand = brandOf(option), label = option.shortLabel || option.label, fullLabel = option.label || label, icon = iconFor(brand);
-    const modelKey = JSON.stringify([brand, label, fullLabel, icon]);
+    const brand = brandOf(option), label = option.shortLabel || option.label, fullLabel = option.label || label;
+    const modelKey = JSON.stringify([brand, label, fullLabel]);
     if (row.queueModelKey !== modelKey) {
       const pill = row.querySelector('.model-pill');
-      pill.dataset.brand = brand; pill.innerHTML = icon;
+      pill.dataset.brand = brand; pill.innerHTML = iconFor(brand);
       const labelEl = document.createElement('span'); labelEl.className = 'model-pill-label'; labelEl.textContent = label; // its own element, so a narrow row can drop it
       pill.append(labelEl);
       pill.title = fullLabel;
@@ -4840,11 +5610,15 @@
       scheduleChoice = null;
       scheduleTimer.clear(); // the pick was for this prompt; the next one starts from the default again
       refreshScheduleDefault(); // stays on while the model is out of usage, so the next prompt queues too
+    } else if (pendingRevertSendFirst && !busy) {
+      pendingRevertSendFirst = false;
+      steerTurn(turn);
     } else if ((busy || turnQueue.length || hasScheduledPending()) && !steer) {
       turnQueue.push(turn);
       queueAction('queueTurn', { turn });
       renderTurnQueue();
     } else {
+      pendingRevertSendFirst = false;
       steerTurn(turn);
     }
     attachments = [];
@@ -5553,7 +6327,8 @@
   }
 
   // P17-P: file & folder references become badges: type icon, basename, full path on hover, click opens at the line.
-  const FILE_REF = /^([^<>"|?*\r\n]+\.([a-z][a-z0-9_+-]{0,15}))(?:#L?(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/i;
+  // Allow digit-leading extensions like .3mf and .7z (require at least one letter so decimals/versions like 15.6 don't match).
+  const FILE_REF = /^([^<>"|?*\r\n]+\.((?:[a-z][a-z0-9_+-]{0,15}|[0-9]+[a-z][a-z0-9_+-]{0,14})))(?:#L?(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/i;
   const LINE_SUFFIX_RE = /(?:#L?(\d+)(?:-L?\d+)?|:(\d+)(?:[:-]\d+)?)$/i;
   const EXTENSIONLESS_FILE = /(?:^|[\\/])(Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Jenkinsfile|Vagrantfile|Gemfile|Rakefile|Brewfile|Procfile|Caddyfile|CMakeLists|LICENSE|LICENCE|README|CHANGELOG|AUTHORS|NOTICE|COPYING|BUILD|WORKSPACE|OWNERS|CODEOWNERS)$/i;
   const DOTFILE_RE = /(?:^|[\\/])(\.(?:env(?:\.[\w.-]+)?|gitignore|gitattributes|gitmodules|editorconfig|dockerignore|npmignore|npmrc|nvmrc|eslintrc(?:\.[\w.-]+)?|prettierrc(?:\.[\w.-]+)?|babelrc|browserslistrc|htaccess|bashrc|zshrc|profile|clang-format|clang-tidy|flake8|pylintrc|python-version|node-version|tool-versions))$/i;
@@ -5596,7 +6371,7 @@
   const KNOWN_FILE_EXTENSIONS = new Set([
     ...Object.keys(FILE_KIND),
     'md', 'markdown', 'mdx', 'txt', 'log', 'tex', 'bib', 'rst', 'adoc', 'org', 'csv', 'tsv',
-    'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'odt', 'ods', 'odp', 'rtf', 'epub',
+    'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pages', 'numbers', 'key', 'odt', 'ods', 'odp', 'rtf', 'epub',
     'sqlite', 'db', 'lock', 'map', 'patch', 'diff', 'wasm', 'so', 'dll', 'dylib', 'exe', 'msi',
     'ics',
     'ttf', 'otf', 'woff', 'woff2', 'stl', 'obj', 'glb', 'gltf', '3mf', 'ply', 'off', 'amf', 'step', 'stp', 'igs', 'iges', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'plist', 'sln', 'csproj', 'pbtxt',
@@ -5634,8 +6409,10 @@
     const line = lineMatch ? (lineMatch[1] || lineMatch[2] || '') : '';
     const file = lineMatch ? cleaned.slice(0, lineMatch.index) : cleaned;
     if (!file) return null;
-    // Folder links (explicit trailing slash, e.g. `pressmatch-gui/hud-c/` or `docs/`).
-    if (/[\\/]$/.test(file) && file.length > 1) {
+    // Folder links (explicit trailing slash on the target or on an explicit link label like `[STL/](file:///.../STL)`).
+    const looksLikeFolder = (/[\\/]$/.test(file) && file.length > 1)
+      || (explicit && /[\\/]$/.test(String(label || '').trim()) && !FILE_REF.test(file) && !DOTFILE_RE.test(file) && !EXTENSIONLESS_FILE.test(file));
+    if (looksLikeFolder) {
       const trimmed = file.replace(/[\\/]+$/, '');
       const base = `${trimmed.split(/[\\/]/).pop() || trimmed}/`;
       const shown = file.replace(/^\/?[a-z]:\//i, '');
@@ -5688,7 +6465,7 @@
     status.textContent = text;
     return { element: status };
   }
-  function chatAttachmentPreview(item, reply) {
+  function chatAttachmentPreview(item, reply, close) {
     const { file, ext, label } = item;
     const attachment = { ...reply, path: reply?.path || file, name: reply?.name || baseName(file) };
     const options = { openPath: attachment.path };
@@ -5699,7 +6476,12 @@
     if (attachment.uri && (reply.kind === 'pdf' || ext === 'pdf') && window.attachmentPdf?.viewer) {
       return [attachment.uri, label, true, attachment, null, options];
     }
-    const viewer = window.attachmentDocs?.viewer(attachment, label, window.inlineMedia?.formatBytes || formatSize, loadPreview);
+    const hooks = {
+      ...cadPreviewHooks({ path: attachment.path, name: attachment.name || label, source: 'chat', close }),
+      cadViewport: item.card?._cadViewport || null,
+      videoEl: item.card?._videoEl || null,
+    };
+    const viewer = window.attachmentDocs?.viewer(attachment, label, window.inlineMedia?.formatBytes || formatSize, loadPreview, hooks);
     if (viewer) return [attachment.uri, label, false, attachment, null, { ...options, viewer }];
 
     const status = attachmentPreviewStatus(reply?.loading ? 'Loading preview…' : reply?.error || 'Preview unavailable');
@@ -5709,16 +6491,25 @@
   function openChatAttachmentGallery(card, reply) {
     const { path: file, ext, label } = card.dataset;
     if (!file) return;
-    const origin = { file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview };
+    const origin = { file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview, card };
     const body = card.closest('.msg-assistant')?.querySelector('.msg-body');
     const items = [];
     const seen = new Set();
     const originKey = normImageKey(file);
+    const mediaCardsByKey = new Map();
+    if (body) {
+      for (const mc of body.querySelectorAll('.chat-media-card')) {
+        const k = normImageKey(mc.dataset.path);
+        if (k) mediaCardsByKey.set(k, mc);
+      }
+    }
     const add = (item) => {
       const key = normImageKey(item.file);
       if (!key || seen.has(key)) return;
       seen.add(key);
-      items.push(key === originKey ? origin : item);
+      if (key === originKey) { items.push(origin); return; }
+      const mc = item.card || mediaCardsByKey.get(key) || null;
+      items.push(mc ? { ...item, card: mc, reply: item.reply || mc._preview } : item);
     };
     if (body) {
       // Match the transcript: explicit images, the image gallery, the media shelf, then other file links.
@@ -5871,7 +6662,7 @@
         const badge = fileBadge(ref, '', { explicit: true });
         return badge ? pre + hold(badge) : whole;
       })
-      .replace(new RegExp(LINK_LEAD + String.raw`((?:~[\\/]|(?:\.{1,2}[\\/])|[a-zA-Z]:[\\/]|\/(?=[a-zA-Z0-9._-])|[\w@-]{2,}[\\/])(?:[\w.%@-]+[\\/])*(?:[\w.%@-]+\.[a-z][a-z0-9_+-]{0,15}|\.[\w.-]+|Makefile|Dockerfile|LICENSE)(?:#L?\d+(?:-L?\d+)?|:\d+(?:[:-]\d+)?)?)(?=[\s),;!?*_~]|&quot;|&#39;|&gt;|[.:](?:\s|$|[*_~])|$)`, 'gi'), (whole, pre, ref) => {
+      .replace(new RegExp(LINK_LEAD + String.raw`((?:~[\\/]|(?:\.{1,2}[\\/])|[a-zA-Z]:[\\/]|\/(?=[a-zA-Z0-9._-])|[\w@-]{2,}[\\/])(?:[\w.%@-]+[\\/])*(?:[\w.%@-]+\.(?:[a-z][a-z0-9_+-]{0,15}|[0-9]+[a-z][a-z0-9_+-]{0,14})|\.[\w.-]+|Makefile|Dockerfile|LICENSE)(?:#L?\d+(?:-L?\d+)?|:\d+(?:[:-]\d+)?)?)(?=[\s),;!?*_~]|&quot;|&#39;|&gt;|[.:](?:\s|$|[*_~])|$)`, 'gi'), (whole, pre, ref) => {
         const badge = fileBadge(ref);
         return badge ? pre + hold(badge) : whole;
       })
@@ -8240,6 +9031,35 @@
     vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: filePath, data: snap.dataUrl, markup: cleanMeta, cad: snap.cad, source });
     promptInput.focus();
   }
+  function answerCadSelection({ path: filePath, name, cad } = {}) {
+    if (!cad) return;
+    const shown = shownName(name) || baseName(filePath) || 'model';
+    const kindLabel = cad.mode === '2d' ? 'layers' : 'parts';
+    const bits = [];
+    if (cad.selectedParts?.length) bits.push(`${kindLabel}: ${cad.selectedParts.join(', ')}`);
+    if (cad.measurements?.length) bits.push(`measurements: ${cad.measurements.map((m) => `${m.label} ${m.text}`).join(', ')}`);
+    if (cad.paintedRegions?.length) bits.push(`3D paint: ${cad.paintedRegions.map((p) => `${p.color} ${p.tool}${p.parts?.length ? ` on ${p.parts.join('/')}` : ''}`).join(', ')}`);
+    if (cad.regionCount) bits.push(`${cad.regionCount} highlighted area`);
+    const selText = bits.join('; ') || '3D selection';
+    const quote = `CAD selection (${cad.format}): ${filePath || shown} — ${selText} (${cad.view}; bounds ${cad.bounds})`;
+    addReplyQuote(quote, `${shown} · ${selText}`, { kind: 'cad', path: filePath });
+  }
+  function cadPreviewHooks({ path: filePath, name, source = 'chat', close } = {}) {
+    return {
+      onAnswerSelection: (cad) => {
+        close?.({ restoreFocus: false });
+        answerCadSelection({ path: filePath, name, cad });
+      },
+      onAttachView: (snap) => {
+        close?.({ restoreFocus: false });
+        attachCadView({ path: filePath, name, snap, source });
+      },
+      onMarkup: window.attachmentMarkup ? (snap) => {
+        close?.({ restoreFocus: false });
+        openCadMarkup({ path: filePath, name, snap, source });
+      } : null,
+    };
+  }
   function mediaHooks(card, reply) {
     return {
       openFile: (filePath) => vscode.postMessage({ type: 'openFile', path: filePath }),
@@ -8255,19 +9075,7 @@
       onMarkupPdf: (opts) => openPdfPageMarkup(opts),
       onMarkupCad: (opts) => openCadMarkup(opts),
       onAttachCad: (opts) => attachCadView(opts),
-      onAnswerCad: ({ path: filePath, name, cad }) => {
-        if (!cad) return;
-        const shown = shownName(name) || baseName(filePath) || 'model';
-        const kindLabel = cad.mode === '2d' ? 'layers' : 'parts';
-        const bits = [];
-        if (cad.selectedParts?.length) bits.push(`${kindLabel}: ${cad.selectedParts.join(', ')}`);
-        if (cad.measurements?.length) bits.push(`measurements: ${cad.measurements.map((m) => `${m.label} ${m.text}`).join(', ')}`);
-        if (cad.paintedRegions?.length) bits.push(`3D paint: ${cad.paintedRegions.map((p) => `${p.color} ${p.tool}${p.parts?.length ? ` on ${p.parts.join('/')}` : ''}`).join(', ')}`);
-        if (cad.regionCount) bits.push(`${cad.regionCount} highlighted area`);
-        const selText = bits.join('; ') || '3D selection';
-        const quote = `CAD selection (${cad.format}): ${filePath || shown} — ${selText} (${cad.view}; bounds ${cad.bounds})`;
-        addReplyQuote(quote, `${shown} · ${selText}`, { kind: 'cad', path: filePath });
-      },
+      onAnswerCad: (opts) => answerCadSelection(opts),
     };
   }
 
@@ -9275,9 +10083,16 @@
     if (!card) return;
     card.classList.remove('is-loading-output');
     const lazy = lazyToolOutputs.get(card);
-    if (typeof message.text !== 'string') { if (lazy) lazy.requested = false; return; } // opening it again asks again
+    if (typeof message.text !== 'string' && typeof message.diff !== 'string') { if (lazy) lazy.requested = false; return; } // opening it again asks again
     lazyToolOutputs.delete(card); card.classList.remove('is-lazy');
-    resetToolView(card, message.text); // draws the view when the card is open
+    if (typeof message.diff === 'string') {
+      const info = toolInfo.get(card);
+      if (info && info.kind === 'edit') {
+        info.diffLines = message.diff.split('\n');
+        card.dataset.diff = '1';
+      }
+    }
+    resetToolView(card, typeof message.text === 'string' ? message.text : ''); // draws the view when the card is open
   }
   function ensureToolView(card) {
     if (card.dataset.view === '1') return;
@@ -9414,7 +10229,9 @@
     }
     const state = document.createElement('span');
     state.className = 'tool-state';
-    summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), meta, time, ...(bgButton ? [bgButton] : []), state);
+    const trail = document.createElement('span');
+    trail.className = 'tool-trail';
+    trail.append(meta, time, ...(bgButton ? [bgButton] : []), state);
 
     if (output && (typeof output.added === 'number' || typeof output.removed === 'number')) {
       const stat = document.createElement('span');
@@ -9426,8 +10243,13 @@
       del.className = 'diff-del';
       del.textContent = `-${output.removed || 0}`;
       stat.append(add, del);
-      summary.appendChild(stat);
+      trail.appendChild(stat);
     }
+    const chevron = document.createElement('span');
+    chevron.className = 'tool-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>';
+    summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), trail, chevron);
     details.appendChild(summary);
 
     const body = document.createElement('div');
@@ -9444,9 +10266,9 @@
       full.textContent = command;
       details.appendChild(full);
     }
-    if (diffLines) details.dataset.diff = '1'; // the diff is drawn when the card opens (ensureToolView)
+    if (diffLines || output?.lazy?.diff) details.dataset.diff = '1'; // the diff is drawn when the card opens (ensureToolView)
     else body.textContent = (output && output.text) || '';
-    // A long output arrives as a preview; the rest is fetched when the card opens (see 'toolOutput').
+    // A long output or diff arrives lazily; the rest is fetched when the card opens (see 'toolOutput').
     if (output?.lazy && !diffLines) { lazyToolOutputs.set(details, output.lazy); details.classList.add('is-lazy'); }
     details.appendChild(body);
     if (kind === 'todo') {
@@ -10271,7 +11093,13 @@
       if (isTodo && currentTurnEl) {
         for (const prev of currentTurnEl.querySelectorAll(':scope > .tool-todo[open]')) prev.open = false;
       }
-      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, output: { text: message.event?.output || '', ...(message.event?.outputTruncated ? { lazy: { index: firstIndex + at, toolId: message.event.toolId, length: message.event.outputTruncated } } : {}) }, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
+      const lazyLength = message.event?.diffTruncated || message.event?.outputTruncated;
+      const output = {
+        text: message.event?.output || '',
+        ...(typeof message.event?.diffAdded === 'number' ? { added: message.event.diffAdded, removed: message.event.diffRemoved || 0 } : {}),
+        ...(lazyLength ? { lazy: { index: firstIndex + at, toolId: message.event.toolId, length: lazyLength, ...(message.event?.diffTruncated ? { diff: true } : {}) } } : {}),
+      };
+      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, output, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
       if (isTodo && card) { card.open = true; ensureToolView(card); }
       return card;
     };
@@ -11666,13 +12494,15 @@
         projectList.removeAttribute('aria-busy');
         projectBar.hidden = false;
         railProjects = message.projects || []; railActiveProject = message.project?.id || null; railChatId = message.chatId || railChatId;
+        if (Array.isArray(message.projectFolders)) railProjectFolders = message.projectFolders;
         railPinnedProjects = (Array.isArray(message.pinnedProjectIds) ? message.pinnedProjectIds : [])
           .filter((id, index, ids) => railProjects.some(project => project.id === id) && ids.indexOf(id) === index).slice(0, 2);
+        syncActiveRailBranch();
         const tiles = projectList.isConnected && railProjects.length; // tiles and All projects cover it; the picker stays for an empty rail
         projectBtn.hidden = Boolean(tiles); projectBtn.textContent = message.project?.name || 'Choose project';
         renderProjectList();
         const marks = JSON.stringify(railProjects.map((item) => [item.id, item.name, item.iconUri]));
-        if (marks !== railMarks) { railMarks = marks; window.dispatchEvent(new Event('rail-projects')); } // the Recent previews redraw their project icons
+        if (marks !== railMarks) { railMarks = marks; window.dispatchEvent(new Event('rail-projects')); } // cross-project previews redraw their icons
         if (historySessions.length && !historyModal.body.querySelector('input.title-edit')) renderHistory(historySessions, historyFolders); // the chats' project icons follow a rename or a new icon
         projectBtn.title = message.project ? (message.project.root || 'Planning project — attach a folder through Manage projects') : 'Select a project before sending this chat';
         projectBtn.classList.toggle('needs-project', Boolean(message.required));
@@ -11742,6 +12572,7 @@
         }
         // The extension keeps every chat's queue running, independently of the visible thread.
         awaitingInterruptAck = false;
+        pendingRevertSendFirst = false;
         const state = vscode.getState();
         // Migrate all old queues, including chats not currently shown. A host acknowledgement removes each old copy.
         const legacy = { ...state?.queues };
@@ -11947,8 +12778,10 @@
         replyQuotes = prefillParts.quotes;
         renderReplyQuotes({ syncEdit: false });
         if (Array.isArray(message.files)) attachments = message.files;
+        pendingRevertSendFirst = Boolean(message.sendFirst);
         renderAttachments();
         autoGrow();
+        renderComposerState();
         promptInput.selectionStart = promptInput.selectionEnd = promptInput.value.length;
         promptInput.focus();
         break;
@@ -12325,6 +13158,11 @@
         showToast(message.error || 'Could not schedule task.', { error: true });
         break;
       }
+      case 'gitTreeData':
+      case 'gitCommitChanges':
+      case 'gitTreeError':
+        gitTree?.onMessage(message);
+        break;
       default:
         break;
     }

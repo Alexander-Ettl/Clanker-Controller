@@ -62,14 +62,37 @@ const { OomGuard } = require('./lib/oom-guard.js');
 const { locate, refresh: refreshBinaries, resolveShim, terminalCommand } = require('./lib/binary-locator.js');
 const { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');
 const chatFolders = require('./lib/chat-folders.js');
+const projectFolders = require('./lib/project-folders.js');
 const { CodexThreadTitles, codexThreadTitle } = require('./lib/codex-thread-titles.js');
 const { readAgentTitle, hasAgentTitles } = require('./lib/agent-titles.js');
 const { CodexChatSync, inputHash, repairImportedPrompts } = require('./lib/codex-chat-sync.js');
 const { historyPage, historyPageForward } = require('./lib/chat-history.js');
 const { subagentDetails } = require('./lib/subagent-details.js');
 const { ChatFind, historyWindow } = require('./lib/chat-find.js');
+const { lazyOutputRef } = require('./lib/tool-output-store.js');
 const chatFind = new ChatFind(); // find in chat: one cache of normalised message text, keyed by the message objects
-const TOOL_PREVIEW_MAX = 2000, TOOL_PREVIEW_CHARS = 1200; // longer outputs are sent in full only when the card is opened
+const TOOL_PREVIEW_MAX = 2000, TOOL_PREVIEW_CHARS = 1200; // longer outputs and diffs are sent in full only when the card is opened
+
+function countDiffLines(diff) {
+  let added = 0, removed = 0;
+  for (let i = 0; i < diff.length; ) {
+    const ch = diff.charCodeAt(i);
+    if (ch === 43) added++;
+    else if (ch === 45) removed++;
+    const nl = diff.indexOf('\n', i);
+    i = nl === -1 ? diff.length : nl + 1;
+  }
+  return { added, removed };
+}
+
+function cloneEventWithout(event, omit) {
+  const copy = {};
+  for (const key of Object.keys(event)) {
+    if (omit.includes(key)) continue;
+    copy[key] = event[key];
+  }
+  return copy;
+}
 const { route, routeBest, favoriteAgents } = require('./lib/auto-router.js');
 const { runtime: routingRuntime, projectStack, routedImages, continuedPrompt } = require('./lib/routing-runtime.js');
 const { contextAssets } = require('./lib/work-context.js');
@@ -95,6 +118,7 @@ const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface
 const { recordToolEnd, quotaAvailable } = require('./lib/turn-record.js');
 const { AuthGate } = require('./lib/auth-gate.js');
 const clankerAgent = require('./lib/clanker-agent.js');
+const clankerPreview = require('./lib/clanker-preview.js');
 const { showAuthPrompt } = require('./lib/auth-prompt.js');
 const { SchedulerQueue, ACTIVE_STATUSES, isDue, resetObserved, firstPrompt } = require('./lib/scheduler-queue.js');
 const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./lib/attachments');
@@ -137,6 +161,7 @@ const { planUndo, applyUndo, fileCount, fileList } = require('./lib/turn-undo.js
 const turnDiff = require('./lib/turn-diff.js');
 const { parseLoopCommand, USAGE: LOOP_USAGE } = require('./lib/loop-command.js');
 const chatWorktree = require('./lib/chat-worktree.js');
+const gitTree = require('./lib/git-tree.js');
 const { verifyInstruction, ARCHITECT_PREFIX, buildInstruction } = require('./lib/turn-extras.js');
 const { buildReviewPrompt } = require('./lib/local-review.js');
 const lifecycleHooks = require('./lib/lifecycle-hooks.js');
@@ -190,11 +215,13 @@ const systemPromptConfig = () => {
     defaultText: DEFAULT_SYSTEM_PROMPT,
   };
 };
-// Agents are told where the settings file is, so a user's complaint that a setting already fixes can be fixed on the spot.
+// Agents are told where the settings file and 2D/3D preview CLI live, so they can fix settings or inspect/screenshot CAD & drawings on the spot.
 let settingsFileHint = '';
+let previewToolHint = '';
 const activeSystemPrompt = () => {
   const base = resolveSystemPrompt(systemPromptConfig());
-  return base && settingsFileHint ? `${base}\n\n${settingsFileHint}` : base;
+  if (!base) return base;
+  return [base, settingsFileHint, previewToolHint].filter(Boolean).join('\n\n');
 };
 /** One Detail level for every window: saved once, and pushed to all open chats (sidebar, editor tabs, pop-outs) at once. */
 function setDetailLevelEverywhere(hosts, level) {
@@ -360,7 +387,7 @@ class SchedulerWatchdog {
     this.activeTaskId = task.id; this.activeAgent = agent; this.output = ''; this.failed = ''; this.engine.models = this.getModels();
     if (context) {
       this.engine.dispose(); // Native server sessions must not carry over between project directories.
-      this.engine = new StreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess' });
+      this.engine = new StreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
       this.engine.on('event', event => void this.handleEvent(event));
     }
     this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'fullAccess';
@@ -640,13 +667,14 @@ function safeAttachmentPaths(deps, paths) {
 }
 
 // Types the chat can preview itself; the CLI always receives the original file. Text and tables are recognised by extension in the webview.
-const { officePdf, formats: officeFormats } = require('./lib/office-preview');
+const { officePdf, formats: officeFormats, iworkFormats, packIworkBundle } = require('./lib/office-preview');
 const ATTACHMENT_TYPES = {
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac',
   '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pages': 'application/vnd.apple.pages', '.numbers': 'application/vnd.apple.numbers', '.key': 'application/vnd.apple.keynote',
   '.stl': 'model/stl', '.obj': 'model/obj', '.step': 'model/step', '.stp': 'model/step', '.igs': 'model/iges', '.iges': 'model/iges',
   '.3mf': 'model/3mf', '.ply': 'model/ply', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.off': 'model/off', '.amf': 'application/x-amf',
   '.dxf': 'image/vnd.dxf', '.dwg': 'image/vnd.dwg',
@@ -869,7 +897,7 @@ class ChatRun {
     this.startVersion = 0;
     this.subagentLog = []; // this chat's subagent events, for the agents viewer (not saved to disk)
     this.subagentLogBytes = 0;
-    this.streamEngine = new StreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true });
+    this.streamEngine = new StreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     // The chat's API value so far (api-cost.js). Chats saved before it was kept, or before the last pricing fix, get theirs rebuilt from their replies.
     if (!Number.isFinite(this.chat.apiCostUsd) || this.chat.apiCostV !== LEDGER_VERSION) {
@@ -1582,8 +1610,9 @@ class ChatRun {
       this.turnRepoTrusted = repoTrusted;
       // A provider picked while its idle update is finishing starts on the new binary.
       await this.gate('update', `Updating ${providers.get(plan.agent)?.name || plan.agent}…`, this.deps.waitForCliUpdate?.(plan.agent));
-      // Nobody is watching a queued prompt start: when memory is short it waits (up to 10 minutes) instead of tipping the machine into the OOM killer.
+      // Keep system RAM under the configured ceiling: queued prompts wait early; interactive sends only pause when RAM is already at the cap.
       if (queued && !queued.priority) await this.gate('memory', 'Waiting for free memory…', this.deps.waitForMemory?.());
+      else await this.gate('memory', 'Memory limit reached — freeing RAM…', this.deps.waitForMemory?.({ interactive: true }));
       // Look before sending what nobody is watching (queued, scheduled, "continue"): a signed-out CLI keeps it queued and says why.
       const blocked = queued && !plan.auto ? await this.gate('auth', 'Checking sign-in…', this.deps.authGate?.check(plan.agent)) : null;
       // Pause, delete, or reorder during planning takes effect before a task starts.
@@ -1993,6 +2022,7 @@ class ChatRun {
     if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact) setImmediate(() => this.drain());
     this.syncAwake();
     if (event.type === 'turn_complete') {
+      this.deps.chatWindowManager.pruneWarmSessions?.(this);
       this.deps.chatWindowManager.release(this);
       this.deps.notifyHistory();
       // Drops out of Active Chats once the five minutes are up.
@@ -2074,6 +2104,8 @@ class ChatWindowHost {
       try { this.recoverDrop(id); } catch (error) { log.error('composer', 'Could not save a pending drop:', error); }
     }
     this.investigationBridge?.dispose();
+    this.gitTreeWatcher?.dispose();
+    this.gitTreeWatcher = null;
     this.releaseQueueEdits();
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
@@ -2213,14 +2245,21 @@ class ChatWindowHost {
         if (stored.event.settled.tone !== 'allowed' && !this.run.queuePaused) this.run.deps.onQueueResumed?.();
         break;
       }
-      case 'newChat': this.resetToFreshChat(); break;
+      case 'newChat': this.resetToFreshChat(message.projectId); break;
       case 'requestProject': this.postProject(); break;
       case 'chooseProject': await this.chooseProject(); break;
       case 'addProject': { const project = await this.addProject(); if (project) { this.postProject(); await this.openProject(project); } break; }
       case 'removeProject': await this.removeProject(message.projectId); break;
       case 'renameProject': await this.renameProject(message.projectId, message.name); break;
       case 'openProject': { const project = this.deps.projects?.get(message.projectId); if (project && project.id !== this.chat.projectId) await this.openProject(project); break; }
+      case 'openProjectExplorer': await this.openProjectExplorer(message.projectId || this.chat.projectId); break;
       case 'pinProject': await this.pinProject(message.projectId, message.pinned); break;
+      case 'createProjectFolder': await this.deps.chatWindowManager.createProjectFolder(message.name, message.projectIds); break;
+      case 'renameProjectFolder': await this.deps.chatWindowManager.renameProjectFolder(message.id, message.name); break;
+      case 'deleteProjectFolder': await this.deps.chatWindowManager.deleteProjectFolder(message.id); break;
+      case 'pinProjectFolder': await this.deps.chatWindowManager.pinProjectFolder(message.id, message.pinned); break;
+      case 'setProjectFolder': await this.deps.chatWindowManager.setProjectFolder(message.projectId, message.folderId); break;
+      case 'setFolderProjects': await this.deps.chatWindowManager.setFolderProjects(message.id, message.projectIds); break;
       case 'manageProjects': await this.manageProjects(); break;
       case 'requestHistory': this.postHistory(); break;
       case 'restoreChat': this.restoreChat(message.id); break;
@@ -2373,6 +2412,7 @@ class ChatWindowHost {
       }
       case 'openExplorer': void vscode.commands.executeCommand('workbench.view.explorer'); break;
       case 'requestQuotas': await this.pushQuotas({ force: true }); break;
+      case 'refreshSidebar': await this.refreshSidebar(); break;
       case 'windowActive': this.deps.chatWindowManager.setActive(this); break;
       case 'micToggle': await this.handleMicToggle(); break;
       case 'micCancel': await this.handleMicCancel(); break;
@@ -2430,10 +2470,21 @@ class ChatWindowHost {
       case 'requestWorktree': this.pushWorktreeState(); break;
       case 'worktreeMenu': void this.worktreeMenu(); break;
       case 'requestToolOutput': {
-        // The full text of one finished card's output. The index is absolute; the tool id guards against a chat that changed since.
+        // The full text (and any deferred diff) of one finished card. The index is absolute; the tool id guards against a chat that changed since.
         const entry = message.chatId === this.chat.id && Number.isSafeInteger(message.index) ? this.chat.messages[message.index] : null;
-        const valid = entry?.role === 'tool' && typeof entry.event?.output === 'string' && (!message.toolId || entry.event.toolId === message.toolId);
-        this.panel.webview.postMessage({ type: 'toolOutput', chatId: message.chatId, index: message.index, ...(valid ? { text: entry.event.output } : { error: 'This output is no longer available.' }) });
+        const event = entry?.role === 'tool' ? entry.event : null;
+        const hasDiff = typeof event?.diff === 'string';
+        const hasOutput = Boolean(event && (lazyOutputRef(event) || typeof event.output === 'string'));
+        const valid = Boolean(event && (hasOutput || hasDiff) && (!message.toolId || event.toolId === message.toolId));
+        this.panel.webview.postMessage({
+          type: 'toolOutput',
+          chatId: message.chatId,
+          index: message.index,
+          ...(valid ? {
+            text: typeof event.output === 'string' ? event.output : '',
+            ...(hasDiff ? { diff: event.diff } : {}),
+          } : { error: 'This output is no longer available.' }),
+        });
         break;
       }
       case 'requestSubagentDetails': {
@@ -2486,13 +2537,26 @@ class ChatWindowHost {
       case 'unscheduleToComposer': await this.takeScheduledTask(message.taskId, false, message.chooseModel === true); break;
       case 'dispatchNowWithAutoRoute': await this.takeScheduledTask(message.taskId, true); break;
       case 'requestChatDetail': this.panel.webview.postMessage({ type: 'chatDetail', chat: this.deps.chatStore.load(message.id) }); break;
-      case 'revertToMessage': void this.revertToMessage(message.index); break;
+      case 'revertToMessage': return this.revertToMessage(message.index);
+      case 'requestGitTree': void this.sendGitTree(message); break;
+      case 'closeGitTree': this.gitTreeWatcher?.dispose(); this.gitTreeWatcher = null; this.gitTreeOpen = false; break;
+      case 'requestCommitChanges': void this.sendCommitChanges(message.sha); break;
+      case 'gitTreeAction': void this.handleGitTreeAction(message); break;
       case 'forkChat': {
         const source = this.deps.chatStore.load(message.id);
         if (!source) break;
-        const fork = this.deps.chatStore.save({ ...this.deps.chatStore.create(), projectId: source.projectId, forkedFrom: source.id, messages: (source.messages || []).map((entry) => ({ ...entry })) });
-        this.restoreChat(fork.id);
-        this.postHistory();
+        void gitTree.readHead(this.deps.workspaceDir).then(async (head) => {
+          const fork = this.deps.chatStore.save({
+            ...this.deps.chatStore.create(),
+            projectId: source.projectId,
+            forkedFrom: source.id,
+            ...(head.isGit && head.sha ? { forkedAtCommit: head.sha, gitCommit: head.sha } : {}),
+            ...(head.isGit && head.branch ? { gitBranch: head.branch } : {}),
+            messages: (source.messages || []).map((entry) => ({ ...entry })),
+          });
+          await this.restoreChat(fork.id);
+          this.postHistory();
+        });
         break;
       }
       case 'locateBinaries': {
@@ -2735,6 +2799,7 @@ class ChatWindowHost {
       const confirmed = await vscode.window.showWarningMessage(`Remove "${project.name}" from Clanker?`, { modal: true, detail: `Its folder is not touched.${bound ? ` ${bound} chat${bound === 1 ? '' : 's'} bound to it will ask for another project when opened.` : ''}` }, 'Remove');
       if (confirmed !== 'Remove') return;
       this.deps.projects.remove(id);
+      await manager.pruneProjectFolders?.();
       for (const host of manager.hosts) host.postProject();
       this.deps.notifyHistory();
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
@@ -2818,7 +2883,8 @@ class ChatWindowHost {
     if (!this.deps.projects) return;
     const project = this.deps.projects.get(this.chat.projectId);
     const projects = this.deps.projects.list().map(describeProject);
-    this.panel.webview.postMessage({ type: 'project', project, projects, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project });
+    const folders = this.deps.chatWindowManager?.listProjectFolders?.() || [];
+    this.panel.webview.postMessage({ type: 'project', project, projects, projectFolders: folders, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project });
     this.pushWorktreeState();
   }
   focusProjectTerminal() {
@@ -2845,6 +2911,7 @@ class ChatWindowHost {
   /** Shows `run` in this window. The run shown before keeps going in the background (or in the other windows showing it);
    * a turn in progress comes back with its partial reply and any card still waiting on you. */
   attach(run) {
+    this.restoreSeq = (this.restoreSeq || 0) + 1;
     const previous = this.run;
     if (previous !== run && this.atlas) { this.atlas.close(); this.atlas = null; this.panel.webview.postMessage({ type: 'atlasComposer', feature: 'disconnected' }); }
     this.deps = { ...this.deps, ...run.deps };
@@ -2852,8 +2919,9 @@ class ChatWindowHost {
     run.focus(this);
     this.run = run;
     this.deps.chatWindowManager.rebind(previous?.chat.id, run.chat.id, this);
-    if (previous) this.deps.chatWindowManager.release(previous);
+    // Paint the newly selected chat first, then release/cache the previous chat so switching puts pixels on screen before cleanup.
     this.replay();
+    if (previous && previous !== run) this.deps.chatWindowManager.release(previous);
   }
 
   /** Paints this window with the run it shows: the saved thread, the turn in progress with its partial reply, any card waiting on you. */
@@ -2862,7 +2930,7 @@ class ChatWindowHost {
     run.flushDelta(); // the replay below already holds this text; the windows that showed the chat before it need it first
     this.panel.title = titleFor(run.chat);
     // The picker follows the chat: the model it last ran on (older chats: the last reply's model label).
-    const lastReply = [...run.chat.messages].reverse().find((entry) => entry.role === 'assistant' && entry.modelLabel);
+    const lastReply = run.chat.messages.findLast((entry) => entry.role === 'assistant' && entry.modelLabel);
     const modelId = run.chat.modelId || AVAILABLE_MODELS.find((option) => option.label === lastReply?.modelLabel)?.id;
     if (!synced && modelId && modelId !== this.activeModelId && (modelId === 'auto' || modelOption(modelId))) {
       this.selectModel(modelId);
@@ -2903,31 +2971,66 @@ class ChatWindowHost {
     return { projectId, modelId };
   }
 
-  resetToFreshChat() {
-    this.attach(this.deps.chatWindowManager.runFor(null, this.chat.projectId));
+  resetToFreshChat(projectId = null) {
+    const requested = typeof projectId === 'string' && projectId && this.deps.projects?.get(projectId) ? projectId : null;
+    const targetProjectId = requested || this.chat.projectId;
+    if (requested) {
+      const manager = this.deps.chatWindowManager;
+      manager.selectedProjectId = requested;
+      void manager.deps.sidebarState?.update('selectedProjectId', requested);
+    }
+    this.attach(this.deps.chatWindowManager.runFor(null, targetProjectId));
     this.postHistory();
   }
 
   /** Switches this window's thread. A thread another window shows too is simply shown here as well: both follow the same run. */
   restoreChat(id) {
-    // Tell the window first, so it paints a skeleton while the chat loads from disk and is sent over.
+    // Tell the window first, so it paints a skeleton while a cold chat loads from disk and tracks pending queue counts.
     const switching = id !== this.chat.id;
+    const seq = (this.restoreSeq = (this.restoreSeq || 0) + 1);
     if (switching) {
       const queueCount = this.pendingQueueCount(id);
       this.panel.webview.postMessage({ type: 'chatLoading', ...(queueCount !== 0 ? { queueCount } : {}) });
     }
     const started = Date.now();
-    const run = this.deps.chatWindowManager.runFor(id);
-    const loaded = Date.now();
-    if (run && run !== this.run) this.attach(run);
-    else if (switching) this.panel.webview.postMessage({ type: 'chatLoaded', chat: this.webviewChat(this.chat), running: this.run.turn }); // chat gone: put the current one back
-    // Where a slow open went (the Logs popup, "Clanker Controller" output channel): reading the chat, or painting it in this window.
-    const total = Date.now() - started;
-    if (total > 150) log.info('chat open', `${total} ms for ${id}: ${loaded - started} ms to load it, ${total - (loaded - started)} ms to hand it to this window`);
+    const manager = this.deps.chatWindowManager;
+    // Active runs and recently viewed idle chats switch immediately without touching disk.
+    if (!switching || manager.hasWarmChat?.(id)) {
+      const run = manager.runFor(id);
+      const loaded = Date.now();
+      if (run && run !== this.run) this.attach(run);
+      else if (switching) this.panel.webview.postMessage({ type: 'chatLoaded', chat: this.webviewChat(this.chat), running: this.run.turn }); // chat gone: put the current one back
+      const total = Date.now() - started;
+      if (total > 150) log.info('chat open', `${total} ms for ${id}: ${loaded - started} ms to load it, ${total - (loaded - started)} ms to hand it to this window`);
+      return;
+    }
+    // Cold disk load: read & verify off the event loop so `chatLoading` paints immediately and rapid clicks cancel stale loads.
+    const loadPromise = typeof manager.runForAsync === 'function' ? manager.runForAsync(id) : Promise.resolve(manager.runFor(id));
+    return loadPromise.then((run) => {
+      if (this.panelDisposed || this.restoreSeq !== seq) {
+        if (run && !run.host) manager.releaseDeferred?.(run);
+        return;
+      }
+      const loaded = Date.now();
+      if (run && run !== this.run) this.attach(run);
+      else this.panel.webview.postMessage({ type: 'chatLoaded', chat: this.webviewChat(this.chat), running: this.run.turn });
+      // Where a slow open went (the Logs popup, "Clanker Controller" output channel): reading the chat, or painting it in this window.
+      const total = Date.now() - started;
+      if (total > 150) log.info('chat open', `${total} ms for ${id}: ${loaded - started} ms to load it, ${total - (loaded - started)} ms to hand it to this window`);
+    }, (error) => {
+      log.error('chat open', `Could not load chat ${id}:`, error);
+      if (!this.panelDisposed && this.restoreSeq === seq) {
+        this.panel.webview.postMessage({ type: 'chatLoaded', chat: this.webviewChat(this.chat), running: this.run.turn });
+      }
+    });
   }
 
-  /** Revert on the Nth user message: when turns after it touched files, offers unified code+chat checkpoint rewind or chat-only fork. */
+  /** Revert on the Nth user message: when turns after it touched files, offers unified code+chat checkpoint rewind or chat-only fork. Moves waiting queued prompts into the new fork (paused) so they are never lost. */
   async revertToMessage(index) {
+    if (this.run?.turn || this.run?.starting || this.run?.externalCodexTurn) {
+      this.panel.webview.postMessage({ type: 'notice', text: 'Wait for the current turn to finish (or stop it) before reverting.' });
+      return;
+    }
     const at = this.chat.messages.reduce((found, entry, i) => (entry.role === 'user' ? [...found, i] : found), [])[index];
     if (at === undefined) return;
     const message = this.chat.messages[at];
@@ -2969,11 +3072,270 @@ class ChatWindowHost {
       const done = applyUndo(rewindPlans);
       rewindNote = `Rewound checkpoint: ${done.restored} restored, ${done.removed} removed${done.failed.length ? `, ${done.failed.length} failed` : ''}.`;
     }
-    const fork = this.deps.chatStore.save({ ...this.deps.chatStore.create(), projectId: this.chat.projectId, forkedFrom: this.chat.id, messages: this.chat.messages.slice(0, at).map((entry) => ({ ...entry })) });
-    this.restoreChat(fork.id);
+
+    const oldRun = this.run;
+    const oldChatId = this.chat.id;
+    const head = await gitTree.readHead(this.deps.workspaceDir);
+
+    // Move waiting queued prompts atomically: save the fork first (paused), then clear them from the old branch.
+    const movedTurns = (oldRun?.queue || []).filter((entry) => entry.queued).map((entry) => ({
+      ...entry,
+      queued: true,
+      editing: false,
+      scheduling: false,
+    }));
+    const movedTurnKeys = new Set(movedTurns.map((entry) => `turn:${entry.id}`));
+    const oldOrder = Array.isArray(oldRun?.queueOrder) ? oldRun.queueOrder : [];
+    const movedOrder = oldOrder.filter((key) => movedTurnKeys.has(key));
+
+    const forkDraft = {
+      ...this.deps.chatStore.create(),
+      projectId: this.chat.projectId,
+      forkedFrom: oldChatId,
+      forkedAtIndex: index,
+      ...(head.isGit && head.sha ? { forkedAtCommit: head.sha, gitCommit: head.sha } : {}),
+      ...(head.isGit && head.branch ? { gitBranch: head.branch } : {}),
+      ...(this.chat.worktree ? { worktree: { ...this.chat.worktree } } : {}),
+      ...(movedTurns.length ? { turnQueue: { turns: movedTurns, paused: true, ...(movedOrder.length ? { order: movedOrder } : {}) } } : {}),
+      messages: this.chat.messages.slice(0, at).map((entry) => ({ ...entry })),
+    };
+
+    const fork = this.deps.chatStore.save(forkDraft);
+
+    // Retarget pending one-shot user-scheduled prompts so the mixed queue strip moves cleanly with the fork.
+    let movedScheduledIds = [];
+    let keptRecurring = 0;
+    if (this.deps.schedulerQueue?.retargetChat) {
+      try {
+        const retargeted = await this.deps.schedulerQueue.retargetChat(oldChatId, fork.id);
+        movedScheduledIds = retargeted.movedIds || [];
+        keptRecurring = retargeted.keptRecurring || 0;
+        if (movedScheduledIds.length) {
+          const schedKeys = new Set(movedScheduledIds.map((id) => `scheduled:${id}`));
+          const combinedOrder = oldOrder.filter((key) => movedTurnKeys.has(key) || schedKeys.has(key));
+          fork.turnQueue = { turns: movedTurns, paused: true, ...(combinedOrder.length ? { order: combinedOrder } : {}) };
+          this.deps.chatStore.save(fork);
+          this.deps.notifySchedulerQueue?.();
+        }
+      } catch (error) { log.error('revert', 'Could not move scheduled prompts to fork:', error); }
+    }
+
+    // Clear moved turns and keys from the old branch now that the fork is durably saved.
+    if (oldRun && (movedTurns.length || movedScheduledIds.length)) {
+      const movedSchedKeys = new Set(movedScheduledIds.map((id) => `scheduled:${id}`));
+      oldRun.queue = oldRun.queue.filter((entry) => !entry.queued);
+      oldRun.queueOrder = oldRun.queueOrder.filter((key) => !movedTurnKeys.has(key) && !movedSchedKeys.has(key));
+      oldRun.queueChanged();
+    }
+
+    const carriedTotal = movedTurns.length + movedScheduledIds.length;
+    await this.restoreChat(fork.id);
     this.postHistory();
-    if (rewindNote) this.panel.webview.postMessage({ type: 'notice', text: rewindNote });
-    this.panel.webview.postMessage({ type: 'prefillPrompt', text, files });
+    const notes = [rewindNote];
+    if (carriedTotal > 0) {
+      notes.push(`Carried ${carriedTotal} queued prompt${carriedTotal === 1 ? '' : 's'} into this fork (paused). Send your edited prompt first, then resume the queue.`);
+    }
+    if (keptRecurring > 0) {
+      notes.push(`Kept ${keptRecurring} recurring loop${keptRecurring === 1 ? '' : 's'} on the original branch.`);
+    }
+    const combinedNotice = notes.filter(Boolean).join(' ');
+    if (combinedNotice) this.panel.webview.postMessage({ type: 'notice', text: combinedNotice });
+    this.panel.webview.postMessage({ type: 'prefillPrompt', text, files, ...(carriedTotal > 0 ? { sendFirst: true } : {}) });
+  }
+
+  /** Sends the Onshape-style unified Git + Conversation tree payload and keeps it synced with VS Code Source Control. */
+  async sendGitTree({ branchFilter = 'all', limit = gitTree.DEFAULT_PAGE_SIZE } = {}) {
+    this.gitTreeOpen = true;
+    this.gitTreeFilter = branchFilter === 'active' ? 'active' : 'all';
+    this.gitTreeLimit = Number(limit) || gitTree.DEFAULT_PAGE_SIZE;
+    const projectId = this.chat.projectId || null;
+    const allChats = this.deps.chatStore.list().filter((s) => !projectId || s.projectId === projectId);
+    try {
+      const tree = await gitTree.loadTree({
+        workspaceDir: this.deps.workspaceDir,
+        chats: allChats,
+        currentChatId: this.chat.id,
+        branchFilter: this.gitTreeFilter,
+        limit: this.gitTreeLimit,
+      });
+      if (this.panelDisposed) return;
+      this.panel.webview.postMessage({ type: 'gitTreeData', tree });
+      // Attach live VS Code Source Control + .git watcher while the tree modal is open.
+      if (tree.mode === 'git' && tree.repoRoot && this.gitTreeWatchRoot !== tree.repoRoot) {
+        this.gitTreeWatcher?.dispose();
+        this.gitTreeWatchRoot = tree.repoRoot;
+        this.gitTreeWatcher = gitTree.watchRepo(vscode, tree.repoRoot, () => {
+          if (this.gitTreeOpen && !this.panelDisposed) {
+            void this.sendGitTree({ branchFilter: this.gitTreeFilter, limit: this.gitTreeLimit });
+          }
+        });
+      }
+    } catch (error) {
+      if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'gitTreeError', error: error.message });
+    }
+  }
+
+  /** Lazy-loads the changed file list for one commit when "> Show changes..." is expanded. */
+  async sendCommitChanges(sha) {
+    try {
+      const head = await gitTree.readHead(this.deps.workspaceDir);
+      if (!head.isGit || !head.repoRoot) return;
+      const files = await gitTree.getCommitChanges(head.repoRoot, sha);
+      if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'gitCommitChanges', sha, files });
+    } catch (error) {
+      if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'gitCommitChanges', sha, files: [], error: error.message });
+    }
+  }
+
+  /** True when any chat run is actively editing the same checkout folder. */
+  hasRunningAgentInDir(dir) {
+    if (!dir) return false;
+    const target = realPath(dir);
+    for (const run of this.deps.chatWindowManager?.runs.values() || []) {
+      const active = Boolean(run.turn || run.starting || run.externalCodexTurn);
+      if (active && realPath(run.deps?.workspaceDir) === target) return true;
+    }
+    return false;
+  }
+
+  /** Executes safe Git/Fork actions from the Tree modal, always synced with VS Code Source Control. */
+  async handleGitTreeAction(message) {
+    const postErr = (error) => { if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'gitTreeError', error: String(error?.message || error) }); };
+    const refresh = () => this.sendGitTree({ branchFilter: this.gitTreeFilter || 'all', limit: this.gitTreeLimit || gitTree.DEFAULT_PAGE_SIZE });
+    try {
+      if (message.action === 'initRepo') {
+        await gitTree.initRepo(vscode, this.deps.workspaceDir);
+        await refresh();
+        return;
+      }
+      const head = await gitTree.readHead(this.deps.workspaceDir);
+      if (!head.isGit || !head.repoRoot) throw new Error('This project is not a Git repository.');
+      const repoRoot = head.repoRoot;
+
+      switch (message.action) {
+        case 'commit': {
+          await gitTree.createCommit(vscode, repoRoot, { message: message.message, stageAll: message.stageAll !== false });
+          await refresh();
+          return;
+        }
+        case 'createBranch': {
+          if (message.checkout !== false && this.hasRunningAgentInDir(repoRoot)) {
+            throw new Error('An agent turn is currently running in this folder. Create an isolated worktree instead or wait for it to finish.');
+          }
+          await gitTree.createBranch(vscode, repoRoot, { name: message.name, startPoint: message.startPoint || 'HEAD', checkout: message.checkout !== false });
+          await refresh();
+          return;
+        }
+        case 'createWorktree': {
+          const made = chatWorktree.createWorktree(repoRoot, { title: message.name || this.chat.title, chatId: this.chat.id, base: message.startPoint || 'HEAD' });
+          const fork = this.deps.chatStore.save({
+            ...this.deps.chatStore.create(),
+            projectId: this.chat.projectId,
+            forkedFrom: this.chat.id,
+            forkedAtCommit: made.baseCommit,
+            gitCommit: made.baseCommit,
+            gitBranch: made.branch,
+            worktree: { path: made.path, branch: made.branch, base: made.base, baseCommit: made.baseCommit, repoRoot: made.repoRoot, createdAt: new Date().toISOString() },
+            messages: this.chat.messages.map((entry) => ({ ...entry })),
+          });
+          await gitTree.refreshVscodeRepo(vscode, repoRoot);
+          await this.restoreChat(fork.id);
+          this.postHistory();
+          this.panel.webview.postMessage({ type: 'notice', text: `Created isolated worktree branch \`${made.branch}\` at ${made.path}.` });
+          await refresh();
+          return;
+        }
+        case 'checkout': {
+          const branch = String(message.branch || '').trim();
+          if (!branch) return;
+          if (this.hasRunningAgentInDir(repoRoot)) {
+            throw new Error(`Cannot switch to "${branch}" while an agent turn is running in this folder. Use "Branch here" with Isolated worktree instead.`);
+          }
+          const statusOut = await gitTree.execGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z']).catch(() => '');
+          const dirty = gitTree.parsePorcelainZ(statusOut);
+          let stashFirst = false;
+          if (dirty.length > 0 && typeof vscode.window?.showWarningMessage === 'function') {
+            const pick = await vscode.window.showWarningMessage(
+              `Switch to "${branch}" with ${dirty.length} uncommitted change${dirty.length === 1 ? '' : 's'}?`,
+              { modal: true, detail: 'Choose how to handle your uncommitted edits without losing work.' },
+              'Open in Worktree',
+              'Stash & Switch',
+            );
+            if (!pick) return;
+            if (pick === 'Open in Worktree') {
+              await this.handleGitTreeAction({ action: 'createWorktree', name: `${branch}-wt`, startPoint: branch });
+              return;
+            }
+            stashFirst = pick === 'Stash & Switch';
+          }
+          const done = await gitTree.checkoutBranch(vscode, repoRoot, { branch, stashFirst });
+          this.panel.webview.postMessage({ type: 'notice', text: `Switched to branch \`${done.branch || branch}\`${done.stashed ? ' (uncommitted edits stashed safely).' : '.'}` });
+          await refresh();
+          return;
+        }
+        case 'merge': {
+          const branch = String(message.branch || '').trim();
+          if (!branch) return;
+          if (this.hasRunningAgentInDir(repoRoot)) {
+            throw new Error(`Cannot merge "${branch}" while an agent turn is running in this folder.`);
+          }
+          if (typeof vscode.window?.showWarningMessage === 'function') {
+            const ok = await vscode.window.showWarningMessage(
+              `Merge "${branch}" into "${head.branch || 'HEAD'}"?`,
+              { modal: true },
+              'Merge',
+            );
+            if (ok !== 'Merge') return;
+          }
+          const result = await gitTree.mergeBranch(vscode, repoRoot, { branch });
+          this.panel.webview.postMessage({ type: 'notice', text: result.ok ? `Merged \`${branch}\` into \`${head.branch || 'HEAD'}\`.` : result.message });
+          await refresh();
+          return;
+        }
+        case 'forkChatAtCommit': {
+          const fork = this.deps.chatStore.save({
+            ...this.deps.chatStore.create(),
+            projectId: this.chat.projectId,
+            forkedFrom: this.chat.id,
+            forkedAtCommit: message.sha || head.sha || null,
+            gitCommit: message.sha || head.sha || null,
+            gitBranch: message.branch || head.branch || null,
+            messages: this.chat.messages.map((entry) => ({ ...entry })),
+          });
+          this.restoreChat(fork.id);
+          this.postHistory();
+          return;
+        }
+        case 'openDiff': {
+          const file = String(message.file || '');
+          if (!file) return;
+          const label = `/${file}`;
+          if (!message.sha) {
+            // Working-copy diff against HEAD
+            const before = message.status === 'A'
+              ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label })
+              : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(repoRoot, 'HEAD', file) });
+            const now = message.status === 'D'
+              ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label })
+              : vscode.Uri.file(path.join(repoRoot, file));
+            await vscode.commands.executeCommand('vscode.diff', before, now, `${file} (HEAD ↔ Working copy)`, { preview: true });
+          } else {
+            const sha = String(message.sha);
+            const short = sha.slice(0, 7);
+            const before = message.status === 'A'
+              ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label })
+              : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(repoRoot, `${sha}^`, file) });
+            const after = message.status === 'D'
+              ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label })
+              : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(repoRoot, sha, file) });
+            await vscode.commands.executeCommand('vscode.diff', before, after, `${file} (${short})`, { preview: true });
+          }
+          return;
+        }
+      }
+    } catch (error) {
+      postErr(error);
+    }
   }
 
   /**
@@ -3527,7 +3889,7 @@ class ChatWindowHost {
     const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
     if (!run || !Array.isArray(uris) || !uris.length) return false;
     const { fileURLToPath } = require('node:url');
-    const ATTACH_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico', 'pdf', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'wav', 'mp3', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov', 'doc', 'docx', 'xls', 'xlsx', 'pptx']);
+    const ATTACH_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico', 'pdf', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'wav', 'mp3', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'pages', 'numbers', 'key']);
     const attach = [];
     const mention = [];
     for (const raw of uris) {
@@ -3648,7 +4010,8 @@ class ChatWindowHost {
           : ATTACHMENT_TYPES[ext] || (TEXT_PREVIEW_EXT.test(ext) ? 'text/plain' : null);
       if (!mime) return reply({ error: 'Preview not supported' });
       const stat = await fs.promises.stat(resolved);
-      if (!stat.isFile()) return reply({ error: 'Preview not supported' });
+      const isIworkBundle = stat.isDirectory() && iworkFormats.has(ext);
+      if (!stat.isFile() && !isIworkBundle) return reply({ error: 'Preview not supported' });
       const name = path.basename(resolved);
       const recordPreviewed = (p) => {
         if (!p) return;
@@ -3656,6 +4019,13 @@ class ChatWindowHost {
         set.add(p);
         try { set.add(fs.realpathSync(p)); } catch {}
       };
+      if (isIworkBundle) {
+        if (officeLayout) return reply({ error: 'Page layout is unavailable for directory-bundle iWork files.' });
+        recordPreviewed(resolved);
+        const zipBuf = await packIworkBundle(resolved, PREVIEW_MAX_BYTES);
+        const hash = crypto.createHash('sha256').update(zipBuf).digest('hex').slice(0, 16);
+        return reply({ uri: `data:${mime};base64,${zipBuf.toString('base64')}`, mime, name, size: zipBuf.length, path: resolved, hash });
+      }
       if (officeLayout) {
         const pdf = await officePdf(resolved, PREVIEW_MAX_BYTES);
         return reply({ uri: 'data:application/pdf;base64,' + pdf.toString('base64') });
@@ -3790,10 +4160,31 @@ class ChatWindowHost {
     return messages.map((m) => {
       const { compactContext, compactPreviousContext, ...visible } = m;
       if (visible.role === 'assistant' && visible.compact) visible.text = '';
-      // Opening a chat used to ship every tool's whole output (93% of a long chat's page) although cards start folded.
-      // A finished card gets a preview and the page asks for the rest when the card is opened (`requestToolOutput`).
-      if (visible.role === 'tool' && visible.done !== false && typeof visible.event?.output === 'string' && visible.event.output.length > TOOL_PREVIEW_MAX) {
-        visible.event = { ...visible.event, output: visible.event.output.slice(0, TOOL_PREVIEW_CHARS), outputTruncated: visible.event.output.length };
+      // Opening a chat used to ship every tool's whole output and diff (up to 93% of a long chat's page) although cards start folded.
+      // A finished card gets a preview (or deferred marker for on-disk blobs and large diffs) and asks for the rest when opened (`requestToolOutput`).
+      if (visible.role === 'tool' && visible.done !== false && visible.event) {
+        const event = visible.event;
+        const omit = [];
+        const patch = {};
+        const lazyRef = lazyOutputRef(event);
+        if (lazyRef && lazyRef.bytes > TOOL_PREVIEW_MAX) {
+          // Never trigger the lazy .gz getter on chat open; cards start folded and fetch on expand.
+          omit.push('output');
+          patch.output = '';
+          patch.outputTruncated = lazyRef.bytes;
+        } else if (!lazyRef && typeof event.output === 'string' && event.output.length > TOOL_PREVIEW_MAX) {
+          omit.push('output');
+          patch.output = event.output.slice(0, TOOL_PREVIEW_CHARS);
+          patch.outputTruncated = event.output.length;
+        }
+        if (typeof event.diff === 'string' && event.diff.length > TOOL_PREVIEW_MAX) {
+          const { added, removed } = countDiffLines(event.diff);
+          omit.push('diff');
+          patch.diffTruncated = event.diff.length;
+          patch.diffAdded = added;
+          patch.diffRemoved = removed;
+        }
+        if (omit.length) visible.event = { ...cloneEventWithout(event, omit), ...patch };
       }
       return visible.role === 'user' && visible.attachments?.length ? { ...visible, files: this.webviewFiles(visible.attachments) } : visible;
     });
@@ -3818,7 +4209,7 @@ class ChatWindowHost {
   async pickAttachments({ chatId } = {}) {
     const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
     if (!run) return;
-    const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { 'All files': ['*'], Images: ['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico'], Documents: ['md', 'json', 'jsonl', 'csv', 'tsv', 'yaml', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'ts', 'js', 'txt', 'log'], 'Audio and video': ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov'] } });
+    const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { 'All files': ['*'], Images: ['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico'], Documents: ['md', 'json', 'jsonl', 'csv', 'tsv', 'yaml', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'pages', 'numbers', 'key', 'ts', 'js', 'txt', 'log'], 'Audio and video': ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'webm', 'mov'] } });
     for (const uri of files || []) {
       const filename = path.basename(uri.fsPath).replace(/[^a-zA-Z0-9._-]/g, '_');
       const target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${filename}`);
@@ -4206,6 +4597,30 @@ class ChatWindowHost {
     this.panel.webview.postMessage({ type: 'quotas', quotas: next });
   }
 
+  /** Sidebar recovery refresh: re-renders open chats, re-reads usage/quotas, history, queues, theme, and CLI state. */
+  async refreshSidebar() {
+    try { refreshBinaries(); } catch {}
+    try { refreshQuotas(); } catch {}
+    const hosts = [...(this.deps.chatWindowManager?.hosts || [this])];
+    const quotas = await readQuotas().catch(() => null);
+    const meter = this.deps.getCostMeter?.();
+    const theme = this.deps.getEditorTheme?.() || null;
+    for (const host of hosts) {
+      if (host.panelDisposed) continue;
+      host.replay();
+      host.postHistory();
+      void host.pushQuotas({ quotas, force: true });
+      void host.pushRoutingMode();
+      void host.pushSchedulerQueue();
+      host.panel.webview.postMessage({ type: 'editorTheme', theme });
+      if (meter) host.panel.webview.postMessage(meter.message());
+    }
+    void this.deps.cliAccounts?.check?.();
+    if (this.deps.cliHub && !this.deps.cliHub.modelsBusy) void this.deps.cliHub.refreshModels?.();
+    void this.deps.cliHub?.refreshInstalled?.();
+    if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'sidebarRefreshed' });
+  }
+
   selectModel(modelId) {
     const option = modelOption(modelId);
     if (!option && modelId !== 'auto') return;
@@ -4247,6 +4662,7 @@ class ChatWindowHost {
     const haloUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'halo.js'));
     const chatFindUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat-find.js'));
     const look = appearance();
+    const officeParsersUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'office-parsers.js'));
     const attachmentDocsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-docs.js'));
     const cadParsersUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-parsers.js'));
     const cadViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-viewer.js'));
@@ -4259,6 +4675,8 @@ class ChatWindowHost {
     const settingsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'settings.js'));
     const loopsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.css'));
     const loopsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.js'));
+    const gitTreeStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.css'));
+    const gitTreeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.js'));
     const timerStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.css'));
     const bubbleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'bubble-shape.js'));
     const themePaletteUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'theme-palette.js'));
@@ -4294,6 +4712,7 @@ class ChatWindowHost {
 <link rel="stylesheet" href="${styleUri}">
 <link rel="stylesheet" href="${settingsStyleUri}">
 <link rel="stylesheet" href="${loopsStyleUri}">
+<link rel="stylesheet" href="${gitTreeStyleUri}">
 <link rel="stylesheet" href="${timerStyleUri}">
 <link rel="stylesheet" href="${attachmentDocsStyleUri}">
 <link rel="stylesheet" href="${glassUiStyleUri}">
@@ -4303,7 +4722,7 @@ ${rail ? `<link rel="stylesheet" href="${railStyleUri}">` : ''}
 <title>Clanker Controller</title>
 </head>
 <body inert${rail || look === 'halo' ? ` class="${[rail && 'has-rail', look === 'halo' && 'ui-halo'].filter(Boolean).join(' ')}"` : ''}>
-${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-actions"><div hidden>${CHAT_BUTTONS.queue}${CHAT_BUTTONS.loops}</div>${CHAT_BUTTONS.find}${CHAT_BUTTONS.history}${CHAT_BUTTONS.newChat}</div></div>`}
+${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-actions"><div hidden>${CHAT_BUTTONS.queue}${CHAT_BUTTONS.loops}</div>${CHAT_BUTTONS.find}${CHAT_BUTTONS.tree}${CHAT_BUTTONS.history}${CHAT_BUTTONS.newChat}</div></div>`}
 
   <div class="transcript" id="transcript" aria-live="polite">
     <div class="empty-state"></div><!-- drawn by main.js (emptyState), the same for a fresh chat and a loaded empty one -->
@@ -4384,12 +4803,14 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576};</script>
   <script defer nonce="${nonce}" src="${cadParsersUri}"></script>
 <script defer nonce="${nonce}" src="${cadViewerUri}"></script>
+<script defer nonce="${nonce}" src="${officeParsersUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentDocsUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentMarkupUri}"></script>
 <script defer nonce="${nonce}" src="${inlineMediaUri}"></script>
 <script defer nonce="${nonce}" src="${logViewerUri}"></script>
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
 <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
+<script defer nonce="${nonce}" src="${gitTreeUri}"></script>
 <script defer nonce="${nonce}" src="${scriptUri}"></script>
   ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
   ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}
@@ -4437,6 +4858,9 @@ function viewAsPanel(view) {
   return panel;
 }
 
+const IDLE_CHAT_CACHE_MAX = 4; // recently viewed idle chats kept decoded in memory for instant A <-> B switching
+const IDLE_CHAT_CACHE_BYTES = 48 * 1024 * 1024; // bounded byte budget (flushed by oomGuard under memory pressure)
+
 class ChatWindowManager {
   constructor(extensionUri, deps) {
     this.extensionUri = extensionUri;
@@ -4444,8 +4868,55 @@ class ChatWindowManager {
     this.sidebar = null; // the ChatWindowHost in the secondary sidebar, while that view exists
     this.hosts = new Set(); // every open chat window, the sidebar's included; several may show the same chat (they share its run)
     this.runs = new Map(); // chatId -> ChatRun
+    this.idleChats = new Map(); // chatId -> { chat, file, stamp, bytes } (LRU; unique ownership, zero timers/CLI procs)
+    this.idleChatBytes = 0;
+    this.cleanupTimer = null;
     this.activeHost = null; // the window used last
     this.recentSelections = new Map(); // sidebar chats left in the last five minutes
+  }
+
+  /** True when switching to `chatId` can be served from memory without reading disk. */
+  hasWarmChat(chatId) {
+    return Boolean(chatId && (this.runs.has(chatId) || this.idleChats.has(chatId)));
+  }
+
+  /** Keeps a flushed idle chat (with messages or an active draft) decoded in a bounded LRU so switching back is instant. */
+  cacheIdleChat(chat) {
+    const hasContent = (Array.isArray(chat?.messages) && chat.messages.length > 0) || Boolean(chat?.draft || chat?.draftAttachments?.length);
+    if (!chat?.id || !hasContent) return;
+    const meta = this.deps.chatStore.fileMeta?.(chat.id);
+    if (!meta?.file || !meta.stamp || !(meta.bytes > 0) || meta.bytes > IDLE_CHAT_CACHE_BYTES) return;
+    this.evictIdleChat(chat.id);
+    this.idleChats.set(chat.id, { chat, file: meta.file, stamp: meta.stamp, bytes: meta.bytes });
+    this.idleChatBytes += meta.bytes;
+    while (this.idleChats.size > IDLE_CHAT_CACHE_MAX || (this.idleChatBytes > IDLE_CHAT_CACHE_BYTES && this.idleChats.size > 1)) {
+      const oldestId = this.idleChats.keys().next().value;
+      if (oldestId === undefined) break;
+      this.evictIdleChat(oldestId);
+    }
+  }
+
+  /** Claims a cached idle chat if its on-disk snapshot has not changed since it was parked, else returns null. */
+  takeIdleChat(chatId) {
+    const entry = this.idleChats.get(chatId);
+    if (!entry) return null;
+    this.evictIdleChat(chatId);
+    if (this.deps.chatStore.recovery?.deleted(entry.file)) return null;
+    const meta = this.deps.chatStore.fileMeta?.(chatId);
+    if (!meta || meta.stamp !== entry.stamp) return null;
+    return entry.chat;
+  }
+
+  evictIdleChat(chatId) {
+    const existing = this.idleChats.get(chatId);
+    if (!existing) return;
+    this.idleChats.delete(chatId);
+    this.idleChatBytes = Math.max(0, this.idleChatBytes - existing.bytes);
+  }
+
+  clearIdleChats() {
+    this.idleChats.clear();
+    this.idleChatBytes = 0;
   }
 
   /** The window already showing `chatId`, if any (an editor tab before the sidebar). */
@@ -4453,19 +4924,7 @@ class ChatWindowManager {
     return [...this.hosts].reverse().find((host) => host.chat.id === chatId) || null;
   }
 
-  /** The live run for `chatId` (it may be streaming in the background), else one loaded from disk. Null id: a fresh chat. */
-  runFor(chatId, projectId = this.selectedProjectId ?? this.deps.defaultProjectId) {
-    if (chatId && this.runs.has(chatId)) {
-      const cached = this.runs.get(chatId);
-      const context = this.deps.projects?.context(cached.chat.projectId, { allowMissing: true, worktree: cached.chat.worktree });
-      if (!context || context.workspaceDir === cached.deps.workspaceDir || cached.state || cached.starting || cached.remote) return cached;
-      const hosts = [...cached.hosts];
-      cached.streamEngine.dispose(); cached.chat.sessions = {}; cached.save(); this.runs.delete(chatId);
-      const replacement = this.runFor(chatId);
-      for (const host of hosts) host.attach(replacement);
-      return replacement;
-    }
-    const chat = chatId ? this.deps.chatStore.load(chatId) : this.deps.chatStore.create();
+  buildRun(chat, chatId, projectId) {
     if (!chat) return null;
     if (ownedByAnotherHost(chat)) {
       void vscode.window.showInformationMessage('This chat is running in another IDE window. Continue it there, or open a new chat here.');
@@ -4485,6 +4944,34 @@ class ChatWindowManager {
     this.runs.set(chat.id, run);
     if (!chat.workContext) run.considerWorkContext({ initial: true });
     return run;
+  }
+
+  /** The live run for `chatId` (it may be streaming in the background), else one loaded from disk. Null id: a fresh chat. */
+  runFor(chatId, projectId = this.selectedProjectId ?? this.deps.defaultProjectId) {
+    if (chatId && this.runs.has(chatId)) {
+      const cached = this.runs.get(chatId);
+      const context = this.deps.projects?.context(cached.chat.projectId, { allowMissing: true, worktree: cached.chat.worktree });
+      if (!context || context.workspaceDir === cached.deps.workspaceDir || cached.state || cached.starting || cached.remote) return cached;
+      const hosts = [...cached.hosts];
+      cached.streamEngine.dispose(); cached.chat.sessions = {}; cached.save(); this.runs.delete(chatId);
+      const replacement = this.runFor(chatId);
+      for (const host of hosts) host.attach(replacement);
+      return replacement;
+    }
+    const chat = chatId ? (this.takeIdleChat(chatId) || this.deps.chatStore.load(chatId)) : this.deps.chatStore.create();
+    return this.buildRun(chat, chatId, projectId);
+  }
+
+  /** Non-blocking counterpart to `runFor` for cold chat switches. */
+  async runForAsync(chatId, projectId = this.selectedProjectId ?? this.deps.defaultProjectId) {
+    if (!chatId || this.runs.has(chatId)) return this.runFor(chatId, projectId);
+    const warm = this.takeIdleChat(chatId);
+    if (warm) return this.buildRun(warm, chatId, projectId);
+    const chat = typeof this.deps.chatStore.loadAsync === 'function'
+      ? await this.deps.chatStore.loadAsync(chatId)
+      : this.deps.chatStore.load(chatId);
+    if (this.runs.has(chatId)) return this.runFor(chatId, projectId);
+    return this.buildRun(chat, chatId, projectId);
   }
   refreshWorkContexts() {
     if (!this.deps.routing?.workContext?.enabled()) return;
@@ -4529,16 +5016,44 @@ class ChatWindowManager {
     return this.runFor(run.chat.id);
   }
 
+  /** Keeps at most `maxWarm` idle warm CLI sessions (agy / Codex) across all chats so background chats don't hoard RAM. */
+  pruneWarmSessions(keepRun = null, maxWarm = 1) {
+    const idle = [...this.runs.values()]
+      .filter((run) => !run.turn && !run.starting && run.streamEngine?.hasIdleWarm?.())
+      .sort((a, b) => (b === keepRun ? 1 : 0) - (a === keepRun ? 1 : 0) || (b.streamEngine.lastWarmAt || 0) - (a.streamEngine.lastWarmAt || 0));
+    let closed = 0;
+    for (const run of idle.slice(maxWarm)) {
+      if (run.streamEngine.releaseIdleWarm()) closed++;
+    }
+    return closed;
+  }
+
   /** Forgets a run nobody is watching and that has nothing left to do. */
-  release(run) {
+  release(run, { cache = true, deferCleanup = false } = {}) {
     // A chat under Remote Control stays alive with no window: the phone is still driving it.
     // Nor is one whose background agents are still working: disposing the engine would kill them mid-task.
     if (!run.host && !run.turn && !run.starting && !run.queue.length && !run.remote && !run.streamEngine.hasBackgroundAgents && this.runs.get(run.chat.id) === run) {
       run.streamEngine.dispose();
       this.deps.chatStore.flush(run.chat.id); // persist pending edits; an unchanged chat needs no full snapshot write
       this.runs.delete(run.chat.id);
-      this.cleanupEmptyChats();
+      if (cache) this.cacheIdleChat(run.chat);
+      if (deferCleanup) this.scheduleCleanupEmptyChats();
+      else this.cleanupEmptyChats();
     }
+  }
+
+  /** Releases a previously attached run on the next turn so switching to another chat paints first. */
+  releaseDeferred(run) {
+    setImmediate(() => this.release(run, { cache: true, deferCleanup: true }));
+  }
+
+  scheduleCleanupEmptyChats() {
+    if (this.cleanupTimer) return;
+    this.cleanupTimer = setTimeout(() => {
+      this.cleanupTimer = null;
+      this.cleanupEmptyChats();
+    }, 50);
+    this.cleanupTimer.unref?.();
   }
 
   /** Remove empty history left by older versions, after loading scheduled prompts from disk. */
@@ -4549,21 +5064,34 @@ class ChatWindowManager {
 
   /** Drafts survive while visible in the rail; live and scheduled work always survives. */
   cleanupEmptyChats(tasks = this.deps.schedulerQueue?.tasks || []) {
-    const sessions = this.listChats();
-    // A smaller display limit should not discard drafts that would otherwise be kept.
+    const projectOf = this.deps.projects?.resolver();
+    const raw = this.deps.chatStore.list(projectOf);
+    const sessions = this.listChats(raw);
+    // A smaller display limit should not discard drafts that would otherwise be kept; keep top railChats per project too.
     const pinned = sessions.filter(session => session.pinned);
     const limit = Math.max(railLimits().chats || Infinity, pinned.length);
+    const perProjectLimit = Math.max(railLimits().chats || Infinity, RAIL_LIMIT_DEFAULTS.railChats);
     const recent = new Set([
       ...sessions.slice(0, limit).map(session => session.id),
       ...sessions.filter(session => !session.pinned).slice(0, RAIL_LIMIT_DEFAULTS.railChats).map(session => session.id),
     ]);
+    const byProject = new Map();
+    for (const session of sessions) {
+      const key = session.projectId || '__unassigned__';
+      const bucket = byProject.get(key) || [];
+      if (bucket.length < perProjectLimit || session.pinned) {
+        bucket.push(session.id);
+        recent.add(session.id);
+        byProject.set(key, bucket);
+      }
+    }
     const keep = new Set([
       ...this.runs.keys(),
       this.sidebar?.chat.id || this.deps.sidebarState?.get(SIDEBAR_CHAT_KEY),
       ...tasks.filter(task => !['done', 'cancelled'].includes(task.status)).map(task => task.chatId),
     ]);
     let removed = false;
-    for (const session of this.deps.chatStore.list()) {
+    for (const session of raw) {
       if (!session.empty || keep.has(session.id) || (session.hasTypedMessage && recent.has(session.id))) continue;
       this.deps.chatStore.delete(session.id);
       this.recentSelections.delete(session.id);
@@ -4576,7 +5104,7 @@ class ChatWindowManager {
   }
 
   /** History in rail order: selected, recently selected or running, then older chats. */
-  listChats() {
+  listChats(rawSessions = null) {
     const live = new Map([...this.runs.values()].filter((run) => run.state).map((run) => [run.chat.id, run.state]));
     const now = Date.now();
     for (const [id, leftAt] of this.recentSelections) if (now - leftAt >= ACTIVE_WINDOW_MS) this.recentSelections.delete(id);
@@ -4586,7 +5114,7 @@ class ChatWindowManager {
     const scheduledIds = new Set((this.deps.schedulerQueue?.tasks || []).filter(task => !['done', 'cancelled'].includes(task.status)).map(task => task.chatId));
     // Keep `open` for existing consumers; the rail uses the sidebar's single `selected` chat.
     const projectOf = this.deps.projects?.resolver();
-    const sessions = this.deps.chatStore.list(projectOf).filter(session => !session.empty || session.hasTypedMessage || session.id === activeId || this.runs.get(session.id)?.starting || live.has(session.id) || scheduledIds.has(session.id));
+    const sessions = (rawSessions || this.deps.chatStore.list(projectOf)).filter(session => !session.empty || session.hasTypedMessage || session.id === activeId || this.runs.get(session.id)?.starting || live.has(session.id) || scheduledIds.has(session.id));
     const pins = this.chatPins();
     return markActive(sessions, live, now).map((session) => ({
       ...session,
@@ -4683,6 +5211,66 @@ class ChatWindowManager {
     try { await this.deps.chatFolderStore.set(folders); } catch (error) { require('./lib/log.js').error('chat folders', 'Could not prune chat folders:', error); }
   }
 
+  /** Normalized project folders, keeping only projects that still exist. */
+  listProjectFolders() {
+    const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
+    return projectFolders.normalizeFolders(this.deps.projectFolderStore?.get(), existing);
+  }
+
+  async saveProjectFolders(folders) {
+    if (!this.deps.projectFolderStore) return false;
+    try { await this.deps.projectFolderStore.set(folders); } catch (error) { require('./lib/log.js').error('project folders', 'Could not save project folders:', error); return false; }
+    for (const host of this.hosts) host.postProject();
+    return true;
+  }
+
+  async createProjectFolder(name, projectIds = []) {
+    const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
+    const { folders, folder } = projectFolders.createFolder(this.deps.projectFolderStore?.get(), name, projectIds, existing);
+    if (!folder) return null;
+    return await this.saveProjectFolders(folders) ? folder : null;
+  }
+
+  async renameProjectFolder(id, name) {
+    if (typeof id !== 'string' || !id) return;
+    const folders = projectFolders.renameFolder(this.listProjectFolders(), id, name);
+    await this.saveProjectFolders(folders);
+  }
+
+  async deleteProjectFolder(id) {
+    if (typeof id !== 'string' || !id) return;
+    const folders = projectFolders.deleteFolder(this.listProjectFolders(), id);
+    await this.saveProjectFolders(folders);
+  }
+
+  async pinProjectFolder(id, pinned) {
+    if (typeof id !== 'string' || typeof pinned !== 'boolean') return;
+    const folders = projectFolders.pinFolder(this.listProjectFolders(), id, pinned);
+    await this.saveProjectFolders(folders);
+  }
+
+  async setProjectFolder(projectId, folderId) {
+    if (typeof projectId !== 'string' || !projectId) return;
+    const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
+    const folders = projectFolders.setProjectFolder(this.listProjectFolders(), projectId, typeof folderId === 'string' && folderId ? folderId : null, existing);
+    await this.saveProjectFolders(folders);
+  }
+
+  async setFolderProjects(id, projectIds) {
+    if (typeof id !== 'string' || !id || !Array.isArray(projectIds)) return;
+    const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
+    const folders = projectFolders.setFolderProjects(this.listProjectFolders(), id, projectIds, existing);
+    await this.saveProjectFolders(folders);
+  }
+
+  async pruneProjectFolders() {
+    if (!this.deps.projectFolderStore) return;
+    const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
+    const { folders, changed } = projectFolders.pruneDeletedProjects(this.deps.projectFolderStore.get(), existing);
+    if (!changed) return;
+    try { await this.deps.projectFolderStore.set(folders); } catch (error) { require('./lib/log.js').error('project folders', 'Could not prune project folders:', error); }
+  }
+
   /**
    * A deleted chat takes its worktree with it when nothing would be lost. One with uncommitted work or unmerged commits stays on
    * disk (the message says where), because the chat was the only thing that knew about it.
@@ -4699,6 +5287,7 @@ class ChatWindowManager {
 
   /** A chat still running with no window on it stops too; one open in a window keeps its thread in memory. */
   deleteChat(id) {
+    this.evictIdleChat(id);
     const run = this.runs.get(id);
     if (run && !run.host) { run.streamEngine.dispose(); this.runs.delete(id); }
     this.releaseWorktree(run?.chat || this.deps.chatStore.load(id));
@@ -4986,6 +5575,8 @@ class ChatWindowManager {
     }
     for (const { panel } of this.hosts) panel.dispose();
     this.hosts.clear();
+    if (this.cleanupTimer) { clearTimeout(this.cleanupTimer); this.cleanupTimer = null; }
+    this.clearIdleChats();
     for (const run of this.runs.values()) run.streamEngine.dispose();
     this.runs.clear();
     this.deps.chatStore.flush();
@@ -5907,6 +6498,16 @@ const CHAT_BUTTONS = {
         </svg>
         <span class="round-btn-tip" aria-hidden="true">Chats</span>
       </button>`,
+  tree: `<button class="round-btn" id="treeBtn" type="button" aria-label="Versions and branch tree" aria-haspopup="dialog" aria-controls="treeModal" aria-expanded="false">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="4.5" cy="3.5" r="1.75"/>
+          <circle cx="4.5" cy="12.5" r="1.75"/>
+          <circle cx="11.5" cy="6.5" r="1.75"/>
+          <path d="M4.5 5.25v5.5"/>
+          <path d="M4.5 10.75c0-2.4 7-1.1 7-2.5"/>
+        </svg>
+        <span class="round-btn-tip" aria-hidden="true">Tree</span>
+      </button>`,
   // The bubble of sources/pencil-chat-svgrepo-com.svg with a plus where its pen was (top right); the Activity Bar icon is the Clanker Controller logo, media/clanker.svg.
   newChat: `<button class="round-btn" id="newChatBtn" type="button" aria-label="New chat">
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11,1.48H5.32A3.82,3.82,0,0,0,1.5,5.3v9.54a3.82,3.82,0,0,0,3.82,3.82H9.14L12,21.52l2.86-2.86h3.82a3.82,3.82,0,0,0,3.82-3.82V13"/><path d="M18.2 2.2v7.2M14.6 5.8h7.2" stroke-width="2.2"/></g></svg>
@@ -5926,6 +6527,7 @@ function railMarkup(buttons) {
       <span class="round-btn-tip" aria-hidden="true">Pop out</span>
     </button>
     ${buttons.history}
+    ${buttons.tree}
     ${buttons.find}
     ${buttons.queue}
     ${buttons.loops}
@@ -5936,6 +6538,13 @@ function railMarkup(buttons) {
       </svg>
       <span class="set-badge" aria-hidden="true">!</span>
       <span class="upd-pill set-pill" aria-hidden="true"><span class="set-rows"></span></span>
+    </button>
+    <button class="round-btn round-btn-refresh" id="refreshBtn" type="button" aria-label="Refresh chats and usage">
+      <svg class="refresh-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.55L13.5 6.1"/>
+        <path d="M13.5 2.7v3.4h-3.4"/>
+      </svg>
+      <span class="round-btn-tip" aria-hidden="true">Refresh</span>
     </button>
     <button class="round-btn round-btn-update" id="updatesBtn" type="button" aria-label="CLI updates" hidden>
       <svg class="upd-icon upd-up" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
@@ -5950,13 +6559,6 @@ function railMarkup(buttons) {
   <section class="launcher-section">
     <div class="launcher-label">Usage</div>
     <div class="model-cards" id="modelCards" aria-label="Model quotas"></div>
-  </section>
-
-  <section class="launcher-section is-grow">
-    <div class="launcher-label">Recent</div>
-    <div class="history-list" id="historyList" aria-busy="true" aria-label="Recent chats">
-      ${Array.from({ length: 3 }, () => '<div class="history-item rail-skeleton" aria-hidden="true"><i class="history-row skeleton"></i><i class="rail-skeleton-time skeleton"></i></div>').join('')}
-    </div>
   </section>
   </div>
 </aside>`;
@@ -6189,6 +6791,7 @@ function activate(context) {
     setScheduleMode: (mode) => { if (['reset', 'timer', 'calendar'].includes(mode)) void context.globalState.update('scheduleMode', mode); },
     sidebarState: context.workspaceState,
     projectPinStore: { get: () => context.globalState.get('pinnedProjectIds'), set: ids => context.globalState.update('pinnedProjectIds', ids) },
+    projectFolderStore: { get: () => context.globalState.get('projectFolders'), set: folders => context.globalState.update('projectFolders', folders) },
     chatPinStore: { get: () => context.globalState.get('pinnedChatIds'), set: ids => context.globalState.update('pinnedChatIds', ids) },
     chatFolderStore: { get: () => context.globalState.get('chatFolders'), set: folders => context.globalState.update('chatFolders', folders) },
   });
@@ -6589,20 +7192,80 @@ function activate(context) {
   chatWindowManager.deps.ensureModels = () => cliHub.ready;
   chatWindowManager.deps.waitForCliUpdate = waitForCliUpdate;
   watchdog.waitForCliUpdate = waitForCliUpdate;
-  // Linux: keep the editor alive through a memory shortage (lib/oom-guard.js). Work = a turn running, starting or waiting in a
-  // chat's queue, background agents, a scheduled task, or a loop; while there is any, other desktop apps are killed first.
+  // Keep the editor alive and enforce the configured RAM ceiling (default 95%, lib/oom-guard.js).
+  const collectAgentPids = () => {
+    const pids = new Set();
+    for (const run of chatWindowManager.runs.values()) {
+      for (const pid of run.streamEngine?.activeChildPids?.() || []) pids.add(pid);
+    }
+    for (const pid of watchdog.engine?.activeChildPids?.() || []) pids.add(pid);
+    return [...pids];
+  };
+  const releaseAllIdle = () => {
+    let closed = 0;
+    for (const run of chatWindowManager.runs.values()) {
+      if (!run.turn && !run.starting && run.streamEngine?.releaseIdleWarm?.()) closed++;
+    }
+    if (!watchdog.activeTaskId && !watchdog.running && watchdog.engine?.releaseIdleWarm?.()) closed++;
+    return closed;
+  };
+  const trimHostMemory = () => {
+    chatStore.trimMemory?.();
+    chatFind.clear?.();
+    chatWindowManager.clearIdleChats?.();
+    for (const run of [...chatWindowManager.runs.values()]) chatWindowManager.release(run, { cache: false });
+  };
   const oomGuard = new OomGuard({
     enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('oomGuard', true) !== false,
+    maxRamPercent: () => vscode.workspace.getConfiguration('aiChatPanel').get('maxRamPercent', 95),
     hasWork: () => Boolean(watchdog.activeTaskId || watchdog.running)
       || [...chatWindowManager.runs.values()].some(run => run.turn || run.starting || run.remote || run.queue?.length || run.streamEngine?.hasBackgroundAgents)
       || (schedulerQueue.loaded && schedulerQueue.tasks.some(task => task.status === 'pending' || task.status === 'dispatched')),
-    releaseIdle: () => [...chatWindowManager.runs.values()].filter(run => !run.turn && run.streamEngine?.releaseIdleWarm?.()).length,
+    releaseIdle: releaseAllIdle,
+    trimMemory: trimHostMemory,
+    listAgentPids: collectAgentPids,
+    onEmergencyStop: (info) => {
+      const text = `Memory limit (${info.maxRamPercent}%) reached (${info.usedPct}% RAM used) — stopped runaway process \`${info.name}\` (${info.rssMb} MB) to keep VS Code and your system responsive.`;
+      for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'notice', text });
+    },
     log: line => log.info('memory', line),
   });
   oomGuard.start();
   context.subscriptions.push({ dispose: () => oomGuard.dispose() });
-  chatWindowManager.deps.waitForMemory = () => oomGuard.waitForMemory();
+  const wrapAgentSpawn = (command, args, opts) => oomGuard.wrapSpawn(command, args, opts);
+  const stopAgentScope = (unit) => oomGuard.stopScope(unit);
+  chatWindowManager.deps.waitForMemory = (opts) => oomGuard.waitForMemory(opts);
+  chatWindowManager.deps.wrapSpawn = wrapAgentSpawn;
+  chatWindowManager.deps.stopScope = stopAgentScope;
+  for (const run of chatWindowManager.runs.values()) {
+    if (run.streamEngine) { run.streamEngine.wrapSpawn = wrapAgentSpawn; run.streamEngine.stopScope = stopAgentScope; }
+  }
   watchdog.waitForMemory = chatWindowManager.deps.waitForMemory;
+  watchdog.wrapSpawn = wrapAgentSpawn;
+  watchdog.stopScope = stopAgentScope;
+  if (watchdog.engine) { watchdog.engine.wrapSpawn = wrapAgentSpawn; watchdog.engine.stopScope = stopAgentScope; }
+  // Reclaim stale preview-* temp directories left behind by crashed or force-closed VS Code sessions.
+  void (async () => {
+    const projectsRoot = path.join(SESSION_DIR, 'projects');
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    try {
+      const projectDirs = await fs.promises.readdir(projectsRoot, { withFileTypes: true });
+      for (const proj of projectDirs) {
+        if (!proj.isDirectory()) continue;
+        const projPath = path.join(projectsRoot, proj.name);
+        let entries = [];
+        try { entries = await fs.promises.readdir(projPath, { withFileTypes: true }); } catch { continue; }
+        for (const entry of entries) {
+          if (!entry.isDirectory() || !entry.name.startsWith('preview-')) continue;
+          const full = path.join(projPath, entry.name);
+          try {
+            const st = await fs.promises.stat(full);
+            if (st.mtimeMs < cutoff) await fs.promises.rm(full, { recursive: true, force: true });
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* no projects dir yet */ }
+  })();
   void cliHub.check();
   // Which CLIs are signed in and still on a plan that unlocks them (the rail and the picker hide the ones that are not).
   // Cheap: a status call per CLI, no prompt. Settings > General checks again whenever it is opened.
@@ -6623,7 +7286,14 @@ function activate(context) {
     || !storedLedger.byAgent?.gemini
     || !storedLedger.byAgent?.claude;
   if (needsSeed) {
-    try { costMeter.seed(chatStore.list().map((session) => chatStore.load(session.id)).filter(Boolean), { force: true }); } catch { /* a start from zero */ }
+    // Stream one chat at a time instead of loading every saved chat snapshot into a single array (hundreds of MB).
+    const iterChats = function* () {
+      for (const session of chatStore.list()) {
+        const chat = chatStore.load(session.id);
+        if (chat) yield chat;
+      }
+    };
+    try { costMeter.seed(iterChats(), { force: true }); } catch { /* a start from zero */ }
   }
   void costMeter.refreshPrices(MODEL_CATALOG.map((entry) => entry.model));
   chatWindowManager.refreshWorkContexts(); // builds ChatRuns, which read costMeter: only valid once it is declared
@@ -6737,6 +7407,10 @@ function activate(context) {
   });
   settingsFile.start();
   settingsFileHint = `Clanker settings: ${settingsFile.file} holds Clanker Controller's settings as JSON ("aiChatPanel.*" keys; allowed values in ${path.join(SESSION_DIR, SETTINGS_SCHEMA_FILE)}). When a user reports a problem that one of these settings fixes, edit the value there: it applies at once, no reload. A null value resets a key. permissionMode and verifyCommand can only be changed by the user.`;
+  try {
+    const previewLauncher = clankerPreview.publish();
+    previewToolHint = `Clanker 2D/3D preview: run \`node "${previewLauncher}" render|sheet|inspect|validate <file>\` to screenshot (--view iso|front|top|right|..., --views, --mode studio|clay|xray|wireframe|hairline, --section x|y|z:0.5, --explode 0.6, --only/--hide, --out) or validate (--require-watertight, --expect-size WxDxH, --json) 3D CAD (STL/STEP/IGES/3MF/OBJ/GLB/PLY) and 2D drawings/PCBs (DXF/DWG/Gerber/Excellon/SVG).`;
+  } catch { /* the preview helper is optional */ }
   let settingsFileTimer;
   context.subscriptions.push(
     { dispose: () => { clearTimeout(settingsFileTimer); settingsFile.dispose(); } },

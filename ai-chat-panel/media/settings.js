@@ -57,6 +57,8 @@
     plus: svg('<path d="M8 3.5v9M3.5 8h9"/>'),
     pencil: svg('<path d="m10.2 3.3 2.5 2.5M3 13l.6-2.8 7-7 2.2 2.2-7 7z"/>'),
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>'),
+    groq: '<svg class="agent-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.25a8.75 8.75 0 1 0 8.75 8.75v-.5h-7.25v3h4.02A5.75 5.75 0 1 1 12 6.25c1.66 0 3.16.7 4.21 1.83l2.18-2.06A8.72 8.72 0 0 0 12 3.25Z" fill="#f55036"/><circle cx="12" cy="12" r="2.1" fill="#f55036"/></svg>',
+    cloudflare: '<svg class="agent-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18.1 18.2H5.8a4.2 4.2 0 0 1-.5-8.37A6.15 6.15 0 0 1 16.9 8.3a4.05 4.05 0 0 1 1.2 9.9Z" fill="#f38020"/><path d="M18.9 10.9a3.7 3.7 0 0 1 3.5 3.65c0 2-1.6 3.65-3.6 3.65h-1.9a4.05 4.05 0 0 0 2-7.3Z" fill="#faae40"/></svg>',
   };
 
   // A provider's logo (agent-icons.js) for headings and labels; '' for one without.
@@ -366,16 +368,16 @@
             <button class="cs-switch" data-role="completionSound" role="switch" aria-checked="true" aria-label="Completion sound" type="button"></button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats and expand them from the sidebar's Recent list. Turn off to hide folder controls and list chats flat.</span></div>
+            <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats. Turn off to hide chat folder controls and list chats flat.</span></div>
             <button class="cs-switch" data-role="chatFolders" role="switch" aria-checked="true" aria-label="Chat folders" type="button"></button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Projects in the sidebar</span><span class="cs-desc">The chat's own project always stays, then up to two pinned favorites, then the most recent. Choose All on a very large monitor.</span></div>
+            <div class="cs-info"><span class="cs-title">Projects in the sidebar</span><span class="cs-desc">Top-level projects and project folders shown in the rail. Pinned, current, and running items always stay visible.</span></div>
             <select class="cs-select" data-role="railProjects" aria-label="Projects in the sidebar"><option value="1">1</option><option value="2">2</option><option value="3">3 (default)</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="0">All</option></select>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Recent chats in the sidebar</span><span class="cs-desc">Running and recently used chats come first. Choose All to list every chat.</span></div>
-            <select class="cs-select" data-role="railChats" aria-label="Recent chats in the sidebar"><option value="3">3</option><option value="5">5 (default)</option><option value="8">8</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="0">All</option></select>
+            <div class="cs-info"><span class="cs-title">Chats per project in the sidebar</span><span class="cs-desc">How many chats show inside each expanded project dropdown. Pinned, active, and running chats always stay visible.</span></div>
+            <select class="cs-select" data-role="railChats" aria-label="Chats per project in the sidebar"><option value="3">3</option><option value="5">5 (default)</option><option value="8">8</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="0">All</option></select>
           </div>
         </section>
       </div>
@@ -637,11 +639,11 @@
         </section>
       </div>
 
-      <details class="cs-card cs-provider cs-api" data-role="groqAccount" open>
+      <details class="cs-provider cs-api" data-role="groqAccount" data-service="groq" open>
         <summary class="cs-row">
-          <span class="cs-icon">${ICON.key}</span>
-          <div class="cs-info"><div class="cs-title-line"><span class="cs-title">Groq</span><span class="cs-tag">API</span></div><span class="cs-desc">Dictation, chat titles, skill icons, and automatic model routing. Runs in the background; unavailable in the chat model picker.</span></div>
-          <span class="cs-tag" data-role="groqTag">No key</span>${ICON.chevron}
+          <span class="cs-icon">${ICON.groq}<i class="cs-dot" data-role="groqDot"></i></span>
+          <div class="cs-info"><span class="cs-title-line"><span class="cs-title">Groq</span><code class="cs-ver">API</code></span><span class="cs-models" data-role="groqSub">Dictation · Titles · Fallback — add free API key</span></div>
+          <span class="cs-state" data-role="groqTag">No key</span>${ICON.chevron}
         </summary>
         <p class="cs-provider-note" data-role="groqDesc">Paste an API key to connect your account.</p>
         <div class="cs-actions">
@@ -810,7 +812,9 @@
     const MODE_NAMES = { manual: 'Manual', auto: 'Auto' };
     const SERVICES = {
       cloudflare: {
-        name: 'Cloudflare Workers AI', icon: ICON.tunnel, tint: '#f6821f',
+        name: 'Cloudflare Workers AI', icon: ICON.cloudflare, tint: '#f38020', badge: 'Free tier',
+        summaryConnected: 'Auto routing · Free fallback · 10k Neurons/day',
+        summaryDisconnected: 'Auto routing · Free fallback — add token',
         blurb: 'Reads your message (and screenshots) and picks the model. Also takes over Groq\'s text work (GPT OSS 120B) when Groq is nearly used up.',
         note: 'Stay on the Workers Free plan (10,000 Neurons a day, no card needed) so overage can never be billed. Cloudflare does not train on your prompts or share them with other customers.',
         steps: [
@@ -821,7 +825,9 @@
         ],
       },
       groq: {
-        name: 'Groq', icon: ICON.bolt, tint: '#ffb08a',
+        name: 'Groq', icon: ICON.groq, tint: '#f55036', badge: 'API',
+        summaryConnected: 'Dictation · Titles · Fallback',
+        summaryDisconnected: 'Dictation · Titles · Fallback — add free API key',
         blurb: 'The fallback router, and the free model for simple text tasks. Uses your single Groq sign-in in Accounts.',
         note: 'Free-tier limits differ by account. Check yours on the limits page and match them under Free-tier limits below.',
         steps: [],
@@ -887,10 +893,26 @@
 
       const serviceRow = (name, account = false) => {
         const info = SERVICES[name], ok = !!connected[name];
-        const row = el('details', 'cs-svc'); row.dataset.key = `svc:${name}`; row.dataset.service = name; row.open = before.get(row.dataset.key) ?? !ok;
+        const row = el('details', account ? 'cs-provider cs-api cs-svc cs-svc-account' : 'cs-svc');
+        row.dataset.key = `svc:${name}`; row.dataset.service = name; row.open = before.get(row.dataset.key) ?? !ok;
         row.style.setProperty('--tint', info.tint);
-        const head = el('summary', '', `<span class="cs-icon">${info.icon}</span><span class="cs-title"></span><span class="cs-tag ${ok ? 'is-ok' : 'is-warn'}">${ok ? 'Connected' : 'Not connected'}</span>${ICON.chevron}`);
+        const dotClass = ok ? ' is-ok' : ' is-warn';
+        const stateClass = ok ? ' is-ok' : ' is-warn';
+        const stateText = ok ? 'Connected' : 'Not connected';
+        const neuronsUsed = Number(usage?.neurons) || 0;
+        const summaryLine = account
+          ? (ok
+              ? (name === 'cloudflare' && neuronsUsed > 0 ? `Auto routing · ${neuronsUsed.toLocaleString()} / ${(cfg.cloudflare_neurons || 10000).toLocaleString()} Neurons today` : info.summaryConnected)
+              : info.summaryDisconnected)
+          : '';
+        const head = account
+          ? el('summary', 'cs-row', `<span class="cs-icon">${info.icon}<i class="cs-dot${dotClass}"></i></span><div class="cs-info"><span class="cs-title-line"><span class="cs-title"></span><code class="cs-ver"></code></span><span class="cs-models"></span></div><span class="cs-state${stateClass}">${stateText}</span>${ICON.chevron}`)
+          : el('summary', '', `<span class="cs-icon">${info.icon}<i class="cs-dot${dotClass}"></i></span><span class="cs-title"></span><span class="cs-state${stateClass}">${stateText}</span>${ICON.chevron}`);
         head.querySelector('.cs-title').textContent = info.name;
+        if (account) {
+          head.querySelector('.cs-ver').textContent = info.badge || 'API';
+          head.querySelector('.cs-models').textContent = summaryLine;
+        }
         const inner = el('div', 'cs-svc-body');
         const blurb = el('p', 'cs-guide-note'); blurb.textContent = info.blurb;
         const note = el('p', 'cs-guide-note'); note.textContent = info.note;
@@ -952,12 +974,13 @@
       routeCard.append(routeHead, serviceList);
       const cloudflareCard = cloudflareSlot.firstElementChild;
       const cloudflareConnected = String(Boolean(connected.cloudflare));
-      if (cloudflareCard?.dataset.connected !== cloudflareConnected) {
+      const cloudflareSig = `${cloudflareConnected}:${Number(usage?.neurons) || 0}`;
+      if (cloudflareCard?.dataset.sig !== cloudflareSig) {
         const card = serviceRow('cloudflare', true);
         card.dataset.role = 'cloudflareAccount';
         card.dataset.connected = cloudflareConnected;
-        card.classList.add('cs-card', 'cs-svc-account');
-        card.open = cloudflareCard?.open ?? !connected.cloudflare;
+        card.dataset.sig = cloudflareSig;
+        card.open = cloudflareCard && cloudflareCard.dataset.connected === cloudflareConnected ? cloudflareCard.open : !connected.cloudflare;
         cloudflareSlot.replaceChildren(card);
       }
 
@@ -1124,12 +1147,14 @@
     const setTabMeta = (role, text) => { const node = $(role); if (node) node.textContent = text || ''; };
     const accountsPane = body.querySelector('[data-pane="accounts"]');
     const accountsSlot = $('generalAccountsSlot');
-    const cloudflareSlot = el('div');
+    const cloudflareSlot = el('div', 'cs-slot-contents');
     cloudflareSlot.addEventListener('focusout', flushRouting);
     creds.cloudflareKey.dataset.role = 'cloudflareKey';
     const cliHeading = $('providers').previousElementSibling;
     accountsPane.querySelector('.cs-pane-head').append(cliHeading);
-    accountsSlot.append($('providers'), $('groqAccount'), cloudflareSlot, body.querySelector('.cs-footer'));
+    const apiProviders = el('div', 'cs-providers cs-api-providers');
+    apiProviders.append($('groqAccount'), cloudflareSlot);
+    accountsSlot.append($('providers'), apiProviders, body.querySelector('.cs-footer'));
     const updateAll = document.createElement('button');
     updateAll.type = 'button';
     updateAll.className = 'cs-btn is-small is-primary';
@@ -2320,10 +2345,21 @@
 
     let groqConnected = null;
     function renderGroq(groq) {
-      setTag($('groqTag'), ...(groq.source ? ['ok', 'Connected'] : ['', 'No key']));
+      const ok = Boolean(groq.source);
+      const tag = $('groqTag');
+      tag.textContent = ok ? 'Connected' : 'No key';
+      tag.className = `cs-state ${ok ? 'is-ok' : 'is-warn'}`;
+      const dot = $('groqDot');
+      if (dot) dot.className = `cs-dot ${ok ? 'is-ok' : 'is-warn'}`;
+      const sub = $('groqSub');
+      if (sub) {
+        sub.textContent = ok
+          ? `${groq.masked ? `${groq.masked} · ` : ''}Dictation · Titles · Fallback`
+          : 'Dictation · Titles · Fallback — add free API key';
+      }
       // Open until a key is connected, then folded away; only a change of state moves it, so a manual toggle sticks.
-      if (groqConnected !== Boolean(groq.source)) { groqConnected = Boolean(groq.source); $('groqAccount').open = !groqConnected; }
-      $('groqDesc').textContent = !groq.source ? GROQ_INTRO
+      if (groqConnected !== ok) { groqConnected = ok; $('groqAccount').open = !groqConnected; }
+      $('groqDesc').textContent = !ok ? GROQ_INTRO
         : groq.source === 'env' ? `Connected with ${groq.masked}, from voice-router/.env. Paste a key below to use your own account instead.`
           : `Connected with ${groq.masked}.`;
       $('groqRemove').hidden = groq.source !== 'account';
@@ -3379,6 +3415,140 @@
       renderSkills();
       vscode.postMessage({ type: 'requestSkills' });
     });
+
+    // Universal Liquid Glass dropdown menu for every <select> in Chat Settings:
+    // suppresses the flat native OS popup while keeping the real <select> in the DOM for forms, keyboard, and tests.
+    const selectMenu = document.createElement('div');
+    selectMenu.className = 'cs-dd-menu cs-select-menu';
+    selectMenu.setAttribute('role', 'listbox');
+    selectMenu.hidden = true;
+    document.body.append(selectMenu);
+    let openSelect = null;
+
+    const closeSelectMenu = (refocus = false) => {
+      if (!openSelect) return;
+      const target = openSelect;
+      openSelect = null;
+      target.classList.remove('is-dd-open');
+      selectMenu.hidden = true;
+      selectMenu.classList.remove('is-above');
+      selectMenu.replaceChildren();
+      if (refocus && target.isConnected) target.focus({ preventScroll: true });
+    };
+
+    const openSelectMenu = (select) => {
+      if (!select || select.disabled || select.multiple) return;
+      if (openSelect === select) { closeSelectMenu(true); return; }
+      closeSelectMenu(false);
+      openSelect = select;
+      select.classList.add('is-dd-open');
+      selectMenu.replaceChildren();
+
+      const addOption = (opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cs-dd-option';
+        btn.setAttribute('role', 'option');
+        const selected = opt.selected;
+        btn.classList.toggle('is-selected', selected);
+        btn.setAttribute('aria-selected', String(selected));
+        btn.disabled = opt.disabled;
+        btn.dataset.value = opt.value;
+        btn.innerHTML = `<span class="cs-dd-text"></span>${ICON.check}`;
+        btn.querySelector('.cs-dd-text').textContent = opt.textContent || opt.label || opt.value;
+        btn.addEventListener('click', () => {
+          if (opt.disabled) return;
+          const changed = select.value !== opt.value;
+          select.value = opt.value;
+          closeSelectMenu(true);
+          if (changed) {
+            select.dispatchEvent(new Event('input', { bubbles: true }));
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        });
+        selectMenu.append(btn);
+      };
+
+      for (const child of select.children) {
+        if (child.tagName === 'OPTGROUP') {
+          if (child.label) {
+            const head = document.createElement('div');
+            head.className = 'cs-dd-group';
+            head.textContent = child.label;
+            selectMenu.append(head);
+          }
+          for (const opt of child.children) if (opt.tagName === 'OPTION') addOption(opt);
+        } else if (child.tagName === 'OPTION') {
+          addOption(child);
+        }
+      }
+
+      selectMenu.hidden = false;
+      selectMenu.classList.remove('is-above');
+      const rect = select.getBoundingClientRect();
+      const pad = 8;
+      selectMenu.style.minWidth = `${Math.round(rect.width)}px`;
+      selectMenu.style.maxWidth = `${Math.min(340, window.innerWidth - pad * 2)}px`;
+      const mRect = selectMenu.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom - pad;
+      const spaceAbove = rect.top - pad;
+      const placeAbove = spaceBelow < Math.min(mRect.height, 260) && spaceAbove > spaceBelow;
+      let left = rect.left;
+      if (left + mRect.width > window.innerWidth - pad) left = Math.max(pad, rect.right - mRect.width);
+      const top = placeAbove ? Math.max(pad, rect.top - Math.min(mRect.height, 260) - 6) : Math.min(window.innerHeight - pad - 40, rect.bottom + 6);
+      selectMenu.style.left = `${Math.round(left)}px`;
+      selectMenu.style.top = `${Math.round(top)}px`;
+      selectMenu.classList.toggle('is-above', placeAbove);
+      const active = selectMenu.querySelector('.cs-dd-option.is-selected') || selectMenu.querySelector('.cs-dd-option:not(:disabled)');
+      active?.focus({ preventScroll: true });
+      active?.scrollIntoView({ block: 'nearest' });
+    };
+
+    body.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      const select = event.target.closest?.('select');
+      if (!select || select.disabled || select.multiple) return;
+      event.preventDefault();
+      select.focus({ preventScroll: true });
+      openSelectMenu(select);
+    });
+    body.addEventListener('keydown', (event) => {
+      const select = event.target.closest?.('select');
+      if (!select || select.disabled || select.multiple) return;
+      if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
+        event.preventDefault();
+        openSelectMenu(select);
+      }
+    });
+    selectMenu.addEventListener('keydown', (event) => {
+      const options = [...selectMenu.querySelectorAll('.cs-dd-option:not(:disabled)')];
+      if (!options.length) return;
+      const idx = options.indexOf(document.activeElement);
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        event.preventDefault();
+        closeSelectMenu(true);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        options[(idx + 1 + options.length) % options.length].focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        options[(idx - 1 + options.length) % options.length].focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        options[0].focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        options[options.length - 1].focus();
+      }
+    });
+    document.addEventListener('mousedown', (event) => {
+      if (!openSelect) return;
+      if (selectMenu.contains(event.target) || openSelect.contains(event.target)) return;
+      closeSelectMenu(false);
+    });
+    window.addEventListener('resize', () => closeSelectMenu(false));
+    window.addEventListener('blur', () => closeSelectMenu(false));
+    body.addEventListener('scroll', () => closeSelectMenu(false), true);
 
     showTab('accounts');
     return { fleet, resets, cliStatus, cliConnections, showTab, voice, micDevices, projectIcons, skills, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,

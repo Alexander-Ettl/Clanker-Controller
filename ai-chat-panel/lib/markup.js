@@ -6,13 +6,24 @@
 const fs = require('node:fs');
 
 const SUFFIX = '.markup.json';
-const MAX_ITEMS = 400, MAX_POINTS = 2000, MAX_TEXT = 200, MAX_GROUPS = 12;
+const MAX_ITEMS = 400, MAX_POINTS = 2000, MAX_TEXT = 600, MAX_GROUPS = 12;
 const COLORS = { '#ff3b30': 'red', '#ffd60a': 'yellow', '#30d158': 'green', '#0a84ff': 'blue', '#ffffff': 'white', '#000000': 'black' };
-const KINDS = new Set(['pen', 'highlight', 'text']);
+const KINDS = new Set(['pen', 'highlight', 'arrow', 'rect', 'ellipse', 'text']);
 
 const sidecarPath = (file) => `${file}${SUFFIX}`;
 const isSidecar = (name) => name.endsWith(SUFFIX);
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
+
+function cleanCanvas(raw, width, height) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const left = Math.round(Number(raw.left)), top = Math.round(Number(raw.top));
+  const right = Math.round(Number(raw.right)), bottom = Math.round(Number(raw.bottom));
+  if (![left, top, right, bottom].every(finite)) return undefined;
+  if (!(left <= 0 && top <= 0 && right >= width && bottom >= height)) return undefined;
+  if (right - left > 40000 || bottom - top > 40000) return undefined;
+  if (left === 0 && top === 0 && right === width && bottom === height) return undefined;
+  return { left, top, right, bottom };
+}
 
 function cleanCad(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -58,20 +69,21 @@ function cleanMarkup(raw) {
   const rawPage = Number(raw?.page);
   const page = Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 10000 ? rawPage : undefined;
   const cad = cleanCad(raw?.cad);
+  const canvas = cleanCanvas(raw?.canvas, width, height);
   const items = [];
   for (const item of Array.isArray(raw.items) ? raw.items.slice(0, MAX_ITEMS) : []) {
     if (!KINDS.has(item?.kind)) continue;
     const color = typeof item.color === 'string' && /^#[0-9a-f]{6}$/i.test(item.color) ? item.color.toLowerCase() : '#ff3b30';
     const size = finite(item.size) ? Math.min(Math.max(item.size, 1), 2000) : 8;
     if (item.kind === 'text') {
-      const text = String(item.text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+      const text = String(item.text ?? '').replace(/\r\n?/g, '\n').split('\n').slice(0, 12).map((l) => l.replace(/[ \t]+/g, ' ').trimEnd()).join('\n').replace(/^\n+|\n+$/g, '').slice(0, MAX_TEXT);
       if (text && finite(item.x) && finite(item.y)) items.push({ kind: 'text', color, size, x: item.x, y: item.y, text });
     } else {
       const points = (Array.isArray(item.points) ? item.points.slice(0, MAX_POINTS) : []).filter((p) => Array.isArray(p) && finite(p[0]) && finite(p[1])).map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
       if (points.length) items.push({ kind: item.kind, color, size, points });
     }
   }
-  return { version: 1, width, height, ...(page ? { page } : {}), ...(cad ? { cad } : {}), items };
+  return { version: 1, width, height, ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), items };
 }
 
 function readMarkup(file) {
@@ -88,10 +100,13 @@ function writeMarkup(file, original, raw) {
   return { ...clean, original };
 }
 
-function bounds(item, width, height) {
+function bounds(item, width) {
   if (item.kind === 'text') {
-    const w = Math.min(item.text.length * item.size * 0.55, width - item.x);
-    return { x0: item.x, y0: item.y, x1: item.x + Math.max(w, item.size), y1: item.y + item.size * 1.2 };
+    const lines = String(item.text).split('\n');
+    const longest = Math.max(1, ...lines.map((l) => l.length));
+    const estW = Math.max(longest * item.size * 0.55, item.size);
+    const w = item.x >= 0 && item.x < width ? Math.min(estW, Math.max(item.size, width - item.x)) : estW;
+    return { x0: item.x, y0: item.y, x1: item.x + w, y1: item.y + lines.length * item.size * 1.25 };
   }
   const xs = item.points.map((p) => p[0]), ys = item.points.map((p) => p[1]), pad = item.size / 2;
   return { x0: Math.min(...xs) - pad, y0: Math.min(...ys) - pad, x1: Math.max(...xs) + pad, y1: Math.max(...ys) + pad };
@@ -100,27 +115,32 @@ const touching = (a, b, gap) => a.x0 - gap <= b.x1 && b.x0 - gap <= a.x1 && a.y0
 
 function place(box, width, height) {
   const cx = (box.x0 + box.x1) / 2 / width, cy = (box.y0 + box.y1) / 2 / height;
+  if (cy < 0) return cx < 0 ? 'above and left of the image' : cx > 1 ? 'above and right of the image' : 'above the image';
+  if (cy > 1) return cx < 0 ? 'below and left of the image' : cx > 1 ? 'below and right of the image' : 'below the image';
+  if (cx < 0) return 'left of the image';
+  if (cx > 1) return 'right of the image';
   const row = cy < 1 / 3 ? 'upper' : cy > 2 / 3 ? 'lower' : 'middle', col = cx < 1 / 3 ? 'left' : cx > 2 / 3 ? 'right' : 'center';
   if (row === 'middle' && col === 'center') return 'center';
   if (row === 'middle') return col;
   return col === 'center' ? `${row} middle` : `${row} ${col}`;
 }
 
-/** Marks of one kind and colour that touch or overlap are one region. Text stays separate: its words matter. */
+const MERGEABLE_KINDS = new Set(['pen', 'highlight']);
+/** Marks of one kind and colour that touch or overlap are one region. Text and geometric shapes stay separate. */
 function regions(markup) {
   const { width, height } = markup, gap = Math.max(width, height) * 0.03, out = [];
   for (const item of markup.items) {
     const box = bounds(item, width, height);
-    const found = item.kind === 'text' ? null : out.find((r) => r.kind === item.kind && r.color === item.color && touching(r.box, box, gap));
+    const found = !MERGEABLE_KINDS.has(item.kind) ? null : out.find((r) => r.kind === item.kind && r.color === item.color && touching(r.box, box, gap));
     if (found) {
       found.box = { x0: Math.min(found.box.x0, box.x0), y0: Math.min(found.box.y0, box.y0), x1: Math.max(found.box.x1, box.x1), y1: Math.max(found.box.y1, box.y1) };
       found.count++;
-    } else out.push({ kind: item.kind, color: item.color, box, count: 1, text: item.text });
+    } else out.push({ kind: item.kind, color: item.color, box, count: 1, text: item.text, points: item.points });
   }
   // Two regions can grow into each other after merging; one more pass keeps the list short.
   for (let i = 0; i < out.length; i++) for (let j = out.length - 1; j > i; j--) {
     const a = out[i], b = out[j];
-    if (a.kind !== 'text' && a.kind === b.kind && a.color === b.color && touching(a.box, b.box, gap)) {
+    if (MERGEABLE_KINDS.has(a.kind) && a.kind === b.kind && a.color === b.color && touching(a.box, b.box, gap)) {
       a.box = { x0: Math.min(a.box.x0, b.box.x0), y0: Math.min(a.box.y0, b.box.y0), x1: Math.max(a.box.x1, b.box.x1), y1: Math.max(a.box.y1, b.box.y1) };
       a.count += b.count; out.splice(j, 1);
     }
@@ -134,8 +154,21 @@ function describeRegions(markup) {
   const { width, height } = markup;
   const list = regions(markup).sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0);
   const lines = list.slice(0, MAX_GROUPS).map((r, i) => {
-    const colour = COLORS[r.color] || r.color, area = `x ${pct(r.box.x0, width)}-${pct(r.box.x1, width)}%, y ${pct(r.box.y0, height)}-${pct(r.box.y1, height)}% (${place(r.box, width, height)})`;
-    if (r.kind === 'text') return `${i + 1}. text "${r.text}" in ${colour} at ${area}`;
+    const colour = COLORS[r.color] || r.color;
+    const outside = r.box.x1 <= 0 || r.box.y1 <= 0 || r.box.x0 >= width || r.box.y0 >= height;
+    const area = outside
+      ? `${place(r.box, width, height)} (extended canvas)`
+      : `x ${pct(r.box.x0, width)}-${pct(r.box.x1, width)}%, y ${pct(r.box.y0, height)}-${pct(r.box.y1, height)}% (${place(r.box, width, height)})`;
+    if (r.kind === 'text') return `${i + 1}. text "${String(r.text).replace(/\n+/g, ' / ')}" in ${colour} at ${area}`;
+    if (r.kind === 'arrow') {
+      const tip = r.points?.at(-1);
+      const tipNote = tip && tip[0] >= 0 && tip[0] <= width && tip[1] >= 0 && tip[1] <= height
+        ? `pointing to x ${pct(tip[0], width)}%, y ${pct(tip[1], height)}%`
+        : `around ${area}`;
+      return `${i + 1}. ${colour} arrow ${tipNote}`;
+    }
+    if (r.kind === 'rect') return `${i + 1}. ${colour} rectangle around ${area}`;
+    if (r.kind === 'ellipse') return `${i + 1}. ${colour} circle/oval around ${area}`;
     return `${i + 1}. ${colour} ${r.kind === 'highlight' ? 'highlighter over' : 'pen marks around'} ${area}`;
   });
   if (list.length > MAX_GROUPS) lines.push(`…and ${list.length - MAX_GROUPS} more marked regions.`);

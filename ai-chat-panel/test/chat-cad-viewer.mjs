@@ -205,7 +205,7 @@ try {
       count: btns.length,
       nonEmptyText: btns.filter((b) => b.textContent.trim().length > 0).map((b) => b.textContent.trim()),
       missingTitle: btns.filter((b) => !b.title?.trim()).length,
-      leftHidden: card.querySelector('.cad-hud > .cad-hud-group:first-child')?.hidden === true,
+      leftHidden: card.querySelector('.cad-hud-left > .cad-hud-seg')?.hidden === true,
     };
   });
   assert.ok(hudCheck.count >= 6, '3D icon HUD buttons present');

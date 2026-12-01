@@ -1,4 +1,4 @@
-// Detail level 3: the current stretch of steps is one strip (chevron, count, facts, one bar per step) that folds its cards.
+// Detail level 3: the current stretch of steps is one strip (chevron, count, facts) that folds its cards.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
@@ -33,8 +33,8 @@ try {
     const strip = page.locator('.step-strip');
     assert.equal(await strip.count(), 1);
     assert.equal(await strip.locator('.step-count').textContent(), '8 steps');
-    assert.match(await strip.locator('.step-facts').textContent(), /^5 commands · 1 failed · 28s$/);
-    assert.deepEqual(await strip.locator('.step-bars > i').evaluateAll((els) => els.map((el) => el.className)), ['ok', 'ok', 'ok', 'ok', 'bad', 'ok', 'ok', 'run']);
+    assert.equal(await strip.locator('.step-facts').textContent(), '1 failed');
+    assert.equal(await page.locator('.step-bars').count(), 0, 'step bars are removed');
     assert.equal(await page.locator('.tool-card:visible').count(), 1, 'closed, only the running step shows');
     await page.locator('.turn').last().screenshot({ path: `${out}/step-strip-closed-${theme}.png` });
     await strip.click();
@@ -44,17 +44,16 @@ try {
     await page.locator('.turn').last().screenshot({ path: `${out}/step-strip-open-${theme}.png` });
     await send(page, { type: 'tool_end', toolId: 'live', output: 'ok', durationMs: 3000, agent: 'claude' });
     await page.waitForTimeout(200);
-    assert.deepEqual(await strip.locator('.step-bars > i').evaluateAll((els) => els.slice(-1).map((el) => el.className)), ['ok'], 'a finished step stops pulsing');
     await send(page, { type: 'thought', text: 'Now reading the failure.', agent: 'claude' });
     await page.waitForTimeout(400);
     assert.equal(await page.locator('.step-strip').count(), 0, 'a new thought retires the strip');
     const bundle = page.locator('.turn > .work-summary').first();
     assert.match(await bundle.locator('> summary .step-facts').textContent(), /1 failed/, 'the folded row keeps the facts');
-    assert.equal(await bundle.locator('> summary .step-bars > i').count(), 8);
+    assert.equal(await bundle.locator('> summary .step-bars').count(), 0, 'folded row has no step bars');
     await page.locator('.turn').last().screenshot({ path: `${out}/step-strip-folded-${theme}.png` });
     await page.evaluate(() => window.setClankerDetailLevel(4));
     await page.waitForTimeout(200);
-    assert.equal(await page.locator('.step-strip:visible, .step-bars:visible').count(), 0, 'other levels keep the plain cards');
+    assert.equal(await page.locator('.step-strip:visible').count(), 0, 'other levels keep the plain cards');
     assert.deepEqual(problems, []);
     await page.close();
   }

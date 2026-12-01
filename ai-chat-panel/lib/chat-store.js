@@ -82,6 +82,11 @@ function readChat(file, recovery) {
   return recovery ? recovery.read(file, validateChat(file)) : parseChat(fs.readFileSync(file));
 }
 
+/** @param {string} file @param {import('./chat-recovery').ChatRecovery} [recovery] @returns {Promise<Chat>} */
+async function readChatAsync(file, recovery) {
+  return recovery ? recovery.readAsync(file, validateChat(file)) : parseChat(await fs.promises.readFile(file));
+}
+
 /** @param {string} file */
 function validateChat(file) {
   return (/** @type {Buffer} */ bytes) => {
@@ -98,7 +103,9 @@ function validateChat(file) {
 const BACKUP_EVERY_MS = 15000;
 const CHECKPOINT_MS = 250;
 const HEAD_MAX_AGE_MS = 60000; // the cached history is rebuilt at least this often, a bound on any staleness
-const SUMMARY_SCHEMA = 1; // bump when the shape of a cached summary changes, so an older index is ignored
+const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-chat usage never hoards RAM
+const HEAD_MAX_BYTES = 24 * 1024 * 1024;
+const SUMMARY_SCHEMA = 2; // bump when the shape of a cached summary changes, so an older index is ignored
 const INDEX_WRITE_DELAY_MS = 2000;
 const MESSAGES_TOKEN = `__clanker_messages_${crypto.randomUUID()}__`;
 /** @param {string} file @param {string} temporary @param {CommitOptions} [options] */
@@ -380,6 +387,25 @@ class ChatStore {
     }
   }
 
+  /** @param {string} file @returns {Promise<{ chat: Chat, recovered: boolean } | null>} */
+  async readSnapshotAsync(file) {
+    if (this.recovery?.deleted(file)) return null;
+    try { return { chat: await readChatAsync(file, this.recovery), recovered: false }; } catch {
+      if (this.recovery) {
+        try {
+          const restored = this.recovery.restore(file, validateChat(file));
+          if (restored) {
+            require('./log.js').info('chat recovery', 'Restored chat snapshot', path.basename(file));
+            return { chat: restored, recovered: true };
+          }
+        } catch (error) {
+          if (codeOf(error) !== 'ENOENT') require('./log.js').error('chat recovery', 'Could not restore chat:', error);
+        }
+      }
+      try { return { chat: await readChatAsync(file + '.bak', this.recovery), recovered: true }; } catch { return null; }
+    }
+  }
+
   /** @param {Chat} chat @returns {Chat} */
   save(chat) {
     /** @type {Chat} */
@@ -435,9 +461,11 @@ class ChatStore {
       const trusted = this.stamps.get(file) || null;
       const text = this.serialise(clean, settled);
       if (await writeChatAsync(file, text, () => this.writes.get(id) === write, { trusted, recovery: this.recovery })) {
-        this.stamps.set(file, snapshotStamp(file));
+        const nextStamp = snapshotStamp(file);
+        this.stamps.set(file, nextStamp);
         this.recovery?.enqueue(file, validateChat(file), { checkpoint: true });
-        this.outputs.release(clean); this.summaries.delete(file);
+        this.outputs.release(clean);
+        this.cacheSummary(file, clean, nextStamp);
         this.writeCost.set(id, Math.min(2000, Math.round((Date.now() - started) * 1.5)));
       }
     })().catch(error => {
@@ -458,7 +486,16 @@ class ChatStore {
     let head = this.heads.get(chat.id);
     if (!head || head.count !== settled || head.first !== messages[0] || head.last !== messages[settled - 1] || Date.now() - head.at > HEAD_MAX_AGE_MS) {
       const encoded = this.outputs.encode({ ...chat, messages: messages.slice(0, settled) }).messages;
-      head = { count: settled, first: messages[0], last: messages[settled - 1], at: Date.now(), bytes: Buffer.from(encoded.map(message => JSON.stringify(message)).join(','), 'utf8') };
+      const bytes = Buffer.from(encoded.map(message => JSON.stringify(message)).join(','), 'utf8');
+      head = { count: settled, first: messages[0], last: messages[settled - 1], at: Date.now(), bytes };
+      this.heads.delete(chat.id);
+      if (bytes.length <= HEAD_MAX_BYTES) {
+        this.heads.set(chat.id, head);
+        this.pruneHeads();
+      }
+    } else {
+      // Refresh LRU order.
+      this.heads.delete(chat.id);
       this.heads.set(chat.id, head);
     }
     const tail = this.outputs.encode({ ...chat, messages: messages.slice(settled) });
@@ -480,6 +517,32 @@ class ChatStore {
     const file = this.fileFor(id);
     this.paths.set(id, file);
     return file;
+  }
+
+  /** File stamp (primary + .bak) and primary byte size for freshness/budget checks without reading the file. @param {string} id */
+  fileMeta(id) {
+    const file = this.cachedFile(id);
+    let bytes = 0;
+    try { bytes = fs.statSync(file).size; } catch { /* missing */ }
+    return { file, stamp: snapshotStamp(file), bytes };
+  }
+
+  /** Keeps cached serialised head buffers within count and byte budgets. */
+  pruneHeads() {
+    let total = 0;
+    for (const entry of this.heads.values()) total += entry.bytes.length;
+    while (this.heads.size > HEAD_MAX_ENTRIES || (total > HEAD_MAX_BYTES && this.heads.size > 1)) {
+      const oldest = this.heads.keys().next().value;
+      if (oldest === undefined) break;
+      total -= this.heads.get(oldest)?.bytes.length || 0;
+      this.heads.delete(oldest);
+    }
+  }
+
+  /** Releases regenerable in-memory buffers (settled heads and tool-output cache) under memory pressure. */
+  trimMemory() {
+    this.heads.clear();
+    this.outputs.clearCache();
   }
 
   /** @param {string} id */
@@ -515,6 +578,13 @@ class ChatStore {
       messageCount: messages.filter(message => message.role === 'user' || message.role === 'assistant').length,
       hasTypedMessage: Boolean(chat.textEntered || chat.draft?.length || chat.draftAttachments?.length),
       empty: messages.length === 0 && !chat.turnQueue?.turns?.length,
+      ...(chat.forkedFrom ? { forkedFrom: chat.forkedFrom } : {}),
+      ...(Number.isInteger(chat.forkedAtIndex) ? { forkedAtIndex: chat.forkedAtIndex } : {}),
+      ...(chat.forkedAtCommit ? { forkedAtCommit: chat.forkedAtCommit } : {}),
+      ...(chat.gitBranch ? { gitBranch: chat.gitBranch } : {}),
+      ...(chat.gitCommit ? { gitCommit: chat.gitCommit } : {}),
+      ...(chat.worktree?.branch ? { worktreeBranch: chat.worktree.branch } : {}),
+      ...(chat.worktree?.path ? { worktreePath: chat.worktree.path } : {}),
     };
     const files = [...new Set(messages.filter(message => message.role === 'tool' && typeof message.event?.file === 'string').map(message => String(message.event?.file)).reverse())];
     const cached = { stamp, summary, files };
@@ -556,12 +626,27 @@ class ChatStore {
 
   /** @param {string} id @returns {Chat | null} */
   load(id) {
-    const file = this.fileFor(id);
+    const file = this.cachedFile(id);
     try {
       const chat = this.readSnapshot(file);
       if (!chat) return null;
       this.recovery?.restoreAssets(chat);
       return this.outputs.decode(chat);
+    } catch { return null; }
+  }
+
+  /**
+   * Non-blocking chat load for interactive chat switching: reads and verifies the snapshot asynchronously
+   * so the extension host stays responsive while a large chat loads from disk.
+   * @param {string} id @returns {Promise<Chat | null>}
+   */
+  async loadAsync(id) {
+    const file = this.cachedFile(id);
+    try {
+      const result = await this.readSnapshotAsync(file);
+      if (!result?.chat) return null;
+      if (result.recovered) this.recovery?.restoreAssets(result.chat);
+      return this.outputs.decode(result.chat);
     } catch { return null; }
   }
 

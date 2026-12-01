@@ -51,6 +51,12 @@ export interface Chat {
   updatedAt?: string;
   lastRunAt?: string;
   projectId?: string | null;
+  forkedFrom?: string | null;
+  forkedAtIndex?: number | null;
+  forkedAtCommit?: string | null;
+  gitBranch?: string | null;
+  gitCommit?: string | null;
+  worktree?: { path: string; branch: string; base?: string; baseCommit?: string; repoRoot?: string; createdAt?: string } | null;
   draft?: string;
   draftAttachments?: string[];
   textEntered?: boolean;
@@ -75,5 +81,12 @@ export interface ChatSummary {
   models: string[];
   latestAgent: string | null;
   messageCount: number;
+  forkedFrom?: string | null;
+  forkedAtIndex?: number | null;
+  forkedAtCommit?: string | null;
+  gitBranch?: string | null;
+  gitCommit?: string | null;
+  worktreeBranch?: string | null;
+  worktreePath?: string | null;
   [key: string]: unknown;
 }

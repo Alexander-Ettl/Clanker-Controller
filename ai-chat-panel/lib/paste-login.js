@@ -23,7 +23,15 @@ function pasteLogin({ file, args, env = process.env, cwd, openUrl, askCode, link
       if (finished) return;
       finished = true;
       clearTimeout(linkTimer); clearTimeout(overall);
-      if (child.exitCode === null && !child.killed) child.kill();
+      if (child.exitCode === null && !child.killed) {
+        try { child.kill(); } catch { /* already gone */ }
+        const forceKill = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            try { child.kill('SIGKILL'); } catch { /* already gone */ }
+          }
+        }, 2000);
+        forceKill.unref?.();
+      }
       resolve(result);
     };
     const failure = () => (FAILURE_RE.exec(output)?.[0] || output.trim().split(/\r?\n/).filter(Boolean).at(-1) || 'The sign-in did not finish.').trim().slice(0, 300);

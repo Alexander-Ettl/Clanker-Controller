@@ -581,7 +581,11 @@ export const scenarios = [
     let text = 'A long prompt about glass panels and their layers. '.repeat(22) + 'UNIQUE_END_OF_PROMPT';
     await input.fill(text); await input.press('Enter');
     const initial = await page.evaluate(() => window.sent.findLast(m => m.type === 'queueTurn').turn);
-    const edit = () => page.locator(`[data-id="${initial.id}"]`).getByRole('button', { name: 'Move back into the composer' }).click();
+    const edit = async () => {
+      const row = page.locator(`[data-id="${initial.id}"]`);
+      await row.hover();
+      await row.getByRole('button', { name: 'Move back into the composer' }).click();
+    };
     let previous = initial;
     for (let i = 0; i < 3; i++) {
       await edit();
@@ -875,6 +879,7 @@ export const scenarios = [
       post({ type: 'quotas', quotas: { codex: { remaining: 75, resetsAt: Date.now() / 1000 + 3600 } } });
       post({ type: 'schedulerQueue', queue: [{ id: 'sched-later', chatId: 'unschedule-edit-chat', model: 'codex', modelId: 'gpt-6.1-sol-high', prompt: 'Run after removing schedule', status: 'pending', dispatchTrigger: 'fixed-time', dispatchTime: when, attachments: [] }] });
     }, dispatchTime);
+    await page.locator('.turn-queue-item').first().hover();
     await page.getByRole('button', { name: 'Move back into the composer', exact: true }).click();
     await page.evaluate((when) => window.dispatchEvent(new MessageEvent('message', { data: {
       type: 'restoreScheduledDraft', taskId: 'sched-later', text: 'Run after removing schedule', modelId: 'gpt-6.1-sol-high', files: [],

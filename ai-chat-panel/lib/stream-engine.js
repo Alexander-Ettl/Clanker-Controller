@@ -53,7 +53,8 @@ function transientCodexError(message, info) {
 const FIRST_OUTPUT_TIMEOUT_MS = 30000;
 // Keep a warm `agy` stream-json process alive between turns to skip cold startup and keep
 // subagents/background tasks intact, then release it after idle inactivity to protect RAM.
-const AGY_IDLE_MS = 10 * 60 * 1000;
+const AGY_IDLE_MS = 3 * 60 * 1000;
+const CODEX_IDLE_MS = 5 * 60 * 1000;
 const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 function isInsideDir(target, root) {
@@ -780,7 +781,7 @@ class StreamEngine extends EventEmitter {
    * question cards to be answered. The scheduler's unattended engine keeps
    * it off (auto mode, never blocks on a click).
    */
-  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, agyIdleMs = AGY_IDLE_MS, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyHome = undefined } = {}) {
+  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyHome = undefined } = {}) {
     super();
     this.agyLimit = null; // the quota failure this process reported on stderr
     this.limitShown = false; // ... and whether the reply already says so
@@ -788,10 +789,15 @@ class StreamEngine extends EventEmitter {
     this.attachmentsDir = attachmentsDir || null;
     this.keepAgyWarm = keepAgyWarm !== false;
     this.agyIdleMs = Number.isFinite(agyIdleMs) ? agyIdleMs : AGY_IDLE_MS;
+    this.codexIdleMs = Number.isFinite(codexIdleMs) ? codexIdleMs : CODEX_IDLE_MS;
+    this.wrapSpawn = wrapSpawn;
+    this.stopScope = stopScope;
     this.spawn = spawnImpl;
     this.locate = locateImpl;
     this.warmAgy = null; // persistent agy stream-json process reused across turns
     this.warmAgyTimer = null; // idle TTL timer that closes warmAgy to save RAM
+    this.codexIdleTimer = null; // idle TTL timer that closes codexServer to save RAM
+    this.lastWarmAt = 0;
     this.bridgeAgents = new (require('./bridge-agents').BridgeAgents)(chatId, event => this.emit('event', event));
     this.chatEnv = chatId ? { CLANKER_CHAT_ID: chatId } : {};
     this.bridgeTimer = setInterval(() => this.bridgeAgents.poll(this.cwd), 2000);
@@ -977,17 +983,27 @@ class StreamEngine extends EventEmitter {
 
   getCodexServer(profile = { id: accountId('codex'), env: accountEnv('codex') }) {
     const active = profile.id;
+    clearTimeout(this.codexIdleTimer);
+    this.codexIdleTimer = null;
     if (this.codexServer && this.codexServerAccount === active) return this.codexServer;
     const previous = this.codexServer;
     this.codexServer = null;
     this.codexThreadId = null;
     previous?.dispose();
-    const server = this.codexServerFactory({ cwd: this.cwd, env: prepareCliEnv({ ...process.env, ...this.chatEnv, ...profile.env }) });
+    const server = this.codexServerFactory({
+      cwd: this.cwd,
+      env: prepareCliEnv({ ...process.env, ...this.chatEnv, ...profile.env }),
+      wrapSpawn: this.wrapSpawn,
+      stopScope: this.stopScope,
+      killTree: (child) => killTree(child, execFile, { stopScope: this.stopScope }),
+    });
     server.on('notification', (message) => { if (this.codexServer === server) this.handleCodexNotification(message); });
     server.on('request', (message) => { if (this.codexServer === server) this.handleCodexRequest(message); });
     server.on('diagnostic', (text) => this.emit('diagnostic', { agent: 'codex', text, timestamp: new Date().toISOString() }));
     server.on('close', (error) => {
       if (this.codexServer !== server) return;
+      clearTimeout(this.codexIdleTimer);
+      this.codexIdleTimer = null;
       this.codexServer = null;
       this.codexServerAccount = null;
       this.codexThreadId = null;
@@ -996,6 +1012,31 @@ class StreamEngine extends EventEmitter {
     this.codexServer = server;
     this.codexServerAccount = active;
     return server;
+  }
+
+  armCodexIdle(server = this.codexServer) {
+    if (!server || this.codexServer !== server || this.codexActive) return;
+    this.lastWarmAt = Date.now();
+    clearTimeout(this.codexIdleTimer);
+    this.codexIdleTimer = null;
+    if (!(this.codexIdleMs > 0)) return;
+    this.codexIdleTimer = setTimeout(() => {
+      if (this.codexServer === server && !this.codexActive) this.closeIdleCodex(server);
+    }, this.codexIdleMs);
+    this.codexIdleTimer.unref?.();
+  }
+
+  closeIdleCodex(server = this.codexServer) {
+    if (!server || this.codexActive) return false;
+    if (this.codexServer === server) {
+      clearTimeout(this.codexIdleTimer);
+      this.codexIdleTimer = null;
+      this.codexServer = null;
+      this.codexServerAccount = null;
+      this.codexThreadId = null;
+    }
+    server.dispose();
+    return true;
   }
 
   resetCodexTurn(turn) {
@@ -1263,6 +1304,7 @@ class StreamEngine extends EventEmitter {
     this.codexActive = false;
     this.codexAcceptEvents = false;
     this.codexTurnId = null;
+    this.armCodexIdle(this.codexServer);
     this.consumeLine(JSON.stringify({ __appServer: true, method: 'turn/completed', params: { turn: { id: completedTurnId } } }), 'codex');
   }
   // ---------- Live mode: Claude Code Remote Control, headless ----------
@@ -1369,7 +1411,10 @@ class StreamEngine extends EventEmitter {
     // A shell would split the name at its spaces: only the prompt travels safely there (over stdin).
     if (useShell) { const at = spec.args.indexOf('--name'); if (at >= 0) spec.args.splice(at, 2); }
     const isCompacting = Boolean(compact || autoCompact);
-    const child = this.spawn(shim ? shim.command : useShell ? `"${spec.command}"` : spec.command, shim ? [...shim.args, ...spec.args] : spec.args, {
+    const rawCommand = shim ? shim.command : useShell ? `"${spec.command}"` : spec.command;
+    const rawArgs = shim ? [...shim.args, ...spec.args] : spec.args;
+    const wrapped = (!useShell && this.wrapSpawn) ? this.wrapSpawn(rawCommand, rawArgs, { label: agent }) : { command: rawCommand, args: rawArgs, scopeUnit: null };
+    const child = this.spawn(wrapped.command, wrapped.args, {
       cwd: this.cwd,
       windowsHide: true,
       shell: useShell,
@@ -1391,6 +1436,7 @@ class StreamEngine extends EventEmitter {
       }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    if (wrapped.scopeUnit) child._clankerScopeUnit = wrapped.scopeUnit;
     this.child = child;
     child.permissionMode = this.effectivePermissionMode(agent, permissionMode);
     if (live) { child.live = true; child.turnCompleted = true; this.live = child; } // idle until a message arrives
@@ -1550,6 +1596,7 @@ class StreamEngine extends EventEmitter {
   /** Starts the idle TTL timer after a warm agy turn completes so inactive chats release RAM automatically. */
   armWarmAgyIdle(child) {
     if (!child || this.warmAgy !== child) return;
+    this.lastWarmAt = Date.now();
     clearTimeout(this.warmAgyTimer);
     this.warmAgyTimer = null;
     if (!(this.agyIdleMs > 0)) return;
@@ -1559,12 +1606,32 @@ class StreamEngine extends EventEmitter {
     this.warmAgyTimer.unref?.();
   }
 
-  /** Memory is short: closes a warm agy that is waiting between turns (the next turn cold-starts). True when one closed. */
+  /** True when this engine holds an idle warm agy or Codex app-server process between turns. */
+  hasIdleWarm() {
+    return Boolean((this.warmAgy && this.warmAgy.turnCompleted) || (this.codexServer && !this.codexActive));
+  }
+
+  /** Active child process pids tracked by this engine (for memory-guard tracking). */
+  activeChildPids() {
+    const pids = new Set();
+    for (const child of [this.child, this.warmAgy, this.live, this.codexServer?.child]) {
+      if (child && child.pid > 1 && child.exitCode === null && child.signalCode === null) pids.add(child.pid);
+    }
+    return [...pids];
+  }
+
+  /** Memory is short: closes any idle warm agy or Codex app-server waiting between turns. True when at least one closed. */
   releaseIdleWarm() {
+    let closed = false;
     const child = this.warmAgy;
-    if (!child || !child.turnCompleted) return false;
-    this.closeWarmAgy(child);
-    return true;
+    if (child && child.turnCompleted) {
+      this.closeWarmAgy(child);
+      closed = true;
+    }
+    if (this.codexServer && !this.codexActive) {
+      if (this.closeIdleCodex(this.codexServer)) closed = true;
+    }
+    return closed;
   }
 
   /** Closes the warm agy process gracefully via stdin EOF (or kills immediately on cancel/dispose). */
@@ -1579,8 +1646,9 @@ class StreamEngine extends EventEmitter {
     }
     if (this.child === child && child.turnCompleted) this.child = null;
     try { child.stdin?.end(); } catch { /* already gone */ }
-    if (immediate) killTree(child);
-    else setTimeout(() => killTree(child), 3000).unref?.();
+    const opts = { stopScope: this.stopScope };
+    if (immediate) killTree(child, execFile, opts);
+    else setTimeout(() => killTree(child, execFile, opts), 3000).unref?.();
   }
 
   /** A panel turn into the live process: same message shape a fresh process would get. */
@@ -2261,19 +2329,22 @@ class StreamEngine extends EventEmitter {
     if (this.warmAgy && this.warmAgy !== this.child) this.closeWarmAgy(this.warmAgy, { immediate: true });
     if (this.child && this.child === this.warmAgy) { clearTimeout(this.warmAgyTimer); this.warmAgyTimer = null; this.warmAgy = null; }
     clearTimeout(this.child?.watchdog);
-    killTree(this.child);
+    killTree(this.child, execFile, { stopScope: this.stopScope });
     this.child = null;
   }
 
   /** Extension shutdown: the live process goes too. */
   dispose() {
     clearInterval(this.bridgeTimer);
+    clearTimeout(this.codexIdleTimer);
+    this.codexIdleTimer = null;
     this.cancel();
     this.closeWarmAgy(this.warmAgy, { immediate: true });
-    if (this.live) killTree(this.live);
+    if (this.live) killTree(this.live, execFile, { stopScope: this.stopScope });
     this.live = null;
     this.codexServer?.dispose();
     this.codexServer = null;
+    this.codexServerAccount = null;
     this.codexThreadId = null;
   }
 
@@ -2320,17 +2391,31 @@ class StreamEngine extends EventEmitter {
  * pipe \x03 is just a byte (Windows only raises CTRL_C_EVENT for a console),
  * and interactive Claude would read it as a malformed stream-json line.
  */
-function killTree(child, execFileImpl = execFile, { platform = process.platform, descendants = descendantPids, signal = process.kill.bind(process) } = {}) {
+function killTree(child, execFileImpl = execFile, { platform = process.platform, descendants = descendantPids, signal = process.kill.bind(process), stopScope = null, sigkillDelayMs = 2000 } = {}) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   if (platform === 'win32' && child.pid) {
     execFileImpl('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (error) => { if (error) child.kill(); });
     return;
+  }
+  // Linux systemd scope: stopping the scope reaps the entire cgroup, including any detached/re-parented orphans.
+  if (platform === 'linux' && child._clankerScopeUnit) {
+    if (stopScope) { try { stopScope(child._clankerScopeUnit); } catch { /* best effort */ } }
+    else { try { execFileImpl('systemctl', ['--user', 'stop', '--no-block', child._clankerScopeUnit], { timeout: 5000 }, () => {}); } catch { /* best effort */ } }
   }
   // Linux and macOS: SIGTERM reaches only the CLI itself, and a tool it started (a build, a dev server) would carry on
   // with nobody listening. Collect the tree first, since children are re-parented once their parent is gone.
   const children = child.pid ? descendants(child.pid) : [];
   child.kill();
   for (const pid of children.reverse()) { try { signal(pid, 'SIGTERM'); } catch { /* already gone */ } }
+  if (sigkillDelayMs > 0) {
+    const survivors = [...children, ...(child.pid ? [child.pid] : [])];
+    const escalate = setTimeout(() => {
+      for (const pid of survivors) {
+        try { signal(pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+    }, sigkillDelayMs);
+    escalate.unref?.();
+  }
 }
 
 /** Every process below `pid`, found with pgrep (which exits 1 when a process has no children). */

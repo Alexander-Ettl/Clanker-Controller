@@ -6,6 +6,8 @@
 // Cheap per keystroke: each message's searchable text is normalised once and cached against its length, so only a reply
 // that is still streaming is normalised again; a search is one indexOf pass per message.
 
+const { lazyOutputRef } = require('./tool-output-store.js');
+
 const LINK = /!?\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|((?:[^()\r\n]|\([^()\r\n]*\))+?))\)/g;
 
 /** Markdown as the reader sees it: no fences, emphasis markers, link targets, list or heading marks. */
@@ -41,6 +43,12 @@ class ChatFind {
     this.tools = new WeakMap();
   }
 
+  /** Drops cached normalised text and tool outputs so GC can reclaim RAM under pressure. */
+  clear() {
+    this.texts = new WeakMap();
+    this.tools = new WeakMap();
+  }
+
   textOf(message) {
     const raw = typeof message.text === 'string' ? message.text : '';
     const cached = this.texts.get(message);
@@ -65,16 +73,24 @@ class ChatFind {
   toolText(event, previewChars) {
     const cached = this.tools.get(event);
     if (cached?.previewChars === previewChars) return cached;
+    const isLazyBlob = Boolean(lazyOutputRef(event));
     const raw = event.output;
     const output = typeof raw === 'string' ? raw : '';
     const fields = [event.name, event.command || event.file, event.summary];
     const diff = typeof event.diff === 'string' ? event.diff : event.diff?.text || event.diff?.diff;
-    fields.push(diff);
     for (const question of Array.isArray(event.questions) ? event.questions : []) {
       fields.push(question?.header, question?.question);
       for (const option of Array.isArray(question?.options) ? question.options : []) fields.push(option?.label, option?.description);
     }
-    const entry = { fields: normalize(fields.filter(s => typeof s === 'string').join('\n')), output: normalize(output), preview: normalize(output.slice(0, previewChars)), length: output.length, previewChars };
+    const entry = {
+      fields: normalize(fields.filter(s => typeof s === 'string').join('\n')),
+      output: normalize(output),
+      preview: isLazyBlob ? '' : normalize(output.slice(0, previewChars)),
+      length: output.length,
+      diff: normalize(typeof diff === 'string' ? diff : ''),
+      diffLength: typeof event.diff === 'string' ? event.diff.length : 0,
+      previewChars,
+    };
     this.tools.set(event, entry);
     return entry;
   }
@@ -102,9 +118,12 @@ class ChatFind {
       } else if (!repliesOnly && message?.role === 'tool' && message.event) {
         const tool = this.toolText(message.event, previewChars);
         const outputCount = countIn(tool.output, needle);
-        count += countIn(tool.fields, needle) + outputCount;
-        if (onLazyToolMatch && outputCount && tool.length > previewMax && message.done !== false) {
-          const extra = outputCount - countIn(tool.preview, needle);
+        const diffCount = countIn(tool.diff, needle);
+        count += countIn(tool.fields, needle) + outputCount + diffCount;
+        if (onLazyToolMatch && message.done !== false) {
+          const extraOutput = outputCount && tool.length > previewMax ? outputCount - countIn(tool.preview, needle) : 0;
+          const extraDiff = diffCount && tool.diffLength > previewMax ? diffCount : 0;
+          const extra = extraOutput + extraDiff;
           if (extra > 0) onLazyToolMatch(turn, index, extra);
         }
       }

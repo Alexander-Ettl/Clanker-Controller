@@ -47,13 +47,16 @@ function processSpec(binary) {
 }
 
 class CodexAppServer extends EventEmitter {
-  constructor({ cwd, env = process.env, locateImpl = locate, spawnImpl = spawn, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  constructor({ cwd, env = process.env, locateImpl = locate, spawnImpl = spawn, timeoutMs = REQUEST_TIMEOUT_MS, wrapSpawn = null, stopScope = null, killTree = null } = {}) {
     super();
     this.cwd = cwd || process.cwd();
     this.env = env;
     this.locate = locateImpl;
     this.spawn = spawnImpl;
     this.timeoutMs = timeoutMs;
+    this.wrapSpawn = wrapSpawn;
+    this.stopScope = stopScope;
+    this.killTree = killTree;
     this.child = null;
     this.ready = null;
     this.pending = new Map();
@@ -61,6 +64,23 @@ class CodexAppServer extends EventEmitter {
     this.stdoutBuffer = '';
     this.stderrBuffer = '';
     this.stderrTail = []; // the last stderr lines, so an early exit can say why
+  }
+
+  terminateChild(child) {
+    if (!child) return;
+    if (this.killTree) {
+      try { this.killTree(child); return; } catch { /* fall through */ }
+    }
+    if (child._clankerScopeUnit && this.stopScope) {
+      try { this.stopScope(child._clankerScopeUnit); } catch { /* best effort */ }
+    }
+    try { child.kill(); } catch { /* already gone */ }
+    const force = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      }
+    }, 2000);
+    force.unref?.();
   }
 
   async connect() {
@@ -80,13 +100,15 @@ class CodexAppServer extends EventEmitter {
     this.stdoutBuffer = '';
     this.stderrBuffer = '';
     this.stderrTail = [];
-    const child = this.spawn(spec.command, spec.args, {
+    const wrapped = (!spec.shell && this.wrapSpawn) ? this.wrapSpawn(spec.command, spec.args, { label: 'codex' }) : { command: spec.command, args: spec.args, scopeUnit: null };
+    const child = this.spawn(wrapped.command, wrapped.args, {
       cwd: this.cwd,
       windowsHide: true,
       shell: spec.shell,
       env: prepareCliEnv({ ...this.env, ...headlessEnv(spec.command) }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    if (wrapped.scopeUnit) child._clankerScopeUnit = wrapped.scopeUnit;
     this.child = child;
     child.stdout.on('data', (chunk) => { if (this.child === child) this.consumeStdout(chunk); });
     child.stderr.on('data', (chunk) => { if (this.child === child) this.consumeStderr(chunk); });
@@ -103,7 +125,7 @@ class CodexAppServer extends EventEmitter {
       return this;
     } catch (error) {
       if (this.child === child) {
-        try { child.kill(); } catch { /* already gone */ }
+        this.terminateChild(child);
         this.close(child, error);
       }
       throw error;
@@ -165,7 +187,7 @@ class CodexAppServer extends EventEmitter {
         reject(error);
         // A server that went silent stays silent: drop it so the retry spawns a fresh one instead of hitting the same hang.
         if (child && this.child === child) {
-          try { child.kill(); } catch { /* already gone */ }
+          this.terminateChild(child);
           this.close(child, error);
         }
       }, this.timeoutMs);
@@ -207,7 +229,7 @@ class CodexAppServer extends EventEmitter {
     }
     this.pending.clear();
     try { child?.stdin?.end(); } catch { /* already gone */ }
-    try { child?.kill(); } catch { /* already gone */ }
+    this.terminateChild(child);
   }
 }
 

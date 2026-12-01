@@ -13,9 +13,21 @@ const zlib = require('node:zlib');
 
 const FORMAT = 'clanker-tool-output-v1';
 const THRESHOLD = 16 * 1024;
-const CACHE_BYTES = 8 * 1024 * 1024;
+const CACHE_BYTES = 4 * 1024 * 1024;
+const LAZY_REF = Symbol('clankerToolOutputRef');
 /** @param {string} text */
 const hash = text => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+
+/**
+ * Returns the blob reference for an unloaded lazy tool output without reading disk, else null.
+ * @param {ToolEvent | undefined} event
+ * @returns {ToolOutputRef | null}
+ */
+function lazyOutputRef(event) {
+  if (!event || typeof event !== 'object') return null;
+  const getter = Object.getOwnPropertyDescriptor(event, 'output')?.get;
+  return getter && LAZY_REF in getter ? /** @type {ToolOutputRef} */ (/** @type {any} */ (getter)[LAZY_REF]) : null;
+}
 
 // Snapshots and backups share immutable, lossless blobs. Never garbage-collect them
 // without tracing backups, forks and all other conversation references first.
@@ -28,6 +40,18 @@ class ToolOutputStore {
     /** @type {Map<string, string>} */
     this.cache = new Map();
     this.bytes = 0;
+  }
+
+  /** Drops cached decompressed tool outputs to reclaim RAM under memory pressure. */
+  clearCache() {
+    this.cache.clear();
+    this.bytes = 0;
+  }
+
+  /** Returns already-cached text for `ref` without touching disk, or null. @param {ToolOutputRef} ref @returns {string | null} */
+  peek(ref) {
+    const cached = this.cache.get(ref.sha256);
+    return cached !== undefined ? cached : null;
   }
 
   /** @param {ToolOutputRef | undefined} ref */
@@ -120,6 +144,7 @@ class ToolOutputStore {
   /** @param {ToolEvent} event @param {ToolOutputRef} ref */
   attach(event, ref) {
     const get = () => this.read(ref);
+    Object.defineProperty(get, LAZY_REF, { value: ref });
     Object.defineProperty(event, 'output', { enumerable: true, configurable: true, get,
       set(value) { Object.defineProperty(this, 'output', { value, enumerable: true, configurable: true, writable: true }); } });
     this.references.set(event, { ref, get });
@@ -138,4 +163,4 @@ class ToolOutputStore {
   }
 }
 
-module.exports = { ToolOutputStore, THRESHOLD, CACHE_BYTES };
+module.exports = { ToolOutputStore, THRESHOLD, CACHE_BYTES, lazyOutputRef };

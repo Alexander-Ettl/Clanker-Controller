@@ -5,7 +5,7 @@
 /* Charcoal: the exact glass fill of the round buttons and the message box (style.css), not a new grey. */
 :root,
 body {
-  --rail-pill: var(--eo-surface); /* flat: the buttons' 45% highlight gradient would smear down a tall pill */
+  --rail-pill: var(--passive-fill, var(--eo-surface)); /* sheer passive tray backing; tiles inside remain crisp */
   --rail-tile: linear-gradient(180deg, rgb(var(--sheen) / 0.09), rgb(var(--sheen) / 0) 45%), var(--eo-surface);
   --rail-tile-hover: linear-gradient(180deg, rgb(var(--sheen) / 0.14), rgb(var(--sheen) / 0.02) 45%), var(--eo-surface-raised);
 }
@@ -99,10 +99,10 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
   align-self: center;
   gap: 10px;
   padding: var(--pad);
-  border: 1px solid var(--eo-border);
+  border: 1px solid var(--passive-border, var(--eo-border));
   border-radius: calc(var(--tile-r) + var(--pad) + 1px);
-  background: var(--rail-pill);
-  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
+  background: var(--passive-top, none), var(--rail-pill);
+  box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
 }
 .project-item { position: relative; z-index: 1; flex: none; width: 40px; height: 40px; }
 .project-tile {
@@ -125,10 +125,51 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-tile:hover::before { background: var(--rail-tile-hover); }
 .project-tile:focus-visible { outline: 0; --rim: var(--text-secondary); }
 :is(.project-tile, .project-peek).is-touched { --rim: rgba(100, 210, 255, 0.48); }
+:is(.project-tile, .project-peek).is-recent { --rim: rgba(100, 210, 255, 0.48); }
 :is(.project-tile, .project-peek).is-working { --rim: var(--auto-color); }
 :is(.project-tile, .project-peek).is-active { --rim: rgb(var(--ink) / 0.85); }
-.project-tile.is-active { cursor: default; }
+:is(.project-tile, .project-peek).is-expanded:not(.is-active):not(.is-waiting) { --rim: color-mix(in srgb, hsl(var(--hue, 220) 76% 58%) 62%, rgb(var(--ink) / 0.25)); }
+:is(.project-tile, .project-peek).is-waiting { --rim: #ffd60a; }
+.project-item.is-waiting { filter: drop-shadow(0 0 5px rgba(255, 214, 10, 0.4)); }
 .project-tile.is-active::before { background: var(--rail-tile-hover); }
+.project-tile.is-expanded::before { background: var(--rail-tile-hover); }
+.project-tile.is-unassigned-tile { --rim: rgb(var(--ink) / 0.16); }
+.project-tile.is-unassigned-tile .project-mark { color: var(--text-secondary); }
+.project-tile.is-folder-tile { --rim: rgb(var(--ink) / 0.18); }
+.project-tile.is-folder-tile::before { background: var(--rail-tile); }
+.project-tile.is-folder-tile:hover::before,
+.project-tile.is-folder-tile.is-expanded::before { background: var(--rail-tile-hover); }
+.project-tile.is-folder-tile.is-expanded { --rim: color-mix(in srgb, var(--accent) 65%, rgb(var(--ink) / 0.3)); }
+
+/* Subtle bottom-center chevron pip signalling that each project tile opens a chats dropdown. */
+.project-chevron-pip {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--charcoal);
+  box-shadow: 0 0 0 1px rgb(var(--ink) / 0.16), 0 2px 4px rgb(0 0 0 / calc(0.32 * var(--shadow-k)));
+  color: var(--text-secondary);
+  pointer-events: none;
+  transition: transform 0.22s var(--eo-ease), opacity 0.12s var(--eo-ease), color 0.15s var(--eo-ease);
+}
+.project-chevron-pip svg { width: 8px; height: 5px; display: block; transition: transform 0.22s var(--eo-ease); }
+.project-chevron-pip.is-open { color: var(--text-primary); }
+.project-chevron-pip.is-open svg { transform: rotate(180deg); }
+.project-item:is(:hover, .is-editing) .project-chevron-pip { opacity: 0; }
+.project-item .project-pin-badge { left: -5px; top: -4px; }
+.project-item:is(:hover, :focus-within, .is-editing) .project-pin-badge { transform: scale(0.85); opacity: 0; visibility: hidden; }
+.project-item .history-spinner { position: absolute; top: -4px; right: -4px; z-index: 3; width: 16px; height: 16px; pointer-events: none; }
+.project-item { --agent: var(--auto-color); }
+.project-item[data-agent='claude'] { --agent: var(--claude-color); }
+.project-item[data-agent='codex'] { --agent: var(--codex-color); }
+.project-item[data-agent='gemini'] { --agent: var(--gemini-color); }
 .project-mark { position: relative; z-index: 1; display: grid; place-items: center; font: 700 14px var(--font-text); letter-spacing: -0.02em; color: hsl(var(--hue, 220) 72% var(--mark-l, 80%)); }
 .project-mark svg { width: 16px; height: 16px; }
 /* A favicon replaces the initials once it has loaded. */
@@ -253,32 +294,268 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .project-peek-text {
   position: absolute;
   top: 0;
-  left: 18px;
-  right: 74px; /* clear of the pencil and the icon */
+  left: 16px;
+  right: 72px; /* clear of the + button and the icon */
   height: 40px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
   overflow: hidden;
   opacity: 0;
   translate: 14px 0;
-  font: 600 13px/1.3 var(--font-text);
-  letter-spacing: -0.01em;
   white-space: nowrap;
   transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease);
 }
-.project-peek-text span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.project-item:is(:hover, .is-editing) :is(.project-peek-text, .project-edit) { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
+.project-peek.is-folder-peek .project-peek-text,
+.project-item.is-unassigned .project-peek-text { right: 44px; }
+.project-peek-title { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 12.5px/1.25 var(--font-text); letter-spacing: -0.01em; color: var(--text-primary); }
+.project-peek-sub { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 10.5px/1.2 var(--font-text); color: var(--text-secondary); }
+.project-item:is(:hover, .is-editing) :is(.project-peek-text, .project-edit, .project-new-chat) { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
 .project-peek-mark { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; transition: scale 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
-.project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.1; }
-.project-edit {
+.project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.08; }
+.project-edit,
+.project-new-chat {
   position: absolute; top: 8px; right: 42px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  border: 0; border-radius: 50%; background: transparent; color: var(--text-tertiary); cursor: pointer;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer;
   opacity: 0; translate: 14px 0; transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease), background 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
 }
 .project-edit svg { width: 12px; height: 12px; }
-.project-edit:hover, .project-edit:focus-visible { background: rgb(var(--ink) / 0.14); color: var(--text-primary); outline: 0; }
-.project-item.is-editing .project-edit { display: none; }
+.project-new-chat svg { width: 13px; height: 13px; }
+.project-edit:hover, .project-edit:focus-visible,
+.project-new-chat:hover, .project-new-chat:focus-visible { background: rgb(var(--ink) / 0.14); color: var(--text-primary); outline: 0; }
+.project-item.is-editing :is(.project-edit, .project-new-chat, .project-peek-sub) { display: none; }
 .project-item.is-editing .project-peek-text { right: 44px; }
+
+/* Unified Projects tree: Level 1 Project Folders -> Level 2 Project Branches -> Chats Dropdown Tray. */
+.project-branch {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.project-branch:has(:is(.project-item, .history-item):is(:hover, :focus-within, .is-editing)),
+.project-folder-group:has(:is(.project-item, .history-item):is(:hover, :focus-within, .is-editing)) { z-index: 6; }
+
+.project-chats-tray {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 46px;
+  padding: 6px 3px;
+  border-radius: 13px;
+  background: hsl(var(--hue, 220) 56% 52% / 0.09);
+  box-shadow: inset 0 0 0 1px hsl(var(--hue, 220) 56% 52% / 0.22);
+  overflow: visible;
+}
+body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
+  background: hsl(var(--hue, 220) 58% 48% / 0.08);
+  box-shadow: inset 0 0 0 1px hsl(var(--hue, 220) 58% 44% / 0.2);
+}
+.project-branch.is-unassigned .project-chats-tray {
+  background: rgb(var(--ink) / 0.055);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12);
+}
+.project-chats-tray.is-opening,
+.project-folder-contents.is-opening {
+  animation: folder-contents-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* Subordinate chat bubble tiles inside a project's dropdown so parent-child hierarchy reads instantaneously. */
+.project-chats-tray .history-item { width: 36px; }
+.project-chats-tray .history-row { width: 36px; height: 41px; padding: 0 0 5px; }
+.project-chats-tray .history-row .agent-logo { width: 19px; height: 19px; }
+.project-chats-tray .slot-mark { width: 19px; height: 19px; }
+.project-chats-tray .history-time { font-size: 9.5px; max-width: 44px; overflow: hidden; text-overflow: ellipsis; }
+.project-chats-tray .history-context { left: -5px; top: 23px; width: 17px; height: 17px; }
+.project-chats-tray .history-context svg { width: 10.5px; height: 10.5px; }
+.project-chats-tray .history-pin { left: -4px; top: -4px; width: 16px; height: 16px; }
+.project-chats-tray .history-pin svg { width: 10px; height: 10px; }
+.project-chats-tray .history-spinner { top: -3px; right: -3px; width: 14px; height: 14px; }
+.project-chats-tray .history-peek { right: -2px; }
+
+.project-chats-more {
+  min-width: 30px;
+  height: 19px;
+  padding: 0 6px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  border-radius: 999px;
+  background: rgb(var(--ink) / 0.06);
+  color: var(--text-secondary);
+  font: 600 10px/1 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease);
+}
+.project-chats-more:hover { background: rgb(var(--ink) / 0.12); color: var(--text-primary); border-color: rgb(var(--ink) / 0.24); }
+.project-chats-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.project-chats-add {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 22px;
+  padding: 0;
+  border: 1px dashed rgb(var(--ink) / 0.22);
+  border-radius: 8px;
+  background: rgb(var(--ink) / 0.03);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease), transform 0.15s var(--eo-ease);
+}
+.project-chats-add svg { width: 12px; height: 12px; display: block; }
+.project-chats-add:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text-primary); }
+.project-chats-add:active { transform: scale(0.95); }
+.project-chats-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Project Folders (Level 1): 2x2 mini-grid of member project marks when collapsed, recessed glass tray when expanded. */
+.project-folder-group {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  overflow: visible;
+}
+.project-folder-group.is-expanded {
+  gap: 6px;
+  width: 52px;
+  padding: 4px 3px 7px;
+  margin: -2px -4px 2px;
+  border-radius: 14px;
+  background: rgb(var(--ink) / 0.055);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12);
+}
+.project-folder-contents {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+}
+.project-folder-label {
+  font: 500 9.5px/1.2 var(--font-text);
+  color: var(--text-secondary);
+  max-width: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+.project-folder-group.is-expanded > .project-folder-label { color: var(--text-primary); font-weight: 600; margin-top: -2px; }
+.project-folder-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(2, 12px);
+  grid-template-rows: repeat(2, 12px);
+  gap: 3px;
+  align-items: center;
+  justify-items: center;
+}
+.project-folder-cell {
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+  border-radius: 3.5px;
+  overflow: hidden;
+  background: rgb(var(--ink) / 0.07);
+}
+.project-folder-cell .project-mark { font-size: 6.5px; line-height: 1; letter-spacing: -0.02em; }
+.project-folder-cell .project-icon { width: 10px; height: 10px; border-radius: 2px; padding: 0; }
+.project-folder-empty-mark,
+.project-folder-open-mark { position: relative; z-index: 1; display: grid; place-items: center; width: 20px; height: 20px; color: var(--text-primary); }
+.project-folder-empty-mark { opacity: 0.72; }
+.project-folder-empty-mark svg,
+.project-folder-open-mark svg { width: 17px; height: 17px; display: block; }
+
+/* Drag-and-drop states in the rail: hide hover peeks while dragging so drop targets stay clear. */
+.rail.is-dragging :is(.project-peek, .history-peek) { display: none !important; }
+.project-item.is-drag-source { opacity: 0.45; }
+.project-item.is-drop-target .project-tile { --rim: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.project-folder-group.is-drop-target { box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: 14px; }
+.project-pill.is-ungroup-drop { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), var(--passive-shadow, none); }
+
+/* All Projects modal: folder creator and folder sections. */
+.cs-btn.project-folder-add-btn { height: 34px; padding: 0 12px; gap: 6px; white-space: nowrap; border: 1px solid var(--eo-border); border-radius: var(--pill); background: rgb(var(--ink) / 0.04); color: var(--text-primary); }
+.cs-btn.project-folder-add-btn:hover { background: rgb(var(--ink) / 0.09); }
+.cs-btn.project-folder-add-btn svg { width: 14px; height: 14px; }
+.project-folder-creator {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--eo-border);
+  border-radius: 14px;
+  background: rgb(var(--ink) / 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.project-folder-creator[hidden] { display: none; }
+.project-folder-creator-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.project-folder-name-input.cs-field { flex: 1 1 180px; height: 32px; }
+.project-folder-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.project-folder-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid var(--eo-border);
+  border-radius: 999px;
+  background: var(--rail-tile);
+  color: var(--text-secondary);
+  font: 500 12px/1.2 var(--font-text);
+  cursor: pointer;
+  transition: background 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
+}
+.project-folder-pick input { margin: 0; accent-color: var(--accent); }
+.project-folder-pick .project-mark { font-size: 10px; }
+.project-folder-pick .project-icon { width: 14px; height: 14px; border-radius: 3px; }
+.project-folder-pick.is-picked {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--eo-border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--rail-tile));
+  color: var(--text-primary);
+}
+.project-gallery-folders { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.project-gallery-folders[hidden] { display: none; }
+.project-folder-card {
+  padding: 10px;
+  border: 1px solid var(--eo-border);
+  border-radius: 16px;
+  background: rgb(var(--ink) / 0.035);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s var(--eo-ease), background 0.15s var(--eo-ease);
+}
+.project-folder-card.is-pinned { border-color: rgba(100, 210, 255, 0.32); }
+.project-folder-card.is-drop-target,
+.project-gallery.is-drop-target { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 16px; }
+.project-folder-card-head { display: flex; align-items: center; gap: 10px; padding: 2px 2px 4px; }
+.project-folder-card-thumb {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--rail-tile);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.1);
+}
+.project-folder-card-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.project-folder-card-title strong { font: 600 13px/1.3 var(--font-text); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-folder-card-title span { font: 400 11px/1.2 var(--font-text); color: var(--text-secondary); white-space: nowrap; }
+.project-folder-card-actions { display: flex; align-items: center; gap: 2px; }
+.project-folder-pin.is-active { color: var(--fg-cyan); background: rgba(100, 210, 255, 0.14); }
+.project-folder-pin.is-active .pin-head { fill: currentColor; fill-opacity: 0.85; }
+.project-folder-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px; }
+.project-gallery-card.is-dragging { opacity: 0.5; }
+@media (prefers-reduced-motion: reduce) {
+  .project-chats-tray.is-opening, .project-folder-contents.is-opening, .project-chevron-pip, .project-chevron-pip svg { animation: none !important; transition: none !important; }
+}
 .project-rename {
   width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--accent, #64d2ff); border-radius: 8px;
   background: rgb(var(--ink) / 0.07); color: var(--text-primary); font: inherit; letter-spacing: inherit; outline: 0;
@@ -325,6 +602,11 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .launcher-actions .round-btn svg { width: 20px; height: 20px; }
 /* Each button paints its own glass layer; lift the hovered one so its tooltip clears the buttons below it. */
 .launcher-actions .round-btn:is(:hover, :focus-visible) { z-index: 5; } /* its tip paints over the next button */
+.round-btn-refresh.is-refreshing { color: var(--accent); }
+.round-btn-refresh.is-refreshing .refresh-icon { transform-box: view-box; transform-origin: center; animation: upd-turn 0.85s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .round-btn-refresh.is-refreshing .refresh-icon { animation: pending-breathe 1.8s ease-in-out infinite; }
+}
 /* The Scheduled timer pill is the same width as the round button, with its countdown stacked below the clock. */
 .launcher-actions .round-btn-queue.is-pill {
   flex-direction: column;
@@ -871,10 +1153,10 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   flex-direction: column;
   gap: var(--pad);
   padding: var(--pad);
-  border: 1px solid var(--eo-border);
+  border: 1px solid var(--passive-border, var(--eo-border));
   border-radius: calc(var(--tile-r) + var(--pad) + 1px);
-  background: var(--rail-pill);
-  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
+  background: var(--passive-top, none), var(--rail-pill);
+  box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
 }
 .history-list:has(> .history-empty:only-child) { display: none; }
 
@@ -1273,10 +1555,10 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   gap: 1px;
   width: 64px;
   height: 40px;
-  border: 1px solid var(--eo-border);
+  border: 1px solid var(--passive-border, var(--eo-border));
   border-radius: 14px;
-  background: var(--rail-pill);
-  box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
+  background: var(--passive-top, none), var(--rail-pill);
+  box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
   cursor: default;
   transition: filter 0.25s var(--eo-ease);
 }

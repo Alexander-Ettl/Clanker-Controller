@@ -102,13 +102,37 @@ try {
   assert.equal(await page.evaluate(() => document.body.dataset.detailLevel), '5');
   assert.equal(await page.locator('.unrendered-flag').first().isVisible(), true, 'L5 Everything reveals diagnostic flags');
 
-  // L2 keeps the latest checklist and a newer thought.
+  // L2 keeps the latest thought even when there is no checklist, and only supersedes it on a newer thought or checklist.
   await send({ type: 'detailLevel', level: 2 });
   await send({ type: 'userMessage', text: 'Second pass.' });
-  await send({ type: 'thought', text: 'Old thought before the steps.', agent: 'gemini' });
+  await send({ type: 'routing', agentId: 'gemini', modelLabel: 'Gemini 4 Neon High' });
+  await send({ type: 'thought', text: 'First thought before tools.', agent: 'gemini' });
+  await send({ type: 'tool_start', toolId: 't0', name: 'read_file', command: 'ai-chat-panel/media/style.css', agent: 'gemini' });
+  await send({ type: 'tool_end', toolId: 't0', output: 'ok', agent: 'gemini' });
+  await send({ type: 'thought', text: 'Checking how Detail Level 2 renders the latest thought without a checklist.', agent: 'gemini' });
+  await send({ type: 'tool_start', toolId: 't1', name: 'read_file', command: 'ai-chat-panel/media/main.js', agent: 'gemini' });
+  await send({ type: 'tool_end', toolId: 't1', output: 'ok', agent: 'gemini' });
+  const turn2 = page.locator('.turn').last();
+  assert.equal(await turn2.locator(':scope > .thought-fold:visible').count(), 1, 'L2 shows the latest thought when no checklist exists');
+  assert.match(await turn2.locator(':scope > .thought-fold:visible').textContent(), /without a checklist/);
+  await turn2.locator(':scope > .msg-role').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+  await page.waitForTimeout(80);
+  const roleBox2 = await turn2.locator(':scope > .msg-role').boundingBox();
+  const thoughtBox2 = await turn2.locator(':scope > .thought-fold:visible').boundingBox();
+  const pendingBox2 = await turn2.locator(':scope > .msg-pending').boundingBox();
+  const l2Clip = {
+    x: Math.max(0, Math.floor(roleBox2.x - 24)),
+    y: Math.max(0, Math.floor(roleBox2.y - 8)),
+    width: Math.ceil(Math.max(roleBox2.width, thoughtBox2.width) + 48),
+    height: Math.ceil((pendingBox2.y + pendingBox2.height) - roleBox2.y + 18),
+  };
+  await page.screenshot({ path: path.join(outDir, 'detail-level-2-latest-thought-dark.png'), clip: l2Clip });
+  await page.evaluate(() => { document.body.classList.remove('vscode-dark'); document.body.classList.add('vscode-light'); });
+  await page.waitForTimeout(80);
+  await page.screenshot({ path: path.join(outDir, 'detail-level-2-latest-thought-light.png'), clip: l2Clip });
+  await page.evaluate(() => { document.body.classList.remove('vscode-light'); document.body.classList.add('vscode-dark'); });
   await send({ type: 'tool_start', toolId: 'g1', name: 'update_steps', command: 'Plan (1/2)', agent: 'gemini' });
   await send({ type: 'tool_end', toolId: 'g1', output: '✓ Plan', agent: 'gemini' });
-  const turn2 = page.locator('.turn').last();
   assert.equal(await turn2.locator(':scope > .tool-todo').isVisible(), true, 'L2 shows Update Steps');
   assert.equal(await turn2.locator(':scope > .thought-fold:visible').count(), 0, 'L2 hides a thought older than the steps update');
   await send({ type: 'thought', text: 'Fresh thought after the steps.', agent: 'gemini' });

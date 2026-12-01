@@ -1,36 +1,41 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { OomGuard, unitOf } = require('../lib/oom-guard');
+const { OomGuard, unitOf, AGENT_SLICE, RUNAWAY_CHILD_ADJ, HELPER_ADJ } = require('../lib/oom-guard');
 
 const USER = '/user.slice/user-1000.slice/user@1000.service';
 const EDITOR = `${USER}/app.slice/app-code-466155.scope`;
+const AGENT_SCOPE = `${USER}/${AGENT_SLICE}/clanker-agent-claude-10-1.scope`;
 
 // A /proc with the editor's scope, a language server inside it, desktop apps, a terminal, the desktop shell, a user service
 // and a root-protected process. Writes below the floor fail with EACCES, like the kernel's oom_score_adj_min check.
-function fakeSystem({ floor = 100, memAvailableKb = 8e6, editorUnit = EDITOR } = {}) {
+function fakeSystem({ floor = 100, memTotalKb = 16000000, memAvailableKb = 8000000, editorUnit = EDITOR, extraProcs = [] } = {}) {
   const files = new Map();
+  // [pid, ppid, cgroup, cmdline, adj, rssMb]
   const procs = [
-    [10, editorUnit, '/opt/vscode/code --type=utility --utility-sub-type=node.mojom.NodeService', 200], // extension host (self)
-    [11, editorUnit, '/opt/vscode/code', 200],
-    [12, editorUnit, '/opt/vscode/code --type=renderer', 300],
-    [13, editorUnit, '/opt/vscode/code ms-python.vscode-pylance-2026.4.1/dist/server.bundle.js', 200],
-    [14, editorUnit, '/home/user/.local/bin/claude -p --input-format stream-json', 200],
-    [15, editorUnit, '/bin/bash -c grep -rn tsserver vscode-pylance src', 200], // a tool call that only mentions one
-    [20, `${USER}/app.slice/app-ChatGPT-77.scope`, '/usr/lib/chatgpt/ChatGPT', 300],
-    [21, `${USER}/app.slice/app-bitwarden@abc.service`, '/opt/Bitwarden/bitwarden-app', 300],
-    [22, `${USER}/app.slice/app-org.kde.konsole@1.service`, '/usr/bin/konsole', 200],
-    [23, `${USER}/session.slice/plasma-plasmashell.service`, '/usr/bin/plasmashell', 200],
-    [24, `${USER}/app.slice/nextcloud-readonly.service`, '/usr/bin/rclone mount nextcloud:', 200],
-    [25, `${USER}/app.slice/app-snapstore-9.scope`, '/snap/snapd', -900],
+    [10, 11, editorUnit, '/opt/vscode/code --type=utility --utility-sub-type=node.mojom.NodeService', 200, 300], // extension host (self)
+    [11, 1, editorUnit, '/opt/vscode/code', 200, 200],
+    [12, 11, editorUnit, '/opt/vscode/code --type=renderer', 300, 250],
+    [13, 10, editorUnit, '/opt/vscode/code ms-python.vscode-pylance-2026.4.1/dist/server.bundle.js', 200, 500],
+    [14, 10, editorUnit, '/home/user/.local/bin/claude -p --input-format stream-json', 200, 250],
+    [15, 14, editorUnit, '/bin/bash -c grep -rn tsserver vscode-pylance src', 200, 10], // a tool call that only mentions one
+    [20, 1, `${USER}/app.slice/app-ChatGPT-77.scope`, '/usr/lib/chatgpt/ChatGPT', 300, 200],
+    [21, 1, `${USER}/app.slice/app-bitwarden@abc.service`, '/opt/Bitwarden/bitwarden-app', 300, 120],
+    [22, 1, `${USER}/app.slice/app-org.kde.konsole@1.service`, '/usr/bin/konsole', 200, 80],
+    [23, 1, `${USER}/session.slice/plasma-plasmashell.service`, '/usr/bin/plasmashell', 200, 300],
+    [24, 1, `${USER}/app.slice/nextcloud-readonly.service`, '/usr/bin/rclone mount nextcloud:', 200, 60],
+    [25, 1, `${USER}/app.slice/app-snapstore-9.scope`, '/snap/snapd', -900, 40],
+    ...extraProcs,
   ];
-  for (const [pid, cgroup, cmdline, adj] of procs) {
+  for (const [pid, ppid, cgroup, cmdline, adj, rssMb = 20] of procs) {
     files.set(`/proc/${pid}/cgroup`, `0::${cgroup}\n`);
     files.set(`/proc/${pid}/cmdline`, cmdline.split(' ').join('\0'));
     files.set(`/proc/${pid}/oom_score_adj`, `${adj}\n`);
-    files.set(`/proc/${pid}/stat`, `${pid} (x) S ${Array(18).fill(1).join(' ')} 1000${pid} 0`);
+    files.set(`/proc/${pid}/stat`, `${pid} (x) S ${ppid} ${Array(17).fill(1).join(' ')} 1000${pid} 0`);
+    const pages = Math.round((rssMb * 1024) / 4);
+    files.set(`/proc/${pid}/statm`, `${pages * 2} ${pages} 0 0 0 0 0\n`);
   }
-  files.set('/proc/meminfo', `MemTotal: 16000000 kB\nMemAvailable: ${memAvailableKb} kB\n`);
+  files.set('/proc/meminfo', `MemTotal: ${memTotalKb} kB\nMemAvailable: ${memAvailableKb} kB\n`);
   const writes = [];
   const fs = {
     readdirSync: (dir) => { assert.equal(dir, '/proc'); return [...new Set([...files.keys()].map((key) => key.split('/')[2]))]; },
@@ -49,17 +54,33 @@ function fakeSystem({ floor = 100, memAvailableKb = 8e6, editorUnit = EDITOR } =
 
 function guard(system, extra = {}) {
   const execs = [];
-  const g = new OomGuard({ fs: system.fs, platform: 'linux', selfPid: 10, configDir: '/home/user/.config/systemd/user', runtimeDir: '/run/user/1000/systemd/user',
-    exec: (file, args, _options, done) => { execs.push([file, ...args]); done?.(null); }, hasWork: () => false, ...extra });
+  const g = new OomGuard({
+    fs: system.fs,
+    platform: 'linux',
+    selfPid: 10,
+    totalMem: () => 16000000 * 1024,
+    freeMem: () => 8000000 * 1024,
+    configDir: '/home/user/.config/systemd/user',
+    runtimeDir: '/run/user/1000/systemd/user',
+    exec: (file, args, _options, done) => { execs.push([file, ...args]); done?.(null); },
+    hasWork: () => false,
+    ...extra,
+  });
   return { g, execs };
 }
 
-test('the editor and its CLIs drop to the lowest allowed value; its language server goes first; nothing else moves', () => {
-  const system = fakeSystem();
+test('editor core and agent CLIs drop to floor; language servers go to 500; child tools are never shielded and runaway tools go to 800', () => {
+  const system = fakeSystem({
+    extraProcs: [
+      [16, 14, AGENT_SCOPE, '/usr/bin/node test/leak.mjs', 200, 4500], // >20% of 16GB -> runaway child tool
+    ],
+  });
   const { g } = guard(system);
   g.tick();
-  assert.deepEqual([10, 11, 12, 14, 15].map(system.adj), [100, 100, 100, 100, 100], 'extension host, main, renderer, the agent and its tool calls at the floor');
-  assert.equal(system.adj(13), 500, 'Pylance is the first thing inside VS Code the kernel may take');
+  assert.deepEqual([10, 11, 12, 14].map(system.adj), [100, 100, 100, 100], 'extension host, main, renderer and direct agent CLI at the floor');
+  assert.equal(system.adj(13), HELPER_ADJ, 'Pylance is the first editor helper the kernel may take');
+  assert.equal(system.adj(15), 200, 'small child tool call is NOT shielded down to floor and not misclassified as a language server');
+  assert.equal(system.adj(16), RUNAWAY_CHILD_ADJ, 'runaway child tool (>20% RAM) goes to 800 so kernel kills it before editor or desktop apps');
   assert.deepEqual([20, 21, 22, 23, 24, 25].map(system.adj), [300, 300, 200, 200, 200, -900], 'no work: other apps keep their values');
 });
 
@@ -84,20 +105,22 @@ test('a pid reused by another process is not "restored"', () => {
   let work = true;
   const { g } = guard(system, { hasWork: () => work });
   g.tick();
-  system.files.set('/proc/20/stat', `20 (y) S ${Array(18).fill(1).join(' ')} 999999 0`); // ChatGPT ended; something else got pid 20
+  system.files.set('/proc/20/stat', `20 (y) S 1 ${Array(17).fill(1).join(' ')} 999999 0`); // ChatGPT ended; something else got pid 20
   work = false;
   g.tick();
   assert.equal(system.adj(20), 1000, 'left alone: it is not the process that was raised');
 });
 
-test('drop-ins: written once with OOMPolicy=continue, the user manager reloaded only when something changed', () => {
+test('drop-ins: written with OOMPolicy=continue and MemoryHigh/MemoryMax/MemorySwapMax for editor and clanker-agents.slice', () => {
   const system = fakeSystem();
-  const { g, execs } = guard(system);
+  const { g, execs } = guard(system, { maxRamPercent: () => 95 });
   assert.equal(g.ensureDropIns(), true);
   const scope = system.files.get('/home/user/.config/systemd/user/app-code-.scope.d/50-clanker-keep-running.conf');
   const service = system.files.get('/home/user/.config/systemd/user/app-code@.service.d/50-clanker-keep-running.conf');
-  assert.match(scope, /\[Scope\]\nOOMPolicy=continue\n$/);
-  assert.match(service, /\[Service\]\nOOMPolicy=continue\n$/);
+  const slice = system.files.get(`/home/user/.config/systemd/user/${AGENT_SLICE}.d/50-clanker-memory.conf`);
+  assert.match(scope, /\[Scope\]\nOOMPolicy=continue\nMemoryHigh=85%\nMemoryMax=95%\nMemorySwapMax=\d+M\n$/);
+  assert.match(service, /\[Service\]\nOOMPolicy=continue\nMemoryHigh=85%\nMemoryMax=95%\nMemorySwapMax=\d+M\n$/);
+  assert.match(slice, /\[Slice\]\nMemoryHigh=80%\nMemoryMax=90%\nMemorySwapMax=\d+M\n$/);
   assert.deepEqual(execs, [['systemctl', '--user', 'daemon-reload']]);
   assert.equal(g.ensureDropIns(), false, 'unchanged files');
   assert.equal(execs.length, 1);
@@ -107,20 +130,97 @@ test('an editor started outside the launcher gets a drop-in for its own unit, in
   const system = fakeSystem({ editorUnit: `${USER}/app.slice/app-org.kde.konsole@1.service/tab.scope` });
   const { g } = guard(system);
   g.ensureDropIns();
-  assert.match(system.files.get('/run/user/1000/systemd/user/tab.scope.d/50-clanker-keep-running.conf'), /\[Scope\]\nOOMPolicy=continue/);
+  const runtimeDropIn = system.files.get('/run/user/1000/systemd/user/tab.scope.d/50-clanker-keep-running.conf');
+  assert.match(runtimeDropIn, /\[Scope\]\nOOMPolicy=continue\nMemoryHigh=85%\nMemoryMax=95%/);
 });
 
-test('queued work waits for memory: idle sessions close first, then it waits, and it never waits past the limit', async () => {
-  const system = fakeSystem({ memAvailableKb: 300 * 1024 });
-  let clock = 0, released = 0, recovers = true;
-  const { g } = guard(system, { releaseIdle: () => { released++; return 2; }, now: () => clock,
-    sleep: async (ms) => { clock += ms; if (recovers && clock >= 30000) system.files.set('/proc/meminfo', 'MemAvailable: 4000000 kB\n'); } });
+test('wrapSpawn isolates Linux agent CLIs in memory-capped clanker-agents.slice scopes when supported', () => {
+  const system = fakeSystem({ memTotalKb: 16000000, memAvailableKb: 10000000 });
+  const { g } = guard(system, { maxRamPercent: () => 95 });
+  // Before probing succeeds, falls back directly.
+  const plain = g.wrapSpawn('/usr/bin/claude', ['-p'], { label: 'claude' });
+  assert.equal(plain.command, '/usr/bin/claude');
+  assert.equal(plain.scopeUnit, null);
+
+  g.probeScope();
+  assert.equal(g.scopeSupported, true);
+  const wrapped = g.wrapSpawn('/usr/bin/claude', ['-p', '--verbose'], { label: 'claude' });
+  assert.equal(wrapped.command, 'systemd-run');
+  assert.ok(wrapped.scopeUnit.startsWith('clanker-agent-claude-'));
+  assert.ok(wrapped.args.includes(`--slice=${AGENT_SLICE}`));
+  assert.ok(wrapped.args.includes('OOMPolicy=continue'));
+  assert.ok(wrapped.args.some((a) => /^MemoryMax=\d+M$/.test(a)));
+  assert.ok(wrapped.args.some((a) => /^MemorySwapMax=\d+M$/.test(a)));
+  assert.deepEqual(wrapped.args.slice(-4), ['--', '/usr/bin/claude', '-p', '--verbose']);
+});
+
+test('active memory watchdog trims caches at 85% and stops the largest runaway child tool at 95%', () => {
+  const system = fakeSystem({
+    memTotalKb: 16000000,
+    memAvailableKb: 2000000, // 87.5% used (>= 85% trim tier, < 95% emergency tier)
+    extraProcs: [
+      [16, 14, AGENT_SCOPE, '/usr/bin/node ai-chat-panel/test/cad-3d-tools.mjs', 200, 9500],
+      [17, 14, AGENT_SCOPE, '/usr/bin/chrome-headless', 200, 300],
+    ],
+  });
+  let released = 0, trimmed = 0;
+  const signals = [];
+  const stops = [];
+  let clock = 20000;
+  const { g } = guard(system, {
+    maxRamPercent: () => 95,
+    releaseIdle: () => ++released,
+    trimMemory: () => ++trimmed,
+    listAgentPids: () => [14],
+    signal: (pid, sig) => signals.push([pid, sig]),
+    onEmergencyStop: (info) => stops.push(info),
+    now: () => clock,
+  });
+
+  // Tier 1 (87.5% >= 85%): trims caches and releases idle CLIs, does NOT kill anything.
+  g.checkMemory();
+  assert.equal(released, 1);
+  assert.equal(trimmed, 1);
+  assert.equal(signals.length, 0);
+
+  // Tier 3 (96.9% >= 95%): emergency brake stops PID 16 (9500 MB node runaway), never VS Code or agent CLI 14.
+  clock += 15000;
+  system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 500000 kB\n');
+  g.checkMemory();
+  assert.deepEqual(signals, [[16, 'SIGTERM']]);
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].pid, 16);
+  assert.equal(stops[0].name, 'node');
+  assert.equal(stops[0].maxRamPercent, 95);
+});
+
+test('queued work waits for memory at 90%+; interactive sends pass below 95% and gate at 95%', async () => {
+  const system = fakeSystem({ memTotalKb: 16000000, memAvailableKb: 300 * 1024 }); // ~98% used
+  let clock = 0, released = 0, trimmed = 0, recovers = true;
+  const { g } = guard(system, {
+    maxRamPercent: () => 95,
+    releaseIdle: () => { released++; return 2; },
+    trimMemory: () => { trimmed++; },
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+      if (recovers && clock >= 30000) system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 4000000 kB\n');
+    },
+  });
   const result = await g.waitForMemory({ pollMs: 15000 });
   assert.equal(released, 1);
+  assert.equal(trimmed, 1);
   assert.equal(result.waitedMs, 30000);
   assert.ok(result.availableMb > 3000);
+
+  // At 92% used: interactive send passes immediately without waiting; queued waits.
+  system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 1280000 kB\n'); // 92% used
+  const interactiveOk = await g.waitForMemory({ interactive: true });
+  assert.equal(interactiveOk.waitedMs, 0);
+
+  // Hard cap on wait duration: never hangs the queue forever.
   clock = 0; recovers = false;
-  system.files.set('/proc/meminfo', 'MemAvailable: 100000 kB\n');
+  system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 100000 kB\n');
   const capped = await g.waitForMemory({ maxWaitMs: 60000, pollMs: 15000 });
   assert.equal(capped.waitedMs, 60000, 'gives up and lets the prompt start rather than hold the queue forever');
 });
@@ -128,13 +228,18 @@ test('queued work waits for memory: idle sessions close first, then it waits, an
 test('enough memory, another platform or the setting off: nothing waits and nothing is written', async () => {
   const system = fakeSystem();
   const { g } = guard(system);
-  assert.deepEqual(await g.waitForMemory(), { waitedMs: 0, availableMb: 8e6 / 1024 });
-  const mac = new OomGuard({ fs: system.fs, platform: 'darwin', hasWork: () => true });
+  const res = await g.waitForMemory();
+  assert.equal(res.waitedMs, 0);
+  assert.equal(res.availableMb, 8000000 / 1024);
+
+  const mac = new OomGuard({ fs: system.fs, platform: 'darwin', hasWork: () => true, totalMem: () => 16e9, freeMem: () => 8e9 });
   mac.tick();
   assert.equal((await mac.waitForMemory()).waitedMs, 0);
+
   const off = new OomGuard({ fs: system.fs, platform: 'linux', selfPid: 10, enabled: () => false, hasWork: () => true });
   off.tick();
   assert.equal(system.writes.length, 0);
+  assert.equal((await off.waitForMemory()).waitedMs, 0);
 });
 
 test('unitOf names the systemd unit of a cgroup', () => {

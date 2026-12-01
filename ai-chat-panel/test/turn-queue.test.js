@@ -1236,6 +1236,42 @@ test('revert without attachments restores an empty attachment list', async t => 
   assert.deepEqual(host.chat.messages, []);
 });
 
+test('revert moves waiting queued prompts into the new fork paused, clears the old branch, and marks sendFirst', async t => {
+  const f = fixture(t), run = f.chat();
+  const wtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-revert-wt-'));
+  t.after(() => fs.rmSync(wtDir, { recursive: true, force: true }));
+  run.chat.messages = [
+    { role: 'user', text: 'First prompt' },
+    { role: 'assistant', text: 'First reply', at: '2026-10-22T00:00:00.000Z' },
+    { role: 'user', text: 'Second prompt' },
+    { role: 'assistant', text: 'Second reply', at: '2026-10-22T00:01:00.000Z' },
+  ];
+  run.chat.worktree = { path: wtDir, branch: 'clanker/wt', base: 'main', baseCommit: 'abc1234', repoRoot: f.dir };
+  run.queuePaused = true;
+  run.queue = [
+    { id: 'q1', text: 'Follow-up A', modelId: 'claude-sonnet-5-5-high', attachments: [], queued: true },
+    { id: 'q2', text: 'Follow-up B', modelId: 'claude-sonnet-5-5-high', attachments: [], queued: true },
+  ];
+  run.queueOrder = ['turn:q2', 'turn:q1'];
+  run.queueChanged();
+  const originalId = run.chat.id;
+  const host = f.host(run);
+
+  await host.handleMessage({ type: 'revertToMessage', index: 1 });
+
+  assert.notEqual(host.chat.id, originalId);
+  assert.equal(host.chat.forkedFrom, originalId);
+  assert.equal(host.chat.forkedAtIndex, 1);
+  assert.equal(host.chat.worktree?.branch, 'clanker/wt', 'fork preserves worktree');
+  assert.deepEqual(host.run.queue.map(q => q.text), ['Follow-up A', 'Follow-up B'], 'queued prompts moved to fork');
+  assert.deepEqual(host.run.queueOrder, ['turn:q2', 'turn:q1'], 'relative queue order preserved');
+  assert.equal(host.run.queuePaused, true, 'carried queue starts paused so edited prompt can run first');
+  assert.equal(run.queue.length, 0, 'old branch no longer owns the moved prompts');
+  const draft = host.messages.findLast(m => m.type === 'prefillPrompt');
+  assert.equal(draft.text, 'Second prompt');
+  assert.equal(draft.sendFirst, true);
+});
+
 test('webview history pages preserve the full backend chat and reject requests for other chats', async t => {
   const f = fixture(t), run = f.chat();
   run.chat.messages = Array.from({ length: 100 }, (_, i) => [

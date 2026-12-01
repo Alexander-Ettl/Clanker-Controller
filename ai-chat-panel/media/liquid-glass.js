@@ -195,11 +195,11 @@
      almost none on big panels. */
   const KINDS = [
     { sel: '.round-btn', bezel: 22, depth: 20, chroma: 0.15, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
-    { sel: '.project-pill, .api-value-figure', bezel: 22, depth: 18, chroma: 0, spec: 0.7, blur: 0.6, saturate: 1.7, brightness: 1.08 },
+    { sel: '.project-pill, .api-value-figure', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     { sel: '.image-context-menu', bezel: 20, depth: 12, chroma: 0, spec: 0.6, blur: 2, saturate: 1.6, brightness: 1.06 },
     // "Show more" on a long prompt: a small clear pill over the faded text, so the lines under it bend through its rim.
     { sel: '.msg-clamp-toggle', bezel: 13, depth: 9, chroma: 0.15, spec: 0.85, frost: 1.5, blur: 0, saturate: 1.5, brightness: 1.08 },
-    { sel: '.history-list', bezel: 24, depth: 8, chroma: 0, spec: 0.5, blur: 0.6, saturate: 1.7, brightness: 1.08 },
+    { sel: '.history-list', bezel: 24, depth: 6, chroma: 0, spec: 0.22, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     // Floating popup bars and pills (glass-ui.css): frosted interior before the lens, crisp curved rim and specular edge.
     { sel: '.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status', bezel: 18, depth: 16, chroma: 0, spec: 0.85, frost: 2.2, blur: 0, saturate: 1.55, brightness: 1.04 },
   ];
@@ -647,7 +647,8 @@
         }
       }
       const composerEl = row.querySelector('.composer');
-      const anchor = upper ? composerEl.getBoundingClientRect() : rr;
+      const composerRect = composerEl ? composerEl.getBoundingClientRect() : null;
+      const anchor = upper ? composerRect : rr;
       const composerR = composerEl ? Math.min(parseFloat(getComputedStyle(composerEl).borderTopLeftRadius) || 0, anchor.width / 2, anchor.height / 2) : 0;
       const found = [];
       for (const [el, flat] of rects) {
@@ -704,6 +705,7 @@
       const st = glass.style;
       st.left = `${ox}px`; st.top = `${oy}px`; st.width = `${w}px`; st.height = `${h}px`;
       if (upper) st.setProperty('--ig-menu-seam', `${anchor.top - oy}px`);
+      else st.setProperty('--ig-composer-seam', composerRect && composerRect.top > top + 1 ? `${composerRect.top - oy}px` : '0px');
       for (const node of [maskFilter, mask]) {
         node.setAttribute('x', '0'); node.setAttribute('y', '0');
         node.setAttribute('width', num(w)); node.setAttribute('height', num(h));

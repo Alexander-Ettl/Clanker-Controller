@@ -242,7 +242,7 @@ body.ui-halo .work-steps .tool-card > .tool-body,
 body.ui-halo .work-steps .tool-card > :not(summary) { margin: 2px 0 6px 28px; border-radius: 12px; }
 body.ui-halo .work-steps .tool-card.is-error summary .tool-name { color: var(--destructive); }
 /* A step outside a group (rare: a single card) loses its box too. */
-body.ui-halo .turn > .tool-card { border-color: transparent; border-radius: 16px; background: var(--halo-t1); box-shadow: none; outline: 1px solid var(--halo-line); outline-offset: -1px; }
+body.ui-halo .turn > .tool-card:not(.tool-todo) { border-color: transparent; border-radius: 16px; background: var(--halo-t1); box-shadow: none; outline: 1px solid var(--halo-line); outline-offset: -1px; }
 body.ui-halo .turn > .tool-card summary { font-family: var(--font-text); font-weight: 400; }
 body.ui-halo .turn > .tool-card[open] summary { border-bottom-color: transparent; }
 
@@ -357,8 +357,9 @@ body.ui-halo.vscode-high-contrast .compose-row::after,
 body.ui-halo.vscode-high-contrast-light .compose-row::after { content: none; }
 @keyframes halo-turn { to { --halo-angle: 360deg; } }
 
-/* Queued prompts: rows tinted on the strip's glass, not a bordered card each. .compose-row outranks glass-ui.css's card material. */
-body.ui-halo .compose-row .turn-queue-item { border-color: transparent; border-radius: 14px; background: var(--halo-t1); box-shadow: none; outline: 1px solid var(--halo-line); outline-offset: -1px; }
+/* Queued prompts: flat single-line Atlas v0.3 rows directly on the strip's glass (no boxed card per row). */
+body.ui-halo .compose-row .turn-queue-item { border-color: transparent; border-radius: 9px; background: transparent; box-shadow: none; outline: none; }
+body.ui-halo .compose-row .turn-queue-item:not(.turn-queue-skeleton):is(:hover, :focus-within) { background: var(--halo-t1); }
 body.ui-halo .compose-row .turn-queue-strip { border-radius: 22px; }
 
 /* ---------- Menus and sheets: rounder, flatter ---------- */

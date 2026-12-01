@@ -322,6 +322,28 @@ class SchedulerQueue {
     }
   }
 
+  /**
+   * Moves pending one-shot user-scheduled tasks from one chat to its reverted fork.
+   * Never touches dispatched/editing tasks, quota-reset continuations, or recurring `/loop` tasks.
+   */
+  async retargetChat(fromChatId, toChatId) {
+    if (!fromChatId || !toChatId || fromChatId === toChatId) return { movedIds: [], keptRecurring: 0 };
+    await this.load();
+    return this.withWrite(async () => {
+      const movedIds = [];
+      let keptRecurring = 0;
+      for (const task of this.tasks) {
+        if (task.chatId !== fromChatId || task.status !== 'pending' || task.editing) continue;
+        if (task.recurrence) { keptRecurring++; continue; }
+        if (task.dispatchTrigger === 'quota-reset' && isContinue(task)) continue;
+        task.chatId = toChatId;
+        movedIds.push(task.id);
+      }
+      if (movedIds.length) await this.persist();
+      return { movedIds, keptRecurring };
+    });
+  }
+
   async update(taskIdValue, mutate) {
     await this.load();
     return this.withWrite(async () => {

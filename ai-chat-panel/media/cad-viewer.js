@@ -28,7 +28,9 @@
     fit: cadSvg('<path d="M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"/>'),
     region: cadSvg('<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke-dasharray="2.4 1.8"/>'),
     assembly: cadSvg('<path d="M8 2.2 13.2 5 8 7.8 2.8 5z"/><path d="M2.8 8 8 10.8 13.2 8M2.8 11 8 13.8 13.2 11"/>'),
+    subassembly: cadSvg('<path d="M8 2.1 12.8 4.7v5.6L8 12.9 3.2 10.3V4.7z"/><path d="M3.2 4.7 8 7.3l4.8-2.6M8 7.3v5.6" opacity="0.72"/><path d="M8 2.1 12.8 4.7 8 7.3 3.2 4.7z" fill="currentColor" stroke="none" opacity="0.22"/>'),
     chevron: cadSvg('<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>'),
+    chevronRight: cadSvg('<path d="m6 4.2 3.8 3.8L6 11.8"/>'),
     section: cadSvg('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 1.4v13.2"/><path d="M2.5 6.6 6.6 2.5M2.5 10.6 8 5.1M5 13.5l3-3" stroke-width="1.1"/>'),
     explode: cadSvg('<rect x="5.6" y="1.6" width="7.6" height="2.9" rx="0.9"/><rect x="5.6" y="6.55" width="7.6" height="2.9" rx="0.9" fill="currentColor" fill-opacity="0.22"/><rect x="5.6" y="11.5" width="7.6" height="2.9" rx="0.9"/><path d="M2.6 4.2v7.6M1.3 5.5l1.3-1.3 1.3 1.3M1.3 10.5l1.3 1.3 1.3-1.3"/>'),
     eye: cadSvg('<path d="M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4-6.4-4-6.4-4z"/><circle cx="8" cy="8" r="1.8"/>'),
@@ -255,6 +257,205 @@
     }
     return out;
   };
+  // Baked 128x128 3-layer studio floor contact shadow (R=tight contact, G=soft key-light cast, B=wide ambient).
+  // Computed once per geometry/axis/visibility state (~2-5ms, 64KB VRAM) so orbiting/zooming costs only 1 texture tap.
+  const SHADOW_RES = 128;
+  const blurBox1D = (src, dst, N, r, horiz) => {
+    const inv = 1 / (2 * r + 1);
+    for (let y = 0; y < N; y++) {
+      let sum = 0;
+      const base = horiz ? y * N : y;
+      const stride = horiz ? 1 : N;
+      for (let k = -r; k <= r; k++) sum += src[base + Math.max(0, Math.min(N - 1, k)) * stride];
+      for (let x = 0; x < N; x++) {
+        dst[base + x * stride] = sum * inv;
+        const add = Math.min(N - 1, x + r + 1);
+        const sub = Math.max(0, x - r);
+        sum += src[base + add * stride] - src[base + sub * stride];
+      }
+    }
+  };
+  const blurSeparable = (buf, tmp, N, r, passes) => {
+    for (let p = 0; p < passes; p++) {
+      blurBox1D(buf, tmp, N, r, true);
+      blurBox1D(tmp, buf, N, r, false);
+    }
+  };
+  function splatShadowTri(grid, N, ax, ay, ah, bx, by, bh, cx, cy, ch) {
+    const minX = Math.max(1, Math.min(N - 2, Math.floor(Math.min(ax, bx, cx))));
+    const maxX = Math.max(1, Math.min(N - 2, Math.floor(Math.max(ax, bx, cx))));
+    const minY = Math.max(1, Math.min(N - 2, Math.floor(Math.min(ay, by, cy))));
+    const maxY = Math.max(1, Math.min(N - 2, Math.floor(Math.max(ay, by, cy))));
+    if (minX === maxX && minY === maxY) {
+      const idx = minY * N + minX;
+      const h = ah < bh ? (ah < ch ? ah : ch) : (bh < ch ? bh : ch);
+      if (h < grid[idx]) grid[idx] = h;
+      return;
+    }
+    const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+    if (Math.abs(area) < 1e-4) {
+      // Thin sliver or edge-on triangle: stamp along longest span so crisp thin walls still cast shadows.
+      const steps = Math.max(1, Math.min(N, Math.ceil(Math.max(maxX - minX, maxY - minY))));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const px = Math.max(1, Math.min(N - 2, Math.floor(ax + (bx - ax) * t)));
+        const py = Math.max(1, Math.min(N - 2, Math.floor(ay + (by - ay) * t)));
+        const h1 = ah + (bh - ah) * t;
+        const idx1 = py * N + px;
+        if (h1 < grid[idx1]) grid[idx1] = h1;
+        const qx = Math.max(1, Math.min(N - 2, Math.floor(bx + (cx - bx) * t)));
+        const qy = Math.max(1, Math.min(N - 2, Math.floor(by + (cy - by) * t)));
+        const h2 = bh + (ch - bh) * t;
+        const idx2 = qy * N + qx;
+        if (h2 < grid[idx2]) grid[idx2] = h2;
+      }
+      return;
+    }
+    const invA = 1 / area;
+    const sign = area > 0 ? 1 : -1;
+    const sInv = sign * invA;
+    for (let y = minY; y <= maxY; y++) {
+      const py = y + 0.5;
+      const row = y * N;
+      for (let x = minX; x <= maxX; x++) {
+        const px = x + 0.5;
+        const e0 = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * sign;
+        if (e0 < -1e-4) continue;
+        const e1 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * sign;
+        if (e1 < -1e-4) continue;
+        const e2 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * sign;
+        if (e2 < -1e-4) continue;
+        const h = (e1 * ah + e2 * bh + e0 * ch) * sInv;
+        const idx = row + x;
+        if (h < grid[idx]) grid[idx] = h;
+      }
+    }
+  }
+  function bakeFloorShadow(scene, upAxis, hiddenParts = null, explodeOffsets = null) {
+    const N = SHADOW_RES;
+    const axis = normUpAxis(upAxis);
+    const { u, v, w } = upFrame(axis);
+    const R = Math.max(1e-4, scene.bounds.radius);
+    const invR = 1 / R;
+    const minW = scene.bounds.min[w];
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    const triCount = Math.floor((scene.positions?.length || 0) / 9);
+    const pos = scene.positions;
+    const triParts = scene.triParts;
+    const grpInfo = explodeOffsets ? explodeGroups(scene) : null;
+    const groupIds = grpInfo ? grpInfo.ids : null;
+
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    if (triCount > 0) {
+      for (let t = 0; t < triCount; t++) {
+        if (hasHidden && hiddenParts.has(triParts[t])) continue;
+        const o = t * 9;
+        let ox = 0, oy = 0, oz = 0;
+        if (explodeOffsets && groupIds) {
+          const g = groupIds[t] * 3;
+          if (g + 2 < explodeOffsets.length) { ox = explodeOffsets[g]; oy = explodeOffsets[g + 1]; oz = explodeOffsets[g + 2]; }
+        }
+        const offU = u === 0 ? ox : u === 1 ? oy : oz;
+        const offV = v === 0 ? ox : v === 1 ? oy : oz;
+        for (let k = 0; k < 9; k += 3) {
+          const pu = pos[o + k + u] + offU;
+          const pv = pos[o + k + v] + offV;
+          if (pu < minU) minU = pu;
+          if (pu > maxU) maxU = pu;
+          if (pv < minV) minV = pv;
+          if (pv > maxV) maxV = pv;
+        }
+      }
+    }
+    if (!Number.isFinite(minU)) {
+      minU = scene.bounds.min[u]; maxU = scene.bounds.max[u];
+      minV = scene.bounds.min[v]; maxV = scene.bounds.max[v];
+    }
+    const spanU0 = Math.max(R * 0.12, maxU - minU);
+    const spanV0 = Math.max(R * 0.12, maxV - minV);
+    const pad = Math.max(R * 0.56, Math.max(spanU0, spanV0) * 0.30);
+    const uMin = minU - pad, vMin = minV - pad;
+    const uSpan = spanU0 + 2 * pad, vSpan = spanV0 + 2 * pad;
+    const scaleU = (N - 2) / uSpan, scaleV = (N - 2) / vSpan;
+
+    const size = N * N;
+    const hContact = new Float32Array(size).fill(Infinity);
+    const hCast = new Float32Array(size).fill(Infinity);
+    // Soft studio key-light directional offset (matches Lkey = normalize(0.46, -0.56, 0.69) in display frame).
+    const castKU = -0.28, castKV = 0.34, maxCastH = R * 1.35;
+
+    for (let t = 0; t < triCount; t++) {
+      if (hasHidden && hiddenParts.has(triParts[t])) continue;
+      const o = t * 9;
+      let ox = 0, oy = 0, oz = 0;
+      if (explodeOffsets && groupIds) {
+        const g = groupIds[t] * 3;
+        if (g + 2 < explodeOffsets.length) { ox = explodeOffsets[g]; oy = explodeOffsets[g + 1]; oz = explodeOffsets[g + 2]; }
+      }
+      const offU = u === 0 ? ox : u === 1 ? oy : oz;
+      const offV = v === 0 ? ox : v === 1 ? oy : oz;
+      const offW = w === 0 ? ox : w === 1 ? oy : oz;
+
+      const au = pos[o + u] + offU, av = pos[o + v] + offV, aw = Math.max(0, pos[o + w] + offW - minW);
+      const bu = pos[o + 3 + u] + offU, bv = pos[o + 3 + v] + offV, bw = Math.max(0, pos[o + 3 + w] + offW - minW);
+      const cu = pos[o + 6 + u] + offU, cv = pos[o + 6 + v] + offV, cw = Math.max(0, pos[o + 6 + w] + offW - minW);
+      const ah = aw * invR, bh = bw * invR, ch = cw * invR;
+
+      splatShadowTri(
+        hContact, N,
+        1 + (au - uMin) * scaleU, 1 + (av - vMin) * scaleV, ah,
+        1 + (bu - uMin) * scaleU, 1 + (bv - vMin) * scaleV, bh,
+        1 + (cu - uMin) * scaleU, 1 + (cv - vMin) * scaleV, ch,
+      );
+      const saw = Math.min(aw, maxCastH), sbw = Math.min(bw, maxCastH), scw = Math.min(cw, maxCastH);
+      splatShadowTri(
+        hCast, N,
+        1 + (au + castKU * saw - uMin) * scaleU, 1 + (av + castKV * saw - vMin) * scaleV, ah,
+        1 + (bu + castKU * sbw - uMin) * scaleU, 1 + (bv + castKV * sbw - vMin) * scaleV, bh,
+        1 + (cu + castKU * scw - uMin) * scaleU, 1 + (cv + castKV * scw - vMin) * scaleV, ch,
+      );
+    }
+
+    const chContact = new Float32Array(size);
+    const chCast = new Float32Array(size);
+    const chAmbient = new Float32Array(size);
+    const tmp = new Float32Array(size);
+    for (let i = 0; i < size; i++) {
+      const hc = hContact[i];
+      if (hc < 1e6) {
+        chContact[i] = Math.exp(-hc * 8.5);
+        chAmbient[i] = Math.exp(-hc * 0.72);
+      }
+      const hs = hCast[i];
+      if (hs < 1e6) chCast[i] = Math.exp(-hs * 1.45);
+    }
+    blurSeparable(chContact, tmp, N, 2, 2);
+    blurSeparable(chCast, tmp, N, 5, 2);
+    blurSeparable(chAmbient, tmp, N, 10, 3);
+
+    const data = new Uint8Array(size * 4);
+    for (let y = 0; y < N; y++) {
+      const edgeY = y === 0 || y === N - 1;
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x;
+        const p = i * 4;
+        if (edgeY || x === 0 || x === N - 1) {
+          data[p] = 0; data[p + 1] = 0; data[p + 2] = 0; data[p + 3] = 255;
+        } else {
+          data[p] = Math.min(255, Math.round(chContact[i] * 255));
+          data[p + 1] = Math.min(255, Math.round(chCast[i] * 255));
+          data[p + 2] = Math.min(255, Math.round(chAmbient[i] * 255));
+          data[p + 3] = 255;
+        }
+      }
+    }
+    return { size: N, data, uMin, vMin, uSpan, vSpan };
+  }
+  const shadowCacheKey = (upAxis, hiddenParts, explodeOn, explodeVersion) => {
+    const h = hiddenParts && hiddenParts.size > 0 ? [...hiddenParts].sort((a, b) => a - b).join(',') : '';
+    return `${normUpAxis(upAxis)}|${h}|${explodeOn ? explodeVersion : -1}`;
+  };
+
   const partShadows = (scene, upAxis, hidden = null) => {
     const axis = normUpAxis(upAxis);
     scene._shadowsByAxis ||= {};
@@ -1485,8 +1686,8 @@
     const cosLimit = Math.cos((Math.max(2, angleDeg) * Math.PI) / 180);
     const visited = new Set([seedTri]);
     const queue = [seedTri];
-    while (queue.length) {
-      const t = queue.shift();
+    for (let i = 0; i < queue.length; i++) {
+      const t = queue[i];
       for (const nb of topo.triAdj[t]) {
         if (visited.has(nb.tri)) continue;
         if (edgeDetection) {
@@ -1499,6 +1700,18 @@
       }
     }
     return [...visited];
+  }
+
+  function paintTriangles(paint, triangles, rgb) {
+    const [r, g, b] = rgb;
+    for (const tri of triangles) {
+      for (let i = tri * 12; i < (tri + 1) * 12; i += 4) {
+        paint[i] = r;
+        paint[i + 1] = g;
+        paint[i + 2] = b;
+        paint[i + 3] = 1;
+      }
+    }
   }
 
   // ---------- WebGL1 Studio Shader Sources ----------
@@ -1550,9 +1763,8 @@
     uniform float uStep;
     uniform float uLight;
     uniform float uUpAxis;
-    uniform int uShadowCount;
-    uniform vec4 uShadowRect[6];
-    uniform float uShadowLift[6];
+    uniform vec4 uShadowBounds;
+    uniform sampler2D uShadowTex;
 
     vec2 floorProj(vec3 p) {
       if (uUpAxis < 0.5) return p.yz;
@@ -1593,24 +1805,18 @@
         lineCol = mix(lineCol, colV, axisV * 0.55);
         gridAlpha = max(gridAlpha, axisV * 0.16 * fade);
       }
+      vec2 suv = (fp - uShadowBounds.xy) / max(vec2(0.0001), uShadowBounds.zw);
       float shadow = 0.0;
-      for (int i = 0; i < 6; i++) {
-        if (i >= uShadowCount) break;
-        vec2 sc = uShadowRect[i].xy;
-        vec2 hs = max(vec2(uRadius * 0.06), uShadowRect[i].zw);
-        float lift = uShadowLift[i];
-        vec2 q = abs(fp - sc) - hs * 0.78;
-        float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-        float spread = uRadius * (0.14 + lift * 0.32);
-        float penumbra = 1.0 - smoothstep(-hs.x * 0.2, spread * 1.65, sdf);
-        float umbra = 1.0 - smoothstep(-hs.x * 0.15, spread * 0.45, sdf);
-        shadow = max(shadow, (penumbra * 0.38 + umbra * 0.52) / (1.0 + lift * 2.2));
+      if (suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0) {
+        vec3 sh = texture2D(uShadowTex, suv).rgb;
+        shadow = 1.0 - (1.0 - sh.r * 0.62) * (1.0 - sh.g * 0.36) * (1.0 - sh.b * 0.24);
       }
-      shadow = clamp(shadow, 0.0, 0.80) * mix(0.84, 0.46, uLight);
-      vec3 shadowCol = mix(vec3(0.015, 0.018, 0.028), vec3(0.10, 0.13, 0.20), uLight);
-      float outAlpha = shadow + gridAlpha * (1.0 - shadow);
+      shadow = clamp(shadow, 0.0, 0.86) * mix(0.88, 0.56, uLight);
+      vec3 shadowCol = mix(vec3(0.012, 0.016, 0.026), vec3(0.11, 0.14, 0.21), uLight);
+      float gVis = gridAlpha * (1.0 - shadow * 0.82);
+      float outAlpha = shadow + gVis * (1.0 - shadow);
       if (outAlpha < 0.003) discard;
-      vec3 outCol = (shadowCol * shadow + lineCol * gridAlpha * (1.0 - shadow)) / max(0.0001, outAlpha);
+      vec3 outCol = (shadowCol * shadow + lineCol * gVis * (1.0 - shadow)) / max(0.0001, outAlpha);
       gl_FragColor = vec4(outCol, outAlpha);
     }`;
 
@@ -2119,10 +2325,11 @@
       vp: mat4x4<f32>,
       p0: vec4<f32>,
       p1: vec4<f32>,
-      shadowRect: array<vec4<f32>, 6>,
-      shadowLift: array<vec4<f32>, 2>,
+      shadowBounds: vec4<f32>,
     };
     @group(0) @binding(0) var<uniform> u: FloorU;
+    @group(0) @binding(1) var shadowSampler: sampler;
+    @group(0) @binding(2) var shadowTex: texture_2d<f32>;
     struct VOut { @builtin(position) pos: vec4<f32>, @location(0) world: vec3<f32> };
     @vertex fn vs(@location(0) aPos: vec3<f32>) -> VOut {
       var o: VOut;
@@ -2146,7 +2353,6 @@
       let uRadius = u.p0.z;
       let uStep = u.p0.w;
       let uLight = u.p1.x;
-      let uShadowCount = i32(u.p1.y + 0.5);
       let uUpAxis = u.p1.z;
       let fp = floorProj(i.world, uUpAxis);
       let rel = fp - uCenter;
@@ -2174,24 +2380,16 @@
         lineCol = mix(lineCol, colV, axisV * 0.55);
         gridAlpha = max(gridAlpha, axisV * 0.16 * fade);
       }
-      var shadow = 0.0;
-      for (var k: i32 = 0; k < 6; k = k + 1) {
-        if (k >= uShadowCount) { break; }
-        let sc = u.shadowRect[k].xy;
-        let hs = max(vec2<f32>(uRadius * 0.06), u.shadowRect[k].zw);
-        let lift = select(u.shadowLift[1][k - 4], u.shadowLift[0][k], k < 4);
-        let q = abs(fp - sc) - hs * 0.78;
-        let sdf = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
-        let spread = uRadius * (0.14 + lift * 0.32);
-        let penumbra = 1.0 - smoothstep(-hs.x * 0.2, spread * 1.65, sdf);
-        let umbra = 1.0 - smoothstep(-hs.x * 0.15, spread * 0.45, sdf);
-        shadow = max(shadow, (penumbra * 0.38 + umbra * 0.52) / (1.0 + lift * 2.2));
-      }
-      shadow = clamp(shadow, 0.0, 0.80) * mix(0.84, 0.46, uLight);
-      let shadowCol = mix(vec3<f32>(0.015, 0.018, 0.028), vec3<f32>(0.10, 0.13, 0.20), uLight);
-      let outAlpha = shadow + gridAlpha * (1.0 - shadow);
+      let suv = (fp - u.shadowBounds.xy) / max(vec2<f32>(0.0001), u.shadowBounds.zw);
+      let shSample = textureSample(shadowTex, shadowSampler, clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+      let inBounds = select(0.0, 1.0, suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0);
+      let rawShadow = (1.0 - (1.0 - shSample.r * 0.62) * (1.0 - shSample.g * 0.36) * (1.0 - shSample.b * 0.24)) * inBounds;
+      let shadow = clamp(rawShadow, 0.0, 0.86) * mix(0.88, 0.56, uLight);
+      let shadowCol = mix(vec3<f32>(0.012, 0.016, 0.026), vec3<f32>(0.11, 0.14, 0.21), uLight);
+      let gVis = gridAlpha * (1.0 - shadow * 0.82);
+      let outAlpha = shadow + gVis * (1.0 - shadow);
       if (outAlpha < 0.003) { discard; }
-      let outCol = (shadowCol * shadow + lineCol * gridAlpha * (1.0 - shadow)) / max(0.0001, outAlpha);
+      let outCol = (shadowCol * shadow + lineCol * gVis * (1.0 - shadow)) / max(0.0001, outAlpha);
       return vec4<f32>(outCol, outAlpha);
     }`;
 
@@ -2755,15 +2953,28 @@
     } catch { return null; }
 
     const mkUniform = (size) => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const bgU = mkUniform(16), floorU = mkUniform(224), meshU = mkUniform(160), hairU = mkUniform(160), hairEdgeU = mkUniform(16);
+    const bgU = mkUniform(16), floorU = mkUniform(112), meshU = mkUniform(160), hairU = mkUniform(160), hairEdgeU = mkUniform(16);
+    const shadowTex = device.createTexture({
+      size: [SHADOW_RES, SHADOW_RES, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    const shadowSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     const bgBG = device.createBindGroup({ layout: bgPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: bgU } }] });
-    const floorBG = device.createBindGroup({ layout: floorPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: floorU } }] });
+    const floorBG = device.createBindGroup({
+      layout: floorPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: floorU } },
+        { binding: 1, resource: shadowSampler },
+        { binding: 2, resource: shadowTex.createView() },
+      ],
+    });
     let partBuffer, partData, offsetBuffer, offsetData, meshOpaqueBG, meshXrayBG, meshSectionBG, meshSectionBackBG, meshSectionXrayBG, decalBG, decalSectionBG, edgeBG, edgeSectionBG;
     let hairGbufBG, hairGbufFrontBG, hairGbufBackBG, hairEdgeBG;
-    let lastOffsetVer = -1;
+    let lastOffsetVer = -1, lastShadowScene = null, lastShadowKey = '', shadowMeta = { uMin: 0, vMin: 0, uSpan: 1, vSpan: 1 };
 
     const bgData = new Float32Array(4);
-    const floorData = new Float32Array(56);
+    const floorData = new Float32Array(28);
     const meshData = new Float32Array(40);
     const hairData = new Float32Array(40);
     const hairEdgeData = new Float32Array(4);
@@ -2777,7 +2988,7 @@
 
     let msaaTex = null, depthTex = null, hairTex = null, hairDepthTex = null, texW = 0, texH = 0;
     let uploadedScene = null, uploadedFloorAxis = '', meshBuffers = null, floorBuf = null;
-    let paintBuf = null, lastPaintVer = -1;
+    let paintBuf = null, lastPaintVer = -1, lastFillPreview = null;
     let decalBufs = null, lastDecalVer = -1, decalVertCount = 0;
     const caps = { section: true, explode: true };
 
@@ -2858,11 +3069,14 @@
 
     const syncDynamic = (buf, state) => {
       const pVer = state.paintVersion || 0;
-      if (pVer !== lastPaintVer || !paintBuf) {
+      const preview = state.tool === 'fill' ? state.fillPreview : null;
+      const previewKey = preview ? (state.fillPreviewVersion || 1) : 0;
+      if (pVer !== lastPaintVer || previewKey !== lastFillPreview || !paintBuf) {
         lastPaintVer = pVer;
-        const arr = state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
-        paintBuf?.destroy();
-        paintBuf = makeVertexBuf(arr);
+        lastFillPreview = previewKey;
+        const arr = preview || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
+        if (paintBuf?.size === arr.byteLength) device.queue.writeBuffer(paintBuf, 0, arr);
+        else { paintBuf?.destroy(); paintBuf = makeVertexBuf(arr); }
       }
       const dVer = state.decalVersion || 0;
       if (dVer !== lastDecalVer) {
@@ -2923,18 +3137,20 @@
       const rawStep = R / 4.2;
       const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
       const step = (rawStep / pow10 >= 5 ? 5 : rawStep / pow10 >= 2 ? 2 : 1) * pow10;
+      const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeVersion || 0);
+      if (scene !== lastShadowScene || sKey !== lastShadowKey) {
+        lastShadowScene = scene;
+        lastShadowKey = sKey;
+        const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null);
+        shadowMeta = baked;
+        device.queue.writeTexture({ texture: shadowTex }, baked.data, { bytesPerRow: baked.size * 4, rowsPerImage: baked.size }, [baked.size, baked.size, 1]);
+      }
       floorData.set(cam.vp, 0);
       floorData[16] = scene.bounds.center[u]; floorData[17] = scene.bounds.center[v];
       floorData[18] = R; floorData[19] = step;
-      const shadows = (explodeOn && state.explodeShadows) || partShadows(scene, upAxis, state.hiddenParts);
-      const sc = Math.min(6, shadows.length);
-      floorData[20] = lightVal; floorData[21] = sc; floorData[22] = w;
-      for (let i = 0; i < sc; i++) {
-        const s = shadows[i];
-        floorData[24 + i * 4] = s.cx; floorData[24 + i * 4 + 1] = s.cy;
-        floorData[24 + i * 4 + 2] = s.hx; floorData[24 + i * 4 + 3] = s.hy;
-        floorData[48 + i] = s.lift;
-      }
+      floorData[20] = lightVal; floorData[21] = 0; floorData[22] = w; floorData[23] = 0;
+      floorData[24] = shadowMeta.uMin; floorData[25] = shadowMeta.vMin;
+      floorData[26] = shadowMeta.uSpan; floorData[27] = shadowMeta.vSpan;
       device.queue.writeBuffer(floorU, 0, floorData);
 
       meshData.set(cam.vp, 0);
@@ -3081,7 +3297,7 @@
     }
 
     function dispose() {
-      msaaTex?.destroy(); depthTex?.destroy(); hairTex?.destroy(); hairDepthTex?.destroy();
+      msaaTex?.destroy(); depthTex?.destroy(); hairTex?.destroy(); hairDepthTex?.destroy(); shadowTex.destroy();
       bgU.destroy(); floorU.destroy(); meshU.destroy(); hairU.destroy(); hairEdgeU.destroy();
       partBuffer?.destroy(); offsetBuffer?.destroy();
       floorBuf?.destroy(); paintBuf?.destroy();
@@ -3167,7 +3383,7 @@
     let uploadedScene = null;
     let uploadedFloorAxis = '';
     let meshBuffers = null;
-    let lastPaintVer = -1;
+    let lastPaintVer = -1, lastFillPreview = null;
     let lastDecalVer = -1;
     let decalVertCount = 0;
 
@@ -3210,9 +3426,12 @@
 
     const syncDynamicBuffers = (buf, state) => {
       const pVer = state.paintVersion || 0;
-      if (pVer !== lastPaintVer) {
+      const preview = state.tool === 'fill' ? state.fillPreview : null;
+      const previewKey = preview ? (state.fillPreviewVersion || 1) : 0;
+      if (pVer !== lastPaintVer || previewKey !== lastFillPreview) {
         lastPaintVer = pVer;
-        const arr = state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
+        lastFillPreview = previewKey;
+        const arr = preview || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
         gl.bindBuffer(gl.ARRAY_BUFFER, paintBuf);
         gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
       }
@@ -3256,8 +3475,16 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const shadowRectsFlat = new Float32Array(6 * 4);
-    const shadowLiftsFlat = new Float32Array(6);
+    const shadowTexture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.activeTexture(gl.TEXTURE0);
+    let lastShadowScene = null, lastShadowKey = '', shadowMeta = { uMin: 0, vMin: 0, uSpan: 1, vSpan: 1 };
 
     const offsetTexture = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
@@ -3430,17 +3657,23 @@
         gl.uniform1f(gl.getUniformLocation(floorProg, 'uStep'), step);
         gl.uniform1f(gl.getUniformLocation(floorProg, 'uLight'), lightVal);
         gl.uniform1f(gl.getUniformLocation(floorProg, 'uUpAxis'), w);
-        const shadows = (explodeOn && state.explodeShadows) || partShadows(scene, upAxis, state.hiddenParts);
-        const sc = Math.min(6, shadows.length);
-        for (let i = 0; i < sc; i++) {
-          const s = shadows[i];
-          shadowRectsFlat[i * 4] = s.cx; shadowRectsFlat[i * 4 + 1] = s.cy;
-          shadowRectsFlat[i * 4 + 2] = s.hx; shadowRectsFlat[i * 4 + 3] = s.hy;
-          shadowLiftsFlat[i] = s.lift;
+        const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeVersion || 0);
+        if (scene !== lastShadowScene || sKey !== lastShadowKey) {
+          lastShadowScene = scene;
+          lastShadowKey = sKey;
+          const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null);
+          shadowMeta = baked;
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, baked.size, baked.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, baked.data);
+          gl.activeTexture(gl.TEXTURE0);
+        } else {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+          gl.activeTexture(gl.TEXTURE0);
         }
-        gl.uniform1i(gl.getUniformLocation(floorProg, 'uShadowCount'), sc);
-        gl.uniform4fv(gl.getUniformLocation(floorProg, 'uShadowRect[0]'), shadowRectsFlat);
-        gl.uniform1fv(gl.getUniformLocation(floorProg, 'uShadowLift[0]'), shadowLiftsFlat);
+        gl.uniform1i(gl.getUniformLocation(floorProg, 'uShadowTex'), 2);
+        gl.uniform4f(gl.getUniformLocation(floorProg, 'uShadowBounds'), shadowMeta.uMin, shadowMeta.vMin, shadowMeta.uSpan, shadowMeta.vSpan);
         const flLoc = gl.getAttribLocation(floorProg, 'aPos');
         gl.bindBuffer(gl.ARRAY_BUFFER, floorBuf);
         gl.enableVertexAttribArray(flLoc);
@@ -3600,6 +3833,7 @@
       for (const p of [bgProg, floorProg, meshProg, meshSectionProg, decalProg, edgeProg, hairGbufProg, hairEdgeProg]) if (p) gl.deleteProgram(p);
       gl.deleteTexture(partTexture);
       gl.deleteTexture(offsetTexture);
+      gl.deleteTexture(shadowTexture);
       gl.deleteTexture(hairTex);
       gl.deleteRenderbuffer(hairDepth);
       gl.deleteFramebuffer(hairFbo);
@@ -3980,31 +4214,37 @@
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
   }
 
+  const adapt2DColorCache = new Map();
   function adapt2DColor(hex, light) {
     if (!hex) return light ? '#1e293b' : '#dbeafe';
+    const key = (light ? 'L|' : 'D|') + hex;
+    const cached = adapt2DColorCache.get(key);
+    if (cached !== undefined) return cached;
     const [r, g, b] = hexToRgb01(hex);
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const cHex = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
+    let out = hex;
     if (light) {
       if (lum > 0.56) {
         const sat = Math.max(r, g, b) - Math.min(r, g, b);
         if (sat < 0.14) {
           // Near-white / light gray -> crisp slate ink on light paper
           const v = Math.max(0.14, 0.85 - lum * 0.72);
-          return `#${cHex(v)}${cHex(v * 1.05)}${cHex(v * 1.15)}`;
+          out = `#${cHex(v)}${cHex(v * 1.05)}${cHex(v * 1.15)}`;
+        } else {
+          // Bright saturated CAD hues (yellow, cyan, mint) -> darken cleanly while preserving hue
+          const k = 0.44 / Math.max(lum, 0.01);
+          out = `#${cHex(r * k)}${cHex(g * k)}${cHex(b * k)}`;
         }
-        // Bright saturated CAD hues (yellow, cyan, mint) -> darken cleanly while preserving hue
-        const k = 0.44 / Math.max(lum, 0.01);
-        return `#${cHex(r * k)}${cHex(g * k)}${cHex(b * k)}`;
       }
-      return hex;
-    }
-    if (lum < 0.15) {
+    } else if (lum < 0.15) {
       // Very dark / black strokes -> lift onto dark drafting canvas
       const lift = 0.34;
-      return `#${cHex(r + (1 - r) * lift)}${cHex(g + (1 - g) * lift)}${cHex(b + (1 - b) * lift)}`;
+      out = `#${cHex(r + (1 - r) * lift)}${cHex(g + (1 - g) * lift)}${cHex(b + (1 - b) * lift)}`;
     }
-    return hex;
+    if (adapt2DColorCache.size > 4096) adapt2DColorCache.clear();
+    adapt2DColorCache.set(key, out);
+    return out;
   }
 
   function lineDashFor2D(lineType) {
@@ -4052,43 +4292,787 @@
     return { baseScale, cx, cy, padX, padTop, padBottom, toScreen, toWorld, isThumb };
   }
 
-  function find2DSnap(scene, state, view, sx, sy, radiusPx = 11) {
-    const hidden = state.hiddenParts;
-    let best = null;
-    let bestDist = radiusPx;
-    for (const c of scene.cadFeatures?.circles || []) {
-      if (hidden?.has(c.part)) continue;
-      const [px, py] = view.toScreen(c.center[0], c.center[1]);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = { kind: 'center', wx: c.center[0], wy: c.center[1], sx: px, sy: py, part: c.part };
+  // ---------- Retained 2D Scene Compiler (Origin-Centered Path2D + Spatial Chunks) ----------
+  const compiled2DCache = new WeakMap();
+  const spatial2DCache = new WeakMap();
+  const MAX_PATH2D_VERBS = 4000;
+  const MAX_2D_STROKE_PX = 4096;
+
+  function ringSignedArea2Local(ring, ox, oy, norm) {
+    const n = ring.length;
+    if (n < 3) return 0;
+    let sum = 0;
+    let px = (ring[n - 1][0] - ox) * norm;
+    let py = (ring[n - 1][1] - oy) * norm;
+    for (let i = 0; i < n; i++) {
+      const qx = (ring[i][0] - ox) * norm;
+      const qy = (ring[i][1] - oy) * norm;
+      sum += px * qy - qx * py;
+      px = qx;
+      py = qy;
+    }
+    return sum;
+  }
+
+  function appendRingLocal(path, ring, ox, oy, norm, reverse = false) {
+    const n = ring.length;
+    if (n < 3) return 0;
+    if (reverse) {
+      path.moveTo((ring[n - 1][0] - ox) * norm, (ring[n - 1][1] - oy) * norm);
+      for (let i = n - 2; i >= 0; i--) {
+        path.lineTo((ring[i][0] - ox) * norm, (ring[i][1] - oy) * norm);
+      }
+    } else {
+      path.moveTo((ring[0][0] - ox) * norm, (ring[0][1] - oy) * norm);
+      for (let i = 1; i < n; i++) {
+        path.lineTo((ring[i][0] - ox) * norm, (ring[i][1] - oy) * norm);
       }
     }
+    path.closePath();
+    return n + 1;
+  }
+
+  function appendEdgeLocal(path, pts, ox, oy, norm) {
+    const n = pts.length;
+    if (n < 2) return 0;
+    path.moveTo((pts[0][0] - ox) * norm, (pts[0][1] - oy) * norm);
+    for (let i = 1; i < n; i++) {
+      path.lineTo((pts[i][0] - ox) * norm, (pts[i][1] - oy) * norm);
+    }
+    return n;
+  }
+
+  function fillBounds(fill) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, verbs = 0;
+    for (let ri = 0; ri < fill.rings.length; ri++) {
+      const ring = fill.rings[ri];
+      verbs += ring.length + 1;
+      for (let k = 0; k < ring.length; k++) {
+        const x = ring[k][0], y = ring[k][1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    return { minX, minY, maxX, maxY, verbs };
+  }
+
+  function edgeBounds(edge) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const pts = edge.points;
+    for (let k = 0; k < pts.length; k++) {
+      const x = pts[k][0], y = pts[k][1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return { minX, minY, maxX, maxY, verbs: pts.length };
+  }
+
+  // Sweep-line AABB-disjoint bin packing for multi-ring evenodd fills (e.g. holed vias & DXF HATCH).
+  // Collapses non-overlapping holed pads into minimal Path2D draw calls while keeping overlapping fills collision-free.
+  function packEvenOddFillRecs(recs, ox, oy, norm, part, rawColor, opacity, outBatches) {
+    if (!recs.length) return;
+    if (recs.length === 1) {
+      const p = new Path2D();
+      for (const ring of recs[0].fill.rings) appendRingLocal(p, ring, ox, oy, norm, false);
+      outBatches.push({ part, rawColor, opacity, fillRule: 'evenodd', path: p });
+      return;
+    }
+    recs.sort((a, b) => a.minX - b.minX);
+    const openBins = [];
+    const MAX_OPEN_BINS = 8;
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i];
+      let chosen = null;
+      for (let b = 0; b < openBins.length; b++) {
+        const bin = openBins[b];
+        if (bin.verbs + r.verbs > MAX_PATH2D_VERBS) continue;
+        // Drop active boxes that end strictly before r.minX
+        let w = 0;
+        let overlaps = false;
+        const act = bin.active;
+        for (let j = 0; j < act.length; j++) {
+          const bx = act[j];
+          if (bx.maxX < r.minX) continue;
+          act[w++] = bx;
+          if (!overlaps && bx.maxY >= r.minY && bx.minY <= r.maxY) overlaps = true;
+        }
+        act.length = w;
+        if (!overlaps) { chosen = bin; break; }
+      }
+      if (!chosen) {
+        if (openBins.length < MAX_OPEN_BINS) {
+          chosen = { path: new Path2D(), verbs: 0, active: [] };
+          openBins.push(chosen);
+          outBatches.push({ part, rawColor, opacity, fillRule: 'evenodd', path: chosen.path });
+        } else {
+          // Spillover: emit individual Path2D so overlapping multi-ring fills never XOR each other.
+          const p = new Path2D();
+          for (const ring of r.fill.rings) appendRingLocal(p, ring, ox, oy, norm, false);
+          outBatches.push({ part, rawColor, opacity, fillRule: 'evenodd', path: p });
+          continue;
+        }
+      }
+      for (const ring of r.fill.rings) {
+        chosen.verbs += appendRingLocal(chosen.path, ring, ox, oy, norm, false);
+      }
+      chosen.active.push({ maxX: r.maxX, minY: r.minY, maxY: r.maxY });
+    }
+  }
+
+  function compileChunk2D(chunkFills, chunkEdges, ox, oy, norm) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let maxWorldWidth = 0;
+    const fillBatches = [];
+    const edgeBatches = [];
+
+    // Two-track fill batching:
+    // Track A (single-ring or union=true): CCW-normalized into nonzero Path2D -> exact geometric union.
+    // Track B (multi-ring with holes): sweep-line AABB-disjoint evenodd bins -> zero XOR artifacts.
+    const unionBuckets = new Map();
+    const evenOddBuckets = new Map();
+    for (let i = 0; i < chunkFills.length; i++) {
+      const rec = chunkFills[i];
+      const f = rec.fill;
+      if (rec.minX < minX) minX = rec.minX;
+      if (rec.maxX > maxX) maxX = rec.maxX;
+      if (rec.minY < minY) minY = rec.minY;
+      if (rec.maxY > maxY) maxY = rec.maxY;
+      const op = f.opacity ?? 0.34;
+      const opKey = Math.round(op * 1000);
+      const rawColor = f.color || '';
+      const key = `${f.part}|${rawColor}|${opKey}`;
+      if (f.rings.length === 1 || f.union) {
+        let cur = unionBuckets.get(key);
+        if (!cur || (cur.verbs > 0 && cur.verbs + rec.verbs > MAX_PATH2D_VERBS)) {
+          cur = { part: f.part, rawColor, opacity: op, fillRule: 'nonzero', path: new Path2D(), verbs: 0 };
+          unionBuckets.set(key, cur);
+          fillBatches.push(cur);
+        }
+        for (let ri = 0; ri < f.rings.length; ri++) {
+          const ring = f.rings[ri];
+          const area2 = ringSignedArea2Local(ring, ox, oy, norm);
+          cur.verbs += appendRingLocal(cur.path, ring, ox, oy, norm, area2 < 0);
+        }
+      } else {
+        let list = evenOddBuckets.get(key);
+        if (!list) {
+          list = { part: f.part, rawColor, opacity: op, recs: [] };
+          evenOddBuckets.set(key, list);
+        }
+        list.recs.push(rec);
+      }
+    }
+    for (const bucket of evenOddBuckets.values()) {
+      packEvenOddFillRecs(bucket.recs, ox, oy, norm, bucket.part, bucket.rawColor, bucket.opacity, fillBatches);
+    }
+
+    const edgeBuckets = new Map();
+    for (let i = 0; i < chunkEdges.length; i++) {
+      const rec = chunkEdges[i];
+      const e = rec.edge;
+      if (rec.minX < minX) minX = rec.minX;
+      if (rec.maxX > maxX) maxX = rec.maxX;
+      if (rec.minY < minY) minY = rec.minY;
+      if (rec.maxY > maxY) maxY = rec.maxY;
+      const w = e.width > 0 ? e.width : 0;
+      if (w > maxWorldWidth) maxWorldWidth = w;
+      const dash = lineDashFor2D(e.lineType);
+      const dashKey = dash ? dash.join(',') : '';
+      const rawColor = e.color || '';
+      const wKey = w > 0 ? Math.round(w * 1e5) : 0;
+      const key = `${e.part}|${rawColor}|${wKey}|${dashKey}`;
+      let cur = edgeBuckets.get(key);
+      if (!cur || (cur.verbs > 0 && cur.verbs + rec.verbs > MAX_PATH2D_VERBS)) {
+        cur = { part: e.part, rawColor, worldWidth: w, dash, dashKey, path: new Path2D(), verbs: 0, edgeCount: 0 };
+        edgeBuckets.set(key, cur);
+        edgeBatches.push(cur);
+      }
+      cur.verbs += appendEdgeLocal(cur.path, e.points, ox, oy, norm);
+      cur.edgeCount += 1;
+    }
+
+    return { minX, minY, maxX, maxY, maxWorldWidth, fillBatches, edgeBatches };
+  }
+
+  function compileClearRuns2D(scene, ox, oy, norm) {
+    const items = [];
+    let order = 0;
+    for (const fill of scene.fills || []) {
+      const b = fillBounds(fill);
+      items.push({ kind: 'fill', seq: fill.seq ?? 0, order: order++, item: fill, ...b });
+    }
     for (const edge of scene.edges || []) {
-      if (hidden?.has(edge.part) || !edge.points?.length) continue;
-      const pts = edge.points;
-      // Snap to endpoints and corners (limit dense circle vertices to avoid noise)
-      const step = pts.length > 16 ? Math.floor(pts.length / 4) : 1;
-      for (let k = 0; k < pts.length; k += step) {
-        const [px, py] = view.toScreen(pts[k][0], pts[k][1]);
-        const d = Math.hypot(px - sx, py - sy);
-        if (d < bestDist) {
-          bestDist = d;
-          best = { kind: 'vertex', wx: pts[k][0], wy: pts[k][1], sx: px, sy: py, part: edge.part };
+      const b = edgeBounds(edge);
+      items.push({ kind: 'edge', seq: edge.seq ?? 0, order: order++, item: edge, ...b });
+    }
+    items.sort((a, b) => (a.seq - b.seq) || (a.order - b.order));
+
+    const runs = [];
+    let cur = null;
+    const flushRun = () => {
+      if (cur) {
+        cur.activeBoxes = null;
+        runs.push(cur);
+        cur = null;
+      }
+    };
+    const expandRun = (run, entry, worldWidth = 0) => {
+      if (entry.minX < run.minX) run.minX = entry.minX;
+      if (entry.maxX > run.maxX) run.maxX = entry.maxX;
+      if (entry.minY < run.minY) run.minY = entry.minY;
+      if (entry.maxY > run.maxY) run.maxY = entry.maxY;
+      if (worldWidth > run.maxWorldWidth) run.maxWorldWidth = worldWidth;
+    };
+
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i];
+      if (entry.kind === 'fill') {
+        const fill = entry.item;
+        const clear = !!fill.clear;
+        const op = clear ? 1 : (fill.opacity || 0.85);
+        const opKey = Math.round(op * 1000);
+        const rawColor = clear ? '' : (fill.color || '');
+        const part = clear ? -1 : fill.part;
+        const isUnion = fill.rings.length === 1 || !!fill.union;
+        const fillRule = isUnion ? 'nonzero' : 'evenodd';
+        const runKey = `F|${clear ? 1 : 0}|${part}|${rawColor}|${opKey}|${fillRule}`;
+        let canMerge = Boolean(cur && cur.runKey === runKey && cur.verbs + entry.verbs <= MAX_PATH2D_VERBS);
+        if (canMerge && fillRule === 'evenodd') {
+          // Only merge consecutive multi-ring evenodd fills when their AABBs are provably disjoint.
+          const boxes = cur.activeBoxes;
+          if (boxes.length >= 64) {
+            canMerge = false;
+          } else {
+            for (let j = 0; j < boxes.length; j++) {
+              const bx = boxes[j];
+              if (bx.maxX >= entry.minX && bx.minX <= entry.maxX && bx.maxY >= entry.minY && bx.minY <= entry.maxY) {
+                canMerge = false;
+                break;
+              }
+            }
+          }
+        }
+        if (!canMerge) {
+          flushRun();
+          cur = {
+            runKey,
+            kind: 'fill',
+            clear,
+            part,
+            rawColor,
+            opacity: op,
+            fillRule,
+            worldWidth: 0,
+            dash: null,
+            dashKey: '',
+            path: new Path2D(),
+            verbs: 0,
+            minX: Infinity,
+            minY: Infinity,
+            maxX: -Infinity,
+            maxY: -Infinity,
+            maxWorldWidth: 0,
+            activeBoxes: fillRule === 'evenodd' ? [] : null,
+          };
+        }
+        for (let ri = 0; ri < fill.rings.length; ri++) {
+          const ring = fill.rings[ri];
+          const rev = isUnion && ringSignedArea2Local(ring, ox, oy, norm) < 0;
+          cur.verbs += appendRingLocal(cur.path, ring, ox, oy, norm, rev);
+        }
+        if (cur.activeBoxes) cur.activeBoxes.push({ minX: entry.minX, minY: entry.minY, maxX: entry.maxX, maxY: entry.maxY });
+        expandRun(cur, entry, 0);
+      } else {
+        const edge = entry.item;
+        const clear = !!edge.clear;
+        const part = clear ? -1 : edge.part;
+        const rawColor = clear ? '' : (edge.color || '');
+        const w = edge.width > 0 ? edge.width : 0;
+        const wKey = w > 0 ? Math.round(w * 1e5) : 0;
+        const dash = lineDashFor2D(edge.lineType);
+        const dashKey = dash ? dash.join(',') : '';
+        const runKey = `E|${clear ? 1 : 0}|${part}|${rawColor}|${wKey}|${dashKey}`;
+        if (!cur || cur.runKey !== runKey || cur.verbs + entry.verbs > MAX_PATH2D_VERBS) {
+          flushRun();
+          cur = {
+            runKey,
+            kind: 'edge',
+            clear,
+            part,
+            rawColor,
+            opacity: 1,
+            fillRule: '',
+            worldWidth: w,
+            dash,
+            dashKey,
+            path: new Path2D(),
+            verbs: 0,
+            minX: Infinity,
+            minY: Infinity,
+            maxX: -Infinity,
+            maxY: -Infinity,
+            maxWorldWidth: w,
+            activeBoxes: null,
+          };
+        }
+        cur.verbs += appendEdgeLocal(cur.path, edge.points, ox, oy, norm);
+        expandRun(cur, entry, w);
+      }
+    }
+    flushRun();
+    return runs;
+  }
+
+  function compile2DScene(scene) {
+    const cached = compiled2DCache.get(scene);
+    if (cached) return cached;
+
+    const { bounds } = scene;
+    const ox = bounds.center[0];
+    const oy = bounds.center[1];
+    const maxSpan = Math.max(1e-4, bounds.size[0], bounds.size[1]);
+    const norm = 1000 / maxSpan;
+
+    const partEdgeCounts = new Int32Array(Math.max(1, scene.parts?.length || 1));
+    for (const e of scene.edges || []) {
+      if (!e.clear && e.part >= 0 && e.part < partEdgeCounts.length) partEdgeCounts[e.part] += 1;
+    }
+
+    let chunks = [];
+    let clearRuns = null;
+
+    if (scene.hasClear) {
+      clearRuns = compileClearRuns2D(scene, ox, oy, norm);
+    } else {
+      const fills = scene.fills || [];
+      const edges = scene.edges || [];
+      const totalPrims = fills.length + edges.length;
+
+      const fillRecs = new Array(fills.length);
+      for (let i = 0; i < fills.length; i++) {
+        const b = fillBounds(fills[i]);
+        fillRecs[i] = { fill: fills[i], ...b };
+      }
+      const edgeRecs = new Array(edges.length);
+      for (let i = 0; i < edges.length; i++) {
+        const b = edgeBounds(edges[i]);
+        edgeRecs[i] = { edge: edges[i], ...b };
+      }
+
+      if (totalPrims <= 2000) {
+        if (totalPrims > 0) {
+          chunks.push(compileChunk2D(fillRecs, edgeRecs, ox, oy, norm));
+        }
+      } else {
+        const G = Math.max(2, Math.min(16, Math.ceil(Math.sqrt(totalPrims / 1500))));
+        const bMinX = bounds.min[0], bMinY = bounds.min[1];
+        const tileW = Math.max(1e-4, bounds.size[0]) / G;
+        const tileH = Math.max(1e-4, bounds.size[1]) / G;
+        const cellFills = Array.from({ length: G * G }, () => []);
+        const cellEdges = Array.from({ length: G * G }, () => []);
+        const overFills = [];
+        const overEdges = [];
+
+        for (let i = 0; i < fillRecs.length; i++) {
+          const r = fillRecs[i];
+          if ((r.maxX - r.minX) > tileW * 2 || (r.maxY - r.minY) > tileH * 2) {
+            overFills.push(r);
+          } else {
+            const gx = Math.max(0, Math.min(G - 1, Math.floor(((r.minX + r.maxX) * 0.5 - bMinX) / tileW)));
+            const gy = Math.max(0, Math.min(G - 1, Math.floor(((r.minY + r.maxY) * 0.5 - bMinY) / tileH)));
+            cellFills[gy * G + gx].push(r);
+          }
+        }
+        for (let i = 0; i < edgeRecs.length; i++) {
+          const r = edgeRecs[i];
+          if ((r.maxX - r.minX) > tileW * 2 || (r.maxY - r.minY) > tileH * 2) {
+            overEdges.push(r);
+          } else {
+            const gx = Math.max(0, Math.min(G - 1, Math.floor(((r.minX + r.maxX) * 0.5 - bMinX) / tileW)));
+            const gy = Math.max(0, Math.min(G - 1, Math.floor(((r.minY + r.maxY) * 0.5 - bMinY) / tileH)));
+            cellEdges[gy * G + gx].push(r);
+          }
+        }
+        if (overFills.length || overEdges.length) {
+          chunks.push(compileChunk2D(overFills, overEdges, ox, oy, norm));
+        }
+        for (let c = 0; c < G * G; c++) {
+          if (cellFills[c].length || cellEdges[c].length) {
+            chunks.push(compileChunk2D(cellFills[c], cellEdges[c], ox, oy, norm));
+          }
         }
       }
     }
+
+    // Pre-group POINT entities by (part, rawColor) for batched screen-space + strokes.
+    const pointGroupMap = new Map();
     for (const pt of scene.points || []) {
-      if (hidden?.has(pt.part)) continue;
-      const [px, py] = view.toScreen(pt.x, pt.y);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = { kind: 'vertex', wx: pt.x, wy: pt.y, sx: px, sy: py, part: pt.part };
+      const rawColor = pt.color || '';
+      const key = `${pt.part}|${rawColor}`;
+      let g = pointGroupMap.get(key);
+      if (!g) {
+        g = { part: pt.part, rawColor, list: [], minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        pointGroupMap.set(key, g);
+      }
+      g.list.push(pt.x, pt.y);
+      if (pt.x < g.minX) g.minX = pt.x;
+      if (pt.x > g.maxX) g.maxX = pt.x;
+      if (pt.y < g.minY) g.minY = pt.y;
+      if (pt.y > g.maxY) g.maxY = pt.y;
+    }
+    const pointGroups = [];
+    for (const g of pointGroupMap.values()) {
+      pointGroups.push({
+        part: g.part,
+        rawColor: g.rawColor,
+        coords: Float64Array.from(g.list),
+        minX: g.minX,
+        minY: g.minY,
+        maxX: g.maxX,
+        maxY: g.maxY,
+      });
+    }
+
+    // Pre-split TEXT strings once so draw frames never split or inspect strings repeatedly.
+    const compiledTexts = [];
+    for (const t of scene.texts || []) {
+      const lines = String(t.text).split('\n');
+      let maxLineLen = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].length > maxLineLen) maxLineLen = lines[i].length;
+      }
+      compiledTexts.push({
+        part: t.part,
+        rawColor: t.color || '',
+        x: t.x,
+        y: t.y,
+        height: t.height || 2.5,
+        rotation: t.rotation || 0,
+        widthFactor: t.widthFactor && Math.abs(t.widthFactor - 1) > 0.02 ? Math.max(0.4, Math.min(2.5, t.widthFactor)) : 0.92,
+        hAlign: t.hAlign || 'left',
+        vAlign: t.vAlign || 'alphabetic',
+        lines,
+        maxLineLen,
+      });
+    }
+
+    const compiled = {
+      ox,
+      oy,
+      norm,
+      hasClear: !!scene.hasClear,
+      chunks,
+      clearRuns,
+      partEdgeCounts,
+      pointGroups,
+      texts: compiledTexts,
+    };
+    compiled2DCache.set(scene, compiled);
+    return compiled;
+  }
+
+  // ---------- Lazy World-Space 2D BVH (Picking & Snapping) ----------
+  function buildBVH2D(minXs, minYs, maxXs, maxYs, count) {
+    if (!count) return null;
+    const order = new Int32Array(count);
+    for (let i = 0; i < count; i++) order[i] = i;
+    const maxNodes = Math.max(1, count * 2);
+    const nodeMinX = new Float64Array(maxNodes);
+    const nodeMinY = new Float64Array(maxNodes);
+    const nodeMaxX = new Float64Array(maxNodes);
+    const nodeMaxY = new Float64Array(maxNodes);
+    const nodeLeft = new Int32Array(maxNodes);
+    const nodeRight = new Int32Array(maxNodes);
+    let nodeCount = 0;
+    const LEAF_SIZE = 12;
+
+    const buildNode = (start, end) => {
+      const idx = nodeCount++;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      let cMinX = Infinity, cMinY = Infinity, cMaxX = -Infinity, cMaxY = -Infinity;
+      for (let i = start; i < end; i++) {
+        const id = order[i];
+        const x0 = minXs[id], y0 = minYs[id], x1 = maxXs[id], y1 = maxYs[id];
+        if (x0 < minX) minX = x0;
+        if (y0 < minY) minY = y0;
+        if (x1 > maxX) maxX = x1;
+        if (y1 > maxY) maxY = y1;
+        const cx = (x0 + x1) * 0.5;
+        const cy = (y0 + y1) * 0.5;
+        if (cx < cMinX) cMinX = cx;
+        if (cy < cMinY) cMinY = cy;
+        if (cx > cMaxX) cMaxX = cx;
+        if (cy > cMaxY) cMaxY = cy;
+      }
+      nodeMinX[idx] = minX;
+      nodeMinY[idx] = minY;
+      nodeMaxX[idx] = maxX;
+      nodeMaxY[idx] = maxY;
+
+      const n = end - start;
+      if (n <= LEAF_SIZE) {
+        nodeLeft[idx] = -1 - start;
+        nodeRight[idx] = n;
+        return idx;
+      }
+
+      const spanX = cMaxX - cMinX;
+      const spanY = cMaxY - cMinY;
+      const useX = spanX >= spanY;
+      let mid = (start + end) >> 1;
+      if ((useX ? spanX : spanY) > 1e-12) {
+        const split = useX ? (cMinX + cMaxX) * 0.5 : (cMinY + cMaxY) * 0.5;
+        let l = start, r = end - 1;
+        while (l <= r) {
+          const id = order[l];
+          const c = useX ? (minXs[id] + maxXs[id]) * 0.5 : (minYs[id] + maxYs[id]) * 0.5;
+          if (c < split) l++;
+          else {
+            const tmp = order[l];
+            order[l] = order[r];
+            order[r] = tmp;
+            r--;
+          }
+        }
+        if (l > start && l < end) mid = l;
+      }
+
+      nodeLeft[idx] = buildNode(start, mid);
+      nodeRight[idx] = buildNode(mid, end);
+      return idx;
+    };
+
+    buildNode(0, count);
+    return {
+      order,
+      minXs,
+      minYs,
+      maxXs,
+      maxYs,
+      nodeMinX: nodeMinX.subarray(0, nodeCount),
+      nodeMinY: nodeMinY.subarray(0, nodeCount),
+      nodeMaxX: nodeMaxX.subarray(0, nodeCount),
+      nodeMaxY: nodeMaxY.subarray(0, nodeCount),
+      nodeLeft: nodeLeft.subarray(0, nodeCount),
+      nodeRight: nodeRight.subarray(0, nodeCount),
+    };
+  }
+
+  function queryBVH2D(bvh, qMinX, qMinY, qMaxX, qMaxY, visit) {
+    if (!bvh) return;
+    const { order, minXs, minYs, maxXs, maxYs, nodeMinX, nodeMinY, nodeMaxX, nodeMaxY, nodeLeft, nodeRight } = bvh;
+    const stack = [0];
+    while (stack.length) {
+      const n = stack.pop();
+      if (nodeMaxX[n] < qMinX || nodeMinX[n] > qMaxX || nodeMaxY[n] < qMinY || nodeMinY[n] > qMaxY) continue;
+      const left = nodeLeft[n];
+      if (left < 0) {
+        const start = -1 - left;
+        const end = start + nodeRight[n];
+        for (let i = start; i < end; i++) {
+          const id = order[i];
+          if (maxXs[id] < qMinX || minXs[id] > qMaxX || maxYs[id] < qMinY || minYs[id] > qMaxY) continue;
+          visit(id);
+        }
+      } else {
+        stack.push(nodeRight[n], left);
       }
     }
-    return best;
+  }
+
+  function pointInRing2D(px, py, ring) {
+    let inside = false;
+    const n = ring.length;
+    if (n < 3) return false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = ring[i][0], yi = ring[i][1];
+      const xj = ring[j][0], yj = ring[j][1];
+      if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function pointInFill2D(px, py, fill) {
+    const rings = fill.rings;
+    if (rings.length === 1 || fill.union) {
+      for (let i = 0; i < rings.length; i++) {
+        if (pointInRing2D(px, py, rings[i])) return true;
+      }
+      return false;
+    }
+    let inside = false;
+    for (let i = 0; i < rings.length; i++) {
+      if (pointInRing2D(px, py, rings[i])) inside = !inside;
+    }
+    return inside;
+  }
+
+  function get2DSpatialIndex(scene) {
+    const cached = spatial2DCache.get(scene);
+    if (cached) return cached;
+
+    // 1. Pick BVH: edges (subdivided into chunks of <= 16 segments for tight AABBs) + fills
+    const pickItems = [];
+    const pMinX = [], pMinY = [], pMaxX = [], pMaxY = [];
+    const SEG_CHUNK = 16;
+
+    for (const edge of scene.edges || []) {
+      if (edge.clear || !edge.points || edge.points.length < 2) continue;
+      const pts = edge.points;
+      const halfW = edge.width > 0 ? edge.width * 0.5 : 0;
+      for (let start = 0; start < pts.length - 1; start += SEG_CHUNK) {
+        const end = Math.min(pts.length - 1, start + SEG_CHUNK);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let k = start; k <= end; k++) {
+          const x = pts[k][0], y = pts[k][1];
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+        pickItems.push({ kind: 0, part: edge.part, edge, start, end, halfW });
+        pMinX.push(minX - halfW);
+        pMinY.push(minY - halfW);
+        pMaxX.push(maxX + halfW);
+        pMaxY.push(maxY + halfW);
+      }
+    }
+
+    for (const fill of scene.fills || []) {
+      if (fill.clear || !fill.rings?.length) continue;
+      const b = fillBounds(fill);
+      if (!Number.isFinite(b.minX)) continue;
+      const area = Math.max(0, (b.maxX - b.minX) * (b.maxY - b.minY));
+      pickItems.push({ kind: 1, part: fill.part, fill, area });
+      pMinX.push(b.minX);
+      pMinY.push(b.minY);
+      pMaxX.push(b.maxX);
+      pMaxY.push(b.maxY);
+    }
+
+    const pickBVH = buildBVH2D(
+      Float64Array.from(pMinX),
+      Float64Array.from(pMinY),
+      Float64Array.from(pMaxX),
+      Float64Array.from(pMaxY),
+      pickItems.length,
+    );
+
+    // 2. Snap BVH: circle centers, polyline vertices (including final vertex!), and POINT entities
+    const snapItems = [];
+    const sX = [], sY = [];
+    const pushSnap = (kind, wx, wy, part) => {
+      snapItems.push({ kind, wx, wy, part });
+      sX.push(wx);
+      sY.push(wy);
+    };
+    for (const c of scene.cadFeatures?.circles || []) {
+      if (c?.center) pushSnap('center', c.center[0], c.center[1], c.part ?? 0);
+    }
+    for (const edge of scene.edges || []) {
+      if (edge.clear || !edge.points?.length) continue;
+      const pts = edge.points;
+      const step = pts.length > 16 ? Math.floor(pts.length / 4) : 1;
+      for (let k = 0; k < pts.length; k += step) {
+        pushSnap('vertex', pts[k][0], pts[k][1], edge.part);
+      }
+      if (step > 1 && (pts.length - 1) % step !== 0) {
+        const last = pts[pts.length - 1];
+        pushSnap('vertex', last[0], last[1], edge.part);
+      }
+    }
+    for (const pt of scene.points || []) {
+      pushSnap('vertex', pt.x, pt.y, pt.part);
+    }
+    const sxArr = Float64Array.from(sX);
+    const syArr = Float64Array.from(sY);
+    const snapBVH = buildBVH2D(sxArr, syArr, sxArr, syArr, snapItems.length);
+
+    const index = { pickItems, pickBVH, snapItems, snapBVH };
+    spatial2DCache.set(scene, index);
+    return index;
+  }
+
+  function pick2DPartAt(scene, state, view, sx, sy, radiusPx = 9) {
+    if (!scene || !view) return -1;
+    const { pickItems, pickBVH } = get2DSpatialIndex(scene);
+    if (!pickBVH) return -1;
+    const hidden = state.hiddenParts;
+    const [wx, wy] = view.toWorld(sx, sy);
+    const tolWorld = radiusPx / Math.max(1e-9, view.baseScale);
+    let bestEdgePart = -1, bestEdgeDist = tolWorld;
+    let bestFillPart = -1, bestFillArea = Infinity;
+    let bestBorderPart = -1, bestBorderDist = tolWorld;
+
+    queryBVH2D(pickBVH, wx - tolWorld, wy - tolWorld, wx + tolWorld, wy + tolWorld, (id) => {
+      const item = pickItems[id];
+      if (hidden?.has(item.part)) return;
+      if (item.kind === 0) {
+        const pts = item.edge.points;
+        const halfW = item.halfW;
+        for (let k = item.start; k < item.end; k++) {
+          const d = Math.max(0, distToSegment(wx, wy, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1]) - halfW);
+          if (d < bestEdgeDist) {
+            bestEdgeDist = d;
+            bestEdgePart = item.part;
+          }
+        }
+      } else {
+        if (item.area < bestFillArea && pointInFill2D(wx, wy, item.fill)) {
+          bestFillArea = item.area;
+          bestFillPart = item.part;
+        } else if (bestFillPart < 0 && bestEdgePart < 0) {
+          const ring0 = item.fill.rings[0];
+          if (ring0 && ring0.length >= 3) {
+            for (let k = 0; k < ring0.length; k++) {
+              const a = ring0[k];
+              const b = ring0[(k + 1) % ring0.length];
+              const d = distToSegment(wx, wy, a[0], a[1], b[0], b[1]);
+              if (d < bestBorderDist) {
+                bestBorderDist = d;
+                bestBorderPart = item.part;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    if (bestEdgePart >= 0) return bestEdgePart;
+    if (bestFillPart >= 0) return bestFillPart;
+    return bestBorderPart;
+  }
+
+  function find2DSnap(scene, state, view, sx, sy, radiusPx = 11) {
+    if (!scene || !view) return null;
+    const { snapItems, snapBVH } = get2DSpatialIndex(scene);
+    if (!snapBVH) return null;
+    const hidden = state.hiddenParts;
+    const [wx, wy] = view.toWorld(sx, sy);
+    const rWorld = radiusPx / Math.max(1e-9, view.baseScale);
+    let best = null;
+    let bestDist2 = rWorld * rWorld;
+
+    queryBVH2D(snapBVH, wx - rWorld, wy - rWorld, wx + rWorld, wy + rWorld, (id) => {
+      const s = snapItems[id];
+      if (hidden?.has(s.part)) return;
+      const dx = s.wx - wx, dy = s.wy - wy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
+        best = s;
+      }
+    });
+
+    if (!best) return null;
+    const [px, py] = view.toScreen(best.wx, best.wy);
+    return { kind: best.kind, wx: best.wx, wy: best.wy, sx: px, sy: py, part: best.part };
   }
 
   function draw2DMeasurePill(ctx, x, y, text, light, accent = false) {
@@ -4113,23 +5097,34 @@
     ctx.restore();
   }
 
-  function render2DScene(canvas, scene, state, cssW, cssH, dpr, { light = false, previewImg = null, hover2D = null, isCapture = false } = {}) {
+  function scaledDashForCTM(dash, dashKey, s, cache) {
+    if (!dash) return [];
+    let scaled = cache.get(dashKey);
+    if (!scaled) {
+      scaled = dash.map((v) => v / s);
+      cache.set(dashKey, scaled);
+    }
+    return scaled;
+  }
+
+  function render2DStatic(canvas, scene, state, cssW, cssH, dpr, { light = false, previewImg = null, scratch = null } = {}) {
     const pw = Math.max(1, Math.round(cssW * dpr));
     const ph = Math.max(1, Math.round(cssH * dpr));
     if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
     const ctx = canvas.getContext('2d');
-    if (!ctx) return { hitEdges: [], view: null };
+    if (!ctx) return { view: null, compiled: null };
+
+    const compiled = compile2DScene(scene);
+    const view = compute2DView(scene, state, cssW, cssH);
+    const { baseScale, cx, cy, toScreen, toWorld, isThumb } = view;
 
     ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const bg = ctx.createRadialGradient(cssW * 0.5, cssH * 0.48, 12, cssW * 0.5, cssH * 0.5, Math.max(cssW, cssH) * 0.72);
     if (light) { bg.addColorStop(0, '#f8f9fc'); bg.addColorStop(1, '#e6e9f1'); }
     else { bg.addColorStop(0, '#181c26'); bg.addColorStop(1, '#0e1017'); }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssW, cssH);
-
-    const view = compute2DView(scene, state, cssW, cssH);
-    const { baseScale, toScreen, toWorld, isThumb } = view;
 
     // World-space 1-2-5 CAD grid anchored at (0, 0)
     const { major, minor } = niceGridStep(64 / baseScale);
@@ -4172,13 +5167,13 @@
 
     // Subtle origin crosshair at world (0, 0)
     if (!isThumb) {
-      const [ox, oy] = toScreen(0, 0);
-      if (ox >= -20 && ox <= cssW + 20 && oy >= -20 && oy <= cssH + 20) {
+      const [oxScr, oyScr] = toScreen(0, 0);
+      if (oxScr >= -20 && oxScr <= cssW + 20 && oyScr >= -20 && oyScr <= cssH + 20) {
         ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.22)' : 'rgba(226, 232, 240, 0.22)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(ox - 5, oy); ctx.lineTo(ox + 5, oy);
-        ctx.moveTo(ox, oy - 5); ctx.lineTo(ox, oy + 5);
+        ctx.moveTo(oxScr - 5, oyScr); ctx.lineTo(oxScr + 5, oyScr);
+        ctx.moveTo(oxScr, oyScr - 5); ctx.lineTo(oxScr, oyScr + 5);
         ctx.stroke();
       }
     }
@@ -4190,269 +5185,349 @@
     }
 
     const hidden = state.hiddenParts;
-    const hasSel = state.selectedParts.size > 0;
-    const hoveredPart = (!isCapture && !state.dragging && hover2D && hover2D.part >= 0 && state.tool !== 'measure') ? hover2D.part : -1;
+    const selected = state.selectedParts;
+    const hasSel = selected.size > 0;
     const defaultLineW = isThumb ? 1.0 : Math.min(1.75, Math.max(0.85, 1.05 + Math.log2(Math.max(1, state.zoom)) * 0.14));
-    const hitEdges = [];
+    const s = baseScale / compiled.norm;
+    const dashCache = new Map();
+    const invBaseScale16 = 16 / Math.max(1e-9, baseScale);
 
-    if (scene.hasClear) {
-      // RS-274X polarity compositing: draw dark & clear items in exact sequence on a scratch layer so %LPC* cleanly subtracts geometry.
-      const layerCanvas = document.createElement('canvas');
-      layerCanvas.width = pw;
-      layerCanvas.height = ph;
-      const lctx = layerCanvas.getContext('2d');
-      lctx.scale(dpr, dpr);
+    if (compiled.hasClear && compiled.clearRuns?.length) {
+      // RS-274X polarity compositing on a single reusable scratch canvas (or transient local scratch for exports).
+      let lCanvas = scratch?.canvas || null;
+      let lctx = scratch?.ctx || null;
+      const isTemp = !scratch;
+      if (!lCanvas) {
+        lCanvas = document.createElement('canvas');
+        lctx = lCanvas.getContext('2d');
+        if (scratch) { scratch.canvas = lCanvas; scratch.ctx = lctx; }
+      }
+      if (lCanvas.width !== pw || lCanvas.height !== ph) {
+        lCanvas.width = pw;
+        lCanvas.height = ph;
+        if (scratch) { scratch.pw = pw; scratch.ph = ph; }
+      } else {
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.clearRect(0, 0, pw, ph);
+      }
+
+      lctx.setTransform(s * dpr, 0, 0, -s * dpr, cx * dpr, cy * dpr);
       lctx.lineCap = 'round';
       lctx.lineJoin = 'round';
-      const items = [];
-      for (const fill of scene.fills || []) {
-        if (!fill.clear && hidden?.has(fill.part)) continue;
-        items.push({ kind: 'fill', seq: fill.seq ?? 0, item: fill });
-      }
-      for (const edge of scene.edges || []) {
-        if (!edge.clear && hidden?.has(edge.part)) continue;
-        items.push({ kind: 'edge', seq: edge.seq ?? 0, item: edge });
-      }
-      items.sort((a, b) => a.seq - b.seq);
-      for (const entry of items) {
-        if (entry.kind === 'fill') {
-          const fill = entry.item;
-          lctx.save();
-          lctx.beginPath();
-          for (const ring of fill.rings) {
-            for (let k = 0; k < ring.length; k++) {
-              const [sx, sy] = toScreen(ring[k][0], ring[k][1]);
-              if (k === 0) lctx.moveTo(sx, sy);
-              else lctx.lineTo(sx, sy);
-            }
-            lctx.closePath();
-          }
-          if (fill.clear) {
+      let curDashKey = '';
+
+      for (let i = 0; i < compiled.clearRuns.length; i++) {
+        const run = compiled.clearRuns[i];
+        if (!run.clear && hidden?.has(run.part)) continue;
+        const pad = run.maxWorldWidth * 0.5 + invBaseScale16;
+        if (run.maxX < minX - pad || run.minX > maxX + pad || run.maxY < minY - pad || run.minY > maxY + pad) continue;
+
+        if (run.kind === 'fill') {
+          if (run.clear) {
             lctx.globalCompositeOperation = 'destination-out';
             lctx.fillStyle = '#000';
             lctx.globalAlpha = 1;
           } else {
-            const sel = state.selectedParts.has(fill.part);
-            lctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(fill.color, light);
-            lctx.globalAlpha = sel ? 0.95 : (hasSel ? (fill.opacity || 0.85) * 0.28 : (fill.opacity || 0.85));
+            lctx.globalCompositeOperation = 'source-over';
+            const sel = selected.has(run.part);
+            lctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(run.rawColor, light);
+            lctx.globalAlpha = sel ? 0.95 : (hasSel ? run.opacity * 0.28 : run.opacity);
           }
-          lctx.fill('evenodd');
-          lctx.restore();
+          lctx.fill(run.path, run.fillRule);
         } else {
-          const edge = entry.item;
-          const screenPts = [];
-          let sxMin = Infinity, syMin = Infinity, sxMax = -Infinity, syMax = -Infinity;
-          for (let k = 0; k < edge.points.length; k++) {
-            const [sx, sy] = toScreen(edge.points[k][0], edge.points[k][1]);
-            screenPts.push([sx, sy]);
-            if (sx < sxMin) sxMin = sx; if (sx > sxMax) sxMax = sx;
-            if (sy < syMin) syMin = sy; if (sy > syMax) syMax = sy;
+          const lwCss = run.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, run.worldWidth * baseScale)) : defaultLineW;
+          lctx.lineWidth = lwCss / s;
+          if (run.dashKey !== curDashKey) {
+            lctx.setLineDash(scaledDashForCTM(run.dash, run.dashKey, s, dashCache));
+            curDashKey = run.dashKey;
           }
-          if (!isThumb && !edge.clear) hitEdges.push({ part: edge.part, pts: screenPts, minX: sxMin, minY: syMin, maxX: sxMax, maxY: syMax });
-          if (sxMax < -16 || sxMin > cssW + 16 || syMax < -16 || syMin > cssH + 16) continue;
-          const lw = edge.width > 0 ? Math.max(defaultLineW, Math.min(28, edge.width * baseScale)) : defaultLineW;
-          lctx.save();
-          lctx.beginPath();
-          lctx.moveTo(screenPts[0][0], screenPts[0][1]);
-          for (let k = 1; k < screenPts.length; k++) lctx.lineTo(screenPts[k][0], screenPts[k][1]);
-          lctx.lineWidth = lw;
-          if (edge.clear) {
+          if (run.clear) {
             lctx.globalCompositeOperation = 'destination-out';
             lctx.strokeStyle = '#000';
             lctx.globalAlpha = 1;
           } else {
-            const sel = state.selectedParts.has(edge.part);
-            lctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(edge.color, light);
+            lctx.globalCompositeOperation = 'source-over';
+            const sel = selected.has(run.part);
+            lctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(run.rawColor, light);
             lctx.globalAlpha = sel ? 1 : (hasSel ? 0.24 : 0.94);
           }
-          lctx.stroke();
-          lctx.restore();
+          lctx.stroke(run.path);
         }
       }
-      ctx.drawImage(layerCanvas, 0, 0, cssW, cssH);
-    } else {
-      // 1. Render 2D fills (SOLID / HATCH / Gerber pads & pours) underneath vector strokes
-      const fillBatches = new Map();
-      for (const fill of scene.fills || []) {
-        if (hidden?.has(fill.part)) continue;
-        const sel = state.selectedParts.has(fill.part);
-        const col = sel ? '#ff6a38' : adapt2DColor(fill.color, light);
-        const alpha = sel
-          ? Math.min(0.95, (fill.opacity || 0.34) + 0.18)
-          : (hasSel ? (fill.opacity || 0.34) * 0.25 : (fill.part === hoveredPart ? Math.min(1, (fill.opacity || 0.34) + 0.12) : (fill.opacity || 0.34)));
-        const key = `${col}|${Math.round(alpha * 100)}`;
-        let group = fillBatches.get(key);
-        if (!group) { group = { col, alpha, fills: [] }; fillBatches.set(key, group); }
-        group.fills.push(fill);
+      if (curDashKey) lctx.setLineDash([]);
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.globalAlpha = 1;
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(lCanvas, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (isTemp) { lCanvas.width = 0; lCanvas.height = 0; }
+    } else if (compiled.chunks.length) {
+      const visibleChunks = [];
+      for (let ci = 0; ci < compiled.chunks.length; ci++) {
+        const ch = compiled.chunks[ci];
+        const pad = ch.maxWorldWidth * 0.5 + invBaseScale16;
+        if (ch.maxX < minX - pad || ch.minX > maxX + pad || ch.maxY < minY - pad || ch.minY > maxY + pad) continue;
+        visibleChunks.push(ch);
       }
-      for (const group of fillBatches.values()) {
-        ctx.save();
-        ctx.fillStyle = group.col;
-        ctx.globalAlpha = group.alpha;
-        for (const fill of group.fills) {
-          ctx.beginPath();
-          let sxMin = Infinity, syMin = Infinity, sxMax = -Infinity, syMax = -Infinity;
-          let firstRingPts = null;
-          for (let ri = 0; ri < fill.rings.length; ri++) {
-            const ring = fill.rings[ri];
-            const rPts = ri === 0 && !isThumb ? [] : null;
-            for (let k = 0; k < ring.length; k++) {
-              const [sx, sy] = toScreen(ring[k][0], ring[k][1]);
-              if (rPts) rPts.push([sx, sy]);
-              if (sx < sxMin) sxMin = sx; if (sx > sxMax) sxMax = sx;
-              if (sy < syMin) syMin = sy; if (sy > syMax) syMax = sy;
-              if (k === 0) ctx.moveTo(sx, sy);
-              else ctx.lineTo(sx, sy);
+
+      if (visibleChunks.length) {
+        ctx.setTransform(s * dpr, 0, 0, -s * dpr, cx * dpr, cy * dpr);
+
+        // 1. Render 2D fills underneath vector strokes
+        for (let ci = 0; ci < visibleChunks.length; ci++) {
+          const batches = visibleChunks[ci].fillBatches;
+          for (let bi = 0; bi < batches.length; bi++) {
+            const b = batches[bi];
+            if (hidden?.has(b.part)) continue;
+            const sel = selected.has(b.part);
+            ctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(b.rawColor, light);
+            ctx.globalAlpha = sel
+              ? Math.min(0.95, b.opacity + 0.18)
+              : (hasSel ? b.opacity * 0.25 : b.opacity);
+            ctx.fill(b.path, b.fillRule);
+          }
+        }
+
+        // 2. Render vector edges (non-selected first, selected on top)
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        let curDashKey = '';
+        const selectedEdgeBatches = hasSel ? [] : null;
+        let selectedEdgeTotal = 0;
+
+        ctx.globalAlpha = hasSel ? 0.24 : 0.94;
+        for (let ci = 0; ci < visibleChunks.length; ci++) {
+          const batches = visibleChunks[ci].edgeBatches;
+          for (let bi = 0; bi < batches.length; bi++) {
+            const b = batches[bi];
+            if (hidden?.has(b.part)) continue;
+            if (hasSel && selected.has(b.part)) {
+              selectedEdgeBatches.push(b);
+              selectedEdgeTotal += b.edgeCount;
+              continue;
             }
-            if (rPts && rPts.length >= 3) { rPts.push(rPts[0]); firstRingPts = rPts; }
-            ctx.closePath();
+            const lwCss = b.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, b.worldWidth * baseScale)) : defaultLineW;
+            ctx.strokeStyle = adapt2DColor(b.rawColor, light);
+            ctx.lineWidth = lwCss / s;
+            if (b.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(b.dash, b.dashKey, s, dashCache));
+              curDashKey = b.dashKey;
+            }
+            ctx.stroke(b.path);
           }
-          if (firstRingPts && hitEdges.length < 4000) {
-            hitEdges.push({ part: fill.part, pts: firstRingPts, minX: sxMin, minY: syMin, maxX: sxMax, maxY: syMax });
+        }
+
+        if (selectedEdgeBatches && selectedEdgeBatches.length) {
+          ctx.save();
+          ctx.strokeStyle = '#ff6a38';
+          // Skip expensive Gaussian shadowBlur on huge selected layers (> 2000 edges)
+          if (selectedEdgeTotal <= 2000) {
+            ctx.shadowColor = 'rgba(255, 106, 56, 0.5)';
+            ctx.shadowBlur = 7;
           }
-          if (sxMax < -16 || sxMin > cssW + 16 || syMax < -16 || syMin > cssH + 16) continue;
-          ctx.fill('evenodd');
+          ctx.globalAlpha = 1;
+          for (let i = 0; i < selectedEdgeBatches.length; i++) {
+            const b = selectedEdgeBatches[i];
+            const lwCss = b.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, b.worldWidth * baseScale)) : defaultLineW;
+            ctx.lineWidth = Math.max(2.4, lwCss + 1.2) / s;
+            if (b.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(b.dash, b.dashKey, s, dashCache));
+              curDashKey = b.dashKey;
+            }
+            ctx.stroke(b.path);
+          }
+          ctx.restore();
+          curDashKey = '';
         }
-        ctx.restore();
-      }
 
-      // 2. Render vector edges with path batching for crispness & speed
-      const batches = new Map();
-      const selectedEdges = [];
-      const hoveredEdges = [];
-
-      for (let i = 0; i < scene.edges.length; i++) {
-        const edge = scene.edges[i];
-        if (hidden?.has(edge.part)) continue;
-        const screenPts = [];
-        let sxMin = Infinity, syMin = Infinity, sxMax = -Infinity, syMax = -Infinity;
-        for (let k = 0; k < edge.points.length; k++) {
-          const [sx, sy] = toScreen(edge.points[k][0], edge.points[k][1]);
-          screenPts.push([sx, sy]);
-          if (sx < sxMin) sxMin = sx; if (sx > sxMax) sxMax = sx;
-          if (sy < syMin) syMin = sy; if (sy > syMax) syMax = sy;
-        }
-        if (!isThumb) hitEdges.push({ part: edge.part, pts: screenPts, minX: sxMin, minY: syMin, maxX: sxMax, maxY: syMax });
-        // Viewport cull completely off-screen edges
-        if (sxMax < -16 || sxMin > cssW + 16 || syMax < -16 || syMin > cssH + 16) continue;
-
-        const sel = state.selectedParts.has(edge.part);
-        const lw = edge.width > 0 ? Math.max(defaultLineW, Math.min(28, edge.width * baseScale)) : defaultLineW;
-        const dash = lineDashFor2D(edge.lineType);
-        if (sel) {
-          selectedEdges.push({ pts: screenPts, lw, dash, closed: edge.closed });
-        } else if (edge.part === hoveredPart) {
-          hoveredEdges.push({ pts: screenPts, lw, dash, color: adapt2DColor(edge.color, light), closed: edge.closed });
-        } else {
-          const col = adapt2DColor(edge.color, light);
-          const lwKey = Math.round(lw * 10);
-          const dashKey = dash ? dash.join(',') : '';
-          const key = `${col}|${lwKey}|${dashKey}`;
-          let group = batches.get(key);
-          if (!group) { group = { col, lw, dash, items: [] }; batches.set(key, group); }
-          group.items.push(screenPts);
-        }
-      }
-
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.globalAlpha = hasSel ? 0.24 : 0.94;
-      for (const group of batches.values()) {
-        ctx.strokeStyle = group.col;
-        ctx.lineWidth = group.lw;
-        ctx.setLineDash(group.dash || []);
-        ctx.beginPath();
-        for (const pts of group.items) {
-          ctx.moveTo(pts[0][0], pts[0][1]);
-          for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
-        }
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-
-      if (hoveredEdges.length) {
-        ctx.save();
-        ctx.globalAlpha = 1;
-        for (const item of hoveredEdges) {
-          ctx.strokeStyle = item.color;
-          ctx.lineWidth = item.lw + 0.9;
-          ctx.setLineDash(item.dash || []);
-          ctx.beginPath();
-          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
-          for (let k = 1; k < item.pts.length; k++) ctx.lineTo(item.pts[k][0], item.pts[k][1]);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      if (selectedEdges.length) {
-        ctx.save();
-        ctx.strokeStyle = '#ff6a38';
-        ctx.shadowColor = 'rgba(255, 106, 56, 0.5)';
-        ctx.shadowBlur = 7;
-        ctx.globalAlpha = 1;
-        for (const item of selectedEdges) {
-          ctx.lineWidth = Math.max(2.4, item.lw + 1.2);
-          ctx.setLineDash(item.dash || []);
-          ctx.beginPath();
-          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
-          for (let k = 1; k < item.pts.length; k++) ctx.lineTo(item.pts[k][0], item.pts[k][1]);
-          ctx.stroke();
-        }
-        ctx.restore();
+        if (curDashKey) ctx.setLineDash([]);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
     }
 
-    // 3. Render POINT entities as crisp + marks
-    if (scene.points?.length) {
+    // 3. Render POINT entities as batched crisp + marks in screen space
+    if (compiled.pointGroups.length) {
       ctx.save();
       ctx.lineWidth = 1.1;
-      for (const pt of scene.points) {
-        if (hidden?.has(pt.part)) continue;
-        const [sx, sy] = toScreen(pt.x, pt.y);
-        if (sx < -8 || sx > cssW + 8 || sy < -8 || sy > cssH + 8) continue;
-        const sel = state.selectedParts.has(pt.part);
-        ctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(pt.color, light);
+      const padPts = 8 / Math.max(1e-9, baseScale);
+      for (let gi = 0; gi < compiled.pointGroups.length; gi++) {
+        const g = compiled.pointGroups[gi];
+        if (hidden?.has(g.part)) continue;
+        if (g.maxX < minX - padPts || g.minX > maxX + padPts || g.maxY < minY - padPts || g.minY > maxY + padPts) continue;
+        const sel = selected.has(g.part);
+        ctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(g.rawColor, light);
         ctx.globalAlpha = hasSel && !sel ? 0.28 : 0.92;
         ctx.beginPath();
-        ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
-        ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
-        ctx.stroke();
+        const coords = g.coords;
+        let drawn = false;
+        for (let k = 0; k < coords.length; k += 2) {
+          const sx = cx + (coords[k] - compiled.ox) * baseScale;
+          const sy = cy - (coords[k + 1] - compiled.oy) * baseScale;
+          if (sx < -8 || sx > cssW + 8 || sy < -8 || sy > cssH + 8) continue;
+          ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
+          ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
+          drawn = true;
+        }
+        if (drawn) ctx.stroke();
       }
       ctx.restore();
     }
 
     // 4. Render world-scaled TEXT / MTEXT / ATTRIB with rotation, alignment, multiline, and layer color
-    for (const t of scene.texts || []) {
+    for (let ti = 0; ti < compiled.texts.length; ti++) {
+      const t = compiled.texts[ti];
       if (hidden?.has(t.part)) continue;
-      const fontPx = (t.height || 2.5) * baseScale;
+      const fontPx = t.height * baseScale;
       if (fontPx < 1.8) continue;
-      const [sx, sy] = toScreen(t.x, t.y);
-      const margin = Math.max(120, fontPx * t.text.length * 0.7);
+      const sx = cx + (t.x - compiled.ox) * baseScale;
+      const sy = cy - (t.y - compiled.oy) * baseScale;
+      const margin = Math.max(120, fontPx * t.maxLineLen * 0.75);
       if (sx < -margin || sx > cssW + margin || sy < -margin || sy > cssH + margin) continue;
-      const sel = state.selectedParts.has(t.part);
+      const sel = selected.has(t.part);
       const sizeAlpha = fontPx < 5.2 ? Math.max(0.28, (fontPx - 1.8) / 3.4) : 1;
-      const baseAlpha = hasSel && !sel ? 0.28 : (t.part === hoveredPart ? 1 : 0.93);
+      const baseAlpha = hasSel && !sel ? 0.28 : 0.93;
       ctx.save();
       ctx.translate(sx, sy);
       if (t.rotation) ctx.rotate(-t.rotation);
-      const wf = t.widthFactor && Math.abs(t.widthFactor - 1) > 0.02 ? Math.max(0.4, Math.min(2.5, t.widthFactor)) : 0.92;
-      if (wf !== 1) ctx.scale(wf, 1);
+      if (t.widthFactor !== 1) ctx.scale(t.widthFactor, 1);
       ctx.font = `500 ${fontPx.toFixed(2)}px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
-      ctx.textAlign = t.hAlign || 'left';
-      ctx.textBaseline = t.vAlign || 'alphabetic';
-      ctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(t.color, light);
+      ctx.textAlign = t.hAlign;
+      ctx.textBaseline = t.vAlign;
+      ctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(t.rawColor, light);
       ctx.globalAlpha = baseAlpha * sizeAlpha;
-      const lines = String(t.text).split('\n');
       const lineStep = fontPx * 1.25;
-      for (let li = 0; li < lines.length; li++) {
-        ctx.fillText(lines[li], 0, li * lineStep);
+      for (let li = 0; li < t.lines.length; li++) {
+        ctx.fillText(t.lines[li], 0, li * lineStep);
       }
       ctx.restore();
     }
     ctx.globalAlpha = 1;
 
-    // 5. Render 2D Measurements + live measure rubber-band & snap reticle
+    // 5. Minimal CAD scale bar (bottom-left)
+    if (!isThumb && cssW >= 240 && cssH >= 150) {
+      const barPx = major * baseScale;
+      const barW = Math.max(28, Math.min(110, barPx));
+      const barWorld = barW / baseScale;
+      const fmtScale = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, '');
+      const scaleText = `${fmtScale(barWorld)} ${scene.unit || 'mm'}`;
+      const bx = 12, by = cssH - 12;
+      ctx.save();
+      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.45)' : 'rgba(226, 232, 240, 0.45)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + barW, by); ctx.lineTo(bx + barW, by - 4);
+      ctx.stroke();
+      ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = light ? 'rgba(15, 23, 42, 0.62)' : 'rgba(226, 232, 240, 0.62)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(scaleText, bx + 2, by - 4);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return { view, compiled };
+  }
+
+  function render2DOverlay(canvas, scene, state, view, cssW, cssH, dpr, { light = false, hover2D = null, isCapture = false, clear = true } = {}) {
+    if (!view) return;
+    const pw = Math.max(1, Math.round(cssW * dpr));
+    const ph = Math.max(1, Math.round(cssH * dpr));
+    if (clear) {
+      if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    if (clear) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, pw, ph);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const { baseScale, cx, cy, toScreen, toWorld, isThumb } = view;
+    const hoveredPart = (!isCapture && !state.dragging && hover2D && hover2D.part >= 0 && state.tool !== 'measure' && !state.selectedParts.has(hover2D.part))
+      ? hover2D.part
+      : -1;
+
+    // 1. Hovered-part highlight (draws only hovered part's visible cached Path2Ds — zero static redraw)
+    if (hoveredPart >= 0 && !state.hiddenParts?.has(hoveredPart)) {
+      const compiled = compile2DScene(scene);
+      const [wx0, wy1] = toWorld(0, 0);
+      const [wx1, wy0] = toWorld(cssW, cssH);
+      const minX = Math.min(wx0, wx1), maxX = Math.max(wx0, wx1);
+      const minY = Math.min(wy0, wy1), maxY = Math.max(wy0, wy1);
+      const defaultLineW = isThumb ? 1.0 : Math.min(1.75, Math.max(0.85, 1.05 + Math.log2(Math.max(1, state.zoom)) * 0.14));
+      const s = baseScale / compiled.norm;
+      const invBaseScale16 = 16 / Math.max(1e-9, baseScale);
+      const dashCache = new Map();
+
+      ctx.save();
+      ctx.setTransform(s * dpr, 0, 0, -s * dpr, cx * dpr, cy * dpr);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (compiled.hasClear && compiled.clearRuns?.length) {
+        let curDashKey = '';
+        for (let i = 0; i < compiled.clearRuns.length; i++) {
+          const run = compiled.clearRuns[i];
+          if (run.clear || run.part !== hoveredPart) continue;
+          const pad = run.maxWorldWidth * 0.5 + invBaseScale16;
+          if (run.maxX < minX - pad || run.minX > maxX + pad || run.maxY < minY - pad || run.minY > maxY + pad) continue;
+          if (run.kind === 'fill') {
+            ctx.fillStyle = adapt2DColor(run.rawColor, light);
+            ctx.globalAlpha = 0.22;
+            ctx.fill(run.path, run.fillRule);
+          } else {
+            const lwCss = run.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, run.worldWidth * baseScale)) : defaultLineW;
+            ctx.strokeStyle = adapt2DColor(run.rawColor, light);
+            ctx.lineWidth = (lwCss + 0.9) / s;
+            ctx.globalAlpha = 1;
+            if (run.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(run.dash, run.dashKey, s, dashCache));
+              curDashKey = run.dashKey;
+            }
+            ctx.stroke(run.path);
+          }
+        }
+        if (curDashKey) ctx.setLineDash([]);
+      } else {
+        let curDashKey = '';
+        for (let ci = 0; ci < compiled.chunks.length; ci++) {
+          const ch = compiled.chunks[ci];
+          const pad = ch.maxWorldWidth * 0.5 + invBaseScale16;
+          if (ch.maxX < minX - pad || ch.minX > maxX + pad || ch.maxY < minY - pad || ch.minY > maxY + pad) continue;
+          for (let bi = 0; bi < ch.fillBatches.length; bi++) {
+            const b = ch.fillBatches[bi];
+            if (b.part !== hoveredPart) continue;
+            ctx.fillStyle = adapt2DColor(b.rawColor, light);
+            ctx.globalAlpha = 0.16;
+            ctx.fill(b.path, b.fillRule);
+          }
+          for (let bi = 0; bi < ch.edgeBatches.length; bi++) {
+            const b = ch.edgeBatches[bi];
+            if (b.part !== hoveredPart) continue;
+            const lwCss = b.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, b.worldWidth * baseScale)) : defaultLineW;
+            ctx.strokeStyle = adapt2DColor(b.rawColor, light);
+            ctx.lineWidth = (lwCss + 0.9) / s;
+            ctx.globalAlpha = 1;
+            if (b.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(b.dash, b.dashKey, s, dashCache));
+              curDashKey = b.dashKey;
+            }
+            ctx.stroke(b.path);
+          }
+        }
+        if (curDashKey) ctx.setLineDash([]);
+      }
+      ctx.restore();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = 1;
+    }
+
+    // 2. Render 2D Measurements + live measure rubber-band & snap reticle
     const displayUnit = state.measureUnit || scene.unit || 'mm';
     for (const m of state.measurements || []) {
       if (!m.p1 || !m.p2) continue;
@@ -4509,8 +5584,8 @@
       }
     }
 
-    // 6. Highlight region boxes
-    for (const box of state.regions) {
+    // 3. Highlight region boxes
+    for (const box of state.regions || []) {
       const rx = Math.min(box.x0, box.x1) * cssW, ry = Math.min(box.y0, box.y1) * cssH;
       const rw = Math.abs(box.x1 - box.x0) * cssW, rh = Math.abs(box.y1 - box.y0) * cssH;
       if (rw < 4 || rh < 4) continue;
@@ -4521,54 +5596,43 @@
       ctx.restore();
     }
 
-    // 7. Minimal CAD scale bar (bottom-left) & hover coordinate readout (bottom-right)
-    if (!isThumb && cssW >= 240 && cssH >= 150) {
-      const barPx = major * baseScale;
-      const barW = Math.max(28, Math.min(110, barPx));
-      const barWorld = barW / baseScale;
-      const fmtScale = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, '');
-      const scaleText = `${fmtScale(barWorld)} ${scene.unit || 'mm'}`;
-      const bx = 12, by = cssH - 12;
+    // 4. Hover coordinate & layer readout (bottom-right)
+    if (!isThumb && !isCapture && cssW >= 240 && cssH >= 150 && hover2D && Number.isFinite(hover2D.wx)) {
+      const coord = `${hover2D.wx.toFixed(2)}, ${hover2D.wy.toFixed(2)} ${scene.unit || 'mm'}`;
+      const layerLabel = hover2D.part >= 0 && scene.parts[hover2D.part] ? ` · ${scene.parts[hover2D.part].name}` : '';
+      const txt = `${coord}${layerLabel}`;
       ctx.save();
-      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.45)' : 'rgba(226, 232, 240, 0.45)';
-      ctx.lineWidth = 1.25;
+      ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(txt).width + 12;
+      const px = cssW - tw - 10, py = cssH - 26;
+      ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.84)' : 'rgba(16, 19, 28, 0.78)';
+      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + barW, by); ctx.lineTo(bx + barW, by - 4);
+      ctx.roundRect(px, py, tw, 18, 6);
+      ctx.fill();
       ctx.stroke();
-      ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = light ? 'rgba(15, 23, 42, 0.62)' : 'rgba(226, 232, 240, 0.62)';
+      ctx.fillStyle = light ? '#1e293b' : '#cbd5e1';
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(scaleText, bx + 2, by - 4);
-
-      if (!isCapture && hover2D && Number.isFinite(hover2D.wx)) {
-        const coord = `${hover2D.wx.toFixed(2)}, ${hover2D.wy.toFixed(2)} ${scene.unit || 'mm'}`;
-        const layerLabel = hover2D.part >= 0 && scene.parts[hover2D.part] ? ` · ${scene.parts[hover2D.part].name}` : '';
-        const txt = `${coord}${layerLabel}`;
-        ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const tw = ctx.measureText(txt).width + 12;
-        const px = cssW - tw - 10, py = cssH - 26;
-        ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.84)' : 'rgba(16, 19, 28, 0.78)';
-        ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(px, py, tw, 18, 6);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = light ? '#1e293b' : '#cbd5e1';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(txt, px + 6, py + 9.5);
-      }
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, px + 6, py + 9.5);
       ctx.restore();
     }
 
     ctx.restore();
-    return { hitEdges, view };
+  }
+
+  function render2DScene(canvas, scene, state, cssW, cssH, dpr, { light = false, previewImg = null, hover2D = null, isCapture = false } = {}) {
+    const res = render2DStatic(canvas, scene, state, cssW, cssH, dpr, { light, previewImg });
+    if (res.view) {
+      render2DOverlay(canvas, scene, state, res.view, cssW, cssH, dpr, { light, hover2D, isCapture, clear: false });
+    }
+    return { view: res.view };
   }
 
   // ---------- Viewport Widget ----------
   function createViewport({ uri, name, formatOverride = '', size, compact = false, onMarkup, onAttachView, onAnswerSelection }) {
+    const hooks = { onMarkup, onAttachView, onAnswerSelection };
     const root = el('div', `cad-viewport is-loading${compact ? ' is-compact' : ''}`);
     const stage = el('div', 'cad-stage is-loading');
     const canvas = document.createElement('canvas');
@@ -4580,10 +5644,13 @@
     const status = el('div', 'cad-status is-loading', 'Loading CAD model…');
 
     const hud = el('div', 'cad-hud');
+    const hudTopLeft = el('div', 'cad-hud-group cad-hud-left');
+    const assemblySlot = el('div', 'cad-assembly-slot');
     const hudLeft = el('div', 'cad-hud-group cad-hud-seg');
     hudLeft.hidden = true;
+    hudTopLeft.append(assemblySlot, hudLeft);
     const hudRight = el('div', 'cad-hud-group');
-    hud.append(hudLeft, hudRight);
+    hud.append(hudTopLeft, hudRight);
 
     const toolDrawer = el('div', 'cad-tool-drawer');
     toolDrawer.hidden = true;
@@ -4592,8 +5659,9 @@
     assemblyMenu.hidden = true;
     assemblyMenu.setAttribute('role', 'menu');
 
-    const footer = el('div', 'cad-footer');
-    const partsBar = el('div', 'cad-parts');
+    const noteBadge = el('div', 'cad-note-badge');
+    noteBadge.hidden = true;
+
     const selActions = el('div', 'cad-sel-actions');
     selActions.hidden = true;
     const attachViewBtn = el('button', 'cad-attach-btn', 'Attach 3D view');
@@ -4604,10 +5672,9 @@
     const clearBtn = el('button', 'cad-clear-btn', 'Clear');
     clearBtn.type = 'button';
     selActions.append(attachViewBtn, askBtn, clearBtn);
-    footer.append(partsBar, selActions);
 
-    stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu);
-    root.append(stage, footer);
+    stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions);
+    root.append(stage);
 
     const state = {
       yaw: PRESET_VIEWS.iso.yaw,
@@ -4628,6 +5695,7 @@
       smartFillAngle: 15,
       edgeDetection: true,
       fillPaint: null,
+      fillPreview: null,
       paintVersion: 0,
       brushStrokes: [],
       decalVersion: 0,
@@ -4650,12 +5718,19 @@
     let webGpuCtx = null;
     let glRenderer = null;
     let lastCam = null;
-    let last2DHit = { hitEdges: [], view: null };
+    let last2DHit = { view: null };
+    let last2DStaticKey = '';
+    let last2DStaticDrawCount = 0;
+    const scratch2D = { canvas: null, ctx: null, pw: 0, ph: 0 };
+    const gesture2D = { canvas: null, ctx: null, pw: 0, ph: 0, view: null, baseKey: '', timer: 0, lastRenderMs: 0, active: false };
     let hover2D = null;
     let gizmoHits = null;
     let hoverAxis = '';
     let hoverHit = null;
     let hoverFeature = null;
+    let fillPointer = null;
+    let fillHover = null;
+    let fillPreviewScratch = null;
     let assemblyBtn = null;
     let assemblyCountEl = null;
     let partCtxMenu = null;
@@ -4670,6 +5745,9 @@
 
     const setAssemblyOpen = (open) => {
       assemblyMenu.hidden = !open;
+      if (open) {
+        assemblyMenu.style.top = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 6)}px`;
+      }
       if (assemblyBtn) {
         assemblyBtn.setAttribute('aria-expanded', String(open));
         assemblyBtn.classList.toggle('is-open', open);
@@ -4692,6 +5770,12 @@
       assemblyMenu.querySelectorAll('.cad-part-chip').forEach((chip) => {
         chip.setAttribute('aria-pressed', String(state.selectedParts.has(Number(chip.dataset.part))));
       });
+      assemblyMenu.querySelectorAll('.cad-tree-group-btn').forEach((btn) => {
+        const ids = (btn.dataset.parts || '').split(',').filter(Boolean).map(Number);
+        const selCnt = ids.filter((id) => state.selectedParts.has(id)).length;
+        btn.setAttribute('aria-pressed', String(ids.length > 0 && selCnt === ids.length));
+        btn.classList.toggle('is-partial', selCnt > 0 && selCnt < ids.length);
+      });
       if (assemblyBtn && assemblyCountEl && scene) {
         const total = scene.parts.length;
         const sel = state.selectedParts.size;
@@ -4701,7 +5785,8 @@
       const annCount = state.brushStrokes.length + state.filledFaces.length + state.measurements.length;
       const count = state.selectedParts.size + state.regions.length + annCount;
       selActions.hidden = count === 0;
-      attachViewBtn.hidden = !(onAttachView && annCount > 0);
+      noteBadge.hidden = !scene?.stats?.note || count > 0;
+      attachViewBtn.hidden = !(hooks.onAttachView && annCount > 0);
       attachViewBtn.textContent = scene?.mode === '2d' ? 'Attach 2D view' : 'Attach 3D view';
       if (count > 0) {
         const bits = [];
@@ -4751,8 +5836,9 @@
       }
       if (more) raf = requestAnimationFrame(draw);
       const rect = canvas.getBoundingClientRect();
-      const w = Math.max(160, Math.round(rect.width || (compact ? 420 : 780)));
-      const h = Math.max(140, Math.round(rect.height || (compact ? 250 : 480)));
+      const isCompact = root.classList.contains('is-compact');
+      const w = Math.max(160, Math.round(rect.width || (isCompact ? 420 : 780)));
+      const h = Math.max(140, Math.round(rect.height || (isCompact ? 250 : 480)));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const light = isLight();
 
@@ -4762,6 +5848,7 @@
           syncViewButtons();
         }
         if (glRenderer) {
+          updateFillPreview(rect, w, h);
           lastCam = glRenderer.render(scene, state, w, h, dpr, light);
           gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || state.renderMode === 'hairline', hoverAxis, hoverHit, hoverFeature });
           overlay.hidden = false;
@@ -4770,9 +5857,81 @@
           status.textContent = '3D preview needs WebGL or WebGPU.';
         }
       } else {
-        overlay.hidden = true;
+        overlay.hidden = false;
         gizmoHits = null;
-        last2DHit = render2DScene(canvas, scene, state, w, h, dpr, { light, previewImg, hover2D });
+        const selKey = state.selectedParts.size ? [...state.selectedParts].sort((a, b) => a - b).join(',') : '';
+        const hidKey = state.hiddenParts.size ? [...state.hiddenParts].sort((a, b) => a - b).join(',') : '';
+        const baseKey = `${w}|${h}|${dpr}|${light ? 1 : 0}|${selKey}|${hidKey}|${previewImg?.naturalWidth || 0}`;
+        const staticKey = `${baseKey}|${state.zoom}|${state.panX}|${state.panY}`;
+
+        if (staticKey !== last2DStaticKey) {
+          const nextView = compute2DView(scene, state, w, h);
+          const useGestureCache =
+            gesture2D.lastRenderMs > 24 &&
+            (state.dragging || gesture2D.active) &&
+            gesture2D.canvas &&
+            gesture2D.view &&
+            gesture2D.baseKey === baseKey;
+
+          if (useGestureCache) {
+            const pw = Math.max(1, Math.round(w * dpr));
+            const ph = Math.max(1, Math.round(h * dpr));
+            if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.save();
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              const bg = ctx.createRadialGradient(w * 0.5, h * 0.48, 12, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+              if (light) { bg.addColorStop(0, '#f8f9fc'); bg.addColorStop(1, '#e6e9f1'); }
+              else { bg.addColorStop(0, '#181c26'); bg.addColorStop(1, '#0e1017'); }
+              ctx.fillStyle = bg;
+              ctx.fillRect(0, 0, w, h);
+              const gv = gesture2D.view;
+              const k = nextView.baseScale / Math.max(1e-9, gv.baseScale);
+              const dx = nextView.cx - gv.cx * k;
+              const dy = nextView.cy - gv.cy * k;
+              ctx.drawImage(gesture2D.canvas, dx, dy, w * k, h * k);
+              ctx.restore();
+            }
+            last2DHit = { view: nextView };
+            last2DStaticKey = staticKey;
+            if (gesture2D.timer) clearTimeout(gesture2D.timer);
+            gesture2D.timer = setTimeout(() => {
+              gesture2D.timer = 0;
+              gesture2D.active = false;
+              last2DStaticKey = '';
+              schedule();
+            }, 95);
+          } else {
+            const t0 = performance.now();
+            const res = render2DStatic(canvas, scene, state, w, h, dpr, { light, previewImg, scratch: scratch2D });
+            const dt = performance.now() - t0;
+            gesture2D.lastRenderMs = dt;
+            last2DStaticDrawCount += 1;
+            last2DStaticKey = staticKey;
+            last2DHit = { view: res.view };
+
+            if (dt > 20) {
+              const pw = canvas.width, ph = canvas.height;
+              if (!gesture2D.canvas) {
+                gesture2D.canvas = document.createElement('canvas');
+                gesture2D.ctx = gesture2D.canvas.getContext('2d');
+              }
+              if (gesture2D.canvas.width !== pw || gesture2D.canvas.height !== ph) {
+                gesture2D.canvas.width = pw;
+                gesture2D.canvas.height = ph;
+                gesture2D.pw = pw;
+                gesture2D.ph = ph;
+              }
+              gesture2D.ctx.setTransform(1, 0, 0, 1, 0, 0);
+              gesture2D.ctx.clearRect(0, 0, pw, ph);
+              gesture2D.ctx.drawImage(canvas, 0, 0);
+              gesture2D.view = res.view;
+              gesture2D.baseKey = baseKey;
+            }
+          }
+        }
+        render2DOverlay(overlay, scene, state, last2DHit.view, w, h, dpr, { light, hover2D });
       }
     };
     const schedule = () => { if (!raf && !disposed) raf = requestAnimationFrame(draw); };
@@ -4861,9 +6020,10 @@
       };
     };
 
-    const captureView = async () => {
+    const captureView = async (reqW = 1280, reqH = 800) => {
       if (!scene) return null;
-      const w = 1280, h = 800;
+      const w = Math.max(160, Math.min(4096, Math.round(Number(reqW) || 1280)));
+      const h = Math.max(120, Math.min(4096, Math.round(Number(reqH) || 800)));
       const out = document.createElement('canvas');
       out.width = w; out.height = h;
       const ctx = out.getContext('2d');
@@ -5408,6 +6568,7 @@
       state.measurePickA = null;
       hoverHit = null;
       hoverFeature = null;
+      fillPointer = null;
       stage.dataset.tool = next;
       hudRight.querySelectorAll('.cad-tool-btn').forEach((b) => {
         b.setAttribute('aria-pressed', String(b.dataset.tool === next));
@@ -5433,7 +6594,7 @@
         for (const [id, tip] of [
           ['orbit', 'Orbit, zoom, and select parts'],
           ['brush', '3D Brush — paint directly on the surface (wraps corners)'],
-          ['fill', 'Smart Fill — click to fill a face or region'],
+          ['fill', 'Smart Fill — hover to preview, click to fill'],
           ['eraser', 'Eraser — remove 3D paint strokes or filled faces'],
           ['measure', 'Measure — distance between faces, angles, and hole diameters'],
         ]) {
@@ -5490,10 +6651,10 @@
         hudRight.append(boxBtn);
       }
 
-      if (onMarkup) {
+      if (hooks.onMarkup) {
         const paintBtn = hudBtn(CAD_ICONS.paint, 'Capture & annotate this view', async () => {
           const snap = await captureView();
-          if (snap) onMarkup(snap);
+          if (snap) hooks.onMarkup?.(snap);
         });
         paintBtn.classList.add('is-primary');
         paintBtn.dataset.action = 'markup';
@@ -5607,9 +6768,98 @@
       return true;
     };
 
+    const togglePartsGroupHidden = (partIds) => {
+      if (!partIds.length) return;
+      const allHidden = partIds.every((id) => state.hiddenParts.has(id));
+      for (const id of partIds) {
+        if (allHidden) state.hiddenParts.delete(id);
+        else { state.hiddenParts.add(id); state.selectedParts.delete(id); }
+      }
+      syncPartVisibilityUi();
+      syncSelectionUi();
+      schedule();
+    };
+
+    const isolatePartsGroup = (partIds) => {
+      const keep = new Set(partIds);
+      state.hiddenParts.clear();
+      for (let k = 0; k < scene.parts.length; k++) {
+        if (!keep.has(k)) {
+          state.hiddenParts.add(k);
+          state.selectedParts.delete(k);
+        }
+      }
+      syncPartVisibilityUi();
+      syncSelectionUi();
+      schedule();
+    };
+
+    const openGroupContextMenu = (groupName, partIds, clientX, clientY) => {
+      closePartContextMenu();
+      if (!scene || !partIds.length) return false;
+      const allHidden = partIds.every((id) => state.hiddenParts.has(id));
+      const isOnlyVisible = !allHidden && scene.parts.length > partIds.length && state.hiddenParts.size === scene.parts.length - partIds.length;
+      const items = [{
+        action: allHidden ? 'show' : 'hide',
+        icon: allHidden ? CAD_ICONS.eye : CAD_ICONS.eyeOff,
+        label: allHidden ? 'Show subassembly' : 'Hide subassembly',
+        run: () => togglePartsGroupHidden(partIds),
+      }];
+      if (scene.parts.length > partIds.length && !isOnlyVisible) {
+        items.push({
+          action: 'isolate',
+          icon: CAD_ICONS.isolate,
+          label: 'Isolate subassembly',
+          run: () => isolatePartsGroup(partIds),
+        });
+      }
+      if (state.hiddenParts.size > 0) {
+        items.push({
+          action: 'show-all',
+          icon: CAD_ICONS.eye,
+          label: 'Show all parts',
+          run: () => showAllParts(),
+        });
+      }
+      const menu = el('div', 'image-context-menu cad-part-ctx');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', groupName);
+      for (const item of items) {
+        const btn = el('button', 'image-context-item');
+        btn.type = 'button';
+        btn.setAttribute('role', 'menuitem');
+        btn.dataset.action = item.action;
+        const ico = el('span', 'cad-ctx-ico');
+        ico.innerHTML = item.icon;
+        btn.append(ico, el('span', '', item.label));
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          closePartContextMenu();
+          item.run();
+        });
+        menu.append(btn);
+      }
+      menu.style.left = `${clientX}px`;
+      menu.style.top = `${clientY}px`;
+      document.body.append(menu);
+      const rect = menu.getBoundingClientRect();
+      const pad = 8;
+      menu.style.left = `${Math.max(pad, Math.min(clientX, window.innerWidth - rect.width - pad))}px`;
+      menu.style.top = `${Math.max(pad, Math.min(clientY, window.innerHeight - rect.height - pad))}px`;
+      partCtxMenu = menu;
+      return true;
+    };
+
+    const collectTreeParts = (node, out = []) => {
+      if (!node) return out;
+      if (node.kind === 'part') out.push(node.part);
+      else if (Array.isArray(node.children)) for (const ch of node.children) collectTreeParts(ch, out);
+      return out;
+    };
+
     const buildPartsBar = () => {
       closePartContextMenu();
-      partsBar.replaceChildren();
+      assemblySlot.replaceChildren();
       assemblyMenu.replaceChildren();
       assemblyBtn = null;
       assemblyCountEl = null;
@@ -5619,6 +6869,9 @@
       const is2d = scene.mode === '2d';
       const titleLabel = is2d ? 'Layers' : 'Assembly';
       const noun = is2d ? 'layer' : 'part';
+      const tree = !is2d && Array.isArray(scene.assemblyTree) && scene.assemblyTree.some((n) => n.kind === 'assembly')
+        ? scene.assemblyTree
+        : null;
 
       if (scene.parts.length > 0) {
         assemblyBtn = el('button', 'cad-assembly-btn');
@@ -5645,12 +6898,41 @@
           closePartContextMenu();
           setAssemblyOpen(assemblyMenu.hidden);
         });
-        partsBar.append(assemblyBtn);
+        assemblySlot.append(assemblyBtn);
 
         const menuHead = el('div', 'cad-assembly-head');
         const headRight = el('div', 'cad-assembly-head-right');
         const subEl = el('span', 'cad-assembly-sub', `${scene.parts.length} ${is2d ? (scene.parts.length === 1 ? 'layer' : 'layers') : (scene.parts.length === 1 ? 'part' : 'parts')}`);
         headRight.append(subEl);
+        const list = el('div', 'cad-assembly-list');
+        if (tree) {
+          list.classList.add('is-tree');
+          const expandAllBtn = el('button', 'cad-drawer-mini cad-tree-expand-all', 'Expand all');
+          expandAllBtn.type = 'button';
+          const syncExpandAllLabel = () => {
+            const branches = [...list.querySelectorAll('.cad-tree-node')];
+            const anyClosed = branches.some((n) => !n.classList.contains('is-open'));
+            expandAllBtn.textContent = anyClosed ? 'Expand all' : 'Collapse';
+            expandAllBtn.title = anyClosed ? 'Expand all subassemblies' : 'Collapse subassemblies';
+          };
+          expandAllBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const branches = [...list.querySelectorAll('.cad-tree-node')];
+            const expand = branches.some((n) => !n.classList.contains('is-open'));
+            for (const branch of branches) {
+              const depth = Number(branch.dataset.depth || 0);
+              const open = expand || (depth === 0 && tree.length === 1);
+              branch.classList.toggle('is-open', open);
+              const twist = branch.querySelector(':scope > .cad-tree-row > .cad-tree-twist');
+              if (twist) twist.setAttribute('aria-expanded', String(open));
+              const body = branch.querySelector(':scope > .cad-tree-children');
+              if (body) body.hidden = !open;
+            }
+            syncExpandAllLabel();
+          });
+          headRight.append(expandAllBtn);
+          list._syncExpandAllLabel = syncExpandAllLabel;
+        }
         const showAllBtn = el('button', 'cad-drawer-mini cad-layers-showall', 'Show all');
         showAllBtn.type = 'button';
         showAllBtn.hidden = state.hiddenParts.size === 0;
@@ -5661,7 +6943,7 @@
         });
         headRight.append(showAllBtn);
         menuHead.append(el('span', 'cad-assembly-title', titleLabel), headRight);
-        const list = el('div', 'cad-assembly-list');
+
         syncPartVisibilityUi = () => {
           showAllBtn.hidden = state.hiddenParts.size === 0;
           list.querySelectorAll('.cad-layer-row').forEach((row) => {
@@ -5675,9 +6957,27 @@
               eye.title = isHidden ? `Show ${noun} ${scene.parts[idx]?.name || ''}` : `Hide ${noun} ${scene.parts[idx]?.name || ''}`;
             }
           });
+          list.querySelectorAll('.cad-tree-row').forEach((row) => {
+            const ids = (row.dataset.parts || '').split(',').filter(Boolean).map(Number);
+            const hiddenCnt = ids.filter((id) => state.hiddenParts.has(id)).length;
+            const allHidden = ids.length > 0 && hiddenCnt === ids.length;
+            const someHidden = hiddenCnt > 0 && hiddenCnt < ids.length;
+            row.classList.toggle('is-hidden', allHidden);
+            row.classList.toggle('is-partial-hidden', someHidden);
+            const eye = row.querySelector(':scope > .cad-layer-eye');
+            if (eye) {
+              eye.innerHTML = allHidden ? CAD_ICONS.eyeOff : CAD_ICONS.eye;
+              eye.setAttribute('aria-pressed', String(allHidden));
+              eye.title = allHidden ? `Show subassembly ${row.dataset.name || ''}` : `Hide subassembly ${row.dataset.name || ''}`;
+            }
+          });
         };
-        for (let i = 0; i < scene.parts.length; i++) {
+
+        const makePartRow = (i, stripPath = false) => {
           const p = scene.parts[i];
+          const displayName = stripPath
+            ? (String(p.name || '').split(/\s*(?:\/|::|\\)\s*/).filter(Boolean).at(-1) || p.name)
+            : p.name;
           const chip = el('button', 'cad-part-chip');
           chip.type = 'button';
           chip.setAttribute('role', 'menuitemcheckbox');
@@ -5686,7 +6986,7 @@
           chip.title = `${p.name} (right-click for hide / isolate)`;
           const dot = el('i', 'cad-part-dot');
           dot.style.background = p.color;
-          const nameSpan = el('span', 'cad-part-name', p.name);
+          const nameSpan = el('span', 'cad-part-name', displayName);
           chip.append(dot, nameSpan);
           if (p.count > 0) {
             const cnt = el('span', 'cad-part-count', p.count.toLocaleString('en-US'));
@@ -5721,21 +7021,124 @@
             togglePartHidden(i);
           });
           row.append(chip, eye);
-          list.append(row);
+          return row;
+        };
+
+        const appendTreeNodes = (container, nodes, depth) => {
+          for (const node of nodes) {
+            if (node.kind === 'part') {
+              container.append(makePartRow(node.part, depth > 0));
+              continue;
+            }
+            const partIds = collectTreeParts(node);
+            if (!partIds.length) continue;
+            const branch = el('div', 'cad-tree-node');
+            branch.dataset.depth = String(depth);
+            const defaultOpen = depth === 0 && tree.length === 1;
+            branch.classList.toggle('is-open', defaultOpen);
+
+            const row = el('div', 'cad-tree-row');
+            row.dataset.parts = partIds.join(',');
+            row.dataset.name = node.name;
+            row.addEventListener('contextmenu', (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              openGroupContextMenu(node.name, partIds, event.clientX, event.clientY);
+            });
+
+            const twist = el('button', 'cad-tree-twist');
+            twist.type = 'button';
+            twist.innerHTML = CAD_ICONS.chevronRight;
+            twist.setAttribute('aria-expanded', String(defaultOpen));
+            twist.setAttribute('aria-label', `${defaultOpen ? 'Collapse' : 'Expand'} ${node.name}`);
+            twist.title = `Expand / collapse ${node.name}`;
+
+            const childrenEl = el('div', 'cad-tree-children');
+            childrenEl.hidden = !defaultOpen;
+            appendTreeNodes(childrenEl, node.children, depth + 1);
+
+            const toggleBranch = () => {
+              const open = !branch.classList.contains('is-open');
+              branch.classList.toggle('is-open', open);
+              twist.setAttribute('aria-expanded', String(open));
+              twist.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${node.name}`);
+              childrenEl.hidden = !open;
+              list._syncExpandAllLabel?.();
+            };
+
+            twist.addEventListener('click', (event) => {
+              event.stopPropagation();
+              closePartContextMenu();
+              toggleBranch();
+            });
+
+            const groupBtn = el('button', 'cad-tree-group-btn');
+            groupBtn.type = 'button';
+            groupBtn.dataset.parts = partIds.join(',');
+            groupBtn.setAttribute('aria-pressed', 'false');
+            groupBtn.title = `${node.name} (${partIds.length} parts — click to select, double-click to expand)`;
+            const gIco = el('span', 'cad-tree-ico');
+            gIco.innerHTML = CAD_ICONS.subassembly;
+            const gName = el('span', 'cad-part-name', node.name);
+            const gCnt = el('span', 'cad-part-count', String(partIds.length));
+            gCnt.setAttribute('aria-hidden', 'true');
+            groupBtn.append(gIco, gName, gCnt);
+            groupBtn.addEventListener('click', (event) => {
+              event.stopPropagation();
+              closePartContextMenu();
+              const allSelected = partIds.every((id) => state.selectedParts.has(id));
+              for (const id of partIds) {
+                if (allSelected) state.selectedParts.delete(id);
+                else { state.hiddenParts.delete(id); state.selectedParts.add(id); }
+              }
+              syncPartVisibilityUi();
+              syncSelectionUi();
+              schedule();
+            });
+            groupBtn.addEventListener('dblclick', (event) => {
+              event.stopPropagation();
+              toggleBranch();
+            });
+
+            const eye = el('button', 'cad-layer-eye');
+            eye.type = 'button';
+            eye.innerHTML = CAD_ICONS.eye;
+            eye.setAttribute('aria-pressed', 'false');
+            eye.setAttribute('aria-label', `Toggle visibility of ${node.name}`);
+            eye.title = `Hide subassembly ${node.name}`;
+            eye.addEventListener('click', (event) => {
+              event.stopPropagation();
+              closePartContextMenu();
+              togglePartsGroupHidden(partIds);
+            });
+
+            row.append(twist, groupBtn, eye);
+            branch.append(row, childrenEl);
+            container.append(branch);
+          }
+        };
+
+        if (tree) {
+          appendTreeNodes(list, tree, 0);
+          list._syncExpandAllLabel?.();
+        } else {
+          for (let i = 0; i < scene.parts.length; i++) list.append(makePartRow(i, false));
         }
+
         syncPartVisibilityUi();
         assemblyMenu.append(menuHead, list);
       }
-      if (scene.stats.note) partsBar.append(el('span', 'cad-note', scene.stats.note));
+      noteBadge.textContent = scene.stats.note || '';
+      noteBadge.hidden = !scene.stats.note || !selActions.hidden;
     };
 
     attachViewBtn.addEventListener('click', async (event) => {
       event.stopPropagation();
-      if (!onAttachView) return;
+      if (!hooks.onAttachView) return;
       attachViewBtn.disabled = true;
       try {
         const snap = await captureView();
-        if (snap) onAttachView(snap);
+        if (snap) hooks.onAttachView?.(snap);
       } finally {
         attachViewBtn.disabled = false;
       }
@@ -5743,7 +7146,7 @@
     askBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       const info = metadata();
-      if (info && onAnswerSelection) onAnswerSelection(info);
+      if (info && hooks.onAnswerSelection) hooks.onAnswerSelection(info);
     });
     clearBtn.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -5764,7 +7167,7 @@
       schedule();
     });
 
-    const pick = (lx, ly, w, h) => pickHit3D(scene, lastCam, lx, ly, w, h, {
+    const pick = (lx, ly, w, h, cam = lastCam) => pickHit3D(scene, cam, lx, ly, w, h, {
       offsets: state.explodeOffsets,
       offsetVersion: state.explodeVersion,
       clip: caps().section ? sectionPlane(scene, state) : null,
@@ -5796,18 +7199,7 @@
 
     const inGizmoZone = (x, y) => Boolean(gizmoHits && Math.hypot(x - gizmoHits.cx, y - gizmoHits.cy) <= gizmoHits.r);
 
-    const pick2DPart = (x, y) => {
-      let bestPart = -1, bestDist = 9;
-      for (const e of last2DHit.hitEdges) {
-        if (state.hiddenParts.has(e.part)) continue;
-        if (e.minX != null && (x < e.minX - bestDist || x > e.maxX + bestDist || y < e.minY - bestDist || y > e.maxY + bestDist)) continue;
-        for (let k = 0; k + 1 < e.pts.length; k++) {
-          const d = distToSegment(x, y, e.pts[k][0], e.pts[k][1], e.pts[k + 1][0], e.pts[k + 1][1]);
-          if (d < bestDist) { bestDist = d; bestPart = e.part; }
-        }
-      }
-      return bestPart;
-    };
+    const pick2DPart = (x, y) => pick2DPartAt(scene, state, last2DHit.view, x, y);
 
     const apply2DMeasureClick = (lx, ly) => {
       const view = last2DHit.view;
@@ -5836,6 +7228,40 @@
       syncSelectionUi();
       buildToolDrawer();
       schedule();
+    };
+
+    const fillTriangles = (seed) => smartFillTriangles(scene, seed, state.fillPaint, {
+      angleDeg: state.smartFillAngle, edgeDetection: state.edgeDetection,
+    });
+
+    const updateFillPreview = (rect, w, h) => {
+      let hit = null;
+      if (fillPointer && state.tool === 'fill' && state.fillPaint && !state.regionTool && !drag && !anim && !explodeAnim) {
+        const x = fillPointer.x - rect.left, y = fillPointer.y - rect.top;
+        if (x >= 0 && y >= 0 && x < rect.width && y < rect.height && !inGizmoZone(x, y) && !hitGizmo(x, y)) {
+          hit = pick(x, y, w, h, computeCamera(scene, state, w, h));
+        }
+      }
+      if (!hit) {
+        fillHover = state.fillPreview = null;
+        return;
+      }
+      const { paintVersion, paintColor, smartFillAngle, edgeDetection } = state;
+      if (fillHover?.paintVersion === paintVersion && fillHover.paintColor === paintColor &&
+          fillHover.smartFillAngle === smartFillAngle && fillHover.edgeDetection === edgeDetection &&
+          (fillHover.seed === hit.triIdx || fillHover.region?.has(hit.triIdx))) return;
+      const tris = fillTriangles(hit.triIdx);
+      // When edge detection uses the angle alone, every triangle in this region produces the same fill.
+      const region = edgeDetection && smartFillAngle > 0.5 ? new Set(tris) : null;
+      fillHover = { seed: hit.triIdx, region, paintVersion, paintColor, smartFillAngle, edgeDetection };
+      if (!fillPreviewScratch || fillPreviewScratch.length !== state.fillPaint.length) {
+        fillPreviewScratch = new Float32Array(state.fillPaint.length);
+      }
+      fillPreviewScratch.set(state.fillPaint);
+      const tint = hexToRgb01(paintColor).map((value) => value * 0.7 + 0.3);
+      paintTriangles(fillPreviewScratch, tris, tint);
+      state.fillPreview = fillPreviewScratch;
+      state.fillPreviewVersion = (state.fillPreviewVersion || 0) + 1;
     };
 
     const eraseAtHit = (hit) => {
@@ -5892,6 +7318,7 @@
     canvas.addEventListener('pointerdown', (event) => {
       if (!scene || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
       if (!assemblyMenu.hidden) setAssemblyOpen(false);
+      if (fillPointer) { fillPointer = null; schedule(); }
       event.preventDefault();
       event.stopPropagation();
       const rect = canvas.getBoundingClientRect();
@@ -5946,17 +7373,8 @@
           const hit = pick(lx, ly, rect.width, rect.height);
           if (hit && state.fillPaint) {
             pushUndo();
-            const tris = smartFillTriangles(scene, hit.triIdx, state.fillPaint, { angleDeg: state.smartFillAngle, edgeDetection: state.edgeDetection });
-            const [r, g, b] = hexToRgb01(state.paintColor);
-            for (const t of tris) {
-              const o = t * 12;
-              for (let c = 0; c < 3; c++) {
-                state.fillPaint[o + c * 4] = r;
-                state.fillPaint[o + c * 4 + 1] = g;
-                state.fillPaint[o + c * 4 + 2] = b;
-                state.fillPaint[o + c * 4 + 3] = 1;
-              }
-            }
+            const tris = fillTriangles(hit.triIdx);
+            paintTriangles(state.fillPaint, tris, hexToRgb01(state.paintColor));
             state.filledFaces.push({ seedTri: hit.triIdx, color: state.paintColor, triCount: tris.length, partName: scene.parts[hit.part]?.name || '' });
             state.paintVersion += 1;
             syncSelectionUi();
@@ -5996,6 +7414,10 @@
       const lx = event.clientX - rect.left, ly = event.clientY - rect.top;
 
       if (!drag) {
+        if (state.tool === 'fill' && event.pointerType !== 'touch') {
+          fillPointer = !event.buttons && !event.altKey && !event.shiftKey ? { x: event.clientX, y: event.clientY } : null;
+          schedule();
+        }
         if (scene?.mode === '3d' && lastCam) {
           const gHit = hitGizmo(lx, ly);
           const nextAxis = gHit ? gHit.id : '';
@@ -6089,6 +7511,12 @@
       const d = drag;
       drag = null;
       state.dragging = false;
+      if (gesture2D.timer) {
+        clearTimeout(gesture2D.timer);
+        gesture2D.timer = 0;
+        gesture2D.active = false;
+        last2DStaticKey = '';
+      }
       if (d.mode === 'gizmo') {
         if (!d.moved) animateView(d.gizmoTarget || 'iso');
         else schedule();
@@ -6140,7 +7568,8 @@
     canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('pointerleave', () => {
-      if (hoverAxis || hoverHit || hoverFeature || hover2D) {
+      if (hoverAxis || hoverHit || hoverFeature || hover2D || fillPointer) {
+        fillPointer = null;
         hoverAxis = '';
         hoverHit = null;
         hoverFeature = null;
@@ -6204,6 +7633,7 @@
         const [nx, ny] = nextView.toScreen(wx, wy);
         state.panX += lx - nx;
         state.panY += ly - ny;
+        if (gesture2D.lastRenderMs > 24) gesture2D.active = true;
       } else {
         state.zoom = Math.max(0.25, Math.min(12, state.zoom * factor));
       }
@@ -6215,9 +7645,12 @@
     const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
     mo?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-    const ready = Promise.all([loadScene(uri, name, formatOverride, size), getSharedWebGPU()]).then(async ([loaded, gpuCtx]) => {
+    const ready = loadScene(uri, name, formatOverride, size).then(async (loaded) => {
       if (disposed) return null;
-      webGpuCtx = gpuCtx;
+      if (loaded.mode === '3d') {
+        webGpuCtx = await getSharedWebGPU();
+        if (disposed) return null;
+      }
       scene = loaded;
       state.measureUnit = scene.unit || 'mm';
       state.hiddenParts.clear();
@@ -6256,6 +7689,12 @@
 
     const dispose = () => {
       disposed = true;
+      fillPreviewScratch = null;
+      fillHover = null;
+      state.fillPreview = null;
+      if (gesture2D.timer) { clearTimeout(gesture2D.timer); gesture2D.timer = 0; }
+      if (scratch2D.canvas) { scratch2D.canvas.width = 0; scratch2D.canvas.height = 0; scratch2D.canvas = null; scratch2D.ctx = null; }
+      if (gesture2D.canvas) { gesture2D.canvas.width = 0; gesture2D.canvas.height = 0; gesture2D.canvas = null; gesture2D.ctx = null; }
       closePartContextMenu();
       activeViewports.delete(api);
       if (raf) cancelAnimationFrame(raf);
@@ -6266,7 +7705,31 @@
       document.removeEventListener('keydown', onDocKeyDown);
     };
 
-    const api = { element: root, ready, captureView, metadata, dispose, setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, state };
+    const setCompact = (flag) => {
+      setAssemblyOpen(false);
+      closePartContextMenu();
+      root.classList.toggle('is-compact', Boolean(flag));
+      last2DStaticKey = '';
+      schedule();
+    };
+    const setHooks = (next = {}) => {
+      const prev = { ...hooks };
+      if ('onMarkup' in next) hooks.onMarkup = next.onMarkup;
+      if ('onAttachView' in next) hooks.onAttachView = next.onAttachView;
+      if ('onAnswerSelection' in next) hooks.onAnswerSelection = next.onAnswerSelection;
+      syncSelectionUi();
+      return () => {
+        Object.assign(hooks, prev);
+        if (!disposed) syncSelectionUi();
+      };
+    };
+
+    const get2DStats = () => ({ staticDraws: last2DStaticDrawCount, lastRenderMs: gesture2D.lastRenderMs });
+    const api = {
+      element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
+      setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, setCompact, setHooks, resize: schedule,
+      get2DStats, state,
+    };
     activeViewports.add(api);
     root._cadViewport = api;
     return api;
@@ -6313,6 +7776,9 @@
 
   window.cadViewer = {
     createViewport, thumbnail, formatBounds, setDefaultUpAxis,
-    _internal: { buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel },
+    _internal: {
+      buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel,
+      compile2DScene, get2DSpatialIndex, pick2DPartAt, find2DSnap, render2DStatic, render2DOverlay, render2DScene, compute2DView,
+    },
   };
 })();

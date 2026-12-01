@@ -187,12 +187,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
   /* ----- Cards and rows ----- */
-  & :is(.cs-card, .queue-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .turn-queue-item, .project-gallery-open) {
+  & :is(.cs-card, .queue-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
   }
-  &.vscode-light :is(.queue-card, .msg-pending, .turn-queue-item) {
+  &.vscode-light :is(.queue-card, .msg-pending) {
     background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
   }

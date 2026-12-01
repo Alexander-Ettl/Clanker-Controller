@@ -40,7 +40,7 @@
     if (AUDIO_EXTS.has(clean)) return 'audio';
     if (VIDEO_EXTS.has(clean)) return 'video';
     if (PDF_EXTS.has(clean)) return 'pdf';
-    if (/^(?:docx?|xlsx?|pptx)$/.test(clean)) return 'office';
+    if (/^(?:docx?|xlsx?|pptx|pages|numbers|key)$/.test(clean)) return 'office';
     if (TABLE_EXTS.has(clean)) return 'table';
     if (CAD_EXTS.has(clean)) return 'cad';
     return null;
@@ -247,10 +247,7 @@
       const glyph = el('span', 'media-skel-glyph');
       glyph.innerHTML = SKEL_ICONS.cad;
       stage.append(hud, glyph);
-      const footer = el('div', 'media-skel-footer');
-      footer.setAttribute('aria-hidden', 'true');
-      footer.append(el('span', 'media-skel-pill is-assembly'), el('span', 'media-skel-bar is-hint'));
-      return [head, stage, footer];
+      return [head, stage];
     }
     if (kind === 'video') {
       const head = skelHead(shown, { actionCount: 2 });
@@ -748,6 +745,7 @@
       controls.append(pipBtn);
     }
 
+    card._videoEl = video;
     card.replaceChildren(head, stage, controls);
     const { togglePlay } = wireMediaTransport(video, {
       playBtn, seek, timeEl, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn,
@@ -909,7 +907,11 @@
     head.append(badge, title, meta, actions);
 
     card._cadDispose?.();
-    card._cadDispose = viewport.dispose;
+    card._cadViewport = viewport;
+    card._cadDispose = () => {
+      if (card._cadViewport === viewport) card._cadViewport = null;
+      viewport.dispose();
+    };
     card.replaceChildren(head, viewport.element);
 
     void viewport.ready.then((scene) => {

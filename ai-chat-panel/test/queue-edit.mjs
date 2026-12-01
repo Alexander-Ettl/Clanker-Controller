@@ -81,7 +81,11 @@ try {
   await send({ type: 'turnQueue', chatId: 'queue-chat', turns, paused: true });
   const input = page.locator('#promptInput');
   await input.fill('Unsent composer draft');
-  const edit = id => page.locator('.turn-queue-item[data-id="' + id + '"]').getByRole('button', { name: 'Move back into the composer' }).click();
+  const edit = async (id) => {
+    const row = page.locator('.turn-queue-item[data-id="' + id + '"]');
+    await row.hover();
+    await row.getByRole('button', { name: 'Move back into the composer' }).click();
+  };
   await edit('qt');
   assert.equal(await input.inputValue(), 'Qt picture task');
   assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1);
@@ -217,6 +221,7 @@ try {
     ],
   });
   await page.evaluate(() => { window.sent = []; });
+  await page.locator('.turn-queue-item[data-id="q-3d"]').hover();
   await page.locator('.turn-queue-item[data-id="q-3d"]').getByRole('button', { name: 'Move back into the composer' }).click();
   assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
   assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1);
@@ -240,6 +245,7 @@ try {
   await page.locator('.compose-row').screenshot({ path: 'out/ui-review/queue-edit-attachments.png', animations: 'disabled' });
 
   // Re-editing the saved queued prompt restores BOTH the quote chip and the photo attachment cleanly!
+  await q3dRow.hover();
   await q3dRow.getByRole('button', { name: 'Move back into the composer' }).click();
   assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
   assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 1, 're-editing restores the attached quote chip');

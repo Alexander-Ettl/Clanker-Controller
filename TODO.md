@@ -519,6 +519,8 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 
 - 2026-11-30 · Regenerated the Atlas radio STL from the Rev 2 STEP with OCCT. The STL preserves all seven named solids and the assembly dimensions.
 
+- 2026-12-01 · Smart Fill in the 3D attachment viewer previews the candidate region on hover and commits it on click. [Browser regression](ai-chat-panel/test/cad-3d-tools.mjs).
+
 - 2026-11-30 · Added hatched X/Y/Z sections and size-scaled, animated exploded views to the 3D attachment viewer. Verified both tools on the six Audi R8, Arduino Uno and planetary gearbox stress models, including WebGPU on AMD Vulkan for the gearbox. [Viewer](ai-chat-panel/media/cad-viewer.js), [browser test](ai-chat-panel/test/chat-cad-viewer.mjs).
 
 - Tested Audi R8, Arduino Uno and planetary gearbox in the attachment viewer. OBJ streams up to 512 MiB from disk, dense meshes simplify off the UI thread, and STEP assemblies and IGES use Open CASCADE. SOLIDWORKS and Parasolid need an exchange-format export. [CAD import worker](ai-chat-panel/media/cad-import-worker.js), [Smart Fill and Measure browser check](ai-chat-panel/test/cad-3d-tools.mjs).
