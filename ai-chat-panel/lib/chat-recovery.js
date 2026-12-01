@@ -264,7 +264,8 @@ class ChatRecovery {
       try {
         const original = stamp(file);
         if (!original || this.deleted(file) || (seed && fs.existsSync(archive))) continue;
-        const raw = await fs.promises.readFile(file);
+        // On Windows a synchronous chat save can race this reader. Close the handle before yielding to a writer.
+        const raw = process.platform === 'win32' ? fs.readFileSync(file) : await fs.promises.readFile(file);
         const { bytes, sealed } = this.inspect(raw);
         if (!sealed && (!seed || fs.existsSync(archive + '.bak'))) continue;
         const chat = validate(bytes);
