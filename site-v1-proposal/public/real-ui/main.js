@@ -2,6 +2,16 @@
   'use strict';
 
   const vscode = acquireVsCodeApi();
+  let atlasConnected = false;
+  let panelVisible = true;
+  function syncWebviewVisibility() {
+    const hidden = document.hidden || !panelVisible;
+    if (document.documentElement.hasAttribute('data-webview-hidden') === hidden) return;
+    document.documentElement.toggleAttribute('data-webview-hidden', hidden);
+    document.dispatchEvent(new Event('clanker-webview-visibility'));
+  }
+  document.addEventListener('visibilitychange', syncWebviewVisibility);
+  syncWebviewVisibility();
 
   const AGENT_IDS = window.PROVIDER_IDS || ['claude', 'codex', 'gemini']; // the extension's provider registry (agent-icons.js)
   const AGENT_NAMES = window.AGENT_NAMES || { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' };
@@ -35,6 +45,7 @@
   let openToolCard = null;
   let attachments = [];
   const pendingAttachments = new Map();
+  const pendingUriDrops = new Map();
   let waitingToSend = null;
   let emptyMascot = null;
   const chatDrafts = new Map();
@@ -167,9 +178,8 @@
       peek.addEventListener('click', () => tile.click());
       projectPeekShapes.observe(peek);
       item.addEventListener('mouseenter', () => { if (!item.classList.contains('is-editing')) sizePeek(item); });
-      // The pencil turns the name into a field in place; Enter or leaving it saves, Escape keeps the old name.
-      peek.querySelector('.project-edit').addEventListener('click', (event) => {
-        event.stopPropagation();
+      const startRename = (event) => {
+        event?.stopPropagation?.();
         const input = document.createElement('input');
         input.className = 'project-rename'; input.value = project.name; input.maxLength = 120; input.spellcheck = false;
         input.setAttribute('aria-label', 'Project name');
@@ -186,6 +196,25 @@
         input.addEventListener('click', (click) => click.stopPropagation());
         projectEditing = true; item.classList.add('is-editing'); item.style.setProperty('--peek-w', '260px');
         label.replaceChildren(input); input.focus(); input.select();
+      };
+      peek.querySelector('.project-edit').addEventListener('click', startRename);
+      item.addEventListener('contextmenu', (event) => {
+        if (event.target?.tagName === 'INPUT') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const pinned = railPinnedProjects.includes(project.id);
+        const pinFull = !pinned && railPinnedProjects.length >= 2;
+        const entries = [
+          { icon: PENCIL_SVG, text: 'Rename', action: 'renameProject', run: () => startRename() },
+          { icon: PIN_SVG, text: pinned ? 'Unpin' : 'Pin', action: 'pinProject', disabled: pinFull, hint: pinFull ? '2/2' : '', run: () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }) },
+        ];
+        if (project.root) {
+          entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'revealProject', run: () => vscode.postMessage({ type: 'revealFile', path: project.root }) });
+        }
+        if (!active) {
+          entries.push({ icon: TRASH_SVG, text: 'Remove', action: 'removeProject', danger: true, run: () => vscode.postMessage({ type: 'removeProject', projectId: project.id }) });
+        }
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, entries);
       });
       item.append(tile, peek);
       if (running.has(project.id)) { const dot = document.createElement('i'); dot.className = 'project-live'; dot.title = 'A chat is running here'; item.append(dot); }
@@ -235,13 +264,449 @@
     railScroll.querySelector('.launcher-section.is-grow').before(projectBar);
   } else if (topbar) topbar.prepend(projectBar); else transcriptEl.before(projectBar);
 
+  // ---------- 5-level Real-Time Content Detail / Priority Slider ----------
+  const DETAIL_LEVELS = {
+    1: { name: 'Minimal', sub: 'Answers, live steps & media' },
+    2: { name: 'Clean', sub: '+ steps & latest thought' },
+    3: { name: 'Balanced', sub: '+ thoughts & current steps' },
+    4: { name: 'Detailed', sub: '+ unfolded steps & metadata' },
+    5: { name: 'Everything', sub: '+ raw & flagged events' },
+  };
+  let currentDetailLevel = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
+  let detailSliderEl = null;
+
+  // ---------- Detail level 3: a stretch of steps as one line (Atlas v0.3) ----------
+  // Chevron, how many steps, a few facts and one small bar per step (green done, red failed, pulsing running).
+  // The current stretch (tool cards after the last thought or checklist) gets a strip before it that folds the cards;
+  // finished stretches reuse the "N steps" row. Cards stay where they are, so every other step routine is unaffected.
+  const STEP_CARD = '.tool-card:not(.tool-todo)';
+  const STEP_BARS = 24;
+  const openStepRuns = new WeakSet(); // first card of a stretch whose strip the reader opened
+  const stepSync = { queued: false, all: false, turns: new Set() };
+  const stepObserver = new MutationObserver((records) => {
+    if (currentDetailLevel !== 3) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (record.type === 'attributes' && !target?.matches?.('.tool-card')) continue;
+      const turn = target?.closest?.('.turn');
+      if (turn) { queueStepSync(turn); continue; }
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches('.turn')) queueStepSync(node);
+        else node.querySelectorAll('.turn').forEach(queueStepSync);
+      }
+    }
+  });
+  const STEP_OBSERVE = { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] };
+  stepObserver.observe(transcriptEl, STEP_OBSERVE);
+
+  function queueStepSync(turn) {
+    if (turn) stepSync.turns.add(turn); else stepSync.all = true;
+    if (stepSync.queued) return;
+    stepSync.queued = true;
+    requestAnimationFrame(runStepSync);
+  }
+
+  function runStepSync() {
+    stepSync.queued = false;
+    const turns = stepSync.all ? [...transcriptEl.querySelectorAll('.turn')] : [...stepSync.turns];
+    stepSync.all = false;
+    stepSync.turns.clear();
+    if (currentDetailLevel !== 3) return;
+    stepObserver.disconnect(); // our own edits are not news
+    try { for (const turn of turns) if (turn.isConnected) syncStepLines(turn); } finally { stepObserver.observe(transcriptEl, STEP_OBSERVE); }
+  }
+
+  function dropStepStrips(host) {
+    for (const strip of host.querySelectorAll(':scope > .step-strip')) strip.remove();
+  }
+
+  // The unbroken run of tool cards at the end of a turn (the Thinking pill and our own strip do not break it).
+  function liveStepRun(host) {
+    const run = [];
+    for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
+      if (el === pendingEl || el.classList.contains('step-strip')) continue;
+      if (!el.matches(STEP_CARD)) break;
+      run.unshift(el);
+    }
+    return run;
+  }
+
+  function stepBarState(card) {
+    return card.classList.contains('is-running') ? 'run' : card.classList.contains('is-error') ? 'bad' : card.classList.contains('is-cancelled') ? 'off' : 'ok';
+  }
+
+  // Fills a line's facts and bars from its cards; touches the DOM only when something changed.
+  function fillStepLine(line, cards) {
+    let commands = 0, failed = 0, ms = 0;
+    const states = [];
+    for (const card of cards) {
+      if (card.classList.contains('tool-shell')) commands += 1;
+      if (card.classList.contains('is-error')) failed += 1;
+      ms += Number(card.dataset.durationMs) || 0;
+      states.push(stepBarState(card));
+    }
+    const shown = cards.slice(-STEP_BARS);
+    const sig = `${commands}|${failed}|${Math.round(ms / 1000)}|${states.slice(-STEP_BARS).join('')}`;
+    if (line.dataset.stepSig === sig) return;
+    line.dataset.stepSig = sig;
+    let facts = line.querySelector(':scope > .step-facts');
+    let bars = line.querySelector(':scope > .step-bars');
+    if (!facts) { facts = document.createElement('span'); facts.className = 'step-facts'; line.append(facts); }
+    if (!bars) { bars = document.createElement('span'); bars.className = 'step-bars'; bars.setAttribute('aria-hidden', 'true'); line.append(bars); }
+    const parts = [];
+    if (commands) parts.push(`${commands} command${commands === 1 ? '' : 's'}`);
+    if (failed) { const bad = document.createElement('span'); bad.className = 'is-failed'; bad.textContent = `${failed} failed`; parts.push(bad); }
+    if (ms >= 1000) parts.push(formatDuration(ms));
+    facts.replaceChildren();
+    parts.forEach((part, i) => { if (i) facts.append(' · '); facts.append(part); });
+    bars.replaceChildren(...shown.map((card, i) => {
+      const bar = document.createElement('i');
+      bar.className = states[states.length - shown.length + i];
+      bar.title = card.querySelector('.tool-label')?.textContent?.trim() || '';
+      return bar;
+    }));
+  }
+
+  function syncStepLines(turn) {
+    for (const block of turn.querySelectorAll(':scope > .work-summary:not(.is-empty)')) {
+      const line = block.querySelector(':scope > summary');
+      const cards = [...block.querySelectorAll(STEP_CARD)];
+      if (line && cards.length) fillStepLine(line, cards);
+    }
+    const run = turn.classList.contains('is-done') ? [] : liveStepRun(turn);
+    const strips = [...turn.querySelectorAll(':scope > .step-strip')];
+    if (run.length < 2) { strips.forEach((strip) => strip.remove()); return; }
+    let strip = strips.find((el) => el.nextElementSibling === run[0]);
+    for (const extra of strips) if (extra !== strip) extra.remove();
+    if (!strip) {
+      strip = document.createElement('button');
+      strip.type = 'button';
+      strip.className = 'step-strip';
+      const open = openStepRuns.has(run[0]);
+      strip.classList.toggle('is-open', open);
+      strip.setAttribute('aria-expanded', String(open));
+      strip.innerHTML = `${CHEVRON}<b class="step-count"></b>`;
+      turn.insertBefore(strip, run[0]);
+    }
+    const label = `${run.length} steps`;
+    const count = strip.querySelector('.step-count');
+    if (count.textContent !== label) count.textContent = label;
+    fillStepLine(strip, run);
+  }
+
+  transcriptEl.addEventListener('click', (event) => {
+    const strip = event.target.closest?.('.step-strip');
+    if (!strip) return;
+    const open = strip.classList.toggle('is-open');
+    strip.setAttribute('aria-expanded', String(open));
+    const first = strip.nextElementSibling;
+    if (first) { if (open) openStepRuns.add(first); else openStepRuns.delete(first); }
+    if (open && stickToEnd) scrollTranscriptToEnd(true);
+  });
+
+  function syncDetailBundles(level) {
+    if (level >= 4) {
+      transcriptEl.querySelectorAll('.work-summary:not([open])').forEach((el) => {
+        el.dataset.detailAuto = '1';
+        el.open = true;
+      });
+    } else {
+      transcriptEl.querySelectorAll('.work-summary[data-detail-auto="1"]').forEach((el) => {
+        el.open = false;
+        delete el.dataset.detailAuto;
+      });
+    }
+  }
+
+  function applyDetailLevel(level, { persist = false } = {}) {
+    const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
+    currentDetailLevel = lvl;
+    window.DETAIL_LEVEL = lvl;
+    document.body.dataset.detailLevel = String(lvl);
+    if (lvl === 3) queueStepSync(null);
+    if (lvl >= 4) {
+      syncPriorThoughtFolds(transcriptEl);
+      syncDetailBundles(lvl);
+    } else {
+      syncDetailBundles(lvl);
+      syncPriorThoughtFolds(transcriptEl);
+    }
+    if (detailSliderEl) {
+      const pct = ((lvl - 1) / 4) * 100;
+      const meta = DETAIL_LEVELS[lvl];
+      detailSliderEl.style.setProperty('--detail-pct', `${pct}%`);
+      detailSliderEl.dataset.level = String(lvl);
+      detailSliderEl.setAttribute('aria-valuenow', String(lvl));
+      detailSliderEl.setAttribute('aria-valuetext', `${lvl} · ${meta.name}: ${meta.sub}`);
+      const thumb = detailSliderEl.querySelector('.detail-thumb');
+      if (thumb) thumb.textContent = String(lvl);
+      const tipTitle = detailSliderEl.querySelector('.detail-flyout-title');
+      const tipSub = detailSliderEl.querySelector('.detail-flyout-sub');
+      if (tipTitle) tipTitle.textContent = `${lvl} · ${meta.name}`;
+      if (tipSub) tipSub.textContent = meta.sub;
+      detailSliderEl.querySelectorAll('.detail-pip').forEach((pip) => {
+        const n = Number(pip.dataset.level);
+        pip.classList.toggle('is-filled', n <= lvl);
+        pip.classList.toggle('is-current', n === lvl);
+      });
+    }
+    window.dispatchEvent(new CustomEvent('clanker-detail-changed', { detail: { level: lvl } }));
+    if (persist) vscode.postMessage({ type: 'setDetailLevel', level: lvl });
+  }
+  window.setClankerDetailLevel = applyDetailLevel;
+
+  function mountDetailSlider() {
+    const slider = document.createElement('div');
+    slider.className = 'detail-slider';
+    slider.id = 'detailSlider';
+    slider.tabIndex = 0;
+    slider.setAttribute('role', 'slider');
+    slider.setAttribute('aria-label', 'Content detail level');
+    slider.setAttribute('aria-orientation', 'vertical');
+    slider.setAttribute('aria-valuemin', '1');
+    slider.setAttribute('aria-valuemax', '5');
+    slider.innerHTML = `<div class="detail-track"><div class="detail-fill"></div><div class="detail-pips">${[5, 4, 3, 2, 1].map((n) => `<span class="detail-pip" data-level="${n}"></span>`).join('')}</div><div class="detail-thumb" aria-hidden="true">3</div></div><div class="detail-flyout" aria-hidden="true"><strong class="detail-flyout-title">3 · Balanced</strong><span class="detail-flyout-sub">+ thoughts &amp; tool cards</span></div>`;
+
+    const levelFromPointer = (clientY) => {
+      const track = slider.querySelector('.detail-track');
+      const rect = track.getBoundingClientRect();
+      if (!rect.height) return currentDetailLevel;
+      const ratio = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      return Math.min(5, Math.max(1, Math.round(1 + ratio * 4)));
+    };
+    let dragging = false;
+    slider.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      dragging = true;
+      slider.classList.add('is-dragging');
+      slider.setPointerCapture?.(event.pointerId);
+      applyDetailLevel(levelFromPointer(event.clientY), { persist: false });
+    });
+    slider.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      const next = levelFromPointer(event.clientY);
+      if (next !== currentDetailLevel) applyDetailLevel(next, { persist: false });
+    });
+    const finishDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      slider.classList.remove('is-dragging');
+      applyDetailLevel(currentDetailLevel, { persist: true });
+    };
+    slider.addEventListener('pointerup', finishDrag);
+    slider.addEventListener('pointercancel', finishDrag);
+    slider.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowUp' || event.key === 'ArrowRight') { event.preventDefault(); applyDetailLevel(currentDetailLevel + 1, { persist: true }); }
+      else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') { event.preventDefault(); applyDetailLevel(currentDetailLevel - 1, { persist: true }); }
+      else if (event.key === 'Home') { event.preventDefault(); applyDetailLevel(1, { persist: true }); }
+      else if (event.key === 'End') { event.preventDefault(); applyDetailLevel(5, { persist: true }); }
+    });
+
+    const railScroll = document.querySelector('.rail-scroll');
+    if (railScroll) {
+      const sec = document.createElement('section');
+      sec.className = 'launcher-section detail-rail-section';
+      sec.innerHTML = '<div class="launcher-label">Detail</div>';
+      sec.append(slider);
+      const actions = railScroll.querySelector('.launcher-actions');
+      if (actions?.nextSibling) railScroll.insertBefore(sec, actions.nextSibling);
+      else railScroll.append(sec);
+    } else {
+      // Pop-out and editor-tab windows have no rail: they carry no slider of their own and follow the sidebar's level.
+      applyDetailLevel(currentDetailLevel, { persist: false });
+      return;
+    }
+    detailSliderEl = slider;
+    applyDetailLevel(currentDetailLevel, { persist: false });
+  }
+  mountDetailSlider();
+
   const attachmentStrip = document.createElement('div');
   attachmentStrip.className = 'attachment-strip attachment-grid island-bud';
   document.querySelector('.compose-row').insertBefore(attachmentStrip, document.querySelector('.composer'));
+  const replyStrip = document.createElement('div');
+  replyStrip.className = 'reply-strip island-bud';
+  replyStrip.hidden = true;
+  document.querySelector('.compose-row').insertBefore(replyStrip, document.querySelector('.composer'));
+  let replyQuotes = [];
+  let selectedSkills = [];
+  const REPLY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.25 2.75 8l3.75 3.75"/><path d="M3 8h6.25a4 4 0 0 1 4 4v.75"/></svg>';
+  const QUOTE_KIND_META = {
+    code: { label: 'Code', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 4.5-3 3.5 3 3.5M10.5 4.5l3 3.5-3 3.5"/></svg>' },
+    diagnostic: { label: 'Quick Fix', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8h.01"/></svg>' },
+    terminal: { label: 'Terminal', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 5 3 3-3 3M8 11h4.5"/></svg>' },
+    diff: { label: 'Git Diff', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5v9M3 5.5h4M11 6v6M9 9h4"/></svg>' },
+    audio: { label: 'Audio', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M3 6.5v3M6 4v8M9 5.5v5M12 3.5v9"/></svg>' },
+    cad: { label: 'CAD', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.1 13.4 5.2v5.6L8 13.9 2.6 10.8V5.2z"/><path d="M2.6 5.2 8 8.3l5.4-3.1M8 8.3v5.6"/></svg>' },
+    image: { label: 'Image', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="2"/><circle cx="6" cy="6.4" r="1.05" fill="currentColor" stroke="none"/><path d="m2.8 11.4 3.1-3.1 2.2 2.2 1.8-1.8 3.3 3.3"/></svg>' },
+    video: { label: 'Video', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3.25" width="11.5" height="9.5" rx="2"/><path d="M6.75 5.8 10.5 8l-3.75 2.2z" fill="currentColor" stroke="none"/></svg>' },
+    file: { label: 'File', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.25 2.25h5l3 3v8.5h-8z"/><path d="M9.25 2.25v3h3"/></svg>' },
+  };
+  function answerPreview({ path: filePath = '', name = '', mediaKind = '', ext = '', bubble = null } = {}) {
+    const shown = shownName(name) || baseName(filePath) || 'preview';
+    const ref = filePath || shown;
+    const cleanExt = String(ext || (ref.includes('.') ? ref.split('.').pop() : '')).replace(/^\./, '').toLowerCase();
+    const kind = mediaKind || (window.inlineMedia?.kindForExt?.(cleanExt)) || (CHAT_IMAGE_EXTS.has(cleanExt) ? 'image' : 'file');
+    if (kind === 'cad') {
+      const fmt = (cleanExt || 'CAD').toUpperCase();
+      addReplyQuote(`CAD model (${fmt}): ${ref}`, shown, { kind: 'cad', path: filePath, bubble });
+      return;
+    }
+    if (kind === 'image') { addReplyQuote(`Image: ${ref}`, shown, { kind: 'image', path: filePath, bubble }); return; }
+    if (kind === 'audio') { addReplyQuote(`Audio: ${ref}`, shown, { kind: 'audio', path: filePath, bubble }); return; }
+    if (kind === 'video') { addReplyQuote(`Video: ${ref}`, shown, { kind: 'video', path: filePath, bubble }); return; }
+    addReplyQuote(`File: ${ref}`, shown, { kind: 'file', path: filePath, bubble });
+  }
+  const QUOTE_HEADER = /^\[([^\]]+)\](?:\(#reply-(\d+)-(\d+)\))?$/;
+  function replyAddress(bubble) {
+    const turn = bubble?.closest('.turn');
+    const index = turn?.querySelector('.msg-group-user')?.dataset.userIndex;
+    const part = turn ? [...turn.querySelectorAll('.msg-user, .msg-assistant')].indexOf(bubble) : -1;
+    return index != null && part >= 0 ? `${index}-${part}` : '';
+  }
+  function addReplyQuote(text, source = '', meta = null) {
+    const clean = String(text || '').replace(/\r\n?/g, '\n').trim().slice(0, 4000);
+    if (!clean) return;
+    const cleanSource = String(source || '').trim();
+    const kind = typeof meta?.kind === 'string' && QUOTE_KIND_META[meta.kind] ? meta.kind : '';
+    const address = replyAddress(meta?.bubble);
+    if (replyQuotes.some((q) => q.text === clean && q.source === cleanSource && q.address === address)) { promptInput.focus(); return; }
+    if (replyQuotes.length >= 6) replyQuotes.shift();
+    replyQuotes.push({ id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: clean, source: cleanSource, kind, address });
+    renderReplyQuotes();
+    promptInput.focus();
+  }
+  function renderReplyQuotes({ syncEdit = true } = {}) {
+    replyStrip.hidden = !replyQuotes.length;
+    replyStrip.replaceChildren(...replyQuotes.map((quote) => {
+      const chip = document.createElement('div');
+      chip.className = `reply-quote-chip${quote.kind ? ` is-${quote.kind}` : ''}`;
+      if (quote.kind) chip.dataset.kind = quote.kind;
+      const meta = quote.kind ? QUOTE_KIND_META[quote.kind] : null;
+      const icon = document.createElement('span');
+      icon.className = 'reply-quote-icon';
+      icon.innerHTML = meta?.icon || REPLY_ICON;
+      const body = document.createElement('div');
+      body.className = 'reply-quote-body';
+      if (quote.source || meta) {
+        const from = document.createElement('span');
+        from.className = 'reply-quote-from';
+        if (meta) {
+          const badge = document.createElement('span');
+          badge.className = 'reply-quote-kind';
+          badge.textContent = meta.label;
+          from.append(badge);
+          if (quote.source) from.append(document.createTextNode(` ${quote.source}`));
+        } else {
+          from.textContent = `Answering ${quote.source}`;
+        }
+        body.append(from);
+      }
+      const excerpt = document.createElement('span');
+      excerpt.className = 'reply-quote-text';
+      let preview = quote.text.replace(/^```[^\n]*\n?|\n?```$/g, '').replace(/\s+/g, ' ').trim();
+      if (quote.kind === 'audio') {
+        const am = preview.match(/^Audio clip:\s*(.+?)\s+@\s+([^\s(]+(?:\s*[–—-]\s*[^\s(]+)?)(?:\s*\(([^)]+)\))?$/i);
+        if (am) {
+          const dir = am[1].includes('/') || am[1].includes('\\') ? am[1].replace(/[\\/][^\\/]+$/, '') : '';
+          preview = [am[3] || 'Audio clip', dir].filter(Boolean).join(' · ');
+        } else {
+          preview = preview.replace(/^Audio:\s*/i, '');
+        }
+      } else if (quote.kind === 'cad') {
+        const cm = preview.match(/^CAD selection \(([^)]+)\):\s*(.+?)\s+[—–-]\s+(.+)$/i);
+        if (cm) preview = `${cm[1]} · ${cm[3].replace(/\s+\((?:yaw |2D zoom )[\s\S]+\)$/, '')}`;
+        else {
+          const pm = preview.match(/^CAD model \(([^)]+)\):\s*(.+)$/i);
+          if (pm) preview = `${pm[1]} · ${pm[2]}`;
+        }
+      } else if (quote.kind === 'image' || quote.kind === 'video' || quote.kind === 'file') {
+        preview = preview.replace(/^(?:Image|Video|File):\s*/i, '');
+      }
+      excerpt.textContent = preview || quote.text;
+      excerpt.title = quote.text;
+      body.append(excerpt);
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'reply-quote-dismiss';
+      dismiss.title = 'Remove quoted text';
+      dismiss.setAttribute('aria-label', 'Remove quoted text');
+      dismiss.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+      dismiss.addEventListener('click', () => {
+        replyQuotes = replyQuotes.filter((item) => item.id !== quote.id);
+        renderReplyQuotes();
+      });
+      chip.append(icon, body, dismiss);
+      return chip;
+    }));
+    if (syncEdit) {
+      saveQueueEdit?.(false);
+      saveDraft?.(false);
+    }
+    renderComposerState?.();
+  }
+  function formatQuotedPrompt(quotes, replyText) {
+    if (!quotes?.length) return replyText;
+    const blocks = quotes.map((q) => {
+      const header = q.source ? `> [${q.source}]${q.address ? `(#reply-${q.address})` : ''}\n` : '';
+      const lines = q.text.split('\n').map((line) => `> ${line}`);
+      return `${header}${lines.join('\n')}`;
+    });
+    const body = String(replyText || '');
+    return body ? `${blocks.join('\n\n')}\n\n${body}` : blocks.join('\n\n');
+  }
+  function splitSkillLines(raw) {
+    const lines = String(raw || '').split(/\r?\n/);
+    const skills = [];
+    let i = 0, match;
+    while ((match = /^use skill (.+)$/.exec(lines[i] || ''))) {
+      if (/\s/.test(match[1]) && !plusCatalog.skills.some(skill => skill.name === match[1])) break;
+      skills.push(match[1]);
+      i++;
+    }
+    if (skills.length && lines[i] === '') i++;
+    return { skills, body: lines.slice(i).join('\n') };
+  }
+  function withSkillLines(text, skills) {
+    return [skills.map(name => `use skill ${name}`).join('\n'), text].filter(Boolean).join('\n\n');
+  }
+  function extractLeadingQuotes(raw) {
+    const { skills, body: src } = splitSkillLines(raw);
+    if (!/^\s*>/.test(src)) return { skills, quotes: [], body: src };
+    const lines = src.split('\n');
+    const quotes = [];
+    let i = 0;
+    while (i < lines.length) {
+      if (!/^\s*>/.test(lines[i])) break;
+      const block = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) block.push(lines[i++].replace(/^\s*>\s?/, ''));
+      const srcMatch = block.length > 1 ? block[0].trim().match(QUOTE_HEADER) : null;
+      const source = srcMatch ? srcMatch[1].trim() : '';
+      const content = (srcMatch ? block.slice(1) : block).join('\n').trim();
+      if (content) {
+        const kind = /^(?:Audio clip:\s*.+\s+@\s+|Audio:\s*)/i.test(content) ? 'audio'
+          : /^CAD (?:selection|model) \([^)]+\):\s*/i.test(content) ? 'cad'
+          : /^Image:\s*/i.test(content) ? 'image'
+          : /^Video:\s*/i.test(content) ? 'video'
+          : /^File:\s*/i.test(content) ? 'file'
+          : '';
+        quotes.push({ id: `q-${Date.now()}-${quotes.length}-${Math.random().toString(36).slice(2, 5)}`, text: content, source, kind, address: srcMatch?.[2] ? `${srcMatch[2]}-${srcMatch[3]}` : '' });
+      }
+      while (i < lines.length && !lines[i].trim()) i += 1;
+    }
+    return { skills, quotes, body: lines.slice(i).join('\n') };
+  }
+  function composedPromptText(raw = promptInput.value) {
+    if (/^\/(undo|verify|architect|loop|worktree|remote-control|rc)(\s|$)/i.test(String(raw || '').trim())) return withSkillLines(raw, selectedSkills);
+    return withSkillLines(formatQuotedPrompt(replyQuotes, raw), selectedSkills);
+  }
   const attachBtn = document.createElement('button');
-  attachBtn.type = 'button'; attachBtn.id = 'attachBtn'; attachBtn.className = 'composer-icon-btn'; attachBtn.title = 'Attach files';
+  attachBtn.type = 'button'; attachBtn.id = 'attachBtn'; attachBtn.className = 'composer-icon-btn'; attachBtn.title = 'Tools, skills and files (Shift+click attaches files)';
+  attachBtn.setAttribute('aria-label', 'Open the + menu: tools, skills and files'); attachBtn.setAttribute('aria-haspopup', 'listbox'); attachBtn.setAttribute('aria-expanded', 'false');
   attachBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
-  document.querySelector('.composer-tools').prepend(attachBtn); // left edge of the bottom bar, the model picker right behind it
+  document.querySelector('.composer-bar').prepend(attachBtn); // the bar's fixed left end; the pinned tools scroll between it and send
 
   // ---------- P16-K: full-screen Liquid Glass modals (queue + history) ----------
   // The one trash can: Manage Chats' Delete, a queued turn's Delete and a scheduled prompt's Delete all draw it.
@@ -259,7 +724,7 @@
     const el = document.createElement('div');
     el.className = 'fs-modal'; el.id = id; el.hidden = true;
     el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', title);
-    el.innerHTML = `<div class="fs-modal-sheet glass"><header class="fs-modal-head"><h2></h2><span class="fs-modal-count"></span><button type="button" class="fs-modal-close" aria-label="Close">${CLOSE_SVG}</button></header><div class="fs-modal-body"></div></div>`;
+    el.innerHTML = `<div class="fs-modal-sheet glass" tabindex="-1"><header class="fs-modal-head"><h2></h2><span class="fs-modal-count"></span><button type="button" class="fs-modal-close" aria-label="Close">${CLOSE_SVG}</button></header><div class="fs-modal-body"></div></div>`;
     el.querySelector('h2').textContent = title;
     el.querySelector('.fs-modal-close').addEventListener('click', () => closeModal(el));
     el.addEventListener('mousedown', (event) => { if (event.target === el) closeModal(el); });
@@ -281,7 +746,7 @@
     if (modal === settingsModal) chatSettings.mountModelPicker();
     if (modal === historyModal) renderHistory(historySessions);
     if (modal === projectModal) renderProjectGallery();
-    modal.el.querySelector('.fs-modal-close').focus();
+    modal.el.querySelector('.fs-modal-sheet').focus({ preventScroll: true });
   }
   /** Opens the popup, or closes it when it is the one showing. Returns whether it is open now. */
   function toggleModal(modal) {
@@ -297,6 +762,9 @@
       closeFolderMenu();
       closeFolderCreator();
       editingFolderChatsId = null;
+      historyViewTrash = false;
+      trashBtn.setAttribute('aria-pressed', 'false');
+      historySearch.placeholder = 'Search chats';
       historyModal.body.replaceChildren();
       reusableHistoryCards.clear();
     }
@@ -360,7 +828,7 @@
       // Rename and Remove appear when the row is hovered or focused, left of the pin. The chat's own project cannot be removed.
       const more = document.createElement('span'); more.className = 'project-gallery-more';
       const tool = (cls, icon, label) => { const button = document.createElement('button'); button.type = 'button'; button.className = `project-gallery-tool ${cls}`; button.innerHTML = icon; button.title = label; button.setAttribute('aria-label', label); more.append(button); return button; };
-      tool('project-gallery-edit', PENCIL_SVG, `Rename ${project.name}`).addEventListener('click', () => {
+      const startGalleryRename = () => {
         const input = document.createElement('input');
         input.className = 'project-gallery-rename'; input.value = project.name; input.maxLength = 120; input.spellcheck = false;
         input.setAttribute('aria-label', 'Project name');
@@ -378,8 +846,25 @@
         });
         input.addEventListener('blur', () => finish(true));
         galleryEditing = true; card.classList.add('is-editing'); card.append(input); input.focus(); input.select();
-      });
+      };
+      tool('project-gallery-edit', PENCIL_SVG, `Rename ${project.name}`).addEventListener('click', startGalleryRename);
       if (!active) tool('project-gallery-remove is-danger', TRASH_SVG, `Remove ${project.name} from Clanker`).addEventListener('click', () => vscode.postMessage({ type: 'removeProject', projectId: project.id }));
+      card.addEventListener('contextmenu', (event) => {
+        if (event.target?.tagName === 'INPUT') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const entries = [
+          { icon: PENCIL_SVG, text: 'Rename', action: 'renameProject', run: startGalleryRename },
+          { icon: PIN_SVG, text: pinned ? 'Unpin' : 'Pin', action: 'pinProject', disabled: pin.disabled, hint: pin.disabled ? '2/2' : '', run: () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }) },
+        ];
+        if (project.root) {
+          entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'revealProject', run: () => vscode.postMessage({ type: 'revealFile', path: project.root }) });
+        }
+        if (!active) {
+          entries.push({ icon: TRASH_SVG, text: 'Remove', action: 'removeProject', danger: true, run: () => vscode.postMessage({ type: 'removeProject', projectId: project.id }) });
+        }
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, entries);
+      });
       card.append(open, more, pin);
       return card;
     }));
@@ -393,11 +878,14 @@
   });
   // P17-X: the exact catalog tier ("Claude Opus 5.5 High") when the task recorded one.
   function modelPill(model, modelId) {
+    const isAuto = model === 'auto' || modelId === 'auto';
+    const brand = isAuto ? 'auto' : model;
     const pill = document.createElement('span');
-    pill.className = `model-pill model-${model}`;
-    pill.innerHTML = (window.AGENT_ICONS && window.AGENT_ICONS[model]) || `<span class="dot dot-${model}"></span>`;
-    const exact = modelId && (window.MODEL_CATALOG || []).find((entry) => entry.id === modelId);
-    pill.append(exact ? exact.label : MODEL_LABELS[model] || model);
+    pill.className = `model-pill model-${brand}`;
+    pill.dataset.brand = brand;
+    pill.innerHTML = isAuto ? AUTO_ICON : ((window.AGENT_ICONS && window.AGENT_ICONS[model]) || `<span class="dot dot-${model}"></span>`);
+    const exact = !isAuto && modelId && (window.MODEL_CATALOG || []).find((entry) => entry.id === modelId);
+    pill.append(isAuto ? 'Auto' : (exact ? exact.label : MODEL_LABELS[model] || model));
     return pill;
   }
   // P17-X: 24h unless the user picks '12h', or 'auto' (the editor language's own convention).
@@ -421,6 +909,7 @@
   }
   function queuedTurnBlocked(entry) {
     const agent = optionFor(entry?.modelId)?.agent;
+    if (!agent || agent === 'auto') return false;
     return !entry?.scheduled && schedulerTasks.some(task => task.status === 'pending' && task.chatId === currentChatId && task.model === agent
       && (agent !== 'gemini' || !task.modelId || !entry?.modelId || task.modelId === entry.modelId) && resetWaiting(task));
   }
@@ -488,14 +977,15 @@
       if ((state.queueSkeletonCount || 0) !== next) vscode.setState({ ...state, queueSkeletonCount: next });
     } catch {}
   }
-  const hasQueuedTransport = () => !isChatSwitching && (turnQueue.length > 0 || scheduledHere().some(dueNow));
-  const hasPausedDue = () => queuePaused && !isChatSwitching && scheduledHere().some(dueNow);
+  const hasScheduledPending = (excludeTaskId = '') => !isChatSwitching && scheduledHere().some((task) => task.id !== excludeTaskId);
   function turnQueueTitle() {
     const loading = loadingQueueCount();
     const scheduled = isChatSwitching ? [] : scheduledHere();
     const queued = isChatSwitching ? [] : turnQueue;
     const due = scheduled.filter(dueNow).length, waiting = scheduled.length - due;
-    const parts = [queued.length + due && `${queued.length + due}${queuePaused ? ' queued · paused' : ' queued · sends after this turn'}`, waiting && `${waiting} scheduled`].filter(Boolean);
+    const queuedLabel = queuePaused ? ' queued' : (busy || !waiting) ? ' queued · sends after this turn' : ' queued · waits in order';
+    const parts = [queued.length + due && `${queued.length + due}${queuedLabel}`, waiting && `${waiting} scheduled`].filter(Boolean);
+    if (queuePaused && parts.length) parts.push('paused');
     if (loading) parts.push(parts.length ? 'loading scheduled…' : (isChatSwitching ? 'Loading prompts…' : 'Loading scheduled prompts…'));
     return parts.join(' · ');
   }
@@ -560,11 +1050,6 @@
     });
     const heading = document.querySelector('.turn-queue-head > span');
     if (heading && heading.textContent !== turnQueueTitle()) heading.textContent = turnQueueTitle();
-    const transport = document.querySelector('.turn-queue-head > .queue-transport');
-    if (transport) {
-      const showTransport = hasQueuedTransport();
-      if (transport.hidden !== !showTransport) transport.hidden = !showTransport;
-    }
     queueBtn.classList.toggle('is-pill', Boolean(next));
     renderSchedPill(); // refresh countdowns; close only when no chats remain
   }
@@ -627,21 +1112,21 @@
       return;
     }
     // P17-X: one bundle per agent (logo, next reset, its own numbering and reorder lane).
-    for (const agent of AGENT_IDS) {
+    for (const agent of ['auto', ...AGENT_IDS]) {
       const items = tasks.filter((task) => task.model === agent);
       if (!items.length) continue;
       const group = document.createElement('section');
       group.className = 'queue-group';
       const groupHead = document.createElement('header');
       groupHead.className = 'queue-group-head';
-      groupHead.innerHTML = AGENT_ICONS[agent] || '';
+      groupHead.innerHTML = agent === 'auto' ? AUTO_ICON : (AGENT_ICONS[agent] || '');
       const name = document.createElement('span');
       name.className = 'queue-group-name';
-      name.textContent = AGENT_NAMES[agent] || agent;
-      const resetsAt = lastQuotas[agent]?.resetsAt;
+      name.textContent = agent === 'auto' ? 'Auto' : (AGENT_NAMES[agent] || agent);
+      const resetsAt = agent === 'auto' ? null : lastQuotas[agent]?.resetsAt;
       const reset = document.createElement('span');
       reset.className = 'queue-group-reset';
-      reset.textContent = typeof resetsAt === 'number' ? `Quota resets ${formatWhen(resetsAt * 1000)}` : '';
+      reset.textContent = agent === 'auto' ? 'Chooses model when sent' : (typeof resetsAt === 'number' ? `Quota resets ${formatWhen(resetsAt * 1000)}` : '');
       groupHead.append(name, reset);
       const list = document.createElement('div');
       list.className = 'queue-list';
@@ -722,6 +1207,7 @@
       const after = siblings.find((card) => { const r = card.getBoundingClientRect(); return event.clientY < r.top + r.height / 2; });
       if ((after || null) === dragging.nextElementSibling || (!after && list.lastElementChild === dragging)) return;
       flip(list, () => list.insertBefore(dragging, after || null));
+      list.querySelectorAll('.queue-index').forEach((el, i) => { el.textContent = `#${i + 1}`; });
     });
     list.addEventListener('dragend', () => {
       if (!dragging) return;
@@ -738,7 +1224,7 @@
   // Manage Chats: chats with an agent running (or run in the last five minutes) on top, history below.
   const historyModal = createModal('historyModal', 'Manage Chats');
   // Chat Settings: a popup like Manage Chats, opened from the launcher's gear. Its page is settings.js.
-  const settingsModal = createModal('settingsModal', 'Chat Settings');
+  const settingsModal = createModal('settingsModal', 'Settings');
   const cliSetupModal = createModal('cliSetupModal', 'Welcome to Clanker');
   // Logs: what went wrong (lib/log.js). Opened from Settings > General, or the "Show Logs" command. Its page is log-viewer.js.
   const logsModal = createModal('logsModal', 'Logs');
@@ -754,6 +1240,29 @@
       vscode.postMessage({ type: 'requestCliConnections' });
     },
     onOpenLogs: () => openLogs(),
+  });
+  window.CLANKER_OPEN_SETTINGS = (tab = 'look', selector = '') => {
+    document.querySelector('.image-lightbox .image-lightbox-close')?.click();
+    if (settingsModal.el.hidden) openModal(settingsModal);
+    vscode.postMessage({ type: 'requestFleet' });
+    chatSettings.showTab(tab);
+    if (selector) {
+      const row = settingsModal.body.querySelector(selector)?.closest('.cs-row');
+      if (row) {
+        row.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        row.classList.remove('cs-search-target');
+        void row.offsetWidth;
+        row.classList.add('cs-search-target');
+        setTimeout(() => row.classList.remove('cs-search-target'), 2200);
+      }
+    }
+  };
+  window.addEventListener('cad-up-axis-save', (ev) => {
+    const axis = ev.detail?.axis;
+    if (axis !== 'x' && axis !== 'y' && axis !== 'z') return;
+    window.CAD_UP_AXIS = axis;
+    window.dispatchEvent(new CustomEvent('cad-up-axis-changed', { detail: { axis } }));
+    vscode.postMessage({ type: 'setCadUpAxis', axis });
   });
   vscode.postMessage({ type: 'requestApiValue' });
   const loopsModal = createModal('loopsModal', 'Loops');
@@ -855,7 +1364,7 @@
     + scheduleIcon('timer', '<circle cx="8" cy="9" r="5"/><path d="M8 6.5V9l1.6 1M6.5 2h3"/>')
     + scheduleIcon('calendar', '<rect x="2.5" y="3.5" width="11" height="10" rx="2.5"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3"/>');
   scheduleBtn.dataset.mode = 'off';
-  document.querySelector('.composer-actions').insertBefore(scheduleBtn, micWrap); // clock, format, dictate, then the one send/stop slot
+  micWrap.before(scheduleBtn); // with the other pinnable tools; the pins decide whether and where it shows
   // Hovering the clock opens the timer pill (schedule-timer.js); picking a time arms scheduling for it.
   const scheduleTime = document.createElement('span');
   scheduleTime.className = 'schedule-time';
@@ -867,9 +1376,9 @@
     composer: document.querySelector('.composer'),
     // The picker is a menu on the composer's upper glass slab, like the model and permission menus (createIslandMenu).
     menu: scheduleMenu,
-    placeMenu: (centerX) => placeIslandMenu(scheduleMenu, centerX, 248),
+    placeMenu: (centerX) => placeIslandMenu(scheduleMenu, centerX, 248, { align: 'right' }),
     setMenuOpen: (open) => {
-      if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); }
+      if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); }
       setIslandMenuOpen(scheduleMenu, open);
     },
     preferred: window.SCHEDULE_MODE, // the mode the last scheduled prompt used (saved by the host)
@@ -896,6 +1405,12 @@
   };
   // Beside its icon the clock shows only what scheduling mode is active for the message currently being composed
   // (reset countdown, timer delay, or calendar date/time); when off, already-sent prompts do not echo here.
+  let scheduleTimeTick = 0;
+  function syncScheduleTimeTick() {
+    const active = Boolean(scheduleTimer.mode) && !document.hidden && !document.documentElement.hasAttribute('data-webview-hidden');
+    if (active && !scheduleTimeTick) scheduleTimeTick = setInterval(renderScheduleTime, 1000);
+    else if (!active && scheduleTimeTick) { clearInterval(scheduleTimeTick); scheduleTimeTick = 0; }
+  }
   function renderScheduleTime() {
     let text = '';
     if (scheduleTimer.mode) {
@@ -909,8 +1424,12 @@
     // On a narrow composer the time is not drawn beside the icon (style.css fit-time), so the tooltip carries it.
     const title = text ? `${text} · ${scheduleTitle}` : scheduleTitle;
     if (scheduleBtn.title !== title) scheduleBtn.title = title;
+    syncScheduleTimeTick();
   }
-  setInterval(renderScheduleTime, 1000);
+  document.addEventListener('clanker-webview-visibility', () => {
+    if (!document.hidden && !document.documentElement.hasAttribute('data-webview-hidden') && scheduleTimer.mode) renderScheduleTime();
+    else syncScheduleTimeTick();
+  });
 
   const AGENT_LABELS = AGENT_NAMES;
   const DEFAULT_PLACEHOLDER = promptInput.placeholder;
@@ -940,7 +1459,7 @@
       : armed ? `The next message is scheduled ${modeName}. Click for the next mode: usage reset, timer, calendar, off.` : 'Schedule the next message: click to choose when (usage reset, timer or calendar)';
     document.querySelector('.composer').classList.toggle('is-scheduled', armed);
     promptInput.placeholder = armed
-      ? `Click to type a prompt for ${AGENT_LABELS[scheduleModel()]}. It sends ${scheduleTimer.describe() || 'when quota resets'}\u2026`
+      ? `Click to type a prompt for ${activeAgent === 'auto' ? 'Auto' : AGENT_LABELS[scheduleModel()]}. It sends ${scheduleTimer.describe() || 'when quota resets'}\u2026`
       : DEFAULT_PLACEHOLDER;
     renderScheduleTime();
   }
@@ -971,7 +1490,7 @@
   // talk about limits: those used to match too, and put "Continue when … resets" under normal replies.
   const { isLimitNotice, LIMIT_RE, limitActive } = window.limitNotice; // limit-notice.js, shared with the extension
   function refreshScheduleDefault() {
-    const outOfUsage = isOutOfUsage(scheduleModel());
+    const outOfUsage = activeAgent === 'auto' ? false : isOutOfUsage(scheduleModel());
     setScheduleArmed(scheduleChoice ?? outOfUsage, { outOfUsage: scheduleChoice === null && outOfUsage });
   }
   // Each click is the next mode: the one last used, the other two in turn, then off (send as usual).
@@ -979,19 +1498,23 @@
   setScheduleArmed(false);
 
   function schedulePrompt(text, queuedEdit = null) {
-    const model = scheduleModel();
-    pendingScheduleLabel = AGENT_LABELS[model];
+    const selectedId = pendingModelId || activeModelId;
+    const isAuto = activeAgent === 'auto' || selectedId === 'auto';
+    const model = isAuto ? 'auto' : scheduleModel();
+    pendingScheduleLabel = isAuto ? 'Auto' : AGENT_LABELS[model];
     pendingScheduleWhen = scheduleTimer.describe();
-    const modelId = activeAgent === model ? activeModelId : undefined;
+    const modelId = isAuto ? 'auto' : (activeAgent === model ? activeModelId : undefined);
     // Timer and calendar make a fixed-time task (a delay counts from this send); the usage reset waits for the limit chosen.
     const at = scheduleTimer.resolve();
-    const trigger = at ? { dispatchTrigger: 'fixed-time', dispatchTime: new Date(at).toISOString() } : { dispatchTrigger: 'quota-reset', resetWindow: scheduleTimer.resetWindow };
+    const trigger = at
+      ? { dispatchTrigger: 'fixed-time', dispatchTime: new Date(at).toISOString() }
+      : { dispatchTrigger: 'quota-reset', resetWindow: scheduleTimer.resetWindow, ...(isAuto ? { resetAgent: scheduleModel() } : {}) };
     // The mode this used is what the next click from "off" starts with, here and after a restart.
     scheduleTimer.setPreferred(scheduleTimer.mode);
     vscode.postMessage({ type: 'scheduleMode', mode: scheduleTimer.mode });
     // resumeHere: it fires into this chat, with its context, not a fresh headless one.
     const task = { model, modelId, prompt: text, ...trigger, resumeHere: true };
-    if (queuedEdit) queueAction('scheduleQueuedTurn', { chatId: queuedEdit.chatId, id: queuedEdit.turn.id, task, turn: { ...queuedEdit.turn, text, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path) } });
+    if (queuedEdit) queueAction('scheduleQueuedTurn', { chatId: queuedEdit.chatId, id: queuedEdit.turn.id, task, turn: { ...queuedEdit.turn, text, modelId: selectedId, attachments: attachments.map(file => file.path) } });
     else vscode.postMessage({ type: 'scheduleTask', task, attachments: attachments.map((attachment) => attachment.path) });
   }
 
@@ -1045,7 +1568,7 @@
 
   function downloadAttachment(attachment) {
     if (!attachment) return;
-    const name = shownName(attachment.name) || 'image.png';
+    const name = shownName(attachment.name) || baseName(attachment.path) || 'attachment';
     if (attachment.path) {
       vscode.postMessage({ type: 'downloadAttachment', path: attachment.path, name });
       return;
@@ -1056,6 +1579,12 @@
     a.download = name;
     a.click();
   }
+  window.addEventListener('attachment-markup-download', (ev) => {
+    const { dataUrl, name } = ev.detail || {};
+    if (!dataUrl) return;
+    ev.preventDefault();
+    vscode.postMessage({ type: 'downloadAttachment', dataUrl, name: name || 'image.png' });
+  });
 
   async function imageToPngBlob(src, imageEl) {
     try {
@@ -1100,12 +1629,17 @@
   }
 
   let closeImageMenu = null;
-  function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null) {
-    const entries = [
+  function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null) {
+    const entries = [];
+    if (onAnswer) entries.push({ icon: REPLY_ICON, text: 'Answer', action: 'answer', run: onAnswer });
+    entries.push(
       { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyImageToClipboard(attachment, imageEl); } },
       { icon: DOWNLOAD_ICON, text: 'Download', action: 'download', run: () => downloadAttachment(attachment) },
-      { icon: PENCIL_SVG, text: 'Rename', action: 'rename', run: () => onRename?.() },
-    ];
+    );
+    if (attachment?.path) {
+      entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'reveal', run: () => vscode.postMessage({ type: 'revealFile', path: attachment.path }) });
+    }
+    if (onRename) entries.push({ icon: PENCIL_SVG, text: 'Rename', action: 'rename', run: () => onRename() });
     if (onMarkup) entries.push({ icon: MARKUP_ICON, text: 'Mark up', action: 'markup', run: onMarkup });
     showContextMenu(x, y, `Actions for ${shownName(attachment?.name) || 'image'}`, entries);
   }
@@ -1117,17 +1651,18 @@
     menu.className = 'image-context-menu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', label);
-    const items = entries.map(({ icon, text, action, hint, run }) => {
+    const items = entries.map(({ icon, text, action, hint, danger, disabled, run }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'image-context-item';
+      btn.className = `image-context-item${danger ? ' is-danger' : ''}`;
       btn.dataset.action = action;
       btn.setAttribute('role', 'menuitem');
+      if (disabled) btn.disabled = true;
       btn.innerHTML = `${icon}<span>${escapeHtml(text)}</span>${hint ? `<kbd class="image-context-hint">${escapeHtml(hint)}</kbd>` : ''}`;
-      btn.addEventListener('click', (event) => { event.stopPropagation(); closeImageMenu?.(); run(); });
+      btn.addEventListener('click', (event) => { event.stopPropagation(); if (disabled) return; closeImageMenu?.(); run(); });
       return btn;
     });
-    const copyBtn = items[0];
+    const copyBtn = items.find((item) => !item.disabled) || items[0];
     menu.append(...items);
     document.body.appendChild(menu);
     const rect = menu.getBoundingClientRect();
@@ -1143,24 +1678,121 @@
         (items[(idx + step + items.length) % items.length] || items[0]).focus({ preventScroll: true });
       }
     };
+    let openScrollTop = transcriptEl ? transcriptEl.scrollTop : 0;
+    let openClientHeight = transcriptEl ? transcriptEl.clientHeight : 0;
     const dismiss = () => closeImageMenu?.();
+    const onScroll = (event) => {
+      if (event.target === transcriptEl) {
+        if (transcriptEl.clientHeight !== openClientHeight) {
+          openClientHeight = transcriptEl.clientHeight;
+          openScrollTop = transcriptEl.scrollTop;
+          return;
+        }
+        if (Math.abs(transcriptEl.scrollTop - openScrollTop) < 12) return;
+      }
+      closeImageMenu?.();
+    };
+    let scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      if (closeImageMenu) window.addEventListener('scroll', onScroll, true);
+    });
     closeImageMenu = () => {
       closeImageMenu = null;
+      if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('blur', dismiss);
       menu.remove();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('scroll', dismiss, true);
     window.addEventListener('blur', dismiss);
-    copyBtn.focus({ preventScroll: true });
+    copyBtn?.focus({ preventScroll: true });
   }
+  window.showClankerContextMenu = showContextMenu;
+
+  let closeConfirmDialog = null;
+  function showConfirmDialog({ title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false } = {}) {
+    closeConfirmDialog?.(false);
+    return new Promise((resolve) => {
+      const priorFocus = document.activeElement;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'clanker-confirm-backdrop';
+      const dialog = document.createElement('div');
+      dialog.className = 'clanker-confirm-dialog';
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-modal', 'true');
+      const titleId = `clanker-confirm-title-${Date.now()}`;
+      const bodyId = `clanker-confirm-body-${Date.now()}`;
+      dialog.setAttribute('aria-labelledby', titleId);
+      if (body) dialog.setAttribute('aria-describedby', bodyId);
+
+      const heading = document.createElement('h3');
+      heading.id = titleId;
+      heading.className = 'clanker-confirm-title';
+      heading.textContent = title || 'Are you sure?';
+      dialog.append(heading);
+
+      if (body) {
+        const desc = document.createElement('p');
+        desc.id = bodyId;
+        desc.className = 'clanker-confirm-body';
+        desc.textContent = body;
+        dialog.append(desc);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'clanker-confirm-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'clanker-confirm-btn';
+      cancelBtn.dataset.action = 'cancel';
+      cancelBtn.textContent = cancelText;
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
+      confirmBtn.dataset.action = 'confirm';
+      confirmBtn.textContent = confirmText;
+      actions.append(cancelBtn, confirmBtn);
+      dialog.append(actions);
+      backdrop.append(dialog);
+
+      let settled = false;
+      const finish = (confirmed) => {
+        if (settled) return;
+        settled = true;
+        closeConfirmDialog = null;
+        document.removeEventListener('keydown', onKeyDown, true);
+        backdrop.remove();
+        if (priorFocus && document.contains(priorFocus)) priorFocus.focus({ preventScroll: true });
+        resolve(confirmed);
+      };
+      const onKeyDown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          finish(false);
+        } else if (event.key === 'Tab') {
+          event.preventDefault();
+          (document.activeElement === cancelBtn ? confirmBtn : cancelBtn).focus();
+        }
+      };
+      cancelBtn.addEventListener('click', () => finish(false));
+      confirmBtn.addEventListener('click', () => finish(true));
+      backdrop.addEventListener('pointerdown', (event) => { if (event.target === backdrop) finish(false); });
+      closeConfirmDialog = finish;
+      document.addEventListener('keydown', onKeyDown, true);
+      document.body.append(backdrop);
+      cancelBtn.focus({ preventScroll: true });
+    });
+  }
+  window.showClankerConfirm = showConfirmDialog;
 
   const OPEN_ICON = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const MARKUP_ICON = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10.5 3.5l2 2M3 13l.7-2.8 7-7 2.1 2.1-7 7L3 13z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const CAMERA_ICON = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.2 5.4A1.5 1.5 0 0 1 3.7 3.9h1.4l.9-1.4h4l.9 1.4h1.4a1.5 1.5 0 0 1 1.5 1.5v6.4a1.5 1.5 0 0 1-1.5 1.5H3.7a1.5 1.5 0 0 1-1.5-1.5z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8.6" r="2.4" stroke="currentColor" stroke-width="1.4"/></svg>';
   function lightboxButton(cls, label, html, text = '') {
     const button = document.createElement('button');
     button.type = 'button'; button.className = cls; button.title = label; button.setAttribute('aria-label', label);
@@ -1168,17 +1800,17 @@
     return button;
   }
   // Marks are drawn on the untouched original; the host keeps both files and tells the agents where the marks are.
-  function openMarkup(attachment) {
+  function openMarkup(attachment, initialView) {
     if (!attachment?.path || !window.attachmentMarkup) return;
     void window.attachmentMarkup.open({
-      src: attachment.markup?.originalUri || attachment.uri, name: shownName(attachment.name) || 'image', items: attachment.markup?.items || [],
+      initialView, src: attachment.markup?.originalUri || attachment.uri, name: shownName(attachment.name) || 'image', items: attachment.markup?.items || [],
+      confirmLabel: 'Attach to Message',
       onDone: ({ dataUrl, markup }) => vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: attachment.path, data: dataUrl, markup }),
       onCancel: (problem) => { if (problem) showToast(problem, { error: true }); },
     });
   }
-  // P17-J/K: one shared lightbox for composer chips and transcript images. The X, a click outside the image, or Esc closes it.
-  // `extra.viewer` is a document preview ({ element, dispose } from attachment-docs.js); `extra.markup` opens the markup editor on the image.
   function openLightbox(src, caption = '', pdf = false, attachment = null, onChipRenamed = null, extra = {}) {
+    const { gallery } = extra;
     const previousFocus = document.activeElement;
     const box = document.createElement('div');
     box.className = 'image-lightbox';
@@ -1188,90 +1820,262 @@
     frame.className = 'image-lightbox-frame';
     const toolbar = document.createElement('div');
     toolbar.className = 'image-lightbox-toolbar';
-    const viewer = extra.viewer || (pdf ? window.attachmentPdf.viewer(src, caption) : null);
-    const image = viewer?.element || document.createElement('img');
-    const targetAttachment = attachment || { uri: src, name: caption.split('  ')[0] || 'image.png' };
     const label = document.createElement('div');
-    label.className = 'image-lightbox-caption'; label.textContent = caption;
+    label.className = 'image-lightbox-caption';
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'image-lightbox-close';
     closeBtn.setAttribute('aria-label', 'Close preview');
     closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-    if (extra.className) box.classList.add(extra.className);
-    if (extra.viewer) {
-      // Text, tables, Word, Excel, audio and video: a bounded preview inside the window, the original in the editor or the file dialog.
-      box.classList.add('is-doc');
-      box.setAttribute('aria-label', caption || 'Attachment preview');
-      const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
-      openBtn.addEventListener('click', (event) => { event.stopPropagation(); if (targetAttachment.path) vscode.postMessage({ type: 'openFile', path: targetAttachment.path }); });
-      const downloadBtn = lightboxButton('image-lightbox-download', `Download ${caption}`, DOWNLOAD_ICON);
-      downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
-      toolbar.append(...(targetAttachment.path ? [openBtn] : []), ...(extra.noDownload ? [] : [downloadBtn]), closeBtn);
-    } else if (!pdf) {
-      const downloadBtn = document.createElement('button');
-      downloadBtn.type = 'button';
-      downloadBtn.className = 'image-lightbox-download';
-      const syncLightboxName = () => {
-        const clean = shownName(targetAttachment.name) || 'image.png';
-        const dims = targetAttachment.dims ? `${targetAttachment.dims} px` : '';
-        const nextCaption = `${clean}  ${dims}`.trim();
-        label.textContent = nextCaption;
-        image.alt = nextCaption;
-        box.setAttribute('aria-label', nextCaption);
-        const downloadTitle = `Download ${clean}`;
-        downloadBtn.title = downloadTitle;
-        downloadBtn.setAttribute('aria-label', downloadTitle);
-        onChipRenamed?.();
-      };
-      syncLightboxName();
-      downloadBtn.innerHTML = DOWNLOAD_ICON;
-      downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
-      image.src = src;
-      if (/\.svg(?:\s|$)/i.test(caption)) image.classList.add('attachment-svg-preview');
-      image.addEventListener('contextmenu', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openImageContextMenu(event.clientX, event.clientY, targetAttachment, image, () => renameAttachmentInline(label, targetAttachment, syncLightboxName));
-      });
-      if (extra.markup) {
-        const markBtn = lightboxButton('image-lightbox-markup', 'Mark up image', MARKUP_ICON, 'Mark up');
-        markBtn.addEventListener('click', (event) => { event.stopPropagation(); close(); extra.markup(); });
-        toolbar.append(markBtn);
-      }
-      if (extra.openPath) {
+    let viewer = null, navigation = null, closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      closeImageMenu?.();
+      navigation?.dispose();
+      navigation = null;
+      viewer?.dispose?.();
+      box.classList.remove('is-open');
+      document.removeEventListener('keydown', onKey, true);
+      previousFocus?.focus({ preventScroll: true });
+      setTimeout(() => box.remove(), 220);
+    };
+
+    function render(src, caption, pdf, attachment, onChipRenamed, extra) {
+      const restoreFocus = frame.contains(document.activeElement);
+      navigation?.dispose();
+      navigation = null;
+      viewer?.dispose?.();
+      viewer = extra.viewer || (pdf ? window.attachmentPdf.viewer(src, caption) : null);
+      const image = viewer?.element || document.createElement('img');
+      label.textContent = caption;
+      const targetAttachment = attachment || { uri: src, name: caption.split('  ')[0] || 'image.png' };
+      box.classList.remove('is-doc', 'is-pdf');
+      if (extra.className) box.classList.add(extra.className);
+      toolbar.replaceChildren();
+      if (extra.viewer) {
+        // Text, tables, Word, Excel, CAD, audio and video: a bounded preview inside the window, the original in the editor or the file dialog.
+        box.classList.add('is-doc');
+        box.setAttribute('aria-label', caption || 'Attachment preview');
+        const canMarkCad = Boolean(viewer?.captureView && window.attachmentMarkup && targetAttachment.path);
+        if (canMarkCad) {
+          const markBtn = lightboxButton('image-lightbox-markup', 'Capture and annotate this CAD view', CAMERA_ICON, 'Snapshot');
+          markBtn.addEventListener('click', async (event) => {
+            event.stopPropagation();
+            markBtn.disabled = true;
+            try {
+              const snap = await viewer.captureView();
+              if (closed || !markBtn.isConnected) return;
+              if (!snap?.dataUrl) { showToast('Wait for this CAD model to finish loading.', { error: true }); return; }
+              close();
+              openCadMarkup({ path: targetAttachment.path, name: targetAttachment.name || caption, snap, source: extra.source || 'chat' });
+            } finally {
+              if (markBtn.isConnected) markBtn.disabled = false;
+            }
+          });
+          toolbar.append(markBtn);
+        }
         const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
-        openBtn.addEventListener('click', (event) => { event.stopPropagation(); vscode.postMessage({ type: 'openFile', path: extra.openPath }); });
-        toolbar.append(openBtn);
+        openBtn.addEventListener('click', (event) => { event.stopPropagation(); if (targetAttachment.path) vscode.postMessage({ type: 'openFile', path: targetAttachment.path }); });
+        const downloadBtn = lightboxButton('image-lightbox-download', `Download ${caption}`, DOWNLOAD_ICON);
+        downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
+        toolbar.append(...(targetAttachment.path ? [openBtn] : []), ...(extra.noDownload ? [] : [downloadBtn]), closeBtn);
+      } else if (!pdf) {
+        const downloadBtn = document.createElement('button');
+        downloadBtn.type = 'button';
+        downloadBtn.className = 'image-lightbox-download';
+        const syncLightboxName = () => {
+          const clean = shownName(targetAttachment.name) || 'image.png';
+          const dims = targetAttachment.dims ? `${targetAttachment.dims} px` : '';
+          const nextCaption = `${clean}  ${dims}`.trim();
+          label.textContent = nextCaption;
+          image.alt = nextCaption;
+          box.setAttribute('aria-label', nextCaption);
+          const downloadTitle = `Download ${clean}`;
+          downloadBtn.title = downloadTitle;
+          downloadBtn.setAttribute('aria-label', downloadTitle);
+          onChipRenamed?.();
+        };
+        syncLightboxName();
+        downloadBtn.innerHTML = DOWNLOAD_ICON;
+        downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
+        image.src = src;
+        if (isSvgAttachment(targetAttachment)) image.classList.add('attachment-svg-preview');
+        image.addEventListener('contextmenu', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const answerPath = extra.openPath || targetAttachment.path || '';
+          const onAnswer = answerPath || targetAttachment.name
+            ? () => { close(); answerPreview({ path: answerPath, name: targetAttachment.name || caption, mediaKind: 'image' }); }
+            : null;
+          openImageContextMenu(event.clientX, event.clientY, targetAttachment, image, () => renameAttachmentInline(label, targetAttachment, syncLightboxName), null, onAnswer);
+        });
+        if (extra.markup) {
+          const markBtn = lightboxButton('image-lightbox-markup', 'Mark up image', MARKUP_ICON, 'Mark up');
+          markBtn.addEventListener('click', (event) => { event.stopPropagation(); const view = navigation?.snapshot(); close(); extra.markup(view); });
+          toolbar.append(markBtn);
+        }
+        if (extra.openPath) {
+          const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
+          openBtn.addEventListener('click', (event) => { event.stopPropagation(); vscode.postMessage({ type: 'openFile', path: extra.openPath }); });
+          toolbar.append(openBtn);
+        }
+        toolbar.append(downloadBtn, closeBtn);
+      } else {
+        box.classList.add('is-pdf');
+        box.setAttribute('aria-label', caption || 'Attachment preview');
+        const openPath = extra.openPath || targetAttachment.path;
+        const canMarkPdf = Boolean(viewer?.capturePage && window.attachmentMarkup && (extra.markupPdf || openPath));
+        if (canMarkPdf) {
+          const markBtn = lightboxButton('image-lightbox-markup', 'Mark up current PDF page', MARKUP_ICON, 'Mark up page');
+          markBtn.addEventListener('click', async (event) => {
+            event.stopPropagation();
+            markBtn.disabled = true;
+            try {
+              const snap = await viewer.capturePage();
+              if (closed || !markBtn.isConnected) return;
+              if (!snap?.dataUrl) { showToast('Wait for this PDF page to finish loading.', { error: true }); return; }
+              close();
+              if (extra.markupPdf) extra.markupPdf(snap);
+              else openPdfPageMarkup({ path: openPath, name: targetAttachment.name || caption, uri: src, ...snap });
+            } finally {
+              if (markBtn.isConnected) markBtn.disabled = false;
+            }
+          });
+          toolbar.append(markBtn);
+        }
+        if (openPath) {
+          const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
+          openBtn.addEventListener('click', (event) => { event.stopPropagation(); vscode.postMessage({ type: 'openFile', path: openPath }); });
+          toolbar.append(openBtn);
+        }
+        if (targetAttachment.uri || targetAttachment.path) {
+          const downloadBtn = lightboxButton('image-lightbox-download', `Download ${caption}`, DOWNLOAD_ICON);
+          downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
+          toolbar.append(downloadBtn);
+        }
+        toolbar.append(closeBtn);
       }
-      toolbar.append(downloadBtn, closeBtn);
-    } else {
-      box.classList.add('is-pdf');
-      box.setAttribute('aria-label', caption || 'Attachment preview');
-      toolbar.append(closeBtn);
+      if (viewer || pdf) {
+        const previewPath = extra.openPath || targetAttachment.path || '';
+        const previewName = targetAttachment.name || caption;
+        if (previewPath || previewName) {
+          image.addEventListener('contextmenu', (event) => {
+            if (event.defaultPrevented || event.shiftKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const entries = [
+              { icon: REPLY_ICON, text: 'Answer', action: 'answer', run: () => { close(); answerPreview({ path: previewPath, name: previewName, mediaKind: pdf ? 'pdf' : '' }); } },
+            ];
+            if (previewPath) {
+              entries.push(
+                { icon: OPEN_ICON, text: 'Open', action: 'open', run: () => vscode.postMessage({ type: 'openFile', path: previewPath }) },
+                { icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'reveal', run: () => vscode.postMessage({ type: 'revealFile', path: previewPath }) },
+                { icon: COPY_ICON, text: 'Copy path', action: 'copy-path', run: () => vscode.postMessage({ type: 'copyFilePath', path: previewPath, mode: 'path' }) },
+              );
+            }
+            if (!extra.noDownload && (targetAttachment.uri || targetAttachment.path)) {
+              entries.push({ icon: DOWNLOAD_ICON, text: 'Download', action: 'download', run: () => downloadAttachment(targetAttachment) });
+            }
+            showContextMenu(event.clientX, event.clientY, `Actions for ${shownName(previewName) || 'preview'}`, entries);
+          });
+        }
+      }
+      if (!viewer && !pdf) {
+        const viewport = document.createElement('div');
+        viewport.className = 'image-zoom-viewport';
+        image.draggable = false;
+        viewport.append(image);
+        frame.replaceChildren(toolbar, viewport);
+        navigation = window.attachmentMarkup.imageNavigation(viewport, image);
+      } else frame.replaceChildren(toolbar, image);
+      if (restoreFocus) closeBtn.focus({ preventScroll: true });
     }
-    frame.append(toolbar, image);
+
     box.append(frame, label);
-    let closed = false;
-    const close = () => { if (closed) return; closed = true; closeImageMenu?.(); viewer?.dispose(); box.classList.remove('is-open'); document.removeEventListener('keydown', onKey, true); previousFocus?.focus({ preventScroll: true }); setTimeout(() => box.remove(), 220); };
-    // Capture phase: Esc closes the preview before anything else sees it (unless context menu or inline rename is active).
+    const navigable = gallery?.items.length > 1;
+    let index = gallery?.index ?? 0;
+    if (gallery) {
+      box.classList.add('is-gallery');
+      label.setAttribute('aria-live', 'polite');
+    }
+    let updateNavigation;
+    if (navigable) {
+      const nav = document.createElement('div');
+      nav.className = 'image-lightbox-nav';
+      nav.setAttribute('role', 'group');
+      nav.setAttribute('aria-label', 'Attachment navigation');
+      const prev = lightboxButton('image-lightbox-step', 'Previous attachment', CHEVRON_SVG);
+      const next = lightboxButton('image-lightbox-step', 'Next attachment', CHEVRON_SVG);
+      prev.setAttribute('aria-keyshortcuts', 'ArrowLeft');
+      next.setAttribute('aria-keyshortcuts', 'ArrowRight');
+      const count = document.createElement('span');
+      count.className = 'image-lightbox-count';
+      updateNavigation = () => {
+        prev.setAttribute('aria-disabled', String(index === 0));
+        next.setAttribute('aria-disabled', String(index === gallery.items.length - 1));
+        count.textContent = `${index + 1} of ${gallery.items.length}`;
+      };
+      prev.addEventListener('click', () => move(-1));
+      next.addEventListener('click', () => move(1));
+      nav.append(prev, count, next);
+      box.append(nav);
+    }
+    let visit = 0;
+    function visitItem() {
+      const item = gallery.items[index];
+      const currentVisit = ++visit;
+      updateNavigation?.();
+      const show = (reply) => {
+        if (closed || currentVisit !== visit) return;
+        render(...gallery.preview(item, reply));
+      };
+      if (!item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
+      else {
+        show({ loading: true });
+        void loadPreview(item.file).then(show);
+      }
+    }
+    function move(delta) {
+      const next = index + delta;
+      if (next < 0 || next >= gallery.items.length) return;
+      index = next;
+      visitItem();
+    }
+
     const onKey = (event) => {
       if (closeImageMenu || box.querySelector('.attachment-rename')) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      if (navigable && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+        && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
+        && !event.target.closest?.('input, select, textarea, audio, video, [contenteditable]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        move(event.key === 'ArrowLeft' ? -1 : 1);
+      }
       if (event.key === 'Tab') {
-        const buttons = [...box.querySelectorAll('button:not(:disabled)')];
-        const first = buttons[0], last = buttons[buttons.length - 1];
+        const focusable = [...box.querySelectorAll('button:not(:disabled), input:not(:disabled), audio[controls], video[controls], [tabindex="0"]')]
+          .filter((el) => el.getClientRects().length);
+        const first = focusable[0], last = focusable.at(-1);
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }
     };
     closeBtn.addEventListener('click', close);
     box.addEventListener('click', (event) => { if (event.target === box || event.target === frame || event.target === toolbar || event.target === label) close(); });
+    if (gallery) visitItem();
+    else render(src, caption, pdf, attachment, onChipRenamed, extra);
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(box);
     requestAnimationFrame(() => { if (!closed) { box.classList.add('is-open'); closeBtn.focus({ preventScroll: true }); } });
   }
-  function renderAttachments() {
+  function openAttachedFileGallery(chip) {
+    const items = [...chip.parentElement.children].filter(item => item._previewAttachment);
+    openLightbox('', '', false, null, null, { gallery: {
+      items, index: items.indexOf(chip), preview: (item) => item._previewAttachment(),
+    } });
+  }
+  function renderAttachments(dropId) {
     attachmentStrip.replaceChildren(...attachments.map((attachment) => attachmentChip(attachment, () => {
       if (attachment.pending) {
         const pending = pendingAttachments.get(attachment.requestId);
@@ -1279,9 +2083,9 @@
         URL.revokeObjectURL(attachment.uri);
       }
       vscode.postMessage({ type: 'removeAttachment', path: attachment.path }); attachments = attachments.filter((item) => item.path !== attachment.path); renderAttachments();
-    })));
-    saveQueueEdit();
-    saveDraft(); // attached files keep the chat alive like typed text does
+    })), ...selectedSkills.map(name => skillChip(name, true)));
+    saveQueueEdit(false, { dropId });
+    saveDraft(false, dropId);
   }
   // Click the name on a composer chip (or pick Rename from the image right-click menu) to rename the file. Enter or clicking away saves, Esc cancels.
   function renameAttachmentInline(nameEl, attachment, onRenamed) {
@@ -1312,16 +2116,17 @@
     input.addEventListener('click', (event) => event.stopPropagation());
     input.addEventListener('blur', () => finish(true));
   }
+  const isSvgAttachment = (attachment) => attachment.mime === 'image/svg+xml' || /\.svg$/i.test(attachment.name);
+
   // A composer chip (with remove) or, without onRemove, a sent bubble's read-only pill.
   function attachmentChip(attachment, onRemove) {
     const chip = document.createElement('div'); chip.className = 'attachment-chip';
     const isPdf = Boolean(attachment.uri && (attachment.mime === 'application/pdf' || /\.pdf$/i.test(attachment.name)));
-    const isSvg = /\.svg$/i.test(attachment.name) || attachment.mime === 'image/svg+xml';
-    const isImage = attachment.uri && (attachment.mime?.startsWith('image/') || isSvg);
-    // Text, tables, Word, Excel, audio and video get a tile and a bounded preview (attachment-docs.js).
-    const docKind = !isImage && !isPdf ? window.attachmentDocs?.kind(attachment) : null;
+    const isSvg = isSvgAttachment(attachment);
+    const docKind = window.attachmentDocs?.kind(attachment);
+    const isImage = attachment.uri && docKind !== 'cad' && (attachment.mime?.startsWith('image/') || isSvg);
     // Only still, drawable images can be marked up, and only before they are sent.
-    const canMark = Boolean(onRemove && isImage && !isSvg && attachment.mime !== 'image/gif' && attachment.path && window.attachmentMarkup);
+    const canMark = Boolean(onRemove && isImage && !isSvg && !/^image\/(?:gif|apng|x-icon)$/.test(attachment.mime) && attachment.path && window.attachmentMarkup);
     const label = document.createElement('span'); label.className = 'attachment-label';
     const name = document.createElement('span'); name.className = 'attachment-name'; name.textContent = shownName(attachment.name);
     const meta = document.createElement('span'); meta.className = 'attachment-meta';
@@ -1332,14 +2137,18 @@
     label.append(name, meta);
     if (attachment.markup) chip.classList.add('is-marked');
     let remove = null;
+    let download = null;
     const syncChip = () => {
       const clean = shownName(attachment.name);
       name.textContent = clean;
-      if (isImage) meta.textContent = imageMeta();
-      if (docKind) { chip.title = `Preview ${clean}`; chip.setAttribute('aria-label', chip.title); }
-      if (isImage || isPdf) {
-        chip.title = isPdf ? `Open ${clean} in editor` : `Preview ${clean}`;
+      if (isImage && !attachment.pending) meta.textContent = imageMeta();
+      if (chip._previewAttachment) {
+        chip.title = `Preview ${clean}`;
         chip.setAttribute('aria-label', chip.title);
+      }
+      if (download) {
+        download.title = `Download ${clean}`;
+        download.setAttribute('aria-label', download.title);
       }
       if (remove) {
         remove.title = `Remove ${clean}`;
@@ -1362,24 +2171,23 @@
       } else image.src = attachment.uri;
       if (!isPdf && !attachment.dims) image.addEventListener('load', () => { attachment.dims = `${image.naturalWidth}×${image.naturalHeight}`; if (!attachment.pending) meta.textContent = imageMeta(); }, { once: true });
       chip.appendChild(image);
-      chip.classList.add('is-previewable');
-      chip.title = `Preview ${shownName(attachment.name)}`;
-      chip.tabIndex = 0;
-      chip.setAttribute('aria-label', chip.title);
-      if (isPdf) { chip.title = `Open ${shownName(attachment.name)} in editor`; chip.setAttribute('aria-label', chip.title); }
-      const preview = () => isPdf ? vscode.postMessage({ type: 'openFile', path: attachment.path }) : openLightbox(attachment.uri, `${shownName(attachment.name)}  ${withPx(attachment.dims)}`.trim(), false, attachment, syncChip, { markup: canMark ? () => openMarkup(attachment) : null });
-      chip.addEventListener('click', preview);
-      chip.addEventListener('keydown', event => { if (event.target === chip && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); preview(); } });
     } else if (docKind) {
       const tile = window.attachmentDocs.thumbnail(attachment, formatSize);
       chip.append(tile.element);
       void tile.ready.then((text) => { if (text && chip.isConnected !== false) meta.textContent = text; });
-      chip.classList.add('is-previewable'); chip.tabIndex = 0;
-      chip.title = `Preview ${shownName(attachment.name)}`; chip.setAttribute('aria-label', chip.title);
-      const preview = () => {
+    }
+    if (attachment.name || attachment.uri || attachment.path) {
+      chip._previewAttachment = () => {
         const caption = shownName(attachment.name);
-        openLightbox(attachment.uri, caption, false, attachment, syncChip, { viewer: window.attachmentDocs.viewer(attachment, caption, formatSize) });
+        const { uri, path } = attachment;
+        if (isImage) return [uri, caption, false, attachment, syncChip, { markup: canMark ? view => openMarkup(attachment, view) : null }];
+        if (isPdf) return [uri, caption, true, attachment, syncChip, {}];
+        const viewer = window.attachmentDocs?.viewer(attachment, caption, formatSize, loadPreview) || attachmentPreviewStatus('Preview unavailable');
+        return [uri, caption, false, attachment, syncChip, { viewer, noDownload: !uri && !path, source: 'attachment' }];
       };
+      chip.classList.add('is-previewable');
+      chip.tabIndex = 0;
+      const preview = () => openAttachedFileGallery(chip);
       chip.addEventListener('click', preview);
       chip.addEventListener('keydown', event => { if (event.target === chip && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); preview(); } });
     }
@@ -1388,8 +2196,21 @@
       chip.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openImageContextMenu(event.clientX, event.clientY, attachment, chip.querySelector('img'), () => renameAttachmentInline(name, attachment, syncChip), canMark ? () => openMarkup(attachment) : null);
+        const bubble = chip.closest('.msg');
+        const onAnswer = bubble ? () => answerPreview({ path: attachment.path || '', name: attachment.name || '', mediaKind: 'image', bubble }) : null;
+        openImageContextMenu(event.clientX, event.clientY, attachment, chip.querySelector('img'), () => renameAttachmentInline(name, attachment, syncChip), canMark ? () => openMarkup(attachment) : null, onAnswer);
       });
+    }
+    if (!attachment.pending && (attachment.path || attachment.uri)) {
+      download = document.createElement('button');
+      download.type = 'button';
+      download.className = 'attachment-download';
+      download.innerHTML = DOWNLOAD_ICON;
+      download.title = `Download ${shownName(attachment.name)}`;
+      download.setAttribute('aria-label', download.title);
+      download.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(attachment); });
+      download.addEventListener('keydown', (event) => event.stopPropagation());
+      chip.append(download);
     }
     if (onRemove) {
       name.title = 'Click to rename';
@@ -1400,6 +2221,7 @@
       remove.addEventListener('keydown', (event) => event.stopPropagation());
       chip.append(remove);
     }
+    syncChip();
     return chip;
   }
   // A pasted or dropped image is kept at 2000px on its long edge at most. The models shrink anything larger themselves
@@ -1420,6 +2242,25 @@
       return await canvas.convertToBlob({ type: file.type, quality: 0.92 }); // PNG stays lossless; a JPEG is re-encoded once
     } catch { return file; }
   }
+  function requestUriDrop(type, uris, chatId = currentChatId) {
+    if (!chatId) return Promise.resolve(false);
+    const uriDropId = crypto.randomUUID();
+    let resolve;
+    const done = new Promise(finish => { resolve = finish; });
+    const timer = setTimeout(() => finishUriDrop(uriDropId, chatId, false), 60000);
+    pendingUriDrops.set(uriDropId, { chatId, done, resolve, timer });
+    if (waitingToSend && waitingToSend.chatId === chatId) waitingToSend.pending.push(done);
+    vscode.postMessage({ type, uris, chatId, uriDropId });
+    return done;
+  }
+  function finishUriDrop(id, chatId, ok) {
+    const drop = pendingUriDrops.get(id);
+    if (!drop || drop.chatId !== chatId) return;
+    pendingUriDrops.delete(id);
+    clearTimeout(drop.timer);
+    drop.resolve(ok);
+    if (!ok && currentChatId === chatId && !drop.errorReported) showToast('Some dropped items could not be added. Review the draft before sending.', { error: true });
+  }
   function readAttachment(file, fallbackUri = '') {
     if (!file) return;
     const chatId = currentChatId;
@@ -1430,36 +2271,53 @@
     const pending = { chatId, preview, done, finish(ok) { clearTimeout(pending.timer); pendingAttachments.delete(requestId); resolve(ok); } };
     pending.timer = setTimeout(() => attachmentFinished(requestId, null, 'Attaching timed out. Please paste the image again.'), 60000);
     pendingAttachments.set(requestId, pending);
+    if (waitingToSend && waitingToSend.chatId === chatId) waitingToSend.pending.push(done);
     attachments.push(preview);
     renderAttachments(); // paint and start the dock animation before decoding or resizing
     const fallbackOrFail = (msg) => {
       if (fallbackUri) {
-        attachmentFinished(requestId, null, '');
-        vscode.postMessage({ type: 'attachUris', uris: [fallbackUri], chatId });
+        if (pendingAttachments.has(requestId)) void requestUriDrop('attachUris', [fallbackUri], chatId).then(ok => attachmentFinished(requestId, null, '', ok));
         return;
       }
       attachmentFinished(requestId, null, msg);
     };
     void capImage(file).then((image) => {
+      if (!pendingAttachments.has(requestId)) return;
+      if (image.size > window.ATTACHMENT_UPLOAD_LIMIT) {
+        fallbackOrFail(`This file exceeds the ${window.ATTACHMENT_UPLOAD_LIMIT / 1048576} MiB upload limit. Use Attach files… to add it from disk.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => { if (pendingAttachments.has(requestId)) vscode.postMessage({ type: 'attachmentData', requestId, chatId, name: file.name || 'image.png', mime: file.type || 'application/octet-stream', data: reader.result }); };
       reader.onerror = () => fallbackOrFail('Could not read the attachment. Please paste it again.');
       reader.readAsDataURL(image);
     }).catch(() => fallbackOrFail('Could not prepare the attachment. Please paste it again.'));
   }
-  function attachmentFinished(requestId, attachment, error) {
+  function attachmentFinished(requestId, attachment, error, ok = Boolean(attachment)) {
     const pending = pendingAttachments.get(requestId);
     if (!pending) { if (attachment) vscode.postMessage({ type: 'removeAttachment', path: attachment.path }); return; }
     const files = pending.chatId === currentChatId ? attachments : chatDrafts.get(pending.chatId)?.files;
     const at = files?.findIndex(file => file.requestId === requestId) ?? -1;
     if (at >= 0) files.splice(at, 1, ...(attachment ? [attachment] : []));
     URL.revokeObjectURL(pending.preview.uri);
-    pending.finish(Boolean(attachment));
+    pending.finish(ok);
     if (pending.chatId === currentChatId) renderAttachments();
     if (error) showToast(error, { error: true });
   }
-  attachBtn.addEventListener('click', () => vscode.postMessage({ type: 'pickAttachments', chatId: currentChatId }));
+  attachBtn.setAttribute('aria-haspopup', 'listbox');
+  attachBtn.setAttribute('aria-expanded', 'false');
+  // Linux: a middle click pastes the X11 primary selection, i.e. whatever text was last highlighted anywhere (the composer's own
+  // text included), which lands as unrelated fragments. Only Ctrl/Cmd+V, Shift+Insert and the context menu paste here.
+  let middleClickAt = 0;
+  for (const eventName of ['mousedown', 'mouseup', 'auxclick']) {
+    promptInput.addEventListener(eventName, (event) => {
+      if (event.button !== 1) return;
+      middleClickAt = Date.now();
+      event.preventDefault();
+    });
+  }
   promptInput.addEventListener('paste', (event) => {
+    if (Date.now() - middleClickAt < 400) { event.preventDefault(); return; }
     const files = [...(event.clipboardData?.items || [])].filter(item => item.kind === 'file');
     if (files.length) {
       event.preventDefault();
@@ -1470,7 +2328,7 @@
     const types = event.clipboardData?.types ? [...event.clipboardData.types] : [];
     if (types.some(t => /(?:uri-?list|gnome-copied-files)/i.test(t))) {
       const uris = window.dropZone?.droppedUris?.(event.clipboardData) || [];
-      if (uris.length) { event.preventDefault(); vscode.postMessage({ type: 'attachUris', uris, chatId: currentChatId }); }
+      if (uris.length) { event.preventDefault(); void requestUriDrop('attachUris', uris); }
     }
   });
   // The whole window is one drop zone. External OS file drops land directly when dragged onto the chat panel;
@@ -1478,23 +2336,28 @@
   const dropOverlay = document.createElement('div');
   dropOverlay.className = 'drop-overlay';
   dropOverlay.setAttribute('aria-hidden', 'true');
-  dropOverlay.innerHTML = '<div class="drop-overlay-card"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Drop files to attach or reference</span></div>';
+  dropOverlay.innerHTML = '<div class="drop-overlay-card"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M3 13.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Drop files, folders, or projects to add context</span></div>';
   document.body.appendChild(dropOverlay);
-  // drop-zone.js ends the overlay on its own when the IDE swallows the drag (Shift released, Esc, drop elsewhere).
   window.dropZone.createDropZone({
     doc: document,
     win: window,
     setActive: (on) => document.body.classList.toggle('attachment-dragging', on),
     onDrop: (event) => {
       const result = window.dropZone.classifyDrop(event.dataTransfer);
-      if (result.kind === 'mentions') { vscode.postMessage({ type: 'mentionUris', uris: result.uris }); return; }
-      if (result.kind === 'uris') { vscode.postMessage({ type: 'attachUris', uris: result.uris, chatId: currentChatId }); return; }
+      if (result.kind === 'ideUris') { void requestUriDrop('dropIdeUris', result.uris); return; }
+      if (result.kind === 'mentions') { void requestUriDrop('mentionUris', result.uris); return; }
+      if (result.kind === 'uris') { void requestUriDrop('attachUris', result.uris); return; }
+      if (result.kind === 'snippet') {
+        addReplyQuote(result.text, 'Dropped selection', { kind: 'selection' });
+        promptInput.focus();
+        return;
+      }
       if (result.kind === 'files') {
         result.files.forEach((file, i) => readAttachment(file, result.uris.length === result.files.length ? result.uris[i] : ''));
       }
     },
   });
-  attachBtn.title = 'Attach files (drop files in, or hold Shift from Explorer)';
+  attachBtn.title = 'Add skill, file, MCP or tool (Shift+click for files)';
 
   // ---------- P17-Q: @-mentions ----------
   // The textarea keeps plain `@relative/path` tokens (what the CLI receives);
@@ -1533,18 +2396,30 @@
     movingTimers.set(menu, setTimeout(() => menu.classList.remove('is-moving'), 450));
     menu.classList.toggle('is-open', open);
   }
-  /** Rests the menu on the composer's top edge, its foot centred on `centerX` (clamped to stay inside the chat column). */
-  function placeIslandMenu(menu, centerX, width) {
+  function placeIslandMenu(menu, centerX, width, { align } = {}) {
     const stage = menu.parentElement;
-    const composer = document.querySelector('.composer').getBoundingClientRect();
+    const composerEl = document.querySelector('.composer');
+    const composer = composerEl.getBoundingClientRect();
     const css = getComputedStyle(stage);
     const fillet = parseFloat(css.getPropertyValue('--menu-fillet'));
-    // The seam sits 1px into the composer, over its top hairline; the root hangs below it, clipped.
+    const composerR = Math.min(parseFloat(getComputedStyle(composerEl).borderTopLeftRadius) || 20, composer.width / 2, composer.height / 2);
     stage.style.bottom = `${window.innerHeight - composer.top - 1 - parseFloat(css.getPropertyValue('--menu-root'))}px`;
     if (width) menu.style.width = `${width}px`;
     const menuWidth = menu.offsetWidth;
-    const left = Math.max(10, Math.min(centerX - menuWidth / 2, Math.min(composer.right, window.innerWidth - 10) - menuWidth));
-    stage.style.right = `${window.innerWidth - left - menuWidth - fillet}px`;
+    const minLeft = Math.max(composer.left, 10);
+    const maxLeft = Math.max(minLeft, Math.min(composer.right, window.innerWidth - 10) - menuWidth);
+    const snap = composerR + 14;
+    let left;
+    if (align === 'left') left = minLeft;
+    else if (align === 'right') left = maxLeft;
+    else {
+      left = Math.max(minLeft, Math.min(centerX - menuWidth / 2, maxLeft));
+      if (left - minLeft < snap) left = minLeft;
+      else if (maxLeft - left < snap) left = maxLeft;
+    }
+    stage.dataset.edge = Math.abs(left - composer.left) < 1.5 ? 'left' : Math.abs(left + menuWidth - composer.right) < 1.5 ? 'right' : 'center';
+    stage.style.left = `${left - fillet}px`;
+    stage.style.right = 'auto';
     stage.style.setProperty('--bud-x', `${centerX - left}px`);
   }
   /** The @ and / lists run nearly the composer's width, centred on it; the fillets need ~28px of composer edge on each side. */
@@ -1677,7 +2552,7 @@
       const name = document.createElement('span'); name.className = 'mention-name'; name.textContent = file.slice(slash + 1);
       const dir = document.createElement('span'); dir.className = 'mention-dir'; dir.textContent = slash > 0 ? file.slice(0, slash) : '';
       item.append(name, dir);
-      item.addEventListener('mousedown', (event) => { event.preventDefault(); insertMention(file, true); });
+      item.addEventListener('mousedown', (event) => { event.preventDefault(); insertMentions([file], true); });
       return item;
     }));
     if (!mentionHits.length) { setIslandMenuOpen(mentionMenu, false); return; }
@@ -1686,19 +2561,19 @@
     setIslandMenuOpen(mentionMenu, true);
     mentionMenu.children[mentionIndex]?.scrollIntoView({ block: 'nearest' });
   }
-  function insertMention(file, replaceQuery) {
-    if (!file) return;
+  function insertMentions(files, replaceQuery, dropId) {
+    if (!files.length) return;
     const caret = promptInput.selectionStart;
     const match = replaceQuery ? mentionAtCaret() : null;
     const start = match ? caret - match[2].length - 1 : caret;
     const before = promptInput.value.slice(0, start);
     const lead = before && !/\s$/.test(before) ? ' ' : '';
-    const token = `${lead}@${file} `;
+    const token = lead + files.map(file => `@${file} `).join('');
     promptInput.value = before + token + promptInput.value.slice(caret);
     promptInput.selectionStart = promptInput.selectionEnd = start + token.length;
-    mentioned.add(file);
+    for (const file of files) mentioned.add(file);
     closeMentionMenu();
-    promptInput.dispatchEvent(new Event('input'));
+    promptInput.dispatchEvent(new CustomEvent('input', { detail: { dropId } }));
     promptInput.focus();
   }
   function renderMentions() {
@@ -1732,7 +2607,7 @@
       }
       if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
         event.preventDefault(); event.stopImmediatePropagation();
-        insertMention(mentionHits[mentionIndex], true);
+        insertMentions([mentionHits[mentionIndex]], true);
         return;
       }
       if (event.key === 'Escape') { event.preventDefault(); closeMentionMenu(); return; }
@@ -1803,6 +2678,7 @@
     pendingModelId = null;
     activeModelId = option.id;
     activeAgent = option.agent;
+    publishAtlasCatalog();
     if (notifyExtension) {
       routingMode = option.id === 'auto' ? 'auto' : 'manual';
       vscode.postMessage({ type: 'setRoutingMode', mode: routingMode });
@@ -1921,12 +2797,12 @@
   }
 
   const placeModelMenu = () => {
-    const rect = modelPickerBtn.getBoundingClientRect();
-    placeIslandMenu(modelMenu, rect.left + rect.width / 2); // centred above the selected model
+    const rect = barAnchor(modelPickerBtn).getBoundingClientRect();
+    placeIslandMenu(modelMenu, rect.left + rect.width / 2, undefined, { align: 'left' });
   };
   const menuOpen = () => islandMenuOpen(modelMenu);
   function openModelMenu() {
-    closeMentionMenu(); closeSlashMenu(); closePermMenu();
+    closeMentionMenu(); closeSlashMenu(); closePermMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderModelMenu();
     placeModelMenu();
     setIslandMenuOpen(modelMenu, true);
@@ -1941,16 +2817,346 @@
   }
   modelPickerBtn.addEventListener('click', () => (menuOpen() ? closeModelMenu() : openModelMenu()));
   menuKeys(modelMenu, closeModelMenu);
+
+  const PLUS_ICONS = {
+    skill: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6z"/></svg>',
+    file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5H4.8A1.3 1.3 0 0 0 3.5 3.8v8.4a1.3 1.3 0 0 0 1.3 1.3h6.4a1.3 1.3 0 0 0 1.3-1.3V5.5z"/><path d="M9.5 2.5v3h3"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.5h5a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg>',
+    mcp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/></svg>',
+    plugin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.25 9v4.5M9 11.25h4.5"/></svg>',
+    branch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/><path d="M5 5v6M5 10.5c0-2 6.5-1.2 6.5-2.5"/></svg>',
+    sliders: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></svg>',
+  };
+  let plusCatalog = { favorites: [], skills: [], extensions: { mcps: [], plugins: [] } };
+  let plusCatalogLoaded = false;
+  const plusMenu = createIslandMenu('plus-menu', 'Add skills, files and tools');
+  plusMenu.id = 'plusMenu';
+  const plusMenuOpen = () => islandMenuOpen(plusMenu);
+  const placePlusMenu = () => {
+    const rect = attachBtn.getBoundingClientRect();
+    placeIslandMenu(plusMenu, rect.left + rect.width / 2, undefined, { align: 'left' });
+  };
+  function skillChip(name, removable) {
+    const chip = document.createElement('div');
+    chip.className = 'attachment-chip skill-chip';
+    chip.title = `use skill ${name}`;
+    const icon = document.createElement('span');
+    icon.className = 'plus-option-icon';
+    icon.innerHTML = plusCatalog.skills.find(skill => skill.name === name)?.iconSvg || PLUS_ICONS.skill;
+    const label = document.createElement('span');
+    label.className = 'attachment-label attachment-name';
+    label.textContent = name;
+    chip.append(icon, label);
+    if (removable) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'attachment-remove';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `Remove skill ${name}`);
+      remove.onclick = () => {
+        selectedSkills = selectedSkills.filter(skill => skill !== name);
+        renderAttachments();
+        renderComposerState();
+        promptInput.focus();
+      };
+      chip.append(remove);
+    }
+    return chip;
+  }
+  function attachSkill(name) {
+    if (!selectedSkills.includes(name)) selectedSkills.push(name);
+    renderAttachments();
+    renderComposerState();
+  }
+  function consumeSkillShortcut(submitting = false) {
+    let match;
+    while ((match = /^[$/]([^\s/]+)(\s+|$)/.exec(promptInput.value))) {
+      if (!match[2] && !submitting) break;
+      if (!plusCatalog.skills.some(skill => skill.name === match[1])) break;
+      const start = promptInput.selectionStart, end = promptInput.selectionEnd;
+      promptInput.value = promptInput.value.slice(match[0].length);
+      promptInput.setSelectionRange(Math.max(0, start - match[0].length), Math.max(0, end - match[0].length));
+      attachSkill(match[1]);
+      closeSlashMenu();
+    }
+  }
+  promptInput.addEventListener('focus', () => {
+    if (!plusCatalogLoaded) vscode.postMessage({ type: 'requestSkills' });
+  }, { once: true });
+  promptInput.addEventListener('input', event => { if (!event.isComposing) consumeSkillShortcut(); });
+
+  // The + menu is the directory of everything the composer can do: its controls, the attach and CLI actions, and every skill.
+  // Each row runs its item; the pin on its right puts the item in the bar or takes it out, and the menu stays open.
+  const openSkillSettings = () => {
+    openModal(settingsModal);
+    chatSettings.focusSkills();
+    vscode.postMessage({ type: 'requestSkills' });
+  };
+  const PLUS_ACTIONS = [
+    { id: 'files', label: 'Attach files…', icon: PLUS_ICONS.file, run: () => vscode.postMessage({ type: 'pickAttachments', chatId: currentChatId }) },
+    { id: 'explorer', label: 'Open Explorer on left', icon: PLUS_ICONS.folder, run: () => vscode.postMessage({ type: 'openExplorer' }) },
+    { id: 'addMcp', label: 'Add MCP server…', icon: PLUS_ICONS.mcp, run: () => vscode.postMessage({ type: 'addMcpServerFlow' }) },
+    { id: 'extensions', label: 'Plugins & MCPs…', icon: PLUS_ICONS.plugin, run: () => vscode.postMessage({ type: 'manageCliExtensions' }),
+      sub: () => { const ext = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
+    { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
+    { id: 'manageSkills', label: 'Manage skills & icons…', icon: PLUS_ICONS.sliders, run: openSkillSettings, sub: () => (plusCatalog.skills?.length ? String(plusCatalog.skills.length) : '') },
+  ];
+  // A skill without an icon of its own is drawn as its abbreviation: the first letters of its first two words.
+  function skillAbbreviation(name) {
+    const words = String(name || '').split(/[-_\s.]+/).filter((word) => word && !/^\d+$/.test(word));
+    if (!words.length) return String(name || '?').slice(0, 2).toUpperCase();
+    return words.length === 1 ? words[0].charAt(0).toUpperCase() + words[0].charAt(1).toLowerCase() : (words[0].charAt(0) + words[1].charAt(0)).toUpperCase();
+  }
+  // What an item is, at a glance: a skill sits in a violet tile (its icon or its abbreviation), an MCP action in a teal one, a
+  // plugin action in an amber one; Clanker's own controls and tools stay bare glyphs. The + menu headers carry the same swatch.
+  const PIN_KINDS = { skill: 'Skill', mcp: 'MCP', plugin: 'Plugins' };
+  const pinKind = (id) => (String(id).startsWith('skill:') ? 'skill' : id === 'addMcp' ? 'mcp' : id === 'extensions' ? 'plugin' : '');
+  function kindTile(kind, svg) {
+    const tile = document.createElement('span');
+    tile.className = 'kind-tile';
+    tile.dataset.kind = kind;
+    tile.setAttribute('aria-hidden', 'true');
+    tile.innerHTML = svg;
+    return tile;
+  }
+  function skillMark(name) {
+    const svg = plusCatalog.skills.find((skill) => skill.name === name)?.iconSvg;
+    const mark = document.createElement('span');
+    mark.className = 'skill-mark kind-tile';
+    mark.dataset.kind = 'skill';
+    mark.setAttribute('aria-hidden', 'true');
+    if (svg) mark.innerHTML = svg;
+    else { mark.classList.add('is-monogram'); mark.textContent = skillAbbreviation(name); }
+    return mark;
+  }
+  function renderPlusMenu() {
+    const pinnedCount = (ids) => ids.filter(isPinned).length;
+    const makeHead = (title, meta = '', kinds = []) => {
+      const head = document.createElement('div');
+      head.className = 'model-group-head';
+      const t = document.createElement('span');
+      t.textContent = title;
+      // The legend for the tiles: a swatch per kind this group holds, named, so the bar's colours are learned where pins are made.
+      // A group of one kind gets its swatch before the title; a mixed group names each kind after it.
+      for (const kind of kinds) {
+        const key = document.createElement('span');
+        key.className = 'kind-key';
+        key.dataset.kind = kind;
+        key.setAttribute('aria-hidden', 'true'); // decorative: each tile's tooltip names its kind
+        if (kinds.length > 1) { key.dataset.label = PIN_KINDS[kind]; t.append(key); } else { key.classList.add('is-lead'); t.prepend(key); }
+      }
+      head.append(t);
+      if (meta) {
+        const m = document.createElement('span');
+        m.className = 'model-group-quota';
+        m.textContent = meta;
+        head.append(m);
+      }
+      return head;
+    };
+    const makeRow = ({ pin, icon, label, sub = '', title = '', disabled = false, data = {}, onPick }) => {
+      const row = document.createElement('div');
+      row.className = 'plus-row';
+      row.setAttribute('role', 'presentation');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'model-option plus-option';
+      btn.setAttribute('role', 'option');
+      if (title) btn.title = title;
+      if (disabled) btn.setAttribute('aria-disabled', 'true');
+      for (const [k, v] of Object.entries(data)) btn.dataset[k] = v;
+      const ic = document.createElement('span');
+      ic.className = 'plus-option-icon';
+      if (icon instanceof Node) ic.append(icon); else ic.innerHTML = icon || PLUS_ICONS.skill;
+      const name = document.createElement('span');
+      name.className = 'plus-option-label';
+      name.textContent = label;
+      if (sub) {
+        const s = document.createElement('span');
+        s.className = 'plus-option-sub';
+        s.textContent = sub;
+        name.append(s);
+      }
+      btn.append(ic, name);
+      btn.addEventListener('click', () => { if (disabled) return; closePlusMenu(); onPick(); });
+      row.append(btn);
+      if (pin) row.append(pinToggle(pin, label));
+      return row;
+    };
+    const group = (title, ids, rows, kinds = []) => {
+      const el = document.createElement('div');
+      el.className = 'model-group';
+      const count = pinnedCount(ids);
+      el.append(makeHead(title, count ? `${count} pinned` : '', kinds), ...rows);
+      return el;
+    };
+
+    const controls = composerControls().map((item) => makeRow({
+      pin: item.id, icon: item.icon(), label: item.label, sub: item.sub(), title: item.title?.() || '', disabled: item.disabled?.() || false,
+      data: { plusControl: item.id }, onPick: item.run,
+    }));
+    for (const row of controls) {
+      const agent = row.firstChild.dataset.plusControl === 'model' && modelPickerBtn.dataset.agent;
+      if (agent) row.querySelector('.plus-option-icon').dataset.agent = agent;
+    }
+    const actions = PLUS_ACTIONS.map((item) => makeRow({ pin: item.id, icon: pinKind(item.id) ? kindTile(pinKind(item.id), item.icon) : item.icon, label: item.label, sub: item.sub?.() || '', data: { plusAction: item.id }, onPick: item.run }));
+
+    // Pinned skills first, in the bar's order, then the rest as the catalogue lists them.
+    const pinnedNames = composerLayout.pins.filter((id) => id.startsWith('skill:')).map((id) => id.slice(6));
+    const skills = [
+      ...pinnedNames.map((name) => plusCatalog.skills.find((skill) => skill.name === name)).filter(Boolean),
+      ...plusCatalog.skills.filter((skill) => !pinnedNames.includes(skill.name)),
+    ];
+    const skillRows = skills.map((skill) => makeRow({
+      pin: `skill:${skill.name}`, icon: skillMark(skill.name), label: skill.name, title: skill.description || `use skill ${skill.name}`,
+      data: { skill: skill.name }, onPick: () => { attachSkill(skill.name); promptInput.focus(); },
+    }));
+    if (!skillRows.length) {
+      skillRows.push(makeRow({
+        icon: PLUS_ICONS.skill, label: plusCatalogLoaded ? 'No skills found' : 'Loading skills…', sub: plusCatalogLoaded ? 'Manage skills' : '',
+        data: { plusAction: 'skills' }, disabled: !plusCatalogLoaded, onPick: openSkillSettings,
+      }));
+    }
+    plusMenu.replaceChildren(
+      group('Composer', composerControls().map((item) => item.id), controls),
+      group('Attach & CLI tools', PLUS_ACTIONS.map((item) => item.id), actions, ['mcp', 'plugin']),
+      group('Skills', skills.map((skill) => `skill:${skill.name}`), skillRows, ['skill']),
+    );
+  }
+  function atlasItems() {
+    const skills = plusCatalog.skills.map(s => [`skill:${s.name}`, s.name, 'Attach skill']);
+    const commands = (slashCommands || []).filter(c => c.panel || activeAgent === 'auto' || c.agent === activeAgent)
+      .map(c => [`cmd:${c.agent}:${c.name}`, '/' + c.name, (c.panel ? 'Clanker' : c.agent) + ' · ' + (c.description || '')]);
+    return [...COMPOSER_FEATURES, ...skills, ...commands];
+  }
+
+  function publishAtlasCatalog() {
+    if (atlasConnected) vscode.postMessage({ type: 'atlasCatalog', features: atlasItems() });
+  }
+
+  function useAtlasFeature(id) {
+    if (id === 'connected') {
+      atlasConnected = true;
+      publishAtlasCatalog();
+      vscode.postMessage({ type: 'requestSkills' });
+      vscode.postMessage({ type: 'querySlashCommands' });
+      return;
+    }
+    if (id === 'disconnected') { atlasConnected = false; return; }
+    const item = atlasItems().find(([key]) => key === id);
+    if (!item) return;
+    const report = text => vscode.postMessage({ type: 'atlasFeedback', text });
+    const control = [...composerControls(), ...PLUS_ACTIONS].find(c => c.id === id);
+    if (control?.disabled?.()) return report(control.title?.() || `${item[1]} is unavailable in this chat.`);
+    report(item[1] + ' · ' + item[2]);
+    if (control) return control.run();
+    if (id.startsWith('skill:')) { attachSkill(id.slice(6)); promptInput.focus(); return; }
+    if (id === 'plus' || id === 'skills') return openPlusMenu();
+    if (id === 'queue') { queuePinned = true; renderQueue(); openModal(queueModal); return; }
+    if (id === 'steer') return sendPrompt({ steer: true });
+    if (id === 'stop' || id === 'send') {
+      const button = id === 'stop' ? stopBtn : sendBtn;
+      if (button.disabled || button.hidden) return report(item[1] + ' is unavailable in this chat.');
+      button.click();
+      return;
+    }
+    promptInput.focus();
+    if (id === 'preview' || id === 'quote') {
+      const target = id === 'preview' ? document.querySelector('.attachment-strip .attachment-chip') : [...document.querySelectorAll('.msg-actions button[title="Answer this message"]')].at(-1);
+      if (target) target.click();
+      else report(id === 'preview' ? 'Attach a file to preview or mark up.' : 'Select message text or an editor selection to quote.');
+      return;
+    }
+    const command = id.startsWith('cmd:') ? item[1] : ['verify', 'architect', 'undo', 'loop', 'remote-control', 'review', 'hooks', 'memory', 'init', 'agent', 'tasks', 'trust'].includes(id) ? '/' + id : '';
+    if (command || id === 'slash') {
+      if (promptInput.value.trim()) return report('The current draft is open. Use / in an empty draft to select a command.');
+      promptInput.value = command ? command + ' ' : '/';
+    } else if (id === 'mention') promptInput.setRangeText(' @', promptInput.selectionStart, promptInput.selectionEnd, 'end');
+    else return;
+    promptInput.dispatchEvent(new Event('input'));
+  }
+
+  function pinToggle(id, label) {
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'plus-pin';
+    pin.dataset.pin = id;
+    pin.tabIndex = -1; // reached with → from its row, so ↑ and ↓ keep walking the rows
+    pin.innerHTML = PIN_SVG;
+    pin.syncPin = () => {
+      const on = isPinned(id);
+      pin.setAttribute('aria-pressed', String(on));
+      pin.title = on ? `Unpin ${label} from the composer` : `Pin ${label} to the composer`;
+      pin.setAttribute('aria-label', pin.title);
+    };
+    pin.syncPin();
+    pin.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setPinned(id, !isPinned(id));
+    });
+    return pin;
+  }
+  // → moves from a row to its pin, ← back; ↑ and ↓ from a pin continue from its row (menuKeys handles them next).
+  plusMenu.addEventListener('keydown', (event) => {
+    const active = document.activeElement;
+    if (event.key === 'ArrowRight' && active?.classList.contains('plus-option')) {
+      const pin = active.parentElement.querySelector('.plus-pin');
+      if (pin) { event.preventDefault(); pin.focus(); }
+    } else if (active?.classList.contains('plus-pin')) {
+      const row = active.parentElement.querySelector('.plus-option');
+      if (event.key === 'ArrowLeft') { event.preventDefault(); row.focus(); } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') row.focus();
+    }
+  });
+  function openPlusMenu() {
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); setIslandMenuOpen(scheduleMenu, false);
+    renderPlusMenu();
+    placePlusMenu();
+    setIslandMenuOpen(plusMenu, true);
+    attachBtn.setAttribute('aria-expanded', 'true');
+    if (!plusCatalogLoaded) vscode.postMessage({ type: 'requestSkills' });
+    plusMenu.querySelector('.model-option')?.focus({ preventScroll: true });
+  }
+  function closePlusMenu({ refocus = false } = {}) {
+    if (!plusMenuOpen()) return;
+    setIslandMenuOpen(plusMenu, false);
+    attachBtn.setAttribute('aria-expanded', 'false');
+    if (refocus) attachBtn.focus();
+  }
+  attachBtn.addEventListener('click', (event) => {
+    if (event.shiftKey) {
+      closePlusMenu();
+      vscode.postMessage({ type: 'pickAttachments', chatId: currentChatId });
+      return;
+    }
+    if (plusMenuOpen()) closePlusMenu();
+    else openPlusMenu();
+  });
+  menuKeys(plusMenu, closePlusMenu);
+
   document.addEventListener('pointerdown', (event) => {
     if (menuOpen() && !modelMenu.contains(event.target) && !modelPickerBtn.contains(event.target)) closeModelMenu();
     if (islandMenuOpen(permMenu) && !permMenu.contains(event.target) && !permBtn.contains(event.target)) closePermMenu();
+    if (plusMenuOpen() && !plusMenu.contains(event.target) && !attachBtn.contains(event.target)) closePlusMenu();
   });
-  window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); });
+  window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); closePlusMenu(); });
 
   // ---------- Permission chip: what the model may do on this PC, switchable from the bar ----------
   // The mode a turn runs with is the model's own override (Settings > Models) when it has one, else the general setting.
   // The chip shows that effective mode; picking one changes the same thing it was read from, so nothing is hidden behind it.
   const permBtn = document.getElementById('permBtn');
+  const planBtn = document.getElementById('planBtn');
+  let planMode = false;
+  function setPlanMode(on) {
+    planMode = Boolean(on);
+    if (planBtn) {
+      planBtn.setAttribute('aria-pressed', String(planMode));
+      planBtn.classList.toggle('is-active', planMode);
+      planBtn.title = planMode ? 'Plan Mode ON (Shift+Tab): read-only planning before edits' : 'Plan Mode (Shift+Tab): read-only planning before edits';
+    }
+    composerEl.classList.toggle('is-plan', planMode);
+    if (typeof fitComposerBar === 'function') fitComposerBar();
+  }
+  if (planBtn) planBtn.addEventListener('click', () => { setPlanMode(!planMode); promptInput.focus(); });
   const PERM_SVG = {
     ask: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.25" y="7" width="9.5" height="6.75" rx="1.8"/><path d="M5.25 7V5.25a2.75 2.75 0 0 1 5.5 0V7"/></svg>',
     auto: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.75 2.75 3.75v4c0 3 2.2 5.2 5.25 6.5 3.05-1.3 5.25-3.5 5.25-6.5v-4z"/><path d="M8.7 5.1 6.3 8.5h3.2l-2.2 2.6"/></svg>',
@@ -2010,9 +3216,9 @@
     renderPermission();
   }
   function openPermMenu() {
-    closeMentionMenu(); closeSlashMenu(); closeModelMenu();
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderPermMenu();
-    const rect = permBtn.getBoundingClientRect();
+    const rect = barAnchor(permBtn).getBoundingClientRect();
     placeIslandMenu(permMenu, rect.left + rect.width / 2, Math.min(300, window.innerWidth - 20));
     setIslandMenuOpen(permMenu, true);
     permBtn.setAttribute('aria-expanded', 'true');
@@ -2055,14 +3261,17 @@
   const composerEl = document.querySelector('.composer');
   const composerActions = composerEl.querySelector('.composer-actions');
   let savedDraft = null;
-  function saveDraft(userInput = false) {
+  function saveDraft(userInput = false, dropId) {
     if (!currentChatId) return;
-    const text = editingQueue ? composerDraft?.text || '' : promptInput.value;
+    const text = editingQueue
+      ? withSkillLines(formatQuotedPrompt(composerDraft?.quotes, composerDraft?.text || ''), composerDraft?.skills || [])
+      : composedPromptText(promptInput.value);
     const files = (editingQueue ? composerDraft?.files || [] : attachments).filter(file => !file.pending).map((file) => file.path);
     const signature = JSON.stringify([currentChatId, text, files]);
-    if (signature === savedDraft && !userInput) return;
+    if (editingQueue) dropId = undefined;
+    if (signature === savedDraft && !userInput && !dropId) return;
     savedDraft = signature;
-    vscode.postMessage({ type: 'saveDraft', chatId: currentChatId, text, attachments: files, ...(userInput && text.length ? { userInput: true } : {}) });
+    vscode.postMessage({ type: 'saveDraft', chatId: currentChatId, text, attachments: files, ...(dropId ? { dropId } : {}), ...(userInput && text.length ? { userInput: true } : {}) });
   }
   // While dictation runs under existing text, the composer reserves one extra "live row" below it (two lines of the future text)
   // for the meter and then the ghost lines; the written text above stays on screen. See openVoiceRow.
@@ -2075,7 +3284,7 @@
   }
   function autoGrow(event) {
     if (event?.type === 'input') vscode.postMessage({ type: 'composerActivity' });
-    saveDraft(event?.type === 'input' && !editingQueue);
+    saveDraft(event?.type === 'input' && !editingQueue, event?.detail?.dropId);
     syncComposerShape();
   }
   promptInput.addEventListener('input', autoGrow);
@@ -2090,26 +3299,255 @@
     fitComposerBar();
   };
 
-  // The bar is always one line. Too tight, it sheds text in steps (permission text, model name, the clock's time, then the buttons
-  // shrink and the agents count goes) until it fits; wider again, the text returns in the reverse order. The steps are the
-  // fit-* classes in style.css. Measured, not guessed from the width, so a long model name or a long time takes the room it needs.
-  const FIT_STEPS = ['fit-perm', 'fit-model', 'fit-time', 'fit-tight', 'fit-bare'];
+  // ---------- The bar is a taskbar: + | left pins ... right pins | send ----------
+  // + and send are fixed at the ends. Like a desktop taskbar the pinned items (composer controls, + menu actions and skills)
+  // gather at two ends: `pins` run rightwards from +, `pinsRight` sit against send (dictate by default). Each end is its own
+  // strip; dragging an item across the gap moves it to the other end. The pins live in the host (shared by every window, kept
+  // across sessions); a page without a host shows the controls the bar always had. Items move between the strips in the DOM;
+  // their listeners travel with them. An unpinned control still works from the + menu, and shows at the end of the left strip
+  // while it is live (recording, polishing, scheduled).
   const composerBar = composerEl.querySelector('.composer-bar');
-  const composerTools = composerEl.querySelector('.composer-tools');
-  // The bar is measured from layout geometry (offsetLeft/offsetWidth), never scrollWidth or getBoundingClientRect: those count
-  // transforms. The right-hand buttons sit flush with the bar's edge and scale and rotate on entering and on hover, so a 1px
-  // overshoot mid-animation read as "too tight" and shrank every control, and nothing measured again once it ended.
-  // Everything in the bar shares the composer as offset parent; hidden items have none and are skipped.
-  const composerActionsBar = composerEl.querySelector('.composer-actions');
-  const barItems = (box) => [...box.querySelectorAll(':scope > *, :scope > .mic-wrap > *')].filter((item) => item.offsetParent);
-  const rightEdge = (item) => item.offsetLeft + item.offsetWidth;
-  const tight = () => {
-    const toolsLimit = composerTools.offsetLeft + composerTools.clientWidth, barLimit = composerBar.offsetLeft + composerBar.clientWidth;
-    return barItems(composerTools).some((item) => rightEdge(item) > toolsLimit + 1) || barItems(composerActionsBar).some((item) => rightEdge(item) > barLimit + 1);
+  const composerTools = composerEl.querySelector('.composer-tools:not(.composer-tools-end)');
+  const composerToolsEnd = composerEl.querySelector('.composer-tools-end');
+  const STRIPS = [composerTools, composerToolsEnd];
+  const agentsChip = document.getElementById('agentsBtn');
+  const LEGACY_LAYOUT = { pins: ['model', 'agents', 'perm'], pinsRight: ['schedule', 'polish', 'mic'] };
+  const normalizeLayout = (raw) => {
+    const list = (value) => (Array.isArray(value) ? [...new Set(value.filter((id) => typeof id === 'string' && id))] : null);
+    const pinsRight = list(raw?.pinsRight) ?? (raw ? [] : LEGACY_LAYOUT.pinsRight.slice());
+    return { pins: (list(raw?.pins) ?? LEGACY_LAYOUT.pins.slice()).filter((id) => !pinsRight.includes(id)), pinsRight, showSkillNames: raw?.showSkillNames !== false };
   };
+  let composerLayout = normalizeLayout(window.COMPOSER_LAYOUT);
+  const BAR_CONTROLS = { model: modelPickerBtn, agents: agentsChip, perm: permBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
+  const isPinned = (id) => composerLayout.pins.includes(id) || composerLayout.pinsRight.includes(id);
+  const svgOf = (el) => el?.querySelector('svg')?.outerHTML || '';
+  // A menu that belongs to a control opens over it; with the control unpinned or scrolled away, over the + button.
+  function barAnchor(el) {
+    if (!el?.offsetParent) return attachBtn;
+    const strip = el.parentElement.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return box.right <= strip.left + 4 || box.left >= strip.right - 4 ? attachBtn : el;
+  }
+  function composerControls() {
+    const permEntry = PERMISSIONS.find((entry) => entry.id === effectivePermission());
+    const agentCount = agentsChip.hidden ? 0 : Number(agentsChip.querySelector('.agents-chip-count')?.textContent) || 0;
+    return [
+      { id: 'model', label: 'Model', sub: () => optionFor(activeModelId)?.label || '', icon: () => modelPickerBtn.querySelector('.model-picker-icon').innerHTML, run: openModelMenu },
+      { id: 'perm', label: 'Permissions', sub: () => permEntry?.label || '', icon: () => PERM_SVG[effectivePermission()], run: openPermMenu },
+      { id: 'plan', label: 'Plan mode', sub: () => (planMode ? 'On · Shift+Tab' : 'Shift+Tab'), icon: () => svgOf(planBtn), run: () => { setPlanMode(!planMode); promptInput.focus(); } },
+      { id: 'schedule', label: 'Schedule send', sub: () => (scheduleArmed ? scheduleTimer.describe() || 'On' : ''), icon: () => svgOf(scheduleBtn), run: () => scheduleBtn.click(), title: () => scheduleTitle },
+      { id: 'polish', label: 'Format with LLM', sub: () => '', icon: () => svgOf(polishBtn), run: () => polishBtn.click(), disabled: () => polishBtn.disabled, title: () => (polishBtn.disabled ? 'Type a prompt first' : polishBtn.title) },
+      { id: 'mic', label: 'Dictate', sub: () => (micBtn.classList.contains('recording') ? 'Recording' : ''), icon: () => svgOf(micBtn), run: () => micBtn.click(), disabled: () => micBtn.disabled },
+      { id: 'agents', label: 'Agents', sub: () => (agentCount ? String(agentCount) : 'None running'), icon: () => svgOf(agentsChip), run: () => agentsChip.click() },
+    ];
+  }
+  function pinButton(id) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'composer-icon-btn composer-pin';
+    btn.dataset.pin = id;
+    if (id.startsWith('skill:')) {
+      const name = id.slice(6);
+      btn.classList.add('composer-skill');
+      btn.dataset.kind = 'skill';
+      const label = document.createElement('span');
+      label.className = 'composer-skill-name';
+      label.textContent = name;
+      btn.append(skillMark(name), label);
+      btn.addEventListener('click', () => {
+        if (selectedSkills.includes(name)) selectedSkills = selectedSkills.filter((skill) => skill !== name);
+        else selectedSkills.push(name);
+        renderAttachments();
+        renderComposerState();
+        promptInput.focus();
+      });
+      return btn;
+    }
+    const action = PLUS_ACTIONS.find((item) => item.id === id);
+    if (!action) return null;
+    const kind = pinKind(id);
+    if (kind) { btn.dataset.kind = kind; btn.append(kindTile(kind, action.icon)); } else btn.innerHTML = action.icon;
+    btn.title = action.label.replace(/…$/, '');
+    btn.setAttribute('aria-label', btn.title);
+    btn.addEventListener('click', action.run);
+    return btn;
+  }
+  /** Pinned skills show whether they are attached to this draft, and refresh their icon when the catalogue arrives. */
+  function syncSkillPins() {
+    for (const btn of document.querySelectorAll('.composer-skill')) {
+      const name = btn.dataset.pin.slice(6);
+      const on = selectedSkills.includes(name);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.title = on ? `Skill · ${name} (attached; click to remove)` : `Skill · ${name} · click to attach`;
+      btn.setAttribute('aria-label', btn.title);
+    }
+  }
+  // Every item has one place in the DOM: its strip, in pin order; unpinned controls wait at the end of the left strip.
+  const pinElement = (id) => BAR_CONTROLS[id] || [...composerBar.querySelectorAll('.composer-pin')].find((el) => el.dataset.pin === id);
+  function applyComposerLayout() {
+    const { pins, pinsRight } = composerLayout;
+    const all = [...pins, ...pinsRight];
+    for (const el of composerBar.querySelectorAll('.composer-pin')) if (!all.includes(el.dataset.pin)) el.remove();
+    const put = (strip, id) => {
+      let el = pinElement(id);
+      if (el?.classList.contains('composer-skill')) el.querySelector('.skill-mark').replaceWith(skillMark(id.slice(6)));
+      el ||= pinButton(id);
+      if (!el) return;
+      el.dataset.pin = id;
+      el.classList.toggle('is-unpinned', !all.includes(id));
+      if (el.parentElement !== strip || el !== strip.lastElementChild) strip.append(el); // keeps focus when nothing moves
+    };
+    for (const id of pins) put(composerTools, id);
+    for (const id of Object.keys(BAR_CONTROLS)) if (!all.includes(id)) put(composerTools, id);
+    for (const id of pinsRight) put(composerToolsEnd, id);
+    composerEl.classList.toggle('show-skill-names', composerLayout.showSkillNames);
+    composerEl.classList.toggle('has-end-pins', pinsRight.length > 0);
+    syncSkillPins();
+    for (const pin of plusMenu.querySelectorAll('.plus-pin')) pin.syncPin?.();
+    fitComposerBar();
+  }
+  function saveComposerLayout() {
+    vscode.postMessage({ type: 'setComposerLayout', layout: composerLayout });
+  }
+  function setPinned(id, on) {
+    if (on === isPinned(id)) return;
+    const drop = (list) => list.filter((pin) => pin !== id);
+    composerLayout = { ...composerLayout, pins: on ? [...composerLayout.pins, id] : drop(composerLayout.pins), pinsRight: drop(composerLayout.pinsRight) };
+    applyComposerLayout();
+    if (on) requestAnimationFrame(() => { composerTools.scrollTo({ left: composerTools.scrollWidth, behavior: 'smooth' }); });
+    saveComposerLayout();
+  }
+  function receiveComposerLayout(raw) {
+    const next = normalizeLayout(raw);
+    if (reorder) return; // a drag in flight owns the order; it saves its own when it lands
+    if (JSON.stringify(next) === JSON.stringify(composerLayout)) return;
+    composerLayout = next;
+    applyComposerLayout();
+  }
+
+  // Reordering: drag a pinned item along a strip or across the gap to the other end (its neighbours glide aside), or Alt+←/→
+  // on a focused one; past the last item of the left end, Alt+→ moves it to the right end, and back.
+  // The order is one sequence with the gap in it: [...left, GAP, ...right].
+  const GAP = '|';
+  const shownIn = (strip) => [...strip.children].filter((el) => el.dataset.pin && el.offsetParent && isPinned(el.dataset.pin));
+  const shownSequence = () => [...shownIn(composerTools).map((el) => el.dataset.pin), GAP, ...shownIn(composerToolsEnd).map((el) => el.dataset.pin)];
+  /** A new sequence for the items on screen; pins that are not showing (no agents running) keep their end and slot. */
+  function reorderShown(sequence) {
+    const shown = new Set(sequence);
+    const queue = [...sequence];
+    const before = new Map([...shownIn(composerTools), ...shownIn(composerToolsEnd)].map((el) => [el, el.getBoundingClientRect().left]));
+    const next = [...composerLayout.pins, GAP, ...composerLayout.pinsRight].map((id) => (shown.has(id) ? queue.shift() : id));
+    const gap = next.indexOf(GAP);
+    composerLayout = { ...composerLayout, pins: next.slice(0, gap), pinsRight: next.slice(gap + 1) };
+    const focused = document.activeElement;
+    applyComposerLayout();
+    if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const [el, left] of before) {
+      const dx = left - el.getBoundingClientRect().left;
+      if (Math.abs(dx) > 0.5 && !el.classList.contains('is-dragging')) el.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    }
+  }
+  let reorder = null;
+  let swallowClickUntil = 0;
+  for (const strip of STRIPS) {
+    strip.addEventListener('pointerdown', (event) => {
+      const item = event.button === 0 && event.target.closest('[data-pin]');
+      if (!item || !isPinned(item.dataset.pin)) return;
+      reorder = { item, id: item.dataset.pin, x: event.clientX, pointerId: event.pointerId, moved: false };
+    });
+    strip.addEventListener('click', (event) => {
+      if (performance.now() < swallowClickUntil) { event.stopImmediatePropagation(); event.preventDefault(); swallowClickUntil = 0; }
+    }, true);
+  }
+  window.addEventListener('pointermove', (event) => {
+    if (!reorder || event.pointerId !== reorder.pointerId) return;
+    if (!reorder.moved) {
+      if (Math.abs(event.clientX - reorder.x) < 6) return;
+      reorder.moved = true;
+      reorder.item.classList.add('is-dragging');
+      composerBar.classList.add('is-reordering'); // the right end opens a drop slot even when it is empty
+      try { reorder.item.setPointerCapture(event.pointerId); } catch {}
+    }
+    // Which end: the right one once the pointer reaches its strip (or the slot it opens while empty).
+    const toRight = event.clientX >= composerToolsEnd.getBoundingClientRect().left - 6;
+    const strip = toRight ? composerToolsEnd : composerTools;
+    const box = strip.getBoundingClientRect();
+    if (event.clientX < box.left + 24) strip.scrollLeft -= 8;
+    else if (event.clientX > box.right - 24) strip.scrollLeft += 8;
+    const others = shownIn(strip).filter((el) => el !== reorder.item);
+    let index = others.findIndex((el) => { const r = el.getBoundingClientRect(); return event.clientX < r.left + r.width / 2; });
+    if (index < 0) index = others.length;
+    const ids = others.map((el) => el.dataset.pin);
+    ids.splice(index, 0, reorder.id);
+    const rest = (other) => shownIn(other).map((el) => el.dataset.pin).filter((id) => id !== reorder.id);
+    const sequence = toRight ? [...rest(composerTools), GAP, ...ids] : [...ids, GAP, ...rest(composerToolsEnd)];
+    if (sequence.join('\n') !== shownSequence().join('\n')) reorderShown(sequence);
+  });
+  const endReorder = (event) => {
+    if (!reorder || event.pointerId !== reorder.pointerId) return;
+    const { item, moved } = reorder;
+    reorder = null;
+    if (!moved) return;
+    item.classList.remove('is-dragging');
+    composerBar.classList.remove('is-reordering');
+    swallowClickUntil = performance.now() + 400; // the release is not a click on the item
+    fitComposerBar();
+    saveComposerLayout();
+  };
+  window.addEventListener('pointerup', endReorder);
+  window.addEventListener('pointercancel', endReorder);
+  composerBar.addEventListener('keydown', (event) => {
+    const item = event.target.closest?.('[data-pin]');
+    if (!event.altKey || !item || !isPinned(item.dataset.pin) || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    event.preventDefault();
+    const sequence = shownSequence();
+    const from = sequence.indexOf(item.dataset.pin);
+    const to = Math.max(0, Math.min(sequence.length - 1, from + (event.key === 'ArrowLeft' ? -1 : 1)));
+    if (from === to) return;
+    sequence.splice(to, 0, ...sequence.splice(from, 1));
+    reorderShown(sequence);
+    item.focus();
+    saveComposerLayout();
+  });
+  // A mouse wheel scrolls a strip sideways; a focused item scrolls itself into view.
+  for (const strip of STRIPS) {
+    strip.addEventListener('wheel', (event) => {
+      if (strip.scrollWidth <= strip.clientWidth + 1 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      strip.scrollLeft += event.deltaY;
+    }, { passive: false });
+    strip.addEventListener('focusin', (event) => { // only the strip scrolls, never the transcript around it
+      const item = event.target.getBoundingClientRect(), box = strip.getBoundingClientRect();
+      if (item.left < box.left) strip.scrollLeft -= box.left - item.left + 4;
+      else if (item.right > box.right) strip.scrollLeft += item.right - box.right + 4;
+    });
+    strip.addEventListener('scroll', syncStripFades, { passive: true });
+  }
+  // Items fade under a strip's edges, and only on a side where more of them are waiting.
+  function syncStripFades() {
+    for (const strip of STRIPS) {
+      const max = strip.scrollWidth - strip.clientWidth;
+      strip.classList.toggle('fade-start', max > 1 && strip.scrollLeft > 1);
+      strip.classList.toggle('fade-end', max > 1 && strip.scrollLeft < max - 1);
+    }
+  }
+
+  // Before the strip scrolls it sheds secondary text in steps (permission text, redundant model family prefix, clock time,
+  // then tighter buttons); the selected model's own name stays visible and the strip scrolls when crowded. Measured from layout
+  // geometry (offsetLeft/offsetWidth), never scrollWidth or getBoundingClientRect.
+  const FIT_STEPS = ['fit-perm', 'fit-model', 'fit-time', 'fit-tight'];
+  const STRIP_PAD = 3; // style.css: the strip's inset that keeps hover growth and focus rings inside its clip
+  const overflows = (strip) => {
+    const end = Math.max(0, ...[...strip.children].filter((item) => item.offsetParent).map((item) => item.offsetLeft + item.offsetWidth));
+    return end > strip.clientWidth - STRIP_PAD + 1;
+  };
+  const tight = () => STRIPS.some(overflows);
   function fitComposerBar() {
-    composerEl.classList.remove(...FIT_STEPS);
+    composerEl.classList.remove(...FIT_STEPS, 'strip-collapsed');
     for (const step of FIT_STEPS) { if (!tight()) break; composerEl.classList.add(step); }
+    // Only + and send fit: both ends fold away (everything is still in the + menu).
+    composerEl.classList.toggle('strip-collapsed', composerBar.clientWidth - attachBtn.offsetWidth - composerActions.offsetWidth < 44);
+    syncStripFades();
     fitWatch?.takeRecords(); // our own class changes are not news
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(onComposerResize).observe(composerEl);
@@ -2121,7 +3559,7 @@
     fitWatch.observe(composerEl, { attributes: true, attributeFilter: ['class'] });
   }
   document.fonts?.ready.then(fitComposerBar);
-  fitComposerBar();
+  applyComposerLayout();
 
   // ---------- P17-F: Stop, in-session turn queue, Steer Now ----------
   // Idle: send arrow. Busy + empty composer: the arrow gives way to a crimson
@@ -2172,15 +3610,17 @@
     if (!taskId) { const at = turnQueue.findIndex(item => item.id === turn.id); if (at >= 0) turnQueue.splice(at, 1); }
     editingQueue = null;
   }
-  function saveQueueEdit(finish = false, { submit = false } = {}) {
-    if (attachments.some(file => file.pending)) return;
+  function saveQueueEdit(finish = false, { submit = false, dropId } = {}) {
     if (!editingQueue) return;
-    // Everything removed (text, files and pictures) and the edit is being closed: the prompt is gone, not saved empty.
-    if (finish && !promptInput.value.trim() && !attachments.length) {
+    if (dropId) (editingQueue.dropIds ||= []).push(dropId);
+    if (attachments.some(file => file.pending)) return;
+    const fullText = composedPromptText(promptInput.value);
+    // Everything removed (text, quotes, files and pictures) and the edit is being closed: the prompt is gone, not saved empty.
+    if (finish && !promptInput.value.trim() && !attachments.length && !replyQuotes.length && !selectedSkills.length) {
       dropQueueEdit();
       return;
     }
-    const turn = { ...editingQueue.turn, text: promptInput.value, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice() };
+    const turn = { ...editingQueue.turn, text: fullText, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice() };
     if (!editingQueue.taskId) {
       const original = turnQueue.find(item => item.id === turn.id);
       if (original) Object.assign(original, turn);
@@ -2189,7 +3629,9 @@
     let nextSchedule = null;
     if (finish && editingQueue.taskId && editingQueue.scheduleTouched && scheduleArmed) {
       const at = scheduleTimer.resolve();
-      nextSchedule = at ? { dispatchTrigger: 'fixed-time', dispatchTime: new Date(at).toISOString() } : { dispatchTrigger: 'quota-reset', resetWindow: scheduleTimer.resetWindow };
+      nextSchedule = at
+        ? { dispatchTrigger: 'fixed-time', dispatchTime: new Date(at).toISOString() }
+        : { dispatchTrigger: 'quota-reset', resetWindow: scheduleTimer.resetWindow, ...(turn.modelId === 'auto' ? { resetAgent: scheduleModel() } : {}) };
       if (submit && scheduleTimer.mode) {
         scheduleTimer.setPreferred(scheduleTimer.mode);
         vscode.postMessage({ type: 'scheduleMode', mode: scheduleTimer.mode });
@@ -2200,38 +3642,43 @@
       taskId: editingQueue.taskId,
       turn,
       editing: !finish,
+      ...(editingQueue.dropIds?.length ? { dropIds: editingQueue.dropIds.slice() } : {}),
       ...(clearReset ? { clearReset: true } : {}),
       ...(nextSchedule ? { schedule: nextSchedule } : {}),
     });
     if (finish) editingQueue = null;
   }
   function editQueuePrompt(turn, taskId = null, { chooseModel = false, schedule = null } = {}) {
-    if (!editingQueue) composerDraft = { text: promptInput.value, files: attachments.slice(), modelId: pendingModelId || activeModelId };
+    if (!editingQueue) composerDraft = { text: promptInput.value, files: attachments.slice(), skills: selectedSkills.slice(), quotes: replyQuotes.slice(), modelId: pendingModelId || activeModelId };
     saveQueueEdit(true);
     const taskSchedule = schedule || (taskId && schedulerTasks.find(item => item.id === taskId));
     const wasQuotaReset = Boolean(taskSchedule?.dispatchTrigger === 'quota-reset');
     const notBefore = Number.isFinite(Date.parse(taskSchedule?.notBefore || '')) ? Date.parse(taskSchedule.notBefore) : 0;
     editingQueue = { turn, taskId, chatId: currentChatId, wasQuotaReset, notBefore, chooseModel, modelTouched: false, scheduleTouched: false };
-    promptInput.value = turn.text;
+    const extracted = extractLeadingQuotes(turn.text || '');
+    promptInput.value = extracted.body;
+    selectedSkills = extracted.skills;
+    replyQuotes = extracted.quotes;
     attachments = (turn.files || []).slice();
     const hadSchedule = Boolean(taskId && taskSchedule && scheduleTimer.load(taskSchedule));
     scheduleChoice = hadSchedule ? true : (taskId ? false : null);
     selectModel(turn.modelId || 'auto');
     if (pendingModelId) refreshScheduleDefault();
     if (!taskId) queueAction('editQueuedTurn', { turn, editing: true });
-    renderAttachments(); autoGrow(); renderComposerState(); renderTurnQueue(); promptInput.focus();
+    renderReplyQuotes({ syncEdit: false }); renderAttachments(); autoGrow(); renderComposerState(); renderTurnQueue(); promptInput.focus();
   }
   function finishQueueEdit({ schedule = false, submit = false } = {}) {
-    if (schedule && editingQueue && !editingQueue.taskId && promptInput.value.trim()) {
-      schedulePrompt(promptInput.value.trim(), editingQueue);
+    const fullText = composedPromptText(promptInput.value.trim());
+    const editTaskId = editingQueue?.taskId || '';
+    if (schedule && editingQueue && !editTaskId && fullText) {
+      schedulePrompt(fullText, editingQueue);
       editingQueue = null;
-    } else if (submit && editingQueue?.taskId && editingQueue.scheduleTouched && !scheduleArmed && promptInput.value.trim()) {
-      const text = promptInput.value.trim();
-      flushVoiceDraft(text);
-      const turn = { id: crypto.randomUUID(), text, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice(), verify: autoVerify, pipeline: false };
-      queueAction('cancelScheduledTask', { taskId: editingQueue.taskId });
+    } else if (submit && editTaskId && editingQueue.scheduleTouched && !scheduleArmed && fullText) {
+      flushVoiceDraft();
+      const turn = { id: crypto.randomUUID(), text: fullText, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice(), verify: autoVerify, pipeline: false };
+      queueAction('cancelScheduledTask', { taskId: editTaskId });
       editingQueue = null;
-      if (busy || turnQueue.length) { turnQueue.push(turn); queueAction('queueTurn', { turn }); }
+      if (busy || turnQueue.length || hasScheduledPending(editTaskId)) { turnQueue.push(turn); queueAction('queueTurn', { turn }); }
       else steerTurn(turn);
     } else saveQueueEdit(true, { submit });
     const draft = composerDraft;
@@ -2240,16 +3687,19 @@
     scheduleTimer.clear();
     promptInput.value = draft?.text || '';
     attachments = draft?.files || [];
+    selectedSkills = draft?.skills?.slice() || [];
+    replyQuotes = draft?.quotes ? draft.quotes.slice() : [];
     if (draft?.modelId) selectModel(draft.modelId); else refreshScheduleDefault();
-    renderAttachments(); autoGrow(); renderComposerState(); renderTurnQueue();
+    renderReplyQuotes({ syncEdit: false }); renderAttachments(); autoGrow(); renderComposerState(); renderTurnQueue();
   }
 
   function renderComposerState() {
     const unscheduling = Boolean(editingQueue?.taskId && editingQueue.scheduleTouched && !scheduleArmed);
-    const held = busy || turnQueue.length > 0 || hasPausedDue();
-    const queueing = (!editingQueue && held && !scheduleArmed && Boolean(promptInput.value.trim()))
+    const otherScheduled = hasScheduledPending(unscheduling ? editingQueue?.taskId : '');
+    const held = busy || turnQueue.length > 0 || otherScheduled;
+    const hasText = Boolean(promptInput.value.trim() || selectedSkills.length);
+    const queueing = (!editingQueue && held && !scheduleArmed && hasText)
       || (unscheduling && held);
-    const hasText = Boolean(promptInput.value.trim());
     // Dictation owns the composer until it ends (the microphone again, or Esc): sending now would send a half-finished draft.
     // Only the window the text lands in shows dictation (the host tells every other window `idle`), so it alone is locked.
     const dictating = composerEl.classList.contains('is-voice');
@@ -2267,16 +3717,17 @@
     }
     sendBtn.title = dictating ? 'Finish dictating first: click the microphone to stop, or press Esc to cancel'
       : unscheduling
-      ? (queueing ? 'Remove schedule and queue after this turn (Enter). Ctrl+Enter sends now.' : 'Remove schedule and send now (Enter)')
-      : queueing ? (queuePaused ? 'Add to the paused queue (Enter). Ctrl+Enter sends now.' : 'Queue for after this turn (Enter). Ctrl+Enter sends now.')
-      : editingQueue ? (promptInput.value.trim() || attachments.length ? 'Save queue edits (Enter). Ctrl+Enter sends now.' : 'Nothing left: delete this queued prompt (Enter)') : 'Send';
+      ? (queueing ? 'Remove schedule and queue behind pending prompts (Enter). Ctrl+Enter sends now.' : 'Remove schedule and send now (Enter)')
+      : queueing ? (queuePaused ? 'Add to the paused queue (Enter). Ctrl+Enter sends now.' : (!busy && !turnQueue.length && otherScheduled ? 'Queue behind scheduled prompts (Enter). Ctrl+Enter sends now.' : 'Queue for after this turn (Enter). Ctrl+Enter sends now.'))
+      : editingQueue ? (promptInput.value.trim() || attachments.length || replyQuotes.length || selectedSkills.length ? 'Save queue edits (Enter). Ctrl+Enter sends now.' : 'Nothing left: delete this queued prompt (Enter)') : 'Send';
     polishBtn.disabled = micWrap.classList.contains('is-polishing') || !promptInput.value.trim();
+    syncSkillPins();
     autoGrow(); // Stop/Queue buttons change the text column's width, so re-measure
   }
   function setBusy(next) {
     const changed = busy !== next;
     busy = next;
-    document.body.classList.toggle('is-turn-busy', next); // Halo draws its glow round the composer from this
+    document.body.classList.toggle('is-turn-busy', next);
     if (!next) railWorking = null;
     renderComposerState(); syncPending(); renderProjectList();
     if (changed) renderTurnQueue();
@@ -2284,19 +3735,25 @@
 
   // Pending indicator: the moment a turn starts, and again whenever the agent
   // goes quiet mid-turn (after a tool card), a glass "Thinking" pill sits at
-  // the end of the transcript. It steps aside while reply text streams and
-  // while a card waits on you. One observer covers every append path.
+  // the end of the transcript. While the host is preparing a start (model list,
+  // usage, CLI update, memory), the same pill reads "Getting ready" instead of
+  // stacking a second banner above the composer. One observer covers every append path.
   const pendingEl = document.createElement('div');
   pendingEl.className = 'msg-pending';
   pendingEl.setAttribute('role', 'status');
-  pendingEl.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-label">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-tokens"></span>';
+  pendingEl.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-label">Thinking</span><span class="pending-detail"></span><span class="pending-time" aria-hidden="true"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span>';
   const pendingLabel = pendingEl.querySelector('.pending-label');
+  const pendingDetail = pendingEl.querySelector('.pending-detail');
   const pendingTime = pendingEl.querySelector('.pending-time');
   const pendingTokens = pendingEl.querySelector('.pending-tokens');
+  const pendingProgress = pendingEl.querySelector('.pending-progress');
+  let startWaitState = null; // { stage, label, since, progress } — host startWaiting state folded into this pill
+  let startWaitHide = 0;
   // Monetary comparisons live in Settings, including the current chat's estimate.
   function renderChatCost(usd) {
     chatSettings.chatCost(usd);
   }
+  // While the host is preparing a start, the pill reads "Getting ready" with the stage detail and wait clock.
   // While the agent only waits on a running tool (a Monitor, or a shell that is just a sleep) the pill is a "Timer":
   // it counts down a known sleep, otherwise up from when the wait began. Anything else is "Thinking" with the turn's clock.
   function renderPendingClock() {
@@ -2307,31 +3764,67 @@
       const time = card.querySelector('.tool-time');
       if (time && time.textContent !== text) time.textContent = text;
     }
-    const wait = pendingEl.isConnected ? turnHost().querySelector('.tool-card.is-running[data-wait-start]') : null;
+    const preparing = startWaitState;
+    const wait = !preparing && pendingEl.isConnected ? turnHost().querySelector('.tool-card.is-running[data-wait-start]') : null;
+    pendingEl.classList.toggle('is-waiting', Boolean(preparing));
     pendingEl.classList.toggle('is-timer', Boolean(wait));
-    const label = wait ? 'Timer' : 'Thinking';
+    if (preparing) {
+      if (pendingEl.dataset.stage !== preparing.stage) pendingEl.dataset.stage = preparing.stage;
+      const tip = (turnQueue.length || busy) ? 'Your queued prompts send as soon as this finishes.' : 'Your prompt sends as soon as this finishes.';
+      if (pendingEl.title !== tip) pendingEl.title = tip;
+    } else {
+      if (pendingEl.dataset.stage !== undefined) delete pendingEl.dataset.stage;
+      if (pendingEl.title) pendingEl.title = '';
+    }
+    const label = preparing ? 'Getting ready' : wait ? 'Timer' : 'Thinking';
     if (pendingLabel.textContent !== label) pendingLabel.textContent = label;
-    let ms = turnStartedAt ? Date.now() - turnStartedAt : 0;
+    const pct = preparing && preparing.progress !== null ? Math.round(preparing.progress * 100) : null;
+    const detail = preparing ? [preparing.label, pct !== null ? `${pct}%` : ''].filter(Boolean).join(' ') : '';
+    if (pendingDetail.textContent !== detail) pendingDetail.textContent = detail;
+    const hasProgress = pct !== null;
+    if (pendingProgress.hidden !== !hasProgress) pendingProgress.hidden = !hasProgress;
+    if (hasProgress) {
+      const pctStr = String(pct);
+      if (pendingProgress.getAttribute('aria-valuenow') !== pctStr) {
+        pendingProgress.style.setProperty('--p', pctStr);
+        pendingProgress.setAttribute('aria-valuenow', pctStr);
+      }
+    } else if (pendingProgress.hasAttribute('aria-valuenow')) {
+      pendingProgress.removeAttribute('aria-valuenow');
+    }
+    let ms = preparing ? Math.max(0, now - preparing.since) : turnStartedAt ? now - turnStartedAt : 0;
     if (wait) {
-      ms = Date.now() - Number(wait.dataset.waitStart);
+      ms = now - Number(wait.dataset.waitStart);
       const total = Number(wait.dataset.waitSecs) * 1000;
       if (total > ms) ms = total - ms;
     }
-    if (liveThought) { const t = Date.now() - liveThought.startedAt >= 1000 ? formatDuration(Date.now() - liveThought.startedAt) : ''; if (liveThought.time.textContent !== t) liveThought.time.textContent = t; }
-    const clock = (wait || turnStartedAt) && ms >= 1000 ? formatDuration(ms) : '';
+    if (liveThought) { const t = now - liveThought.startedAt >= 1000 ? formatDuration(now - liveThought.startedAt) : ''; if (liveThought.time.textContent !== t) liveThought.time.textContent = t; }
+    const clock = (preparing || wait || turnStartedAt) && ms >= 1000 ? formatDuration(ms) : '';
     if (pendingTime.textContent !== clock) pendingTime.textContent = clock; // the pill sits inside the observed transcript: only a real change may mutate it
   }
-  // The running clock for the turn; it becomes the "Worked for" figure at the end.
-  setInterval(renderPendingClock, 1000);
+  let pendingClockTick = 0;
+  function syncPendingClockTick() {
+    const active = Boolean(busy || startWaitState || liveThought || pendingEl.isConnected)
+      && !document.hidden && !document.documentElement.hasAttribute('data-webview-hidden');
+    if (active && !pendingClockTick) pendingClockTick = setInterval(renderPendingClock, 1000);
+    else if (!active && pendingClockTick) { clearInterval(pendingClockTick); pendingClockTick = 0; }
+  }
+  document.addEventListener('clanker-webview-visibility', () => {
+    if (!document.hidden && !document.documentElement.hasAttribute('data-webview-hidden') && (busy || startWaitState || liveThought || pendingEl.isConnected)) renderPendingClock();
+    syncPendingClockTick();
+  });
 
   // Live reasoning. It stays open while the model thinks and while its tools run, so you can read what it is working out
   // and steer it. When the next thought arrives, the previous thought collapses to one line and the completed tool calls
   // between them bundle into a collapsed "N steps" row. When reply text arrives or the turn ends, all thoughts and their
   // tool groups fold together into one summary above the answer.
-  // Digital circuit brain icon: airy wired-brain silhouette using the full 16x16 box so circuit traces stay legible at 15-16px.
-  const THOUGHT_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.2 2.4c-1.7-.4-3.4.6-3.7 2.2-1.2.4-2 1.6-1.9 3 .1 1.2.9 2.2 2 2.5.2 1.8 1.6 3.2 3.6 3.3V2.4Z"/><path d="M8.8 2.4c1.7-.4 3.4.6 3.7 2.2 1.2.4 2 1.6 1.9 3-.1 1.2-.9 2.2-2 2.5-.2 1.8-1.6 3.2-3.6 3.3V2.4Z"/><path d="M7.2 5.6H5.2M7.2 9.4H5.4M8.8 5.6h2M8.8 9.4h1.8" stroke-width="1.05"/><circle cx="4.4" cy="5.6" r=".9" fill="currentColor" stroke="none"/><circle cx="4.7" cy="9.4" r=".9" fill="currentColor" stroke="none"/><circle cx="11.6" cy="5.6" r=".9" fill="currentColor" stroke="none"/><circle cx="11.3" cy="9.4" r=".9" fill="currentColor" stroke="none"/></svg>';
-  let liveThought = null; // { fold, body, preview, time, text, startedAt, pinned } — currently streaming thought chunks
+  const THOUGHT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 5.5a3 3 0 0 0-6-.2A3.5 3.5 0 0 0 3.6 11a4.2 4.2 0 0 0 1.9 7.4 3.7 3.7 0 0 0 6.5 1.4 3.7 3.7 0 0 0 6.5-1.4 4.2 4.2 0 0 0 1.9-7.4A3.5 3.5 0 0 0 18 5.3a3 3 0 0 0-6 .2v14.3"/>
+    <path d="M6 5.3c0 1.4.8 2.4 2 2.9m10-2.9c0 1.4-.8 2.4-2 2.9M5.5 18.4c-.2-1.6.7-3 2-3.6m11 3.6c.2-1.6-.7-3-2-3.6"/>
+  </svg>`;
+  let liveThought = null; // { fold, body, preview, time, text, startedAt, pinned }
   let openThought = null; // last shown thought, kept open across tool steps until the next thought, reply text, or turn end
+  let openTodo = null; // latest update_steps card in the active turn; only superseded by a newer update_steps or manual collapse
   const thoughtPreview = (text) => {
     const flat = String(text || '')
       .replace(/```[\s\S]*?```/g, ' ')
@@ -2351,8 +3844,7 @@
     body.dataset.fadeBottom = body.scrollHeight - body.scrollTop - body.clientHeight > 6 ? '1' : '0';
   }
   function startThought() {
-    // A new thought closes the previous open thought and bundles the completed tool steps between them.
-    foldThought();
+    foldThought({ immediate: effectiveDetailLevel() <= 3 });
     foldToolSteps();
     const fold = document.createElement('details');
     fold.className = 'thought-fold is-live';
@@ -2376,6 +3868,7 @@
     const host = turnHost();
     host.insertBefore(fold, pendingEl.isConnected && pendingEl.parentNode === host ? pendingEl : null);
     liveThought = { fold, body, preview, time, text: '', startedAt: Date.now(), pinned: true };
+    syncPriorThoughtFolds(host);
     body.addEventListener('scroll', () => {
       if (liveThought && liveThought.body === body) liveThought.pinned = body.scrollHeight - body.scrollTop - body.clientHeight < 8;
       syncThoughtFade(body);
@@ -2409,26 +3902,50 @@
     openThought = thought;
     syncPending();
   }
-  /** Closes the live or last-open thought (or Update Steps checklist card) into its one-line form. */
+  function collapseTodoCard(card, { immediate = false, onDone } = {}) {
+    if (!card) return;
+    if (openTodo === card) openTodo = null;
+    const body = card.querySelector('.tool-body');
+    if (!card.open || card.classList.contains('is-closing')) { syncPending(); onDone?.(); return; }
+    if (immediate || REDUCED_MOTION.matches || !card.isConnected || !body) {
+      card.open = false;
+      card.classList.remove('is-closing');
+      if (body) body.style.maxHeight = '';
+      syncPending();
+      onDone?.();
+      return;
+    }
+    body.style.maxHeight = `${body.getBoundingClientRect().height}px`;
+    void body.offsetHeight;
+    card.classList.add('is-closing');
+    body.style.maxHeight = '0px';
+    const done = () => {
+      card.open = false;
+      card.classList.remove('is-closing');
+      body.style.maxHeight = '';
+      syncPending();
+      onDone?.();
+    };
+    body.addEventListener('transitionend', done, { once: true });
+    setTimeout(() => { if (card.classList.contains('is-closing')) done(); }, 420);
+  }
   function foldThought({ immediate = false } = {}) {
     const thought = liveThought || openThought;
     if (!thought) return;
     const wasLive = thought === liveThought;
     liveThought = null;
     openThought = null;
-    const { fold, body, preview, time, text, startedAt, isCard } = thought;
-    if (!isCard) {
-      if (!text.trim()) { fold.remove(); syncPending(); return; }
-      if (wasLive) {
-        fold.classList.remove('is-live');
-        fold.querySelector('.thought-label').textContent = 'Thought process';
-        preview.textContent = thoughtPreview(text);
-        const ms = Date.now() - startedAt;
-        time.textContent = ms >= 1000 ? formatDuration(ms) : '';
-      }
-      body.scrollTop = 0;
+    const { fold, body, preview, time, text, startedAt } = thought;
+    if (!text.trim()) { fold.remove(); syncPending(); return; }
+    if (wasLive) {
+      fold.classList.remove('is-live');
+      fold.querySelector('.thought-label').textContent = 'Thought process';
+      preview.textContent = thoughtPreview(text);
+      const ms = Date.now() - startedAt;
+      time.textContent = ms >= 1000 ? formatDuration(ms) : '';
     }
-    if (!fold.open) { syncPending(); return; } // you closed it yourself
+    body.scrollTop = 0;
+    if (!fold.open) { syncPending(); return; }
     if (immediate || REDUCED_MOTION.matches || !fold.isConnected || !body) {
       fold.open = false;
       fold.classList.remove('is-closing');
@@ -2436,7 +3953,6 @@
       syncPending();
       return;
     }
-    // Fold shut, not snap shut: the body's height runs down to nothing, then the details closes.
     const height = body.getBoundingClientRect().height;
     body.style.maxHeight = `${height}px`;
     void body.offsetHeight;
@@ -2444,18 +3960,17 @@
     body.style.maxHeight = '0px';
     const done = () => { fold.open = false; fold.classList.remove('is-closing'); body.style.maxHeight = ''; syncPending(); };
     body.addEventListener('transitionend', done, { once: true });
-    setTimeout(() => { if (fold.classList.contains('is-closing')) done(); }, 420); // a missed transitionend must not leave it half-open
+    setTimeout(() => { if (fold.classList.contains('is-closing')) done(); }, 420);
   }
-  /** Drops what a thought was showing without folding (a new turn starts): what was streamed stays as the one-line card. */
-  function resetThought() { foldThought({ immediate: true }); }
+  function resetThought() { foldThought({ immediate: true }); openTodo = null; }
   function syncPending() {
-    const last = [...turnHost().children].reverse().find((el) => el !== pendingEl);
-    const show = busy && !isCompacting && !liveThought && Boolean(last) && !last.matches('.approval-card, .question-card');
-    if (show && turnHost().lastElementChild !== pendingEl) {
+    const host = turnHost();
+    const last = [...host.children].reverse().find((el) => el !== pendingEl);
+    const show = (Boolean(startWaitState) || (busy && !isCompacting && !liveThought && Boolean(last))) && !last?.matches('.approval-card, .question-card');
+    if (show && host.lastElementChild === pendingEl) { syncPendingClockTick(); return; }
+    if (show && host.lastElementChild !== pendingEl) {
       pendingEl.classList.toggle('is-entering', !pendingEl.isConnected);
-      turnHost().appendChild(pendingEl);
-      // Moving the pill restarts every CSS animation. Pinning the loops to the document timeline's zero keeps orb, glow
-      // and text sweep on one clock, so a move or a busy main thread never knocks them out of step or back to frame 0.
+      host.appendChild(pendingEl);
       for (const anim of pendingEl.getAnimations({ subtree: true })) {
         if (anim.animationName?.startsWith('pending-') && anim.animationName !== 'pending-in') anim.startTime = 0;
       }
@@ -2463,6 +3978,7 @@
     }
     else if (!show && pendingEl.isConnected) pendingEl.remove();
     renderPendingClock();
+    syncPendingClockTick();
   }
   new MutationObserver(syncPending).observe(transcriptEl, { childList: true, subtree: true });
 
@@ -2477,9 +3993,14 @@
       emptyMascot = null;
     }
     appendUserMessage(turn.text, undefined, turn.files, { clientTurnId: turn.id });
-    setBusy(true);
     dropUndo(); // the last turn's undo is only for the last turn
-    vscode.postMessage({ type: 'send', chatId: currentChatId, clientTurnId: turn.id, modelId: turn.modelId, text: turn.text, attachments: turn.attachments, submit: true, steer, retry: Boolean(turn.retry), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline) });
+    if (navigator.onLine === false) {
+      const targetAgent = optionFor(turn.modelId)?.agent || (activeAgent !== 'auto' ? activeAgent : '');
+      appendUpstreamErrorCard({ agent: targetAgent, kind: 'offline', detail: 'No Wi-Fi or internet connection detected.' });
+      return;
+    }
+    setBusy(true);
+    vscode.postMessage({ type: 'send', chatId: currentChatId, clientTurnId: turn.id, modelId: turn.modelId, text: turn.text, attachments: turn.attachments, submit: true, steer, retry: Boolean(turn.retry), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode) });
   }
 
   function appendInterruptedPill(reason) {
@@ -2532,52 +4053,28 @@
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => !queueStrip.hidden && updateQueueMaxHeight()).observe(queueStrip);
 
   // ---------- "Getting ready": what a start is waiting on ----------
-  // After a cold start the model list, the usage numbers or a CLI that is updating itself can hold a prompt for a minute. The host
-  // announces a wait that lasts more than a moment (startWaiting); this bud sits above the composer and says what is being
-  // waited for, that the prompt goes out by itself afterwards, and keeps a moving bar so it is clear nothing has frozen.
-  const startWait = document.createElement('div');
-  startWait.className = 'start-wait island-bud';
-  startWait.hidden = true;
-  startWait.setAttribute('role', 'status');
-  startWait.setAttribute('aria-live', 'polite');
-  startWait.innerHTML = '<div class="start-wait-row"><span class="start-wait-spin" aria-hidden="true"></span><b>Getting ready</b><span class="start-wait-what"></span><span class="start-wait-time"></span></div>'
-    + '<div class="start-wait-note"></div><div class="start-wait-bar" role="progressbar" aria-label="Getting ready"><i></i></div>';
-  queueStrip.after(startWait);
-  const startWaitEls = { what: startWait.querySelector('.start-wait-what'), time: startWait.querySelector('.start-wait-time'), note: startWait.querySelector('.start-wait-note'), bar: startWait.querySelector('.start-wait-bar') };
-  let startWaitHide = 0, startWaitClock = 0, startWaitSince = 0;
-  const startWaitFrames = (height) => ({ height: `${height}px`, paddingTop: '', paddingBottom: '', marginTop: '0px', opacity: 1, transform: 'none', overflow: 'hidden' });
-  const startWaitClosed = { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginTop: '-6px', opacity: 0, transform: 'translateY(10px)', overflow: 'hidden' };
-  function tickStartWait() {
-    const seconds = Math.max(0, Math.round((Date.now() - startWaitSince) / 1000));
-    startWaitEls.time.textContent = seconds >= 3 ? `${seconds} s` : '';
-  }
+  // After a cold start the model list, usage, a CLI update or memory can hold a prompt before the turn begins.
+  // The host announces long waits (startWaiting); we show them in the existing pending pill so the UI stays uncluttered.
   function hideStartWait(immediate = false) {
-    clearTimeout(startWaitHide); clearInterval(startWaitClock); startWaitClock = 0;
-    if (startWait.hidden) return;
-    startWait.getAnimations().forEach((animation) => animation.cancel());
-    if (immediate || REDUCED_MOTION.matches) { startWait.hidden = true; return; }
-    const height = startWait.getBoundingClientRect().height;
-    startWait.animate([startWaitFrames(height), startWaitClosed], { duration: 260, easing: DOCK_EASE }).finished.then(() => { startWait.hidden = true; }, () => {});
+    clearTimeout(startWaitHide);
+    if (!startWaitState) return;
+    if (!immediate) {
+      startWaitHide = setTimeout(() => { startWaitState = null; syncPending(); }, 180); // next stage replaces this one without flashing "Thinking"
+      return;
+    }
+    startWaitState = null;
+    syncPending();
   }
   function showStartWait({ stage, label, since, progress }) {
-    if (!stage) { clearTimeout(startWaitHide); startWaitHide = setTimeout(hideStartWait, 180); return; } // the next stage replaces this one without a flicker
+    if (!stage) { hideStartWait(false); return; }
     clearTimeout(startWaitHide);
-    const wasShown = !startWait.hidden;
-    const before = startWait.hidden ? 0 : startWait.getBoundingClientRect().height;
-    startWait.dataset.stage = stage;
-    startWaitEls.what.textContent = label || '';
-    startWaitEls.note.textContent = (turnQueue.length || busy) ? 'Your queued prompts send as soon as this finishes.' : 'Your prompt sends as soon as this finishes.';
-    const determinate = Number.isFinite(progress);
-    startWaitEls.bar.classList.toggle('is-determinate', determinate);
-    if (determinate) { startWaitEls.bar.style.setProperty('--p', String(Math.max(0, Math.min(100, progress * 100)))); startWaitEls.bar.setAttribute('aria-valuenow', String(Math.round(progress * 100))); } else startWaitEls.bar.removeAttribute('aria-valuenow');
-    startWaitSince = since || Date.now();
-    tickStartWait();
-    if (!startWaitClock) startWaitClock = setInterval(tickStartWait, 1000);
-    startWait.getAnimations().forEach((animation) => animation.cancel());
-    startWait.hidden = false;
-    if (REDUCED_MOTION.matches) return;
-    const after = startWait.getBoundingClientRect().height;
-    if (Math.abs(after - before) >= 1 || !wasShown) startWait.animate([before ? startWaitFrames(before) : startWaitClosed, startWaitFrames(after)], { duration: 300, easing: DOCK_EASE });
+    startWaitState = {
+      stage,
+      label: label || '',
+      since: since || Date.now(),
+      progress: Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : null,
+    };
+    syncPending();
   }
 
   // P17-L: hairline icons, no emoji.
@@ -2641,26 +4138,37 @@
     const mids = rows.map((r, i) => tops[i] + heights[i] / 2);
     const gap = rows.length > 1 ? Math.max(0, tops[1] - tops[0] - heights[0]) : 0;
     const last = rows.length - 1;
+    const minDy = tops[0] - tops[from];
+    const maxDy = tops[last] + heights[last] - heights[from] - tops[from];
     const startY = event.clientY;
+    const startScroll = queueStrip.scrollTop;
     const grip = row;
     let engaged = false;
     const chatId = currentChatId;
     const before = rows.map(keyOf);
     let to = from;
+    let lastTo = from;
     let dy = 0;
+    let lastClientY = startY;
+    let autoScrollRaf = 0;
+    let lastFrameAt = 0;
     grip.setPointerCapture(event.pointerId);
-    // A plain click on the text does nothing; the row only lifts once the pointer has really moved.
-    const engage = () => {
-      engaged = true;
-      queueStrip.classList.add('is-sorting');
-      for (const sibling of rows) sibling.classList.remove('is-entering');
-      row.classList.add('is-dragging');
+
+    const syncNumbers = (target) => {
+      rows.forEach((r, i) => {
+        const liveIndex = i === from ? target : (i > from && i <= target ? i - 1 : i < from && i >= target ? i + 1 : i);
+        const label = `#${liveIndex + 1}`, num = r.querySelector('.turn-queue-num');
+        if (num && num.textContent !== label) num.textContent = label;
+        const up = r.querySelector('.is-up'), down = r.querySelector('.is-down');
+        if (up) up.hidden = liveIndex === 0;
+        if (down) down.hidden = liveIndex === last;
+      });
     };
-    const move = (e) => {
-      if (!engaged) { if (Math.abs(e.clientY - startY) < 4) return; engage(); }
-      dy = Math.max(tops[0] - tops[from], Math.min(tops[last] + heights[last] - heights[from] - tops[from], e.clientY - startY));
-      row.style.transform = `translateY(${dy}px)`;
-      // The row takes a slot once its leading edge passes that row's middle, so a tall row can still reach a short one at an end.
+
+    const update = () => {
+      const scrollDelta = queueStrip.scrollTop - startScroll;
+      dy = Math.max(minDy, Math.min(maxDy, (lastClientY - startY) + scrollDelta));
+      row.style.translate = `0 ${dy}px`;
       const top = tops[from] + dy, bottom = top + heights[from];
       to = from;
       rows.forEach((_, i) => {
@@ -2673,20 +4181,105 @@
         const shift = i > from && i <= to ? -step : i < from && i >= to ? step : 0;
         r.style.transform = shift ? `translateY(${shift}px)` : '';
       });
+      if (to !== lastTo) {
+        lastTo = to;
+        syncNumbers(to);
+      }
     };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf) { cancelAnimationFrame(autoScrollRaf); autoScrollRaf = 0; }
+      lastFrameAt = 0;
+    };
+
+    const autoScrollSpeed = () => {
+      const maxScroll = queueStrip.scrollHeight - queueStrip.clientHeight;
+      if (maxScroll <= 0) return 0;
+      const rect = queueStrip.getBoundingClientRect();
+      const edge = Math.min(36, rect.height * 0.25);
+      if (lastClientY < rect.top + edge && queueStrip.scrollTop > 0) {
+        return -Math.min(1.8, (rect.top + edge - lastClientY) / edge) * 420;
+      }
+      if (lastClientY > rect.bottom - edge && queueStrip.scrollTop < maxScroll) {
+        return Math.min(1.8, (lastClientY - (rect.bottom - edge)) / edge) * 420;
+      }
+      return 0;
+    };
+
+    const tickAutoScroll = (now) => {
+      autoScrollRaf = 0;
+      if (!engaged) return;
+      const speed = autoScrollSpeed();
+      if (!speed) { lastFrameAt = 0; return; }
+      const dt = lastFrameAt ? Math.min(0.05, (now - lastFrameAt) / 1000) : 1 / 60;
+      lastFrameAt = now;
+      const prev = queueStrip.scrollTop;
+      queueStrip.scrollTop += speed * dt;
+      if (queueStrip.scrollTop !== prev) update();
+      autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+    };
+
+    const maybeAutoScroll = () => {
+      if (!engaged) return;
+      if (autoScrollSpeed()) {
+        if (!autoScrollRaf) { lastFrameAt = 0; autoScrollRaf = requestAnimationFrame(tickAutoScroll); }
+      } else {
+        stopAutoScroll();
+      }
+    };
+
+    const engage = () => {
+      engaged = true;
+      queueStrip.classList.add('is-sorting');
+      for (const sibling of rows) sibling.classList.remove('is-entering');
+      row.classList.add('is-dragging');
+    };
+
+    const move = (e) => {
+      lastClientY = e.clientY;
+      if (!engaged) { if (Math.abs(e.clientY - startY) < 4) return; engage(); }
+      update();
+      maybeAutoScroll();
+    };
+
+    const onScroll = () => {
+      if (!engaged) engage();
+      update();
+    };
+
+    const onWheel = (e) => {
+      const maxScroll = queueStrip.scrollHeight - queueStrip.clientHeight;
+      if (maxScroll <= 0) return;
+      let delta = e.deltaY;
+      if (e.deltaMode === 1) delta *= 24;
+      else if (e.deltaMode === 2) delta *= queueStrip.clientHeight;
+      if (!delta) return;
+      e.preventDefault();
+      if (!engaged) engage();
+      const prev = queueStrip.scrollTop;
+      queueStrip.scrollTop = Math.max(0, Math.min(maxScroll, prev + delta));
+      if (queueStrip.scrollTop !== prev) update();
+    };
+
     const up = () => {
+      stopAutoScroll();
       grip.removeEventListener('pointermove', move);
       grip.removeEventListener('pointerup', up);
       grip.removeEventListener('pointercancel', up);
+      queueStrip.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', onWheel, { capture: true });
       if (!engaged) return;
       row.classList.remove('is-dragging');
+      row.style.translate = '';
       for (const sibling of rows) sibling.style.transform = '';
       if (chatId !== currentChatId) return;
       const letGoAt = tops[from] + dy;
+      const scrollAfter = queueStrip.scrollTop;
       const order = before.slice();
       order.splice(to, 0, ...order.splice(from, 1));
       applyQueueOrder(order, before);
       renderTurnQueue();
+      queueStrip.scrollTop = scrollAfter;
       const settled = [...queueStrip.querySelectorAll('.turn-queue-item')].find((r) => keyOf(r) === keyOf(row));
       if (settled) {
         settled.style.transition = 'none';
@@ -2700,6 +4293,8 @@
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
     grip.addEventListener('pointercancel', up);
+    queueStrip.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: false, capture: true });
   }
   // The up / down arrows beside a row's number: the same reorder as dragging, one step at a time. The row slides to its new slot
   // (a FLIP, like a dropped drag), and the arrow keeps keyboard focus even though its row is re-inserted.
@@ -2731,23 +4326,48 @@
   }
   // A queued turn's files: a photo (or paperclip) icon plus "3 photos" / "2 files"; narrow rows drop the word (style.css).
   // No thumbnails: at this size they were unreadable and cost decoding work for every row.
-  function queuedFilesBadge(files) {
-    const allPhotos = files.every((file) => file.mime?.startsWith('image/'));
+  function queuedFilesBadge(files, quotes = [], skills = []) {
     const badge = document.createElement('span');
     badge.className = 'turn-queue-files';
-    badge.title = files.map((file) => file.name).join('\n');
-    const icon = document.createElement('span');
-    icon.className = 'turn-queue-files-icon';
-    icon.innerHTML = queueSvg(allPhotos
-      ? '<rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="10.4" cy="6" r="1.1"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/>'
-      : '<path d="M10.5 4.5 5.8 9.2a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5 5a4.2 4.2 0 0 0 6 6l4.2-4.2"/>');
-    const count = document.createElement('span');
-    count.className = 'turn-queue-files-count';
-    const word = document.createElement('span');
-    word.className = 'turn-queue-files-word';
-    word.textContent = allPhotos ? (files.length === 1 ? ' photo' : ' photos') : (files.length === 1 ? ' file' : ' files');
-    count.append(String(files.length), word);
-    badge.append(icon, count);
+    const tips = [];
+    const addPart = (iconHtml, countNum, singular, plural, tip, cls = '') => {
+      const part = document.createElement('span');
+      part.className = `turn-queue-attach-part${cls ? ` ${cls}` : ''}`;
+      const icon = document.createElement('span');
+      icon.className = 'turn-queue-files-icon';
+      icon.innerHTML = iconHtml;
+      const count = document.createElement('span');
+      count.className = 'turn-queue-files-count';
+      const word = document.createElement('span');
+      word.className = 'turn-queue-files-word';
+      word.textContent = countNum === 1 ? ` ${singular}` : ` ${plural}`;
+      count.append(String(countNum), word);
+      part.append(icon, count);
+      if (tip) { part.title = tip; tips.push(tip); }
+      badge.append(part);
+    };
+    if (files.length) {
+      const allPhotos = files.every((file) => file.mime?.startsWith('image/'));
+      addPart(
+        queueSvg(allPhotos
+          ? '<rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="10.4" cy="6" r="1.1"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/>'
+          : '<path d="M10.5 4.5 5.8 9.2a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5 5a4.2 4.2 0 0 0 6 6l4.2-4.2"/>'),
+        files.length,
+        allPhotos ? 'photo' : 'file',
+        allPhotos ? 'photos' : 'files',
+        files.map((file) => file.name).join('\n'),
+      );
+    }
+    if (quotes.length) {
+      const allAudio = quotes.every((q) => q.kind === 'audio');
+      const allCad = quotes.every((q) => q.kind === 'cad');
+      const iconHtml = allAudio ? QUOTE_KIND_META.audio.icon : allCad ? QUOTE_KIND_META.cad.icon : REPLY_ICON;
+      const [sing, plur] = allAudio ? ['clip', 'clips'] : allCad ? ['CAD', 'CAD'] : ['reply', 'replies'];
+      const tip = quotes.map((q) => (q.source ? `${q.source}: ` : '') + q.text.replace(/\s+/g, ' ').slice(0, 120)).join('\n');
+      addPart(iconHtml, quotes.length, sing, plur, tip, 'is-quote');
+    }
+    if (skills.length) addPart(PLUS_ICONS.skill, skills.length, 'skill', 'skills', skills.join('\n'));
+    badge.title = tips.join('\n');
     return badge;
   }
 
@@ -2845,13 +4465,16 @@
     }
     const text = row.querySelector('.turn-queue-text');
     const prompt = (scheduled ? entry.prompt : entry.text) || '';
-    if (text.textContent !== prompt) text.textContent = prompt;
+    const parsedPrompt = extractLeadingQuotes(prompt);
+    const shownPrompt = parsedPrompt.body.trim() || parsedPrompt.quotes[0]?.text || prompt;
+    if (text.textContent !== shownPrompt) text.textContent = shownPrompt;
     if (text.title !== prompt) text.title = prompt;
     const files = entry.files || (scheduled ? (entry.attachments || []).map(file => ({ name: file.name, mime: file.mimeType })) : []);
-    const filesKey = JSON.stringify(files);
+    const quotes = parsedPrompt.quotes;
+    const filesKey = JSON.stringify([files, parsedPrompt.skills, quotes.map((q) => [q.kind, q.source, q.text])]);
     if (row.queueFilesKey !== filesKey) {
       row.querySelector('.turn-queue-files')?.remove();
-      if (files.length) row.insertBefore(queuedFilesBadge(files), row.querySelector(':scope > .turn-queue-controls'));
+      if (files.length || quotes.length || parsedPrompt.skills.length) row.insertBefore(queuedFilesBadge(files, quotes, parsedPrompt.skills), row.querySelector(':scope > .turn-queue-controls'));
       row.queueFilesKey = filesKey;
     }
     if (scheduled) {
@@ -2885,7 +4508,31 @@
   }
 
   const QUEUE_VISIBLE_LIMIT = 7;
+  const QUEUE_CHAT_ROOM = 260; // px of window kept for the chat and the composer when the queue is pulled to full height
+  // A height the user dragged the strip's top edge to is kept in the host (every window, every session). Without one the strip
+  // grows with the queue up to QUEUE_VISIBLE_LIMIT rows; with one it is the strip's cap, whatever the row count.
+  let queueUserHeight = cleanQueueHeight(window.QUEUE_HEIGHT);
+  function cleanQueueHeight(value) {
+    const px = Math.round(Number(value));
+    return Number.isFinite(px) && px >= 40 && px <= 4000 ? px : null;
+  }
+  // Smallest: the first prompt fully visible under the header. Largest: every prompt visible, but never taller than the
+  // window leaves room for (the CSS keeps the same ceiling, so a saved height cannot crowd the chat out on a small window).
+  function queueHeightBounds() {
+    const first = queueStrip.querySelector('.turn-queue-item:not(.turn-queue-skeleton)');
+    if (!first || queueStrip.hidden) return null;
+    const strip = queueStrip.getBoundingClientRect();
+    const padBottom = parseFloat(getComputedStyle(queueStrip).paddingBottom) || 6;
+    const min = Math.ceil(first.getBoundingClientRect().bottom - strip.top + queueStrip.scrollTop + padBottom);
+    const max = Math.max(min, Math.min(queueStrip.scrollHeight, window.innerHeight - QUEUE_CHAT_ROOM));
+    return { min, max };
+  }
   function updateQueueMaxHeight() {
+    queueStrip.classList.toggle('has-user-height', queueUserHeight !== null);
+    if (queueUserHeight !== null) {
+      queueStrip.style.setProperty('--queue-max-h', `${queueUserHeight}px`);
+      return;
+    }
     const rows = queueStrip.querySelectorAll('.turn-queue-item');
     const head = queueStrip.querySelector('.turn-queue-head');
     if (rows.length <= QUEUE_VISIBLE_LIMIT || !head) {
@@ -2895,6 +4542,65 @@
     const padTop = parseFloat(getComputedStyle(queueStrip).paddingTop) || 6;
     const cap = Math.floor(rows[QUEUE_VISIBLE_LIMIT].offsetTop - head.offsetTop + padTop);
     if (cap > 0) queueStrip.style.setProperty('--queue-max-h', `${cap}px`);
+  }
+
+  // ---------- Drag the strip's top edge: up until every prompt shows, down to one prompt ----------
+  const queueGrip = document.createElement('div');
+  queueGrip.className = 'queue-grip';
+  queueGrip.hidden = true;
+  queueGrip.tabIndex = 0;
+  queueGrip.setAttribute('role', 'separator');
+  queueGrip.setAttribute('aria-orientation', 'horizontal');
+  queueGrip.setAttribute('aria-label', 'Queue height');
+  queueGrip.title = 'Drag to resize the queue. Double-click to reset.';
+  queueStrip.after(queueGrip);
+  const queueDock = queueStrip.parentElement;
+  function setQueueHeight(px, { save = false } = {}) {
+    const bounds = queueHeightBounds();
+    queueUserHeight = px === null ? null : bounds ? Math.round(Math.min(bounds.max, Math.max(bounds.min, px))) : cleanQueueHeight(px);
+    if (bounds && queueUserHeight !== null) {
+      queueGrip.setAttribute('aria-valuemin', String(bounds.min));
+      queueGrip.setAttribute('aria-valuemax', String(bounds.max));
+      queueGrip.setAttribute('aria-valuenow', String(queueUserHeight));
+    }
+    updateQueueMaxHeight();
+    if (save) vscode.postMessage({ type: 'setQueueHeight', height: queueUserHeight });
+  }
+  queueGrip.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const bounds = queueHeightBounds();
+    if (!bounds) return;
+    event.preventDefault();
+    queueGrip.setPointerCapture(event.pointerId);
+    queueStrip.getAnimations().forEach((animation) => animation.cancel());
+    queueDock.classList.add('is-queue-resizing');
+    const startY = event.clientY, startHeight = queueStrip.getBoundingClientRect().height;
+    const move = (e) => setQueueHeight(startHeight + startY - e.clientY);
+    const end = () => {
+      queueGrip.removeEventListener('pointermove', move);
+      queueGrip.removeEventListener('pointerup', end);
+      queueGrip.removeEventListener('pointercancel', end);
+      queueDock.classList.remove('is-queue-resizing');
+      setQueueHeight(queueUserHeight ?? startHeight, { save: true });
+    };
+    queueGrip.addEventListener('pointermove', move);
+    queueGrip.addEventListener('pointerup', end);
+    queueGrip.addEventListener('pointercancel', end);
+  });
+  queueGrip.addEventListener('dblclick', () => setQueueHeight(null, { save: true }));
+  queueGrip.addEventListener('keydown', (event) => {
+    const bounds = queueHeightBounds();
+    if (!bounds) return;
+    const now = queueUserHeight ?? Math.round(queueStrip.getBoundingClientRect().height);
+    const next = { ArrowUp: now + 32, ArrowDown: now - 32, Home: bounds.min, End: bounds.max }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setQueueHeight(next, { save: true });
+  });
+  function receiveQueueHeight(raw) {
+    if (queueDock.classList.contains('is-queue-resizing')) return; // this window is the one dragging
+    queueUserHeight = cleanQueueHeight(raw);
+    updateQueueMaxHeight();
   }
 
   // The strip is part of the dock, and the dock's height moves the transcript's bottom edge. Showing, growing or emptying the queue
@@ -2940,6 +4646,7 @@
     const loading = loadingQueueCount();
     const hidden = !(queued.length || scheduled.length || loading);
     if (queueStrip.hidden !== hidden) queueStrip.hidden = hidden;
+    if (queueGrip.hidden !== hidden) queueGrip.hidden = hidden;
     if (queueStrip.dataset.chatId !== (currentChatId || '') || hidden) {
       queueStrip.classList.remove('is-sorting');
       if (queueStrip.childElementCount) queueStrip.replaceChildren();
@@ -2970,12 +4677,12 @@
     const title = head.querySelector('span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const transport = head.querySelector('.queue-transport');
-    const showTransport = queued.length + scheduled.filter(dueNow).length > 0;
+    const showTransport = queued.length > 0 || scheduled.length > 0;
     if (transport.hidden !== !showTransport) transport.hidden = !showTransport;
     if (transport.dataset.paused !== String(queuePaused)) {
       transport.dataset.paused = String(queuePaused);
       transport.innerHTML = queuePaused ? QUEUE_ICONS.play : QUEUE_ICONS.pause;
-      transport.title = queuePaused ? 'Resume queue' : 'Pause queue after the current task';
+      transport.title = queuePaused ? 'Resume queue' : 'Pause queued and scheduled prompts';
       transport.setAttribute('aria-label', queuePaused ? 'Resume queue' : 'Pause queue');
     }
     // Scheduled and queued prompts share a stable list, with distinct ID namespaces.
@@ -3000,39 +4707,52 @@
       }
     });
     for (const row of existing.values()) row.remove();
-    const placed = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
-    placed.forEach((item, i) => {
-      const label = `#${i + 1}`, num = item.querySelector('.turn-queue-num');
-      if (num.textContent !== label) num.textContent = label;
-      const up = item.querySelector('.is-up'), down = item.querySelector('.is-down');
-      if (up.hidden !== (i === 0)) up.hidden = i === 0; // the first prompt can't go up, the last can't go down, a lone one neither
-      if (down.hidden !== (i === placed.length - 1)) down.hidden = i === placed.length - 1;
-    });
+    if (!queueStrip.querySelector('.turn-queue-item.is-dragging')) {
+      const placed = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+      placed.forEach((item, i) => {
+        const label = `#${i + 1}`, num = item.querySelector('.turn-queue-num');
+        if (num.textContent !== label) num.textContent = label;
+        const up = item.querySelector('.is-up'), down = item.querySelector('.is-down');
+        if (up.hidden !== (i === 0)) up.hidden = i === 0;
+        if (down.hidden !== (i === placed.length - 1)) down.hidden = i === placed.length - 1;
+      });
+    }
     updateQueueMaxHeight();
   }
 
   async function sendPrompt({ steer = false } = {}) {
     if (waitingToSend) return;
     const pending = attachments.filter(file => file.pending).map(file => pendingAttachments.get(file.requestId)?.done).filter(Boolean);
+    for (const drop of pendingUriDrops.values()) if (drop.chatId === currentChatId) pending.push(drop.done);
     if (pending.length) {
-      const chatId = currentChatId, text = promptInput.value;
-      const intent = {};
+      const intent = { chatId: currentChatId, text: promptInput.value, editingQueue, pending };
       waitingToSend = intent;
       promptInput.readOnly = true;
-      let results, canceled;
-      try { results = await Promise.all(pending); }
+      let ok = true, canceled;
+      try {
+        while (pending.length && waitingToSend === intent) {
+          const results = await Promise.all(pending.splice(0));
+          if (results.some(result => !result)) ok = false;
+        }
+      }
       finally {
         canceled = waitingToSend !== intent;
         if (!canceled) { waitingToSend = null; promptInput.readOnly = false; }
       }
-      if (canceled || chatId !== currentChatId || text !== promptInput.value || results.some(ok => !ok)) return;
-      return sendPrompt({ steer }); // include any further paste that arrived while waiting
+      if (canceled || !ok || intent.chatId !== currentChatId || intent.editingQueue !== editingQueue || intent.text !== promptInput.value) return;
+      return sendPrompt({ steer });
     }
     if (polishing) return; // the draft is being rewritten; sending now would send the old text
     if (composerEl.classList.contains('is-voice')) return; // dictating: finish or cancel it first
+    consumeSkillShortcut(true);
     let text = promptInput.value.trim();
     if (editingQueue && !steer) { finishQueueEdit({ schedule: scheduleArmed, submit: true }); return; }
-    if (!text) return;
+    if (!text && !selectedSkills.length) return;
+    if (replyQuotes.length && !/^\/(undo|verify|architect|loop|worktree|remote-control|rc|plan|review|hooks|memory|init|agent|tasks|trust)(\s|$)/i.test(text)) {
+      text = formatQuotedPrompt(replyQuotes, text);
+      replyQuotes = [];
+      renderReplyQuotes();
+    }
     // /undo is Clanker's own: the host asks, then puts the last turn's file changes back.
     if (/^\/undo\s*$/i.test(text)) {
       vscode.postMessage({ type: 'undoTurn' });
@@ -3047,6 +4767,30 @@
       if (!command) setAutoVerify(!autoVerify);
       else if (/^(off|none|auto)$/i.test(command)) { vscode.postMessage({ type: 'setVerifyCommand', command: '' }); setAutoVerify(true); }
       else { vscode.postMessage({ type: 'setVerifyCommand', command }); setAutoVerify(true); }
+      promptInput.value = '';
+      closeSlashMenu(); autoGrow(); renderComposerState();
+      return;
+    }
+    const planCmd = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text);
+    if (planCmd) {
+      const arg = (planCmd[1] || '').trim();
+      if (!arg || /^(on|off|toggle)$/i.test(arg)) {
+        setPlanMode(!arg || /^toggle$/i.test(arg) ? !planMode : /^on$/i.test(arg));
+        showToast(planMode ? 'Plan Mode ON — read-only planning before edits.' : 'Plan Mode OFF.');
+        promptInput.value = '';
+        closeSlashMenu(); autoGrow(); renderComposerState();
+        return;
+      }
+      setPlanMode(true);
+      text = arg;
+    }
+    const panelSlash = /^\/(review|hooks|memory|init|agent|tasks|trust)(?:\s+([\s\S]*))?$/i.exec(text);
+    if (panelSlash) {
+      const cmd = panelSlash[1].toLowerCase();
+      const args = panelSlash[2] || '';
+      const msg = { type: `${cmd}Command`, args };
+      if (cmd === 'review') msg.modelId = pendingModelId || activeModelId;
+      vscode.postMessage(msg);
       promptInput.value = '';
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
@@ -3079,8 +4823,10 @@
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
     }
-    flushVoiceDraft(text);
-    const turn = { id: crypto.randomUUID(), text, modelId: pendingModelId || activeModelId, attachments: attachments.map((attachment) => attachment.path), files: attachments.slice(), verify: autoVerify, pipeline };
+    text = withSkillLines(text, selectedSkills);
+    selectedSkills = [];
+    flushVoiceDraft();
+    const turn = { id: crypto.randomUUID(), text, modelId: pendingModelId || activeModelId, attachments: attachments.map((attachment) => attachment.path), files: attachments.slice(), verify: autoVerify, pipeline, planMode };
     if (editingQueue) {
       dropQueueEdit();
       if (!scheduleArmed) { scheduleChoice = null; scheduleTimer.clear(); if (!composerDraft) refreshScheduleDefault(); }
@@ -3090,7 +4836,7 @@
       scheduleChoice = null;
       scheduleTimer.clear(); // the pick was for this prompt; the next one starts from the default again
       refreshScheduleDefault(); // stays on while the model is out of usage, so the next prompt queues too
-    } else if ((busy || turnQueue.length || hasPausedDue()) && !steer) {
+    } else if ((busy || turnQueue.length || hasScheduledPending()) && !steer) {
       turnQueue.push(turn);
       queueAction('queueTurn', { turn });
       renderTurnQueue();
@@ -3106,8 +4852,11 @@
     if (composerDraft) {
       promptInput.value = composerDraft.text;
       attachments = composerDraft.files;
+      selectedSkills = composerDraft.skills || [];
+      replyQuotes = composerDraft.quotes ? composerDraft.quotes.slice() : [];
       selectModel(composerDraft.modelId);
       composerDraft = null;
+      renderReplyQuotes({ syncEdit: false });
       renderAttachments();
     }
     closeSlashMenu();
@@ -3121,12 +4870,58 @@
   stopBtn.addEventListener('click', () => { stopTurn(); promptInput.focus(); });
   scheduleBtn.addEventListener('click', renderComposerState);
   promptInput.addEventListener('input', renderComposerState);
-  promptInput.addEventListener('input', () => saveQueueEdit());
+  promptInput.addEventListener('input', event => saveQueueEdit(false, { dropId: event.detail?.dropId }));
+
+  let lastEscAt = 0;
+  function triggerCheckpointRewind() {
+    const groups = [...transcriptEl.querySelectorAll('[data-user-index]')];
+    const latest = groups.pop();
+    if (!latest) return false;
+    const index = Number(latest.dataset.userIndex);
+    if (!Number.isFinite(index)) return false;
+    vscode.postMessage({ type: 'revertToMessage', index });
+    return true;
+  }
+  function backgroundActiveShell() {
+    const running = [...transcriptEl.querySelectorAll('.tool-card.tool-shell.is-running')].pop();
+    if (!running) return false;
+    const info = toolInfo.get(running);
+    if (!info?.command) return false;
+    vscode.postMessage({ type: 'backgroundShellTool', command: info.command, toolId: running.dataset.toolId || '' });
+    return true;
+  }
 
   promptInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      setPlanMode(!planMode);
+      showToast(planMode ? 'Plan Mode ON' : 'Plan Mode OFF');
+      return;
+    }
+    if (event.key === 'Escape' && !promptInput.value && !busy && !document.querySelector('.island-menu.is-open, .fs-modal:not([hidden])')) {
+      const now = Date.now();
+      if (now - lastEscAt <= 450) {
+        lastEscAt = 0;
+        if (triggerCheckpointRewind()) event.preventDefault();
+        return;
+      }
+      lastEscAt = now;
+      return;
+    }
+    if (event.key === 'Backspace' && !promptInput.value && replyQuotes.length) {
+      event.preventDefault();
+      replyQuotes.pop();
+      renderReplyQuotes();
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       sendPrompt({ steer: event.ctrlKey || event.metaKey });
+    }
+  });
+  window.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'b') {
+      if (backgroundActiveShell()) event.preventDefault();
     }
   });
 
@@ -3218,7 +5013,11 @@
     const from = promptInput.offsetHeight;
     promptInput.focus();
     promptInput.select();
+    // Polish's rewrite is not a user correction; the polished text becomes what later fixes are measured against.
+    voiceInserting = true;
     if (!document.execCommand('insertText', false, text)) promptInput.value = text; // execCommand keeps the native undo stack
+    voiceInserting = false;
+    voiceSource = text;
     autoGrow(); renderComposerState();
     promptInput.setSelectionRange(promptInput.value.length, promptInput.value.length);
     animateComposerHeight(from);
@@ -3246,8 +5045,8 @@
   const WAVE_MIN = 3; // px: a resting dot
   const WAVE_MAX = 28; // px: the loudest centre bar
   const WAVE_DASH = 6; // px: a closed-shutter dash while the microphone opens (the bar lying on its side)
-  const WAVE_TURN_MS = 380; // one bar's quarter turn, from horizontal to upright
-  const WAVE_STAGGER_MS = 170; // the turn travels from the centre to the edges
+  const WAVE_TURN_MS = 160; // one bar's quarter turn, from horizontal to upright
+  const WAVE_STAGGER_MS = 70; // the turn travels from the centre to the edges
   const WAVE_HANDOVER_MS = WAVE_TURN_MS + WAVE_STAGGER_MS; // closed dashes -> live meter
   const VOICE_SPEECH = 0.12; // a level above this is speech, not room noise
   const VOICE_MIN_SPEECH_MS = 300; // a cough does not arm the auto-stop
@@ -3262,7 +5061,9 @@
   let lastVolumeAt = 0;
   let voiceStopSent = false; // the auto-stop fires once per recording
   let voiceHold = false; // started by the hold-to-talk hotkey: no auto-stop, the release ends it
-  let lastVoiceDraft = null; // { original, raw }: what the transcript said, to learn from the user's fixes
+  let lastVoiceDraft = null; // Original spelling and the surrounding text that anchors the replacement.
+  // Text dictation or Polish wrote into this draft. Only words from it can be learned; typed or pasted words never are.
+  let voiceSource = '';
   let voiceEditTimer;
   let voiceEditRequest = 0;
   let voiceEditSnapshot = null;
@@ -3288,9 +5089,10 @@
     voiceDictionaryBud.replaceChildren();
     voiceDictionaryBud.hidden = true;
   }
-  function checkVoiceCorrections(edited = promptInput.value) {
+  function checkVoiceCorrections() {
     clearTimeout(voiceEditTimer);
-    if (!lastVoiceDraft || !edited.trim()) return;
+    const edited = promptInput.value;
+    if (!lastVoiceDraft?.ready || !edited.trim()) return;
     // Text outside the dictated region (before prefix or after suffix) is excluded from learning.
     if (!edited.startsWith(lastVoiceDraft.prefix)) return;
     const suffix = lastVoiceDraft.suffix || '';
@@ -3298,7 +5100,7 @@
     const editedEnd = suffix ? edited.length - suffix.length : edited.length;
     if (editedEnd < lastVoiceDraft.prefix.length) return;
     resetVoiceCorrections(true);
-    voiceEditSnapshot = { original: lastVoiceDraft.original, edited: edited.slice(lastVoiceDraft.prefix.length, editedEnd) };
+    voiceEditSnapshot = { original: lastVoiceDraft.original, edited: edited.slice(lastVoiceDraft.prefix.length, editedEnd), source: voiceSource };
     vscode.postMessage({ type: 'voiceDraftEdited', ...voiceEditSnapshot, requestId: ++voiceEditRequest });
   }
   function showVoiceCorrections(terms) {
@@ -3363,20 +5165,18 @@
     voiceDictionaryBud.hidden = !voiceDictionaryBud.childElementCount;
   }
   const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
-  // The meter was redrawn on every display frame: 31 bars restyled (height forces a layout) and a custom property written on
-  // the whole composer, which repainted its blurred glow. That was the dictation lag. Now it draws at most ~30 times a second,
-  // and only what changed: a quiet room costs nothing once the bars have settled.
-  const WAVE_FRAME_MS = 30;
+  // Driven at native display refresh (60/120/144 Hz) using compositor-only transform/opacity writes (no layout reflow).
   const WAVE_LEVEL_STEPS = 40; // --mic-level moves in 1/40 steps; a finer change is not visible
   const waveDrawn = new Array(WAVE_BARS).fill(''); // what each bar was last given, so an unchanged bar is not touched
-  let waveDrawnAt = 0;
+  let waveLastAt = 0;
   let waveLevelDrawn = -1;
   function waveStep(now) {
     waveFrame = requestAnimationFrame(waveStep);
-    if (now - waveDrawnAt < WAVE_FRAME_MS) return;
-    waveDrawnAt = now;
+    const dt = waveLastAt ? Math.min(50, Math.max(1, now - waveLastAt)) : 16.67;
+    waveLastAt = now;
     const target = now - micLevelAt < 300 ? micLevel : 0;
-    waveLevel += (target - waveLevel) * (target > waveLevel ? 0.35 : 0.1);
+    const tau = target > waveLevel ? 28 : 110; // framerate-independent smoothing: quick attack, smooth decay
+    waveLevel += (target - waveLevel) * (1 - Math.exp(-dt / tau));
     const t = now / 1000;
     const mid = (WAVE_BARS - 1) / 2;
     // Loading: the bars lie on their side as one flat dashed line, a shut shutter, and a soft glint travels along it. It is
@@ -3394,14 +5194,14 @@
       const s = Math.min(1, waveLevel * swell * 1.15);
       const meter = WAVE_MIN + (WAVE_MAX - WAVE_MIN) * s;
       const shut = 0.34 + 0.3 * Math.exp(-((((i / (WAVE_BARS - 1)) - glint) / 0.12) ** 2));
-      const height = `${(WAVE_DASH + (meter - WAVE_DASH) * settle).toFixed(1)}px`;
-      const transform = turn < 1 ? `rotate(${(90 * (1 - turn)).toFixed(1)}deg)` : '';
+      const scaleY = ((WAVE_DASH + (meter - WAVE_DASH) * settle) / WAVE_MAX).toFixed(4);
+      const transform = turn < 1 ? `rotate(${(90 * (1 - turn)).toFixed(1)}deg) scaleY(${scaleY})` : `scaleY(${scaleY})`;
       const opacity = (shut + (0.3 + 0.7 * s - shut) * settle).toFixed(2);
-      const drawn = `${height}|${transform}|${opacity}`;
+      const drawn = `${transform}|${opacity}`;
       if (waveDrawn[i] === drawn) continue;
       waveDrawn[i] = drawn;
       const style = waveBars[i].style;
-      style.height = height; style.transform = transform; style.opacity = opacity;
+      style.transform = transform; style.opacity = opacity;
     }
     const level = Math.round(waveLevel * WAVE_LEVEL_STEPS) / WAVE_LEVEL_STEPS;
     if (level !== waveLevelDrawn) {
@@ -3451,18 +5251,19 @@
     if (starting || recording) {
       voiceOverlay.hidden = false;
       micLevelAt = 0; micLevel = 0; speechMs = 0; lastSpeechAt = 0; lastVolumeAt = 0; voiceStopSent = false;
-      if (starting) { waveLevel = 0; waveLiveAt = 0; waveDrawn.fill(''); waveLevelDrawn = -1; } // the bars may have been cleared since the last recording
+      if (starting) { waveLevel = 0; waveLiveAt = 0; waveLastAt = 0; waveDrawn.fill(''); waveLevelDrawn = -1; } // the bars may have been cleared since the last recording
       else if (!waveLiveAt) waveLiveAt = performance.now(); // the closed dashes open into the live meter from here
       // One loop serves both: opening the microphone and listening are the same animation, one fading into the other.
-      if (!REDUCED_MOTION.matches && !waveRunning) { waveRunning = true; waveFrame = requestAnimationFrame(waveStep); }
+      if (!REDUCED_MOTION.matches && !waveRunning) { waveRunning = true; waveLastAt = 0; waveFrame = requestAnimationFrame(waveStep); }
     } else {
       waveRunning = false;
       waveLiveAt = 0;
+      waveLastAt = 0;
       cancelAnimationFrame(waveFrame);
       micBtn.style.removeProperty('--mic-level');
       composerEl.style.removeProperty('--mic-level');
     }
-    if (processing) { waveDrawn.fill(''); waveBars.forEach((bar) => { bar.style.opacity = ''; bar.style.height = ''; bar.style.transform = ''; }); } // CSS collapses them to the 4px baseline
+    if (processing) { waveDrawn.fill(''); waveBars.forEach((bar) => { bar.style.opacity = ''; bar.style.transform = ''; }); } // CSS collapses them to the 4px baseline
     // Written text stays visible: the meter and then the ghost lines take a row under it .
     if (starting || recording || processing) { clearTimeout(voiceRowTimer); openVoiceRow(); }
     composerEl.classList.toggle('is-voice', starting || recording || processing);
@@ -3552,19 +5353,63 @@
     };
   }
   // Sending ends edit monitoring; detected corrections retain their visible cancel window.
-  function flushVoiceDraft(sent) {
+  function flushVoiceDraft() {
     if (!lastVoiceDraft) return;
-    if (sent) checkVoiceCorrections(sent);
+    if (lastVoiceDraft.ready && promptInput.value.trim()) checkVoiceCorrections();
     else resetVoiceCorrections();
     lastVoiceDraft = null;
+    voiceSource = '';
   }
-  promptInput.addEventListener('input', (event) => {
-    if (voiceInserting) return; // the dictation landing is not an edit of it
+  let beforeCorrection = null;
+  promptInput.addEventListener('beforeinput', event => {
+    beforeCorrection = !voiceInserting && event.isTrusted ? {
+      value: promptInput.value, start: promptInput.selectionStart, end: promptInput.selectionEnd,
+    } : null;
+  });
+  promptInput.addEventListener('input', event => {
+    const before = beforeCorrection;
+    beforeCorrection = null;
+    if (voiceInserting) return;
     rememberVoiceCursor();
-    resetVoiceCorrections(!!promptInput.value.trim());
-    // Ctrl+Z / Ctrl+Y over a dictation is not a correction either; learning from it would read "everything deleted".
-    if (!promptInput.value.trim() || event.inputType === 'historyUndo' || event.inputType === 'historyRedo') { lastVoiceDraft = null; resetVoiceCorrections(); }
-    if (lastVoiceDraft) voiceEditTimer = setTimeout(() => checkVoiceCorrections(), 700);
+    if (!promptInput.value.trim()) voiceSource = '';
+    if (!before || !event.isTrusted || /^history/.test(event.inputType)) {
+      lastVoiceDraft = null;
+      resetVoiceCorrections();
+      return;
+    }
+    const value = promptInput.value;
+    const deleting = event.inputType.startsWith('delete');
+    const start = deleting ? promptInput.selectionStart : before.start;
+    const end = deleting ? start + before.value.length - value.length : before.end;
+    const removed = before.value.slice(start, end);
+    const inside = lastVoiceDraft && before.value.startsWith(lastVoiceDraft.prefix) && before.value.endsWith(lastVoiceDraft.suffix)
+      && start >= lastVoiceDraft.prefix.length && end <= before.value.length - lastVoiceDraft.suffix.length;
+    if (removed && (!inside || !lastVoiceDraft.edited)) {
+      // Widen to whole space-separated tokens: an edit inside a pasted link keeps the full link, which is never learned.
+      const prefix = before.value.slice(0, start).replace(/\S+$/u, '');
+      const suffix = before.value.slice(end).replace(/^\S+/u, '');
+      // Preserve the dictated span when an editor replaces the whole textarea in one input.
+      if (!lastVoiceDraft || !before.value.startsWith(lastVoiceDraft.prefix) || !value.startsWith(lastVoiceDraft.prefix)
+        || !value.endsWith(lastVoiceDraft.suffix) || start !== 0 || end !== before.value.length) {
+        lastVoiceDraft = { original: before.value.slice(prefix.length, before.value.length - suffix.length), prefix, suffix };
+      }
+      lastVoiceDraft.edited = true;
+    } else if (!inside) {
+      lastVoiceDraft = null;
+    }
+    if (lastVoiceDraft?.edited) {
+      if (deleting) {
+        lastVoiceDraft.ready = false;
+        lastVoiceDraft.gap = promptInput.selectionStart;
+      } else if (removed || lastVoiceDraft.ready || start === lastVoiceDraft.gap) {
+        lastVoiceDraft.ready = true;
+      } else {
+        lastVoiceDraft = null;
+      }
+    }
+    resetVoiceCorrections(!!value.trim());
+    if (deleting) showVoiceCorrections([]);
+    if (lastVoiceDraft?.ready && value.trim()) voiceEditTimer = setTimeout(() => checkVoiceCorrections(), 700);
   });
 
   // The pill is the way back to the prompts: it jumps to the chat holding the next one to go out;
@@ -3592,7 +5437,7 @@
     if (project) return project;
     const logo = document.createElement('span');
     logo.className = 'sched-pill-agent';
-    logo.innerHTML = AGENT_ICONS[agent] || '';
+    logo.innerHTML = iconFor(agent);
     return logo;
   }
   /** Fills the card. Rebuilt when the set of chats changes; otherwise only the countdowns move. */
@@ -3703,71 +5548,206 @@
     return s.replace(SAFE_TAGS, '<$1$2>').replace(COLOR_SPAN, '<span style="color:$1">').replace(/&lt;\/span&gt;/gi, '</span>');
   }
 
-  // P17-P: file references become badges: type icon, basename, full path on hover, click opens at the line.
-  const FILE_REF = /^(?:file:\/\/\/?)?([^<>"|?*\r\n]+\.([a-z][a-z0-9]{0,7}))(?:#L?(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/i;
+  // P17-P: file & folder references become badges: type icon, basename, full path on hover, click opens at the line.
+  const FILE_REF = /^([^<>"|?*\r\n]+\.([a-z][a-z0-9_+-]{0,15}))(?:#L?(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/i;
+  const LINE_SUFFIX_RE = /(?:#L?(\d+)(?:-L?\d+)?|:(\d+)(?:[:-]\d+)?)$/i;
+  const EXTENSIONLESS_FILE = /(?:^|[\\/])(Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Jenkinsfile|Vagrantfile|Gemfile|Rakefile|Brewfile|Procfile|Caddyfile|CMakeLists|LICENSE|LICENCE|README|CHANGELOG|AUTHORS|NOTICE|COPYING|BUILD|WORKSPACE|OWNERS|CODEOWNERS)$/i;
+  const DOTFILE_RE = /(?:^|[\\/])(\.(?:env(?:\.[\w.-]+)?|gitignore|gitattributes|gitmodules|editorconfig|dockerignore|npmignore|npmrc|nvmrc|eslintrc(?:\.[\w.-]+)?|prettierrc(?:\.[\w.-]+)?|babelrc|browserslistrc|htaccess|bashrc|zshrc|profile|clang-format|clang-tidy|flake8|pylintrc|python-version|node-version|tool-versions))$/i;
+  const CODE_IDENT_COLLISION = /^(?:console\.log|process\.env|res\.json|req\.json|req\.body|window\.[a-z]+|document\.[a-z]+|import\.meta|module\.exports|object\.keys|array\.from)$/i;
+  // Strip file:// while preserving a leading '/' on POSIX paths (/home/...) and removing it only before Windows drives (C:/...).
+  function stripFileUri(ref) {
+    let s = String(ref || '').trim();
+    const hadScheme = /^file:\/\//i.test(s);
+    if (hadScheme) {
+      s = s.replace(/^file:\/\/(?:localhost)?/i, '');
+      if (s.startsWith('/')) s = s.replace(/^\/+/, '/');
+    }
+    try { s = decodeURIComponent(s); } catch { /* keep as written */ }
+    if (hadScheme && /^\/[a-z]:/i.test(s)) s = s.slice(1);
+    return s;
+  }
   const fileSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const FOLDER_ICON = fileSvg('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.3 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>');
   const FILE_ICONS = {
     doc: fileSvg('<path d="M9.5 1.75H4.25a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V4.75z"/><path d="M9.5 1.75v3h3M5.5 8.5h5M5.5 11h3.5"/>'),
     code: fileSvg('<path d="M9.5 1.75H4.25a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V4.75z"/><path d="M9.5 1.75v3h3M6.75 8 5.5 9.5l1.25 1.5M9.25 8l1.25 1.5-1.25 1.5"/>'),
     image: fileSvg('<rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5"/><circle cx="6" cy="6.5" r="1.1"/><path d="m13.75 10.5-3.5-3.25-6.5 6"/>'),
+    audio: fileSvg('<path d="M3 6.25h2.5L9 3.25v9.5l-3.5-3H3z"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5M13.25 4a5.5 5.5 0 0 1 0 8"/>'),
+    video: fileSvg('<rect x="2" y="3.25" width="12" height="9.5" rx="1.5"/><path d="m6.75 6 3.5 2-3.5 2z" fill="currentColor" stroke="none"/>'),
+    archive: fileSvg('<rect x="2.5" y="2.75" width="11" height="10.5" rx="1.5"/><path d="M2.5 6.25h11M7.5 6.25v2.25M8.5 8.5v2.25"/>'),
+    cad: fileSvg('<path d="M8 2.1 13.4 5.2v5.6L8 13.9 2.6 10.8V5.2z"/><path d="M2.6 5.2 8 8.3l5.4-3.1M8 8.3v5.6"/>'),
+    folder: FOLDER_ICON,
   };
+  const CHAT_IMAGE_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico']);
   // Which FILE_ICONS glyph an extension gets; anything unlisted is a plain doc.
   const FILE_KIND = Object.fromEntries([
-    ...['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'astro', 'css', 'scss', 'html', 'htm', 'json', 'py', 'ps1', 'sh', 'bash', 'yml', 'yaml', 'toml'].map((ext) => [ext, 'code']),
-    ...['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif'].map((ext) => [ext, 'image']),
+    ...['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'astro', 'css', 'scss', 'sass', 'less', 'html', 'htm', 'json', 'jsonc', 'jsonl', 'py', 'ps1', 'psm1', 'psd1', 'sh', 'bash', 'zsh', 'fish', 'bat', 'cmd', 'yml', 'yaml', 'toml', 'rs', 'go', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hxx', 'java', 'kt', 'kts', 'swift', 'rb', 'php', 'sql', 'xml', 'vue', 'svelte', 'qml', 'qrc', 'ui', 'cmake', 'mk', 'gradle', 'dart', 'zig', 'nim', 'lua', 'r', 'ipynb', 'proto', 'graphql', 'gql', 'prisma', 'tf', 'hcl', 'nix', 'glsl', 'wgsl', 'hlsl', 'cs', 'fs', 'vb', 'ex', 'exs', 'erl', 'hs', 'ml', 'clj', 'scala', 'groovy', 'pl', 'awk', 'sed', 'ini', 'cfg', 'conf', 'service', 'socket', 'timer', 'desktop', 'rules', 'gitignore', 'gitattributes', 'gitmodules', 'editorconfig', 'dockerignore', 'npmrc', 'nvmrc', 'eslintrc', 'prettierrc', 'makefile', 'gnumakefile', 'dockerfile', 'containerfile', 'justfile', 'env'].map((ext) => [ext, 'code']),
+    ...[...CHAT_IMAGE_EXTS, 'tif', 'tiff', 'heic', 'psd'].map((ext) => [ext, 'image']),
+    ...['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma', 'aiff'].map((ext) => [ext, 'audio']),
+    ...['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'ogv'].map((ext) => [ext, 'video']),
+    ...['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'deb', 'rpm', 'dmg', 'apk', 'vsix', 'iso'].map((ext) => [ext, 'archive']),
+    ...['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos'].map((ext) => [ext, 'cad']),
+    ['dir', 'folder'],
   ]);
   const KNOWN_FILE_EXTENSIONS = new Set([
-    'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'astro', 'css', 'scss', 'html', 'htm',
-    'json', 'py', 'ps1', 'sh', 'bash', 'yml', 'yaml', 'md', 'txt', 'toml', 'env',
-    'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'pdf'
+    ...Object.keys(FILE_KIND),
+    'md', 'markdown', 'mdx', 'txt', 'log', 'tex', 'bib', 'rst', 'adoc', 'org', 'csv', 'tsv',
+    'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'odt', 'ods', 'odp', 'rtf', 'epub',
+    'sqlite', 'db', 'lock', 'map', 'patch', 'diff', 'wasm', 'so', 'dll', 'dylib', 'exe', 'msi',
+    'ics',
+    'ttf', 'otf', 'woff', 'woff2', 'stl', 'obj', 'glb', 'gltf', '3mf', 'ply', 'off', 'amf', 'step', 'stp', 'igs', 'iges', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'plist', 'sln', 'csproj', 'pbtxt',
   ]);
-  const CHAT_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif']);
   const CHAT_IMAGE_CAP = 4; // sweet spot: 1 featured, 2 side-by-side before/after, or up to 2x2 grid; extra fold behind a pill
   const STANDALONE_IMAGE_RE = /^\s*!\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|([^\r\n)]+))\)\s*$/;
   // Dotenv files (.env, .env.local, .env.production) have no real extension, so they get their own test.
   const ENV_FILE = /(?:^|[\\/])\.env(?:\.[\w-]+)*$/i;
   function parseLocalImageRef(ref) {
     if (!ref || /^(https?|mailto):/i.test(ref)) return null;
-    const match = FILE_REF.exec(ref);
+    const match = FILE_REF.exec(stripFileUri(ref));
     if (!match) return null;
-    let file = match[1];
-    try { file = decodeURIComponent(file); } catch { /* keep as written */ }
+    const file = match[1];
     if (!file || file.includes('\u0000')) return null;
     const ext = match[2].toLowerCase();
     if (!CHAT_IMAGE_EXTS.has(ext)) return null;
     return { file, ext, base: file.split(/[\\/]/).pop() || file };
   }
   const normImageKey = (file) => String(file || '').replaceAll('\\', '/').replace(/\/+/g, '/').trim();
+  const canMarkupChatImage = (ext) => /^(?:png|jpe?g|webp|avif|bmp)$/i.test(String(ext || ''));
+  const IMAGE_SKEL_ICON = '<svg class="chat-image-skel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="M21 15.5 16.5 11 9.5 18"/><path d="M12.5 15 10 12.5 4.5 18"/></svg>';
   function chatImageCardHtml({ file, ext, label, explicit }) {
     const shown = label || file.split(/[\\/]/).pop() || file;
-    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}"${explicit ? '' : ' hidden'}><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true"></span></button></figure>`;
+    const markBtn = canMarkupChatImage(ext)
+      ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
+      : '';
+    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
   }
-  function fileBadge(ref, label) {
-    const match = ENV_FILE.test(ref) ? [ref, ref.replace(/^file:\/\/\/?/i, ''), 'env'] : FILE_REF.exec(ref);
-    if (!match || /^(https?|mailto):/i.test(ref)) return null;
-    let file = match[1];
-    try { file = decodeURIComponent(file); } catch { /* keep as written */ }
-    if (file.includes('\u0000')) return null;
-    const ext = match[2].toLowerCase();
-    if (!KNOWN_FILE_EXTENSIONS.has(ext)) return null;
-    const line = match[3] || match[4] || '';
-    const base = file.split(/[\\/]/).pop();
+  function fileBadge(ref, label, { explicit = false } = {}) {
+    if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
+    const hadScheme = /^file:\/\//i.test(String(ref).trim());
+    const cleaned = stripFileUri(ref);
+    if (!cleaned || cleaned.includes('\u0000') || /[\r\n<>"|?*]/.test(cleaned)) return null;
+    const lineMatch = LINE_SUFFIX_RE.exec(cleaned);
+    const line = lineMatch ? (lineMatch[1] || lineMatch[2] || '') : '';
+    const file = lineMatch ? cleaned.slice(0, lineMatch.index) : cleaned;
+    if (!file) return null;
+    // Folder links (explicit trailing slash, e.g. `pressmatch-gui/hud-c/` or `docs/`).
+    if (/[\\/]$/.test(file) && file.length > 1) {
+      const trimmed = file.replace(/[\\/]+$/, '');
+      const base = `${trimmed.split(/[\\/]/).pop() || trimmed}/`;
+      const shown = file.replace(/^\/?[a-z]:\//i, '');
+      return `<button type="button" class="file-badge is-folder" data-ext="dir" data-dir="1" data-path="${escapeHtml(file)}" data-line="" title="${escapeHtml(`Open folder: ${shown}`)}">${FILE_ICONS.folder}<span>${escapeHtml(label || base)}</span></button>`;
+    }
+    let ext = '';
+    if (ENV_FILE.test(file)) ext = 'env';
+    else if (DOTFILE_RE.test(file)) ext = file.split(/[\\/]/).pop().slice(1).split('.')[0].toLowerCase();
+    else if (EXTENSIONLESS_FILE.test(file)) ext = file.split(/[\\/]/).pop().toLowerCase();
+    else {
+      const m = FILE_REF.exec(file);
+      if (m) ext = m[2].toLowerCase();
+    }
+    if (!explicit && !hadScheme) {
+      if (!ext || (!KNOWN_FILE_EXTENSIONS.has(ext) && !DOTFILE_RE.test(file) && !EXTENSIONLESS_FILE.test(file))) return null;
+    }
+    const base = file.split(/[\\/]/).pop() || file;
     const shown = file.replace(/^\/?[a-z]:\//i, '');
     const browser = /^html?$/.test(ext) && !line;
-    return `<button type="button" class="file-badge" data-ext="${escapeHtml(ext)}" data-path="${escapeHtml(file)}" data-line="${line}" title="${escapeHtml((ext === 'pdf' ? 'Open in editor: ' : browser ? 'Open in browser: ' : '') + shown + (line ? `:${line}` : ''))}">${FILE_ICONS[FILE_KIND[ext] || 'doc']}<span>${escapeHtml(label || base)}${line ? `<small>:${line}</small>` : ''}</span></button>`;
+    const calendar = ext === 'ics' && !line;
+    const kind = FILE_KIND[ext] || 'doc';
+    const action = !line && CHAT_IMAGE_EXTS.has(ext) ? 'Preview: ' : ext === 'pdf' ? 'Open in editor: ' : browser ? 'Open in browser: ' : calendar ? 'Open in calendar: ' : '';
+    return `<button type="button" class="file-badge" data-ext="${escapeHtml(ext)}" data-kind="${escapeHtml(kind)}" data-path="${escapeHtml(file)}" data-line="${line}" title="${escapeHtml(action + shown + (line ? `:${line}` : ''))}">${FILE_ICONS[kind]}<span>${escapeHtml(label || base)}${line ? `<small>:${line}</small>` : ''}</span></button>`;
   }
-  function openChatImageCard(card) {
-    const path = card?.dataset.path;
-    if (!path) return;
-    const open = (reply) => {
-      if (!reply || reply.error || !reply.uri) { showToast(`${reply?.error || 'Could not preview image'}: ${baseName(path)}`, { error: true }); return; }
-      const label = card.dataset.label || reply.name || baseName(path);
-      openLightbox(reply.uri, label, false, { uri: reply.uri, name: reply.name || baseName(path), path: reply.path || path }, null, { openPath: reply.path || path });
+  function openChatImageMarkup(path, label, previewReply = null, initialView) {
+    if (!path || !window.attachmentMarkup) return;
+    const launch = (reply) => {
+      if (!reply || reply.error || !reply.uri) { showToast(`${reply?.error || 'Could not open image for markup'}: ${baseName(path)}`, { error: true }); return; }
+      const shown = label || reply.name || baseName(path);
+      void window.attachmentMarkup.open({
+        initialView, src: reply.uri,
+        name: shown,
+        items: [],
+        confirmLabel: 'Attach to Message',
+        onDone: ({ dataUrl, markup }) => {
+          if (!dataUrl || !markup?.items?.length) return;
+          vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: reply.path || path, data: dataUrl, markup, source: 'chat' });
+          promptInput.focus();
+        },
+        onCancel: (reason) => { if (reason) showToast(reason, { error: true }); },
+      });
     };
-    if (card._preview) { open(card._preview); return; }
-    void loadPreview(path).then(open);
+    if (previewReply) { launch(previewReply); return; }
+    void loadPreview(path).then(launch);
+  }
+  function attachmentPreviewStatus(text) {
+    const status = document.createElement('div');
+    status.className = 'image-lightbox-status';
+    status.setAttribute('role', 'status');
+    status.textContent = text;
+    return { element: status };
+  }
+  function chatAttachmentPreview(item, reply) {
+    const { file, ext, label } = item;
+    const attachment = { ...reply, path: reply?.path || file, name: reply?.name || baseName(file) };
+    const options = { openPath: attachment.path };
+    if (attachment.uri && reply.kind !== 'cad' && (reply.kind === 'image' || attachment.mime?.startsWith('image/') || CHAT_IMAGE_EXTS.has(ext))) {
+      if (canMarkupChatImage(ext) && window.attachmentMarkup) options.markup = view => openChatImageMarkup(file, label, reply, view);
+      return [attachment.uri, label, false, attachment, null, options];
+    }
+    if (attachment.uri && (reply.kind === 'pdf' || ext === 'pdf') && window.attachmentPdf?.viewer) {
+      return [attachment.uri, label, true, attachment, null, options];
+    }
+    const viewer = window.attachmentDocs?.viewer(attachment, label, window.inlineMedia?.formatBytes || formatSize, loadPreview);
+    if (viewer) return [attachment.uri, label, false, attachment, null, { ...options, viewer }];
+
+    const status = attachmentPreviewStatus(reply?.loading ? 'Loading preview…' : reply?.error || 'Preview unavailable');
+    return ['', label, false, attachment, null, { ...options, viewer: status, noDownload: true }];
+  }
+
+  function openChatAttachmentGallery(card, reply) {
+    const { path: file, ext, label } = card.dataset;
+    if (!file) return;
+    const origin = { file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview };
+    const body = card.closest('.msg-assistant')?.querySelector('.msg-body');
+    const items = [];
+    const seen = new Set();
+    const originKey = normImageKey(file);
+    const add = (item) => {
+      const key = normImageKey(item.file);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      items.push(key === originKey ? origin : item);
+    };
+    if (body) {
+      // Match the transcript: explicit images, the image gallery, the media shelf, then other file links.
+      for (const image of body.querySelectorAll('.chat-image-card')) {
+        add({ file: image.dataset.path, ext: image.dataset.ext, label: image.dataset.label, reply: image._preview });
+      }
+      const links = [...body.querySelectorAll('.file-badge:not([data-dir])')].filter(badge => !Number(badge.dataset.line)).map(badge => ({
+        file: badge.dataset.path, ext: badge.dataset.ext,
+        label: badge.querySelector('span')?.textContent?.trim() || baseName(badge.dataset.path),
+      }));
+      for (const item of links.filter(item => CHAT_IMAGE_EXTS.has(item.ext))) add(item);
+      for (const item of links.filter(item => window.inlineMedia?.kindForExt(item.ext))) add(item);
+      for (const item of links) add(item);
+    }
+    add(origin);
+    const index = items.indexOf(origin);
+    openLightbox('', '', false, null, null, { gallery: { items, index, preview: chatAttachmentPreview } });
   }
   transcriptEl.addEventListener('click', (event) => {
+    const markBtn = event.target.closest?.('.chat-image-markup');
+    if (markBtn) {
+      event.stopPropagation();
+      const card = markBtn.closest('.chat-image-card');
+      if (card) openChatImageMarkup(card.dataset.path, card.dataset.label, card._preview || null);
+      return;
+    }
+    const dlBtn = event.target.closest?.('.chat-image-download');
+    if (dlBtn) {
+      event.stopPropagation();
+      const card = dlBtn.closest('.chat-image-card');
+      if (card) downloadAttachment({ path: card._preview?.path || card.dataset.path, name: card._preview?.name || card.dataset.label || baseName(card.dataset.path), uri: card._preview?.uri });
+      return;
+    }
     const popout = event.target.closest?.('.chat-image-popout');
     if (popout) {
       event.stopPropagation();
@@ -3778,7 +5758,12 @@
     const stage = event.target.closest?.('.chat-image-stage');
     if (stage) {
       const card = stage.closest('.chat-image-card');
-      if (card) openChatImageCard(card);
+      if (card && !card.classList.contains('is-generating')) openChatAttachmentGallery(card);
+      return;
+    }
+    const mediaMore = event.target.closest?.('.chat-media-more');
+    if (mediaMore) {
+      expandChatMediaOverflow(mediaMore);
       return;
     }
     const more = event.target.closest?.('.chat-image-more');
@@ -3787,7 +5772,9 @@
       return;
     }
     const badge = event.target.closest?.('.file-badge');
-    if (badge) vscode.postMessage({ type: 'openFile', path: badge.dataset.path, line: Number(badge.dataset.line) || null });
+    if (badge && !badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || window.inlineMedia?.kindForExt(badge.dataset.ext) === 'office')) {
+      openChatAttachmentGallery(badge);
+    } else if (badge) vscode.postMessage({ type: 'openFile', path: badge.dataset.path, line: Number(badge.dataset.line) || null });
     const link = event.target.closest?.('a[data-external-url]');
     if (link) vscode.postMessage({ type: 'openUrl', url: link.dataset.externalUrl });
   });
@@ -3805,6 +5792,27 @@
     return `<a role="link" tabindex="0" data-external-url="${url}" title="${url}"${className ? ` class="${className}"` : ''}>${label}</a>`;
   }
 
+  // Where a link may start after emphasis marks, brackets or quotes (the text is already HTML-escaped when these run).
+  const LINK_LEAD = String.raw`(^|[\s(*_~]|&quot;|&#39;|&gt;|&lt;)`;
+  const BARE_IMAGE_REF = new RegExp(`${LINK_LEAD}([\\w.-]+\\.(?:${[...CHAT_IMAGE_EXTS].join('|')}))(?=$|[\\s),;!?*_~]|\\.(?=\\s|$|[*_~])|&(?:quot|#39|gt);)`, 'gi');
+  const LINK_CHAR = String.raw`(?:(?!&(?:quot|#39|lt|gt);)[^\s<\u0000])`;
+  const HOST_PORT = String.raw`(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\]):\d{2,5}(?:\/${LINK_CHAR}*)?`;
+  const LOCAL_ADDRESS_RE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d{2,5}(?:\/\S*)?$/i;
+  const EMAIL_RE = String.raw`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`;
+  const EMAIL_ADDRESS_RE = new RegExp(`^${EMAIL_RE}$`);
+  const mailtoFor = (address) => `mailto:${encodeURI(address)}`;
+  /** A pasted address ends before the markdown or sentence punctuation around it: `**url**`, `url.`, `(url)`, but not the `)` of `/wiki/Rust_(language)`. */
+  function trimLinkTail(url) {
+    let end = url.length;
+    for (;;) {
+      const ch = url[end - 1];
+      const open = url.slice(0, end).split('(').length - 1, close = url.slice(0, end).split(')').length - 1;
+      if (ch && /[.,;:!?*_~'\]]/.test(ch) || (ch === ')' && close > open)) end -= 1;
+      else break;
+    }
+    return [url.slice(0, end), url.slice(end)];
+  }
+
   function renderInline(text, notes) {
     const slots = [];
     const raws = [];
@@ -3815,15 +5823,28 @@
       .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _ticks, code) => {
         const ref = code.trim();
         // A bare URL in backticks (how agents usually print dev-server addresses) stays code-styled but clickable.
-        if (/^https?:\/\/[^\s<>"]+$/i.test(ref)) return hold(externalLink(escapeHtml(ref), `<code>${escapeHtml(ref)}</code>`, 'code-link'));
-        const badge = /[\\/]|\.pdf$/i.test(ref) ? fileBadge(ref) : null;
+        if (/^(?:https?:\/\/|mailto:)[^\s<>"]+$/i.test(ref)) return hold(externalLink(escapeHtml(ref), `<code>${escapeHtml(ref)}</code>`, 'code-link'));
+        if (LOCAL_ADDRESS_RE.test(ref)) return hold(externalLink(escapeHtml(`http://${ref}`), `<code>${escapeHtml(ref)}</code>`, 'code-link'));
+        if (EMAIL_ADDRESS_RE.test(ref)) return hold(externalLink(mailtoFor(ref), `<code>${escapeHtml(ref)}</code>`, 'code-link'));
+        const singleToken = !/\s/.test(ref);
+        const looksLikeFileOrDir = !CODE_IDENT_COLLISION.test(ref) && (
+          /^file:\/\//i.test(ref)
+          || /[\\/]/.test(ref)
+          || (singleToken && (DOTFILE_RE.test(ref) || EXTENSIONLESS_FILE.test(ref) || FILE_REF.test(ref)))
+        );
+        const badge = looksLikeFileOrDir ? fileBadge(ref) : null;
         return hold(badge || `<code>${escapeHtml(ref)}</code>`, ref);
       })
       .replace(/!\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|([^\r\n)]+))\)/g, (whole, alt, wrapped, target) => {
-        const badge = fileBadge((wrapped || target).trim(), plain(alt));
+        const badge = fileBadge((wrapped || target).trim(), plain(alt), { explicit: true });
         return badge ? hold(badge) : whole;
       })
-      .replace(/\[([^\]\r\n]+)\]\((?:<([^<>\r\n]+)>|([^\r\n)]+))\)/g, (whole, label, wrapped, target) => { const badge = fileBadge((wrapped || target).trim(), plain(label)); return badge ? hold(badge) : whole; })
+      .replace(/\[([^\]\r\n]+)\]\((?:<([^<>\r\n]+)>|([^\r\n)]+))\)/g, (whole, label, wrapped, target) => {
+        const ref = (wrapped || target).trim();
+        if (EMAIL_ADDRESS_RE.test(ref)) return hold(externalLink(mailtoFor(ref), renderEmphasis(escapeHtml(label))));
+        const badge = fileBadge(ref, plain(label), { explicit: true });
+        return badge ? hold(badge) : whole;
+      })
       .replace(/\$\$([^$]+?)\$\$/g, (_, tex) => hold(renderMath(tex, true)))
       .replace(/\\\((.+?)\\\)/g, (_, tex) => hold(renderMath(tex, false)))
       .replace(/(^|[\s([{])\$(?!\s|\$|\d)([^$\n`=;|+]{1,120}?)(?<!\s|\$)\$(?=[\s)\]},.:;!?]|$)/g, (whole, pre, tex) => {
@@ -3831,12 +5852,27 @@
         return pre + hold(renderMath(tex, false));
       });
     s = escapeHtml(s)
-      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)\u0000]+)\)/g, (_, label, url) => hold(externalLink(url, renderEmphasis(label))))
-      .replace(/(^|[\s(])(https?:\/\/[^\s<\u0000]*[^\s<\u0000.,;:!?)\]'"])/g, (_, pre, url) => pre + hold(externalLink(url, url)))
-      .replace(/(^|[\s(])((?:(?:\.{1,2}[\\/])|[a-zA-Z]:[\\/]|[\w@-]{2,}[\\/])(?:[\w.@-]+[\\/])*[\w@-]+\.[a-z][a-z0-9]{0,7}(?::\d+(?::\d+)?)?)(?=[\s),;!?]|[.:](?:\s|$)|$)/gi, (whole, pre, ref) => {
+      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)\u0000]+)\)/gi, (_, label, url) => hold(externalLink(url, renderEmphasis(label))))
+      .replace(/&lt;((?:https?:\/\/|mailto:)(?:(?!&gt;)[^\s\u0000])+?)&gt;/gi, (_, url) => hold(externalLink(url, url.replace(/^mailto:/i, ''))))
+      .replace(new RegExp(`&lt;(${EMAIL_RE})&gt;`, 'g'), (_, mail) => hold(externalLink(mailtoFor(mail), mail)))
+      .replace(new RegExp(`${LINK_LEAD}(https?:\\/\\/${LINK_CHAR}+)`, 'g'), (_, pre, url) => { const [link, rest] = trimLinkTail(url); return pre + hold(externalLink(link, link)) + rest; })
+      .replace(new RegExp(`${LINK_LEAD}(www\\.[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?:[/?#]${LINK_CHAR}*)?)`, 'g'), (_, pre, url) => { const [link, rest] = trimLinkTail(url); return pre + hold(externalLink(`https://${link}`, link)) + rest; })
+      .replace(new RegExp(`${LINK_LEAD}(${HOST_PORT})`, 'gi'), (_, pre, url) => { const [link, rest] = trimLinkTail(url); return pre + hold(externalLink(`http://${link}`, link)) + rest; })
+      .replace(new RegExp(`${LINK_LEAD}(mailto:${LINK_CHAR}+)`, 'gi'), (_, pre, url) => {
+        const [link, rest] = trimLinkTail(url);
+        return pre + hold(externalLink(link, link.replace(/^mailto:/i, ''))) + rest;
+      })
+      .replace(new RegExp(`${LINK_LEAD}(${EMAIL_RE})(?![\\w@-])`, 'g'), (_, pre, mail) => pre + hold(externalLink(mailtoFor(mail), mail)))
+      .replace(/(^|[\s(])(file:\/\/[^\s<\u0000)\]"']+[^\s<\u0000.,;:!?)\]'"])/gi, (whole, pre, ref) => {
+        const badge = fileBadge(ref, '', { explicit: true });
+        return badge ? pre + hold(badge) : whole;
+      })
+      .replace(new RegExp(LINK_LEAD + String.raw`((?:~[\\/]|(?:\.{1,2}[\\/])|[a-zA-Z]:[\\/]|\/(?=[a-zA-Z0-9._-])|[\w@-]{2,}[\\/])(?:[\w.%@-]+[\\/])*(?:[\w.%@-]+\.[a-z][a-z0-9_+-]{0,15}|\.[\w.-]+|Makefile|Dockerfile|LICENSE)(?:#L?\d+(?:-L?\d+)?|:\d+(?:[:-]\d+)?)?)(?=[\s),;!?*_~]|&quot;|&#39;|&gt;|[.:](?:\s|$|[*_~])|$)`, 'gi'), (whole, pre, ref) => {
         const badge = fileBadge(ref);
         return badge ? pre + hold(badge) : whole;
       })
+      .replace(BARE_IMAGE_REF, (_, pre, file) => pre + hold(fileBadge(file)))
+      .replace(new RegExp(`${LINK_LEAD}([\\w.-]+\\.ics)(?=$|[\\s),;!?*_~]|\\.(?=\\s|$|[*_~])|&(?:quot|#39|gt);)`, 'gi'), (_, pre, file) => pre + hold(fileBadge(file)))
       .replace(/\[\^([^\]\s]+)\]/g, (_, id) => hold(footnoteRef(id, notes)));
     s = allowHtml(renderEmphasis(s));
     while (/\u0000\d+\u0000/.test(s)) s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => slots[n]);
@@ -3906,6 +5942,52 @@
     return [`<${tag}${number !== 1 ? ` start="${number}"` : ''}>${html}</${tag}>`, i];
   }
 
+  const AUDIO_QUOTE_RE = /^Audio clip:\s*(.+?)\s+@\s+([^\s(]+(?:\s*[–—-]\s*[^\s(]+)?)(?:\s*\(([^)]+)\))?$/i;
+  const CAD_QUOTE_RE = /^CAD selection \(([^)]+)\):\s*(.+?)\s+[—–-]\s+(.+)$/i;
+
+  function parseQuoteFileRef(raw) {
+    const trimmed = String(raw || '').trim();
+    const md = trimmed.match(/^\[([^\]]+)\]\((?:<([^<>]+)>|([^)]+))\)$/);
+    const file = stripFileUri(md ? (md[2] || md[3]) : trimmed.replace(/^`|`$/g, ''));
+    const label = md ? md[1].trim() : (baseName(file) || file);
+    const extMatch = FILE_REF.exec(file);
+    return { file, label, ext: extMatch ? extMatch[2].toLowerCase() : '' };
+  }
+
+  function renderBlockquote(bodyLines, notes) {
+    const srcMatch = bodyLines.length > 1 ? bodyLines[0].trim().match(QUOTE_HEADER) : null;
+    const source = srcMatch ? srcMatch[1].trim() : '';
+    const contentLines = srcMatch ? bodyLines.slice(1) : bodyLines;
+    const joined = contentLines.join('\n').trim();
+
+    const audioMatch = joined.match(AUDIO_QUOTE_RE);
+    if (audioMatch) {
+      const ref = parseQuoteFileRef(audioMatch[1]);
+      const span = audioMatch[2].replace(/\s*[–—-]\s*/g, ' – ');
+      const dur = audioMatch[3]?.trim() || '';
+      const fileHtml = ref.file
+        ? `<button type="button" class="file-badge quote-card-file" data-ext="${escapeHtml(ref.ext || 'wav')}" data-kind="audio" data-path="${escapeHtml(ref.file)}" data-line="" title="${escapeHtml(ref.file)}">${escapeHtml(ref.label)}</button>`
+        : `<span class="quote-card-file">${escapeHtml(ref.label)}</span>`;
+      return `<blockquote class="quote-card is-audio" title="${escapeHtml(joined)}"><span class="quote-card-emblem" aria-hidden="true"><span class="quote-wave-bars"><i></i><i></i><i></i><i></i><i></i></span></span><div class="quote-card-main"><div class="quote-card-top">${fileHtml}</div><div class="quote-card-sub"><span class="quote-mini-wave" aria-hidden="true"><i></i><i></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i></span><span class="quote-card-span">${escapeHtml(span)}</span>${dur ? `<span class="quote-card-dot" aria-hidden="true">·</span><span class="quote-card-dur">${escapeHtml(dur)}</span>` : ''}</div></div></blockquote>`;
+    }
+
+    const cadMatch = joined.match(CAD_QUOTE_RE);
+    if (cadMatch) {
+      const fmt = cadMatch[1].trim();
+      const ref = parseQuoteFileRef(cadMatch[2]);
+      const detail = cadMatch[3].replace(/\s+\((?:yaw |2D zoom )[\s\S]+\)$/, '').trim();
+      const fileHtml = ref.file
+        ? `<button type="button" class="file-badge quote-card-file" data-ext="${escapeHtml(ref.ext || fmt.toLowerCase())}" data-kind="cad" data-path="${escapeHtml(ref.file)}" data-line="" title="${escapeHtml(ref.file)}">${escapeHtml(ref.label)}</button>`
+        : `<span class="quote-card-file">${escapeHtml(ref.label)}</span>`;
+      return `<blockquote class="quote-card is-cad" title="${escapeHtml(joined)}"><span class="quote-card-emblem" aria-hidden="true">${QUOTE_KIND_META.cad.icon}</span><div class="quote-card-main"><div class="quote-card-top">${fileHtml}<span class="quote-card-tag">${escapeHtml(fmt)}</span></div><div class="quote-card-sub"><span class="quote-card-detail">${escapeHtml(detail)}</span></div></div></blockquote>`;
+    }
+
+    if (source) {
+      return `<blockquote class="quote-card is-reply"><div class="quote-card-eyebrow">${REPLY_ICON}<span>${escapeHtml(source)}</span></div><div class="quote-card-body">${renderBlocks(contentLines.join('\n'), notes)}</div></blockquote>`;
+    }
+    return `<blockquote>${renderBlocks(bodyLines.join('\n'), notes)}</blockquote>`;
+  }
+
   function renderBlocks(src, notes) {
     const lines = src.replace(/\r\n?/g, '\n').split('\n');
     const out = [];
@@ -3930,7 +6012,7 @@
       if (/^\s*>/.test(line)) {
         const body = [];
         while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ''));
-        out.push(`<blockquote>${renderBlocks(body.join('\n'), notes)}</blockquote>`);
+        out.push(renderBlockquote(body, notes));
         continue;
       }
       if (isTableStart(line, lines[i + 1])) { const [html, next] = renderTable(lines, i, notes); out.push(html); i = next; continue; }
@@ -3939,6 +6021,7 @@
         const cards = [];
         let j = i;
         while (j < lines.length) {
+          if (!lines[j].trim()) { j += 1; continue; }
           const im = lines[j].match(STANDALONE_IMAGE_RE);
           if (!im) break;
           const parsed = parseLocalImageRef((im[2] || im[3] || '').trim());
@@ -4054,11 +6137,22 @@
     if (html) codeEl.innerHTML = html;
   }
 
+  let themeSeq = 0;
+  let lastSyntaxSig = '';
   function applyEditorTheme() {
-    if (!highlighter || !editorTheme) return Promise.resolve();
-    const theme = editorTheme;
+    if (!highlighter) return Promise.resolve();
+    const isLight = document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light');
+    const base = editorTheme && Array.isArray(editorTheme.tokenColors) && editorTheme.tokenColors.length
+      ? editorTheme
+      : window.themePalette?.fallbackSyntaxTheme?.(isLight);
+    if (!base) return Promise.resolve();
+    const codeBg = getComputedStyle(document.body).getPropertyValue('--code-bg').trim();
+    const theme = window.themePalette?.tuneSyntaxTheme?.(base, codeBg) || base;
+    const sig = JSON.stringify([theme.type, theme.fg, codeBg, theme.tokenColors]);
+    if (sig === lastSyntaxSig && editorThemeName) return themeApplying;
+    const seq = ++themeSeq;
     themeApplying = themeApplying.catch(() => {}).then(async () => {
-      if (theme !== editorTheme) return;
+      if (seq !== themeSeq) return;
       const previous = editorThemeName;
       const name = `editor-${++themeVersion}`;
       // This bundled Shiki has no unloadTheme API. Replacing and disposing its
@@ -4068,6 +6162,7 @@
       catch (error) { if (next !== highlighter) next.dispose(); throw error; }
       if (next !== highlighter) { highlighter.dispose(); highlighter = next; }
       editorThemeName = name;
+      lastSyntaxSig = sig;
       highlightCache.clear(); highlightBytes = 0;
       for (const view of toolViews) { if (view.isConnected) view.paint(); else toolViews.delete(view); }
       document.querySelectorAll('.code-block code[data-lang]').forEach(codeEl => {
@@ -4076,6 +6171,9 @@
     });
     return themeApplying;
   }
+  window.addEventListener('clanker-theme-changed', () => {
+    if (highlighter) void applyEditorTheme().catch(() => {});
+  });
   document.addEventListener('visibilitychange', () => {
     refreshAgents();
     if (document.hidden) return;
@@ -4147,6 +6245,7 @@
     }
     return frag;
   }
+  if (window.attachmentDocs) window.attachmentDocs.renderMarkdown = (text) => buildMessageBody(text);
 
   // ---------- Agents viewer: Claude's subagents, apart from the reply ----------
   // The engine tags every subagent message with the call that spawned it; they collect here
@@ -4157,7 +6256,7 @@
   const agentsBtn = document.getElementById('agentsBtn');
   const agentsModal = createModal('agentsModal', 'Agents');
   agentsModal.body.classList.add('agents-body');
-  agentsModal.body.innerHTML = '<div class="agents-tabs pill-track" role="tablist" aria-label="Agents"></div><div class="agents-pane" role="tabpanel"></div>';
+  agentsModal.body.innerHTML = '<div class="agents-tabs" role="tablist" aria-label="Agents"></div><div class="agents-pane" role="tabpanel"></div>';
   const agentTabs = agentsModal.body.querySelector('.agents-tabs');
   const agentPane = agentsModal.body.querySelector('.agents-pane');
   const subagents = new Map(); // tool_use id -> { id, description, subagentType, status, lastAt, events }
@@ -4165,20 +6264,89 @@
   let agentLog = null; // the shown agent's log: { el, bubble, cards }
   let agentsTicker = null;
 
+  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', quiet: 'Quiet', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
   const agentWorking = (agent) => agent.status === 'running' || agent.status === 'background';
   function sinceText(ms) {
     const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
     return s < 5 ? 'just now' : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
   }
+  function compactSince(ms) {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 5) return 'now';
+    if (s < 60) return `${s}s`;
+    if (s < 3600) { const m = Math.floor(s / 60), r = s % 60; return r ? `${m}m ${r}s` : `${m}m`; }
+    return `${Math.floor(s / 3600)}h`;
+  }
   function agentState(agent) {
-    if (!agentWorking(agent)) return { cls: `is-${agent.status}`, text: `${AGENT_STATUS[agent.status]} · ${sinceText(agent.lastAt)}` };
+    if (!agentWorking(agent)) {
+      return {
+        cls: `is-${agent.status}`,
+        short: AGENT_SHORT_STATUS[agent.status] || agent.status,
+        ago: compactSince(agent.lastAt),
+        text: `${AGENT_STATUS[agent.status]} · ${sinceText(agent.lastAt)}`,
+      };
+    }
     const quiet = Date.now() - agent.lastAt > AGENT_QUIET_MS;
-    return { cls: quiet ? 'is-quiet' : 'is-running', text: `${AGENT_STATUS[agent.status]} · last activity ${sinceText(agent.lastAt)}` };
+    const key = quiet ? 'quiet' : agent.status;
+    return {
+      cls: quiet ? 'is-quiet' : 'is-running',
+      short: AGENT_SHORT_STATUS[key] || 'Running',
+      ago: compactSince(agent.lastAt),
+      text: `${AGENT_STATUS[agent.status]} · last activity ${sinceText(agent.lastAt)}`,
+    };
   }
   // Its description, else the first line of its task (agents replayed without a start event).
   function agentName(agent) {
     const task = agent.events.find((e) => e.type === 'task')?.text || '';
     return agent.description || task.split('\n').find((line) => line.trim())?.trim().slice(0, 80) || agent.subagentType;
+  }
+  function agentModelLabel(agent) {
+    const id = String(agent.model || '').trim();
+    if (!id) return '';
+    const option = availableModels.find((o) => o.agent === agent.provider && (o.model === id || o.id === id)) || availableModels.find((o) => o.model === id);
+    const label = option
+      ? option.label.replace(new RegExp(`\\s+${option.effort || '$^'}$`, 'i'), '')
+      : id.replace(/-\d{8}$/, '').split(/[-_\s]+/).reduce((parts, token) => {
+        if (/^\d+$/.test(token) && /\d$/.test(parts.at(-1) || '')) parts[parts.length - 1] += `.${token}`;
+        else parts.push(/^gpt$/i.test(token) ? 'GPT' : token.charAt(0).toUpperCase() + token.slice(1));
+        return parts;
+      }, []).join(' ');
+    const effort = agent.effort ? agent.effort.charAt(0).toUpperCase() + agent.effort.slice(1) : '';
+    return [label, effort].filter(Boolean).join(' ');
+  }
+  // Claude Code wraps an Agent result in harness notes and a hand-back frame, indents the report, and appends a resume id
+  // and token usage. Only the report is the answer; left indented it would render as one code block.
+  function agentAnswer(text) {
+    let report = String(text || '');
+    const frame = report.indexOf('[Subagent hand-back]');
+    const start = frame < 0 ? -1 : report.indexOf('\n', report.indexOf('The report follows:', frame));
+    if (start >= 0) report = report.slice(start + 1);
+    report = report.replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>/gi, '').replace(/^[ \t]*\[Harness note[^\n]*$/gim, '')
+      .replace(/<usage>[\s\S]*?<\/usage>/gi, '').replace(/^[ \t]*agentId:.*$/gim, '');
+    const lines = report.split('\n');
+    const indent = Math.min(...lines.filter((line) => line.trim()).map((line) => /^ */.exec(line)[0].length));
+    if (indent > 0 && Number.isFinite(indent)) report = lines.map((line) => line.slice(Math.min(indent, /^ */.exec(line)[0].length))).join('\n');
+    return report.trim();
+  }
+  function addAgentAnswer(agent, output, error = false) {
+    const answer = agentAnswer(output);
+    const said = agent.events.filter((e) => e.type === 'delta').map((e) => e.text.trim()).join('\n\n');
+    if (answer && answer !== said && !agent.events.some((e) => e.type === 'result')) pushAgentEvent(agent, { type: 'result', text: answer, error });
+  }
+  // A finished agent restored after a reload lacks its answer and model; the host finds both in what was saved.
+  const agentDetailsAsked = new Set();
+  function askAgentDetails(agent) {
+    if (agentWorking(agent) || agentDetailsAsked.has(agent.id) || (agent.model && agent.events.some((e) => e.type === 'result'))) return;
+    agentDetailsAsked.add(agent.id);
+    vscode.postMessage({ type: 'requestSubagentDetails', chatId: currentChatId, id: agent.id });
+  }
+  function applyAgentDetails(message) {
+    const agent = message.chatId === currentChatId && subagents.get(message.id);
+    if (!agent) return;
+    if (message.model && !agent.model) agent.model = message.model;
+    if (message.output) addAgentAnswer(agent, message.output);
+    saveAgents();
+    if (!agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
   }
   function agentFor(id, at) {
     if (!subagents.has(id)) subagents.set(id, { id, provider: 'claude', description: '', subagentType: 'agent', status: 'running', lastAt: at, events: [] });
@@ -4198,13 +6366,34 @@
     if (message.type === 'subagent_start') {
       Object.assign(agent, { description: message.description, subagentType: message.subagentType, status: 'running' });
       if (message.prompt && !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, { type: 'task', text: message.prompt });
+      if (!restoringHistory && isImageGenSubagent(message.subagentType, message.description)) {
+        startImageGen(`subagent:${message.id}`, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.prompt || message.description) });
+      }
     } else if (message.type === 'subagent_event') {
       if (message.event.type !== 'task' || !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, message.event);
+      if (liveImageGens.has(`subagent:${message.id}`)) {
+        noteImageGenPath(`subagent:${message.id}`, message.event?.output || message.event?.text || message.event?.file || '');
+      }
     } else if (message.type === 'subagent_end') {
       agent.status = message.launched ? 'background' : message.error ? 'failed' : 'done';
+      if (!message.launched) addAgentAnswer(agent, message.output, Boolean(message.error));
+      if (!message.launched && liveImageGens.has(`subagent:${message.id}`)) {
+        const key = `subagent:${message.id}`;
+        const file = extractGeneratedImagePath(message.output) || liveImageGens.get(key)?.latestPath || '';
+        if (message.error && !file) resolveImageGen(key, { error: true });
+        else if (file) resolveImageGen(key, { file });
+      }
     } else if (message.type === 'subagent_status') {
       const settled = { background: 'background', completed: 'done', failed: 'failed', stopped: 'stopped', killed: 'stopped', ended: 'ended' }[message.status];
       if (settled) agent.status = settled;
+      if (settled && settled !== 'background' && liveImageGens.has(`subagent:${message.id}`)) {
+        const key = `subagent:${message.id}`;
+        const entry = liveImageGens.get(key);
+        const file = entry?.latestPath || extractGeneratedImagePath(message.summary);
+        if (settled === 'done' && file) resolveImageGen(key, { file });
+        else if (settled === 'failed' && !file) resolveImageGen(key, { error: true });
+        else if (settled !== 'done') removeImageGen(key);
+      }
     }
     refreshAgents();
     saveAgents();
@@ -4290,7 +6479,8 @@
     const label = working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
     agentsBtn.title = `${label}: click to watch`;
     agentsBtn.setAttribute('aria-label', label);
-    agentsModal.count.textContent = working.length ? `${working.length} working` : String(all.length);
+    const done = all.length - working.length;
+    agentsModal.count.textContent = !all.length ? '' : working.length && done ? `${working.length} running · ${done} done` : working.length ? `${working.length} running` : `${done} done`;
     // The "last activity" clocks tick while anything works or the sheet is open.
     const tick = !document.hidden && !agentsModal.el.hidden;
     if (tick && !agentsTicker) agentsTicker = setInterval(refreshAgents, 1000);
@@ -4323,16 +6513,41 @@
     return color;
   }
 
+  function paintAgentMark(el, agent, stateCls) {
+    const provider = agent.provider || 'claude';
+    const logo = window.AGENT_ICONS?.[provider];
+    if (logo) {
+      if (el.dataset.provider !== provider) { el.dataset.provider = provider; el.innerHTML = logo; }
+      el.className = `agents-mark ${stateCls}`;
+      el.dataset.agent = provider;
+      return;
+    }
+    paintBot(el, agent, stateCls);
+  }
+
   // Tabs run newest activity first (ties: newest agent first), so the latest one is never off-screen.
-  // Robots and shades follow creation order instead, so an agent keeps its look as the tabs reorder.
   const agentsByRecent = () => [...subagents.values()].reverse().sort((a, b) => b.lastAt - a.lastAt);
 
-  // A wheel over the strip scrolls it sideways; the scrollbar is hidden.
   agentTabs.addEventListener('wheel', (event) => {
-    if (event.deltaX || !event.deltaY) return;
+    if (event.deltaX || !event.deltaY || agentTabs.scrollHeight > agentTabs.clientHeight + 2) return;
     agentTabs.scrollLeft += event.deltaY;
     event.preventDefault();
   }, { passive: false });
+
+  agentTabs.addEventListener('keydown', (event) => {
+    const items = [...agentTabs.children];
+    const index = items.indexOf(document.activeElement);
+    if (index < 0 || !items.length) return;
+    let next;
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % items.length;
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index - 1 + items.length) % items.length;
+    else return;
+    event.preventDefault();
+    items[next].click();
+    items[next].focus({ preventScroll: true });
+  });
 
   function renderAgentTabs() {
     const all = agentsByRecent();
@@ -4341,7 +6556,7 @@
       tab.type = 'button';
       tab.className = 'agents-tab';
       tab.setAttribute('role', 'tab');
-      tab.innerHTML = '<span class="agents-bot"></span><span class="agents-tab-name"></span>';
+      tab.innerHTML = '<span class="agents-mark"></span><span class="agents-tab-name"></span><span class="agents-tab-meta"><span class="agents-st"></span><span class="agents-tab-ago"></span></span>';
       tab.addEventListener('click', () => showAgent(tab.dataset.id));
       agentTabs.appendChild(tab);
     }
@@ -4349,46 +6564,92 @@
     all.forEach((agent, index) => {
       const tab = agentTabs.children[index];
       const state = agentState(agent);
+      const selected = agent.id === shownAgentId;
       tab.dataset.id = agent.id;
-      tab.setAttribute('aria-selected', String(agent.id === shownAgentId));
-      if (agent.id === shownAgentId && agentTabs.dataset.shown !== agent.id) { agentTabs.dataset.shown = agent.id; tab.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && agentTabs.dataset.shown !== agent.id) { agentTabs.dataset.shown = agent.id; tab.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
       tab.title = state.text;
-      const color = paintBot(tab.querySelector('.agents-bot'), agent, state.cls);
-      if (agent.id === shownAgentId) agentTabs.style.setProperty('--pill-tint', color); // the sliding pill takes the shown agent's colour
+      paintAgentMark(tab.querySelector('.agents-mark'), agent, state.cls);
       tab.querySelector('.agents-tab-name').textContent = agentName(agent);
+      const st = tab.querySelector('.agents-st');
+      st.className = `agents-st ${state.cls}`;
+      st.textContent = state.short;
+      tab.querySelector('.agents-tab-ago').textContent = ` · ${state.ago}`;
     });
     const shown = subagents.get(shownAgentId);
     const head = agentPane.querySelector('.agents-head');
     if (shown && head) {
       const state = agentState(shown);
-      paintBot(head.querySelector('.agents-bot'), shown, state.cls);
-      head.querySelector('.agents-status').textContent = state.text;
+      const statusEl = head.querySelector('.agents-status');
+      statusEl.className = `agents-status agents-st ${state.cls}`;
+      statusEl.textContent = state.text;
       const steps = shown.events.filter((e) => e.type === 'tool_start').length;
       head.querySelector('.agents-steps').textContent = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
+      paintAgentModel(head.querySelector('.agents-model'), shown);
     }
+  }
+  function paintAgentModel(el, agent) {
+    const label = agentModelLabel(agent);
+    if (el.dataset.label === label) return;
+    el.dataset.label = label;
+    el.hidden = !label;
+    el.innerHTML = label ? `${window.AGENT_ICONS?.[agent.provider] || ''}<span>${escapeHtml(label)}</span>` : '';
+    el.dataset.agent = agent.provider || '';
+    el.title = label ? `Model: ${label}` : '';
   }
 
   function showAgent(id) {
     const agent = subagents.get(id);
     if (!agent) return;
+    const prevId = shownAgentId;
+    const switched = Boolean(prevId && prevId !== id && !agentsModal.el.hidden);
+    let tabDir = 1;
+    if (switched) {
+      const order = agentsByRecent().map((item) => item.id);
+      const prevIdx = order.indexOf(prevId);
+      const nextIdx = order.indexOf(id);
+      if (prevIdx >= 0 && nextIdx >= 0 && nextIdx < prevIdx) tabDir = -1;
+    }
     shownAgentId = id;
+    askAgentDetails(agent);
     agentPane.textContent = '';
-    const head = document.createElement('div');
-    head.className = 'agents-head';
-    head.innerHTML = '<span class="agents-bot"></span><span class="agents-type"></span><span class="agents-status"></span><span class="agents-steps"></span>';
-    head.querySelector('.agents-type').textContent = [agent.subagentType, agent.model, agent.effort].filter(Boolean).join(' · ');
-    // The tab truncates its name; here it reads in full.
-    const title = document.createElement('div');
+    const detailHead = document.createElement('div');
+    detailHead.className = 'agents-detail-head';
+    const title = document.createElement('h3');
     title.className = 'agents-title';
     title.textContent = agentName(agent);
+    const head = document.createElement('div');
+    head.className = 'agents-head';
+    head.innerHTML = '<span class="agents-status agents-st"></span><span class="agents-model"></span><span class="agents-type"></span><span class="agents-steps"></span>';
+    const name = agentName(agent);
+    const typeEl = head.querySelector('.agents-type');
+    typeEl.textContent = agent.subagentType !== name ? agent.subagentType : '';
+    typeEl.hidden = !typeEl.textContent;
+    paintAgentModel(head.querySelector('.agents-model'), agent);
+    detailHead.append(title, head);
     const log = document.createElement('div');
     log.className = 'agents-log';
-    agentPane.append(title, head, log);
+    const syncScroll = () => agentsModal.el.classList.toggle('is-scrolled', log.scrollTop > 4 || agentTabs.scrollTop > 4);
+    log.addEventListener('scroll', syncScroll, { passive: true });
+    agentPane.append(detailHead, log);
     agentLog = { el: log, bubble: null, cards: new Map() };
     for (const event of agent.events) renderAgentEvent(event, false);
-    log.scrollTop = log.scrollHeight;
+    const answer = log.querySelector('.agents-answer');
+    log.scrollTop = answer && !agentWorking(agent) ? Math.max(0, answer.offsetTop - log.offsetTop - 12) : log.scrollHeight;
+    syncScroll();
     renderAgentTabs();
+    if (switched) {
+      agentPane.style.setProperty('--tab-dir', String(tabDir));
+      agentPane.classList.remove('is-tab-entering');
+      void agentPane.offsetWidth;
+      agentPane.classList.add('is-tab-entering');
+      agentPane.addEventListener('animationend', () => agentPane.classList.remove('is-tab-entering'), { once: true });
+    }
   }
+  agentTabs.addEventListener('scroll', () => {
+    agentsModal.el.classList.toggle('is-scrolled', (agentLog?.el.scrollTop || 0) > 4 || agentTabs.scrollTop > 4);
+  }, { passive: true });
 
   function renderAgentEvent(event, follow) {
     if (!agentLog) return;
@@ -4397,14 +6658,27 @@
     if (event.type === 'task') {
       const task = document.createElement('div');
       task.className = 'agents-task';
-      const label = document.createElement('div');
-      label.className = 'agents-task-label';
-      label.textContent = 'Task';
       const body = document.createElement('div');
       body.className = 'msg-body';
       body.appendChild(buildMessageBody(event.text || ''));
-      task.append(label, body);
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'agents-task-more';
+      more.textContent = 'Show full prompt';
+      more.hidden = true;
+      more.addEventListener('click', () => {
+        const open = task.classList.toggle('is-open');
+        more.textContent = open ? 'Show less' : 'Show full prompt';
+      });
+      task.append(body, more);
       log.appendChild(task);
+      requestAnimationFrame(() => { more.hidden = body.scrollHeight <= body.clientHeight + 2; task.classList.toggle('is-clamped', !more.hidden); });
+    } else if (event.type === 'result' && event.text) {
+      const answer = document.createElement('div');
+      answer.className = `msg msg-assistant agents-answer${event.error ? ' is-error' : ''}`;
+      answer.innerHTML = '<div class="msg-body"></div>';
+      answer.firstChild.appendChild(buildMessageBody(event.text));
+      log.appendChild(answer);
     } else if (event.type === 'delta' && event.text) {
       // Text blocks in a row read as one reply; a step in between starts a new one.
       if (!agentLog.bubble || log.lastElementChild !== agentLog.bubble) {
@@ -4444,7 +6718,7 @@
     } else if (event.type === 'tool_progress') {
       updateToolProgress(agentLog.cards.get(event.toolId), event);
     } else if (event.type === 'tool_end') {
-      finishToolCard(agentLog.cards.get(event.toolId), { output: event.output, error: event.error, durationMs: event.durationMs });
+      finishToolCard(agentLog.cards.get(event.toolId), event);
     }
     if (follow && pinned) log.scrollTop = log.scrollHeight;
   }
@@ -4490,16 +6764,14 @@
   function isTranscriptNearBottom(threshold = 80) {
     return transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight <= threshold;
   }
+  let lastFadePx = -1;
   function updateTranscriptFade() {
     const top = transcriptEl.scrollTop;
-    if (top <= 1) {
-      transcriptEl.classList.remove('has-fade');
-      transcriptEl.style.setProperty('--fade', '0px');
-    } else {
-      const px = Math.min(100, Math.max(0, Math.round((top / 60) * 100)));
-      transcriptEl.style.setProperty('--fade', `${px}px`);
-      transcriptEl.classList.add('has-fade');
-    }
+    const px = top <= 1 ? 0 : Math.min(100, Math.max(0, Math.round((top / 60) * 100)));
+    if (px === lastFadePx) return;
+    lastFadePx = px;
+    transcriptEl.style.setProperty('--fade', `${px}px`);
+    transcriptEl.classList.toggle('has-fade', px > 0);
   }
   transcriptEl.addEventListener('scroll', () => {
     updateTranscriptFade();
@@ -4523,19 +6795,22 @@
     stickToEnd = true;
     if (REDUCED_MOTION.matches) { scrollTranscriptToEnd(true); return; }
     if (tailGlide) return;
-    let last = performance.now(), velocity = 0;
+    let last = performance.now(), velocity = 0, remainder = 0;
     const chatId = currentChatId;
     const finish = () => { tailGlide = 0; transcriptEl.scrollTop = transcriptEl.scrollHeight; lastScrollTop = transcriptEl.scrollTop; updateTranscriptFade(); };
     const step = (now) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
-      const gap = transcriptEl.scrollHeight - transcriptEl.clientHeight - transcriptEl.scrollTop;
-      if (!stickToEnd) { tailGlide = 0; return; } // the reader scrolled away
+      const position = transcriptEl.scrollTop + remainder;
+      const gap = transcriptEl.scrollHeight - transcriptEl.clientHeight - position;
+      if (!stickToEnd || (transcriptEl.scrollTop < lastScrollTop - 1 && !isTranscriptNearBottom(2))) { stickToEnd = false; tailGlide = 0; return; }
       if (gap < 0.6 || chatId !== currentChatId) { finish(); return; }
       const decay = Math.exp(-GLIDE_OMEGA * dt), carry = velocity + GLIDE_OMEGA * gap;
       const nextGap = (gap + carry * dt) * decay;
       velocity = (velocity - GLIDE_OMEGA * carry * dt) * decay;
-      transcriptEl.scrollTop += gap - nextGap;
+      const nextPosition = position + gap - nextGap;
+      transcriptEl.scrollTop = nextPosition;
       lastScrollTop = transcriptEl.scrollTop;
+      remainder = nextPosition - lastScrollTop; // preserve subpixel movement when the browser rounds scrollTop
       updateTranscriptFade();
       tailGlide = requestAnimationFrame(step);
     };
@@ -4559,8 +6834,10 @@
   }
   // P17-N: content that grows after the scroll (code highlighting, KaTeX,
   // images decoding, a turn collapsing) re-pins the tail while stuck to it.
+  let lastTranscriptH = -1;
   const pinToEnd = new ResizeObserver(() => {
-    transcriptEl.style.setProperty('--transcript-h', `${transcriptEl.clientHeight}px`); // the first message sits at a share of this
+    const h = transcriptEl.clientHeight;
+    if (h !== lastTranscriptH) { lastTranscriptH = h; transcriptEl.style.setProperty('--transcript-h', `${h}px`); }
     if (stickToEnd && !tailGlide) {
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
       lastScrollTop = transcriptEl.scrollTop;
@@ -4589,8 +6866,13 @@
     if (!img || img.closest('.attachment-chip')) return;
     event.preventDefault();
     event.stopPropagation();
-    const rawName = (img.getAttribute('alt') || img.src.split('/').pop()?.split('?')[0] || 'image.png').trim();
-    openImageContextMenu(event.clientX, event.clientY, { uri: img.src, name: /\.[a-z0-9]{2,5}$/i.test(rawName) ? rawName : 'image.png' }, img);
+    const card = img.closest('.chat-image-card');
+    const localPath = card?._preview?.path || card?.dataset.path || '';
+    const rawName = (card?._preview?.name || card?.dataset.label || baseName(localPath) || img.getAttribute('alt') || img.src.split('/').pop()?.split('?')[0] || 'image.png').trim();
+    const name = /\.[a-z0-9]{2,5}$/i.test(rawName) ? rawName : (baseName(localPath) || 'image.png');
+    const bubble = img.closest('.msg');
+    openImageContextMenu(event.clientX, event.clientY, { uri: img.src, name, ...(localPath ? { path: localPath } : {}) }, img, null, null,
+      () => answerPreview({ path: localPath, name, mediaKind: 'image', bubble }));
   });
 
   // Right-click copies what is under the pointer: the selection, a file, link, code block, table cell, paragraph or the whole
@@ -4624,7 +6906,12 @@
     if (!targets.length) { closeImageMenu?.(); return; }
     const entries = targets.map((target) => {
       switch (target.kind) {
+        case 'answer': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => addReplyQuote(target.text, target.source, { bubble: event.target.closest('.msg') }) };
+        case 'answerPreview': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerPreview({ path: target.path, name: target.name, mediaKind: target.mediaKind, ext: target.ext, bubble: event.target.closest('.msg') }) };
+        case 'markupImage': return { icon: MARKUP_ICON, text: target.label, action: 'markup-image', run: () => openChatImageMarkup(target.path, target.labelText) };
         case 'openFile': return { icon: OPEN_ICON, text: target.label, action: 'open', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line }) };
+        case 'editFile': return { icon: MARKUP_ICON, text: target.label, action: 'edit', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, edit: true }) };
+        case 'revealFile': return { icon: FOLDER_ICON, text: target.label, action: 'reveal', run: () => vscode.postMessage({ type: 'revealFile', path: target.path }) };
         case 'openUrl': return { icon: OPEN_ICON, text: target.label, action: 'open-link', run: () => vscode.postMessage({ type: 'openUrl', url: target.url }) };
         case 'download': return { icon: DOWNLOAD_ICON, text: target.label, action: 'download', run: () => downloadAttachment(target.attachment) };
         case 'copyPath': return { icon: COPY_ICON, text: target.label, action: 'copy-path', run: () => vscode.postMessage({ type: 'copyFilePath', path: target.path, mode: 'path' }) };
@@ -4744,7 +7031,8 @@
     if (diff?.files?.length) turn.append(turnDiffList(diff));
   }
 
-  // What the turn changed: "3 files, +42 / -11", opening to the files. A file opens the editor's diff (host: ChatRun.openTurnDiff).
+  // What the turn changed: "3 files, +42 / -11", opening to the files. A file opens the editor's diff (host: ChatRun.openTurnDiff),
+  // and modified text files can expand inline per-hunk Keep / Revert controls.
   function turnDiffList(diff) {
     const box = document.createElement('details');
     box.className = 'undo-action turn-diff';
@@ -4759,6 +7047,10 @@
     const list = document.createElement('div');
     list.className = 'turn-diff-files';
     diff.files.forEach((file, index) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'turn-diff-entry';
+      const row = document.createElement('div');
+      row.className = 'turn-diff-row';
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'turn-diff-file';
@@ -4768,11 +7060,119 @@
       const counts = Object.assign(document.createElement('span'), { className: 'turn-diff-counts', textContent: file.add === null ? 'binary' : `+${file.add} \u2212${file.del}` });
       item.append(status, name, counts);
       item.addEventListener('click', () => vscode.postMessage({ type: 'openTurnDiff', index }));
-      list.append(item);
+      row.append(item);
+      let drawer = null;
+      if (file.status === 'M' && file.add !== null) {
+        const hunksBtn = document.createElement('button');
+        hunksBtn.type = 'button';
+        hunksBtn.className = 'turn-diff-hunks-btn';
+        hunksBtn.textContent = 'Hunks';
+        hunksBtn.title = 'Review and accept or revert individual hunks';
+        hunksBtn.setAttribute('aria-expanded', 'false');
+        drawer = document.createElement('div');
+        drawer.className = 'turn-hunks-drawer';
+        drawer.dataset.fileIndex = String(index);
+        drawer.hidden = true;
+        hunksBtn.addEventListener('click', () => {
+          const open = drawer.hidden;
+          drawer.hidden = !open;
+          hunksBtn.setAttribute('aria-expanded', String(open));
+          if (open && !drawer.dataset.loaded) {
+            drawer.textContent = 'Loading hunks\u2026';
+            vscode.postMessage({ type: 'requestTurnHunks', index });
+          }
+        });
+        row.append(hunksBtn);
+      }
+      wrap.append(row);
+      if (drawer) wrap.append(drawer);
+      list.append(wrap);
     });
     if (diff.count > diff.files.length) list.append(Object.assign(document.createElement('div'), { className: 'turn-diff-more', textContent: `\u2026 and ${diff.count - diff.files.length} more` }));
     box.append(list);
     return box;
+  }
+
+  function renderTurnFileHunks({ fileIndex, hunks, error }) {
+    const diffBoxes = [...transcriptEl.querySelectorAll('.turn-diff')];
+    const box = diffBoxes.pop();
+    const drawer = box?.querySelector(`.turn-hunks-drawer[data-file-index="${fileIndex}"]`);
+    if (!drawer) return;
+    drawer.dataset.loaded = '1';
+    drawer.replaceChildren();
+    if (error) {
+      drawer.append(Object.assign(document.createElement('div'), { className: 'turn-hunk-empty', textContent: error }));
+      return;
+    }
+    if (!Array.isArray(hunks) || !hunks.length) {
+      drawer.append(Object.assign(document.createElement('div'), { className: 'turn-hunk-empty', textContent: 'No remaining hunks.' }));
+      return;
+    }
+    for (const hunk of hunks) {
+      const card = document.createElement('div');
+      card.className = 'turn-hunk-card';
+      const top = document.createElement('div');
+      top.className = 'turn-hunk-head';
+      const title = Object.assign(document.createElement('span'), { className: 'turn-hunk-range', textContent: hunk.header || `Hunk ${hunk.index + 1}` });
+      const actions = document.createElement('span');
+      actions.className = 'turn-hunk-actions';
+      const keepBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'turn-hunk-btn is-keep', textContent: 'Keep' });
+      const revertBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'turn-hunk-btn is-revert', textContent: 'Revert' });
+      keepBtn.addEventListener('click', () => {
+        card.classList.add('is-kept');
+        keepBtn.textContent = 'Kept';
+        keepBtn.disabled = true;
+      });
+      revertBtn.addEventListener('click', () => {
+        revertBtn.disabled = true;
+        revertBtn.textContent = 'Reverting\u2026';
+        vscode.postMessage({ type: 'revertTurnHunk', fileIndex, hunkIndex: hunk.index });
+      });
+      actions.append(keepBtn, revertBtn);
+      top.append(title, actions);
+      const code = document.createElement('div');
+      code.className = 'turn-hunk-code';
+      for (const line of (hunk.lines || []).slice(0, 60)) {
+        const el = document.createElement('div');
+        el.className = `turn-hunk-line${line.startsWith('+') ? ' is-add' : line.startsWith('-') ? ' is-del' : ''}`;
+        el.textContent = line;
+        code.append(el);
+      }
+      card.append(top, code);
+      drawer.append(card);
+    }
+    scrollTranscriptToEnd();
+  }
+
+  function offerPlanReview() {
+    transcriptEl.querySelectorAll('.plan-review-bar').forEach((el) => el.remove());
+    const turn = transcriptEl.lastElementChild;
+    if (!turn) return;
+    const bar = document.createElement('div');
+    bar.className = 'plan-review-bar';
+    const badge = Object.assign(document.createElement('span'), { className: 'plan-review-label', textContent: 'Plan ready — no files edited yet' });
+    const actions = document.createElement('div');
+    actions.className = 'plan-review-actions';
+    const approveBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'plan-review-btn is-primary', textContent: 'Approve & build' });
+    const editBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'plan-review-btn', textContent: 'Edit plan' });
+    approveBtn.addEventListener('click', () => {
+      bar.remove();
+      setPlanMode(false);
+      promptInput.value = 'Proceed with the approved plan above.';
+      sendPrompt();
+    });
+    editBtn.addEventListener('click', () => {
+      bar.remove();
+      promptInput.value = 'Update the plan: ';
+      autoGrow();
+      renderComposerState();
+      promptInput.focus();
+      promptInput.setSelectionRange(promptInput.value.length, promptInput.value.length);
+    });
+    actions.append(editBtn, approveBtn);
+    bar.append(badge, actions);
+    turn.append(bar);
+    scrollTranscriptToEnd();
   }
 
   // Your message: hovering shows time, Copy, and Revert. Revert forks the
@@ -4838,10 +7238,20 @@
   // Claude woke up on its own (a background agent reported back). Nobody typed it, so it is a quiet divider, not a bubble.
   const isBackgroundPrompt = (message) => Boolean(message?.background || (message?.remote && message.text === 'Background work continued'));
 
+  function settleTransientMarkers(turn = null) {
+    if (turn) {
+      const prev = turn.previousElementSibling;
+      if (prev?.classList.contains('model-handoff-divider')) prev.classList.add('is-settled');
+      return;
+    }
+    transcriptEl.querySelectorAll('.model-handoff-divider:not(.is-settled), .chat-notice.is-schedule:not(.is-settled)')
+      .forEach((node) => node.classList.add('is-settled'));
+  }
+
   function insertContextHandoff(turn, handoff) {
     if (!handoff?.from?.label || !handoff?.to?.label || turn.previousElementSibling?.classList.contains('model-handoff-divider')) return;
     const divider = document.createElement('div');
-    divider.className = 'model-handoff-divider';
+    divider.className = turn.querySelector('.msg-assistant') ? 'model-handoff-divider is-settled' : 'model-handoff-divider';
     if (handoff.from.agent) divider.dataset.fromAgent = handoff.from.agent;
     if (handoff.to.agent) divider.dataset.toAgent = handoff.to.agent;
     divider.setAttribute('role', 'note');
@@ -4884,6 +7294,85 @@
     turn.before(divider);
   }
 
+  let pendingQuoteSearch = null;
+  let quoteJumpId = 0;
+  function wireReplyJump(card, quote) {
+    if (!quote.address && /^(?:Dropped selection$|Terminal(?: ·|$)|Git diff ·)|(?:^L|:)\d+(?:–\d+)?$/.test(quote.source)) return;
+    card.classList.add('has-quote-jump');
+    const label = card.querySelector('.quote-card-eyebrow');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = label.className;
+    button.setAttribute('aria-label', `Jump to quoted message from ${quote.source}`);
+    button.append(...label.childNodes);
+    label.replaceWith(button);
+    card.title = 'Jump to quoted message';
+    card.addEventListener('click', async event => {
+      if (event.target.closest('a, button, [role="button"]') && !button.contains(event.target)) return;
+      if (window.getSelection()?.toString() && event.detail) return;
+      const ticket = ++quoteJumpId;
+      const owner = Number(card.closest('.msg-group-user').dataset.userIndex);
+      const findTurn = index => transcriptEl.querySelector(`.msg-group-user[data-user-index="${index}"]`)?.closest('.turn');
+      const bubbles = turn => [...turn.querySelectorAll('.msg-user, .msg-assistant')];
+      const normalize = value => (value || '').replace(/\s+/g, ' ').trim();
+      const excerpt = normalize(quote.text);
+      const legacyMatch = turn => bubbles(turn).reverse().find(el => {
+        if (el.matches('.msg-user') !== (quote.source === 'You')) return false;
+        const source = turn.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent.trim().split(/\s*[·•]\s*/)[0];
+        if (el.matches('.msg-assistant') && source && source !== quote.source && quote.source !== 'AI') return false;
+        return [el.dataset.raw, el.querySelector('.msg-body, .msg-user-text')?.innerText].some(value => normalize(value).includes(excerpt));
+      });
+      let target;
+      if (quote.address) {
+        const [index, part] = quote.address.split('-').map(Number);
+        if (index < owner) {
+          if (!findTurn(index)) await loadHistoryFrom(index);
+          const turn = findTurn(index);
+          if (turn) target = bubbles(turn)[part];
+        }
+      } else {
+        const older = [...transcriptEl.querySelectorAll('.msg-group-user')].reverse()
+          .filter(group => Number(group.dataset.userIndex) < owner);
+        for (const group of older) {
+          target = legacyMatch(group.closest('.turn'));
+          if (target) break;
+        }
+        if (!target && (historyStart || transcriptEl.querySelector('.history-gap'))) {
+          const requestId = `reply-${ticket}`;
+          const turns = await new Promise(resolve => {
+            pendingQuoteSearch?.finish([]);
+            const finish = rows => { clearTimeout(timer); pendingQuoteSearch = null; resolve(rows); };
+            const timer = setTimeout(() => finish([]), 8000);
+            pendingQuoteSearch = { requestId, finish };
+            vscode.postMessage({ type: 'findInChat', chatId: currentChatId, requestId, query: excerpt.slice(0, 500), repliesOnly: quote.source !== 'You' });
+          });
+          for (const [index] of turns.slice().reverse()) {
+            if (!card.isConnected || ticket !== quoteJumpId) return;
+            if (index >= owner) continue;
+            if (!findTurn(index)) await loadHistoryFrom(index);
+            const turn = findTurn(index);
+            if (turn && (target = legacyMatch(turn))) break;
+          }
+        }
+      }
+      if (!card.isConnected || ticket !== quoteJumpId) return;
+      if (!target) return showToast('Original message could not be found.');
+      stickToEnd = false;
+      for (let parent = target.parentElement; parent && parent !== transcriptEl; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      const place = () => target.scrollIntoView({
+        block: target.offsetHeight > transcriptEl.clientHeight ? 'start' : 'center', behavior: 'instant',
+      });
+      place();
+      requestAnimationFrame(() => { if (target === document.activeElement) place(); });
+      target.classList.add('quote-jump-target');
+      setTimeout(() => target.classList.remove('quote-jump-target'), 1800);
+    });
+  }
+
   function appendUserMessage(text, at = new Date().toISOString(), files = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff } = {}) {
     const existing = clientTurnId && [...transcriptEl.querySelectorAll('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId);
     if (existing) {
@@ -4917,15 +7406,29 @@
     const bubble = document.createElement('div');
     bubble.className = 'msg msg-user';
     bubble.dataset.raw = text; // right-click "Copy message" copies exactly what was sent
-    if (files?.length) {
+    const { skills, body: messageBody } = splitSkillLines(text);
+    if (files?.length || skills.length) {
       const strip = document.createElement('div');
       strip.className = 'attachment-strip msg-attachments';
-      strip.append(...files.map((file) => attachmentChip(file)));
+      strip.append(...files.map((file) => attachmentChip(file)), ...skills.map(name => skillChip(name, false)));
       bubble.appendChild(strip);
     }
     const body = document.createElement('div');
     body.className = 'msg-user-text';
-    body.appendChild(buildMessageBody(text));
+    body.appendChild(buildMessageBody(messageBody));
+    if (body.firstElementChild?.tagName === 'BLOCKQUOTE') {
+      const quotesEl = document.createElement('div');
+      quotesEl.className = 'msg-quotes';
+      const quotes = extractLeadingQuotes(text).quotes;
+      let i = 0;
+      while (body.firstElementChild?.tagName === 'BLOCKQUOTE') {
+        const card = body.firstElementChild;
+        quotesEl.appendChild(card);
+        const quote = quotes[i++];
+        if (card.matches('.is-reply') && quote) wireReplyJump(card, quote);
+      }
+      bubble.appendChild(quotesEl);
+    }
     const content = document.createElement('div');
     content.className = 'msg-user-content';
     content.append(body);
@@ -4991,6 +7494,7 @@
 
   function appendAssistantDelta(textChunk, model, label = null, roleName = null) {
     if (!textChunk) return;
+    if (textChunk.trim()) settleTransientMarkers(restoringHistory ? currentTurnEl : null);
     clearEmptyState();
     // Text that arrives after a tool/approval/question card continues in a
     // new bubble BELOW that card, never back up in the one above it.
@@ -5015,6 +7519,7 @@
       currentAssistantBubble.appendChild(body);
       turnHost().appendChild(currentAssistantBubble);
       turnBubbles.push(currentAssistantBubble);
+      floatLiveImageGenGrid(turnHost());
     }
     currentAssistantBubble.dataset.raw += textChunk;
     if (restoringHistory) renderAssistantBody(currentAssistantBubble);
@@ -5048,6 +7553,8 @@
     while ((sep = BLANK_LINES.exec(text)) && sep.index + sep[0].length <= to) {
       const end = sep.index + sep[0].length;
       const chunk = text.slice(cut, end);
+      if (STANDALONE_IMAGE_RE.test(chunk.trim().split('\n').at(-1)) &&
+          (end === to || text.slice(end).trimStart().startsWith('!'))) continue;
       if (/\$\$|\\\[/.test(chunk)) continue; // a maths block may span a blank line
       // A list goes on past a blank line while the next line is indented or another item; a line that starts with a letter ends it.
       if (LIST_ANYWHERE_RE.test(chunk) && !(end < to && /\p{L}/u.test(text[end]))) continue;
@@ -5076,18 +7583,135 @@
       chatImagePendingBubbles.delete(target);
       for (const card of cards) hydrateSingleChatImage(card);
     }
-  }, { root: transcriptEl, rootMargin: '240px' });
+  }, { root: transcriptEl, rootMargin: '600px' });
+
+  const tileHeights = new ResizeObserver(entries => {
+    for (const { target, borderBoxSize } of entries) {
+      const height = borderBoxSize[0]?.blockSize;
+      if (height) target.style.gridRowEnd = `span ${Math.ceil((height + 8) / 4)}`;
+    }
+  });
+
+  function sizeAttachmentTiles(grid) {
+    const width = grid.clientWidth;
+    if (!width) return;
+    const cards = [...grid.querySelectorAll('.chat-image-card:not([hidden]), .chat-media-card:not([hidden])')];
+    let row = [], total = 0;
+    function fitRow() {
+      let used = 0, edge = 0;
+      for (const { card, preferred } of row) {
+        edge += preferred * Math.min(1, width / total);
+        const end = Math.min(48, Math.round(edge / width * 48));
+        card.style.gridColumnEnd = `span ${Math.max(1, end - used)}`;
+        used = end;
+      }
+      row = [];
+      total = 0;
+    }
+    for (const card of cards.sort((a, b) => getComputedStyle(a).order - getComputedStyle(b).order)) {
+      const media = card.querySelector('.chat-image-stage img, video');
+      const ratio = media && ((media.naturalWidth / media.naturalHeight) || (media.videoWidth / media.videoHeight));
+      const kind = card.dataset.mediaKind;
+      const visual = !kind || kind === 'video';
+      const minimum = !kind ? 128 : kind === 'cad' ? 360 : 320;
+      const preferred = Math.min(width, Math.max(minimum, visual
+        ? Math.min(520, (ratio || 1.5) * (cards.length === 1 ? 290 : 230))
+        : kind === 'cad' ? 480 : 400) + 8);
+      const item = { card, preferred, minimum };
+      const scale = width / (total + preferred);
+      if (row.length && [...row, item].some(i => i.preferred * scale < i.minimum)) fitRow();
+      row.push(item);
+      total += preferred;
+      tileHeights.observe(card);
+    }
+    fitRow();
+    for (const card of cards) {
+      const h = card.offsetHeight;
+      if (h) card.style.gridRowEnd = `span ${Math.ceil((h + 8) / 4)}`;
+    }
+  }
+
+  const tileWidths = new ResizeObserver(entries => {
+    for (const { target, contentRect } of entries) {
+      if (target._tileWidth === contentRect.width) continue;
+      target._tileWidth = contentRect.width;
+      sizeAttachmentTiles(target);
+    }
+  });
+
+  function watchAttachmentTiles(grid) {
+    if (grid.parentElement?.matches('.attachment-tiles')) grid = grid.parentElement;
+    if (!grid._resizeTiles) {
+      let pending = false;
+      grid._resizeTiles = () => {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          if (grid.isConnected) sizeAttachmentTiles(grid);
+        });
+      };
+      grid.classList.add('attachment-tiles');
+      tileWidths.observe(grid);
+      grid.addEventListener('load', grid._resizeTiles, true);
+      grid.addEventListener('loadedmetadata', grid._resizeTiles, true);
+    }
+    grid._resizeTiles();
+  }
+
+  function attachmentShelf(bubble) {
+    let group = bubble.querySelector(':scope > .attachment-tiles');
+    if (!group) {
+      group = document.createElement('div');
+      group.className = 'attachment-tile-shelf';
+      bubble.insertBefore(group, bubble.querySelector(':scope > .msg-actions'));
+      watchAttachmentTiles(group);
+    }
+    return group;
+  }
 
   function updateChatImageGridCount(grid) {
     if (!grid) return;
     const visible = [...grid.querySelectorAll(':scope > .chat-image-card:not([hidden])')].length;
     if (visible > 0) grid.dataset.count = String(visible);
     const gallery = grid.closest('.chat-image-gallery');
+    watchAttachmentTiles(gallery?.parentElement || grid);
     if (gallery) {
       const moreBtn = gallery.querySelector('.chat-image-more');
       const hasMore = Boolean(moreBtn && !moreBtn.hidden);
       gallery.hidden = visible === 0 && !hasMore;
     }
+  }
+
+  function claimPreviewDedup(scope, card, reply) {
+    if (!scope || !reply) return false;
+    const keys = [];
+    if (reply.hash) keys.push(`h:${reply.hash}`);
+    if (reply.path) keys.push(`p:${normImageKey(reply.path).toLowerCase()}`);
+    if (!keys.length) return false;
+    const owners = scope._previewOwners || (scope._previewOwners = new Map());
+    for (const key of keys) {
+      const owner = owners.get(key);
+      if (owner && owner !== card && owner.isConnected) return true;
+    }
+    for (const key of keys) owners.set(key, card);
+    return false;
+  }
+
+  function decodePreviewImage(img) {
+    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+    if (typeof img.decode === 'function') {
+      return Promise.race([
+        img.decode().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    }
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(t); resolve(); };
+      const t = setTimeout(done, 2500);
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+    });
   }
 
   function hydrateSingleChatImage(card) {
@@ -5096,33 +7720,48 @@
     const file = card.dataset.path;
     const explicit = card.dataset.explicit === '1';
     const grid = card.closest('.chat-image-grid');
-    void loadPreview(file).then((reply) => {
+    const gallery = card.closest('.chat-image-gallery');
+    const bubble = card.closest('.msg-assistant') || gallery || grid;
+    const promoteOverflow = () => {
+      if (gallery?._overflow?.length && grid) {
+        const next = gallery._overflow.shift();
+        const tmp = document.createElement('div');
+        tmp.innerHTML = chatImageCardHtml({ file: next.file, ext: next.ext, label: next.label, explicit: false });
+        const nextCard = tmp.firstElementChild;
+        grid.append(nextCard);
+        observeChatImage(nextCard);
+        syncChatImageMoreButton(gallery);
+      }
+    };
+    void loadPreview(file).then(async (reply) => {
       if (!card.isConnected) return;
-      card.classList.remove('is-loading');
       if (!reply || reply.error || !reply.uri) {
+        card.classList.remove('is-loading');
+        card.removeAttribute('aria-busy');
         if (explicit) {
-          // Explicit ![alt](missing.png) degrades cleanly to a clickable file link instead of a broken box.
           const fallback = fileBadge(file, card.dataset.label);
           if (fallback) {
             const tmp = document.createElement('span');
             tmp.innerHTML = fallback;
             card.replaceWith(tmp.firstElementChild);
           } else card.remove();
-          if (grid && !grid.querySelector('.chat-image-card')) grid.remove();
+          if (grid && !grid.querySelector('.chat-image-card')) grid.replaceWith(...grid.childNodes);
           else updateChatImageGridCount(grid);
         } else {
-          const gallery = card.closest('.chat-image-gallery');
           card.remove();
-          // Promote the next overflow image if one is queued so a non-existent example path never steals a slot.
-          if (gallery?._overflow?.length) {
-            const next = gallery._overflow.shift();
-            const tmp = document.createElement('div');
-            tmp.innerHTML = chatImageCardHtml({ file: next.file, ext: next.ext, label: next.label, explicit: false });
-            const nextCard = tmp.firstElementChild;
-            grid.append(nextCard);
-            observeChatImage(nextCard);
-            syncChatImageMoreButton(gallery);
-          }
+          promoteOverflow();
+          updateChatImageGridCount(grid);
+        }
+        return;
+      }
+      if (claimPreviewDedup(bubble, card, reply)) {
+        if (gallery) (gallery._dedupedPaths ||= new Set()).add(normImageKey(file));
+        card.remove();
+        if (explicit) {
+          if (grid && !grid.querySelector('.chat-image-card')) grid.replaceWith(...grid.childNodes);
+          else updateChatImageGridCount(grid);
+        } else {
+          promoteOverflow();
           updateChatImageGridCount(grid);
         }
         return;
@@ -5131,12 +7770,16 @@
       const stage = card.querySelector('.chat-image-stage');
       if (stage) {
         const img = document.createElement('img');
+        img.className = card.dataset.revealFromGen === '1' ? 'chat-image-reveal' : 'chat-image-fade';
         img.src = reply.uri;
         img.alt = card.dataset.label || reply.name || baseName(file);
         img.draggable = false;
-        img.loading = 'lazy';
+        await decodePreviewImage(img);
+        if (!card.isConnected) return;
         stage.replaceChildren(img);
       }
+      card.classList.remove('is-loading');
+      card.removeAttribute('aria-busy');
       if (!explicit) card.hidden = false;
       card.classList.add('is-ready');
       updateChatImageGridCount(grid);
@@ -5199,6 +7842,233 @@
     for (const g of touchedGrids) updateChatImageGridCount(g);
   }
 
+  // ---------- Live image generation animation (Gemini & Codex imagegen) ----------
+  const IMAGEGEN_SPARKLE_SVG = '<svg class="chat-image-gen-sparkle" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.2c.55 3.1 1.75 4.9 6.8 6.8-5.05 1.9-6.25 3.7-6.8 6.8-.55-3.1-1.75-4.9-6.8-6.8 5.05-1.9 6.25-3.7 6.8-6.8z"/></svg>';
+  const liveImageGens = new Map();
+  let imageGenTick = null;
+
+  const isImageGenSubagent = (typeName, desc) => /image[-_ ]?gen/i.test(`${typeName || ''} ${desc || ''}`);
+  function isImageGenTool(message) {
+    if (!message) return false;
+    if (message.imageGen === true) return true;
+    const name = String(message.name || '').trim();
+    if (/^(?:generate_?image|image_?gen(?:erate|eration)?|create_?image|make_?image)$/i.test(name)) return true;
+    if (/^mcp__.*(?:image_?gen|generate_?image|nano_?banana|imagen|dalle)/i.test(name)) return true;
+    if (toolKind(name) === 'shell') {
+      const cmd = String(message.command || '');
+      if (/(?:scripts[\\/])?image_gen\.py\b|\bgflow(?:-cli)?\b.*\b(?:gen|generate|create|run|batch)\b/i.test(cmd)) return true;
+    }
+    return false;
+  }
+  function extractGeneratedImagePath(text) {
+    const raw = String(text || '');
+    if (!raw) return '';
+    const matches = [...raw.matchAll(/(?:file:\/\/)?((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^\s"'`<>()[\]]+\.(?:png|jpe?g|webp|gif|avif))\b/gi)];
+    for (let i = matches.length - 1; i >= 0; i -= 1) {
+      const full = matches[i][0];
+      const before = raw.slice(Math.max(0, matches[i].index - 8), matches[i].index);
+      if (/https?:\/\/$/i.test(before)) continue;
+      const parsed = parseLocalImageRef(full);
+      if (parsed) return parsed.file;
+    }
+    return '';
+  }
+  function imageGenTitle(raw) {
+    const text = String(raw || '').replace(/^\s*(?:generate|create|draw|render|make)\s+(?:a|an|the)?\s*(?:vivid,?\s*|cinematic,?\s*|high-?detail(?:ed)?,?\s*)*(?:picture|image|photo|illustration)\s+(?:of\s+)?(?:(?:a|an|the)\s+)?/i, '').replace(/\s+/g, ' ').trim();
+    if (!text || /^image[\s_-]?generator$/i.test(text)) return '';
+    const first = text.split(/[.!?\n]/)[0].trim();
+    const capped = first.charAt(0).toUpperCase() + first.slice(1);
+    return capped.length > 56 ? `${capped.slice(0, 55).trimEnd()}…` : capped;
+  }
+  function ensureImageGenTimer() {
+    if (imageGenTick) return;
+    imageGenTick = setInterval(() => {
+      let active = 0;
+      for (const entry of liveImageGens.values()) {
+        if (entry.settled || !entry.card.isConnected) continue;
+        active += 1;
+        const sec = Math.max(0, Math.floor((Date.now() - entry.startedAt) / 1000));
+        const timeEl = entry.card.querySelector('.chat-image-gen-time');
+        if (timeEl) timeEl.textContent = sec > 0 ? `${sec}s` : '';
+      }
+      if (!active) { clearInterval(imageGenTick); imageGenTick = null; }
+    }, 1000);
+  }
+  function floatLiveImageGenGrid(host) {
+    if (!host) return;
+    const grid = host.querySelector(':scope > .chat-image-grid.is-live-imagegen');
+    if (!grid || !grid.querySelector('.chat-image-card.is-generating:not(.is-gen-error)')) return;
+    host.append(grid);
+    if (pendingEl.parentElement === host) host.append(pendingEl);
+  }
+  function cleanupImageGenGrid(grid) {
+    if (!grid?.isConnected) return;
+    const cards = grid.querySelectorAll(':scope > .chat-image-card');
+    if (!cards.length) grid.remove();
+    else updateChatImageGridCount(grid);
+  }
+  function startImageGen(key, { agent = '', label = '' } = {}) {
+    if (!key || restoringHistory || liveImageGens.has(key)) return;
+    clearEmptyState();
+    const host = turnHost();
+    let grid = host.querySelector(':scope > .chat-image-grid.is-live-imagegen');
+    if (!grid) {
+      grid = document.createElement('div');
+      grid.className = 'chat-image-grid is-live-imagegen';
+      grid.dataset.count = '1';
+      const before = pendingEl.parentElement === host ? pendingEl : null;
+      if (before) host.insertBefore(grid, before);
+      else host.append(grid);
+    }
+    const shown = label || 'Generating image…';
+    const card = document.createElement('figure');
+    card.className = 'chat-image-card is-generating';
+    card.dataset.imageGen = key;
+    if (agent) card.dataset.agent = agent;
+    card.dataset.label = shown;
+    card.dataset.explicit = '1';
+    card.innerHTML = `<div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}"><span class="chat-image-gen-dot" aria-hidden="true"></span><span>${escapeHtml(shown)}</span></figcaption><div class="chat-image-actions"></div></div><button type="button" class="chat-image-stage" aria-label="${escapeHtml(shown)}" aria-busy="true"><div class="chat-image-gen-canvas" aria-hidden="true"><div class="chat-image-gen-bloom"></div><div class="chat-image-gen-dots-wrap"><div class="chat-image-gen-dots"></div></div><span class="chat-image-gen-pill">${IMAGEGEN_SPARKLE_SVG}<span class="chat-image-gen-status">Generating</span><span class="chat-image-gen-time"></span></span></div></button>`;
+    grid.append(card);
+    updateChatImageGridCount(grid);
+    liveImageGens.set(key, { card, grid, host, agent, startedAt: Date.now(), latestPath: '', settled: false });
+    ensureImageGenTimer();
+    scrollTranscriptToEnd();
+  }
+  function noteImageGenPath(key, text) {
+    const entry = liveImageGens.get(key);
+    if (!entry || entry.settled) return;
+    const found = extractGeneratedImagePath(text);
+    if (found) entry.latestPath = found;
+  }
+  function removeImageGen(key) {
+    const entry = liveImageGens.get(key);
+    if (!entry) return;
+    entry.settled = true;
+    liveImageGens.delete(key);
+    const grid = entry.grid;
+    entry.card.remove();
+    cleanupImageGenGrid(grid);
+  }
+  function applyRevealedImage(card, { file, ext, label, uri, preview }) {
+    const shown = label || (file ? baseName(file) : 'Generated image');
+    const resolvedExt = ext || parseLocalImageRef(file)?.ext || 'png';
+    if (file) card.dataset.path = file;
+    card.dataset.ext = resolvedExt;
+    card.dataset.label = shown;
+    card.dataset.hydrated = '1';
+    card.dataset.observed = '1';
+    if (preview) card._preview = preview;
+    const head = card.querySelector('.chat-image-head');
+    if (head) {
+      const cap = head.querySelector('.chat-image-caption');
+      if (cap) { cap.textContent = shown; cap.title = shown; }
+      const actions = head.querySelector('.chat-image-actions');
+      if (actions && file) {
+        const markBtn = canMarkupChatImage(resolvedExt)
+          ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
+          : '';
+        actions.innerHTML = `${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button>`;
+      }
+    }
+    const stage = card.querySelector('.chat-image-stage');
+    if (stage) {
+      stage.setAttribute('aria-label', `Preview ${shown}`);
+      stage.removeAttribute('aria-busy');
+      stage.classList.add('is-revealing');
+      const canvas = stage.querySelector('.chat-image-gen-canvas');
+      const img = document.createElement('img');
+      img.className = 'chat-image-reveal';
+      img.src = uri;
+      img.alt = shown;
+      img.draggable = false;
+      if (canvas) {
+        stage.insertBefore(img, canvas);
+        setTimeout(() => { canvas.remove(); stage.classList.remove('is-revealing'); }, 520);
+      } else {
+        stage.replaceChildren(img);
+        stage.classList.remove('is-revealing');
+      }
+    }
+    card.classList.remove('is-generating', 'is-loading');
+    card.classList.add('is-ready');
+  }
+  function resolveImageGen(key, { file = '', dataUri = '', label = '', error = false } = {}) {
+    const entry = liveImageGens.get(key);
+    if (!entry || entry.settled) return;
+    entry.settled = true;
+    const { card, grid } = entry;
+    if (!card.isConnected) { liveImageGens.delete(key); return; }
+    if (error && !file && !dataUri) {
+      card.classList.add('is-gen-error');
+      const status = card.querySelector('.chat-image-gen-status');
+      if (status) status.textContent = 'Failed';
+      const time = card.querySelector('.chat-image-gen-time');
+      if (time) time.textContent = '';
+      card.querySelector('.chat-image-stage')?.removeAttribute('aria-busy');
+      return;
+    }
+    if (file) {
+      entry.resolvedPath = file;
+      const parsed = parseLocalImageRef(file);
+      void loadPreview(file).then((reply) => {
+        if (!card.isConnected) return;
+        if (!reply || reply.error || !reply.uri) { removeImageGen(key); return; }
+        entry.preview = reply;
+        applyRevealedImage(card, { file, ext: parsed?.ext || 'png', label: label || (card.dataset.label !== 'Generating image…' ? card.dataset.label : reply.name || baseName(file)), uri: reply.uri, preview: reply });
+        updateChatImageGridCount(grid);
+        scrollTranscriptToEnd();
+      });
+      return;
+    }
+    if (dataUri) {
+      applyRevealedImage(card, { file: '', ext: 'png', label: label || (card.dataset.label !== 'Generating image…' ? card.dataset.label : 'Generated image'), uri: dataUri, preview: { uri: dataUri, name: label || 'Generated image' } });
+      updateChatImageGridCount(grid);
+      scrollTranscriptToEnd();
+    }
+  }
+  function adoptLiveImageGen(bubble, explicitCard, file) {
+    const turn = bubble.closest('.turn') || turnHost();
+    const targetKey = normImageKey(file).toLowerCase();
+    for (const [key, entry] of liveImageGens) {
+      if (!entry.card.isConnected) { liveImageGens.delete(key); continue; }
+      if ((entry.card.closest('.turn') || entry.host) !== turn) continue;
+      const entryPath = normImageKey(entry.resolvedPath || entry.latestPath || entry.card.dataset.path).toLowerCase();
+      if (entryPath && entryPath !== targetKey && entry.settled) continue;
+      const preview = entry.preview || entry.card._preview || null;
+      removeImageGen(key);
+      if (preview?.uri) {
+        applyRevealedImage(explicitCard, { file, ext: explicitCard.dataset.ext, label: explicitCard.dataset.label, uri: preview.uri, preview });
+        claimPreviewDedup(bubble, explicitCard, preview);
+        return true;
+      }
+      explicitCard.dataset.revealFromGen = '1';
+      return false;
+    }
+    return false;
+  }
+  function hasResolvedLiveImageGen(bubble, file) {
+    const turn = bubble.closest('.turn') || turnHost();
+    const targetKey = normImageKey(file).toLowerCase();
+    for (const entry of liveImageGens.values()) {
+      if (!entry.card.isConnected || !entry.card.classList.contains('is-ready')) continue;
+      if ((entry.card.closest('.turn') || entry.host) !== turn) continue;
+      const entryPath = normImageKey(entry.resolvedPath || entry.card.dataset.path).toLowerCase();
+      if (entryPath && entryPath === targetKey) return true;
+    }
+    return false;
+  }
+  function settleLiveImageGens(interrupted = false) {
+    for (const [key, entry] of [...liveImageGens]) {
+      if (!entry.card.isConnected) { liveImageGens.delete(key); continue; }
+      if (entry.card.classList.contains('is-generating') && (!entry.card.classList.contains('is-gen-error') || interrupted)) {
+        removeImageGen(key);
+      } else if (!entry.card.classList.contains('is-generating')) {
+        liveImageGens.delete(key);
+      }
+    }
+    if (imageGenTick && ![...liveImageGens.values()].some((e) => !e.settled)) { clearInterval(imageGenTick); imageGenTick = null; }
+  }
+
   function hydrateChatImages(bubble) {
     if (!bubble?.isConnected) return;
     const body = bubble.querySelector('.msg-body');
@@ -5215,6 +8085,7 @@
       seen.add(key);
       if (visibleBudget > 0) {
         visibleBudget -= 1;
+        if (!card.dataset.hydrated && adoptLiveImageGen(bubble, card, card.dataset.path)) continue;
         observeChatImage(card);
       } else {
         card.hidden = true;
@@ -5229,54 +8100,287 @@
     const autoCandidates = [];
     for (const badge of body.querySelectorAll('.file-badge')) {
       const ext = (badge.dataset.ext || '').toLowerCase();
-      if (!CHAT_IMAGE_EXTS.has(ext)) continue;
+      if (badge.dataset.line || !CHAT_IMAGE_EXTS.has(ext)) continue;
       const file = badge.dataset.path;
       const key = normImageKey(file);
-      if (!key || seen.has(key)) continue;
+      if (!key || seen.has(key) || hasResolvedLiveImageGen(bubble, file)) continue;
       seen.add(key);
       const label = badge.querySelector('span')?.textContent?.trim() || baseName(file);
       autoCandidates.push({ file, ext, label });
     }
 
     const totalAutoSig = autoCandidates.map((item) => item.file).join('\n') + '|' + explicitOverflow.length;
-    let gallery = bubble.querySelector(':scope > .chat-image-gallery');
-    if (gallery && gallery.dataset.sig === totalAutoSig) return;
-    if (!autoCandidates.length && !explicitOverflow.length) { gallery?.remove(); return; }
-
-    if (!gallery) {
-      gallery = document.createElement('div');
-      gallery.className = 'chat-image-gallery';
-      gallery.hidden = true;
-      const grid = document.createElement('div');
-      grid.className = 'chat-image-grid is-auto';
-      grid.dataset.count = '0';
-      gallery.append(grid);
-      const actions = bubble.querySelector(':scope > .msg-actions');
-      if (actions) bubble.insertBefore(gallery, actions);
-      else bubble.append(gallery);
+    let gallery = bubble.querySelector('.attachment-tile-shelf > .chat-image-gallery');
+    if (!autoCandidates.length && !explicitOverflow.length) {
+      gallery?.remove();
+    } else if (!gallery || gallery.dataset.sig !== totalAutoSig) {
+      if (!gallery) {
+        gallery = document.createElement('div');
+        gallery.className = 'chat-image-gallery';
+        gallery.hidden = true;
+        const grid = document.createElement('div');
+        grid.className = 'chat-image-grid is-auto';
+        grid.dataset.count = '0';
+        gallery.append(grid);
+        attachmentShelf(bubble).append(gallery);
+      }
+      gallery.dataset.sig = totalAutoSig;
+      const grid = gallery.querySelector('.chat-image-grid');
+      const existingKeys = new Set([...grid.querySelectorAll('.chat-image-card')].map((c) => normImageKey(c.dataset.path)));
+      const dedupedKeys = gallery._dedupedPaths || null;
+      let gridSlots = Math.max(0, visibleBudget - existingKeys.size);
+      const overflow = [...explicitOverflow];
+      for (const item of autoCandidates) {
+        const key = normImageKey(item.file);
+        if (existingKeys.has(key) || dedupedKeys?.has(key)) continue;
+        if (gridSlots > 0) {
+          gridSlots -= 1;
+          const tmp = document.createElement('div');
+          tmp.innerHTML = chatImageCardHtml({ file: item.file, ext: item.ext, label: item.label, explicit: false });
+          const card = tmp.firstElementChild;
+          grid.append(card);
+          observeChatImage(card);
+        } else {
+          overflow.push(item);
+        }
+      }
+      gallery._overflow = overflow;
+      syncChatImageMoreButton(gallery);
+      updateChatImageGridCount(grid);
     }
-    gallery.dataset.sig = totalAutoSig;
-    const grid = gallery.querySelector('.chat-image-grid');
-    const existingKeys = new Set([...grid.querySelectorAll('.chat-image-card')].map((c) => normImageKey(c.dataset.path)));
-    let gridSlots = Math.max(0, visibleBudget - existingKeys.size);
-    const overflow = [...explicitOverflow];
-    for (const item of autoCandidates) {
+    hydrateChatMedia(bubble);
+  }
+
+  // ---------- Inline chat media (audio/video players, PDF cards, CSV/TSV peeks) ----------
+  const CHAT_MEDIA_CAP = 4;
+  const chatMediaPendingBubbles = new WeakMap();
+  const chatMediaObserver = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      chatMediaObserver.unobserve(target);
+      const cards = chatMediaPendingBubbles.get(target);
+      if (!cards) continue;
+      chatMediaPendingBubbles.delete(target);
+      for (const card of cards) hydrateSingleChatMedia(card);
+    }
+  }, { root: transcriptEl, rootMargin: '600px' });
+
+  function updateChatMediaShelf(shelf) {
+    if (!shelf) return;
+    const visible = [...shelf.querySelectorAll(':scope > .chat-media-list > .chat-media-card:not([hidden])')].length;
+    const moreBtn = shelf.querySelector('.chat-media-more');
+    const hasMore = Boolean(moreBtn && !moreBtn.hidden);
+    shelf.hidden = visible === 0 && !hasMore;
+    watchAttachmentTiles(shelf.parentElement);
+  }
+
+  function syncChatMediaMoreButton(shelf) {
+    const remaining = shelf?._overflow?.length || 0;
+    let btn = shelf.querySelector('.chat-media-more');
+    if (remaining <= 0) { btn?.remove(); return; }
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chat-image-more chat-media-more';
+      shelf.append(btn);
+    }
+    btn.textContent = `Show ${remaining} more ${remaining === 1 ? 'media file' : 'media files'}`;
+  }
+
+  function openPdfPageMarkup({ path: filePath, name, uri, pageNumber = 1, dataUrl = null } = {}) {
+    if (!filePath || !window.attachmentMarkup) return;
+    const launch = (snap) => {
+      if (!snap?.dataUrl) { showToast(`Could not render PDF page for markup: ${baseName(filePath)}`, { error: true }); return; }
+      const pNo = snap.pageNumber || pageNumber || 1;
+      const shown = `${shownName(name) || baseName(filePath)} · p.${pNo}`;
+      void window.attachmentMarkup.open({
+        src: snap.dataUrl,
+        name: shown,
+        items: [],
+        onDone: ({ dataUrl: outUrl, markup }) => {
+          if (!outUrl || !markup?.items?.length) return;
+          vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: filePath, data: outUrl, markup, source: 'chat', page: pNo });
+          promptInput.focus();
+        },
+        onCancel: (reason) => { if (reason) showToast(reason, { error: true }); },
+      });
+    };
+    if (dataUrl) { launch({ dataUrl, pageNumber }); return; }
+    if (!uri || !window.attachmentPdf?.renderPage) { showToast(`Could not open PDF page for markup: ${baseName(filePath)}`, { error: true }); return; }
+    void window.attachmentPdf.renderPage(uri, pageNumber, 1400).then(launch).catch(() => {
+      showToast(`Could not render PDF page for markup: ${baseName(filePath)}`, { error: true });
+    });
+  }
+  function openCadMarkup({ path: filePath, name, snap, source = 'chat' } = {}) {
+    if (!filePath || !snap?.dataUrl || !window.attachmentMarkup) return;
+    const shown = `${shownName(name) || baseName(filePath)} (${snap.cad?.format || 'CAD'})`;
+    void window.attachmentMarkup.open({
+      src: snap.dataUrl,
+      name: shown,
+      items: [],
+      confirmLabel: 'Attach to Message',
+      onDone: ({ dataUrl: outUrl, markup }) => {
+        const finalUrl = outUrl || snap.dataUrl;
+        const cleanMeta = markup || { width: snap.width, height: snap.height, items: [] };
+        const has3d = Boolean(snap.cad?.selectedParts?.length || snap.cad?.regionCount || snap.cad?.measurements?.length || snap.cad?.paintedRegions?.length);
+        if (!finalUrl || (!cleanMeta.items?.length && !has3d)) return;
+        vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: filePath, data: finalUrl, markup: cleanMeta, cad: snap.cad, source });
+        promptInput.focus();
+      },
+      onCancel: (reason) => { if (reason) showToast(reason, { error: true }); },
+    });
+  }
+  function attachCadView({ path: filePath, name, snap, source = 'chat' } = {}) {
+    if (!filePath || !snap?.dataUrl) return;
+    const cleanMeta = { width: snap.width || 1280, height: snap.height || 800, items: [] };
+    vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: filePath, data: snap.dataUrl, markup: cleanMeta, cad: snap.cad, source });
+    promptInput.focus();
+  }
+  function mediaHooks(card, reply) {
+    return {
+      openFile: (filePath) => vscode.postMessage({ type: 'openFile', path: filePath }),
+      onDownload: (att) => downloadAttachment(att),
+      onExpand: () => openChatAttachmentGallery(card, reply),
+      onAnswerRange: ({ path: filePath, name, start, end, duration, startPct, endPct }) => {
+        const fmt = window.inlineMedia?.formatTimePrecise || ((s) => `${s.toFixed(1)}s`);
+        const span = duration > 0 ? `${fmt(start)}–${fmt(end)}` : `${Math.round((startPct || 0) * 100)}%–${Math.round((endPct || 0) * 100)}%`;
+        const lenStr = duration > 0 ? ` (${Math.max(0.1, end - start).toFixed(1)}s)` : '';
+        const shown = shownName(name) || baseName(filePath) || 'audio';
+        addReplyQuote(`Audio clip: ${filePath || shown} @ ${span}${lenStr}`, `${shown} @ ${span}`, { kind: 'audio', path: filePath });
+      },
+      onMarkupPdf: (opts) => openPdfPageMarkup(opts),
+      onMarkupCad: (opts) => openCadMarkup(opts),
+      onAttachCad: (opts) => attachCadView(opts),
+      onAnswerCad: ({ path: filePath, name, cad }) => {
+        if (!cad) return;
+        const shown = shownName(name) || baseName(filePath) || 'model';
+        const kindLabel = cad.mode === '2d' ? 'layers' : 'parts';
+        const bits = [];
+        if (cad.selectedParts?.length) bits.push(`${kindLabel}: ${cad.selectedParts.join(', ')}`);
+        if (cad.measurements?.length) bits.push(`measurements: ${cad.measurements.map((m) => `${m.label} ${m.text}`).join(', ')}`);
+        if (cad.paintedRegions?.length) bits.push(`3D paint: ${cad.paintedRegions.map((p) => `${p.color} ${p.tool}${p.parts?.length ? ` on ${p.parts.join('/')}` : ''}`).join(', ')}`);
+        if (cad.regionCount) bits.push(`${cad.regionCount} highlighted area`);
+        const selText = bits.join('; ') || '3D selection';
+        const quote = `CAD selection (${cad.format}): ${filePath || shown} — ${selText} (${cad.view}; bounds ${cad.bounds})`;
+        addReplyQuote(quote, `${shown} · ${selText}`, { kind: 'cad', path: filePath });
+      },
+    };
+  }
+
+  function hydrateSingleChatMedia(card) {
+    if (!card || !card.isConnected || card.dataset.hydrated || !window.inlineMedia) return;
+    card.dataset.hydrated = '1';
+    const file = card.dataset.path;
+    const shelf = card.closest('.chat-media-shelf');
+    const bubble = card.closest('.msg-assistant') || shelf;
+    const list = shelf?.querySelector(':scope > .chat-media-list');
+    const promoteOverflow = () => {
+      if (shelf?._overflow?.length && list) {
+        const next = shelf._overflow.shift();
+        const nextCard = window.inlineMedia.buildCard(next);
+        list.append(nextCard);
+        observeChatMedia(nextCard);
+        syncChatMediaMoreButton(shelf);
+      }
+    };
+    void loadPreview(file).then((reply) => {
+      if (!card.isConnected) return;
+      if (reply && !reply.error && reply.uri && claimPreviewDedup(bubble, card, reply)) {
+        if (shelf) (shelf._dedupedPaths ||= new Set()).add(normImageKey(file));
+        card.remove();
+        promoteOverflow();
+        updateChatMediaShelf(shelf);
+        return;
+      }
+      const ok = window.inlineMedia.hydrateCard(card, reply, mediaHooks(card, reply));
+      if (!ok) {
+        card.remove();
+        promoteOverflow();
+      }
+      updateChatMediaShelf(shelf);
+    });
+  }
+
+  function observeChatMedia(card, immediate = false) {
+    if (!card || card.dataset.observed) return;
+    card.dataset.observed = '1';
+    if (immediate) { hydrateSingleChatMedia(card); return; }
+    const anchor = card.closest('.msg-assistant') || card;
+    let queue = chatMediaPendingBubbles.get(anchor);
+    if (!queue) {
+      queue = new Set();
+      chatMediaPendingBubbles.set(anchor, queue);
+      chatMediaObserver.observe(anchor);
+    }
+    queue.add(card);
+  }
+
+  function expandChatMediaOverflow(moreBtn) {
+    const shelf = moreBtn.closest('.chat-media-shelf');
+    const list = shelf?.querySelector(':scope > .chat-media-list');
+    if (!shelf || !list || !window.inlineMedia) return;
+    const extras = shelf._overflow || [];
+    shelf._overflow = [];
+    moreBtn.remove();
+    for (const item of extras) {
+      const card = window.inlineMedia.buildCard(item);
+      list.append(card);
+      observeChatMedia(card, true);
+    }
+    updateChatMediaShelf(shelf);
+  }
+
+  function hydrateChatMedia(bubble) {
+    if (!bubble?.isConnected || !window.inlineMedia) return;
+    const body = bubble.querySelector('.msg-body');
+    if (!body) return;
+    const seen = new Set();
+    const candidates = [];
+    for (const badge of body.querySelectorAll('.file-badge')) {
+      const ext = (badge.dataset.ext || '').toLowerCase();
+      const kind = window.inlineMedia.kindForExt(ext);
+      if (!kind) continue;
+      const file = badge.dataset.path;
+      const key = normImageKey(file);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const label = badge.querySelector('span')?.textContent?.trim() || baseName(file);
+      candidates.push({ file, ext, label, kind });
+    }
+    const sig = candidates.map((item) => item.file).join('\n');
+    let shelf = bubble.querySelector('.attachment-tile-shelf > .chat-media-shelf');
+    if (!candidates.length) { shelf?.remove(); return; }
+    if (shelf && shelf.dataset.sig === sig) return;
+    if (!shelf) {
+      shelf = document.createElement('div');
+      shelf.className = 'chat-media-shelf';
+      shelf.hidden = true;
+      const list = document.createElement('div');
+      list.className = 'chat-media-list';
+      shelf.append(list);
+      attachmentShelf(bubble).append(shelf);
+    }
+    shelf.dataset.sig = sig;
+    const list = shelf.querySelector(':scope > .chat-media-list');
+    const existingKeys = new Set([...list.querySelectorAll('.chat-media-card')].map((c) => normImageKey(c.dataset.path)));
+    const dedupedKeys = shelf._dedupedPaths || null;
+    let slots = Math.max(0, CHAT_MEDIA_CAP - existingKeys.size);
+    const overflow = [];
+    for (const item of candidates) {
       const key = normImageKey(item.file);
-      if (existingKeys.has(key)) continue;
-      if (gridSlots > 0) {
-        gridSlots -= 1;
-        const tmp = document.createElement('div');
-        tmp.innerHTML = chatImageCardHtml({ file: item.file, ext: item.ext, label: item.label, explicit: false });
-        const card = tmp.firstElementChild;
-        grid.append(card);
-        observeChatImage(card);
+      if (existingKeys.has(key) || dedupedKeys?.has(key)) continue;
+      if (slots > 0) {
+        slots -= 1;
+        const card = window.inlineMedia.buildCard(item);
+        list.append(card);
+        observeChatMedia(card);
       } else {
         overflow.push(item);
       }
     }
-    gallery._overflow = overflow;
-    syncChatImageMoreButton(gallery);
-    updateChatImageGridCount(grid);
+    shelf._overflow = overflow;
+    syncChatMediaMoreButton(shelf);
+    updateChatMediaShelf(shelf);
   }
 
   function renderAssistantBody(bubble) {
@@ -5345,9 +8449,29 @@
   }
 
   function endAssistantTurn(at = new Date().toISOString()) {
-    for (const bubble of turnBubbles) hydrateChatImages(bubble);
+    if (pendingAssistantBodies.size) {
+      if (assistantRenderFrame) { cancelAnimationFrame(assistantRenderFrame); assistantRenderFrame = 0; }
+      for (const bubble of pendingAssistantBodies) if (bubble.isConnected) renderAssistantBody(bubble);
+      pendingAssistantBodies.clear();
+    }
+    settleTransientMarkers(restoringHistory ? currentTurnEl : null);
+    for (const bubble of turnBubbles) {
+      hydrateChatImages(bubble);
+      const tail = bubble.querySelector('.msg-body > .chat-image-grid:last-child');
+      const shelf = bubble.querySelector(':scope > .attachment-tile-shelf');
+      if (tail && shelf) {
+        tail.append(shelf);
+        watchAttachmentTiles(tail);
+      }
+    }
     const last = turnBubbles[turnBubbles.length - 1];
-    if (last && !last.querySelector('.msg-actions')) last.append(messageActions(at, () => last.dataset.raw.trim(), []));
+    if (last && !last.querySelector('.msg-actions')) {
+      const answerBtn = iconAction(REPLY_ICON, 'Answer this message', () => {
+        const source = last.closest('.turn')?.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || 'AI';
+        addReplyQuote(last.dataset.raw.trim(), source, { bubble: last });
+      });
+      last.append(messageActions(at, () => last.dataset.raw.trim(), [answerBtn]));
+    }
     const limitHit = limitHitThisTurn || isLimitNotice(last?.dataset.raw);
     const replied = turnRoutedAgent || lastReplyAgent();
     if (!restoringHistory && limitHit) continueSentAfterLimit = false;
@@ -5388,9 +8512,9 @@
     return h ? `${h}h ${m}m` : m ? `${m}m${s ? ` ${s}s` : ''}` : `${s}s`;
   }
 
-  function workSummary(label, steps = [], { thoughtSteps = false, count = steps.length } = {}) {
+  function workSummary(label, steps = [], { thoughtSteps = false, priorSteps = false, count = steps.length } = {}) {
     const block = document.createElement('details');
-    block.className = `work-summary${steps.length ? '' : ' is-empty'}${thoughtSteps ? ' is-thought-steps' : ''}`;
+    block.className = `work-summary${steps.length ? '' : ' is-empty'}${thoughtSteps ? ' is-thought-steps' : ''}${priorSteps ? ' is-prior-steps' : ''}`;
     if (steps.length) block.dataset.stepCount = String(count);
     const summary = document.createElement('summary');
     summary.innerHTML = `<span class="work-label"></span>${steps.length ? CHEVRON : ''}`;
@@ -5403,13 +8527,114 @@
     return block;
   }
 
-  // Steps stay in order with the reply text: tool calls between thoughts or update_steps checklists
-  // bundle into a collapsed "N steps" row when the next thought/checklist arrives; when reply text
-  // arrives or the turn ends, the thoughts, checklists and their tool bundles fold into one summary.
   const TOOL_STEP = '.tool-card:not(.tool-todo), .approval-card, .question-card';
   const CHECKPOINT = '.thought-fold, .tool-todo';
-  const STEP = '.tool-card, .thought-fold, .work-summary.is-thought-steps, .approval-card, .question-card';
+  const STEP = '.tool-card, .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card, .question-card';
+  function effectiveDetailLevel() { return Number(document.body.dataset.detailLevel) || currentDetailLevel; }
+  function stepCountOf(el) {
+    return el.matches('.work-summary.is-thought-steps, .work-summary.is-prior-steps')
+      ? (Number(el.dataset.stepCount) || 1)
+      : 1;
+  }
+
+  function closeThoughtCleanly(el) {
+    if (!el.matches('.thought-fold') || !el.open) return;
+    el.open = false;
+    el.classList.remove('is-closing');
+    const body = el.querySelector('.thought-body');
+    if (body) body.style.maxHeight = '';
+  }
+
+  function unwrapPriorThoughtFolds(root = transcriptEl) {
+    if (!root) return;
+    const wraps = root.matches?.('.work-summary.is-prior-steps') ? [root] : [...root.querySelectorAll('.work-summary.is-prior-steps')];
+    for (const wrap of wraps) {
+      const body = wrap.querySelector(':scope > .work-steps');
+      if (body) wrap.before(...body.children);
+      wrap.remove();
+    }
+  }
+
+  function syncPriorThoughtFolds(root = transcriptEl) {
+    if (!root || (!root.matches?.('.work-summary.is-prior-steps') && !root.querySelector?.('.thought-fold, .work-summary.is-prior-steps'))) return;
+    if (effectiveDetailLevel() >= 4) {
+      unwrapPriorThoughtFolds(root);
+      return;
+    }
+    const PRIOR_STEP = '.tool-card:not(.tool-todo), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card, .question-card';
+    const hosts = root === transcriptEl ? [...transcriptEl.querySelectorAll('.turn'), transcriptEl] : [root];
+    const waiting = new Set(pendingCards.values());
+    for (const host of hosts) {
+      if (!host?.isConnected) continue;
+      dropStepStrips(host); // the strip is re-made from the cards afterwards
+      const children = [...host.children];
+      let start = 0;
+      while (start < children.length) {
+        let end = children.findIndex((el, idx) => idx >= start && el.matches('.msg-assistant'));
+        if (end < 0) end = children.length;
+        const span = children.slice(start, end);
+        const lastThoughtIdx = span.findLastIndex((el) => el.matches('.thought-fold'));
+        if (lastThoughtIdx > 0) {
+          let run = [];
+          const flushRun = (beforeNode) => {
+            if (!run.length) return;
+            const prior = run;
+            run = [];
+            if (prior.length === 1 && prior[0].matches('.work-summary.is-thought-steps, .work-summary.is-prior-steps')) return;
+            if (prior[0].matches('.work-summary.is-prior-steps')) {
+              const wrap = prior[0];
+              const body = wrap.querySelector(':scope > .work-steps');
+              let added = 0;
+              for (const el of prior.slice(1)) {
+                closeThoughtCleanly(el);
+                if (el.matches('.work-summary.is-prior-steps')) {
+                  added += Number(el.dataset.stepCount) || 1;
+                  const inner = el.querySelector(':scope > .work-steps');
+                  if (inner) body.append(...inner.children);
+                  el.remove();
+                } else {
+                  added += stepCountOf(el);
+                  body.append(el);
+                }
+              }
+              const total = (Number(wrap.dataset.stepCount) || 0) + added;
+              wrap.dataset.stepCount = String(total);
+              const lbl = wrap.querySelector(':scope > summary .work-label');
+              if (lbl) lbl.textContent = `${total} step${total === 1 ? '' : 's'}`;
+              return;
+            }
+            const flat = [];
+            for (const el of prior) {
+              closeThoughtCleanly(el);
+              if (el.matches('.work-summary.is-prior-steps')) {
+                const inner = el.querySelector(':scope > .work-steps');
+                if (inner) flat.push(...inner.children);
+                el.remove();
+              } else {
+                flat.push(el);
+              }
+            }
+            const total = flat.reduce((sum, el) => sum + stepCountOf(el), 0);
+            host.insertBefore(workSummary(`${total} step${total === 1 ? '' : 's'}`, flat, { priorSteps: true, count: total }), beforeNode);
+          };
+          for (let i = 0; i < lastThoughtIdx; i++) {
+            const el = span[i];
+            if (el === pendingEl) continue;
+            if (el.matches(PRIOR_STEP) && !el.matches('.is-running, .is-live') && !waiting.has(el)) {
+              run.push(el);
+            } else {
+              flushRun(el);
+            }
+          }
+          flushRun(span[lastThoughtIdx]);
+        }
+        start = end + 1;
+      }
+    }
+  }
+
   function foldToolSteps(host = turnHost()) {
+    dropStepStrips(host);
     const steps = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
       if (el === pendingEl) continue;
@@ -5422,36 +8647,69 @@
     host.insertBefore(workSummary(`${steps.length} step${steps.length === 1 ? '' : 's'}`, steps, { thoughtSteps: true }), next);
   }
   function foldSteps(host = turnHost()) {
+    dropStepStrips(host);
     const steps = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
       if (el === pendingEl) continue;
       if (!el.matches(STEP) || el.matches('.is-running, .is-live')) break;
       steps.unshift(el);
     }
-    // A card still waiting on your click never folds away.
     const waiting = new Set(pendingCards.values());
     if (!steps.length || steps.some((el) => waiting.has(el))) return;
-    // When earlier thoughts/checklists already bundled their tools, bundle trailing tools after the last one too.
-    const hasThoughtGroups = steps.some((el) => el.matches('.work-summary.is-thought-steps'));
-    const lastCheckpointIndex = steps.findLastIndex((el) => el.matches(CHECKPOINT));
-    if (hasThoughtGroups && lastCheckpointIndex >= 0 && lastCheckpointIndex < steps.length - 1) {
-      const trailing = steps.slice(lastCheckpointIndex + 1);
-      if (trailing.every((el) => el.matches(TOOL_STEP))) {
-        const bundle = workSummary(`${trailing.length} step${trailing.length === 1 ? '' : 's'}`, trailing, { thoughtSteps: true });
-        steps.splice(lastCheckpointIndex + 1, trailing.length, bundle);
+
+    const foldSlice = (slice, beforeNode) => {
+      if (!slice.length) return;
+      const expanded = [];
+      for (const el of slice) {
+        if (el.matches('.work-summary.is-prior-steps')) {
+          const inner = el.querySelector(':scope > .work-steps');
+          if (inner) expanded.push(...inner.children);
+          el.remove();
+        } else {
+          expanded.push(el);
+        }
       }
-    }
-    for (const el of steps) {
-      if (el.matches(CHECKPOINT) && el.open) {
-        el.open = false;
-        el.classList.remove('is-closing');
-        const body = el.querySelector('.thought-body, .tool-body');
+      slice = expanded;
+      if (!slice.length) return;
+      const hasThoughtGroups = slice.some((el) => el.matches('.work-summary.is-thought-steps'));
+      const lastCheckpointIndex = slice.findLastIndex((el) => el.matches(CHECKPOINT));
+      if (hasThoughtGroups && lastCheckpointIndex >= 0 && lastCheckpointIndex < slice.length - 1) {
+        const trailing = slice.slice(lastCheckpointIndex + 1);
+        if (trailing.every((el) => el.matches(TOOL_STEP))) {
+          const bundle = workSummary(`${trailing.length} step${trailing.length === 1 ? '' : 's'}`, trailing, { thoughtSteps: true });
+          slice.splice(lastCheckpointIndex + 1, trailing.length, bundle);
+        }
+      }
+      for (const el of slice) {
+        if (el.matches(CHECKPOINT) && el.open) {
+          el.open = false;
+          el.classList.remove('is-closing');
+          const body = el.querySelector('.thought-body, .tool-body');
+          if (body) body.style.maxHeight = '';
+        }
+      }
+      const total = slice.reduce((sum, el) => sum + stepCountOf(el), 0);
+      host.insertBefore(workSummary(`${total} step${total === 1 ? '' : 's'}`, slice, { count: total }), beforeNode);
+    };
+
+    const lastTodoIndex = steps.findLastIndex((el) => el.matches('.tool-todo'));
+    if (lastTodoIndex >= 0) {
+      const lastTodo = steps[lastTodoIndex];
+      const next = steps[steps.length - 1].nextElementSibling;
+      foldSlice(steps.slice(0, lastTodoIndex), lastTodo);
+      if (!lastTodo.dataset.userCollapsed) {
+        lastTodo.open = true;
+        lastTodo.classList.remove('is-closing');
+        const body = lastTodo.querySelector('.tool-body');
         if (body) body.style.maxHeight = '';
+        ensureToolView(lastTodo);
       }
+      foldSlice(steps.slice(lastTodoIndex + 1), next);
+      return;
     }
-    const total = steps.reduce((sum, el) => sum + (el.matches('.work-summary.is-thought-steps') ? (Number(el.dataset.stepCount) || 1) : 1), 0);
+
     const next = steps[steps.length - 1].nextElementSibling;
-    host.insertBefore(workSummary(`${total} step${total === 1 ? '' : 's'}`, steps, { count: total }), next);
+    foldSlice(steps, next);
   }
 
   function collapseTurn(anchor, ms) {
@@ -5463,6 +8721,7 @@
       if (turn === currentTurnEl) currentTurnEl = null;
     }
     foldSteps(anchor.parentElement);
+    openTodo = null;
     if (ms > 0) {
       const role = anchor.parentElement?.querySelector(':scope > .msg-role');
       (role || anchor).after(workSummary(`Worked for ${formatDuration(ms)}`));
@@ -5474,11 +8733,11 @@
   const toolCards = new Map();
   const SHELL_TOOLS = /^(bash|powershell|shell|run_command|command_execution|(?:read|write|list)_(?:bash|powershell))$/i;
   const EDIT_TOOLS = /^(edit|write|multiedit|notebookedit|write_to_file|write_file|(multi_)?replace_file_content|file_change|edit_file|create_file)$/i;
-  const READ_TOOLS = /^(read|view_file|view|list_dir|view_content|read_file)$/i;
+  const READ_TOOLS = /^(read|view_file|view_file_outline|view|list_dir|view_content|read_file)$/i;
   const SEARCH_TOOLS = /^(glob|grep|grep_search|find_by_name|search_in_file|find_file)$/i;
-  const WEB_TOOLS = /^(web_?(fetch|search)|search_?web|read_?url_?content|read_?browser_?page|browser_?page)$/i;
+  const WEB_TOOLS = /^(web_?(fetch|search)|search_?web|read_?url_?content|read_?browser_?page|browser_?page|browser_?subagent|open_?browser_?url)$/i;
   const TASK_TOOLS = /^(manage_?task)$/i;
-  const AGENT_TOOLS = /^(agent|task|invoke_?subagent|manage_?subagents|define_?subagent)$/i;
+  const AGENT_TOOLS = /^(agent|task|invoke_?subagent|manage_?subagents|define_?subagent|swarm|run_?workflow)$/i;
 
   // Classify at render time so saved chats and the agents viewer get the same cards.
   // Claude has Skill/Read; Codex reads through its shell; Antigravity uses view_file.
@@ -5512,11 +8771,11 @@
     ['task', /^(manage_?task)$/i],
     ['handback', /^subagent_?handback$/i],
     ['message', /^(send_?message|push_?notification)$/i],
-    ['web', /^(web_?(fetch|search)|search_?web|read_?url_?content|read_?browser_?page|browser_?page)$/i],
+    ['web', /^(web_?(fetch|search)|search_?web|read_?url_?content|read_?browser_?page|browser_?page|browser_?subagent|open_?browser_?url)$/i],
     ['image', /^(generate_?image|image_?generate)$/i],
     ['question', /^(ask_?question|ask_?user(?:_?question)?|ask_?followup_?question)$/i],
-    ['todo', /^(todowrite|task(create|update|list|get)|update_plan|update_?steps)$/i],
-    ['plan', /^(enter|exit)planmode$/i],
+    ['todo', /^(todowrite|task(create|update|list|get)|update_plan|update_?steps|update_?todo)$/i],
+    ['plan', /^((enter|exit)planmode|plan)$/i],
     ['skill', /^(skill|load[ _-]?skill)$/i],
     ['schedule', /^(schedule|cron(create|delete|list)|schedulewakeup)$/i],
     ['monitor', /^(monitor|bashoutput|taskoutput)$/i],
@@ -5533,14 +8792,16 @@
     if (kind === 'skill') return 'Load Skill';
     if (kind === 'shell') return 'Run';
     if (kind === 'edit') return 'Edit';
-    if (kind === 'read' || /^(viewfile|readfile|view|read|listdir|viewcontent)$/i.test(clean)) return 'View';
+    if (kind === 'read' || /^(viewfile|viewfileoutline|readfile|view|read|listdir|viewcontent)$/i.test(clean)) return 'View';
     if (/^(searchweb|websearch)$/i.test(clean)) return 'Web Search';
-    if (/^(readurlcontent|webfetch)$/i.test(clean)) return 'Web Fetch';
-    if (/^(readbrowserpage|browserpage)$/i.test(clean)) return 'Browser';
+    if (/^(readurlcontent|webfetch|openbrowserurl)$/i.test(clean)) return 'Web Fetch';
+    if (/^(readbrowserpage|browserpage|browsersubagent)$/i.test(clean)) return 'Browser';
     if (/^(managetask)$/i.test(clean)) return 'ManageTask';
     if (/^(managesubagents)$/i.test(clean)) return 'ManageSubagents';
     if (/^(definesubagent)$/i.test(clean)) return 'DefineSubagent';
     if (/^(invokesubagent)$/i.test(clean)) return 'Subagent';
+    if (/^(swarm)$/i.test(clean)) return 'Swarm';
+    if (/^(runworkflow)$/i.test(clean)) return 'Workflow';
     if (/^(sendmessage|pushnotification)$/i.test(clean)) return 'Message';
     if (/^(subagenthandback|handback)$/i.test(clean)) return 'Handback';
     if (/^(generateimage|imagegenerate)$/i.test(clean)) return 'Image';
@@ -5548,8 +8809,8 @@
     if (/^(schedule|schedulewakeup|croncreate|crondelete|cronlist)$/i.test(clean)) return 'Schedule';
     if (/^(grepsearch|searchinfile|grep)$/i.test(clean)) return 'Grep';
     if (/^(findbyname|findfile|glob)$/i.test(clean)) return 'Glob';
-    if (/^(todowrite|taskcreate|taskupdate|tasklist|taskget|updateplan)$/i.test(clean)) return 'Todo';
-    if (/^(enterplanmode|exitplanmode)$/i.test(clean)) return 'Plan';
+    if (/^(todowrite|taskcreate|taskupdate|tasklist|taskget|updateplan|updatetodo)$/i.test(clean)) return 'Todo';
+    if (/^(enterplanmode|exitplanmode|plan)$/i.test(clean)) return 'Plan';
     if (/^(monitor|bashoutput|taskoutput)$/i.test(clean)) return 'Monitor';
     if (/^(taskstop|killshell|killbash)$/i.test(clean)) return 'Stop';
     if (/^(enterworktree|exitworktree)$/i.test(clean)) return 'Worktree';
@@ -5598,25 +8859,27 @@
   // opens in the editor, a fetched page in the browser, and the paths in a Grep or Glob result open on click.
   const PEEK_ICONS = {
     image: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.75 8S4.25 3.5 8 3.5 14.25 8 14.25 8 11.75 12.5 8 12.5 1.75 8 1.75 8z"/><circle cx="8" cy="8" r="2"/></svg>',
+    audio: FILE_ICONS.audio,
+    video: FILE_ICONS.video,
     file: OPEN_ICON,
     url: OPEN_ICON,
   };
-  const PEEK_TITLES = { image: 'Preview picture', file: 'Open in editor', url: 'Open in browser' };
+  const PEEK_TITLES = { image: 'Preview picture', audio: 'Play audio', video: 'Play video', file: 'Open in editor', url: 'Open in browser' };
   const previewCache = new Map(); // path -> the host's reply, so a second look is instant
   const previewWaiting = new Map(); // requestId -> resolve
   let previewSeq = 0;
   const baseName = (file) => String(file).split(/[\\/]/).pop();
-  function loadPreview(file) {
-    if (previewCache.has(file)) return Promise.resolve(previewCache.get(file));
+  function loadPreview(file, officeLayout = false) {
+    if (!officeLayout && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
     return new Promise((resolve) => {
       const requestId = `peek-${++previewSeq}`;
-      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, 15000);
+      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : 15000);
       previewWaiting.set(requestId, (reply) => {
         clearTimeout(timer);
-        if (!reply.error) { previewCache.set(file, reply); if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value); }
+        if (!reply.error && !officeLayout) { previewCache.set(file, reply); if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value); }
         resolve(reply);
       });
-      vscode.postMessage({ type: 'previewFile', path: file, requestId });
+      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(officeLayout ? { officeLayout: true } : {}) });
     });
   }
   function peek(target, trigger = null) {
@@ -5627,7 +8890,16 @@
     void loadPreview(target.value).then((reply) => {
       trigger?.classList.remove('is-loading');
       if (reply.error) { showToast(`${reply.error}: ${baseName(target.value)}`, { error: true }); return; }
-      openLightbox(reply.uri, reply.name || baseName(target.value), false, { uri: reply.uri, name: reply.name }, null, { openPath: reply.path });
+      const label = reply.name || baseName(target.value);
+      if ((target.type === 'audio' || target.type === 'video') && window.attachmentDocs?.viewer) {
+        const attachment = { uri: reply.uri, name: label, path: reply.path || target.value, size: reply.size, mime: reply.mime || `${target.type}/*` };
+        openLightbox(reply.uri, label, false, attachment, null, {
+          viewer: window.attachmentDocs.viewer(attachment, label, window.inlineMedia?.formatBytes || (() => '')),
+          openPath: reply.path || target.value,
+        });
+        return;
+      }
+      openLightbox(reply.uri, label, false, { uri: reply.uri, name: reply.name }, null, { openPath: reply.path });
     });
   }
   // Grep and Glob results: each line that names a file opens it (at its line), a picture previews.
@@ -5726,7 +8998,7 @@
   }
 
   // The frame every view sits in: a slim bar (what it is, how big; wrap / copy / expand) over the content.
-  function tvFrame({ left = [], content, painters = [], copy = '', wrap = false, expand = null, className = '' }) {
+  function tvFrame({ lead = [], left = [], content, painters = [], copy = '', wrap = false, expand = null, className = '' }) {
     const frame = tvEl('div', `tv${wrap ? ' is-wrap' : ''}${className ? ` ${className}` : ''}`);
     const bar = tvEl('div', 'tv-bar');
     const info = tvEl('div', 'tv-bar-left');
@@ -5743,7 +9015,7 @@
     }));
     if (expand) actions.append(tvButton('View larger', TV_ICONS.expand, expand));
     bar.append(info, actions);
-    frame.append(bar, ...(Array.isArray(content) ? content : [content]));
+    frame.append(...lead, bar, ...(Array.isArray(content) ? content : [content]));
     if (painters.length) {
       frame.paint = () => painters.forEach((paint) => paint());
       toolViews.add(frame);
@@ -5818,6 +9090,7 @@
         const { name, dir } = window.toolFormat.splitPath(item.line);
         const row = tvEl('button', 'tv-item');
         row.type = 'button'; row.title = item.line;
+        if (item.target?.value && (item.target.type === 'file' || item.target.type === 'image')) row.dataset.path = item.target.value;
         row.append(Object.assign(tvEl('span', 'tv-file-icon'), { innerHTML: TV_ICONS[item.target.type] || TV_ICONS.file }), tvEl('span', 'tv-file-name', name), tvEl('span', 'tv-file-dir', dir));
         row.addEventListener('click', () => peek(item.target, row));
         box.append(row);
@@ -5856,7 +9129,8 @@
     return tvFrame({ left: [tvLabel('Result')], content: md, copy: text.trim(), wrap: true });
   }
 
-  // The command as typed (highlighted, under a prompt), then its output with terminal colours kept.
+  // The command as typed (highlighted, wrapped, under a prompt), then its output with terminal colours kept. An open card
+  // hides its header's copy of the command, so the bar sits between them and only describes the output.
   function viewShell(info, text, running, failed, big, expand) {
     const format = window.toolFormat;
     const { script, lang } = format.unwrapCommand(info.name, info.command);
@@ -5882,11 +9156,12 @@
       const out = tvRows(outputRows, { lang: outputLang, gutter: false });
       out.el.classList.add('tv-out');
       content.push(out.el); painters.push(out.paint);
-    } else if (!running) content.push(tvEl('div', 'tv-note', 'No output'));
-    else content.push(tvEl('div', 'tv-note is-running', 'Running…'));
+    }
     const count = outputRows ? outputRows.length : 0;
-    const left = [tvChip(lang === 'powershell' ? 'PowerShell' : 'Shell'), ...(failed ? [tvChip('Failed', 'is-error')] : []), ...(count ? [tvLabel(plural(count, 'line'))] : [])];
-    return tvFrame({ left, content, painters, copy: text.trim() ? (outputRows || []).map((row) => row.text).join('\n') : script, expand: big ? null : expand, className: 'tv-shell' });
+    const status = count ? tvLabel(plural(count, 'line')) : tvEl('span', `tv-label${running ? ' is-running' : ''}`, running ? 'Running…' : 'No output');
+    const left = [...(failed ? [tvChip('Failed', 'is-error')] : []), tvEl('span', 'tv-label tv-title', 'Output'), status];
+    const copy = text.trim() ? (outputRows || []).map((row) => row.text).join('\n') : script;
+    return tvFrame({ lead: [command.el], left, content: content.slice(1), painters, copy, expand: big ? null : expand, className: 'tv-shell' });
   }
 
   function viewJson(text, big, expand) {
@@ -5894,6 +9169,23 @@
     try { pretty = JSON.stringify(JSON.parse(pretty), null, 2); } catch { /* shown as it came */ }
     const rows = tvRows(pretty.split('\n').map((line, index) => ({ n: index + 1, text: line })), { lang: 'json' });
     return tvFrame({ left: [tvChip('JSON')], content: rows.el, painters: [rows.paint], copy: pretty, expand: big ? null : expand });
+  }
+
+  function viewStatusList(parsed, big, expand) {
+    const list = tvEl('div', 'tv-status-list');
+    for (const item of parsed.items) {
+      const row = tvEl('div', 'tv-status-row');
+      row.append(tvEl('span', `tv-status-dot is-${item.tone}`));
+      const main = tvEl('div', 'tv-status-main');
+      main.append(tvEl('span', 'tv-status-title', item.title));
+      if (item.detail) main.append(tvEl('span', 'tv-status-detail', item.detail));
+      row.append(main);
+      if (item.type) row.append(tvEl('span', 'tv-status-meta', item.type));
+      row.append(tvEl('span', `tv-status-pill is-${item.tone}`, item.status));
+      list.append(row);
+    }
+    const copy = parsed.items.map((item) => [item.title, item.type, item.status, item.detail].filter(Boolean).join(' · ')).join('\n');
+    return tvFrame({ left: [tvLabel(plural(parsed.items.length, 'item'))], content: list, copy, wrap: true, expand: big ? null : expand });
   }
 
   function viewChecklist(text) {
@@ -5937,6 +9229,10 @@
     const text = window.toolFormat.normalize(rawToolOutput(card));
     const running = card.classList.contains('is-running'), failed = card.classList.contains('is-error');
     if (info.kind === 'shell') return viewShell(info, text, running, failed, big, expand);
+    if (!text.trim() && !failed && info.name === 'web_search' && info.command) {
+      const queries = info.command.split('\n').map(query => ({ text: query }));
+      return tvFrame({ left: [tvLabel(queries.length === 1 ? 'Query' : 'Queries')], content: [tvRows(queries, { gutter: false }).el], copy: info.command, wrap: true });
+    }
     if (!text.trim()) return null;
     if (!failed && info.kind === 'todo') return viewChecklist(text);
     const format = window.toolFormat;
@@ -5944,8 +9240,13 @@
     if (info.kind === 'read') { const parsed = format.parseNumbered(text); if (parsed) return viewRead(info, parsed, big, expand); }
     if (display === 'Grep') { const grep = format.parseGrep(text); if (grep) return viewGrep(info, grep, big, expand); }
     if (display === 'Grep' || display === 'Glob' || info.kind === 'read') { const list = format.parseFileList(text); if (list) return viewList(list, big, expand); }
+    if (!failed && info.kind === 'plan') return viewMarkdown(text);
     if (!failed && info.kind === 'web') { const search = format.parseSearch(text); return search ? viewSearch(info, search) : viewMarkdown(text); }
-    if (!failed && info.kind === 'agent') return viewMarkdown(text);
+    if (!failed && (info.kind === 'agent' || info.kind === 'task' || info.kind === 'other')) {
+      const statusList = format.parseStatusList(text);
+      if (statusList) return viewStatusList(statusList, big, expand);
+      if (info.kind === 'agent') return viewMarkdown(text);
+    }
     if (!failed && format.looksLikeJson(text)) return viewJson(text, big, expand);
     return null;
   }
@@ -6011,6 +9312,11 @@
   // `host`: where the card goes (the agents viewer passes its own pane); default, the running turn.
   function appendToolCard({ name, command, intent = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null }) {
     if (!host) clearEmptyState();
+    // Older Codex page opens saved the URL only in the output.
+    if (name === 'web_search' && !command && done) {
+      const url = /^https?:\/\/[^\s]+(?=\nFind: |$)/i.exec(output?.text || '')?.[0];
+      if (url) { name = 'web_fetch'; command = url; }
+    }
     const skills = loadedSkillNames(name, command || '');
     const kind = skills.length ? 'skill' : toolKind(name);
     if (kind === 'stop') command = window.toolFormat?.stopTarget?.(output?.text, command) || command || '';
@@ -6020,9 +9326,11 @@
     const details = document.createElement('details');
     toolInfo.set(details, { name, kind, command: command || '', diffLines });
     details.className = `tool-card tool-${kind}${done ? '' : ' is-running'}${error ? ' is-error' : ''}${cancelled ? ' is-cancelled' : ''}`;
+    if (toolId) details.dataset.toolId = String(toolId);
     if (cancelled) details.title = 'Interrupted before a result was saved';
     const startMs = Number.isFinite(Number(startedAt)) && Number(startedAt) > 0 ? Number(startedAt) : Date.now();
     if (!done) details.dataset.startedAt = String(startMs);
+    if (done && Number.isFinite(Number(durationMs))) details.dataset.durationMs = String(Math.round(Number(durationMs)));
     const wait = done || host ? null : waitSeconds(kind, command);
     if (wait !== null) {
       details.dataset.waitStart = String(startMs);
@@ -6059,13 +9367,14 @@
       label.title = `${intent}\n\n${command || ''}`.trim();
       details.classList.add('has-summary');
     } else {
-      label.textContent = skills.length ? skills.join(', ') : command || '';
+      label.textContent = skills.length ? skills.join(', ') : name === 'web_search' ? (command || '').replaceAll('\n', ' · ') : command || '';
     }
     // Clicking the name (or the small icon beside it) shows what the agent is looking at; the rest of the row still folds the card.
     const target = window.toolTargets?.cardTarget(kind, command) || null;
     let peekButton = null;
     if (target) {
       details.dataset.peek = target.type;
+      if (target.type === 'file' || target.type === 'image' || target.type === 'audio' || target.type === 'video') details.dataset.path = target.value;
       const hit = label.querySelector('.tool-file');
       if (hit) hit.classList.add('tool-hit');
       else { const link = document.createElement('span'); link.className = 'tool-hit'; link.textContent = label.textContent; label.replaceChildren(link); }
@@ -6086,9 +9395,22 @@
     time.className = 'tool-time';
     const initialMs = done ? Number(durationMs) : Date.now() - startMs;
     if (Number.isFinite(initialMs) && initialMs >= 1000) time.textContent = formatDuration(initialMs);
+    let bgButton = null;
+    if (!done && kind === 'shell' && command) {
+      bgButton = document.createElement('button');
+      bgButton.type = 'button';
+      bgButton.className = 'tool-bg-btn';
+      bgButton.textContent = 'Background';
+      bgButton.title = 'Run in a background VS Code terminal (Ctrl+B)';
+      bgButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        vscode.postMessage({ type: 'backgroundShellTool', command, toolId: toolId || '' });
+      });
+    }
     const state = document.createElement('span');
     state.className = 'tool-state';
-    summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), meta, time, state);
+    summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), meta, time, ...(bgButton ? [bgButton] : []), state);
 
     if (output && (typeof output.added === 'number' || typeof output.removed === 'number')) {
       const stat = document.createElement('span');
@@ -6123,7 +9445,38 @@
     // A long output arrives as a preview; the rest is fetched when the card opens (see 'toolOutput').
     if (output?.lazy && !diffLines) { lazyToolOutputs.set(details, output.lazy); details.classList.add('is-lazy'); }
     details.appendChild(body);
-    details.addEventListener('toggle', () => { if (details.open && !requestFullOutput(details)) ensureToolView(details); });
+    if (kind === 'todo') {
+      const collapseTodo = (focusSummary = false) => {
+        if (!details.open || details.classList.contains('is-closing')) return;
+        details.dataset.userCollapsed = '1';
+        collapseTodoCard(details, {
+          onDone: () => { if (focusSummary) summary.focus?.({ preventScroll: true }); },
+        });
+      };
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'todo-close';
+      closeBtn.title = 'Collapse';
+      closeBtn.setAttribute('aria-label', 'Collapse checklist');
+      closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10 8 6 12 10"/></svg>';
+      closeBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        collapseTodo(event.detail === 0);
+      });
+      details.appendChild(closeBtn);
+      body.addEventListener('click', (event) => {
+        if (event.target.closest('a, button')) return;
+        if (window.getSelection?.()?.toString()) return;
+        collapseTodo(false);
+      });
+    }
+    details.addEventListener('toggle', () => {
+      if (details.open) {
+        if (kind === 'todo') delete details.dataset.userCollapsed;
+        if (!requestFullOutput(details)) ensureToolView(details);
+      }
+    });
     // A picture shows itself when the card opens, so you see what the agent saw without another click.
     if (target?.type === 'image') {
       details.addEventListener('toggle', () => {
@@ -6139,6 +9492,22 @@
           thumb.addEventListener('click', () => peek(target, thumb));
         });
       });
+    } else if ((target?.type === 'audio' || target?.type === 'video') && window.inlineMedia) {
+      details.addEventListener('toggle', () => {
+        if (!details.open || details.querySelector('.tool-media-wrap, .tool-thumb-note')) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'tool-media-wrap';
+        const ext = target.value.split('.').pop()?.toLowerCase() || '';
+        const card = window.inlineMedia.buildCard({ file: target.value, ext, label: baseName(target.value), kind: target.type });
+        wrap.append(card);
+        details.insertBefore(wrap, body);
+        void loadPreview(target.value).then((reply) => {
+          if (!wrap.isConnected) return;
+          if (!window.inlineMedia.hydrateCard(card, reply, mediaHooks(card, reply))) {
+            wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'tool-thumb-note', textContent: reply?.error || 'Preview unavailable' }));
+          }
+        });
+      });
     }
     if (/^(Grep|Glob)$/.test(toolDisplayName(name, kind))) details.dataset.results = '1';
     if (host) { host.appendChild(details); return details; }
@@ -6147,30 +9516,131 @@
     scrollTranscriptToEnd();
     return details;
   }
-  function updateToolProgress(card, { output, sequence }) {
+  function updateToolProgress(card, { output, sequence, append }) {
     if (!card?.classList.contains('is-running') || card.dataset.diff) return;
     const info = toolInfo.get(card);
     if (Number.isInteger(sequence)) {
       if (sequence <= (info.outputSequence ?? -1)) return;
       output = ((info.outputSequence == null ? '' : info.progressOutput) + output).slice(-16000);
       info.outputSequence = sequence;
+    } else if (append) {
+      output = ((info.progressOutput || '') + String(output || '')).slice(-16000);
     } else if (info.outputSequence != null) return; // Copilot sends both formats during migration.
     info.progressOutput = output;
     resetToolView(card, output);
   }
 
-  function finishToolCard(card, { output, error, durationMs }) {
+  function renderToolImages(card, images) {
+    if (!card || !Array.isArray(images) || !images.length) return;
+    const body = card.querySelector('.tool-body');
+    if (!body) return;
+    card.querySelector('.tool-thumbs')?.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'tool-thumbs';
+    for (let i = 0; i < images.length; i++) {
+      const item = images[i];
+      if (!item?.mime || !item?.data) continue;
+      const uri = `data:${item.mime};base64,${item.data}`;
+      const caption = `${card.querySelector('.tool-name')?.textContent || 'Tool'} image${images.length > 1 ? ` ${i + 1}` : ''}`;
+      const thumb = document.createElement('button');
+      thumb.type = 'button';
+      thumb.className = 'tool-thumb';
+      thumb.title = 'Preview picture';
+      const img = document.createElement('img');
+      img.src = uri;
+      img.alt = caption;
+      img.draggable = false;
+      thumb.append(img);
+      thumb.addEventListener('click', () => openLightbox(uri, caption, false, { uri, name: caption }));
+      wrap.append(thumb);
+    }
+    if (wrap.childElementCount) card.insertBefore(wrap, body);
+  }
+
+  function extractMcpApp(raw) {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('{') || trimmed.length > 200000) return null;
+    let parsed;
+    try { parsed = JSON.parse(trimmed); } catch { return null; }
+    if (!parsed || typeof parsed !== 'object') return null;
+    const ui = parsed._meta?.ui || (parsed.type === 'mcp_app' ? parsed : null);
+    const html = typeof ui?.html === 'string' ? ui.html
+      : (typeof parsed.uri === 'string' && parsed.uri.startsWith('ui://') && typeof parsed.html === 'string' ? parsed.html : null);
+    if (!html) return null;
+    return {
+      title: String(ui?.title || parsed.title || 'MCP App').slice(0, 80),
+      html,
+      height: Math.max(120, Math.min(480, Number(ui?.height) || 220)),
+    };
+  }
+
+  function renderMcpAppCard(card, app) {
+    const body = card.querySelector('.tool-body');
+    if (!body) return;
+    card.querySelector('.mcp-app-card')?.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'mcp-app-card';
+    const head = document.createElement('div');
+    head.className = 'mcp-app-head';
+    head.append(
+      Object.assign(document.createElement('span'), { className: 'mcp-app-title', textContent: app.title }),
+      Object.assign(document.createElement('span'), { className: 'mcp-app-badge', textContent: 'Sandboxed MCP UI' }),
+    );
+    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">`;
+    const themeStyle = `<style>:root{color-scheme:${document.body.classList.contains('vscode-light') ? 'light' : 'dark'};}body{margin:10px;font:12.5px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:transparent;color:${document.body.classList.contains('vscode-light') ? '#1c1d22' : '#e6e8ef'};}</style>`;
+    const doc = `<!doctype html><html><head><meta charset="utf-8">${csp}${themeStyle}</head><body>${app.html}</body></html>`;
+    const frame = document.createElement('iframe');
+    frame.className = 'mcp-app-frame';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.title = app.title;
+    frame.style.height = `${app.height}px`;
+    frame.src = `data:text/html;charset=utf-8,${encodeURIComponent(doc)}`;
+    wrap.append(head, frame);
+    card.classList.add('has-mcp-app');
+    card.insertBefore(wrap, body);
+  }
+
+  window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (!data || data.type !== 'mcpAppSubmit' || typeof data.text !== 'string') return;
+    const frames = [...document.querySelectorAll('.mcp-app-frame')];
+    if (!frames.some((frame) => frame.contentWindow === event.source)) return;
+    const text = data.text.trim().slice(0, 4000);
+    if (!text) return;
+    promptInput.value = text;
+    autoGrow();
+    renderComposerState();
+    promptInput.focus();
+    if (data.submit === true) sendPrompt();
+  });
+
+  function finishToolCard(card, { name, command, output, error, durationMs, images }) {
     if (!card) return;
     const startedAt = Number(card.dataset.startedAt);
     delete card.dataset.startedAt;
     const elapsed = Number.isFinite(Number(durationMs)) ? Number(durationMs) : (startedAt > 0 ? Date.now() - startedAt : 0);
     const time = card.querySelector('.tool-time');
     if (time) time.textContent = elapsed >= 1000 ? formatDuration(elapsed) : '';
+    card.dataset.durationMs = String(Math.round(elapsed));
     card.classList.remove('is-running');
+    card.querySelector('.tool-bg-btn')?.remove();
     syncPending(); // a finished wait turns the Timer back into "Thinking"
     card.classList.toggle('is-error', Boolean(error));
     const body = card.querySelector('.tool-body');
-    output ||= toolInfo.get(card)?.progressOutput;
+    const info = toolInfo.get(card);
+    output ||= info?.progressOutput;
+    if (info?.kind === 'web' && name) {
+      info.name = name;
+      card.querySelector('.tool-name').textContent = toolDisplayName(name, info.kind);
+      if (command && command !== info.command) {
+        info.command = command;
+        const label = card.querySelector('.tool-label');
+        (label.querySelector('.tool-hit') || label).textContent = name === 'web_search' ? command.replaceAll('\n', ' · ') : command;
+        label.title = command;
+      }
+    }
     // TaskStop/KillShell returns the stopped command in its result; show it on the row once the step finishes.
     if (card.classList.contains('tool-stop')) {
       const info = toolInfo.get(card);
@@ -6184,16 +9654,17 @@
     // A diff card keeps its diff; only a failure replaces it with the reason.
     if (error && output && toolInfo.get(card)) toolInfo.get(card).diffLines = null;
     if (body && (!card.dataset.diff || (error && output))) resetToolView(card, output || '');
+    if (Array.isArray(images) && images.length) renderToolImages(card, images);
+    const mcpApp = !error ? extractMcpApp(output) : null;
+    if (mcpApp) renderMcpAppCard(card, mcpApp);
     // What came back, at a glance: lines read, results found.
     const meta = card.querySelector('.tool-meta');
     const lines = typeof output === 'string' && output.trim() && !/^No (matches|files) found/i.test(output.trim()) ? output.trim().split('\n').length : 0;
     if (meta && !error && lines && (card.classList.contains('tool-read') || card.classList.contains('tool-search'))) {
       meta.textContent = card.classList.contains('tool-read') ? `${lines} ${lines === 1 ? 'line' : 'lines'}` : `${lines} ${lines === 1 ? 'result' : 'results'}`;
     }
-    // A failure shows in the row (red, "Failed"); it opens by itself only if the user asked for that (Settings > General).
-    // Active Update Steps checklists stay open (like the active thought) until the next thought, update_steps, reply text, or turn end.
-    const keepOpen = openThought?.fold === card && card.open;
-    card.open = keepOpen || Boolean(TOOL_PREFS.openFailed && error && output);
+    const keepOpen = (openTodo === card || (card.classList.contains('tool-todo') && !card.dataset.userCollapsed)) && card.open;
+    card.open = keepOpen || Boolean(mcpApp) || Boolean(TOOL_PREFS.openFailed && error && output);
     if (card.open) ensureToolView(card);
   }
 
@@ -6265,20 +9736,37 @@
   }
 
   const RETRY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3.5h-3.5"/></svg>';
-  // P17-I: the engine already backed off twice; one card, one Retry, the raw error folded away.
-  function appendUpstreamErrorCard({ agent, detail }) {
+  const WIFI_OFF_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12"/><path d="M5.7 5.7A7.2 7.2 0 0 0 1.8 7.5"/><path d="M14.2 7.5a7.2 7.2 0 0 0-5.4-2.1"/><path d="M4.2 9.9a4.4 4.4 0 0 1 4.2-1.1"/><path d="M11.8 9.9a4.4 4.4 0 0 0-.6-.5"/><circle cx="8" cy="12.6" r="0.85" fill="currentColor" stroke="none"/></svg>';
+
+  function appendUpstreamErrorCard({ agent, detail, kind, account, url, replaceReply }) {
+    const verify = kind === 'verify';
+    const offline = kind === 'offline' || (!verify && navigator.onLine === false);
+    const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
+    const providerName = AGENT_NAMES[agent] || agent || 'The model';
     clearEmptyState();
     const card = document.createElement('div');
-    card.className = 'setup-card is-upstream'; // no data-agent: Auto-Locate results must not resolve this card
+    card.className = `setup-card is-upstream${offline ? ' is-offline' : ''}`;
     const head = document.createElement('div');
     head.className = 'setup-head';
-    head.innerHTML = WARN_SVG;
+    head.innerHTML = offline ? WIFI_OFF_SVG : WARN_SVG;
     const title = document.createElement('span');
-    title.textContent = `${agent} is unavailable right now`;
+    title.textContent = verify
+      ? `${account || 'This Antigravity account'} needs verifying at Google`
+      : offline
+      ? 'No Wi-Fi or internet connection'
+      : network
+      ? `Could not reach ${providerName}`
+      : `${providerName} is unavailable right now`;
     head.append(title);
     const note = document.createElement('div');
     note.className = 'setup-note';
-    note.textContent = /selected model is at capacity/i.test(detail)
+    note.textContent = verify
+      ? 'Google refuses every request from this account until it is verified. Verify it in your browser, or switch accounts in Settings, then retry.'
+      : offline
+      ? `${providerName} could not be reached because this device appears to be offline. Reconnect to Wi-Fi or the internet, then retry.`
+      : network
+      ? 'Network connection failed after automatic retries. Check your Wi-Fi or internet connection, then retry.'
+      : /selected model is at capacity/i.test(detail)
       ? 'The selected model is still at capacity after two automatic retries. Retry later or choose another model.'
       : 'The upstream service is unavailable after two automatic retries. Try again later.';
     const raw = document.createElement('details');
@@ -6301,11 +9789,31 @@
       card.remove();
       dispatchTurn({ ...lastTurn, retry: true });
     });
+    if (verify) {
+      const verifyBtn = document.createElement('button');
+      verifyBtn.type = 'button';
+      verifyBtn.className = 'approval-btn setup-locate';
+      verifyBtn.textContent = 'Verify account';
+      verifyBtn.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: url || 'https://support.google.com/accounts?p=al_alert' }));
+      actions.append(verifyBtn);
+    }
     actions.append(retryBtn);
     card.append(head, note, ...(detail ? [raw] : []), actions);
-    turnHost().appendChild(card);
+    const replaced = replaceReply && (turnHost().querySelector(':scope > .msg-assistant:last-of-type') || transcriptEl.querySelector('.turn:last-of-type > .msg-assistant:last-of-type'));
+    if (replaced) replaced.replaceWith(card);
+    else turnHost().appendChild(card);
     card.scrollIntoView({ block: 'end', behavior: 'smooth' });
   }
+
+  window.addEventListener('online', () => {
+    for (const card of transcriptEl.querySelectorAll('.setup-card.is-offline:not(.is-back-online)')) {
+      card.classList.add('is-back-online');
+      const title = card.querySelector('.setup-head span');
+      if (title) title.textContent = 'Back online';
+      const note = card.querySelector('.setup-note');
+      if (note) note.textContent = 'Connection restored — click Retry to resend your message.';
+    }
+  });
 
   function resolveBinaryCards(results) {
     for (const result of results || []) {
@@ -6604,6 +10112,19 @@
     turnHost().appendChild(note);
     scrollTranscriptToEnd();
   }
+  function appendUnrenderedFlag({ agent, kind, signature, keys } = {}) {
+    clearEmptyState();
+    const flag = document.createElement('button');
+    flag.type = 'button';
+    flag.className = 'unrendered-flag';
+    const label = { unmapped_event: 'Unrendered event', dropped_block: 'Partially rendered', empty_tool_target: 'Missing tool target' }[kind] || 'Unrendered';
+    const keyHint = Array.isArray(keys) && keys.length ? ` · keys: ${keys.join(', ')}` : '';
+    flag.title = `${label} (${agent || 'provider'}: ${signature || 'unknown'}${keyHint}). Click to open Logs and inspect the schema.`;
+    flag.innerHTML = `<span class="unrendered-dot" aria-hidden="true"></span><span>${escapeHtml(label)}: <b>${escapeHtml(agent || 'cli')}</b> · ${escapeHtml(signature || 'unknown')}</span>`;
+    flag.addEventListener('click', () => openLogs('warn'));
+    turnHost().appendChild(flag);
+    scrollTranscriptToEnd();
+  }
 
 
   // ---------- P17-R: context window, one number ----------
@@ -6626,7 +10147,7 @@
   // One status for both the hidden handoff and its thinking; it settles into the history divider.
   function appendCompactDivider(auto, active = false, outcome = 'complete') {
     const divider = document.createElement('div');
-    divider.className = `compact-divider${active ? ' is-compacting' : ''}`;
+    divider.className = `compact-divider ${auto ? 'is-auto' : 'is-manual'}${active ? ' is-compacting' : ''}`;
     divider.dataset.completeLabel = auto ? 'Context auto-compacted' : 'Context compacted';
     divider.setAttribute('role', 'status');
     divider.innerHTML = `<span class="compact-status">${COMPACT_SVG}<span class="compact-label"></span><span class="compact-thinking" aria-hidden="true"${active ? '' : ' hidden'}><i></i><i></i><i></i></span></span>`;
@@ -6636,11 +10157,10 @@
     if (active) compactVisibility.observe(divider);
     scrollTranscriptToEnd();
   }
-  /** A reset nobody asked for (the CLI compacted itself, or Clanker started a fresh session): the compaction divider, with the reason under it. */
   function appendContextReset(record) {
     clearEmptyState();
     const divider = document.createElement('div');
-    divider.className = 'compact-divider is-settled';
+    divider.className = 'compact-divider is-auto is-settled';
     divider.dataset.kind = record.kind || '';
     divider.setAttribute('role', 'status');
     divider.innerHTML = `<span class="compact-status">${COMPACT_SVG}<span class="compact-label"></span></span><small></small>`;
@@ -6663,6 +10183,10 @@
   /** `running`: the host's routing message for a turn still in progress. Its reply
    * so far stays open, and the stream picks up where it is. */
   function restoreChat(chat, running = null, synced = false) {
+    if (!synced && tailGlide) {
+      cancelAnimationFrame(tailGlide);
+      tailGlide = 0;
+    }
     const previousTop = transcriptEl.scrollTop, follow = stickToEnd;
     if (transcriptScrollFrame) cancelAnimationFrame(transcriptScrollFrame);
     transcriptScrollFrame = 0;
@@ -6689,6 +10213,8 @@
     settleFindLoad(false);
     pendingAssistantBodies.clear();
     toolCards.clear(); pendingCards.clear(); openToolCard = null;
+    for (const key of [...liveImageGens.keys()]) removeImageGen(key);
+    if (imageGenTick) { clearInterval(imageGenTick); imageGenTick = null; }
     currentTurnEl = null;
     const { anchor, flush } = renderStoredMessages(messages, running, chat.historyUserStart || 0, chat.historyStart || 0);
     const latest = messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact);
@@ -6734,10 +10260,17 @@
     let anchor = null;
     let startedAt = null;
     let endedAt = null;
-    const flush = () => { if (anchor) collapseTurn(anchor, startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : null); anchor = null; };
-    const storedTool = (message, at) => message.event?.type === 'question_required' && message.event.deferred
-      ? appendQuestionCard(message.event)
-      : appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, output: { text: message.event?.output || '', ...(message.event?.outputTruncated ? { lazy: { index: firstIndex + at, toolId: message.event.toolId, length: message.event.outputTruncated } } : {}) }, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
+    const flush = () => { if (anchor) { settleTransientMarkers(anchor.closest('.turn')); collapseTurn(anchor, startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : null); } anchor = null; };
+    const storedTool = (message, at) => {
+      if (message.event?.type === 'question_required' && message.event.deferred) return appendQuestionCard(message.event);
+      const isTodo = toolKind(message.event?.name) === 'todo';
+      if (isTodo && currentTurnEl) {
+        for (const prev of currentTurnEl.querySelectorAll(':scope > .tool-todo[open]')) prev.open = false;
+      }
+      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, output: { text: message.event?.output || '', ...(message.event?.outputTruncated ? { lazy: { index: firstIndex + at, toolId: message.event.toolId, length: message.event.outputTruncated } } : {}) }, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
+      if (isTodo && card) { card.open = true; ensureToolView(card); }
+      return card;
+    };
     const placed = new Set();
     let hiddenCompactTurn = false;
     restoringHistory = true;
@@ -6783,8 +10316,12 @@
     return { anchor, flush };
   }
 
+  // How far ahead of the viewport older history is fetched: about one screen, so a page (12 turns) is rendered before the
+  // reader reaches it, without rendering the whole conversation. After a page lands, the check runs again and stops once
+  // a screen of content sits above the viewport.
+  const historyLookahead = () => Math.min(1600, Math.max(640, Math.round(transcriptEl.clientHeight * 1.25)));
   function loadEarlierHistory(fromScroll = false) {
-    if (!historyStart || loadingHistory || restoringHistory || transcriptScrollFrame || transcriptEl.scrollTop > 320) return;
+    if (!historyStart || loadingHistory || restoringHistory || transcriptScrollFrame || transcriptEl.scrollTop > historyLookahead()) return;
     // Opening a chat stays at its recent tail. Only underfilled viewports load another page automatically.
     if (stickToEnd && !fromScroll && transcriptEl.scrollHeight > transcriptEl.clientHeight + 1) return;
     if (fromScroll) stickToEnd = false;
@@ -6831,9 +10368,10 @@
     const gaps = transcriptEl.querySelectorAll('.history-gap');
     if (!gaps.length) return;
     const box = transcriptEl.getBoundingClientRect();
+    const ahead = historyLookahead();
     for (const gap of gaps) {
       const rect = gap.getBoundingClientRect();
-      if (rect.bottom >= box.top - 260 && rect.top <= box.bottom + 260) {
+      if (rect.bottom >= box.top - ahead && rect.top <= box.bottom + ahead) {
         loadGap(gap, scrollingUp ? 'up' : 'down');
         break;
       }
@@ -6857,6 +10395,13 @@
     post: (message) => vscode.postMessage({ ...message, chatId: currentChatId }),
     releaseStick: () => { stickToEnd = false; },
     loadFromTurn: loadHistoryFrom,
+    toolRecord: (card) => lazyToolOutputs.get(card)?.index,
+    toolSource: (card) => toolRawOutput.get(card),
+    revealElement: (element) => {
+      const image = element?.closest('.chat-image-card[hidden]');
+      const more = image?.closest('.msg-assistant')?.querySelector('.chat-image-gallery .chat-image-more');
+      if (more) expandChatImageOverflow(more);
+    },
   });
   document.getElementById('findBtn')?.addEventListener('click', () => chatFind?.open());
 
@@ -6900,14 +10445,16 @@
       try { fragment = renderHistoryFragment(page.messages, page.historyUserStart, page.historyStart); }
       finally { loadingHistory = false; }
       const gap = page.historyEnd < historyStart ? createHistoryGap(page.historyEnd, historyStart, pageUserEnd, historyUserStart) : null;
+      const insertedTiles = [...fragment.querySelectorAll('.attachment-tiles')];
       if (gap) transcriptEl.insertBefore(gap, first);
       transcriptEl.insertBefore(fragment, gap || first);
+      for (const grid of insertedTiles) sizeAttachmentTiles(grid);
       historyStart = page.historyStart;
       historyUserStart = page.historyUserStart;
       if (first && Number.isFinite(top)) transcriptEl.scrollTop += first.getBoundingClientRect().top - top;
       lastScrollTop = transcriptEl.scrollTop;
       updateTranscriptFade();
-      if (followTail) scrollTranscriptToEnd(true);
+      if (followTail && !wasFindLoad) scrollTranscriptToEnd(true);
       else if (!wasFindLoad) requestAnimationFrame(() => loadEarlierHistory());
       settleFindLoad(true);
       return;
@@ -6925,7 +10472,9 @@
     try { fragment = renderHistoryFragment(page.messages, page.historyUserStart, page.historyStart); }
     finally { loadingHistory = false; }
     if (page.historyStart > rangeStart) transcriptEl.insertBefore(createHistoryGap(rangeStart, page.historyStart, gapUserStart, page.historyUserStart), gap);
+    const insertedTiles = [...fragment.querySelectorAll('.attachment-tiles')];
     transcriptEl.insertBefore(fragment, gap);
+    for (const grid of insertedTiles) sizeAttachmentTiles(grid);
     if (page.historyEnd < rangeEnd) transcriptEl.insertBefore(createHistoryGap(page.historyEnd, rangeEnd, pageUserEnd, gapUserEnd), gap);
     gap.remove();
     if (anchorBelow && Number.isFinite(afterTop)) transcriptEl.scrollTop += afterEl.getBoundingClientRect().top - afterTop;
@@ -6997,6 +10546,7 @@
   const FOLDER_PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/><path d="M8 7.1v3.4M6.3 8.8h3.4"/></svg>';
   const CHEVRON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
   const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
+  const RESTORE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M6 4 3.5 6.5 6 9"/></svg>';
   const newFolderBtn = document.createElement('button');
   newFolderBtn.type = 'button';
   newFolderBtn.className = 'history-folder-add-btn';
@@ -7005,6 +10555,14 @@
   newFolderBtn.setAttribute('aria-expanded', 'false');
   newFolderBtn.setAttribute('aria-controls', 'historyFolderCreator');
   newFolderBtn.innerHTML = FOLDER_PLUS_SVG;
+  const trashBtn = document.createElement('button');
+  trashBtn.type = 'button';
+  trashBtn.id = 'historyTrashBtn';
+  trashBtn.className = 'history-trash-btn';
+  trashBtn.title = 'Recently Deleted';
+  trashBtn.setAttribute('aria-label', 'Recently Deleted');
+  trashBtn.setAttribute('aria-pressed', 'false');
+  trashBtn.innerHTML = `${TRASH_SVG}<b class="history-trash-badge" hidden></b>`;
   const filterPanel = document.createElement('div');
   filterPanel.className = 'history-filter-panel';
   filterPanel.id = 'historyFilterPanel';
@@ -7013,10 +10571,12 @@
   folderCreator.className = 'history-folder-creator';
   folderCreator.id = 'historyFolderCreator';
   folderCreator.hidden = true;
-  historyTools.append(historySearch, filterBtn, newFolderBtn);
+  historyTools.append(historySearch, filterBtn, newFolderBtn, trashBtn);
   historyModal.body.before(historyTools, filterPanel, folderCreator);
   let historySessions = [];
+  let historyDeletedSessions = [];
   let historyFolders = [];
+  let historyViewTrash = false;
   let chatFoldersEnabled = window.CHAT_FOLDERS_ENABLED !== false;
   const expandedManageFolders = new Set();
   let editingFolderChatsId = null;
@@ -7121,6 +10681,18 @@
     nameInput.focus();
   }
   newFolderBtn.addEventListener('click', openFolderCreator);
+  trashBtn.addEventListener('click', () => {
+    historyViewTrash = !historyViewTrash;
+    trashBtn.setAttribute('aria-pressed', String(historyViewTrash));
+    if (historyViewTrash) {
+      filterPanel.hidden = true;
+      filterBtn.setAttribute('aria-expanded', 'false');
+      closeFolderCreator();
+      closeFolderMenu();
+    }
+    historySearch.placeholder = historyViewTrash ? 'Search recently deleted' : 'Search chats';
+    renderHistory(historySessions, historyFolders, historyDeletedSessions);
+  });
   historySearch.addEventListener('input', () => renderHistory(historySessions));
   filterBtn.addEventListener('click', () => {
     closeFolderCreator();
@@ -7193,22 +10765,181 @@
     historyModal.body.querySelectorAll('.history-when[data-at]').forEach((label) => { const text = chatWhen(label.dataset.at); if (label.textContent !== text) label.textContent = text; });
   }, 30000);
 
-  function renderHistory(sessions, folders = historyFolders) {
+  function formatDaysLeft(expiresAt) {
+    const ms = Date.parse(expiresAt || '') - Date.now();
+    if (!Number.isFinite(ms) || ms <= 0) return 'Expiring soon';
+    const hours = Math.ceil(ms / 3600000);
+    if (hours < 24) return hours <= 1 ? '< 1 hour left' : `${hours} hours left`;
+    const days = Math.ceil(ms / 86400000);
+    return days === 1 ? '1 day left' : `${days} days left`;
+  }
+
+  function buildDeletedHistoryCard(session) {
+    const card = document.createElement('div');
+    card.className = 'history-card is-deleted';
+    card.dataset.id = session.id;
+    const head = document.createElement('div');
+    head.className = 'queue-card-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'history-title';
+    titleEl.textContent = session.title || session.preview || 'New chat';
+    const expiry = document.createElement('span');
+    expiry.className = 'history-expiry';
+    expiry.textContent = formatDaysLeft(session.expiresAt);
+    const actions = document.createElement('div');
+    actions.className = 'history-actions';
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'history-restore-btn';
+    restoreBtn.innerHTML = `${RESTORE_SVG}<span>Restore</span>`;
+    restoreBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      vscode.postMessage({ type: 'restoreDeletedChat', id: session.id });
+      showToast(`Restored “${session.title || session.preview || 'New chat'}”.`);
+    });
+    const purgeBtn = document.createElement('button');
+    purgeBtn.type = 'button';
+    purgeBtn.className = 'history-icon-btn is-danger';
+    purgeBtn.innerHTML = CHAT_ICONS.delete;
+    purgeBtn.title = 'Delete forever';
+    purgeBtn.setAttribute('aria-label', 'Delete forever');
+    purgeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const chatTitle = session.title || session.preview || 'New chat';
+      void showConfirmDialog({
+        title: 'Delete chat permanently?',
+        body: `“${chatTitle}” will be permanently deleted and cannot be recovered.`,
+        confirmText: 'Delete forever',
+        danger: true,
+      }).then((ok) => {
+        if (ok) vscode.postMessage({ type: 'purgeDeletedChat', id: session.id });
+      });
+    });
+    actions.append(restoreBtn, purgeBtn);
+    head.append(titleEl, expiry, actions);
+
+    const meta = document.createElement('div');
+    meta.className = 'history-meta';
+    const projectNames = session.projectNames?.length ? session.projectNames : [session.projectName].filter(Boolean);
+    const projectIcons = [...new Set([...(session.touchedProjectIds || []), session.projectId])].map((id) => railProjects.find((item) => item.id === id)).filter(Boolean).slice(0, 3);
+    if (projectIcons.length) {
+      const icons = document.createElement('span');
+      icons.className = 'history-project-icons';
+      icons.setAttribute('aria-hidden', 'true');
+      for (const item of projectIcons) {
+        const icon = document.createElement('span');
+        icon.className = 'history-project-icon';
+        icon.style.setProperty('--hue', projectHue(item.id));
+        icon.append(projectMark(item));
+        icons.append(icon);
+      }
+      meta.append(icons);
+    }
+    if (projectNames.length) {
+      const project = document.createElement('span');
+      project.className = 'history-projects';
+      project.textContent = projectNames.join(', ');
+      project.title = projectNames.join('\n');
+      meta.append(project);
+    }
+    const when = document.createElement('time');
+    when.className = 'history-when';
+    when.dateTime = session.deletedAt || '';
+    when.textContent = `Deleted ${chatWhen(session.deletedAt)}`;
+    when.title = fullWhen(session.deletedAt);
+    const count = document.createElement('span');
+    count.className = 'history-count';
+    count.textContent = `${session.messageCount || 0} message${session.messageCount === 1 ? '' : 's'}`;
+    meta.append(when, count);
+
+    const preview = document.createElement('div');
+    preview.className = 'queue-prompt history-preview';
+    if (session.lastMessage && session.lastMessage.text) {
+      const sender = document.createElement('span');
+      sender.className = 'history-preview-sender';
+      const senderName = session.lastMessage.role === 'user'
+        ? 'You'
+        : (session.lastMessage.agent ? (session.lastMessage.agent.charAt(0).toUpperCase() + session.lastMessage.agent.slice(1)) : 'AI');
+      sender.textContent = `${senderName}: `;
+      const text = document.createElement('span');
+      text.className = 'history-preview-text';
+      text.textContent = session.lastMessage.text;
+      preview.append(sender, text);
+    } else {
+      preview.textContent = 'No messages yet';
+    }
+    card.append(head, meta, preview);
+    window.shapeBubbleCard?.(card);
+    return card;
+  }
+
+  function renderHistory(sessions, folders = historyFolders, deletedSessions = historyDeletedSessions) {
     historySessions = sessions || [];
     historyFolders = Array.isArray(folders) ? folders : [];
+    historyDeletedSessions = Array.isArray(deletedSessions) ? deletedSessions : [];
+    const trashBadge = trashBtn.querySelector('.history-trash-badge');
+    const deletedCount = historyDeletedSessions.length;
+    trashBadge.hidden = !deletedCount;
+    trashBadge.textContent = String(deletedCount);
+    trashBtn.title = deletedCount ? `Recently Deleted (${deletedCount})` : 'Recently Deleted';
+    trashBtn.setAttribute('aria-label', trashBtn.title);
     const activeFolders = chatFoldersEnabled ? historyFolders : [];
     const all = historySessions;
     const working = all.filter((session) => session.state).length;
     historyBtn.title = working ? `${working} chat${working === 1 ? '' : 's'} running` : 'Manage chats';
-    newFolderBtn.hidden = !chatFoldersEnabled;
+    filterBtn.hidden = historyViewTrash;
+    newFolderBtn.hidden = !chatFoldersEnabled || historyViewTrash;
     if (!chatFoldersEnabled) { closeFolderCreator(); closeFolderMenu(); editingFolderChatsId = null; }
     if (historyModal.el.hidden || document.hidden || historyModal.body.querySelector('input.title-edit')) return;
     closeFolderMenu();
     const query = historySearch.value.trim().toLowerCase();
+    const matches = fields => fields.some(field => String(field || '').toLowerCase().includes(query));
+    historyTools.hidden = !all.length && !deletedCount;
+
+    if (historyViewTrash) {
+      filterPanel.hidden = true;
+      closeFolderCreator();
+      const filtered = historyDeletedSessions.filter((session) => !query || matches([session.title, session.projectName, ...(session.projectNames || []), session.preview, session.lastMessage?.text]));
+      historyModal.count.textContent = query ? `${filtered.length} of ${deletedCount} deleted` : `${deletedCount} deleted`;
+      historyModal.body.replaceChildren();
+      const banner = document.createElement('div');
+      banner.className = 'history-trash-banner';
+      banner.append(Object.assign(document.createElement('span'), { textContent: 'Deleted chats stay here for 7 days before permanent removal.' }));
+      if (deletedCount) {
+        const emptyBtn = document.createElement('button');
+        emptyBtn.type = 'button';
+        emptyBtn.className = 'history-trash-empty-btn';
+        emptyBtn.textContent = 'Empty Trash';
+        emptyBtn.addEventListener('click', () => {
+          void showConfirmDialog({
+            title: 'Empty Recently Deleted?',
+            body: `Permanently delete ${deletedCount} recoverable chat${deletedCount === 1 ? '' : 's'}? This cannot be undone.`,
+            confirmText: 'Empty Trash',
+            danger: true,
+          }).then((ok) => {
+            if (ok) vscode.postMessage({ type: 'emptyDeletedChats' });
+          });
+        });
+        banner.append(emptyBtn);
+      }
+      historyModal.body.append(banner);
+      if (!filtered.length) {
+        const empty = document.createElement('p');
+        empty.className = 'fs-modal-empty';
+        empty.textContent = !deletedCount ? 'No recently deleted chats.' : `No deleted chats match “${historySearch.value.trim()}”.`;
+        historyModal.body.append(empty);
+        return;
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'queue-list';
+      for (const session of filtered) wrap.append(buildDeletedHistoryCard(session));
+      historyModal.body.append(wrap);
+      return;
+    }
+
     const { projects, models, status, sort } = historyFilter;
     // Dates search too: "yesterday", "oct 29", "october", "29.10." all find the chats last active then.
     const dateText = (session) => [chatWhen(session.updatedAt), window.chatTime.chatDayGroup(session.updatedAt, timeOptions()), fullWhen(session.updatedAt), window.chatTime.formatDate(new Date(session.updatedAt), TIME_PREFS.locale, { year: 'numeric', month: 'numeric', day: 'numeric' })];
-    const matches = fields => fields.some(field => String(field || '').toLowerCase().includes(query));
     const matchesFilters = (session) => (!projects.size || sessionProjectIds(session).some((id) => projects.has(id)))
       && (!models.size || (session.models || []).some((model) => models.has(model)))
       && (status === 'all' || (status === 'active' ? session.active : session.state === 'waiting'));
@@ -7218,7 +10949,6 @@
     const narrowed = Boolean(query) || projects.size > 0 || models.size > 0 || status !== 'all';
     const hasNonQueryFilter = projects.size > 0 || models.size > 0 || status !== 'all';
     historyModal.count.textContent = narrowed ? `${list.length} of ${all.length}` : String(all.length);
-    historyTools.hidden = !all.length;
     if (!all.length) { filterPanel.hidden = true; closeFolderCreator(); }
     renderFilterPanel();
     const scrolled = historyModal.body.scrollTop; // a live refresh keeps your place
@@ -7536,6 +11266,20 @@
       }
       renderHistory(historySessions, historyFolders);
     };
+    head.addEventListener('contextmenu', (event) => {
+      if (event.target?.tagName === 'INPUT') return;
+      event.preventDefault();
+      event.stopPropagation();
+      showContextMenu(event.clientX, event.clientY, `Actions for ${folder.name}`, [
+        { icon: CHAT_ICONS.rename, text: 'Rename folder', action: 'renameFolder', run: () => editTitle(titleEl, folder.name, (name) => vscode.postMessage({ type: 'renameChatFolder', id: folder.id, name })) },
+        { icon: CHAT_ICONS.pin, text: folder.pinned ? 'Unpin' : 'Pin', action: 'pinFolder', run: () => vscode.postMessage({ type: 'pinChatFolder', id: folder.id, pinned: !folder.pinned }) },
+        { icon: CHAT_ICONS.delete, text: 'Delete folder', action: 'deleteFolder', danger: true, run: () => {
+          expandedManageFolders.delete(folder.id);
+          if (editingFolderChatsId === folder.id) editingFolderChatsId = null;
+          vscode.postMessage({ type: 'deleteChatFolder', id: folder.id });
+        } },
+      ]);
+    });
     head.addEventListener('click', toggle);
     head.addEventListener('keydown', (event) => {
       if (event.target === head && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggle(); }
@@ -7771,7 +11515,21 @@
     action('rename', 'Rename', () => editTitle(titleEl, session.title || session.preview || '', (title) => vscode.postMessage({ type: 'renameChat', id: session.id, title })));
     action('rename', 'Choose work category', () => vscode.postMessage({ type: 'setChatCategory', id: session.id }));
     action('fork', 'Fork into a new chat', () => { vscode.postMessage({ type: 'forkChat', id: session.id }); closeModal(historyModal.el); });
-    action('delete', 'Delete', () => { card.classList.add('is-leaving'); vscode.postMessage({ type: 'deleteChat', id: session.id }); }, 'is-danger');
+    const requestDeleteChat = () => {
+      const chatTitle = session.title || session.preview || 'New chat';
+      void showConfirmDialog({
+        title: 'Delete chat?',
+        body: `“${chatTitle}” will be moved to Recently Deleted and can be recovered for 7 days.`,
+        confirmText: 'Delete',
+        danger: true,
+      }).then((ok) => {
+        if (!ok) return;
+        card.classList.add('is-leaving');
+        vscode.postMessage({ type: 'deleteChat', id: session.id });
+        showToast(`Moved “${chatTitle}” to Recently Deleted (7 days).`);
+      });
+    };
+    action('delete', 'Delete', requestDeleteChat, 'is-danger');
     head.append(actions);
     // The whole card opens the chat; whatever runs in the current one keeps going in the background.
     card.tabIndex = 0;
@@ -7784,6 +11542,19 @@
       closeModal(historyModal.el);
     };
     card.addEventListener('click', open);
+    card.addEventListener('contextmenu', (event) => {
+      if (event.target?.tagName === 'INPUT') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const entries = [
+        { icon: CHAT_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => editTitle(titleEl, session.title || session.preview || '', (title) => vscode.postMessage({ type: 'renameChat', id: session.id, title })) },
+        { icon: CHAT_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
+        { icon: CHAT_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => { vscode.postMessage({ type: 'forkChat', id: session.id }); closeModal(historyModal.el); } },
+      ];
+      if (session.state) entries.push({ icon: CHAT_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
+      entries.push({ icon: CHAT_ICONS.delete, text: 'Delete', action: 'deleteChat', danger: true, run: requestDeleteChat });
+      showContextMenu(event.clientX, event.clientY, `Actions for ${session.title || session.preview || 'chat'}`, entries);
+    });
     card.addEventListener('keydown', (event) => {
       if (event.target === card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); }
     });
@@ -7820,19 +11591,30 @@
     if (logViewer?.handle(message)) return;
     switch (message.type) {
       case 'openLogs': if (logsModal.el.hidden) openLogs(message.level); break;
+      case 'webviewVisibility': panelVisible = message.visible !== false; syncWebviewVisibility(); break;
       case 'attachmentSaved': {
         if (message.requestId) { attachmentFinished(message.requestId, message.attachment); break; }
         if (message.chatId && message.chatId !== currentChatId) {
-          const draft = chatDrafts.get(message.chatId) || { text: '', files: [], mentions: [] };
-          draft.files.push(message.attachment); chatDrafts.set(message.chatId, draft);
-        } else { attachments.push(message.attachment); renderAttachments(); }
+          const draft = chatDrafts.get(message.chatId) || (!message.dropId ? { text: '', files: [], mentions: [] } : null);
+          if (draft) { draft.files.push(message.attachment); chatDrafts.set(message.chatId, draft); }
+          if (message.dropId) vscode.postMessage({ type: 'saveDraft', chatId: message.chatId, dropId: message.dropId });
+        } else { attachments.push(message.attachment); renderAttachments(message.dropId); }
         break;
       }
       case 'attachmentFailed': {
+        if (message.uriDropId) {
+          const drop = pendingUriDrops.get(message.uriDropId);
+          if (drop?.chatId === message.chatId && message.chatId === currentChatId) {
+            drop.errorReported = true;
+            showToast(message.error, { error: true });
+          }
+          break;
+        }
         if (!message.requestId) { showToast(message.error || 'Could not attach the file.', { error: true }); break; }
         attachmentFinished(message.requestId, null, message.error || 'Could not attach the image.');
         break;
       }
+      case 'uriDropFinished': finishUriDrop(message.uriDropId, message.chatId, message.ok === true); break;
       case 'attachmentRenamed': {
         const at = attachments.findIndex((item) => item.path === message.from);
         if (at >= 0) {
@@ -7871,7 +11653,7 @@
       case 'history': {
         // A rename in progress would lose its text to a live refresh; its own save refreshes again.
         if (typeof message.chatFoldersEnabled === 'boolean') chatFoldersEnabled = message.chatFoldersEnabled;
-        renderHistory(message.sessions, Array.isArray(message.folders) ? message.folders : []);
+        renderHistory(message.sessions, Array.isArray(message.folders) ? message.folders : [], Array.isArray(message.deletedSessions) ? message.deletedSessions : historyDeletedSessions);
         railSessions = message.sessions || []; renderProjectList();
         break;
       }
@@ -7907,6 +11689,11 @@
       }
       // Settings changed how many projects and chats the rail lists.
       case 'railLimits': window.RAIL_LIMITS = message.value; renderProjectList(); window.dispatchEvent(new Event('rail-limits')); break;
+      case 'cadUpAxis':
+        window.CAD_UP_AXIS = message.axis;
+        window.cadViewer?.setDefaultUpAxis?.(message.axis);
+        window.dispatchEvent(new CustomEvent('cad-up-axis-changed', { detail: { axis: message.axis } }));
+        break;
       case 'editorTheme': editorTheme = message.theme; void applyEditorTheme().catch(() => {}); break;
       // A chat switch has started: the old thread goes, shimmering placeholders stand in until chatLoaded renders the new one.
       case 'chatLoading': {
@@ -7917,7 +11704,7 @@
         renderTurnQueue();
         renderScheduleTime();
         pendingAssistantBodies.clear();
-        resetVoiceCorrections(); lastVoiceDraft = null;
+        resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = '';
         if (editingQueue) finishQueueEdit();
         clearEmptyState();
         const bar = (width) => `<i class="skeleton" style="width:${width}%"></i>`;
@@ -7934,17 +11721,20 @@
         isChatSwitching = false;
         if (message.chat?.id !== currentChatId) {
           hideStartWait(true); // what the other chat was waiting for is not this chat's wait
-          resetVoiceCorrections(); lastVoiceDraft = null; dismissedVoiceTerms.clear();
+          resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = ''; dismissedVoiceTerms.clear();
           if (editingQueue) finishQueueEdit();
-          if (currentChatId) chatDrafts.set(currentChatId, { text: promptInput.value, files: attachments.slice(), mentions: [...mentioned] });
+          if (currentChatId) chatDrafts.set(currentChatId, { text: promptInput.value, files: attachments.slice(), mentions: [...mentioned], skills: selectedSkills.slice(), quotes: replyQuotes.slice() });
           const draft = chatDrafts.get(message.chat?.id);
-          promptInput.value = draft?.text ?? message.chat?.draft ?? '';
+          const restored = extractLeadingQuotes(message.chat?.draft);
+          selectedSkills = draft?.skills || restored.skills;
+          promptInput.value = draft?.text ?? restored.body;
           attachments = draft?.files || message.chat?.draftFiles || [];
+          replyQuotes = draft?.quotes ?? restored.quotes;
           mentioned.clear();
           for (const mention of draft?.mentions || []) mentioned.add(mention);
           workspaceFiles = null; workspaceRoot = '';
           currentChatId = message.chat?.id;
-          closeSlashMenu(); renderAttachments(); renderMentions(); autoGrow();
+          closeSlashMenu(); renderAttachments(); renderReplyQuotes(); renderMentions(); autoGrow();
         }
         // The extension keeps every chat's queue running, independently of the visible thread.
         awaitingInterruptAck = false;
@@ -7969,7 +11759,11 @@
         break;
       }
       case 'chatHistory': prependHistory(message); break;
-      case 'findResults': if (message.chatId === currentChatId) chatFind?.onResults(message); break;
+      case 'findResults':
+        if (message.chatId !== currentChatId) break;
+        if (pendingQuoteSearch && pendingQuoteSearch.requestId === message.requestId) pendingQuoteSearch.finish(message.turns || []);
+        else chatFind?.onResults(message);
+        break;
       case 'toolOutput': receiveToolOutput(message); break;
       case 'filePreview': {
         const resolve = previewWaiting.get(message.requestId);
@@ -8063,7 +11857,8 @@
         if (text) {
           resetVoiceCorrections(); dismissedVoiceTerms.clear();
           const { prefix, suffix } = insertVoiceDraft(text);
-          lastVoiceDraft = { original: text, prefix, suffix, raw: message.rawTranscript || '' };
+          lastVoiceDraft = { original: text, prefix, suffix };
+          voiceSource = `${voiceSource}\n${text}`;
         }
         break;
       }
@@ -8102,17 +11897,55 @@
       // composer instead of sending it immediately.
       // Files dropped in, or sent here from the Explorer's "Add to Clanker Controller".
       case 'insertMentions': {
-        for (const file of message.paths || []) insertMention(file, false);
+        const paths = message.paths || [];
+        if (message.chatId && message.chatId !== currentChatId) {
+          const draft = chatDrafts.get(message.chatId);
+          if (draft && paths.length) {
+            const separator = draft.text && !/\s$/.test(draft.text) ? ' ' : '';
+            draft.text += separator + paths.map(file => `@${file} `).join('');
+            draft.mentions.push(...paths);
+          }
+          if (message.dropId) vscode.postMessage({ type: 'saveDraft', chatId: message.chatId, dropId: message.dropId });
+          break;
+        }
+        const intent = waitingToSend;
+        const batch = pendingUriDrops.get(message.uriDropId);
+        const expected = batch?.chatId === currentChatId && intent?.chatId === currentChatId && intent.text === promptInput.value;
+        insertMentions(paths, false, message.dropId);
+        if (expected) intent.text = promptInput.value;
         promptInput.focus();
         break;
       }
+      // Structured selection from VS Code editor, diagnostic Quick Fix, terminal, or Git diff.
+      case 'addReplyQuote': {
+        addReplyQuote(message.text, message.source || '', { kind: message.kind || '', path: message.path || '' });
+        if (message.draft && !promptInput.value.trim()) {
+          promptInput.value = message.draft;
+          autoGrow();
+          promptInput.setSelectionRange?.(0, promptInput.value.length);
+        }
+        promptInput.focus();
+        break;
+      }
+      case 'attachSkill':
+        closeModal(settingsModal.el);
+        if (message.name) attachSkill(message.name);
+        promptInput.focus();
+        break;
       case 'prefillPrompt': {
         if (message.routingConfig || message.closeSettings) closeModal(settingsModal.el);
         if (message.closeLogs) closeModal(logsModal.el);
         if (editingQueue) finishQueueEdit();
-        promptInput.value = message.text || '';
-        if (Array.isArray(message.files)) { attachments = message.files; renderAttachments(); }
+        const rawPrefill = (message.insertByAgent && message.insertByAgent[activeAgent]) || message.text || '';
+        const prefillParts = extractLeadingQuotes(rawPrefill);
+        promptInput.value = prefillParts.body;
+        selectedSkills = prefillParts.skills;
+        replyQuotes = prefillParts.quotes;
+        renderReplyQuotes({ syncEdit: false });
+        if (Array.isArray(message.files)) attachments = message.files;
+        renderAttachments();
         autoGrow();
+        promptInput.selectionStart = promptInput.selectionEnd = promptInput.value.length;
         promptInput.focus();
         break;
       }
@@ -8140,6 +11973,7 @@
       case 'subagent_event':
       case 'subagent_end':
       case 'subagent_status': applySubagent(message); break;
+      case 'subagentDetails': applyAgentDetails(message); break;
       case 'subagentReplay': // the host's log is the complete one; it replaces the restored copy
         if (message.events?.length) resetAgents();
         for (const event of message.events || []) applySubagent(event);
@@ -8159,17 +11993,34 @@
       case 'tool_start': {
         if (isCompacting) break;
         const isTodo = toolKind(message.name) === 'todo';
+        const existing = message.update && message.toolId ? toolCards.get(message.toolId) : null;
+        if (existing) {
+          const nextCommand = message.command || message.file || '';
+          const info = toolInfo.get(existing);
+          if (info && nextCommand) info.command = nextCommand;
+          const label = existing.querySelector('.tool-label');
+          if (label && nextCommand) { label.textContent = nextCommand; label.title = nextCommand; }
+          existing.classList.toggle('is-running', !message.done);
+          resetToolView(existing, message.output || '');
+          if (isTodo && !existing.dataset.userCollapsed) { existing.open = true; openTodo = existing; ensureToolView(existing); }
+          break;
+        }
         if (isTodo) {
           foldThought();
           foldToolSteps();
+          if (openTodo) collapseTodoCard(openTodo);
         } else {
           settleThought();
         }
         noteWorkingFile(message.file);
-        openToolCard = appendToolCard({ name: message.name, command: message.command || message.file, intent: message.summary, output: { text: '' }, toolId: message.toolId, done: message.done, diff: message.diff, startedAt: message.startedAt, durationMs: message.durationMs });
+        openToolCard = appendToolCard({ name: message.name, command: message.command || message.file, intent: message.summary, output: { text: message.output || '' }, toolId: message.toolId, done: message.done, diff: message.diff, startedAt: message.startedAt, durationMs: message.durationMs });
+        if (!restoringHistory && !message.done && isImageGenTool(message)) {
+          const genKey = `tool:${message.toolId || openToolCard?.dataset.toolId || 'current'}`;
+          startImageGen(genKey, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.command || message.summary) });
+        }
         if (isTodo && openToolCard) {
           openToolCard.open = true;
-          openThought = { fold: openToolCard, body: openToolCard.querySelector('.tool-body'), isCard: true };
+          openTodo = openToolCard;
           ensureToolView(openToolCard);
           syncPending();
         }
@@ -8178,7 +12029,18 @@
       case 'tool_end': {
         if (isCompacting) break;
         const card = message.toolId ? toolCards.get(message.toolId) : openToolCard;
-        finishToolCard(card, { output: message.output, error: message.error, durationMs: message.durationMs });
+        finishToolCard(card, message);
+        const genKey = (message.toolId && liveImageGens.has(`tool:${message.toolId}`) && `tool:${message.toolId}`)
+          || (card?.dataset.toolId && liveImageGens.has(`tool:${card.dataset.toolId}`) && `tool:${card.dataset.toolId}`)
+          || (liveImageGens.has('tool:current') && 'tool:current')
+          || null;
+        if (genKey) {
+          const file = message.generatedImage || (parseLocalImageRef(message.file)?.file) || extractGeneratedImagePath(message.output);
+          const firstImg = Array.isArray(message.images) && message.images[0]?.data
+            ? `data:${message.images[0].mediaType || 'image/png'};base64,${message.images[0].data}`
+            : '';
+          if (file || firstImg || message.error) resolveImageGen(genKey, { file, dataUri: firstImg, error: Boolean(message.error) });
+        }
         if (card === openToolCard) openToolCard = null;
         break;
       }
@@ -8266,15 +12128,21 @@
         if (document.activeElement === promptInput) updateMentionMenu();
         break;
       }
+      case 'atlasComposer': useAtlasFeature(message.feature); break;
       case 'slashCommands': {
         slashCommands = Array.isArray(message.commands) ? message.commands : [];
+        publishAtlasCatalog();
         if (document.activeElement === promptInput) updateSlashMenu();
         break;
       }
       case 'upstream_error': {
         if (isCompacting && activeCompactDivider) activeCompactDivider.dataset.failed = 'true';
-        appendUpstreamErrorCard({ agent: message.agent, detail: message.detail || '' });
+        appendUpstreamErrorCard({ agent: message.agent, detail: message.detail || '', kind: message.kind, account: message.account, url: message.url, replaceReply: Boolean(message.replaceReply) });
         if (LIMIT_RE.test(message.detail || '')) limitHitThisTurn = true;
+        break;
+      }
+      case 'unrendered': {
+        appendUnrenderedFlag(message);
         break;
       }
       case 'binariesLocated': {
@@ -8302,6 +12170,7 @@
           foldThought({ immediate: true });
           if (message.interrupted) appendInterruptedPill(); // interrupted host-side (a voice turn)
           endAssistantTurn(undefined);
+          settleLiveImageGens(Boolean(message.interrupted));
           collapseTurn(turnAnchor, Date.now() - turnStartedAt);
         } else resetThought();
         turnAnchor = null;
@@ -8331,7 +12200,7 @@
         if (message.tab === 'loops') { openLoops(); break; } // older commands still reach the moved popup
         if (message.updateAll) {
           openModal(settingsModal);
-          chatSettings.showTab('general');
+          chatSettings.showTab('accounts');
           settingsModal.el.querySelector('.fs-modal-body').scrollTop = 0;
           vscode.postMessage({ type: 'requestFleet' });
           vscode.postMessage({ type: 'updateAllClis' });
@@ -8350,14 +12219,50 @@
       case 'apiValue': chatSettings.apiValue(message); break;
       case 'voice': chatSettings.voice(message.voice); break;
       case 'toolPrefs': TOOL_PREFS.openFailed = message.openFailed === true; break;
+      case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
+      case 'resets': chatSettings.resets(message); break;
       case 'micDevices': chatSettings.micDevices(message.devices, message.automatic); break;
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
+      case 'skills': {
+        plusCatalog = {
+          favorites: Array.isArray(message.favorites) ? message.favorites : [],
+          skills: Array.isArray(message.skills) ? message.skills : [],
+          extensions: message.extensions || { mcps: [], plugins: [] },
+        };
+        plusCatalogLoaded = true;
+        publishAtlasCatalog();
+        consumeSkillShortcut();
+        applyComposerLayout(); // pinned skills take their icons
+        if (plusMenuOpen()) { renderPlusMenu(); placePlusMenu(); }
+        chatSettings.skills(message);
+        break;
+      }
+      case 'composerLayout': receiveComposerLayout(message.layout); break;
+      case 'queueHeight': receiveQueueHeight(message.height); break;
+      case 'skillIconGenerated': chatSettings.skillIconGenerated(message); break;
       case 'voiceDictionary': chatSettings.voiceDictionary(message); break;
       case 'groqResult': chatSettings.groqResult(message); break;
+      case 'settingsFileResult': chatSettings.settingsFileResult(message); break;
+      case 'repairResult': chatSettings.repairResult(message); break;
       case 'routingResult': chatSettings.routingResult(message); break;
       case 'openLoops': openLoops(); break;
       case 'investigationsResult': case 'investigationsState': investigations.message(message); break;
       case 'cliStatus': chatSettings.cliStatus(message); receivePermission({ models: message.modelSettings || {} }); break;
+      case 'loginWaiting': {
+        // A browser sign-in is waiting for its code: show the field, on the setup step when that is open, else in Settings >
+        // General (opened when the sign-in was started from the rail or a chat's banner), scrolled to and focused.
+        const inSetup = !cliSetupModal.el.hidden;
+        if (!inSetup) { if (settingsModal.el.hidden) openModal(settingsModal); chatSettings.showTab('general'); vscode.postMessage({ type: 'requestFleet' }); }
+        let tries = 0;
+        const reveal = () => {
+          const field = (inSetup ? cliSetupModal.el : settingsModal.el).querySelector('.cs-login .cs-login-code');
+          if (!field) { if (++tries < 20) setTimeout(reveal, 100); return; }
+          field.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+          field.focus({ preventScroll: true });
+        };
+        reveal();
+        break;
+      }
       case 'cliConnections':
         chatSettings.cliConnections(message);
         cliSetup.update(message);
@@ -8383,11 +12288,14 @@
         for (const button of transcriptEl.querySelectorAll('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
         renderQueueButton();
         if (!queueStrip.querySelector('.is-dragging')) renderTurnQueue();
+        renderComposerState();
         if (!queueModal.el.hidden && !queueModal.el.querySelector('textarea, .is-dragging')) renderQueue();
         break;
       }
       // A turn that didn't come from this composer (a scheduled prompt, Remote Control): your bubble.
       case 'undoOffer': offerUndo(Number(message.count) || 0, message.diff); break;
+      case 'turnFileHunks': renderTurnFileHunks(message); break;
+      case 'planReviewOffer': offerPlanReview(); break;
       case 'droid': playDroid(message.kind); break;
       case 'verifyInfo': verifyCommand = message.command || ''; renderVerify(); break;
       case 'userMessage': {

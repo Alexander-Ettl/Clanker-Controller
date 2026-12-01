@@ -87,18 +87,23 @@
   // Pop out: a new, empty chat in an editor tab beside this one (no rail there, the same chat window otherwise), for
   // working on several chats at once. Never a second view of this chat.
   document.getElementById('popOutBtn').addEventListener('click', () => vscode.postMessage({ type: 'newChatWindow' }));
-  // One click starts every available CLI update without leaving the chat.
+  // One click starts every available update without leaving the chat.
   const updatesBtn = document.getElementById('updatesBtn');
-  updatesBtn.addEventListener('click', () => vscode.postMessage({ type: 'updateAllClis' }));
 
-  // While a CLI updates, the arrow circulates and hovering opens a pill with one progress row per CLI. When the last one
-  // ends the button shows a check (or "!") and the pill opens by itself for a few seconds: "Update is done".
+  // Pending, running and completed updates share the same rows and pill.
   // No CLI reports its progress, so the bar is paced on how long that CLI's last update took (the host's estimate).
   const RESULT_HOLD_MS = 7000;
-  const updateRows = new Map(); // agent -> { state: running | done | failed, from, to, startedAt, estimateMs, row, bar, pct, ver }
-  let updateDue = [], updateHold = null, updateTick = null;
+  const updateRows = new Map();
+  let updateDue = new Map(), updateHold = null, updateTick = null, manualUpdate = false;
   const statusLine = updatesBtn.querySelector('.upd-status');
   const rowsBox = updatesBtn.querySelector('.upd-rows');
+  updatesBtn.addEventListener('click', () => {
+    if (updateDue.size || updatesBtn.classList.contains('is-updating')) {
+      manualUpdate = true;
+      if (updatesBtn.classList.contains('is-updating')) updatesBtn.classList.add('is-peek');
+    }
+    vscode.postMessage({ type: 'updateAllClis' });
+  });
 
   const paced = (entry) => {
     const t = Math.min(1, Math.max(0, (Date.now() - entry.startedAt) / entry.estimateMs));
@@ -106,7 +111,8 @@
   };
   const versionText = (entry) => (entry.to && entry.from && entry.to !== entry.from ? `${entry.from} → ${entry.to}` : entry.to || entry.from || '');
 
-  function updateRow(agent, entry) {
+  function updateRow(entry) {
+    const { agent, name } = entry;
     if (!entry.row) {
       const row = document.createElement('span');
       row.className = 'upd-row';
@@ -115,10 +121,11 @@
       Object.assign(entry, { row, bar: row.querySelector('.upd-bar b'), pct: row.querySelector('.upd-pct'), ver: row.querySelector('.upd-ver') });
       rowsBox.append(row);
     }
-    const progress = entry.state === 'running' ? paced(entry) : entry.state === 'done' ? 1 : entry.frozen;
+    const progress = entry.state === 'running' ? paced(entry) : entry.state === 'done' ? 1 : (entry.frozen || 0);
+    entry.row.classList.toggle('is-pending', entry.state === 'pending');
     entry.row.classList.toggle('is-done', entry.state === 'done');
     entry.row.classList.toggle('is-failed', entry.state === 'failed');
-    entry.row.querySelector('.upd-name').textContent = entry.state === 'done' ? `${names[agent] || agent}: update is done` : names[agent] || agent;
+    entry.row.querySelector('.upd-name').textContent = entry.state === 'done' ? `${name}: update is done` : name;
     entry.bar.style.setProperty('--p', progress.toFixed(3));
     entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : progress >= 0.93 ? '…' : `${Math.round(progress * 100)}%`;
     entry.ver.textContent = versionText(entry);
@@ -126,76 +133,107 @@
   }
 
   function renderUpdates() {
-    const entries = [...updateRows.entries()];
-    const running = entries.filter(([, entry]) => entry.state === 'running');
-    const failed = entries.filter(([, entry]) => entry.state === 'failed');
-    const state = running.length ? 'updating' : failed.length ? 'failed' : entries.length ? 'done' : '';
-    for (const [agent, entry] of entries) updateRow(agent, entry);
+    const entries = [...updateRows.values()];
+    const running = entries.filter(entry => entry.state === 'running');
+    const failed = entries.filter(entry => entry.state === 'failed');
+    const done = entries.filter(entry => entry.state === 'done');
+    const state = running.length ? 'updating' : failed.length ? 'failed' : done.length ? 'done' : '';
+    for (const entry of entries) updateRow(entry);
+    updatesBtn.classList.toggle('has-update-list', entries.length > 0);
     updatesBtn.classList.toggle('is-updating', state === 'updating');
     updatesBtn.classList.toggle('is-done', state === 'done');
     updatesBtn.classList.toggle('is-failed', state === 'failed');
     updatesBtn.classList.toggle('is-single', entries.length === 1);
     updatesBtn.style.setProperty('--rows', entries.length);
-    statusLine.textContent = state === 'updating' ? `Updating ${running.length} CLI${running.length === 1 ? '' : 's'}…`
-      : state === 'failed' ? (failed.length === entries.length ? 'Update failed' : 'Update finished with errors') : state === 'done' ? 'Update is done' : '';
-    updatesBtn.hidden = !state && !updateDue.length;
-    updatesBtn.title = state ? '' : updateDue.map(([agent, info]) => `${names[agent] || agent} ${info.version} → ${info.latest}`).join('\n');
-    updatesBtn.setAttribute('aria-label', state === 'done' ? `${entries.map(([agent]) => names[agent] || agent).join(' and ')}: update is done` : statusLine.textContent || 'CLI updates');
+    const noun = running.some(entry => entry.app) ? 'update' : 'CLI';
+    statusLine.textContent = state === 'updating' ? `Updating ${running.length} ${noun}${running.length === 1 ? '' : 's'}…`
+      : state === 'failed' ? (done.length ? 'Update finished with errors' : 'Update failed') : state === 'done' ? 'Update is done' : '';
+    updatesBtn.hidden = !entries.length;
+    updatesBtn.setAttribute('aria-label', state === 'done' ? `${done.map(entry => entry.name).join(' and ')}: update is done`
+      : statusLine.textContent || (entries.length ? `Update ${entries.map(entry => `${entry.name} ${versionText(entry)}`.trim()).join(', ')}` : 'CLI updates'));
     clearInterval(updateTick);
     updateTick = running.length ? setInterval(() => renderUpdates(), 300) : null;
   }
 
+  function syncPendingUpdates() {
+    for (const [key, entry] of updateRows) {
+      if (entry.state === 'pending' && !updateDue.has(key)) { entry.row?.remove(); updateRows.delete(key); }
+    }
+    for (const [key, details] of updateDue) {
+      const entry = updateRows.get(key);
+      if (!entry || entry.state === 'pending') updateRows.set(key, { ...entry, ...details, state: 'pending' });
+    }
+  }
+
   function finishUpdates() {
+    manualUpdate = false;
     updatesBtn.classList.remove('is-peek');
+    if (updateDue.size) {
+      for (const [key, entry] of updateRows) {
+        if (entry.state !== 'pending') { entry.row?.remove(); updateRows.delete(key); }
+      }
+      syncPendingUpdates();
+      renderUpdates();
+      return;
+    }
     updatesBtn.classList.add('is-collapsing');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     updateHold = setTimeout(() => {
-      if (!updateDue.length) updatesBtn.classList.add('is-exiting');
+      if (!updateDue.size) updatesBtn.classList.add('is-exiting');
       updateHold = setTimeout(() => {
         updateRows.clear();
         rowsBox.replaceChildren();
+        syncPendingUpdates();
         renderUpdates();
         updatesBtn.classList.remove('is-collapsing', 'is-exiting');
-      }, reduced || updateDue.length ? 0 : 360);
+      }, reduced || updateDue.size ? 0 : 360);
     }, reduced ? 0 : 600);
   }
 
-  function updatesStatus({ updating = {}, notes = {}, versions = {}, updates = [] }) {
-    updateDue = updates.filter((agent) => versions[agent]).map((agent) => [agent, versions[agent]]);
-    if (Object.keys(updating).length) {
+  function updatesStatus({ updating = {}, notes = {}, versions = {}, updates = [], apps = {}, appUpdating = {}, appNotes = {}, bundled = [] }) {
+    const details = (agent, info, app = false) => ({ agent, app, name: app && info?.name || names[agent] || agent, from: info?.version, to: info?.latest });
+    updateDue = new Map(updates.flatMap(agent => [
+      ...(versions[agent]?.outdated && !bundled.includes(agent) ? [[agent, details(agent, versions[agent])]] : []),
+      ...(apps[agent]?.outdated ? [[`app:${agent}`, details(agent, apps[agent], true)]] : []),
+    ]));
+    syncPendingUpdates();
+    const active = new Map([
+      ...Object.entries(updating).map(([agent, info]) => [agent, { ...details(agent, versions[agent]), ...info }]),
+      ...Object.entries(appUpdating).map(([agent, info]) => [`app:${agent}`, { ...details(agent, apps[agent], true), ...info }]),
+    ]);
+    if (active.size) {
       clearTimeout(updateHold);
       updatesBtn.classList.remove('is-collapsing', 'is-exiting');
     }
-    for (const [agent, info] of Object.entries(updating)) {
-      const entry = updateRows.get(agent);
+    for (const [key, info] of active) {
+      const entry = updateRows.get(key);
       if (entry?.state === 'running') Object.assign(entry, { startedAt: info.startedAt, estimateMs: info.estimateMs || 20000 });
-      else {
-        if (entry) entry.row?.remove();
-        updateRows.set(agent, { state: 'running', from: versions[agent]?.version, to: versions[agent]?.latest, startedAt: info.startedAt, estimateMs: info.estimateMs || 20000 });
-      }
+      else updateRows.set(key, { ...entry, ...info, state: 'running', estimateMs: info.estimateMs || 20000 });
     }
     let ended = false;
-    for (const [agent, entry] of updateRows) {
-      if (entry.state !== 'running' || updating[agent]) continue;
-      const note = notes[agent];
-      Object.assign(entry, { state: note?.ok === false ? 'failed' : 'done', frozen: paced(entry), text: note?.text, to: versions[agent]?.version || entry.to });
+    for (const [key, entry] of updateRows) {
+      if (entry.state !== 'running' || active.has(key)) continue;
+      const note = (entry.app ? appNotes : notes)[entry.agent];
+      const version = (entry.app ? apps : versions)[entry.agent]?.version;
+      Object.assign(entry, { state: note?.ok === false ? 'failed' : 'done', frozen: paced(entry), text: note?.text, to: version || entry.to });
       ended = true;
     }
     renderUpdates();
-    if (ended && ![...updateRows.values()].some((entry) => entry.state === 'running')) {
+    if (ended && !active.size) {
       updatesBtn.classList.add('is-peek');
       clearTimeout(updateHold);
       updateHold = setTimeout(finishUpdates, RESULT_HOLD_MS);
-    } else if (!updateRows.size || [...updateRows.values()].some((entry) => entry.state === 'running')) {
+    } else if (!updateRows.size || active.size) {
       clearTimeout(updateHold); // a new update started while the last result was still showing
-      updatesBtn.classList.remove('is-peek');
+      if (!updateRows.size) manualUpdate = false;
+      updatesBtn.classList.toggle('is-peek', manualUpdate);
     }
   }
 
   // A reset less than a minute away reads as seconds ("42s"), not "now" or a rounded "1m": the label is redrawn once a second
   // while any reset is that close (see the ticker below), so it counts down to the moment it opens.
-  function resetCountdown(resetsAt) {
-    const ms = resetsAt * 1000 - Date.now();
+  function resetCountdown(resetsAt, now = Date.now()) {
+    const ms = resetsAt * 1000 - now;
     return ms > 0 && ms < 60000 ? `${Math.ceil(ms / 1000)}s` : null;
   }
   const resetWithinMinute = (node) => !!node && typeof node === 'object' && Object.entries(node).some(([key, value]) => (key === 'resetsAt' && typeof value === 'number' && resetCountdown(value) !== null) || (value && typeof value === 'object' && resetWithinMinute(value)));
@@ -203,9 +241,10 @@
   // P16-M: legible model cards with 5h and 7d "% remaining" gauges.
   function resetsIn(resetsAt) {
     if (!resetsAt) return '';
-    const ms = resetsAt * 1000 - Date.now();
+    const now = Date.now();
+    const ms = resetsAt * 1000 - now;
     if (!(ms > 0)) return 'resetting';
-    if (ms < 60000) return `resets in ${resetCountdown(resetsAt)}`;
+    if (ms < 60000) return `resets in ${resetCountdown(resetsAt, now)}`;
     const minutes = Math.round(ms / 60000);
     const d = Math.floor(minutes / 1440);
     const h = Math.floor((minutes % 1440) / 60);
@@ -268,7 +307,7 @@
     card.dataset.agent = agent;
     // Hovering the ring grows .ring-pill leftward out of it: both windows as bars with the exact % and reset (launcher.css).
     const pillRow = (label) => `<span class="ring-row"><span class="ring-row-name">${label}</span><i class="ring-bar"><b></b></i><span class="ring-row-pct"></span><span class="ring-row-eta"></span></span>`;
-    card.innerHTML = `<span class="ring" tabindex="0" title=""><span class="ring-pill" aria-hidden="true"><span class="ring-burn"><b class="ring-burn-val"></b><span class="ring-burn-label"></span></span><span class="ring-rows">${pillRow('5h')}${pillRow('7d')}</span><span class="ring-fault"><span class="ring-fault-text"><span class="ring-fault-head"><b class="ring-fault-title"></b><i class="ring-fault-code"></i></span><span class="ring-fault-detail"></span></span><button class="ring-fault-btn" type="button"></button></span></span><svg viewBox="0 0 36 36" aria-hidden="true">${ringCircles(15)}${ringCircles(10)}<g class="ring-split">${agent === 'gemini' ? segmentMarkup() : ''}</g></svg><span class="ring-logo">${ICONS[agent] || ''}</span></span><b class="model-card-5h"></b><span class="model-card-7d"></span><span class="model-card-reset"></span><span class="model-card-split"></span>`;
+    card.innerHTML = `<span class="ring" tabindex="0" title=""><span class="ring-pill" aria-hidden="true"><span class="ring-burn"><b class="ring-burn-val"></b><span class="ring-burn-label"></span></span><span class="ring-rows">${pillRow('5h')}${pillRow('7d')}</span><span class="ring-fault"><span class="ring-fault-text"><span class="ring-fault-head"><b class="ring-fault-title"></b><i class="ring-fault-code"></i></span><span class="ring-fault-detail"></span></span><button class="ring-fault-btn" type="button"></button></span></span><svg viewBox="0 0 36 36" aria-hidden="true">${ringCircles(15)}${ringCircles(10)}<g class="ring-loader"><circle cx="18" cy="18" r="15" pathLength="100"/><circle cx="18" cy="18" r="10" pathLength="100"/></g><g class="ring-split">${agent === 'gemini' ? segmentMarkup() : ''}</g></svg><span class="ring-logo">${ICONS[agent] || ''}</span></span><b class="model-card-5h"></b><span class="model-card-7d"></span><span class="model-card-reset"></span><span class="model-card-split"></span>`;
     if (agent === 'gemini') {
       card.querySelector('.ring-rows').insertAdjacentHTML('afterbegin', '<span class="ring-group-name">Gemini Models</span>');
       card.querySelector('.ring-rows').insertAdjacentHTML('afterend', `<span class="ring-rows ring-rows-claude-gpt"><span class="ring-group-name">Claude and GPT models</span>${pillRow('5h')}${pillRow('7d')}</span><span class="ring-rows ring-rows-argon"><span class="ring-group-name">Gemini 4 Argon</span>${pillRow('7d')}</span>`);
@@ -407,8 +446,8 @@
     burnLabel.classList.toggle('is-spent', Boolean(spent));
     burnLabel.classList.toggle('is-low', spent || pace?.resetsFirst === false);
     card.title = segments
-      ? `${names[agent] || agent}: ${segments.map((pool) => `${pool.label} ${pool.windows.length ? pool.windows.map(windowSummary).join(', ') : 'no live quota'}`).join(' · ')}`
-      : `${names[agent] || agent}: ${five === null ? 'no live quota' : `${five}% of the ${first?.windowMinutes > 10080 ? `month's ${first.detail?.what || 'allowance'}` : single ? 'week' : '5h window'} left`}${week === null ? '' : `, ${week}% of the week`}${first?.resetsAt ? `, ${resetsIn(first.resetsAt)}` : ''}`;
+      ? `${ringName(agent)}: ${segments.map((pool) => `${pool.label} ${pool.windows.length ? pool.windows.map(windowSummary).join(', ') : 'no live quota'}`).join(' · ')}`
+      : `${ringName(agent)}: ${five === null ? 'no live quota' : `${five}% of the ${first?.windowMinutes > 10080 ? `month's ${first.detail?.what || 'allowance'}` : single ? 'week' : '5h window'} left`}${week === null ? '' : `, ${week}% of the week`}${first?.resetsAt ? `, ${resetsIn(first.resetsAt)}` : ''}`;
     if (first?.detail && first.windowMinutes > 10080) {
       const { plan, used, entitlement, what } = first.detail;
       const count = Number(used).toLocaleString(undefined, { maximumFractionDigits: what === 'AI credits' ? 3 : 0 });
@@ -441,7 +480,7 @@
       detail.title = fault.detail;
       const button = card.querySelector('.ring-fault-btn');
       button.textContent = connection.settingUp && (fault.action === 'connectCli' || fault.action === 'fixCli') ? 'Waiting for sign-in…' : fault.label;
-      card.title = `${names[agent] || agent} is not available: ${fault.title}${fault.code ? ` (exit code ${fault.code})` : ''}\n${fault.detail}`;
+      card.title = `${ringName(agent)} is not available: ${fault.title}${fault.code ? ` (exit code ${fault.code})` : ''}\n${fault.detail}`;
     } else pill.setAttribute('aria-hidden', 'true');
     card.querySelector('.ring').setAttribute('aria-label', card.title);
     return card;
@@ -451,18 +490,155 @@
   // No Opus card: it runs on the Claude account, so the Claude ring already shows its windows.
   // Only show enabled providers with favorites. Keep a favorited provider's fault card so it can be fixed from the rail.
   let connections = null;
+  let profiles = null;
+  // With more than one Antigravity account the ring says whose usage it shows: "Antigravity · Work".
+  const activeAccount = () => { const p = profiles?.gemini; return p?.accounts?.length > 1 ? p.accounts.find((a) => a.id === p.active)?.label || '' : ''; };
+  const ringName = (agent) => `${names[agent] || agent}${agent === 'gemini' && activeAccount() ? ` · ${activeAccount()}` : ''}`;
   let favoriteAgents = new Set((window.MODEL_CATALOG || []).map((model) => model.agent));
+  // An unavailable CLI's models leave the catalog, but its ring stays (red) so hovering can say why and offer a retry.
   const usableAgents = () => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
-    .filter((agent) => favoriteAgents.has(agent) && (!connections || connections[agent]?.enabled));
+    .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable) && (!connections || connections[agent]?.enabled));
   const poolsOf = (quotas) => ({ claudeGpt: quotas?.antigravityClaudeGpt, argon: quotas?.antigravityArgon });
+  let countdownActive = false;
   function renderModelCards(quotas) {
+    countdownActive = resetWithinMinute(quotas);
+    syncQuotaSecTimer();
     const agents = usableAgents();
-    if ([...modelCards.children].map((card) => card.dataset.agent).join() !== agents.join()) { modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotas?.[agent], poolsOf(quotas), connections?.[agent]))); return; }
-    agents.forEach((agent, i) => updateModelCard(modelCards.children[i], quotas?.[agent], poolsOf(quotas), connections?.[agent]));
+    if ([...modelCards.children].map((card) => card.dataset.agent).join() !== agents.join()) modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotas?.[agent], poolsOf(quotas), connections?.[agent])));
+    else agents.forEach((agent, i) => updateModelCard(modelCards.children[i], quotas?.[agent], poolsOf(quotas), connections?.[agent]));
+    markSwitching();
   }
-  setInterval(() => lastQuotas && renderModelCards(lastQuotas), 30000); // countdowns
-  setInterval(() => { if (lastQuotas && resetWithinMinute(lastQuotas)) renderModelCards(lastQuotas); }, 1000); // the last minute counts in seconds
-  // Until the first quotas message arrives the cards are shimmering skeletons (see .is-loading in launcher.css).
+  // While an Antigravity account switch is checked, its ring shows the loader instead of the old account's numbers.
+  // Account notices on the Settings button, built like the update pill: a red "!" stays on the button while a CLI account
+  // has a problem, and the pill opens by itself when a notice changes (a switch starting, ending or failing).
+  const settingsBtn = document.getElementById('settingsBtn');
+  const noticeRows = settingsBtn.querySelector('.set-rows');
+  let noticeKey = '', noticeHold = null, switchedTo = '', wasSwitching = false, switchedHold = null;
+  // Dismissed notices stay hidden while the same problem lasts; once it clears or changes, the next one shows again.
+  const dismissed = new Set();
+  const MARKS = { error: '!', ok: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>', busy: '' };
+  function noticeTitle(agent, fault) {
+    const who = agent === 'gemini' && activeAccount() ? activeAccount() : names[agent] || agent;
+    if (agent === 'gemini' && fault.kind === 'signin') return `${who} is not signed in to Google`;
+    if (fault.kind === 'verify') return fault.title.replace(/\.$/, '');
+    return `${ringName(agent)}: ${fault.title.replace(/\.$/, '')}`;
+  }
+  function accountNotices() {
+    const switching = Boolean(profiles?.gemini?.switching) && !connections?.gemini?.login;
+    const list = switching ? [{ tone: 'busy', title: `Switching to ${activeAccount() || 'Antigravity'}…`, detail: 'Checking sign-in, loading usage.' }] : [];
+    for (const [agent, connection] of Object.entries(connections || {})) {
+      const who = agent === 'gemini' && activeAccount() ? activeAccount() : names[agent] || agent;
+      if (connection?.enabled && connection.login) {
+        const stage = connection.login.stage;
+        list.push(stage === 'failed' ? { tone: 'error', key: `${agent}:login:${connection.login.error || ''}`, title: `Signing in ${who} did not finish`, detail: connection.login.error || 'Try again in Settings > General.' }
+          : { tone: 'busy', title: stage === 'waiting' ? `Signing in ${who}…` : stage === 'verifying' ? `Checking the code for ${who}…` : `Opening sign-in for ${who}…`, detail: stage === 'waiting' ? 'Paste the code from your browser in Settings > General.' : 'One moment.' });
+        continue;
+      }
+      if (connection?.enabled && connection.usagePending && !connection.fault) { list.push({ tone: 'busy', title: `${who} is signed in`, detail: 'Loading usage…' }); continue; }
+      if (!connection?.enabled || !connection.fault || (agent === 'gemini' && switching)) continue;
+      list.push({ tone: 'error', key: `${agent}:${connection.fault.kind}:${connection.fault.title}`, title: noticeTitle(agent, connection.fault), detail: connection.fault.detail || '' });
+    }
+    if (!list.length && switchedTo) list.push({ tone: 'ok', key: 'switched', title: `Switched to ${switchedTo}`, detail: 'Signed in, usage is up to date.' });
+    for (const key of dismissed) if (!list.some((n) => n.key === key)) dismissed.delete(key);
+    return list.filter((n) => !dismissed.has(n.key));
+  }
+  function renderNotices() {
+    const switching = Boolean(profiles?.gemini?.switching);
+    if (wasSwitching && !switching && !connections?.gemini?.fault) {
+      switchedTo = activeAccount() || 'Antigravity';
+      clearTimeout(switchedHold);
+      switchedHold = setTimeout(() => { switchedTo = ''; renderNotices(); }, 6000);
+    } else if (switching) switchedTo = '';
+    wasSwitching = switching;
+    const list = accountNotices();
+    noticeRows.replaceChildren(...list.map((notice) => {
+      const row = document.createElement('span');
+      row.className = `set-row is-${notice.tone}`;
+      row.innerHTML = `<span class="set-mark">${MARKS[notice.tone]}</span><span class="set-text"><b class="set-title"></b><span class="set-detail"></span></span>`;
+      row.querySelector('.set-title').textContent = notice.title;
+      row.querySelector('.set-detail').textContent = notice.detail;
+      if (notice.key) {
+        const close = document.createElement('span');
+        close.className = 'set-close';
+        close.dataset.key = notice.key;
+        close.setAttribute('role', 'button');
+        close.setAttribute('aria-label', `Dismiss: ${notice.title}`);
+        close.title = 'Dismiss';
+        close.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+        row.append(close);
+      }
+      row.title = notice.detail;
+      return row;
+    }));
+    const tone = list.some((n) => n.tone === 'error') ? 'error' : list[0]?.tone || '';
+    settingsBtn.classList.toggle('has-notice', list.length > 0);
+    settingsBtn.dataset.tone = tone;
+    settingsBtn.style.setProperty('--pill-h', `${8 + list.reduce((h, n) => h + (n.tone === 'error' ? 60 : 46), 0)}px`);
+    settingsBtn.title = list.length ? '' : 'Chat settings';
+    settingsBtn.setAttribute('aria-label', list.length ? `Chat settings. ${list.map((n) => n.title).join('. ')}${list.some((n) => n.key) ? '. Press Delete to dismiss.' : ''}` : 'Chat settings');
+    const key = list.map((n) => `${n.tone}:${n.title}`).join('|');
+    if (key === noticeKey) return;
+    noticeKey = key;
+    clearTimeout(noticeHold);
+    settingsBtn.classList.toggle('is-peek', list.length > 0);
+    if (list.length) noticeHold = setTimeout(() => settingsBtn.classList.remove('is-peek'), tone === 'busy' ? 30000 : tone === 'ok' ? 4000 : 7000);
+  }
+
+  // The rows sit inside the Settings button, so a dismiss click must not also open Settings.
+  function dismissNotices(keys) {
+    keys.forEach((key) => dismissed.add(key));
+    if (keys.includes('switched')) { switchedTo = ''; clearTimeout(switchedHold); }
+    renderNotices();
+  }
+  noticeRows.addEventListener('click', (event) => {
+    const close = event.target.closest('.set-close');
+    if (!close) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismissNotices([close.dataset.key]);
+  });
+  // Keyboard: Delete or Backspace on the focused Settings button dismisses every notice it shows.
+  settingsBtn.addEventListener('keydown', (event) => {
+    if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+    const keys = [...noticeRows.querySelectorAll('.set-close')].map((close) => close.dataset.key);
+    if (!keys.length) return;
+    event.preventDefault();
+    dismissNotices(keys);
+  });
+
+  // A ring spins while its numbers are on the way: an account switch, a sign-in checking its code, a fresh sign-in's first reading.
+  function markSwitching() {
+    for (const card of modelCards.querySelectorAll('.model-card[data-agent]')) {
+      const agent = card.dataset.agent, connection = connections?.[agent];
+      const busy = Boolean((agent === 'gemini' && profiles?.gemini?.switching) || connection?.usagePending || connection?.login?.stage === 'verifying');
+      card.classList.toggle('is-loading', busy);
+      if (busy) card.title = `Loading usage for ${agent === 'gemini' ? activeAccount() || 'Antigravity' : names[agent] || agent}…`;
+      card.querySelector('.ring')?.setAttribute('aria-busy', String(busy));
+    }
+  }
+  let quotaSecTimer = 0;
+  const isLauncherVisible = () => !document.hidden && !document.documentElement.hasAttribute('data-webview-hidden');
+  function syncQuotaSecTimer() {
+    const active = isLauncherVisible() && Boolean(lastQuotas && (countdownActive || resetWithinMinute(lastQuotas)));
+    if (active && !quotaSecTimer) {
+      quotaSecTimer = setInterval(() => {
+        if (isLauncherVisible() && lastQuotas && (countdownActive || resetWithinMinute(lastQuotas))) renderModelCards(lastQuotas);
+        else syncQuotaSecTimer();
+      }, 1000);
+    } else if (!active && quotaSecTimer) {
+      clearInterval(quotaSecTimer);
+      quotaSecTimer = 0;
+    }
+  }
+  setInterval(() => isLauncherVisible() && lastQuotas && renderModelCards(lastQuotas), 30000); // countdowns
+  document.addEventListener('clanker-webview-visibility', () => {
+    if (isLauncherVisible()) {
+      if (lastQuotas) renderModelCards(lastQuotas);
+      historyList.querySelectorAll('.history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
+    }
+    syncQuotaSecTimer();
+  });
+  // Until the first quotas message arrives the rings show the loader (see .is-loading in launcher.css).
   modelCards.classList.add('is-loading');
   modelCards.setAttribute('aria-busy', 'true');
   renderModelCards();
@@ -485,7 +661,10 @@
   // Under each tile, the Manage Chats wording in its short form (chat-time.js): "Just now", "4 min ago", the clock time today,
   // "Yesterday", then the date ("Sep 28"; "Sep 2025" once a year old).
   const railTime = (iso) => window.chatTime.chatTime(iso, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE, compact: true });
-  setInterval(() => historyList.querySelectorAll('.history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); }), 30000);
+  setInterval(() => {
+    if (!isLauncherVisible()) return;
+    historyList.querySelectorAll('.history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
+  }, 30000);
 
   // Hovering a tile pulls its left edge out over the chat into a preview (launcher.css): the same bubble outline at the
   // wider size, so the two left corners keep their curvature and the tail stays put. CSS animates the width; this redraws
@@ -576,9 +755,153 @@
   let lastFolders = [];
   let chatFoldersEnabled = window.CHAT_FOLDERS_ENABLED !== false;
   let expandedFolderId = null;
+  let railRenaming = false;
+  let closeRailMenu = null;
   const FOLDER_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/></svg>';
   const FOLDER_OPEN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 9.8 3.5-3.6 3.5 3.6"/></svg>';
   const PIN_BADGE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>';
+  const MENU_ICONS = {
+    rename: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l2 2M3 13l.7-2.8 7-7 2.1 2.1-7 7L3 13z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>',
+    fork: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="11" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M5 5v1.5A2.5 2.5 0 0 0 7.5 9h1A2.5 2.5 0 0 0 11 6.5V5M8 9v2"/></svg>',
+    stop: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg>',
+    delete: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.5a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.5"/></svg>',
+  };
+
+  function showRailMenu(x, y, label, entries) {
+    if (typeof window.showClankerContextMenu === 'function') {
+      window.showClankerContextMenu(x, y, label, entries);
+      return;
+    }
+    closeRailMenu?.();
+    const menu = document.createElement('div');
+    menu.className = 'image-context-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', label);
+    const items = entries.map(({ icon, text, action, danger, disabled, run }) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `image-context-item${danger ? ' is-danger' : ''}`;
+      btn.dataset.action = action;
+      btn.setAttribute('role', 'menuitem');
+      if (disabled) btn.disabled = true;
+      btn.innerHTML = icon;
+      const span = document.createElement('span');
+      span.textContent = text;
+      btn.append(span);
+      btn.addEventListener('click', (e) => { e.stopPropagation(); if (disabled) return; closeRailMenu?.(); run(); });
+      return btn;
+    });
+    menu.append(...items);
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
+    const onPointerDown = (e) => { if (!menu.contains(e.target)) closeRailMenu?.(); };
+    const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRailMenu?.(); } };
+    const dismiss = () => closeRailMenu?.();
+    closeRailMenu = () => {
+      closeRailMenu = null;
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', dismiss);
+      menu.remove();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('blur', dismiss);
+    (items.find((b) => !b.disabled) || items[0])?.focus({ preventScroll: true });
+  }
+
+  let closeRailConfirm = null;
+  function confirmRailAction(options) {
+    if (typeof window.showClankerConfirm === 'function') return window.showClankerConfirm(options);
+    closeRailConfirm?.(false);
+    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false } = options || {};
+    return new Promise((resolve) => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'clanker-confirm-backdrop';
+      const dialog = document.createElement('div');
+      dialog.className = 'clanker-confirm-dialog';
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-modal', 'true');
+      const heading = document.createElement('h3');
+      heading.className = 'clanker-confirm-title';
+      heading.textContent = title || 'Are you sure?';
+      dialog.append(heading);
+      if (body) {
+        const desc = document.createElement('p');
+        desc.className = 'clanker-confirm-body';
+        desc.textContent = body;
+        dialog.append(desc);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'clanker-confirm-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'clanker-confirm-btn';
+      cancelBtn.dataset.action = 'cancel';
+      cancelBtn.textContent = cancelText;
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
+      confirmBtn.dataset.action = 'confirm';
+      confirmBtn.textContent = confirmText;
+      actions.append(cancelBtn, confirmBtn);
+      dialog.append(actions);
+      backdrop.append(dialog);
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        closeRailConfirm = null;
+        document.removeEventListener('keydown', onKeyDown, true);
+        backdrop.remove();
+        resolve(ok);
+      };
+      const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } };
+      cancelBtn.addEventListener('click', () => finish(false));
+      confirmBtn.addEventListener('click', () => finish(true));
+      backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) finish(false); });
+      closeRailConfirm = finish;
+      document.addEventListener('keydown', onKeyDown, true);
+      document.body.append(backdrop);
+      cancelBtn.focus({ preventScroll: true });
+    });
+  }
+
+  function startRailRename(item, currentTitle, ariaLabel, onCommit) {
+    const titleEl = item.querySelector('.history-peek-title');
+    if (!titleEl) return;
+    const input = document.createElement('input');
+    input.className = 'history-rename';
+    input.value = currentTitle || '';
+    input.maxLength = 120;
+    input.spellcheck = false;
+    input.setAttribute('aria-label', ariaLabel);
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      railRenaming = false;
+      item.classList.remove('is-editing');
+      const next = input.value.trim();
+      if (save && next && next !== currentTitle) onCommit(next);
+      if (lastSessions) renderHistory(lastSessions, lastFolders);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      e.stopPropagation();
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', (e) => e.stopPropagation());
+    railRenaming = true;
+    item.classList.add('is-editing');
+    titleEl.replaceChildren(input);
+    input.focus();
+    input.select();
+  }
 
   // The project list arrives separately from the chats (main.js); the previews pick up its icons when it does.
   window.addEventListener('rail-projects', () => lastSessions && renderHistory(lastSessions, lastFolders));
@@ -664,9 +987,37 @@
     item.setAttribute('role', 'button');
     item.setAttribute('aria-label', row.getAttribute('aria-label'));
     if (session.selected) item.setAttribute('aria-current', 'true');
-    item.addEventListener('click', () => vscode.postMessage({ type: 'restoreChat', id: session.id }));
+    item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) vscode.postMessage({ type: 'restoreChat', id: session.id }); });
     item.addEventListener('keydown', event => {
+      if (event.target.tagName === 'INPUT') return;
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); item.click(); }
+    });
+    item.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const entries = [
+        { icon: MENU_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => startRailRename(item, title, 'Chat title', (next) => vscode.postMessage({ type: 'renameChat', id: session.id, title: next })) },
+        { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
+        { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
+      ];
+      if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
+      entries.push({
+        icon: MENU_ICONS.delete,
+        text: 'Delete',
+        action: 'deleteChat',
+        danger: true,
+        run: () => {
+          void confirmRailAction({
+            title: 'Delete chat?',
+            body: `“${title}” will be moved to Recently Deleted and can be recovered for 7 days.`,
+            confirmText: 'Delete',
+            danger: true,
+          }).then((ok) => {
+            if (ok) vscode.postMessage({ type: 'deleteChat', id: session.id });
+          });
+        },
+      });
+      showRailMenu(event.clientX, event.clientY, `Actions for ${title}`, entries);
     });
     if (agent) item.dataset.agent = agent; // the provider's colour for the orb
     item.append(row, time, historyPeek(session, row.className, agent, title, context));
@@ -726,10 +1077,20 @@
       expandedFolderId = expanded ? null : folder.id;
       renderHistory(lastSessions, lastFolders);
     };
-    item.addEventListener('click', toggle);
+    item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) toggle(); });
     item.addEventListener('keydown', event => {
+      if (event.target.tagName === 'INPUT') return;
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
       else if (event.key === 'Escape' && expanded) { event.preventDefault(); expandedFolderId = null; renderHistory(lastSessions, lastFolders); historyList.querySelector(`.history-item[data-folder-id="${CSS.escape(folder.id)}"]`)?.focus(); }
+    });
+    item.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      showRailMenu(event.clientX, event.clientY, `Actions for ${folder.name}`, [
+        { icon: MENU_ICONS.rename, text: 'Rename folder', action: 'renameFolder', run: () => startRailRename(item, folder.name, 'Folder name', (next) => vscode.postMessage({ type: 'renameChatFolder', id: folder.id, name: next })) },
+        { icon: MENU_ICONS.pin, text: folder.pinned ? 'Unpin' : 'Pin', action: 'pinFolder', run: () => vscode.postMessage({ type: 'pinChatFolder', id: folder.id, pinned: !folder.pinned }) },
+        { icon: MENU_ICONS.delete, text: 'Delete folder', action: 'deleteFolder', danger: true, run: () => { if (expandedFolderId === folder.id) expandedFolderId = null; vscode.postMessage({ type: 'deleteChatFolder', id: folder.id }); } },
+      ]);
     });
     if (entry.latestAgent) item.dataset.agent = entry.latestAgent;
     item.append(row, label, folderPeek(entry, row.className, expanded));
@@ -753,6 +1114,7 @@
     historyList.removeAttribute('aria-busy');
     lastSessions = sessions;
     lastFolders = Array.isArray(folders) ? folders : [];
+    if (railRenaming) return;
     const activeFolders = chatFoldersEnabled ? lastFolders : [];
     clearTimeout(recentTimer);
     // Where each tile was, so the ones that move glide smoothly into place.
@@ -929,7 +1291,9 @@
         break;
       case 'cliConnections':
         connections = message.providers;
+        profiles = message.profiles || null;
         renderModelCards(lastQuotas);
+        renderNotices();
         break;
       case 'quotas':
         lastQuotas = message.quotas;

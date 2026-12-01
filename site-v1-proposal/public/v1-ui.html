@@ -165,12 +165,15 @@
     .steps-trigger[aria-expanded="true"] svg { transform: rotate(90deg); }
 
     .checklist { display: flex; flex-direction: column; gap: 5px; padding: 3px 0 4px 23px; }
+    .checklist b { font-size: 12px; font-weight: 600; color: var(--ink-soft); }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .chk-row { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--mute); line-height: 1.4; }
     .chk-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
     .chk-row.done { color: var(--ink-soft); }
     .chk-row.done .chk-dot { background: var(--ink-soft); }
     .chk-row.active { color: var(--ink); font-weight: 500; }
     .chk-row.active .chk-dot { background: var(--claude); box-shadow: 0 0 0 3px color-mix(in srgb, var(--claude) 24%, transparent); }
+    .chk-row.pending .chk-dot { border: 1px solid var(--mute); }
 
     .steps-list {
       display: none; flex-direction: column; gap: 3px;
@@ -296,7 +299,7 @@
     .tf-item.is-expanded .tf-detail { display: block; }
     .tf-detail .tfd-cmd { color: var(--ink); font-weight: 500; margin-bottom: 4px; display: block; }
 
-    .think-flat { display: flex; align-items: center; gap: 10px; padding-left: 23px; color: var(--ink-soft); font-size: 12.5px; margin-top: 2px; cursor: default; }
+    .think-flat { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-left: 23px; color: var(--ink-soft); font-size: 12.5px; margin-top: 2px; cursor: default; }
     .think-flat .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 0 color-mix(in srgb, var(--claude) 50%, transparent); animation: pulse 1.8s ease-out infinite; }
     @keyframes pulse { 70% { box-shadow: 0 0 0 9px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     .think-flat b { color: var(--ink); font-weight: 500; }
@@ -309,6 +312,9 @@
     .user-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
     .user-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font: 500 11px var(--mono); color: var(--claude); background: color-mix(in srgb, var(--claude) 12%, transparent); border: 1px solid color-mix(in srgb, var(--claude) 32%, transparent); }
     .user-quote { max-width: 82%; align-self: flex-end; margin-bottom: 6px; padding: 5px 10px; border-radius: 8px; border-left: 2.5px solid var(--claude); background: var(--surface-code); font: 500 11.5px/1.4 var(--mono); color: var(--ink-soft); }
+    button.user-quote { border: 0; border-left: 2.5px solid var(--claude); cursor: pointer; text-align: left; }
+    button.user-quote:hover { background: var(--hover-bg); color: var(--ink); }
+    .quote-target { outline: 2px solid var(--claude); outline-offset: 5px; border-radius: 6px; }
     .story-card { margin-top: 8px; border-radius: 12px; border: 1px solid var(--hairline-strong); background: var(--surface-card); overflow: hidden; }
     .story-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 11px; border-bottom: 1px solid var(--hairline); font: 500 11.5px var(--mono); color: var(--ink-soft); }
     .story-card-head b { color: var(--ink); font-weight: 600; }
@@ -320,30 +326,64 @@
     .story-diff .del { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); padding: 2px 6px; border-radius: 4px; }
     .story-diff .add { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); padding: 2px 6px; border-radius: 4px; }
 
+    .story-media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; margin: 10px 0; }
+    .story-media-grid .story-card { margin: 0; }
     /* Shared CAD viewer & markup editor styles (same cad-viewer.js engine as v0.2) */
     .cad-viewport { display: flex; flex-direction: column; width: 100%; min-width: 0; }
     .cad-stage { position: relative; width: 100%; height: 268px; min-height: 220px; overflow: hidden; user-select: none; touch-action: none; }
-    .cad-stage.is-region-tool .cad-canvas { cursor: crosshair; }
+    .cad-stage.is-region-tool .cad-canvas, .cad-stage[data-tool="brush"] .cad-canvas, .cad-stage[data-tool="fill"] .cad-canvas, .cad-stage[data-tool="eraser"] .cad-canvas, .cad-stage[data-tool="measure"] .cad-canvas { cursor: crosshair; }
     .cad-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
     .cad-canvas:active { cursor: grabbing; }
     .cad-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    .cad-overlay[hidden], .cad-status[hidden], .cad-sel-actions[hidden] { display: none; }
+    .cad-overlay[hidden], .cad-status[hidden], .cad-sel-actions[hidden], .cad-tool-drawer[hidden], .cad-attach-btn[hidden], .cad-hud-group[hidden], .cad-assembly-menu[hidden] { display: none; }
+    .cad-tool-drawer { position: absolute; right: 10px; top: 44px; width: 196px; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-radius: 13px; border: 1px solid var(--hairline-strong); background: color-mix(in srgb, var(--surface-pop) 86%, transparent); -webkit-backdrop-filter: blur(14px) saturate(165%); backdrop-filter: blur(14px) saturate(165%); color: var(--ink); font-size: 11px; z-index: 3; }
+    .cad-drawer-row, .cad-drawer-slider-row, .cad-drawer-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .cad-drawer-label, .cad-drawer-hint { font-size: 10.5px; color: var(--ink-soft); }
+    .cad-drawer-val { font: 600 10.5px/1 var(--mono); color: var(--ink); }
+    .cad-drawer-slider-row input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: #1e88e5; }
+    .cad-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+    .cad-swatch { width: 100%; aspect-ratio: 1; border-radius: 5px; border: 1.5px solid var(--hairline-strong); padding: 0; cursor: pointer; }
+    .cad-swatch[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 1.5px #1e88e5; }
+    .cad-drawer-pills { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .cad-drawer-pill, .cad-drawer-mini { height: 22px; padding: 0 7px; border-radius: 8px; border: 1px solid var(--hairline-strong); background: var(--surface-code); color: var(--ink); font: 600 10px/1 var(--sans); cursor: pointer; }
+    .cad-drawer-pill[aria-pressed="true"] { border-color: #1e88e5; color: #60a5fa; }
+    .cad-measure-list { display: flex; flex-direction: column; gap: 4px; max-height: 118px; overflow-y: auto; }
+    .cad-measure-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px; border-radius: 8px; background: var(--surface-code); }
     .cad-status { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; color: var(--ink-soft); font-size: 12px; pointer-events: none; }
     .cad-hud { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; pointer-events: none; }
     .cad-hud-group { display: inline-flex; align-items: center; gap: 4px; pointer-events: auto; }
     .cad-hud-seg { gap: 1px; padding: 2px; border-radius: 14px; border: 1px solid var(--hairline-strong); background: color-mix(in srgb, var(--surface-pop) 78%, transparent); -webkit-backdrop-filter: blur(14px) saturate(165%); backdrop-filter: blur(14px) saturate(165%); }
     .cad-hud-seg .cad-hud-btn { height: 21px; padding: 0 7.5px; border: 0; border-radius: 11px; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--ink-soft); font-weight: 500; }
     .cad-hud-seg .cad-hud-btn:hover { background: var(--hover-bg); color: var(--ink); }
-    .cad-hud-btn { height: 25px; padding: 0 9px; border: 1px solid var(--hairline-strong); border-radius: 13px; background: color-mix(in srgb, var(--surface-pop) 78%, transparent); -webkit-backdrop-filter: blur(14px) saturate(165%); backdrop-filter: blur(14px) saturate(165%); color: var(--ink); font: 600 11px/1 var(--sans); cursor: pointer; }
+    .cad-hud-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 25px; padding: 0 9px; border: 1px solid var(--hairline-strong); border-radius: 13px; background: color-mix(in srgb, var(--surface-pop) 78%, transparent); -webkit-backdrop-filter: blur(14px) saturate(165%); backdrop-filter: blur(14px) saturate(165%); color: var(--ink); font: 600 11px/1 var(--sans); cursor: pointer; }
+    .cad-hud-btn svg { width: 13px; height: 13px; flex: none; }
+    .cad-hud-btn.is-icon { width: 25px; padding: 0; }
+    .cad-hud-seg .cad-hud-btn.is-icon { width: 24px; padding: 0; }
     .cad-hud-btn:hover { border-color: #1e88e5; }
     .cad-hud-btn[aria-pressed="true"] { border-color: #1e88e5; color: #60a5fa; }
     .cad-hud-btn.is-primary { background: #1e88e5; border-color: transparent; color: #fff; }
     .cad-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--hairline); background: var(--surface-card); }
     .cad-parts { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
-    .cad-part-chip { display: inline-flex; align-items: center; gap: 5.5px; height: 22px; padding: 0 8.5px 0 6.5px; border: 1px solid var(--hairline-strong); border-radius: 11px; background: var(--surface-code); color: var(--ink-soft); font: 500 11px/1 var(--sans); cursor: pointer; }
-    .cad-part-chip:hover { color: var(--ink); }
-    .cad-part-chip[aria-pressed="true"] { border-color: var(--claude); color: var(--ink); background: color-mix(in srgb, var(--claude) 18%, transparent); }
-    .cad-part-dot { width: 7.5px; height: 7.5px; border-radius: 50%; flex: none; }
+    .cad-assembly-btn { display: inline-flex; align-items: center; gap: 6px; height: 25px; padding: 0 8px 0 7px; border: 1px solid var(--hairline-strong); border-radius: 12.5px; background: var(--surface-code); color: var(--ink); font: 500 11.5px/1 var(--sans); cursor: pointer; }
+    .cad-assembly-btn:hover, .cad-assembly-btn.is-open { border-color: var(--accent, #1e88e5); }
+    .cad-assembly-btn.has-selection { border-color: var(--claude); background: color-mix(in srgb, var(--claude) 14%, transparent); }
+    .cad-assembly-ico, .cad-assembly-chev { display: inline-grid; place-items: center; color: var(--ink-soft); }
+    .cad-assembly-ico svg, .cad-assembly-chev svg { width: 12px; height: 12px; }
+    .cad-assembly-dots { display: inline-flex; align-items: center; }
+    .cad-assembly-dots .cad-part-dot { width: 7px; height: 7px; margin-left: -2px; }
+    .cad-assembly-dots .cad-part-dot:first-child { margin-left: 0; }
+    .cad-assembly-count { padding: 1.5px 5.5px; border-radius: 8px; background: var(--hover-bg); color: var(--ink-soft); font: 600 10px/1.2 var(--mono); }
+    .cad-assembly-menu { position: absolute; left: 10px; bottom: 10px; z-index: 4; width: min(236px, calc(100% - 20px)); max-height: min(220px, calc(100% - 56px)); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--hairline-strong); border-radius: 13px; background: color-mix(in srgb, var(--surface-pop) 92%, transparent); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); }
+    .cad-assembly-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 6px; border-bottom: 1px solid var(--hairline); }
+    .cad-assembly-title { font: 600 11px/1 var(--sans); color: var(--ink); }
+    .cad-assembly-sub { font: 500 10px/1 var(--mono); color: var(--ink-soft); }
+    .cad-assembly-list { display: flex; flex-direction: column; gap: 2px; padding: 5px; overflow-y: auto; }
+    .cad-part-chip { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); font: 500 11.5px/1.2 var(--sans); text-align: left; cursor: pointer; }
+    .cad-part-chip:hover { background: var(--hover-bg); }
+    .cad-part-chip[aria-pressed="true"] { border-color: var(--claude); background: color-mix(in srgb, var(--claude) 18%, transparent); }
+    .cad-part-dot { width: 8.5px; height: 8.5px; border-radius: 50%; flex: none; }
+    .cad-part-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cad-part-count { flex: none; font: 500 10px/1 var(--mono); color: var(--ink-soft); }
     .cad-sel-actions { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
     .cad-ask-btn { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; background: #1e88e5; color: #fff; font: 600 11px/1 var(--sans); cursor: pointer; }
     .cad-clear-btn { height: 24px; padding: 0 8px; border: 1px solid var(--hairline-strong); border-radius: 12px; background: transparent; color: var(--ink-soft); font: 500 11px/1 var(--sans); cursor: pointer; }
@@ -530,7 +570,13 @@
     .pin-skill .pin-name { display: none; font: 500 12.5px var(--sans); white-space: nowrap; }
     .composer-bar.show-names .pin-skill { padding: 0 10px 0 7px; }
     .composer-bar.show-names .pin-skill .pin-name { display: inline; }
-    .pin-skill[aria-pressed="true"] { background: color-mix(in srgb, var(--claude) 18%, transparent); color: var(--ink); }
+    .pin-skill, .skill-row .skill-mark { --pin-color: #a88bf3; }
+    [data-pin="mcp"], .plus-row:has([data-run-action="mcp"]) .pi-ic { --pin-color: var(--gemini); }
+    [data-pin="plugins"], .plus-row:has([data-run-action="plugins"]) .pi-ic { --pin-color: var(--amber); }
+    .pin-skill .skill-mark, .skill-row .skill-mark, .tb-made:not(.pin-skill) { color: var(--pin-color, var(--ink-soft)); }
+    .pin-skill .skill-mark, .skill-row .skill-mark { background: color-mix(in srgb, var(--pin-color) 14%, transparent); border-radius: 5px; }
+    .pin-skill[aria-pressed="true"] { background: color-mix(in srgb, var(--pin-color) 24%, var(--surface-code)); }
+    .plus-row .pi-ic { color: var(--pin-color, var(--ink-soft)); }
 
     /* + menu: the directory of everything, each row with the project pushpin; pinned is filled cyan. */
     .plus-pop { min-width: 296px; max-height: min(460px, 70vh); overflow-y: auto; }
@@ -650,11 +696,10 @@
     /* ============================================================
        DETAIL LEVELS (1 minimal … 5 everything), live from the rail.
        ============================================================ */
-    body[data-detail="1"] :is(.tool-fold, .checklist, .steps-trigger, .ai-meta .sep, .ctx-meter, .stage-rule, .ai-foot) { display: none !important; }
-    body[data-detail="2"] :is(.tf-strip, .ctx-meter, .ai-foot .foot-btn) { display: none; }
+    body[data-detail="1"] :is(.tool-fold, .steps-trigger, .steps-list, .ai-meta .sep, .ctx-meter, .stage-rule, .ai-foot, .think-flat) { display: none !important; }
+    body:is([data-detail="1"], [data-detail="2"]) .checklist:has(~ .checklist) { display: none; }
+    body[data-detail="2"] :is(.tf-strip, .ctx-meter, .thought-meta, .ai-foot .foot-btn, .think-flat:not(.checklist ~ .think-flat)) { display: none; }
     body[data-detail="2"] .tool-fold .tf-sum span:not(.tf-chev) { display: none; }
-    body:is([data-detail="4"], [data-detail="5"]) .steps-list { display: flex; }
-    body:is([data-detail="4"], [data-detail="5"]) .tf-drawer { display: flex; }
     body[data-detail="5"] .tf-detail { display: block; }
     body[data-detail="5"] .tf-drawer { max-height: none; }
 
@@ -680,6 +725,28 @@
     .sh-tab { border: 0; background: transparent; color: var(--ink-soft); font: 500 12.5px var(--sans); padding: 9px 10px 8px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
     .sh-tab:hover { color: var(--ink); }
     .sh-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+    .sheet[data-kind="settings"] { container-type: inline-size; }
+    .settings-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .settings-layout .sh-tabs { padding-inline: 8px; }
+    .settings-layout .sh-tab { flex: 1; min-width: 0; padding-inline: 2px; font-size: clamp(11px, 3.2cqi, 12.5px); }
+    .settings-layout .sh-search input { min-width: 0; }
+    .settings-pane-title { display: none; margin: 12px 0 0; color: var(--ink); font: 600 18px var(--sans); }
+    .setting-result { display: flex; width: 100%; flex-direction: column; gap: 3px; border: 0; border-top: 1px solid var(--hairline); background: transparent; color: var(--ink); padding: 9px 5px; text-align: left; cursor: pointer; font: 500 13px var(--sans); }
+    .setting-result:hover { background: var(--hover-bg); }
+    .setting-result small { color: var(--mute); font: 400 11.5px var(--sans); }
+    .settings-layout .row.is-setting-target { outline: 1px solid var(--claude); outline-offset: 3px; border-radius: 6px; }
+    @container (min-width: 600px) {
+      .settings-layout { display: grid; grid-template-columns: minmax(138px, 28%) minmax(0, 1fr); }
+      .settings-layout .sh-tabs { flex-direction: column; gap: 4px; padding: 12px 8px; border: 0; border-right: 1px solid var(--hairline); }
+      .settings-layout .sh-tab { flex: none; text-align: left; padding: 8px 12px; border: 0; border-radius: 8px; }
+      .settings-layout .sh-tab[aria-selected="true"] { background: var(--surface-code); }
+      .settings-pane-title { display: block; }
+    }
+    @container (max-width: 470px) {
+      .settings-layout .row { flex-wrap: wrap; gap: 6px 12px; }
+      .settings-layout .row .tx { flex-basis: 100%; }
+      .settings-layout .row .ctl { max-width: 100%; flex-wrap: wrap; }
+    }
     .grp { margin-top: 16px; }
     .grp-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 0 0 6px; font: 600 11px var(--sans); color: var(--mute); letter-spacing: 0.02em; }
     .grp-h .act { font: 500 11.5px var(--sans); color: var(--ink-soft); border: 0; background: transparent; cursor: pointer; padding: 0 0 0 10px; }
@@ -764,7 +831,7 @@
     .lp-acts { display: flex; gap: 6px; padding-bottom: 4px; }
 
     /* Find bar */
-    .find-bar { position: absolute; top: 10px; right: 18px; z-index: 65; display: flex; align-items: center; gap: 4px; width: 330px; padding: 4px 4px 4px 10px; border-radius: 10px; background: var(--surface-pop); border: 1px solid var(--hairline-strong); box-shadow: var(--pop-flat-shadow); }
+    .find-bar { position: absolute; top: 10px; right: 18px; z-index: 65; display: flex; align-items: center; gap: 4px; width: min(390px, calc(100% - 36px)); padding: 4px 4px 4px 10px; border-radius: 10px; background: var(--surface-pop); border: 1px solid var(--hairline-strong); box-shadow: var(--pop-flat-shadow); }
     .find-bar[hidden] { display: none; }
     .find-bar svg.mg { width: 13px; height: 13px; color: var(--mute); flex: none; }
     .find-bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: 400 13px var(--sans); }
@@ -772,6 +839,8 @@
     .find-bar button { width: 24px; height: 24px; border: 0; background: transparent; color: var(--ink-soft); border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
     .find-bar button:hover { background: var(--hover-bg); color: var(--ink); }
     .find-bar button svg { width: 12px; height: 12px; }
+    .find-bar #findReplies { width: auto; padding: 0 8px; border: 1px solid var(--hairline-strong); border-radius: 20px; font: 500 11px var(--sans); }
+    .find-bar #findReplies[aria-pressed="true"] { background: var(--surface-code); color: var(--ink); border-color: var(--claude); }
     mark.fh { background: color-mix(in srgb, var(--amber) 28%, transparent); color: inherit; border-radius: 3px; }
     mark.fh.is-cur { background: var(--amber); color: #16161a; }
 
@@ -783,6 +852,7 @@
     .comp-chip.is-file { font-family: var(--sans); padding: 3px 9px 3px 3px; }
     .comp-chip.is-file img { width: 30px; height: 20px; border-radius: 4px; }
     .comp-chip.is-file small { color: var(--amber); font-size: 10.5px; }
+    .comp-chip .comp-markup { display: flex; align-items: center; gap: 6px; color: inherit; font: inherit; cursor: pointer; }
 
     /* Media reply (inline players, flat) */
     .md-card { margin-top: 10px; border: 1px solid var(--hairline-strong); border-radius: 10px; overflow: hidden; }
@@ -921,7 +991,8 @@
       <div class="find-bar" id="findBar" hidden role="search">
         <svg class="mg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/></svg>
         <input id="findInput" type="text" placeholder="Find in chat" aria-label="Find in chat" />
-        <span class="fc" id="findCount"></span>
+        <button type="button" id="findReplies" aria-pressed="false" title="Search only final assistant replies">Replies</button>
+        <span class="fc" id="findCount" aria-live="polite"></span>
         <button type="button" id="findPrev" title="Previous (Shift+Enter)"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg></button>
         <button type="button" id="findNext" title="Next (Enter)"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg></button>
         <button type="button" id="findClose" title="Close (Esc)"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
@@ -1007,8 +1078,13 @@
     const projectIconFor = (p) => !p ? '' : (p.iconDark ? (isLight ? p.icon : p.iconDark) : (p.icon || ''));
 
     /* ---------- Transcript ---------- */
-    function renderStoryMedia(m, idx) {
-      if (!m) return '';
+    function renderStoryMedia(media, idx) {
+      if (!media) return '';
+      if (Array.isArray(media)) {
+        const cards = media.map((item, sub) => renderStoryMedia(item, `${idx}-${sub}`)).filter(Boolean);
+        return cards.length > 1 ? `<div class="story-media-grid">${cards.join('')}</div>` : (cards[0] || '');
+      }
+      const m = media;
       if (m.kind === 'figma' && m.url) return `<div class="story-card"><div class="story-card-head"><b>${esc(m.file)}</b><span>${esc(m.badge || 'Figma')}</span></div><div class="story-card-body"><img class="story-figma-img" src="${esc(m.url)}" alt="${esc(m.caption || m.file)}" /></div></div>`;
       if (m.kind === 'cad' && m.url) return `<div class="story-card story-cad-card" data-cad-idx="${idx}" data-cad-url="${esc(m.url)}" data-cad-file="${esc(m.file)}"><div class="story-card-head"><b>${esc(m.file)}</b><span>${esc(m.badge || 'CAD')}</span></div><div class="story-card-body is-flush" data-cad-slot="${idx}"></div></div>`;
       if (m.kind === 'diff') return `<div class="story-card"><div class="story-card-head"><b>${esc(m.file)}</b><span>Targeted edit</span></div><div class="story-card-body"><div class="story-diff"><span class="del">- ${esc(m.removed)}</span><span class="add">+ ${esc(m.added)}</span></div></div></div>`;
@@ -1016,28 +1092,37 @@
       return '';
     }
 
-    function turnHtml(t, idx, now) {
+    function checklistHtml(items = []) {
+      return items.length ? `<div class="checklist"><b>Update Steps</b>${items.map(({ state = 'done', text }) => `<div class="chk-row ${esc(state)}"><span class="chk-dot"></span><span class="sr-only">${esc(({ done: 'Done', active: 'In progress', pending: 'Pending' })[state] || state)}: </span>${esc(text)}</div>`).join('')}</div>` : '';
+    }
+    const demoQuote = { source: 'GPT-6.1-Sol', text: 'Move it before the cap.', target: 'reply_1' };
+    function quoteHtml({ text, target }) {
+      if (!target) return `<div class="user-quote">${esc(text)}</div>`;
+      return `<button class="user-quote" type="button" data-quote-target="${esc(target)}" title="Jump to quoted reply">${esc(text)}</button>`;
+    }
+
+    function turnHtml(t, idx, now, quote) {
       const parts = [];
       const hasTools = Array.isArray(t.tools) && t.tools.length > 0;
-      const stepsMeta = hasTools ? `<span class="sep">&middot;</span><button class="steps-trigger" type="button" data-steps="stepsList_${idx}" aria-expanded="false">${t.tools.length} steps ${ICON.chev}</button>` : '';
+      const stepsMeta = hasTools ? `<span class="sep">&middot;</span><button class="steps-trigger" type="button" data-steps="stepsList_${idx}" aria-controls="stepsList_${idx}" aria-expanded="false">${t.tools.length} steps ${ICON.chev}</button>` : '';
       const stepsList = hasTools ? `<div class="steps-list" id="stepsList_${idx}">${t.tools.map(([tool, cmd, dur, detail, badge]) => `<div class="st-row"><span class="st-tool">${esc(tool)}</span><span>${esc(cmd)}${detail ? ' ' + esc(detail) : ''}</span><span class="st-ok">${esc(badge || dur)}</span></div>`).join('')}</div>` : '';
-      const checklist = Array.isArray(t.checklist) && t.checklist.length ? `<div class="checklist">${t.checklist.map((i) => `<div class="chk-row ${esc(i.state || 'done')}"><span class="chk-dot"></span>${esc(i.text)}</div>`).join('')}</div>` : '';
+      const checklist = checklistHtml(t.checklist);
       const table = Array.isArray(t.table) && t.table.length ? `<table class="flat-table" aria-label="Changed files"><thead><tr><th>Item</th><th>Detail</th><th>Status</th></tr></thead><tbody>${t.table.map(([f, c, r]) => `<tr><td class="mono-td">${esc(f)}</td><td>${inlineMd(c)}</td><td>${esc(r)}</td></tr>`).join('')}</tbody></table>` : '';
       const userChips = Array.isArray(t.userChips) && t.userChips.length ? `<div class="user-meta">${t.userChips.map((c) => `<span class="user-chip">${esc(c)}</span>`).join('')}</div>` : '';
-      const userQuote = t.userQuote ? `<div class="user-quote">${esc(t.userQuote)}</div>` : '';
+      const userQuote = quote ? quoteHtml(quote) : t.userQuote ? quoteHtml({ text: t.userQuote }) : '';
       const extraFoot = idx === 0 ? '<button class="foot-btn" type="button">Diff</button><button class="foot-btn" type="button">Undo</button>' : '';
       parts.push(`
         <div class="turn-user" style="flex-direction:column;align-items:flex-end">${userChips}${userQuote}<div class="user-msg">${esc(t.user)}</div></div>
-        <div class="turn-ai">
+        <div class="turn-ai" id="reply_${idx}" tabindex="-1">
           <div class="ai-head">${agentIcon(t.agent)}<span class="ai-name">${esc(t.model)}</span><span class="ai-meta"><span>${esc(t.worked)}</span>${stepsMeta}</span></div>
           ${stepsList}${checklist}
-          <div class="ai-prose">${t.html || `<p>${inlineMd(t.text)}</p>`}${renderStoryMedia(t.media, idx)}${table}</div>
-          <div class="ai-foot"><span>${fmtClock(now, t.at || 0)}</span><button class="foot-btn" type="button" title="Copy">${ICON.copy}</button>${extraFoot}</div>
+          <div class="ai-prose"><div class="ai-reply">${t.html || `<p>${inlineMd(t.text)}</p>`}</div>${renderStoryMedia(t.media, idx)}${table}</div>
+          <div class="ai-foot"><span>${fmtClock(now, t.at || 0)}</span><button class="foot-btn" type="button" title="Copy">${ICON.copy}</button><button class="foot-btn" type="button" data-reply="reply_${idx}">Quote</button>${extraFoot}</div>
         </div>`);
       return parts.join('');
     }
 
-    function liveHtml(live) {
+    function liveHtml(live, showCheckpoints) {
       const tools = live.tools || [];
       let cmdCount = 0, viewCount = 0, failCount = 0, totalSec = 0;
       const items = tools.map(([tool, cmd, dur, fail], i) => {
@@ -1055,15 +1140,24 @@
       if (viewCount) sub.push(`looked at ${viewCount} picture${viewCount === 1 ? '' : 's'}`);
       if (failCount) sub.push(`<span class="tf-fail">${failCount} failed</span>`);
       sub.push(fmtDuration(totalSec));
+      const checkpoints = showCheckpoints ? checklistHtml([
+        { state: 'active', text: 'Simulate 500 rate-limited jobs' },
+        { state: 'pending', text: 'Chart the waits and test the 45-second case' },
+      ]) + checklistHtml([
+        { text: 'Simulate 500 rate-limited jobs' },
+        { text: 'Add the 45-second regression test' },
+        { state: 'active', text: 'Compare wait charts and verify the test suite' },
+      ]) : '';
       return `
         <div class="turn-user"><div class="user-msg">${esc(live.user)}</div></div>
         <div class="turn-ai">
-          <div class="ai-head">${agentIcon(live.agent)}<span class="ai-name">${esc(live.model)}</span><span class="ai-meta"><span>${esc(live.thinking)}</span><span class="sep">&middot;</span><span>${tools.length} steps</span></span></div>
+          <div class="ai-head">${agentIcon(live.agent)}<span class="ai-name">${esc(live.model)}</span><span class="ai-meta"><span>${esc(live.thinking)}</span></span></div>
           <div class="tool-fold" id="toolFold">
-            <button class="tf-sum" type="button" id="tfToggle" aria-expanded="false"><span class="tf-chev">${ICON.chev}</span><b>Ran ${cmdCount} commands</b><span>&middot; ${sub.join(' &middot; ')}</span><span class="tf-strip" aria-hidden="true">${strip}</span></button>
+            <button class="tf-sum" type="button" id="tfToggle" aria-expanded="false" aria-controls="tfDrawer"><span class="tf-chev">${ICON.chev}</span><b>${tools.length} steps</b><span>&middot; ${cmdCount} commands &middot; ${sub.join(' &middot; ')}</span><span class="tf-strip" aria-hidden="true">${strip}</span></button>
             <div class="tf-drawer" id="tfDrawer">${items}</div>
           </div>
-          <div class="think-flat"><span class="pulse"></span><b>Thinking</b><span>${esc(live.thinking)}</span><span>&middot;</span><span>${fmtTokens(live.contextTokens, live.contextLimit)}</span><span class="ctx-meter"><i style="width:${pct}%"></i></span></div>
+          ${checkpoints}
+          <div class="think-flat"><span class="pulse"></span><b>Thought process</b>${showCheckpoints ? '<span>Checking that the cap holds across the 500-job run.</span>' : ''}<span class="thought-meta">${esc(live.thinking)} &middot; ${fmtTokens(live.contextTokens, live.contextLimit)}</span><span class="ctx-meter"><i style="width:${pct}%"></i></span></div>
         </div>`;
     }
 
@@ -1092,7 +1186,7 @@
         <div class="turn-ai">
           <div class="ai-head">${agentIcon('gemini')}<span class="ai-name">Gemini 3.8 Flash</span><span class="ai-meta"><span>1m</span></span></div>
           <div class="ai-prose">
-            <p>All four outputs are ready. Play the audio, inspect the data, mark up the mockup, or right-click any file to reveal it in Dolphin:</p>
+            <p class="ai-reply">The exports are ready. Play the voiceover, inspect the benchmark table, or review the brief and mockup.</p>
             <div class="md-card md-img"><img src="${previewPng()}" alt="After Preview" /></div>
             <ul><li>Voiceover: <a href="#">voiceover-intro.wav</a></li><li>Summary PDF: <a href="#">release-brief.pdf</a></li><li>Benchmark data: <a href="#">benchmarks.csv</a></li></ul>
             <div class="md-card"><div class="md-head"><b>voiceover-intro.wav</b><span class="sp"></span><span>31 KB</span></div><audio preload="auto" src="${makeWav()}"></audio><div class="ap"><button class="ap-play" type="button" aria-label="Play"><svg viewBox="0 0 10 10" fill="currentColor"><path d="M2 1l7 4-7 4z"/></svg></button><span class="ap-wave">${Array.from({ length: 48 }, (_, i) => `<i style="height:${30 + Math.round(60 * Math.abs(Math.sin(i * 0.7) * Math.cos(i * 0.23)))}%"></i>`).join('')}</span><span class="ap-time">0:00 / 0:02</span></div></div>
@@ -1132,24 +1226,23 @@
       let lastStage = '';
       scene.turns.forEach((t, idx) => {
         if (t.stage && t.stage !== lastStage) { parts.push(`<div class="stage-rule">${esc(t.stage)}</div>`); lastStage = t.stage; }
-        parts.push(turnHtml(t, idx, now));
+        const quote = VIEW === 'composer' && !params.has('scenario') && idx === 2 ? demoQuote : null;
+        parts.push(turnHtml(t, idx, now, quote));
       });
-      if (scene.live) parts.push(liveHtml(scene.live));
+      if (scene.live) parts.push(liveHtml(scene.live, !params.has('scenario')));
       col.innerHTML = parts.join('');
       hydrateStoryCadCards(col);
       col.querySelectorAll('.steps-trigger').forEach((btn) => btn.addEventListener('click', () => {
-        const open = $(btn.dataset.steps)?.classList.toggle('open');
-        btn.setAttribute('aria-expanded', String(Boolean(open)));
+        setSummaryOpen(btn, btn.getAttribute('aria-expanded') !== 'true');
       }));
-      const fold = $('toolFold');
-      $('tfToggle')?.addEventListener('click', () => {
-        const open = fold.classList.toggle('is-open');
-        $('tfToggle').setAttribute('aria-expanded', String(open));
+      $('tfToggle')?.addEventListener('click', (e) => {
+        setSummaryOpen(e.currentTarget, e.currentTarget.getAttribute('aria-expanded') !== 'true');
       });
       col.querySelectorAll('#tfDrawer .tf-row-btn').forEach((btn) => btn.addEventListener('click', () => {
         const open = btn.closest('.tf-item').classList.toggle('is-expanded');
         btn.setAttribute('aria-expanded', String(open));
       }));
+      syncSummaryDetail();
     }
 
     /* ---------- Queue: reorder (drag or arrows), edit in place, delete, send now, pause ---------- */
@@ -1170,7 +1263,7 @@
         const ph = q.photos ? `${q.photos} photo${q.photos === 1 ? '' : 's'}` : '';
         return `<div class="qf-row" draggable="true" data-i="${i}">
           <span class="grip" title="Drag to reorder">${ICON.grip}</span>
-          <span class="n">#${i + 1}</span><span class="t">${esc(q.text)}</span>
+          <span class="n">#${i + 1}</span><span class="t"${q.quote ? ` title="Answers ${esc(q.quote.source)}: ${esc(q.quote.text)}"` : ''}>${esc(q.text)}</span>
           <span class="m">${agentIcon(agent)}${esc(short)}</span><span class="ph">${esc(ph)}</span>
           <span class="acts">
             <button type="button" data-q="up" title="Move up"${i === 0 ? ' disabled' : ''}>${ICON.up}</button>
@@ -1187,6 +1280,16 @@
       queue.splice(to, 0, item);
       renderQueue();
     }
+    function appendUserMessage(text, attachments = [], quote) {
+      const chips = attachments.length ? `<div class="user-meta">${attachments.map((c) => `<span class="user-chip">${esc(c.label)}</span>`).join('')}</div>` : '';
+      const el = document.createElement('div');
+      el.className = 'turn-user';
+      el.style.cssText = 'flex-direction:column;align-items:flex-end';
+      el.innerHTML = `${chips}${quote ? quoteHtml(quote) : ''}<div class="user-msg">${esc(text)}</div>`;
+      $('threadCol').querySelector('.empty-state')?.remove();
+      $('threadCol').append(el);
+      $('transcript').scrollTop = $('transcript').scrollHeight;
+    }
     function wireQueue() {
       const rows = $('qfRows');
       let dragFrom = -1;
@@ -1199,7 +1302,11 @@
         if (act === 'up') moveQueue(i, i - 1);
         else if (act === 'down') moveQueue(i, i + 1);
         else if (act === 'del') { queue.splice(i, 1); renderQueue(); }
-        else if (act === 'go') { moveQueue(i, 0); }
+        else if (act === 'go') {
+          const [item] = queue.splice(i, 1);
+          appendUserMessage(item.text, item.attachments, item.quote);
+          renderQueue();
+        }
         else if (act === 'edit') {
           const t = row.querySelector('.t');
           t.contentEditable = 'true';
@@ -1281,6 +1388,17 @@
 
     /* ---------- Detail slider ---------- */
     const DETAIL = { 1: 'Minimal', 2: 'Clean', 3: 'Balanced', 4: 'Detailed', 5: 'Everything' };
+    function setSummaryOpen(button, open) {
+      if (!button) return;
+      const list = $(button.getAttribute('aria-controls'));
+      if (list === $('tfDrawer')) list.parentElement.classList.toggle('is-open', open);
+      else list.classList.toggle('open', open);
+      button.setAttribute('aria-expanded', String(open));
+    }
+    function syncSummaryDetail() {
+      const open = Number(document.body.dataset.detail) >= 4;
+      $('threadCol').querySelectorAll('.steps-trigger, #tfToggle').forEach((button) => setSummaryOpen(button, open));
+    }
     function renderDetail() {
       $('detail').innerHTML = `<span class="detail-label">Detail</span>
         <div class="detail-track" id="detailTrack" role="slider" tabindex="0" aria-label="Content detail level" aria-valuemin="1" aria-valuemax="5">
@@ -1290,7 +1408,10 @@
       const track = $('detailTrack');
       const set = (n) => {
         n = Math.max(1, Math.min(5, Math.round(n)));
-        document.body.dataset.detail = String(n);
+        if (document.body.dataset.detail !== String(n)) {
+          document.body.dataset.detail = String(n);
+          syncSummaryDetail();
+        }
         const bottom = 2 + (n - 1) * 16.5;
         $('detailThumb').style.bottom = `${bottom}px`;
         $('detailThumb').textContent = n;
@@ -1364,16 +1485,41 @@
       const wrap = $('composerChips');
       wrap.hidden = !composerAttachments.length;
       document.querySelectorAll('#composerBar .pin-skill').forEach((el) => el.setAttribute('aria-pressed', String(composerAttachments.some((c) => c.skill === el.dataset.pin.slice(6)))));
-      wrap.innerHTML = composerAttachments.map((item, i) => `<span class="comp-chip${item.file ? ' is-file' : ''}"${item.cadUrl ? ` data-open-cad="${i}" style="cursor:pointer"` : ''}>${item.thumb ? `<img src="${esc(item.thumb)}" alt="" />` : ''}<span>${esc(item.label)}${item.note ? ` <small>${esc(item.note)}</small>` : ''}</span><button type="button" data-rm-chip="${i}" aria-label="Remove">&times;</button></span>`).join('');
+      wrap.innerHTML = composerAttachments.map((item, i) => {
+        const caption = `<span>${esc(item.label)}${item.note ? ` <small>${esc(item.note)}</small>` : ''}</span>`;
+        const preview = item.thumb ? `<button class="comp-markup" type="button" data-markup-chip="${i}" title="Paint &amp; mark up"><img src="${esc(item.thumb)}" alt="" />${caption}</button>` : caption;
+        return `<span class="comp-chip${item.file ? ' is-file' : ''}"${item.cadUrl ? ` data-open-cad="${i}" style="cursor:pointer"` : ''}>${preview}<button type="button" data-rm-chip="${i}" aria-label="Remove ${esc(item.label)}">&times;</button></span>`;
+      }).join('');
       wrap.querySelectorAll('[data-rm-chip]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); composerAttachments.splice(Number(b.dataset.rmChip), 1); renderComposerChips(); }));
       wrap.querySelectorAll('[data-open-cad]').forEach((chip) => chip.addEventListener('click', () => { const it = composerAttachments[Number(chip.dataset.openCad)]; if (it?.cadUrl) openCadLightbox(it.cadUrl, it.name || it.label); }));
+      wrap.querySelectorAll('[data-markup-chip]').forEach((button) => button.addEventListener('click', () => {
+        const item = composerAttachments[Number(button.dataset.markupChip)];
+        window.attachmentMarkup?.open({
+          src: item.thumb, name: item.label, items: [], confirmLabel: 'Update attachment',
+          onDone: ({ dataUrl }) => { if (dataUrl) item.thumb = dataUrl; item.note = 'marked up'; renderComposerChips(); },
+        });
+      }));
     }
     function addComposerChip(item) { composerAttachments.push(item); renderComposerChips(); $('composerInput')?.focus(); }
-    function setQuote(source, text) {
+    let draftQuote;
+    function setQuote(quote) {
+      draftQuote = quote;
       const q = $('compQuote');
-      q.hidden = !text;
-      q.innerHTML = text ? `<div><b>Answering ${esc(source)}</b>${esc(text)}</div><button type="button" aria-label="Remove quote">&times;</button>` : '';
+      q.hidden = !quote;
+      q.innerHTML = quote ? `<div><b>Answering ${esc(quote.source)}</b>${esc(quote.text)}</div><button type="button" aria-label="Remove quote">&times;</button>` : '';
       q.querySelector('button')?.addEventListener('click', () => setQuote());
+    }
+
+    let quoteJumpTimer;
+    function jumpToQuote(id) {
+      const target = $(id);
+      if (!target) return;
+      clearTimeout(quoteJumpTimer);
+      $('threadCol').querySelector('.quote-target')?.classList.remove('quote-target');
+      target.classList.add('quote-target');
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      quoteJumpTimer = setTimeout(() => target.classList.remove('quote-target'), 1800);
     }
 
     function closePops() {
@@ -1423,6 +1569,22 @@
     }
     function wireComposer() {
       const input = $('composerInput');
+      const thread = $('threadCol');
+      thread.addEventListener('mousedown', (e) => { if (e.target.closest('[data-reply]')) e.preventDefault(); });
+      thread.addEventListener('click', (e) => {
+        const jump = e.target.closest('[data-quote-target]');
+        if (jump) jumpToQuote(jump.dataset.quoteTarget);
+        const button = e.target.closest('[data-reply]');
+        if (!button) return;
+        const target = $(button.dataset.reply);
+        const reply = target.querySelector('.ai-reply');
+        const selection = document.getSelection();
+        const selected = reply.contains(selection?.anchorNode) && reply.contains(selection?.focusNode) && selection.toString().trim();
+        const text = selected || reply.textContent.trim();
+        if (!text) return;
+        setQuote({ source: target.querySelector('.ai-name').textContent, text, target: target.id });
+        input.focus();
+      });
       $('plusBtn').addEventListener('click', (e) => { e.stopPropagation(); togglePop('plusPop', 'plusBtn', renderPlusPop); });
       $('modelPick').addEventListener('click', (e) => { e.stopPropagation(); togglePop('modelPop', 'modelPick', renderModelPop); });
       $('permPick').addEventListener('click', (e) => { e.stopPropagation(); togglePop('permPop', 'permPick', renderPermPop); });
@@ -1430,18 +1592,12 @@
       const send = () => {
         const text = input.value.trim();
         if (!text && !composerAttachments.length) return;
+        const prompt = text || 'Inspect the attachment';
         if ($('queueBtn').getAttribute('aria-pressed') === 'true' && sceneData?.live) {
-          queue.push({ text: text || 'Inspect the attachment', photos: composerAttachments.filter((c) => c.thumb).length });
+          queue.push({ text: prompt, quote: draftQuote, attachments: [...composerAttachments], photos: composerAttachments.filter((c) => c.thumb).length });
           renderQueue();
         } else {
-          const chips = composerAttachments.length ? `<div class="user-meta">${composerAttachments.map((c) => `<span class="user-chip">${esc(c.label)}</span>`).join('')}</div>` : '';
-          const el = document.createElement('div');
-          el.className = 'turn-user';
-          el.style.cssText = 'flex-direction:column;align-items:flex-end';
-          el.innerHTML = `${chips}<div class="user-msg">${esc(text || 'Inspect the attachment')}</div>`;
-          $('threadCol').querySelector('.empty-state')?.remove();
-          $('threadCol').append(el);
-          $('transcript').scrollTop = $('transcript').scrollHeight;
+          appendUserMessage(prompt, composerAttachments, draftQuote);
         }
         input.value = '';
         composerAttachments.length = 0;
@@ -1510,7 +1666,8 @@
         const name = id.slice(6);
         el.classList.add('pin-skill');
         el.innerHTML = `${tbMark(name)}<span class="pin-name">${esc(name)}</span>`;
-        el.title = `Use skill ${name}`;
+        el.title = `Skill · ${name}`;
+        el.setAttribute('aria-label', el.title);
         el.addEventListener('click', () => {
           if (tbHas(name)) { composerAttachments.splice(composerAttachments.findIndex((c) => c.skill === name), 1); renderComposerChips(); }
           else addComposerChip({ label: `Skill · ${name}`, skill: name });
@@ -1549,7 +1706,7 @@
     }
     function renderPlusPop() {
       const pin = (id, label) => `<button class="plus-pin" type="button" data-pin="${esc(id)}" aria-pressed="${tbPinned(id)}" title="${tbPinned(id) ? 'Unpin' : 'Pin'} ${esc(label)} ${tbPinned(id) ? 'from' : 'to'} the composer" aria-label="Pin ${esc(label)}">${PIN_SVG}</button>`;
-      const row = (id, icon, label, sub, data) => `<div class="plus-row"><button class="comp-pop-item" type="button" ${data}><span class="pi-ic">${icon}</span><span>${esc(label)}${sub ? `<span class="pi-sub">${esc(sub)}</span>` : ''}</span></button>${pin(id, label)}</div>`;
+      const row = (id, icon, label, sub, data) => `<div class="plus-row${id.startsWith('skill:') ? ' skill-row' : ''}"><button class="comp-pop-item" type="button" ${data}><span class="pi-ic">${icon}</span><span>${esc(label)}${sub ? `<span class="pi-sub">${esc(sub)}</span>` : ''}</span></button>${pin(id, label)}</div>`;
       const svgOf = (id) => $(TB_CONTROLS[id]).querySelector('svg')?.outerHTML || '';
       const count = (ids) => { const n = ids.filter(tbPinned).length; return n ? `<span style="float:right;text-transform:none;letter-spacing:0">${n} pinned</span>` : ''; };
       const controls = [
@@ -1665,7 +1822,10 @@
       hits = []; hitIdx = -1;
       if (q && q.length > 1) {
         const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-        const walker = document.createTreeWalker($('threadCol'), NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('script, style, button.steps-trigger') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+        const replies = $('findReplies').getAttribute('aria-pressed') === 'true';
+        const walker = document.createTreeWalker($('threadCol'), NodeFilter.SHOW_TEXT, {
+          acceptNode: ({ parentElement: el }) => el.closest('script, style, button.steps-trigger, .sr-only') || (replies && !el.closest('.ai-reply')) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+        });
         const nodes = [];
         while (walker.nextNode()) nodes.push(walker.currentNode);
         for (const node of nodes) {
@@ -1695,9 +1855,15 @@
       const cur = hits[hitIdx];
       cur.classList.add('is-cur');
       // A match inside folded command output opens its drawer and row, as v0.2 does.
-      cur.closest('.tool-fold')?.classList.add('is-open');
-      cur.closest('.tf-item')?.classList.add('is-expanded');
-      cur.closest('.steps-list')?.classList.add('open');
+      const drawer = cur.closest('.tool-fold');
+      const item = cur.closest('.tf-item');
+      const list = cur.closest('.steps-list');
+      if (drawer) setSummaryOpen(drawer.querySelector('#tfToggle'), true);
+      if (item) {
+        item.classList.add('is-expanded');
+        item.querySelector('.tf-row-btn').setAttribute('aria-expanded', 'true');
+      }
+      if (list) setSummaryOpen(list.parentElement.querySelector('.steps-trigger'), true);
       cur.scrollIntoView({ block: 'center' });
       $('findCount').textContent = `${hitIdx + 1} of ${hits.length}`;
     }
@@ -1717,6 +1883,12 @@
     }
     function wireFind() {
       $('findInput').addEventListener('input', (e) => runFind(e.target.value));
+      $('findReplies').addEventListener('click', (e) => {
+        const button = e.currentTarget;
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        runFind($('findInput').value);
+        $('findInput').focus({ preventScroll: true });
+      });
       $('findInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); } else if (e.key === 'Escape') { e.stopPropagation(); closeFind(); } });
       $('findNext').addEventListener('click', () => stepFind(1));
       $('findPrev').addEventListener('click', () => stepFind(-1));
@@ -1838,16 +2010,28 @@
       general: () => [
         grp('Your CLIs', [
           row('Claude Code', 'Anthropic · signed in · v2.4.1', S.st('Connected', 'ok'), agentIcon('claude')),
-          row('Codex', 'OpenAI · signed in · v0.98', S.st('Connected', 'ok'), agentIcon('codex')),
-          row('Antigravity', 'Google · language server healthy', S.st('Connected', 'ok'), agentIcon('gemini')),
+          row('Codex', 'OpenAI · switch between separately signed-in accounts', S.st('Connected', 'ok'), agentIcon('codex')),
+          row('Antigravity', 'Google · browser sign-in with an inline code or callback field', S.st('Connected', 'ok'), agentIcon('gemini')),
           row('GitHub Copilot', 'Optional · not installed', S.btn('Set up')),
         ], '<span><button class="act" type="button">Set up all</button><button class="act" type="button">Check</button></span>'),
+        grp('Groq', [
+          row('Groq API key', 'One shared account for dictation, text cleanup, chat titles, skill icons and Auto routing. Set or remove the key in the editor.', S.st('Connected', 'ok')),
+          row('Today’s usage', 'Example counts observed by this editor since midnight UTC', '<span class="kbd">24 requests</span>'),
+          row('Background tasks', 'Text requests · last reported daily allowance', '<span class="kbd">982 left</span>'),
+          row('Transcription requests', 'Audio requests · last reported daily allowance', '<span class="kbd">1,994 left</span>'),
+        ]),
+        grp('Available models', [
+          row('Model discovery', 'CLI discovery determines which models are available to favorite', S.btn('Refresh models')),
+          row('Claude Haiku 5.5', 'Claude Code', S.toggle(false, 'Haiku'), agentIcon('claude')),
+          row('GPT 6.1 Luna High', 'Codex', S.toggle(false, 'Luna'), agentIcon('codex')),
+          row('Gemini 4 Hydrogen High', 'Antigravity', S.toggle(false, 'Hydrogen'), agentIcon('gemini')),
+        ]),
         grp('Look', [
           row('Theme', 'Ink for dark editors, Paper for light ones', `<span class="seg" role="group"><button type="button" data-theme-pick="dark" aria-pressed="${!isLight}">Ink</button><button type="button" data-theme-pick="light" aria-pressed="${isLight}">Paper</button></span>`),
           row('Look', 'Clanker shows every control. Halo is the minimal look, with fewer buttons and folded steps.', S.seg(['Clanker', 'Halo'], 'Clanker')),
-          row('Content detail level', 'How much each reply shows. Also on the right rail.', `<span class="seg" role="group">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-detail-pick="${n}" aria-pressed="${Number(document.body.dataset.detail) === n}">${n}</button>`).join('')}</span>`),
+          row('Content detail level', 'Minimal keeps replies and the latest checklist. Clean adds expandable step summaries.', `<span class="seg" role="group" aria-label="Content detail level">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-detail-pick="${n}" aria-label="${DETAIL[n]}" title="${DETAIL[n]}" aria-pressed="${Number(document.body.dataset.detail) === n}">${n}</button>`).join('')}</span>`),
           row('Time format', '', S.seg(['12-hour', '24-hour'], '24-hour')),
-          row('Chat names', 'Short titles from the first message (Cloudflare Workers AI)', S.toggle(true, 'Chat names')),
+          row('Chat names', 'Use the agent’s title when available, or generate one with Groq', S.seg(['Agent', 'Groq'], 'Agent')),
           row('Work-context icons', 'An icon per chat from what it is about', S.toggle(true, 'Work-context icons')),
           row('Project icons', 'Use each project’s favicon or logo', S.toggle(true, 'Project icons')),
         ]),
@@ -1880,27 +2064,26 @@
         grp('Favorite models', [
           ...MODEL_GROUPS.flatMap((g) => g.models.map((m) => row(m.label, g.label, S.toggle(true, m.label), agentIcon(g.agent)))),
         ]),
-        grp('Available models', [
-          row('Claude Haiku 5.5', 'Claude Code', S.toggle(false, 'Haiku'), agentIcon('claude')),
-          row('GPT 6.1 Luna High', 'Codex', S.toggle(false, 'Luna'), agentIcon('codex')),
-          row('Gemini 4 Hydrogen High', 'Antigravity', S.toggle(false, 'Hydrogen'), agentIcon('gemini')),
-        ]),
         grp('Behaviour', [
           row('System prompt', 'Added to every turn, for every model', S.btn('Edit')),
-          row('Skills', '12 installed · pin any of them from the + menu', S.btn('Manage')),
+          row('Favorite instructions', 'Set instructions, reasoning and permissions per favorite model', ''),
+          row('Skills', 'Use or pin a skill from the catalog. Choose a preset icon or generate one with Groq.', S.btn('Manage')),
           row('Show skill names in composer', 'Icon only, like a taskbar, or icon and name', `<button class="tg" type="button" role="switch" data-skill-names aria-checked="${Boolean(tb.names)}" aria-label="Show skill names in composer"></button>`),
           row('Used today', 'Claude 2h 14m · Codex 48m · Gemini 12m', ''),
         ]),
       ],
       routing: () => [
         grp('Smart routing', [
-          row('Smart routing (Cloudflare + Groq)', 'Auto picks a model for each task. Runs in the background; not in the model picker.', S.toggle(true, 'Smart routing')),
+          row('Smart routing (Cloudflare + Groq)', 'Auto can pick again after a usage limit. If every eligible model is spent, the queue waits for usage.', S.toggle(true, 'Smart routing')),
           row('Simple local rules', 'Route by keywords without a network call', S.toggle(false, 'Simple local rules')),
           row('Guided AI setup & Copilot fine-tuning', '', S.btn('Start')),
         ]),
-        grp('Groq', [
-          `<div class="row"><div class="tx"><b>API key</b><span>Dictation, chat titles and automatic model routing</span></div><div class="ctl" style="flex:1;max-width:320px"><input class="field" placeholder="gsk_…" />${S.btn('Save and verify')}</div></div>`,
-          row('Today’s usage', 'Open Groq’s usage page', S.btn('Check now', true)),
+        grp('Services', [
+          row('Groq', 'Auto uses the shared Groq account in General.', '<button class="btn" type="button" data-groq-settings>Manage in General</button>'),
+          row('Answer simple tasks with Groq', 'Optional text-only fallback when eligible CLI models are out of usage', S.toggle(false, 'Answer simple tasks with Groq')),
+        ]),
+        grp('Auto benchmarks', [
+          row('Model-family scores', 'Bundled scores are available offline. With the optional Artificial Analysis feed configured, startup checks whether the cache is older than 24 hours.', S.st('Bundled', 'ok')),
         ]),
       ],
       voice: () => [
@@ -1914,12 +2097,16 @@
         ]),
         grp('Transcription', [
           row('Transcription', 'Fast cloud transcription via Groq, or a local model', S.seg(['Groq', 'Local'], 'Groq')),
+          row('Groq account', 'Cloud transcription uses the shared key in General.', '<button class="btn" type="button" data-groq-settings>Manage in General</button>'),
           row('Groq Whisper model', 'Large v3 Turbo is fastest; Large v3 is slightly more accurate', S.sel(['Large v3 Turbo · Fast', 'Large v3'])),
           row('Local model', 'Not installed (Whisper base, 142 MB)', S.btn('Install')),
         ]),
         grp('Dictionary', [
           row('Dictionary', 'Every project has its own words, plus a few shared ones · 12 words', S.btn('Edit')),
           row('Scan your projects', 'Learn names from code, docs and commit messages', S.btn('Scan')),
+        ]),
+        grp('Recording recovery', [
+          row('Recover Voice Recording', 'Open the Command Palette to retry partial recordings or restore a draft from the last seven days.', ''),
         ]),
       ],
       remote: () => [
@@ -1937,15 +2124,40 @@
     };
     const TABS = [['general', 'General'], ['models', 'Models'], ['routing', 'Routing'], ['voice', 'Voice'], ['remote', 'Remote'], ['loops', 'Loops']];
     function settingsSheet(tab) {
+      const title = TABS.find(([id]) => id === tab)?.[1];
       const extra = `<button class="sh-x" type="button" title="Pop out to an editor tab" data-act="popout">${ICON.popout}</button><button class="sh-x" type="button" title="Refresh and reformat the chat" data-act="refresh">${ICON.refresh}</button>`;
-      return sheetFrame('Chat settings', '', extra)
-        + `<nav class="sh-tabs" role="tablist">${TABS.map(([id, l]) => `<button class="sh-tab" type="button" role="tab" data-tab="${id}" aria-selected="${id === tab}">${l}</button>`).join('')}</nav>`
-        + `<div class="sh-body"><label class="sh-search">${ICON.find}<input id="settingsSearch" type="text" placeholder="Search settings" /></label><div id="settingsList" data-tab="${tab}">${SETTINGS[tab]().join('')}</div></div>`;
+      return sheetFrame('Chat settings', 'Target preview', extra)
+        + `<div class="settings-layout"><nav class="sh-tabs" role="tablist" aria-label="Settings categories">${TABS.map(([id, label]) => `<button class="sh-tab" type="button" role="tab" data-tab="${id}" aria-selected="${id === tab}" aria-controls="settingsPane">${label}</button>`).join('')}</nav>`
+        + `<div class="sh-body" id="settingsPane" role="tabpanel" aria-label="${title}"><h3 class="settings-pane-title">${title}</h3><label class="sh-search">${ICON.find}<input id="settingsSearch" type="search" aria-label="Search settings" placeholder="Search settings" /></label><div id="settingsList" data-tab="${tab}">${SETTINGS[tab]().join('')}</div></div></div>`;
+    }
+    function revealSetting(tab, index) {
+      openSheet('settings', { tab });
+      const target = $('settingsList').querySelectorAll('.row')[index];
+      if (!target) return;
+      target.classList.add('is-setting-target');
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'center' });
+      setTimeout(() => target.classList.remove('is-setting-target'), 2200);
     }
     function wireSettings() {
       const sheet = $('sheet');
-      sheet.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { if (b.classList.contains('sh-tab')) openSheet('settings', { tab: b.dataset.tab }); }));
-      sheet.addEventListener('click', (e) => {
+      sheet.onclick = (e) => {
+        const tab = e.target.closest('.sh-tab');
+        if (tab) {
+          openSheet('settings', { tab: tab.dataset.tab });
+          sheet.querySelector('.sh-tab[aria-selected="true"]').focus();
+          return;
+        }
+        const result = e.target.closest('.setting-result');
+        if (result) {
+          revealSetting(result.dataset.category, Number(result.dataset.index));
+          return;
+        }
+        if (e.target.closest('[data-groq-settings]')) {
+          revealSetting('general', 4);
+          return;
+        }
         const tg = e.target.closest('.tg');
         if (tg) tg.setAttribute('aria-checked', String(tg.getAttribute('aria-checked') !== 'true'));
         if (tg?.hasAttribute('data-skill-names')) window.setSkillNames(tg.getAttribute('aria-checked') === 'true');
@@ -1953,17 +2165,22 @@
         if (segBtn) segBtn.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === segBtn)));
         if (segBtn?.dataset.themePick) { if ((segBtn.dataset.themePick === 'light') !== isLight) toggleTheme(); }
         if (segBtn?.dataset.detailPick) window.setDetail(Number(segBtn.dataset.detailPick));
-      });
+      };
       $('settingsSearch').addEventListener('input', (e) => {
         const q = e.target.value.toLowerCase().trim();
         const list = $('settingsList');
         if (!q) { list.innerHTML = SETTINGS[list.dataset.tab]().join(''); return; }
-        const all = TABS.flatMap(([id, l]) => {
+        const all = TABS.flatMap(([id, label]) => {
           const tmp = document.createElement('div');
           tmp.innerHTML = SETTINGS[id]().join('');
-          return [...tmp.querySelectorAll('.row')].filter((r) => r.textContent.toLowerCase().includes(q)).map((r) => ({ tab: l, html: r.outerHTML }));
+          return [...tmp.querySelectorAll('.row')].flatMap((row, index) => {
+            const title = row.querySelector('.tx b')?.textContent.trim();
+            const desc = row.querySelector('.tx span')?.textContent.trim();
+            if (!title || ![label, title, desc].join(' ').toLowerCase().includes(q)) return [];
+            return [`<button class="setting-result" type="button" data-category="${id}" data-index="${index}"><span>${esc(label)} · ${esc(title)}</span>${desc ? `<small>${esc(desc)}</small>` : ''}</button>`];
+          });
         });
-        list.innerHTML = all.length ? grp(`${all.length} result${all.length === 1 ? '' : 's'}`, all.map((r) => r.html.replace('<div class="tx"><b>', `<div class="tx"><b><span style="color:var(--mute);font-weight:400">${r.tab} ·</span> `))) : '<div class="empty-hit">No settings match.</div>';
+        list.innerHTML = all.length ? grp(`${all.length} result${all.length === 1 ? '' : 's'}`, all) : '<div class="empty-hit">No settings match.</div>';
       });
     }
 
@@ -1971,15 +2188,16 @@
     function setView(view) {
       VIEW = view;
       closeSheet(); closeFind(); closePops();
+      setQuote();
       $('threadCol').style.minHeight = '';
       renderTranscript(sceneData);
       queue = VIEW === 'empty' || VIEW === 'media' ? [] : (sceneData.queue || []).map((q) => ({ ...q }));
       renderQueue();
       syncComposer(sceneData);
-      requestAnimationFrame(() => { const tr = $('transcript'); tr.scrollTop = sceneData.scrollTop ? 0 : tr.scrollHeight; });
+      if (view !== 'find') requestAnimationFrame(() => { const tr = $('transcript'); tr.scrollTop = sceneData.scrollTop ? 0 : tr.scrollHeight; });
       if (view === 'composer') {
         $('composerInput').value = 'Make the header hairline match the accent and keep @src/sync/backoff.ts capped at 30s.';
-        setQuote('Gemini', 'Use a floating Liquid Glass pill with translucent backdrop blur and accent hairline');
+        if (!params.has('scenario')) setQuote(demoQuote);
         const c = document.createElement('canvas'); c.width = 240; c.height = 140;
         const g = c.getContext('2d'); g.fillStyle = '#1d2432'; g.fillRect(0, 0, 240, 140); g.fillStyle = '#3b82f6'; g.fillRect(20, 20, 110, 44); g.strokeStyle = '#ff3b30'; g.lineWidth = 4; g.strokeRect(16, 16, 118, 52);
         composerAttachments.length = 0;
@@ -1987,7 +2205,10 @@
         addComposerChip({ label: '@src/sync/backoff.ts' });
         togglePop('modelPop', 'modelPick', renderModelPop);
       }
-      if (view === 'find') openFind('backoff');
+      if (view === 'find') {
+        $('findReplies').setAttribute('aria-pressed', 'true');
+        openFind('backoff');
+      }
       if (view === 'agents') openSheet('agents');
       if (view === 'loops') openSheet('loops');
       if (view === 'manage') openSheet('manage');

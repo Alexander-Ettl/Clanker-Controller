@@ -18,15 +18,17 @@
     if (event.data && (event.data.deckTheme === 'light' || event.data.deckTheme === 'dark')) applyTheme(event.data.deckTheme);
   });
 
-  // Hover is the demo; a click does nothing.
-  const swallow = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
-  for (const type of ['click', 'dblclick', 'contextmenu', 'auxclick', 'submit', 'dragstart']) document.addEventListener(type, swallow, true);
-  for (const type of ['pointerdown', 'mousedown']) document.addEventListener(type, (event) => { if (event.target.closest?.('button, a, [role="button"], .turn-queue-item, textarea, input, select')) swallow(event); }, true);
-  const NAV = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Escape'];
-  document.addEventListener('keydown', (event) => {
-    if (new URLSearchParams(location.search).get('embed') === '1' && NAV.includes(event.key) && !event.target.closest?.('textarea, input')) { event.preventDefault(); event.stopImmediatePropagation(); parent.postMessage({ deckKey: event.key }, location.origin); return; }
-    if (event.key === 'Enter' || event.key === ' ') { if (!event.target.closest?.('textarea')) swallow(event); else if (event.key === 'Enter') swallow(event); }
-  }, true);
+  // Hover is the demo in the static presentation deck; Atlas interactive views (?state=...) keep clicks live.
+  if (!new URLSearchParams(location.search).has('state')) {
+    const swallow = (event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+    for (const type of ['click', 'dblclick', 'contextmenu', 'auxclick', 'submit', 'dragstart']) document.addEventListener(type, swallow, true);
+    for (const type of ['pointerdown', 'mousedown']) document.addEventListener(type, (event) => { if (event.target.closest?.('button, a, [role="button"], .turn-queue-item, textarea, input, select')) swallow(event); }, true);
+    const NAV = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Escape'];
+    document.addEventListener('keydown', (event) => {
+      if (new URLSearchParams(location.search).get('embed') === '1' && NAV.includes(event.key) && !event.target.closest?.('textarea, input')) { event.preventDefault(); event.stopImmediatePropagation(); parent.postMessage({ deckKey: event.key }, location.origin); return; }
+      if (event.key === 'Enter' || event.key === ' ') { if (!event.target.closest?.('textarea')) swallow(event); else if (event.key === 'Enter') swallow(event); }
+    }, true);
+  }
 
   const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
   const connected = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };

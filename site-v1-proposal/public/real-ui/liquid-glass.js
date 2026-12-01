@@ -53,6 +53,7 @@
   function buildLens(w, h, r, bezel, opts) {
     const o = opts || {};
     const peak = o.spec == null ? 0.8 : o.spec, px = o.px || 1;
+    const shadeAmt = o.shade == null ? SHADE : o.shade;
     w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
     r = Math.max(0, Math.min(r, w / 2, h / 2));
     bezel = Math.max(1, bezel);
@@ -94,7 +95,7 @@
           // White: the hairline, a soft glow hugging it, and a broad bloom on the lit side that makes the slab look thick.
           const aw = Math.min(1, peak * lit * (hair + 0.16 * Math.exp(-d / glowLen)) + peak * BLOOM * Math.max(facing, 0) * Math.exp(-d / bloomLen));
           // Black: the far side of the slab darkens just inside its rim. Over a flat dark window this is what reads as depth.
-          const ab = peak * SHADE * Math.max(-facing, 0) * Math.pow(1 - d / bezel, 2) * (d < rim ? 0 : 1);
+          const ab = peak * shadeAmt * Math.max(-facing, 0) * Math.pow(1 - d / bezel, 2) * (d < rim ? 0 : 1);
           const a = aw + ab * (1 - aw);
           const c = a > 0 ? (255 * aw) / a : 0;
           spec[i] = c; spec[i + 1] = c; spec[i + 2] = c;
@@ -200,7 +201,7 @@
     { sel: '.msg-clamp-toggle', bezel: 13, depth: 9, chroma: 0.15, spec: 0.85, frost: 1.5, blur: 0, saturate: 1.5, brightness: 1.08 },
     { sel: '.history-list', bezel: 24, depth: 8, chroma: 0, spec: 0.5, blur: 0.6, saturate: 1.7, brightness: 1.08 },
     // Floating popup bars and pills (glass-ui.css): frosted interior before the lens, crisp curved rim and specular edge.
-    { sel: '.cs-settings-search, .history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status', bezel: 18, depth: 16, chroma: 0, spec: 0.85, frost: 2.2, blur: 0, saturate: 1.55, brightness: 1.04 },
+    { sel: '.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status', bezel: 18, depth: 16, chroma: 0, spec: 0.85, frost: 2.2, blur: 0, saturate: 1.55, brightness: 1.04 },
   ];
 
   /* The island's rim refraction (see island() below): the lens is BEZEL px wide and bends the backdrop by up to DEPTH px. */
@@ -266,7 +267,58 @@
     return svgOf(w, h, defs, `<g filter="url(#f)" fill="#000">${shapeRects(shapes)}</g>`);
   }
 
-  const LIGHT_THEME = { rim: 0.7, bloom: 0.2, shade: 0.16, echo: 0.1, shadow: 0.2 }; // white edges vanish on a light window: less of everything
+  // Light glass stays luminous: crisp white rim/echo, whisper-light inner depth, and soft airy elevation
+  // without stacking a second muddy shadow where the composer slab rests on the lower queue slab.
+  const LIGHT_THEME = { rim: 0.92, bloom: 0.28, shade: 0.035, echo: 0.28, shadow: 0.11 };
+  const LIGHT_THEME_UPPER = { rim: 0.95, bloom: 0.26, shade: 0.02, echo: 0.24, shadow: 0.055 };
+
+  /* The lower slab is one squircle, not a goo of separate shapes: the composer and every bud stacked on it (queue, attachments,
+     mentions, the scheduled note) share a single contour, the bounding box of all of them with the composer's corner radius.
+     What tells the pieces apart is a seam in the middle of each gap: a step in the glass. The composer is the thickest step;
+     each bud further from it sits one step lower. Shapes are { x, y, w, h, rx, ry, o } in px; the bottom-most one is the
+     composer. Returns { body, seams }, body a shape and seams [{ x, y, w, depth, o }] ordered from the composer upwards, depth
+     counting the steps below the composer (1 for the first bud). */
+  function stackShapes(shapes) {
+    if (!shapes.length) return { body: null, seams: [] };
+    const sorted = [...shapes].sort((a, b) => (b.y + b.h) - (a.y + a.h));
+    const base = sorted[0];
+    let x0 = base.x, y0 = base.y, x1 = base.x + base.w, y1 = base.y + base.h;
+    for (const s of sorted) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
+    const r = Math.min(Math.max(base.rx, base.ry), (x1 - x0) / 2, (y1 - y0) / 2);
+    const body = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, rx: r, ry: r, o: 1 };
+    const seams = [];
+    for (let i = 1; i < sorted.length; i++) {
+      const below = sorted[i - 1], above = sorted[i];
+      // A bud that is still sinking into the composer (its entrance) overlaps it: no seam until it has risen clear.
+      const gap = below.y - (above.y + above.h);
+      if (gap < -2) continue;
+      seams.push({ x: x0, y: (below.y + above.y + above.h) / 2, w: x1 - x0, depth: seams.length + 1, o: Math.min(1, above.o == null ? 1 : above.o) });
+    }
+    return { body, seams };
+  }
+
+  /* The steps between stacked pieces, drawn over the slab's lighting (and masked to its silhouette): a dark hairline where the
+     lower step meets the wall, a lit hairline on the higher step's edge just beneath it, and each lower step a shade darker.
+     The lines fade out before the rounded sides so they read as a small division, not a cut through the glass. */
+  function seamMarkup(seams, body, light) {
+    if (!body || !seams.length) return '';
+    const dark = light ? 0.075 : 0.42, lit = light ? 0.78 : 0.13, step = light ? 0.012 : 0.05;
+    const inset = Math.min(body.rx, body.w / 4);
+    let out = '<defs><linearGradient id="seam-fade" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/>' +
+      '<stop offset="0.12" stop-color="#fff"/><stop offset="0.88" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>' +
+      '<mask id="seam-fade-mask" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#seam-fade)"/></mask></defs>';
+    for (const s of seams) {
+      // Everything above this seam sits one step lower, so each further step is a shade darker than the one below it.
+      out += `<rect x="${num(body.x)}" y="${num(body.y)}" width="${num(body.w)}" height="${num(Math.max(0, s.y - body.y))}" fill="#000" fill-opacity="${num(step * s.o)}"/>`;
+    }
+    for (const s of seams) {
+      const x = s.x + inset, w = Math.max(0, s.w - inset * 2);
+      out += `<g opacity="${num(s.o)}" mask="url(#seam-fade-mask)"><rect x="${num(x)}" y="${num(s.y - 1)}" width="${num(w)}" height="1" fill="#000" fill-opacity="${dark}"/>` +
+        `<rect x="${num(x)}" y="${num(s.y)}" width="${num(w)}" height="1" fill="#fff" fill-opacity="${lit}"/></g>`;
+    }
+    return out;
+  }
+
 
   function support() {
     try { return !!(root.CSS && CSS.supports('backdrop-filter', 'url(#x) blur(1px)')); } catch { return false; }
@@ -279,9 +331,14 @@
     return Math.min(px, w / 2, h / 2);
   }
 
+  const visible = doc => !doc.hidden && !doc.documentElement.hasAttribute('data-webview-hidden');
+
   function start() {
     const doc = root.document;
-    if (!doc || !support() || (root.matchMedia && root.matchMedia('(prefers-reduced-transparency: reduce)').matches)) return;
+    if (!doc || root.matchMedia('(prefers-reduced-transparency: reduce)').matches) return;
+    const mode = root.CLANKER_GLASS_RENDERING;
+    const lightweight = mode === 'lightweight' || (mode !== 'refractive' && /^Linux/i.test(root.navigator.platform));
+    if (!(lightweight ? root.CSS?.supports('backdrop-filter', 'blur(1px)') : support())) return;
     const NS = 'http://www.w3.org/2000/svg';
     const svg = doc.createElementNS(NS, 'svg');
     svg.setAttribute('aria-hidden', 'true');
@@ -315,7 +372,7 @@
         const id = `lg-${++seq}`;
         const bezel = Math.min(kind.bezel, Math.min(w, h) / 2);
         const mw = w * px, mh = h * px;
-        const { map, spec } = buildLens(mw, mh, r * px, bezel * px, { spec: kind.spec * (dark ? 0.4 : 1), px });
+        const { map, spec } = buildLens(mw, mh, r * px, bezel * px, { spec: kind.spec * (dark ? 0.4 : 1), shade: dark ? SHADE : 0.04, px });
         const mapUri = uriOf(map, mw, mh);
         const f = doc.createElementNS(NS, 'filter');
         f.setAttribute('id', id);
@@ -331,11 +388,12 @@
           body += `<feGaussianBlur in="SourceGraphic" stdDeviation="${kind.frost}" edgeMode="duplicate" result="frosted"/>`;
           src = 'frosted';
         }
-        if (kind.chroma > 0) {
+        const chroma = dark ? kind.chroma : 0;
+        if (chroma > 0) {
           // Red bends most, blue least: the coloured fringe real glass leaves on a bright edge. Three passes, so only
           // small surfaces ask for it.
           const mat = (c) => [c === 0 ? 1 : 0, 0, 0, 0, 0, 0, c === 1 ? 1 : 0, 0, 0, 0, 0, 0, c === 2 ? 1 : 0, 0, 0, 0, 0, 0, 1, 0].join(' ');
-          const k = [1 + kind.chroma, 1, 1 - kind.chroma];
+          const k = [1 + chroma, 1, 1 - chroma];
           body += [0, 1, 2].map((c) =>
             `<feDisplacementMap in="${src}" in2="map" scale="${scale(k[c])}" xChannelSelector="R" yChannelSelector="G" result="d${c}"/>` +
             `<feColorMatrix in="d${c}" type="matrix" values="${mat(c)}" result="c${c}"/>`).join('') +
@@ -417,15 +475,18 @@
       if (scanTimer || !list.some((m) => (m.addedNodes.length || m.removedNodes.length) && (!quiet(m.target) || [...m.addedNodes].some(isToggle)))) return;
       scanTimer = setTimeout(() => { scanTimer = 0; scan(); }, 200);
     });
-    mutations.observe(doc.body, { childList: true, subtree: true });
-    scan();
-    let wasLight = doc.body.classList.contains('vscode-light');
-    new MutationObserver(() => {
-      const light = doc.body.classList.contains('vscode-light');
-      if (light === wasLight) return;
-      wasLight = light;
-      for (const [el, t] of tracked) if (el.isConnected) apply(el, t.kind);
-    }).observe(doc.body, { attributes: true, attributeFilter: ['class'] });
+    if (!lightweight) {
+      mutations.observe(doc.body, { childList: true, subtree: true });
+      scan();
+      let wasLight = doc.body.classList.contains('vscode-light');
+      new MutationObserver(() => {
+        const light = doc.body.classList.contains('vscode-light');
+        if (light === wasLight) return;
+        wasLight = light;
+        for (const [el, t] of tracked) if (el.isConnected) apply(el, t.kind);
+      }).observe(doc.body, { attributes: true, attributeFilter: ['class'] });
+    }
+    doc.body.classList.toggle('lg-lightweight', lightweight);
     doc.body.classList.add('lg-on');
     // Backdrops must live outside the rail's filtered ancestors to sample the chat column below them.
     const rail = doc.querySelector('.rail');
@@ -434,18 +495,26 @@
       surface.className = 'rail-glass'; surface.hidden = true; surface.setAttribute('aria-hidden', 'true');
       doc.body.appendChild(surface);
       const kind = { sel: '.rail-glass', bezel: 16, depth: 12, chroma: 0, spec: 0.25, blur: 0.6, saturate: 1.15, brightness: 1.02 };
-      tracked.set(surface, { kind, key: '' });
+      if (!lightweight) tracked.set(surface, { kind, key: '' });
       const selector = '.ring:is(:hover, :focus-visible) .ring-pill, .round-btn-update:is(:hover, :focus-visible, .is-peek) .upd-pill, .round-btn-queue.is-sched-open .sched-pill, .project-item:is(:hover, .is-editing) .project-peek, .history-item:is(:hover, :focus-within) .history-peek';
-      let active = null, signature = '', outline = '', until = 0, raf = 0, settle = 0;
+      let active = null, signature = '', outline = '', lastOpacity = '', until = 0, raf = 0, settle = 0, syncingRail = false;
       const materialOpacity = el => parseFloat(getComputedStyle(el, el.matches('.project-peek, .history-peek') ? null : '::before').opacity) || 0;
+      const hasRailMotion = el => {
+        const running = node => node?.getAnimations?.({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming?.().iterations !== Infinity);
+        return Boolean(running(el) || running(el.parentElement));
+      };
       const drawRail = () => {
         raf = 0;
+        if (!visible(doc)) return;
         const candidates = [...rail.querySelectorAll(selector)];
         const target = candidates.find(el => el.matches(':hover') || el.parentElement.matches(':hover')) || candidates[0]
           || (active?.isConnected && materialOpacity(active) > 0.01 ? active : null);
+        let changed = false;
         if (target !== active) {
+          syncingRail = true;
           active?.classList.remove('is-glass-hover');
-          active = target; signature = ''; outline = '';
+          syncingRail = false;
+          active = target; signature = ''; outline = ''; lastOpacity = ''; changed = true;
           clearTimeout(settle);
           surface.style.backdropFilter = surface.style.webkitBackdropFilter = 'blur(3px) saturate(115%)';
         }
@@ -453,14 +522,14 @@
         const b = active.getBoundingClientRect(), cs = getComputedStyle(active);
         const sig = [b.x, b.y, b.width, b.height, cs.borderRadius].join('|');
         if (sig !== signature) {
-          signature = sig;
+          signature = sig; changed = true;
           surface.style.left = `${b.x}px`; surface.style.top = `${b.y}px`;
           surface.style.width = `${b.width}px`; surface.style.height = `${b.height}px`;
           surface.style.borderRadius = cs.borderRadius;
           clearTimeout(settle);
           surface.style.backdropFilter = surface.style.webkitBackdropFilter = 'blur(3px) saturate(115%)';
-          settle = setTimeout(() => {
-            if (surface.hidden) return;
+          if (!lightweight) settle = setTimeout(() => {
+            if (surface.hidden || !visible(doc)) return;
             apply(surface, kind);
             surface.style.removeProperty('backdrop-filter');
             surface.style.removeProperty('-webkit-backdrop-filter');
@@ -475,18 +544,34 @@
           surface.style.maskSize = '100% 100%';
         } else if (!shaped) surface.style.maskImage = '';
         surface.style.clipPath = cs.clipPath;
-        surface.style.opacity = String(materialOpacity(active));
+        const opacity = String(materialOpacity(active));
+        if (opacity !== lastOpacity) { lastOpacity = opacity; surface.style.opacity = opacity; changed = true; }
         surface.hidden = false;
-        if (!active.classList.contains('is-glass-hover')) active.classList.add('is-glass-hover');
-        if (performance.now() < until) raf = requestAnimationFrame(drawRail);
+        if (!active.classList.contains('is-glass-hover')) {
+          syncingRail = true;
+          active.classList.add('is-glass-hover');
+          syncingRail = false;
+        }
+        if (performance.now() < until && (changed || hasRailMotion(active))) raf = requestAnimationFrame(drawRail);
       };
-      const kickRail = () => { until = performance.now() + 400; if (!raf) raf = requestAnimationFrame(drawRail); };
+      const kickRail = () => {
+        if (!visible(doc)) return;
+        until = performance.now() + 400;
+        if (!raf) raf = requestAnimationFrame(drawRail);
+      };
+      doc.addEventListener('clanker-webview-visibility', () => {
+        if (visible(doc)) { if (active || rail.querySelector(selector)) kickRail(); }
+        else { cancelAnimationFrame(raf); raf = 0; clearTimeout(settle); signature = ''; }
+      });
       for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout', 'transitionrun', 'transitionend']) rail.addEventListener(type, kickRail);
-      doc.addEventListener('scroll', kickRail, true);
-      root.addEventListener('resize', kickRail);
-      new MutationObserver(kickRail).observe(rail, { attributes: true, attributeFilter: ['class'], subtree: true });
+      rail.addEventListener('scroll', kickRail, true);
+      root.addEventListener('resize', () => { if (active || rail.querySelector(selector)) kickRail(); });
+      new MutationObserver(() => {
+        if (syncingRail || (!active && !rail.querySelector(selector))) return;
+        kickRail();
+      }).observe(rail, { attributes: true, attributeFilter: ['class'], subtree: true });
     }
-    const dock = { defs, NS, uriOf, afterReveal, tiles: new Map(), px: () => Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1))) };
+    const dock = { defs, NS, uriOf, afterReveal, lightweight, tiles: new Map(), px: () => Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1))) };
     island(doc, dock);
     island(doc, dock, true);
   }
@@ -530,7 +615,7 @@
     };
     const layerMask = (url, x, y, w, h) => `${url} ${x}px ${y}px / ${w} ${h} no-repeat`;
     row.parentNode.insertBefore(glass, row);
-    let last = '', busy = false, silhouette = 'none', lastDockH = '';
+    let last = '', frame = 0, silhouette = 'none', lastDockH = '';
     // --dock-h is the transcript's bottom edge. draw() runs a frame behind the layout it measures, so while the dock grows the
     // transcript was cut off by the new height for a frame and then jumped when the variable caught up. A ResizeObserver runs after
     // layout and before paint, so the edge moves in the very frame the dock does.
@@ -551,14 +636,19 @@
     const menuResize = new ResizeObserver(() => kick()); // a list's height follows what is typed, with no class change to say so
     function draw() {
       const rr = row.getBoundingClientRect();
-      const rects = []; // [element, flat]
-      for (const el of row.children) if (!upper || el.matches('.composer')) rects.push([el, false]);
+      const rects = [];
+      for (const el of row.children) {
+        if (!upper || el.matches('.composer')) rects.push([el, false]);
+      }
       if (upper) {
         for (const menu of menusOf()) {
           rects.push([menu, true]);
           if (!watchedMenus.has(menu)) { watchedMenus.add(menu); watch.observe(menu, { attributes: true, attributeFilter: ['class'] }); menuResize.observe(menu); }
         }
       }
+      const composerEl = row.querySelector('.composer');
+      const anchor = upper ? composerEl.getBoundingClientRect() : rr;
+      const composerR = composerEl ? Math.min(parseFloat(getComputedStyle(composerEl).borderTopLeftRadius) || 0, anchor.width / 2, anchor.height / 2) : 0;
       const found = [];
       for (const [el, flat] of rects) {
         if (!(el.offsetWidth > 0 && el.offsetHeight > 0)) continue;
@@ -568,21 +658,52 @@
         if (flat && !(o > 0.01)) continue;
         const b = el.getBoundingClientRect();
         const sx = b.width / el.offsetWidth, sy = b.height / el.offsetHeight;
+        // A menu grows by transform: keep its corners circular at the radius it has, clamped to the size it shows now.
         const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, el.offsetWidth / 2, el.offsetHeight / 2);
-        // The menu reaches 6px into the composer so its square foot hides inside the pill and the goo draws the fillets.
-        found.push({ left: b.left, top: b.top, w: b.width, h: b.height + (flat ? 6 : 0), rx: r * sx, ry: r * sy, o, flat });
+        const rShown = flat ? Math.min(r, b.width / 2, b.height) : r;
+        const foot = flat ? Math.max(6, Math.min(anchor.height - composerR, composerR + 2)) : 0;
+        found.push({ left: b.left, top: b.top, w: b.width, h: b.height + foot, rx: flat ? rShown : r * sx, ry: flat ? rShown : r * sy, o: flat ? 1 : o, flat });
       }
-      const anchor = upper ? row.querySelector('.composer').getBoundingClientRect() : rr;
-      let left = anchor.left, top = anchor.top, right = anchor.right, bottom = anchor.bottom;
+      // The lower slab is one squircle with a step at each seam (stackShapes), not the goo of separate shapes.
+      let seams = [];
+      if (!upper && found.length) {
+        const stack = stackShapes(found.map((f) => ({ x: f.left, y: f.top, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o })));
+        seams = stack.seams;
+        found.length = 0;
+        found.push({ left: stack.body.x, top: stack.body.y, w: stack.body.w, h: stack.body.h, rx: stack.body.rx, ry: stack.body.ry, o: 1, flat: false });
+      }
+      if (upper) {
+        const hasMenu = found.some((f) => f.flat);
+        glass.classList.toggle('has-menu', hasMenu);
+        if (doc.body.classList.contains('lg-menu-open') !== hasMenu) doc.body.classList.toggle('lg-menu-open', hasMenu);
+      }
+      if (!found.length) {
+        if (last === 'empty') return;
+        last = 'empty';
+        clearTimeout(settle);
+        maskGroup.innerHTML = '';
+        const lg = lightSvg.querySelector('g');
+        if (lg) lg.innerHTML = '';
+        lightSvg.querySelector('g.ig-steps')?.replaceChildren();
+        clearRim();
+        glass.classList.add('is-refracted');
+        return;
+      }
+      let left = upper ? anchor.left : found[0].left;
+      let top = upper ? anchor.top : found[0].top;
+      let right = upper ? anchor.right : found[0].left + found[0].w;
+      let bottom = upper ? anchor.bottom : found[0].top + found[0].h;
       for (const f of found) { left = Math.min(left, f.left); top = Math.min(top, f.top); right = Math.max(right, f.left + f.w); bottom = Math.max(bottom, f.top + f.h); }
       const ox = left - PAD, oy = top - PAD, w = right - left + PAD * 2, h = bottom - top + PAD * 2;
       const shapes = found.map((f) => ({ x: f.left - ox, y: f.top - oy, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o, flat: f.flat }));
       const light = doc.body.classList.contains('vscode-light');
-      const sig = [ox, oy, w, h, light, ...shapes.map((s) => [s.x, s.y, s.w, s.h, s.rx, s.ry, s.o].map((n) => Math.round(n * 4) / 4).join(','))].join('|');
+      const seamShapes = seams.map((m) => ({ ...m, x: m.x - ox, y: m.y - oy }));
+      const sig = [ox, oy, w, h, light, ...seamShapes.map((m) => [m.y, m.o].map((n) => Math.round(n * 4) / 4).join(';')), ...shapes.map((s) => [s.x, s.y, s.w, s.h, s.rx, s.ry, s.o].map((n) => Math.round(n * 4) / 4).join(','))].join('|');
       if (sig === last) return;
       last = sig;
       const st = glass.style;
       st.left = `${ox}px`; st.top = `${oy}px`; st.width = `${w}px`; st.height = `${h}px`;
+      if (upper) st.setProperty('--ig-menu-seam', `${anchor.top - oy}px`);
       for (const node of [maskFilter, mask]) {
         node.setAttribute('x', '0'); node.setAttribute('y', '0');
         node.setAttribute('width', num(w)); node.setAttribute('height', num(h));
@@ -594,16 +715,22 @@
       if (lightTheme !== light) {
         lightTheme = light;
         const template = doc.createElementNS(gl.NS, 'svg');
-        template.innerHTML = islandLight(w, h, shapes, light ? LIGHT_THEME : undefined).replaceAll('id="f"', `id="${prefix}-light-filter"`).replaceAll('url(#f)', `url(#${prefix}-light-filter)`);
+        template.innerHTML = islandLight(w, h, shapes, light ? (upper ? LIGHT_THEME_UPPER : LIGHT_THEME) : undefined).replaceAll('id="f"', `id="${prefix}-light-filter"`).replaceAll('url(#f)', `url(#${prefix}-light-filter)`);
         lightSvg.replaceChildren(...template.firstElementChild.childNodes);
       }
       lightSvg.setAttribute('viewBox', `0 0 ${num(w)} ${num(h)}`);
       const lightFilter = lightSvg.querySelector('filter');
       lightFilter.setAttribute('width', num(w)); lightFilter.setAttribute('height', num(h));
       lightSvg.querySelector('g').innerHTML = shapeRects(shapes);
+      if (!upper) {
+        let steps = lightSvg.querySelector('g.ig-steps');
+        if (!steps) { steps = doc.createElementNS(gl.NS, 'g'); steps.setAttribute('class', 'ig-steps'); steps.setAttribute('mask', `url(#${prefix}-silhouette)`); }
+        lightSvg.appendChild(steps); // after the lighting group, which a theme change rebuilds
+        steps.innerHTML = seamMarkup(seamShapes, shapes[0], light);
+      }
       const dockH = `${Math.ceil(rr.height)}px`;
       if (!upper && dockH !== lastDockH) setDockH(dockH); // only when it changes
-      onDrawn(shapes, w, h, sig);
+      if (!gl.lightweight) onDrawn(shapes, w, h, sig);
       if (!doc.body.classList.contains('lg-island')) doc.body.classList.add('lg-island');
     }
 
@@ -630,8 +757,11 @@
       reader.readAsDataURL(blob);
     }, 'image/png'));
     let rimNodes = [], rimSeq = 0;
-    // A shape's lens tile. Cached by what is really computed, which for a wide shape is its two ends: a new width is a cache hit.
-    const tileFor = (s, px) => lensTile(Math.round(s.w) * px, Math.round(s.h) * px, s.rx * px, Math.min(BEZEL, Math.min(s.w, s.h) / 2) * px, tiles);
+    const tileFor = (s, px) => {
+      const tw = Math.round(s.w) * px, th = Math.round(s.h) * px, bz = Math.min(BEZEL, Math.min(s.w, s.h) / 2) * px;
+      const t = lensTile(tw, s.flat ? th + Math.ceil(bz) : th, s.rx * px, bz, tiles);
+      return s.flat ? { ...t, h: th } : t;
+    };
     function clearRim() {
       for (const n of rimNodes) n.remove();
       rimNodes = [];
@@ -654,8 +784,7 @@
       const cacheKey = JSON.stringify([Math.floor(w), Math.floor(h), px, shapes], (key, value) => typeof value === 'number' && key !== 'o' && key !== '2' ? Math.floor(value) : value);
       let encoded = refractions.get(cacheKey);
       if (!encoded) {
-        // The menu first, the pill and buds after, so the pill's own rim wins where the menu's foot overlaps it.
-        const painted = [...shapes.filter((q) => q.flat), ...shapes.filter((q) => !q.flat)].filter((q) => !(q.o < 0.99 || q.w < 24 || q.h < 24));
+        const painted = [...shapes.filter((q) => !q.flat), ...shapes.filter((q) => q.flat)].filter((q) => !(q.o < 0.99 || q.w < 24 || q.h < 24));
         const boxes = painted.flatMap(rimBoxes);
         const pieces = [], rings = [];
         for (const box of boxes) {
@@ -709,7 +838,7 @@
       glass.classList.remove('is-refracted'); // plain frost while it moves
       clearRim();
       settle = setTimeout(() => {
-        const render = () => refract(shapes, w, h, token);
+        const render = () => { if (visible(doc)) void refract(shapes, w, h, token); };
         if (doc.documentElement.hasAttribute('data-ui-loading')) gl.afterReveal(render);
         else render();
       }, 160);
@@ -722,13 +851,22 @@
     const ANIM_CHECK_EVERY = 6;
     let ticks = 0, moving = true;
     function follow() {
-      if (!row.isConnected) { clearTimeout(settle); busy = false; return; }
+      frame = 0;
+      if (!row.isConnected || !visible(doc)) { clearTimeout(settle); return; }
       draw();
-      if (ticks++ % ANIM_CHECK_EVERY === 0) moving = [row, ...row.children, ...menusOf()].some(el => el.getAnimations().some(a => a.playState === 'running'));
-      if (moving) requestAnimationFrame(follow);
-      else { busy = false; ticks = 0; moving = true; }
+      if (ticks++ % ANIM_CHECK_EVERY === 0) moving = [row, ...row.children, ...menusOf()].some(el => el.getAnimations().some(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity));
+      if (moving) frame = requestAnimationFrame(follow);
+      else { ticks = 0; moving = true; }
     }
-    const kick = () => { if (!busy) { busy = true; requestAnimationFrame(follow); } };
+    const kick = () => { if (!frame && visible(doc)) frame = requestAnimationFrame(follow); };
+    doc.addEventListener('clanker-webview-visibility', () => {
+      if (visible(doc)) kick();
+      else {
+        cancelAnimationFrame(frame); frame = ticks = 0; moving = true;
+        clearTimeout(settle);
+        if (!gl.lightweight && !glass.classList.contains('is-refracted')) last = '';
+      }
+    });
     new ResizeObserver(kick).observe(row);
     watch.observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
     watch.observe(doc.body, { attributes: true, attributeFilter: ['class'] }); // theme changes
@@ -740,7 +878,7 @@
     kick();
   }
 
-  const api = { buildLens, buildMap, strength, KINDS, islandMask, islandLight, rimBoxes, lensTile, composeBox, disjointBoxes, BEZEL, DEPTH, RIM_FRAC };
+  const api = { stackShapes, seamMarkup, buildLens, buildMap, strength, KINDS, islandMask, islandLight, rimBoxes, lensTile, composeBox, disjointBoxes, BEZEL, DEPTH, RIM_FRAC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
     root.LiquidGlass = api;

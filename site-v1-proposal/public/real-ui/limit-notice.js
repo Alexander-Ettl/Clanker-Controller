@@ -3,13 +3,13 @@
 (function (root) {
   'use strict';
 
-  const LIMIT_RE = /\b(usage|session|weekly|daily|rate)\s+limit\b|hit your .{0,24}limit|limit (reached|exceeded)|quota (exceeded|exhausted)|exhausted (your|the) .{0,24}(quota|limit)|RESOURCE_EXHAUSTED|out of (usage|credits)/i;
+  const LIMIT_RE = /\b(usage|session|weekly|daily|rate)\s+limit\b|hit your .{0,24}limit|limit (reached|exceeded)|quota (reached|exceeded|exhausted)|exhausted (your|the) .{0,24}(quota|limit)|RESOURCE_EXHAUSTED|out of (usage|credits)/i;
 
   function isLimitNotice(raw) {
     const text = String(raw || '').trim();
     // A cut-off reply may contain substantial work before the CLI appends its own limit line.
     const lastLine = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1) || '';
-    return lastLine.length > 0 && lastLine.length <= 400 && /^(?:(?:claude|codex|gemini) error:\s*)?(?:you['\u2019]ve hit your (?:session|usage|weekly|daily|\d+[-\u2011\u2013 ]hour) limit\b|(?:(?:usage|session|weekly|daily|rate)\s+)?limit (?:reached|exceeded)\b|quota (?:exceeded|exhausted)\b|RESOURCE_EXHAUSTED\b|(?:you(?: are|'re) )?out of (?:usage|credits)\b)/i.test(lastLine);
+    return lastLine.length > 0 && lastLine.length <= 400 && /^(?:(?:claude|codex|gemini) error:\s*)?(?:you['\u2019]ve hit your (?:session|usage|weekly|daily|\d+[-\u2011\u2013 ]hour) limit\b|(?:(?:usage|session|weekly|daily|rate)\s+)?limit (?:reached|exceeded)\b|(?:(?:individual|third[- ]party)\s+)?quota (?:reached|exceeded|exhausted)\b|RESOURCE_EXHAUSTED\b|(?:you(?: are|'re) )?out of (?:usage|credits)\b)/i.test(lastLine);
   }
 
   // agy says when its pool comes back: "... Individual quota reached. Resets in 4h43m1s." Milliseconds from the notice, or null.

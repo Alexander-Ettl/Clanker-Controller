@@ -1,16 +1,22 @@
-/* Previews for text and code, CSV/TSV tables, Word and Excel files, audio and video attachments. Everything is read in
-   this page from the attachment's own URI: nothing is uploaded, the original file is never changed and the CLI still
-   receives the original. Readers are bounded (a few hundred KB of text, 25 MB for Office files). */
+/* Read-only attachment viewers. Office page layouts are rendered by the extension host. */
 (() => {
   const TEXT_EXT = /\.(jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
   const TEXT_LIMIT = 256 * 1024, THUMB_LIMIT = 64 * 1024, OFFICE_LIMIT = 25 * 1024 * 1024, PART_LIMIT = 16 * 1024 * 1024;
+  const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
   const MAX_LINES = 3000, MAX_ROWS = 200, MAX_COLS = 40, MAX_BLOCKS = 600;
+
+  const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
+  const LARGE_CAD_THUMBNAIL = 16 * 1024 * 1024;
 
   /** What kind of preview an attachment gets, or null (images and PDFs have their own viewers). */
   function kind(attachment) {
     if (!attachment?.uri) return null;
     const name = String(attachment.name || ''), mime = attachment.mime || '';
+    if (CAD_EXT.test(name) || attachment.kind === 'cad') return 'cad';
+    if (/\.(sldprt|x_t)$/i.test(name)) return 'native-cad';
+    if (/\.(zip|rar)$/i.test(name)) return 'archive';
     if (/\.(csv|tsv)$/i.test(name)) return 'table';
+    if (/\.(doc|pptx|xls)$/i.test(name)) return 'office';
     if (/\.docx$/i.test(name)) return 'docx';
     if (/\.xlsx$/i.test(name)) return 'xlsx';
     if (mime.startsWith('video/')) return 'video';
@@ -51,10 +57,13 @@
     return truncated ? text.replace(/�$/, '') : text; // a cut multi-byte character at the end is not an error
   }
   const textCache = new Map();
-  function readText(uri, limit) {
-    const key = `${limit}:${uri}`;
+  function readText({ uri, previewTruncated }, limit) {
+    const key = `${limit}:${Boolean(previewTruncated)}:${uri}`;
     if (!textCache.has(key)) {
-      textCache.set(key, readBytes(uri, limit).then(({ bytes, truncated }) => ({ text: decode(bytes, truncated), truncated })));
+      textCache.set(key, readBytes(uri, limit).then(({ bytes, truncated }) => {
+        const partial = truncated || Boolean(previewTruncated);
+        return { text: decode(bytes, partial), truncated: partial };
+      }));
       textCache.get(key).catch(() => textCache.delete(key));
       if (textCache.size > 24) textCache.delete(textCache.keys().next().value);
     }
@@ -125,14 +134,33 @@
   function textViewer(attachment, name, fmt) {
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false;
-    readText(attachment.uri, TEXT_LIMIT).then(({ text, truncated }) => {
+    readText(attachment, TEXT_LIMIT).then(({ text, truncated }) => {
       if (disposed) return;
       const lines = text.replace(/\r\n?/g, '\n').split('\n'); if (lines.at(-1) === '') lines.pop();
       const shown = lines.slice(0, MAX_LINES), code = el('pre', 'doc-code');
       const fragment = document.createDocumentFragment();
       for (const line of shown) fragment.append(el('span', 'doc-line', line || ' '));
       code.append(fragment);
-      view.body.replaceChildren(code);
+      const render = MARKDOWN_EXT.test(name) && typeof window.attachmentDocs?.renderMarkdown === 'function' ? window.attachmentDocs.renderMarkdown : null;
+      if (render) {
+        // Markdown opens formatted, like in a chat message; "Source" shows the numbered lines.
+        const page = el('div', 'doc-md msg-body');
+        try { page.append(render(shown.join('\n'))); } catch { page.replaceChildren(); }
+        if (page.childNodes.length) {
+          const toggle = el('div', 'doc-md-toggle'), show = (source) => {
+            view.body.replaceChildren(source ? code : page);
+            view.root.classList.toggle('is-source', source);
+            for (const b of toggle.children) b.setAttribute('aria-pressed', String((b.dataset.mode === 'source') === source));
+          };
+          for (const [mode, label] of [['preview', 'Preview'], ['source', 'Source']]) {
+            const b = el('button', 'doc-md-btn', label); b.type = 'button'; b.dataset.mode = mode;
+            b.addEventListener('click', () => show(mode === 'source'));
+            toggle.append(b);
+          }
+          view.root.querySelector('.doc-preview-head').insertBefore(toggle, view.meta);
+          show(false);
+        } else view.body.replaceChildren(code);
+      } else view.body.replaceChildren(code);
       view.meta.textContent = `${truncated || lines.length > shown.length ? `${plural(shown.length, 'line')}+` : plural(lines.length, 'line')} · ${fmt(attachment.size)}`;
       if (truncated || lines.length > shown.length) { view.note.hidden = false; view.note.textContent = `Showing the first ${lines.length > shown.length ? plural(shown.length, 'line') : fmt(TEXT_LIMIT)} of ${fmt(attachment.size)}. Open the file for the rest.`; }
     }).catch((error) => { if (!disposed) view.status(error.message || 'Preview unavailable'); });
@@ -142,7 +170,7 @@
   function tableViewer(attachment, name, fmt) {
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false;
-    readText(attachment.uri, TEXT_LIMIT).then(({ text, truncated }) => {
+    readText(attachment, TEXT_LIMIT).then(({ text, truncated }) => {
       if (disposed) return;
       const rows = parseDelimited(text, delimiterFor(name, text), MAX_ROWS + 2);
       if (!rows.length) return view.status('This table is empty');
@@ -382,12 +410,93 @@
     return { element: view.root, dispose: () => { media.pause(); media.removeAttribute('src'); media.load(); } };
   }
 
-  function viewer(attachment, name, fmt) {
+  function cadViewerFrame(attachment, name, fmt) {
+    const view = frame(name, fmt(attachment.size));
+    if (!window.cadViewer?.createViewport) {
+      view.status('CAD viewer unavailable');
+      return { element: view.root, dispose: () => {} };
+    }
+    const vp = window.cadViewer.createViewport({
+      uri: attachment.uri,
+      name,
+      formatOverride: attachment.convertedFormat || (attachment.name || attachment.path || '').split('.').at(-1) || '',
+      size: attachment.size,
+      compact: false,
+    });
+    view.body.classList.add('is-cad-body');
+    view.body.replaceChildren(vp.element);
+    void vp.ready.then((scene) => {
+      if (!scene) return;
+      const parts = [scene.format];
+      if (scene.stats.triangles) parts.push(`${scene.stats.triangles.toLocaleString('en-US')} tris`);
+      else if (scene.stats.edges) parts.push(`${scene.stats.edges.toLocaleString('en-US')} entities`);
+      parts.push(window.cadViewer.formatBounds(scene.bounds, scene.mode === '2d'));
+      if (attachment.size) parts.push(fmt(attachment.size));
+      view.meta.textContent = parts.join(' · ');
+      view.note.hidden = false;
+      view.note.textContent = scene.mode === '2d'
+        ? 'Drag to pan · Scroll to zoom · Click layers to highlight · Use Paint & attach to annotate for agents.'
+        : 'Drag to orbit · Shift+drag to pan · Scroll to zoom · Click parts to highlight · Use Paint & attach to annotate.';
+    });
+    return { element: view.root, captureView: vp.captureView, dispose: vp.dispose };
+  }
+
+  function officeViewer(attachment, name, fmt, loadPreview, nativeView) {
+    const shell = frame(name, 'Read-only');
+    const slides = /\.pptx$/i.test(attachment.name);
+    shell.root.classList.add('office-preview');
+    shell.root.classList.toggle('is-slides', slides);
+    const toggle = el('button', 'doc-sheet-tab', 'Page layout');
+    toggle.type = 'button';
+    let current, revision = 0;
+    function showNative() {
+      revision++;
+      current?.dispose?.();
+      current = nativeView(attachment, name, fmt);
+      shell.body.replaceChildren(current.element);
+      toggle.textContent = 'Page layout';
+      toggle.onclick = showPages;
+    }
+    async function showPages() {
+      const ticket = ++revision;
+      current?.dispose?.();
+      current = null;
+      shell.status('Preparing pages…');
+      toggle.textContent = kind(attachment) === 'xlsx' ? 'Sheet view' : 'Text view';
+      toggle.onclick = showNative;
+      const result = await loadPreview(attachment.path, true);
+      if (ticket !== revision) return;
+      if (!result.uri) { shell.status(result.error || 'Preview unavailable'); return; }
+      current = window.attachmentPdf.viewer(result.uri, name, slides ? 'slide' : 'page');
+      shell.body.replaceChildren(current.element);
+    }
+    if (nativeView) {
+      shell.meta.after(toggle);
+      showNative();
+    } else void showPages();
+    return { element: shell.root, dispose() { revision++; current?.dispose?.(); } };
+  }
+
+  function viewer(attachment, name, fmt, loadPreview) {
     switch (kind(attachment)) {
+      case 'cad': return cadViewerFrame(attachment, name, fmt);
+      case 'native-cad':
+      case 'archive': {
+        const view = frame(name, fmt(attachment.size));
+        const message = kind(attachment) === 'native-cad'
+          ? 'Export this model as STEP, IGES, STL or OBJ to preview it in Clanker.'
+          : 'Extract the archive and attach the model file to preview it in Clanker.';
+        view.status(message);
+        return { element: view.root, dispose() {} };
+      }
       case 'text': return textViewer(attachment, name, fmt);
       case 'table': return tableViewer(attachment, name, fmt);
-      case 'docx': return docxViewer(attachment, name, fmt);
-      case 'xlsx': return xlsxViewer(attachment, name, fmt);
+      case 'office': return attachment.path && loadPreview ? officeViewer(attachment, name, fmt, loadPreview) : null;
+      case 'docx':
+      case 'xlsx': {
+        const nativeView = kind(attachment) === 'xlsx' ? xlsxViewer : docxViewer;
+        return attachment.path && loadPreview ? officeViewer(attachment, name, fmt, loadPreview, nativeView) : nativeView(attachment, name, fmt);
+      }
       case 'video': return mediaViewer(attachment, name, fmt, true);
       case 'audio': return mediaViewer(attachment, name, fmt, false);
       default: return null;
@@ -405,7 +514,7 @@
     let ready = Promise.resolve(null);
     if (type === 'text') {
       lines([70, 90, 55, 80, 40]);
-      ready = readText(attachment.uri, THUMB_LIMIT).then(({ text, truncated }) => {
+      ready = readText(attachment, THUMB_LIMIT).then(({ text, truncated }) => {
         const sample = text.replace(/\r\n?/g, '\n').split('\n').filter(l => l.trim()).slice(0, 5);
         tile.replaceChildren(...sample.map(l => Object.assign(el('i'), { style: `width:${Math.max(18, Math.min(100, Math.round(l.trim().length * 2.2)))}%` })), label);
         const n = lineCount(text);
@@ -413,15 +522,24 @@
       });
     } else if (type === 'table') {
       grid(true);
-      ready = readText(attachment.uri, THUMB_LIMIT).then(({ text, truncated }) => {
+      ready = readText(attachment, THUMB_LIMIT).then(({ text, truncated }) => {
         const rows = parseDelimited(text, delimiterFor(attachment.name, text), 400), cols = Math.max(0, ...rows.map(r => r.length));
         return `${plural(cols, 'column')} · ${rows.length}${truncated ? '+' : ''} rows`;
       });
-    } else if (type === 'docx') { lines([85, 60, 90, 70]); }
+    } else if (type === 'office') { lines([80, 55, 68]); }
+    else if (type === 'docx') { lines([85, 60, 90, 70]); }
     else if (type === 'xlsx') { grid(true); }
     else if (type === 'audio') {
       tile.classList.add('has-bars'); for (const h of EQUALIZER) tile.append(Object.assign(el('i'), { style: `--h:${h}` }));
       ready = inspectMedia(attachment, false).then(({ duration }) => `${clock(duration)} · ${fmt(attachment.size)}`);
+    } else if (type === 'cad') {
+      tile.classList.add('has-frame');
+      if (window.cadViewer?.thumbnail && !attachment.pending && !(attachment.size > LARGE_CAD_THUMBNAIL)) {
+        ready = window.cadViewer.thumbnail(attachment.uri, attachment.name, attachment.convertedFormat || '').then((shot) => {
+          if (shot?.uri) tile.style.backgroundImage = `url("${shot.uri}")`;
+          return `${shot?.meta || 'CAD'} · ${fmt(attachment.size)}`;
+        });
+      }
     } else if (type === 'video') {
       tile.classList.add('has-frame');
       ready = inspectMedia(attachment, true).then(({ duration, frame: still }) => {

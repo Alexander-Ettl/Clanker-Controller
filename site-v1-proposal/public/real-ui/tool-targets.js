@@ -4,8 +4,11 @@
    url: a web page (opens in the browser). Pure functions, no DOM, so they are unit-tested. */
 (() => {
   'use strict';
-  const IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i;
+  const IMAGE = /\.(?:a?png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i;
+  const AUDIO = /\.(?:mp3|wav|ogg|oga|opus|m4a|aac|flac)$/i;
+  const VIDEO = /\.(?:mp4|m4v|webm|mov|ogv)$/i;
   const PATH_START = /^(?:[a-zA-Z]:[\\/]|[\\/]|\.\.?[\\/]|[\w.-]+[\\/])/;
+  const KNOWN_FILE = /(?:^|[\\/])(?:\.[\w.-]+|Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Jenkinsfile|Vagrantfile|Gemfile|Rakefile|Brewfile|Procfile|Caddyfile|LICENSE|LICENCE|README|CHANGELOG|AUTHORS|NOTICE|COPYING|BUILD|WORKSPACE|CODEOWNERS)$/i;
   const MAX_RESULT_LINES = 400;
 
   /** A bare file path in a command ("C:\\Dev\\shot.png", "src/app.js"); null for anything with spaces around or in it. */
@@ -24,16 +27,26 @@
     const file = pathIn(text);
     if (!file) return null;
     if (IMAGE.test(file)) return { type: 'image', value: file };
+    if (AUDIO.test(file)) return { type: 'audio', value: file };
+    if (VIDEO.test(file)) return { type: 'video', value: file };
     // Only a read or an edit is known to name a file; a path inside another tool's command is left alone.
-    if ((kind === 'read' || kind === 'edit') && /[\\/]|\.[A-Za-z0-9]{1,8}$/.test(file)) return { type: 'file', value: file };
+    if ((kind === 'read' || kind === 'edit') && (/[\\/]|\.[A-Za-z0-9_+-]{1,16}$/.test(file) || KNOWN_FILE.test(file))) return { type: 'file', value: file };
     return null;
   }
 
-  /** One line of a Grep or Glob result: "path", "path:12:text" or "C:\\x\\path:12:text". */
+  /** One line of a Grep or Glob result: "path", "path:12:text" or "C:\\x\\path:12:text" (including spaces, dotfiles, Makefile). */
   function lineTarget(line) {
-    const match = String(line || '').match(/^((?:[a-zA-Z]:)?[^\s:*?"<>|]+\.[A-Za-z0-9]{1,8})(?::(\d+))?(?::|$)/);
+    const raw = String(line || '').trim();
+    if (!raw || raw.length > 520 || /[*?"<>|]/.test(raw)) return null;
+    const match = raw.match(/^((?:[a-zA-Z]:)?[^\s:*?"<>|]+\.[A-Za-z0-9_+-]{1,16})(?::(\d+))?(?::|$)/)
+      || raw.match(/^((?:[a-zA-Z]:[\\/]|[\\/])[^:*?"<>|\r\n]+?\.[A-Za-z0-9_+-]{1,16})(?::(\d+))?(?::|$)/)
+      || raw.match(/^((?:[a-zA-Z]:[\\/]|[\\/]|\.\.?[\\/]|[\w .@-]+[\\/])*?(?:\.[\w.-]+|Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Jenkinsfile|Vagrantfile|Gemfile|Rakefile|Brewfile|Procfile|Caddyfile|LICENSE|LICENCE|README|CHANGELOG|BUILD|WORKSPACE))(?::(\d+))?(?::|$)/i);
     if (!match) return null;
-    return IMAGE.test(match[1]) ? { type: 'image', value: match[1] } : { type: 'file', value: match[1], line: match[2] ? Number(match[2]) : undefined };
+    const file = match[1].trim();
+    if (IMAGE.test(file)) return { type: 'image', value: file };
+    if (AUDIO.test(file)) return { type: 'audio', value: file };
+    if (VIDEO.test(file)) return { type: 'video', value: file };
+    return { type: 'file', value: file, line: match[2] ? Number(match[2]) : undefined };
   }
 
   /** Targets for every line of a result (null where a line names nothing), capped so a huge listing stays cheap. */

@@ -8,8 +8,14 @@
   'use strict';
 
   const MAX_PROMPT = 4000;
+  const DEFAULT_SYSTEM_PROMPT = 'You are running in Clanker Controller. When a change is visual, output a tightly cropped screenshot of the change with minimal surrounding context so it previews inline. Reference modified files by path and keep replies concise without repeating tool output.';
 
   const cleanPrompt = (text) => String(text || '').replace(/\r\n/g, '\n').trim().slice(0, MAX_PROMPT);
+
+  function resolveSystemPrompt({ enabled = true, text = '' } = {}) {
+    if (enabled === false) return '';
+    return cleanPrompt(text) || DEFAULT_SYSTEM_PROMPT;
+  }
 
   /** The map after setting `model`'s prompt; empty text removes it. Never mutates `prompts`. */
   function withPrompt(prompts, model, label, text) {
@@ -50,12 +56,11 @@
     return Object.entries(prompts || {}).filter(([model, prompt]) => prompt.text && !live.has(model)).map(([model, { text, label }]) => ({ model, text, label }));
   }
 
-  /** The user's text followed by the model's prompt, then Auto-Verify's instruction (it asks for the last step, so it goes last). */
-  function appendInstructions(text, { modelPrompt = '', verify = '' } = {}) {
-    return [text, modelPrompt, verify].filter(Boolean).join('\n\n');
+  function appendInstructions(text, { systemPrompt = '', modelPrompt = '', verify = '' } = {}) {
+    return [text, cleanPrompt(systemPrompt), modelPrompt, verify].filter(Boolean).join('\n\n');
   }
 
-  const api = { MAX_PROMPT, cleanPrompt, withPrompt, promptFor, permissionFor, modelRows, retiredPrompts, appendInstructions };
+  const api = { MAX_PROMPT, DEFAULT_SYSTEM_PROMPT, cleanPrompt, resolveSystemPrompt, withPrompt, promptFor, permissionFor, modelRows, retiredPrompts, appendInstructions };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.modelPrompts = api;
 })(typeof window !== 'undefined' ? window : globalThis);
