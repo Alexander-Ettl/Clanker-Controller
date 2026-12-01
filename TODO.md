@@ -3,6 +3,8 @@
 
 Single source of open work for Clanker Controller. Reviewed 2026-10-22 against the working tree and project docs. Status here distinguishes user requests from older research; it doesn't certify unfinished code as complete.
 
+- [x] Prepared the v0.2.3 release with provider account controls, settings backup and repair, composer updates, and richer attachment previews.
+
 ## How to answer "What's left?"
 
 Read this file after the root [README](README.md). Summarize **Interrupted**, **Ready**, **Deferred** and **Needs investigation** separately, using task IDs. Follow only the linked documents needed for the question. Don't promote archived proposals or unchecked spec lists into new commitments. Before implementing, inspect current code and uncommitted changes; don't send test prompts to real CLIs.
