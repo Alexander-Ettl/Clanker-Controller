@@ -15,10 +15,12 @@ const {
 const { discoverCliExtensions, addMcpServer } = require('../lib/cli-extensions.js');
 const { normalizeEvent } = require('../lib/stream-engine.js');
 
-test('presetIcons loads all 24 safe monochrome SVGs and sanitizes untrusted SVG', () => {
+test('presetIcons loads all 48 safe monochrome SVGs and sanitizes untrusted SVG', () => {
   const presets = presetIcons();
+  assert.equal(PRESET_LIST.length, 48);
   assert.equal(Object.keys(presets).length, PRESET_LIST.length);
   assert.match(presets.frontend, /^<svg viewBox=/);
+  assert.match(presets.council, /<circle.*<circle.*<circle/, 'council icon depicts multiple people/agents');
   assert.equal(sanitizeSkillSvg('<svg viewBox="0 0 16 16"><script>alert(1)</script><path d="M2 2h12" onclick="evil()"/></svg>'),
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2h12"/></svg>');
   assert.equal(sanitizeSkillSvg('<svg viewBox="0 0 16 16"><path d="M2 2h12"/><img/src=x/onerror=alert(1)><animate onbegin="alert(1)"/><scr<script></script>ipt>alert(1)</script></svg>'),
@@ -52,9 +54,46 @@ test('normalizeSkillPrefs and generateSkillIcon work with AI response and offlin
   assert.equal(ai.source, 'ai');
   assert.match(ai.svg, /<rect/);
 
-  const fallback = await generateSkillIcon({ skill: { name: 'anki-deck-builder', description: 'Study flashcards' } });
-  assert.equal(fallback.source, 'synth');
-  assert.match(fallback.svg, /^<svg viewBox="0 0 16 16"/);
+  const fallback1 = await generateSkillIcon({ skill: { name: 'council', description: 'Convene independent Claude, Codex and Gemini reviewers' } });
+  const fallback2 = await generateSkillIcon({
+    skill: { name: 'council', description: 'Convene independent Claude, Codex and Gemini reviewers' },
+    previousSvg: fallback1.svg,
+    avoidSvgs: [fallback1.svg],
+  });
+  const fallback3 = await generateSkillIcon({
+    skill: { name: 'council', description: 'Convene independent Claude, Codex and Gemini reviewers' },
+    previousSvg: fallback2.svg,
+    avoidSvgs: [fallback1.svg, fallback2.svg],
+  });
+  assert.equal(fallback1.source, 'synth');
+  assert.match(fallback1.svg, /^<svg viewBox="0 0 16 16"/);
+  assert.notEqual(fallback2.svg, fallback1.svg, 'repeated AI generate produces a new variation');
+  assert.notEqual(fallback3.svg, fallback1.svg, 'third AI generate stays distinct from first');
+  assert.notEqual(fallback3.svg, fallback2.svg, 'third AI generate stays distinct from second');
+  assert.doesNotMatch(fallback1.svg, /M6 8h4M8 6v4/, 'council icon is not a generic box with a plus sign');
+
+  // Verify AI request passes high temperature, variation seed, and retries if LLM repeats previousSvg
+  const seenPrompts = [];
+  let aiCall = 0;
+  const aiVaried = await generateSkillIcon({
+    skill: { name: 'council', description: 'Debate across independent reviewers' },
+    groqKey: 'test-key',
+    previousSvg: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg>',
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      seenPrompts.push({ temp: body.temperature, user: body.messages[1].content });
+      aiCall++;
+      const svg = aiCall === 1
+        ? '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg>'
+        : '<svg viewBox="0 0 16 16"><circle cx="4" cy="6" r="2"/><circle cx="12" cy="6" r="2"/></svg>';
+      return { ok: true, json: async () => ({ choices: [{ message: { content: svg } }] }) };
+    },
+  });
+  assert.equal(aiVaried.source, 'ai');
+  assert.equal(aiCall, 2, 'retries when LLM repeats previousSvg');
+  assert.ok(seenPrompts[0].temp >= 0.85, 'uses creative high temperature for variations');
+  assert.match(seenPrompts[0].user, /seed #/i, 'includes fresh variation seed in prompt');
+  assert.match(aiVaried.svg, /cx="4".*cx="12"/);
 });
 
 test('cli-extensions discovers and writes MCP servers across workspace, Claude, Codex, Gemini, and Copilot', () => {

@@ -5,7 +5,7 @@ import { openChat } from './ui-tester/boot.mjs';
 // A narrow panel never wraps the composer's bar or a scheduled prompt onto a third line. Both shed text in a fixed order and
 // bring it back in the reverse order as the panel widens:
 //   bar:  permission text, then the redundant model family prefix (keeping the model's own name visible), then the clock's time
-//   row:  "at reset", then the time (the clock stays, its tooltip says it), then the model's name
+//   row:  the time (the clock stays, its tooltip says "Fires at reset · ..."), then the model's name
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
   const WIDTHS = [700, 560, 480, 440, 400, 360, 340, 320, 300, 280, 260, 240, 230];
@@ -69,7 +69,7 @@ try {
     assert.ok(Math.max(...state.barMiddles) - Math.min(...state.barMiddles) <= 8, `${tag}: the bar is one line (${state.barMiddles})`);
     assert.ok(state.rows.every(row => row.apart), `${tag}: nothing on a scheduled row's second line overlaps`);
     assert.equal(new Set(state.rows.map(row => row.height)).size, 1, `${tag}: a row with files is no taller than one without (two lines each)`);
-    assert.match(state.rows[0].tip, /^at reset · \d+m \d+s$/, `${tag}: the row's time is in its tooltip`);
+    assert.match(state.rows[0].tip, /^Fires at reset · \d+m \d+s$/, `${tag}: the row's time is in its tooltip`);
     if (!state.clockTime) assert.match(state.clockTip, /^\d+:\d\d · /, `${tag}: with the clock's time hidden, its tooltip carries it`);
     seen.push({ width, ...state, plain: state.rows[0], files: state.rows[1] });
     assert.deepEqual(problems, [], `${tag}: no page errors`);
@@ -84,9 +84,9 @@ try {
   bar.forEach((pick, i) => stays(`bar part ${i}`, pick));
   inOrder('bar (permission text, model family prefix, clock time)', bar);
   for (const who of ['plain', 'files']) {
-    const row = ['lead', 'time', 'label'].map(key => entry => entry[who][key]);
+    const row = ['time', 'label'].map(key => entry => entry[who][key]);
     row.forEach((pick, i) => stays(`${who} row part ${i}`, pick));
-    inOrder(`${who} row (at reset, time, model name)`, row);
+    inOrder(`${who} row (time, model name)`, row);
   }
   assert.ok(seen.every(entry => entry.model), 'the selected model name stays visible at every width');
   assert.ok(seen.some(entry => !entry.perm && entry.clockTime), 'the permission text goes before the clock time');

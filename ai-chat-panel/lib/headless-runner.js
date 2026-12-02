@@ -19,6 +19,7 @@ const { recordToolEnd, quotaAvailable } = require('./turn-record.js');
 const { modelOption, quotaFor, defaultModel, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js');
 const providers = require('./providers');
 const { promptFor, permissionFor, resolveSystemPrompt, appendInstructions } = require('../media/model-prompts.js');
+const { resolveAttachedSkillNotes } = require('./skills-catalog.js');
 const { accessFailure } = require('./provider-access.js');
 const { providerBriefing } = require('./chat-handoff.js');
 const { route, favoriteAgents } = require('./auto-router.js');
@@ -197,7 +198,8 @@ async function runTask({ task, queue, chatStore, projects, settings, createEngin
   chat = chatStore.save(chat);
   // The turn the agent sees: its own session when the chat has one; otherwise the chat so far, so it still knows what "continue" means.
   const systemPrompt = resolveSystemPrompt({ enabled: settings?.systemPromptEnabled !== false, text: settings?.systemPrompt || '' });
-  const text = appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) });
+  const skillNotes = resolveAttachedSkillNotes(task.prompt, agent, { workspaceDir: task.workspaceDir || workspaceDir, bundledDir: path.resolve(__dirname, '..', 'skills') });
+  const text = [skillNotes, appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) })].filter(Boolean).join('\n\n');
   let transcript;
   const transcriptFile = () => transcript ??= chatStore.transcript(chat);
   const compose = from => [providerBriefing(history, agent, from, project.name || workspaceDir, transcriptFile), text].join('\n\n');

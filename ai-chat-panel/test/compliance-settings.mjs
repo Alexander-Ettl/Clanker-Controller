@@ -13,7 +13,7 @@ const html = `<!doctype html><meta charset="utf-8"><style>${['style.css', 'launc
 <body style="margin:0;padding:12px;width:340px"><div class="fs-modal" style="position:static;display:block"><div class="fs-modal-sheet glass"><div class="fs-modal-body" id="csBody"></div></div></div>
 <script>window.sent = []; window.acquireVsCodeApi = () => ({ postMessage: (message) => window.sent.push(message) });</script>
 <script>${read('agent-icons.js')}</script><script>${read('model-prompts.js')}</script><script>${read('voice-hotkey.js')}</script><script>${read('settings.js')}</script>
-<script>window.api = window.initChatSettings({ vscode: window.acquireVsCodeApi(), body: document.getElementById('csBody') }); window.api.showTab('loops');</script>`;
+<script>window.api = window.initChatSettings({ vscode: window.acquireVsCodeApi(), body: document.getElementById('csBody') }); window.api.showTab('safety');</script>`;
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-compliance-'));
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
@@ -25,13 +25,13 @@ try {
     const sent = (type) => page.evaluate((type) => window.sent.filter((message) => message.type === type), type);
 
     assert.equal(await page.locator('.cs-tab').count(), await page.locator('.cs-pane').count(), 'one tab per pane');
-    assert.equal(await page.locator('.cs-tab[data-tab=loops]').getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('.cs-tab[data-tab=safety]').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.cs-tab[data-tab=compliance], [data-pane=compliance]').count(), 0, 'no Compliance tab');
-    assert.equal(await page.locator('[data-pane=loops]').isVisible(), true);
+    assert.equal(await page.locator('[data-pane=safety]').isVisible(), true);
     assert.equal(await page.locator('[data-pane=usage]').isVisible(), false);
-    assert.match(await page.locator('[data-pane=loops] .cs-note').innerText(), /not legal advice/);
+    assert.match(await page.locator('[data-pane=safety] .cs-note').innerText(), /not legal advice/);
 
-    await page.click('.cs-tab[data-tab=usage]'); // auto Continue lives under Usage & Updates
+    await page.click('.cs-tab[data-tab=usage]'); // auto Continue lives under Usage & Limits
     const autoContinue = page.locator('[data-role=autoContinueOnLimit]');
     assert.equal(await autoContinue.getAttribute('aria-checked'), 'true');
     await autoContinue.click();
@@ -42,7 +42,7 @@ try {
     assert.deepEqual((await sent('setAutoContinueOnLimit')).at(-1), { type: 'setAutoContinueOnLimit', enabled: true });
     await page.evaluate(() => window.api.fleet({ models: [], clis: {}, services: { autoContinueOnLimit: true } }));
     assert.equal(await autoContinue.getAttribute('aria-checked'), 'true');
-    await page.click('.cs-tab[data-tab=loops]');
+    await page.click('.cs-tab[data-tab=safety]');
 
     // Both switches default on, send their message, and follow what the host reports.
     for (const [role, key] of [['complianceScout', 'scout'], ['complianceRedact', 'redact']]) {

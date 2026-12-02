@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -14,7 +14,7 @@
     "homepage": "https://github.com/Alexander-Ettl/Clanker-Controller#readme",
     "icon": "media/icon.png",
     "galleryBanner": { "color": "#000000", "theme": "dark" },
-    "keywords": ["claude", "codex", "gemini", "antigravity", "copilot", "ai", "chat", "agent", "scheduler", "usage"],
+    "keywords": ["claude", "codex", "gemini", "antigravity", "copilot", "grok", "ai", "chat", "agent", "scheduler", "usage"],
     "engines": {
         "vscode": "^1.85.0"
     },
@@ -98,6 +98,10 @@
             {
                 "command": "aiChatPanel.manageProjects",
                 "title": "Clanker Controller: Manage Projects"
+            },
+            {
+                "command": "aiChatPanel.syncWorkspaceProjects",
+                "title": "Clanker Controller: Sync Projects with Explorer"
             },
             {
                 "command": "aiChatPanel.open",
@@ -309,19 +313,31 @@
                     "default": 3,
                     "minimum": 0,
                     "maximum": 50,
-                    "markdownDescription": "How many top-level projects or project folders the sidebar rail shows. Pinned items, the current project, and live work always stay visible. `0` shows every project and folder. Chat Settings > General has the picker."
+                    "markdownDescription": "How many top-level projects or project folders the sidebar rail shows. Pinned items, the current project, and live work always stay visible. `0` shows every project and folder in the scrollable middle dock. Chat Settings > General has the picker."
                 },
                 "aiChatPanel.railChats": {
                     "type": "number",
-                    "default": 5,
+                    "default": 3,
                     "minimum": 0,
                     "maximum": 100,
                     "markdownDescription": "How many chats each expanded project dropdown shows in the sidebar rail. Pinned, active, and running chats always stay visible. `0` lists every chat in the project. Chat Settings > General has the picker."
+                },
+                "aiChatPanel.syncWorkspaceFolders": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Keep Clanker Controller's project list and VS Code's Explorer workspace folders in two-way sync (additions, renames, relocations, and removals). Isolated `/worktree open` windows are excluded automatically."
                 },
                 "aiChatPanel.completionSound": {
                     "type": "boolean",
                     "default": true,
                     "markdownDescription": "Play the notification chime when a reply finishes and nothing you queued is left to run. Turn off for silence; the desktop notification shown while the IDE is in the background is unaffected. Chat Settings > General has the switch."
+                },
+                "aiChatPanel.mediaVolume": {
+                    "type": "number",
+                    "default": 100,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "markdownDescription": "Overall volume (0–100%) for Clanker Controller audio and video players, cues, and chimes. Linked to the hover volume slider on every inline audio/video player and Chat Settings > General."
                 },
                 "aiChatPanel.resetNotifications": {
                     "type": "boolean",

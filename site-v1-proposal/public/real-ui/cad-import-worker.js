@@ -1,28 +1,93 @@
 /* global cadParsers, occtimportjs, MeshoptSimplifier */
 'use strict';
 
+function buildOcctAssemblyTree(root, parts) {
+  if (!root || typeof root !== 'object') return null;
+  const generic = /^(?:|solid|compound|shell|part\s+\d+|unnamed)$/i;
+  const seen = new Set();
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return [];
+    const nodeName = String(node.name || '').trim();
+    const meshes = (Array.isArray(node.meshes) ? node.meshes : []).filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < parts.length && !seen.has(idx));
+    const childNodes = [];
+    for (const ch of Array.isArray(node.children) ? node.children : []) childNodes.push(...walk(ch));
+    const meshNodes = meshes.map((idx) => {
+      seen.add(idx);
+      if (meshes.length === 1 && !childNodes.length && nodeName && !generic.test(nodeName) && generic.test(parts[idx].name)) {
+        parts[idx].name = nodeName;
+      }
+      return { kind: 'part', part: idx };
+    });
+    const all = [...meshNodes, ...childNodes];
+    if (!all.length) return [];
+    if (!nodeName) return all;
+    if (all.length === 1 && all[0].kind === 'part') return all;
+    return [{ kind: 'assembly', name: nodeName, children: all }];
+  };
+  const tree = walk(root);
+  for (let i = 0; i < parts.length; i++) if (!seen.has(i)) tree.push({ kind: 'part', part: i });
+  return tree.some((n) => n.kind === 'assembly') ? tree : null;
+}
+
 function importBrep(occt, bytes, format) {
   const read = format === 'IGES' ? occt.ReadIgesFile : occt.ReadStepFile;
   const result = read(bytes, { linearDeflection: 0.001, angularDeflection: 0.5 });
   if (!result.success || !result.meshes.length) return null;
   const parts = [];
   const triList = [];
+  const triFacesList = [];
+  let faceBase = 0;
   for (const mesh of result.meshes) {
     const index = parts.length;
     const color = mesh.color?.map(channel => Math.round(channel * 255).toString(16).padStart(2, '0')).join('');
     parts.push({ name: mesh.name || `Part ${index + 1}`, color: color ? `#${color}` : cadParsers.partColor(index) });
     const positions = mesh.attributes.position.array;
     const indices = mesh.index.array;
-    for (let i = 0; i < indices.length; i += 3) {
+    const triCount = Math.floor(indices.length / 3);
+    const localFaces = new Int32Array(triCount).fill(-1);
+    if (Array.isArray(mesh.brep_faces) && mesh.brep_faces.length) {
+      for (let fi = 0; fi < mesh.brep_faces.length; fi++) {
+        const bf = mesh.brep_faces[fi];
+        const first = Math.max(0, bf.first | 0);
+        const last = Math.min(triCount - 1, bf.last | 0);
+        for (let t = first; t <= last; t++) localFaces[t] = faceBase + fi;
+      }
+      faceBase += mesh.brep_faces.length;
+    }
+    for (let t = 0; t < triCount; t++) {
+      const i = t * 3;
       const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
       triList.push(positions[a], positions[a + 1], positions[a + 2], positions[b], positions[b + 1], positions[b + 2], positions[c], positions[c + 1], positions[c + 2], index);
+      triFacesList.push(localFaces[t]);
     }
   }
-  return cadParsers.finalizeScene({ mode: '3d', format, parts, triList });
+  const assemblyTree = buildOcctAssemblyTree(result.root, parts);
+  return cadParsers.finalizeScene({ mode: '3d', format, parts, triList, triFacesList: faceBase > 0 ? triFacesList : null, assemblyTree });
 }
 
-async function simplifyScene(scene) {
-  const budget = 160000;
+function weldBucketVertices(vertices, triCount) {
+  const vertCount = triCount * 3;
+  const remap = MeshoptSimplifier.generatePositionRemap(vertices, 3);
+  const idxMap = new Int32Array(vertCount).fill(-1);
+  const compact = new Float32Array(vertCount * 3);
+  const indices = new Uint32Array(vertCount);
+  let uniqueCount = 0;
+  for (let i = 0; i < vertCount; i++) {
+    const r = remap[i];
+    let ci = idxMap[r];
+    if (ci < 0) {
+      ci = uniqueCount++;
+      idxMap[r] = ci;
+      compact[ci * 3] = vertices[r * 3];
+      compact[ci * 3 + 1] = vertices[r * 3 + 1];
+      compact[ci * 3 + 2] = vertices[r * 3 + 2];
+    }
+    indices[i] = ci;
+  }
+  return { vertices: compact.subarray(0, uniqueCount * 3), indices };
+}
+
+async function simplifyScene(scene, budget = 500000) {
   const count = scene.stats.triangles;
   if (count <= budget || scene.cadFeatures.faces.length || !MeshoptSimplifier.supported) return scene;
   await MeshoptSimplifier.ready;
@@ -56,24 +121,48 @@ async function simplifyScene(scene) {
   const triGroupsList = shellIds ? [] : null;
   const modelSize = Math.max(...scene.bounds.size);
   for (const { part, shell, count: triCount, start, next } of buckets.values()) {
-    const vertices = positions.subarray(start * 9, next * 9);
+    const rawVertices = positions.subarray(start * 9, next * 9);
     const target = Math.min(triCount, Math.max(256, Math.floor(triCount * budget / count)));
-    let indices = Uint32Array.from({ length: triCount * 3 }, (_, index) => index);
+    let outVerts = rawVertices;
+    let indices = null;
     if (target < triCount) {
-      const scale = shellIds ? MeshoptSimplifier.getScale(vertices, 3) : Math.max(...scene.parts[part].bounds.size);
-      const error = Math.min(0.05, 0.004 * modelSize / Math.max(1e-6, scale));
-      const [simplified] = MeshoptSimplifier.simplifySloppy(indices, vertices, 3, null, target * 3, error);
+      // Weld shared positions before QEM simplification so meshopt_simplify collapses coplanar/dense
+      // triangles cleanly while preserving sharp CAD creases, slots, and flat faces (unlike simplifySloppy).
+      const welded = weldBucketVertices(rawVertices, triCount);
+      outVerts = welded.vertices;
+      indices = welded.indices;
+      const scale = shellIds ? MeshoptSimplifier.getScale(outVerts, 3) : Math.max(...scene.parts[part].bounds.size);
+      const error = Math.min(0.01, 0.002 * modelSize / Math.max(1e-6, scale));
+      let [simplified] = MeshoptSimplifier.simplify(indices, outVerts, 3, target * 3, error, ['LockBorder', 'PreserveFolds']);
+      if (simplified.length > target * 3 * 1.5) {
+        const [looser] = MeshoptSimplifier.simplify(indices, outVerts, 3, target * 3, Math.min(0.03, error * 4), ['LockBorder']);
+        if (looser.length && looser.length < simplified.length) simplified = looser;
+      }
+      if (!simplified.length || simplified.length > target * 3 * 2.5) {
+        // Emergency fallback only for unwelded triangle-soup scans that cannot collapse topologically.
+        const [sloppy] = MeshoptSimplifier.simplifySloppy(indices, outVerts, 3, null, target * 3, Math.min(0.02, error * 2));
+        if (sloppy.length && (!simplified.length || sloppy.length < simplified.length)) simplified = sloppy;
+      }
       if (simplified.length) indices = simplified;
     }
-    for (let i = 0; i < indices.length; i += 3) {
-      const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
-      triList.push(vertices[a], vertices[a + 1], vertices[a + 2], vertices[b], vertices[b + 1], vertices[b + 2], vertices[c], vertices[c + 1], vertices[c + 2], part);
-      if (triGroupsList) triGroupsList.push(shell);
+    if (indices) {
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+        triList.push(outVerts[a], outVerts[a + 1], outVerts[a + 2], outVerts[b], outVerts[b + 1], outVerts[b + 2], outVerts[c], outVerts[c + 1], outVerts[c + 2], part);
+        if (triGroupsList) triGroupsList.push(shell);
+      }
+    } else {
+      for (let i = 0; i < triCount; i++) {
+        const o = i * 9;
+        triList.push(rawVertices[o], rawVertices[o + 1], rawVertices[o + 2], rawVertices[o + 3], rawVertices[o + 4], rawVertices[o + 5], rawVertices[o + 6], rawVertices[o + 7], rawVertices[o + 8], part);
+        if (triGroupsList) triGroupsList.push(shell);
+      }
     }
   }
   if (triList.length / 10 >= count) return scene;
   const reduced = cadParsers.finalizeScene({
     mode: scene.mode, format: scene.format, unit: scene.unit, parts: scene.parts, triList, triGroupsList, edges: scene.edges,
+    assemblyTree: scene.assemblyTree,
     note: 'Simplified preview · approximate measurements',
   });
   reduced.bounds = scene.bounds;
@@ -88,10 +177,11 @@ globalThis.onmessage = async ({ data: { body, name, formatOverride, wasmUrl, was
     else {
       const bytes = new Uint8Array(await new Response(body).arrayBuffer());
       const format = /^(igs|iges)$/.test(ext) ? 'IGES' : /^(stp|step)$/.test(ext) ? 'STEP' : '';
-      const assembly = format === 'STEP' && /\b(?:NEXT_ASSEMBLY_USAGE_OCCURRENCE|CONTEXT_DEPENDENT_SHAPE_REPRESENTATION|MAPPED_ITEM)\s*\(/i.test(new TextDecoder().decode(bytes));
-      if (format === 'IGES' || assembly) {
-        const occt = await occtimportjs({ ...(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl }), print() {}, printErr() {} });
-        scene = importBrep(occt, bytes, format);
+      if (format === 'IGES' || format === 'STEP') {
+        try {
+          const occt = await occtimportjs({ ...(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl }), print() {}, printErr() {} });
+          scene = importBrep(occt, bytes, format);
+        } catch { /* fall back to JS B-Rep parser for partial/synthetic STEP snippets */ }
       }
       scene ||= cadParsers.parseCad(bytes, name, formatOverride);
     }

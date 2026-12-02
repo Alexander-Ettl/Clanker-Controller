@@ -55,3 +55,52 @@ test('renameFolder, pinFolder, deleteFolder, setFolderProjects, and pruneDeleted
   const deleted = projectFolders.deleteFolder(pruned.folders, id);
   assert.deepEqual(deleted, []);
 });
+
+test('folders nest to any depth, refuse loops, and keep their contents when deleted', () => {
+  const existing = new Set(['p1', 'p2', 'p3']);
+  const home = projectFolders.createFolder([], 'Homework', ['p1'], existing, 1000);
+  const personal = projectFolders.createFolder(home.folders, 'Personal Projects', [], existing, 2000);
+  const subA = projectFolders.createFolder(personal.folders, 'Subfolder A', ['p2'], existing, 3000, personal.folder.id);
+  const deep = projectFolders.createFolder(subA.folders, 'Deep', ['p3'], existing, 4000, subA.folder.id);
+  assert.equal(subA.folder.parentId, personal.folder.id);
+  assert.equal(projectFolders.folderDepth(deep.folders, deep.folder.id), 3);
+
+  // A folder cannot go inside itself or one of its own descendants.
+  assert.equal(projectFolders.canMoveFolder(deep.folders, personal.folder.id, deep.folder.id), false);
+  assert.equal(projectFolders.canMoveFolder(deep.folders, personal.folder.id, personal.folder.id), false);
+  const refused = projectFolders.setFolderParent(deep.folders, personal.folder.id, deep.folder.id, 5000);
+  assert.equal(refused.find(f => f.id === personal.folder.id).parentId, null);
+
+  // Moving a subtree carries everything under it; null returns it to the top level.
+  const moved = projectFolders.setFolderParent(deep.folders, subA.folder.id, home.folder.id, 6000);
+  assert.equal(moved.find(f => f.id === subA.folder.id).parentId, home.folder.id);
+  assert.equal(moved.find(f => f.id === deep.folder.id).parentId, subA.folder.id);
+  assert.equal(projectFolders.folderDepth(moved, deep.folder.id), 3);
+  const top = projectFolders.setFolderParent(moved, subA.folder.id, null, 7000);
+  assert.equal(top.find(f => f.id === subA.folder.id).parentId, null);
+
+  // Deleting a folder lifts its subfolders and projects into its own parent.
+  const lifted = projectFolders.deleteFolder(deep.folders, subA.folder.id, 8000);
+  assert.equal(lifted.some(f => f.id === subA.folder.id), false);
+  assert.equal(lifted.find(f => f.id === deep.folder.id).parentId, personal.folder.id);
+  assert.deepEqual(lifted.find(f => f.id === personal.folder.id).projectIds, ['p2']);
+  // At the top level the projects simply become standalone again.
+  const flat = projectFolders.deleteFolder(lifted, personal.folder.id, 9000);
+  assert.equal(flat.find(f => f.id === deep.folder.id).parentId, null);
+  assert.equal(flat.some(f => f.projectIds.includes('p2')), false);
+});
+
+test('normalizeFolders repairs bad parent links: unknown parent, self, loop, and over-deep chains', () => {
+  const rec = (id, parentId) => ({ id, name: id, projectIds: [], parentId });
+  const fixed = projectFolders.normalizeFolders([rec('a', 'missing'), rec('b', 'b'), rec('c', 'd'), rec('d', 'c'), rec('e', 'a')]);
+  const parent = id => fixed.find(f => f.id === id).parentId;
+  assert.equal(parent('a'), null);
+  assert.equal(parent('b'), null);
+  assert.equal(parent('e'), 'a');
+  assert.ok(parent('c') === null || parent('d') === null, 'a two-folder loop is broken once');
+  const chain = Array.from({ length: projectFolders.MAX_DEPTH + 4 }, (_, i) => rec(`n${i}`, i ? `n${i - 1}` : null));
+  const capped = projectFolders.normalizeFolders(chain);
+  assert.ok(capped.every(f => projectFolders.folderDepth(capped, f.id) <= projectFolders.MAX_DEPTH), 'no chain deeper than MAX_DEPTH survives');
+  // Old stores without parentId still load, all at the top level.
+  assert.ok(projectFolders.normalizeFolders([{ id: 'x', name: 'Old', projectIds: ['p1'] }]).every(f => f.parentId === null));
+});

@@ -171,7 +171,7 @@ class Router {
   constructor({ getConfig = () => ({}), getBenchmarks = () => ({}), secrets = { get: async () => '' }, store = { get: () => ({}), set: () => {} }, fetchImpl = (...a) => fetch(...a), image, log = () => {}, now = () => Date.now() } = {}) { Object.assign(this,{getConfig,getBenchmarks,secrets,store,fetchImpl,image,log,now}); }
   usage() {
     const day = new Date(this.now()).toISOString().slice(0,10); let u = this.localUsage || this.store.get() || {};
-    if (u.day !== day) u = { day, neurons: 0, groq_requests: 0, groq_tokens: 0, minutes: [] };
+    if (u.day !== day) u = { day, neurons: 0, groq_requests: 0, groq_tokens: 0, minutes: [], clef_retries: 0, clef_retry_wins: 0 };
     if (u.accounting_version !== 2) {
       // Old counters were byte/flat-fee reservations, not measured usage. Preserve
       // them for inspection; retain request counts and real provider blocks.
@@ -180,7 +180,21 @@ class Router {
     }
     u.minutes = (u.minutes || []).filter(x => x.at > this.now()-60000);
     u.destination_turns ||= {};
+    u.clef_retries ||= 0;
+    u.clef_retry_wins ||= 0;
     this.localUsage=u; return u;
+  }
+  /** Scales the confidence gate when Clef spreads softmax probability mass across more than 3 candidates, while keeping uniform guesses rejected. */
+  confidenceGate(c, candidateCount) {
+    if (!Number.isFinite(c.confidence) || c.confidence <= 0) return 0;
+    const n = Math.max(1, Number(candidateCount) || 1);
+    if (n <= 3) return c.confidence;
+    return Math.min(c.confidence, Math.max(1.15 / n, (c.confidence * 3) / n));
+  }
+  /** Stops blindly escalating clef-flash to 6.3x-pricier full clef for the rest of the day once retries prove unhelpful (<25% win rate after 3+ tries). */
+  clefRetryUseful() {
+    const u = this.usage();
+    return u.clef_retries < 3 || (u.clef_retry_wins / u.clef_retries) >= .25;
   }
   recordDestination(agent) {
     if (typeof agent!=='string'||!agent||agent==='groq') return;
@@ -249,11 +263,32 @@ class Router {
     }
     if (Number.isFinite(payload.temperature)) body.temperature = payload.temperature;
     this.store.set(u);
+    const refund = () => {
+      if (tier === 'cloudflare' || tier === 'cloudflare-chat') {
+        u.neurons = Math.max(0, u.neurons - reserve);
+        lease?.settle?.(0);
+      } else if (tier === 'groq') {
+        u.groq_tokens = Math.max(0, u.groq_tokens - reserve);
+        u.groq_requests = Math.max(0, u.groq_requests - 1);
+        if (minute) {
+          const idx = u.minutes.indexOf(minute);
+          if (idx >= 0) u.minutes.splice(idx, 1);
+        }
+      }
+      this.store.set(u);
+    };
     const timeout = AbortSignal.timeout(Number.isInteger(payload.timeout_ms) ? Math.max(1000, Math.min(payload.timeout_ms, 120000)) : tier === 'cloudflare-chat' ? CF_CHAT.timeoutMs : c.timeout_ms);
-    const response = await this.fetchImpl(url,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:payload.signal ? AbortSignal.any([payload.signal, timeout]) : timeout});
+    let response;
+    try {
+      response = await this.fetchImpl(url,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:payload.signal ? AbortSignal.any([payload.signal, timeout]) : timeout});
+    } catch (error) {
+      refund();
+      throw error;
+    }
     if (tier === 'groq') this.onGroqResponse?.(response);
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.success === false) {
+      refund();
       if ((tier === 'cloudflare' || tier === 'cloudflare-chat') && (response.status === 429 || data.errors?.some(e=>e.code===3036))) u.cf_blocked = true;
       if (tier === 'groq' && response.status === 429) u.groq_blocked_until = this.now()+60000;
       this.store.set(u); throw Error(redact(`${response.status}: ${data.errors?.map(e=>`${e.code} ${e.message}`).join('; ') || data.error?.message || 'request failed'}`,[key]));
@@ -369,16 +404,25 @@ class Router {
         if(t==='cloudflare' && state.screenshot && c.screenshot) { const image=this.image && await this.image(state,c); if(!image)throw Error('Screenshot copy unavailable'); request={...payload,images:[{content_type:'image/jpeg',base64:image}]}; }
         let answer=await this.call(t,request);
         if(!validDecision(answer,options)) throw Error('Invalid routing decision');
+        const gate=t==='cloudflare'?this.confidenceGate(c,options.length):c.confidence;
+        const alreadyFullClef=t==='cloudflare' && Boolean(request.state?.screenshot || request.images?.length);
         if(t==='cloudflare')initialDecision={pick:answer.pick,confidence:answer.confidence,probabilities:answer.probabilities||{}};
-        if(answer.confidence<c.confidence && t==='cloudflare' && c.retry){ retries++; answer=await this.call(t,request,true); }
-        if(!validDecision(answer,options))throw Error('Invalid retry routing decision');
+        if(answer.confidence<gate && t==='cloudflare' && c.retry && !alreadyFullClef && this.clefRetryUseful()){
+          retries++;
+          answer=await this.call(t,request,true);
+          if(!validDecision(answer,options))throw Error('Invalid retry routing decision');
+          const u=this.usage();
+          u.clef_retries++;
+          if(answer.confidence>=gate) u.clef_retry_wins++;
+          this.store.set(u);
+        }
         semanticPick=answer.pick;
-        if(c.balance_providers && answer.confidence>=c.confidence && Number.isFinite(answer.probabilities?.[answer.pick])) {
+        if(c.balance_providers && answer.confidence>=gate && Number.isFinite(answer.probabilities?.[answer.pick])) {
           const comparable=options.filter(m=>Number.isFinite(answer.probabilities[m.id]) && answer.probabilities[m.id]>=answer.probabilities[answer.pick]-c.policy.probability_margin);
           comparable.sort((a,b)=>load(a.agent)-load(b.agent) || answer.probabilities[b.id]-answer.probabilities[a.id]);
           answer={...answer,pick:comparable[0]?.id||answer.pick};
         }
-        usedDefault=answer.confidence<c.confidence;
+        usedDefault=answer.confidence<gate;
         if(usedDefault) {
           const probabilities=answer.probabilities||{};
           const top=Math.max(0,...options.map(m=>probabilities[m.id]||0));

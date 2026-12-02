@@ -29,6 +29,7 @@ const BENIGN_CODEX_METHODS = new Set([
 const BENIGN_CODEX_ITEMS = new Set(['agent_message', 'agentMessage', 'reasoning', 'contextCompaction', 'userMessage', 'user_message', 'enteredReviewMode', 'exitedReviewMode']);
 const BENIGN_GEMINI_STEP_TYPES = new Set(['', 'text', 'model_response', 'thinking', 'thought', 'assistant', 'agent_response', 'system_message', 'user_input', 'checkpoint']);
 const BENIGN_COPILOT = new Set(['assistant.usage', 'session.idle', 'assistant.turn_start', 'assistant.turn_end', 'pending_messages.modified', 'session.title_changed', 'session.task_complete', 'session.shutdown', 'hook.start', 'hook.end', 'session.info']);
+const BENIGN_GROK = new Set(['available_commands', 'auto_compact_start', 'usage']);
 
 let ledgerPath = null;
 let wikiFilePath = null;
@@ -121,6 +122,7 @@ function inspect(agent, raw, normalized) {
   if (emptyTool) {
     const rawParams = agent === 'gemini' ? raw.step_update?.tool_info?.parameters
       : agent === 'copilot' ? raw.data?.arguments
+      : agent === 'grok' ? raw.rawInput
       : raw.message?.content?.find?.((b) => b?.type === 'tool_use' && (!emptyTool.toolId || b.id === emptyTool.toolId))?.input;
     const paramKeys = topKeys(rawParams);
     if (paramKeys.length) {
@@ -222,6 +224,14 @@ function inspect(agent, raw, normalized) {
     if ((t === 'tool.execution_start' || t === 'tool.execution_complete') && raw.data?.toolName === 'report_intent') return null;
     if (t === 'session.start' || t === 'assistant.message' || t === 'assistant.reasoning' || t === 'session.usage_info' || t === 'session.warning' || t === 'tool.execution_partial_result' || t === 'tool.shell_output') return null;
     return { kind: 'unmapped_event', signature: t, shape: shapeOf(raw.data || raw), keys: topKeys(raw.data || raw) };
+  }
+
+  if (agent === 'grok') {
+    const t = String(raw.type || '');
+    if (!t || BENIGN_GROK.has(t)) return null;
+    if (t === 'tool_call_update' && (!raw.status || raw.status === 'pending' || raw.status === 'in_progress')) return null;
+    if (t === 'thought' || t === 'text' || t === 'plan') return null;
+    return { kind: 'unmapped_event', signature: t, shape: shapeOf(raw), keys: topKeys(raw) };
   }
 
   const fallback = String(raw.type || raw.event || raw.method || 'unknown');

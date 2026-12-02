@@ -54,8 +54,8 @@ function parseCodexLive(reply, now = Date.now()) {
 
 const exhausted = (usage, now) => [usage, usage?.secondary].some((window) => window && window.remaining <= 1 && window.resetsAt * 1000 > now);
 
-async function fetchLive({ now }) {
-  const server = new CodexAppServer({ env: { ...process.env, ...accountEnv('codex') }, timeoutMs: READ_TIMEOUT_MS });
+async function fetchLive({ now, env = accountEnv('codex') }) {
+  const server = new CodexAppServer({ env: { ...process.env, ...env }, timeoutMs: READ_TIMEOUT_MS });
   server.on('error', () => {});
   try {
     return parseCodexLive(await server.request('account/rateLimits/read', null), now);
@@ -90,4 +90,4 @@ async function readCodexLiveUsage({ read = fetchLive, now = Date.now(), force = 
 
 const resetCodexLiveCache = () => { cached = null; inflight = null; };
 
-module.exports = { readCodexLiveUsage, parseCodexLive, resetCodexLiveCache };
+module.exports = { readCodexLiveUsage, parseCodexLive, resetCodexLiveCache, fetchLive };

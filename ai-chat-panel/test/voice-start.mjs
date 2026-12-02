@@ -99,12 +99,13 @@ try {
   await page.clock.resume();
   await page.waitForTimeout(240);
   const quiet = (await bars()).map(bar => bar.h);
+  await shot('2c-silence');
   assert.ok((await bars()).every(bar => bar.rot === 0 && bar.inlineHeight === ''), 'every bar is upright via transform only once the shutter has opened');
   assert.ok(Math.max(...quiet) < 5, 'in silence the bars rest as dots once the handover is done');
-  await send({ type: 'micVolume', rms: 0.06, peak: 0.3, level: 0.7 });
-  await page.waitForTimeout(120);
-  await send({ type: 'micVolume', rms: 0.06, peak: 0.3, level: 0.7 });
-  await page.waitForTimeout(60);
+  for (const lvl of [0.85, 0.9, 0.2, 0.1, 0.75, 0.95]) {
+    await send({ type: 'micVolume', rms: 0.06, peak: 0.3, level: lvl });
+    await page.waitForTimeout(45);
+  }
   const loud = await bars();
   await shot('3-recording');
   assert.ok(Math.max(...loud.map(bar => bar.h)) > 12, 'speech raises the bars');

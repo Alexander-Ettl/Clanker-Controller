@@ -8,6 +8,7 @@ const providers = require('./providers');
 const { ToolOutputStore } = require('./tool-output-store');
 const { renderTranscript } = require('./chat-transcript');
 const { readStored } = require('./work-context');
+const { findHistoryMatch, normalize } = require('./chat-find');
 
 /** @typedef {import('../types/chat').Chat} Chat */
 /** @typedef {import('../types/chat').ChatMessage} ChatMessage */
@@ -17,6 +18,7 @@ const { readStored } = require('./work-context');
 /** @typedef {{ chat: Chat, promise?: Promise<void>, error?: unknown }} ChatWrite */
 /** @typedef {{ count: number, first: ChatMessage | undefined, last: ChatMessage | undefined, at: number, bytes: Buffer }} SettledHead */
 /** @typedef {{ stamp: string, summary: ChatSummary, files: string[] }} CachedSummary */
+/** @typedef {{ stamp: string, id: string, messages: Array<{ role: 'user' | 'assistant', agent: string | null, text: string }> }} CachedSearchMessages */
 
 /** @param {unknown} error @returns {string | undefined} */
 const codeOf = (error) => (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : undefined);
@@ -269,6 +271,8 @@ class ChatStore {
     this.outputs = new ToolOutputStore(this.dir);
     /** @type {Map<string, CachedSummary>} */
     this.summaries = new Map(); // metadata only; never retain full transcripts or tool output
+    /** @type {Map<string, CachedSearchMessages>} */
+    this.searchCache = new Map(); // lightweight user/assistant text only (no tool outputs), keyed by snapshot file
     /** @type {Map<string, string>} */
     this.transcripts = new Map(); // chat id -> hash of the transcript last written, so an unchanged chat is not rewritten
     // The summaries are also kept on disk, keyed by each snapshot's stamp. Without it the first listing after a restart parsed every
@@ -539,9 +543,10 @@ class ChatStore {
     }
   }
 
-  /** Releases regenerable in-memory buffers (settled heads and tool-output cache) under memory pressure. */
+  /** Releases regenerable in-memory buffers (settled heads, search text cache and tool-output cache) under memory pressure. */
   trimMemory() {
     this.heads.clear();
+    this.searchCache.clear();
     this.outputs.clearCache();
   }
 
@@ -589,6 +594,7 @@ class ChatStore {
     const files = [...new Set(messages.filter(message => message.role === 'tool' && typeof message.event?.file === 'string').map(message => String(message.event?.file)).reverse())];
     const cached = { stamp, summary, files };
     this.summaries.set(file, cached);
+    this.searchCache.delete(file);
     this.indexDirty = true;
     return cached;
   }
@@ -622,6 +628,71 @@ class ChatStore {
     }).filter(/** @template T @param {T | null} entry @returns {entry is T} */ (entry) => entry !== null).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     this.scheduleIndex();
     return listed;
+  }
+
+  /**
+   * Searches every saved chat's user prompts and AI replies ONLY (never tool calls/outputs or thoughts) for `query`.
+   * Returns a map from chat id to `{ role, agent, snippet, matchCount }`.
+   * @param {string} query
+   * @param {{ liveChats?: Map<string, Chat> | null, signal?: AbortSignal | null }} [options]
+   * @returns {Promise<Map<string, { role: 'user' | 'assistant', agent: string | null, snippet: string, matchCount: number }>>}
+   */
+  async searchMessages(query, { liveChats = null, signal = null } = {}) {
+    /** @type {Map<string, { role: 'user' | 'assistant', agent: string | null, snippet: string, matchCount: number }>} */
+    const results = new Map();
+    const needle = normalize(query).trim();
+    if (!needle) return results;
+    const checkedIds = new Set();
+    if (liveChats) {
+      for (const [id, chat] of liveChats) {
+        if (signal?.aborted) return results;
+        checkedIds.add(id);
+        const hit = findHistoryMatch(chat?.messages || [], needle);
+        if (hit) results.set(id, hit);
+      }
+    }
+    if (!fs.existsSync(this.dir)) return results;
+    const live = fs.readdirSync(this.dir).filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, ''));
+    const names = [...new Set([...live, ...(this.recovery?.list() || [])])];
+    const present = new Set(names.map(name => path.join(this.dir, name)));
+    for (const file of this.searchCache.keys()) if (!present.has(file)) this.searchCache.delete(file);
+    const BATCH = 16;
+    for (let i = 0; i < names.length; i += BATCH) {
+      if (signal?.aborted) return results;
+      const chunk = names.slice(i, i + BATCH);
+      await Promise.all(chunk.map(async (name) => {
+        if (signal?.aborted) return;
+        const file = path.join(this.dir, name);
+        if (this.recovery?.deleted(file)) return;
+        try {
+          const stamp = snapshotStamp(file);
+          let entry = this.searchCache.get(file);
+          if (entry && checkedIds.has(entry.id)) return;
+          if (!entry || entry.stamp !== stamp) {
+            const loaded = await this.readSnapshotAsync(file);
+            if (!loaded?.chat || signal?.aborted) return;
+            /** @type {Array<{ role: 'user' | 'assistant', agent: string | null, text: string }>} */
+            const slim = [];
+            for (const m of loaded.chat.messages || []) {
+              if (!m || m.compact) continue;
+              if ((m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim()) {
+                slim.push({ role: m.role === 'user' ? 'user' : 'assistant', agent: m.agent || null, text: m.text });
+              }
+            }
+            entry = { stamp: snapshotStamp(file), id: loaded.chat.id, messages: slim };
+            if (this.searchCache.size >= 600) {
+              const oldest = this.searchCache.keys().next().value;
+              if (oldest) this.searchCache.delete(oldest);
+            }
+            this.searchCache.set(file, entry);
+          }
+          if (checkedIds.has(entry.id)) return;
+          const hit = findHistoryMatch(entry.messages, needle);
+          if (hit) results.set(entry.id, hit);
+        } catch { /* skip unreadable snapshot */ }
+      }));
+    }
+    return results;
   }
 
   /** @param {string} id @returns {Chat | null} */
@@ -713,6 +784,7 @@ class ChatStore {
     if (exists) this.recovery?.delete(file);
     for (const target of [file, file + '.bak', this.transcriptFile(id)]) if (fs.existsSync(target)) fs.unlinkSync(target);
     this.summaries.delete(file);
+    this.searchCache.delete(file);
     this.transcripts.delete(id);
     this.paths.delete(id);
     this.stamps.delete(file);

@@ -24,11 +24,12 @@ const cursor = () => ({
 });
 
 test('the built-in providers are registered, valid and in a stable order', () => {
-  assert.deepEqual(providers.ids(), ['claude', 'codex', 'gemini', 'copilot']);
+  assert.deepEqual(providers.ids(), ['claude', 'codex', 'gemini', 'copilot', 'grok']);
   for (const provider of providers.all()) assert.deepEqual(providers.validate(provider), [], provider.id);
   assert.equal(providers.get('gemini').accountName, 'Gemini / Antigravity');
   assert.equal(providers.get('claude').accountName, 'Claude Code'); // defaults to the name
   assert.equal(providers.get('copilot').optional, true);
+  assert.equal(providers.get('grok').optional, true);
   assert.equal(providers.get('codex').updateArgs[0], 'update');
 });
 
@@ -40,7 +41,7 @@ test('a descriptor missing pieces is refused with every problem named', () => {
 test('a provider registered at run time flows through locating, sign-in, model discovery, the picker and the webview data', async () => {
   providers.register(cursor());
   try {
-    assert.deepEqual(providers.ids(), ['claude', 'codex', 'gemini', 'copilot', 'cursor']);
+    assert.deepEqual(providers.ids(), ['claude', 'codex', 'gemini', 'copilot', 'grok', 'cursor']);
     assert.match(candidates('cursor')[0], process.platform === 'win32' ? /cursor-agent\.exe$/ : /cursor-agent$/);
     assert.deepEqual(candidates('nothing-registered'), []);
 
@@ -65,7 +66,7 @@ test('a provider registered at run time flows through locating, sign-in, model d
     providers.unregister('cursor');
     setModelCatalog([]);
   }
-  assert.deepEqual(providers.ids(), ['claude', 'codex', 'gemini', 'copilot']);
+  assert.deepEqual(providers.ids(), ['claude', 'codex', 'gemini', 'copilot', 'grok']);
 });
 
 test('copilot descriptor builds commands and normalizes events', async () => {

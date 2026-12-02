@@ -22,16 +22,17 @@ try {
   assert.equal(await page.locator('#planBtn').getAttribute('aria-pressed'), 'true', 'Shift+Tab turns Plan Mode on');
   assert.equal(await page.locator('.composer').evaluate(el => el.classList.contains('is-plan')), true);
 
-  // 2. Render a realistic turn with: running shell Background button, sandboxed MCP App UI, Plan review bar, and per-hunk diff drawer.
+  // 2. Render a realistic turn with: running shell, sandboxed MCP App UI, Plan review bar, and per-hunk diff drawer.
   await send({ type: 'userMessage', text: 'Plan the auth refactor and check the config', at: '2026-03-02T08:00:00.000Z' });
   await send({ type: 'routing', agentId: 'claude', modelLabel: 'Sonnet 4.6' });
 
-  // Running shell tool with Background button + Ctrl+B support.
+  // Running shell tool with Ctrl+B support.
   await send({ type: 'tool_start', toolId: 't-shell', name: 'Bash', command: 'npm run watch:tests', done: false });
-  const bgBtn = page.locator('.tool-card.tool-shell.is-running .tool-bg-btn');
-  await bgBtn.waitFor({ state: 'visible' });
-  await bgBtn.click();
-  assert.ok((await sent()).some(m => m.type === 'backgroundShellTool' && m.command === 'npm run watch:tests'), 'Background button offloads shell command');
+  await page.locator('.tool-card.tool-shell.is-running').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.tool-card.tool-shell.is-running .tool-bg-btn').count(), 0, 'no Background button on running shell cards');
+  await page.keyboard.press('Control+b');
+  assert.ok((await sent()).some(m => m.type === 'backgroundShellTool' && m.command === 'npm run watch:tests'), 'Ctrl+B still offloads shell command');
+  await send({ type: 'tool_end', toolId: 't-shell', output: '' });
 
   // Sandboxed MCP App UI card (SEP-1865)
   const mcpPayload = JSON.stringify({

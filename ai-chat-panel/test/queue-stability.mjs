@@ -34,8 +34,7 @@ export async function queueStability(page) {
   await page.evaluate(() => window.queueObserver.disconnect());
   const input = page.locator('#promptInput');
   await input.fill('Unsent composer draft');
-  await page.locator('[data-id="agenda"]').hover();
-  await page.locator('[data-id="agenda"]').getByRole('button', { name: 'Move back into the composer' }).click();
+  await page.locator('[data-id="agenda"] .turn-queue-text').dblclick();
   for (let i = 0; i < 5; i++) {
     await input.fill(`Create an agenda, revision ${i}`);
     const edit = await page.evaluate(() => window.sent.findLast(item => item.type === 'editQueuedTurn'));
@@ -52,15 +51,14 @@ export async function queueStability(page) {
   Object.assign(turns[0], finished.turn, { editing: false });
   await send({ type: 'turnQueue', chatId: 'queue-stability', turns, paused: true });
   // Updating an existing row must preserve both the row and its buttons, while callbacks use the latest snapshot.
-  await page.evaluate(() => { window.translateEdit = document.querySelector('[data-id="translate"] button[aria-label="Move back into the composer"]'); });
+  await page.evaluate(() => { window.translateSend = document.querySelector('[data-id="translate"] button[aria-label="Send Now"]'); });
   turns[1].text = 'Updated by another window';
   turns[1].modelId = 'auto';
   turns[1].files = [{ path: '/attachments/review.txt', name: 'review.txt', mime: 'text/plain' }];
   await send({ type: 'turnQueue', chatId: 'queue-stability', turns: structuredClone(turns), paused: true });
-  assert.equal(await page.evaluate(() => window.translateEdit === document.querySelector('[data-id="translate"] button[aria-label="Move back into the composer"]')), true);
+  assert.equal(await page.evaluate(() => window.translateSend === document.querySelector('[data-id="translate"] button[aria-label="Send Now"]')), true);
   assert.equal(await page.locator('[data-id="translate"] .turn-queue-files').textContent(), '1 file');
-  await page.locator('[data-id="translate"]').hover();
-  await page.locator('[data-id="translate"]').getByRole('button', { name: 'Move back into the composer' }).click();
+  await page.locator('[data-id="translate"] .turn-queue-text').dblclick();
   assert.equal(await input.inputValue(), 'Updated by another window');
   await input.press('Enter');
   const task = { id: 'scheduled', chatId: 'queue-stability', model: 'claude', prompt: 'A scheduled follow-up', status: 'pending', dispatchTrigger: 'quota-reset', attachments: [] };
@@ -91,8 +89,8 @@ export async function queueStability(page) {
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(() => window.queueRestarts), restarts, 'finishing a drag must not restart entrance animations');
   // Deleting a row after a snapshot replacement must act on the current item by ID.
-  await page.locator('[data-id="verify"]').hover();
-  await page.locator('[data-id="verify"]').getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.locator('[data-id="verify"] .turn-queue-text').click({ button: 'right' });
+  await page.locator('.image-context-menu [data-action="delete"]').click();
   assert.equal(await page.locator('[data-id="verify"]').count(), 0);
   await send({ type: 'schedulerQueue', queue: [] });
   const many = [...turns, ...Array.from({ length: 8 }, (_, i) => ({ id: 'extra-' + i, text: 'Additional queued task ' + i, modelId: 'auto', files: [], attachments: [] }))];
@@ -106,22 +104,21 @@ export async function queueStability(page) {
   const ids = await order();
   assert.deepEqual(await numbers(), ids.map((_, i) => `#${i + 1}`), 'rows show their place in the send order');
   const rows = page.locator('.turn-queue-item');
-  assert.equal(await rows.first().locator('.is-up').isVisible(), false, 'the first row cannot go up');
-  assert.equal(await rows.last().locator('.is-down').isVisible(), false, 'the last row cannot go down');
-  assert.equal(await rows.nth(1).locator('.is-up').isVisible() && await rows.nth(1).locator('.is-down').isVisible(), true);
-  assert.deepEqual(await rows.first().locator('.turn-queue-actions button').evaluateAll(b => b.map(x => x.getAttribute('aria-label'))), ['Delete', 'Move back into the composer', 'Send Now'], 'send sits at the right edge, then edit, then delete');
+  assert.deepEqual(await rows.first().locator('.turn-queue-actions button').evaluateAll(b => b.map(x => x.getAttribute('aria-label'))), ['Send Now'], 'Send is the only control on the row; move, delete and the rest live in the right-click menu');
+  const sendRight = await rows.first().evaluate(row => {
+    const send = row.querySelector('.turn-queue-actions button').getBoundingClientRect(), model = row.querySelector('.model-pill').getBoundingClientRect();
+    return { visible: getComputedStyle(row.querySelector('.turn-queue-actions')).opacity === '1', afterModel: send.left >= model.right - 1 };
+  });
+  assert.deepEqual(sendRight, { visible: true, afterModel: true }, 'Send is always visible, right of the model');
   assert.equal(await rows.first().locator('.turn-queue-files img').count(), 0);
   const heights = await rows.evaluateAll(list => new Set(list.map(row => Math.round(row.getBoundingClientRect().height))).size);
   assert.equal(heights, 1, 'every prompt is the same two-line height');
-  await rows.nth(1).hover();
-  await rows.nth(1).locator('.is-up').click();
-  await page.waitForTimeout(500);
-  assert.deepEqual(await order(), [ids[1], ids[0], ...ids.slice(2)], 'the up arrow moves a prompt one place earlier');
+  const menuMove = async (row, action) => { await row.locator('.turn-queue-text').click({ button: 'right' }); await page.locator(`.image-context-menu [data-action="${action}"]`).click(); await page.waitForTimeout(500); };
+  await menuMove(rows.nth(1), 'moveUp');
+  assert.deepEqual(await order(), [ids[1], ids[0], ...ids.slice(2)], 'Move up in the menu moves a prompt one place earlier');
   assert.deepEqual(await page.evaluate(() => window.sent.findLast(item => item.type === 'reorderQueuedTurns').ids.slice(0, 2)), [ids[1], ids[0]]);
-  await rows.first().hover();
-  await rows.first().locator('.is-down').click();
-  await page.waitForTimeout(500);
-  assert.deepEqual(await order(), ids, 'the down arrow moves it back');
+  await menuMove(rows.first(), 'moveDown');
+  assert.deepEqual(await order(), ids, 'Move down puts it back');
   assert.deepEqual(await numbers(), ids.map((_, i) => `#${i + 1}`));
   // Finish with the same two-row dock as the attached screenshot, settled after its single entrance animation.
   await send({ type: 'turnQueue', chatId: 'queue-stability', turns: turns.slice(0, 2), paused: false });

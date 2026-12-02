@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { discoverSkills, parseSkillFrontmatter } = require('../lib/skills-catalog.js');
+const { discoverSkills, parseSkillFrontmatter, resolveAttachedSkillNotes } = require('../lib/skills-catalog.js');
 
 function writeSkill(root, name, content) {
   const dir = path.join(root, name);
@@ -183,6 +183,78 @@ test('discoverSkills resolves authors from frontmatter, LICENSE fallback, and bu
     assert.equal(byName.get('imagegen').author, 'OpenAI');
     assert.equal(byName.get('agy-customizations').author, 'Google Antigravity');
     assert.equal(byName.get('clanker-load-agent').author, 'Clanker Controller');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('discoverSkills scans enabled Claude and Codex plugins and skips disabled/unenabled cache entries', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-skills-plugins-'));
+  try {
+    const home = path.join(tmp, 'home');
+    const claudePluginDir = path.join(home, '.claude', 'plugins', 'cache', 'earthtojake', 'text-to-cad', '0.11.21');
+    const codexOldDir = path.join(home, '.codex', 'plugins', 'cache', 'earthtojake', 'text-to-cad', '0.10.0');
+    const codexNewDir = path.join(home, '.codex', 'plugins', 'cache', 'earthtojake', 'text-to-cad', '0.11.21');
+    const codexDisabledDir = path.join(home, '.codex', 'plugins', 'cache', 'openai-curated-remote', 'unused-pack', '0.1.0');
+    const codexBuiltinDir = path.join(home, '.codex', 'plugins', 'cache', 'openai-primary-runtime', 'pdf', '26.1123.11515');
+
+    writeSkill(path.join(claudePluginDir, 'skills'), 'cad', '---\nname: cad\ndescription: 3D CAD modeling.\n---\n');
+    writeSkill(path.join(claudePluginDir, 'skills'), 'fea', '---\nname: fea\ndescription: Structural FEA.\n---\n');
+    writeSkill(path.join(codexOldDir, 'skills'), 'cad', '---\nname: cad\ndescription: Old version.\n---\n');
+    writeSkill(path.join(codexNewDir, 'skills'), 'cad', '---\nname: cad\ndescription: 3D CAD modeling.\n---\n');
+    writeSkill(path.join(codexNewDir, 'skills'), 'print3d', '---\nname: print3d\ndescription: 3D printing prep.\n---\n');
+    writeSkill(path.join(codexDisabledDir, 'skills'), 'never-shown', '---\nname: never-shown\ndescription: Cached but disabled.\n---\n');
+    writeSkill(path.join(codexBuiltinDir, 'skills'), 'pdf', '---\nname: pdf\ndescription: PDF tools.\n---\n');
+
+    fs.mkdirSync(path.join(home, '.claude', 'plugins'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({
+      enabledPlugins: { 'text-to-cad@earthtojake': true, 'disabled@other': false },
+    }), 'utf8');
+    fs.writeFileSync(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({
+      version: 2,
+      plugins: {
+        'text-to-cad@earthtojake': [{ scope: 'user', installPath: claudePluginDir, version: '0.11.21' }],
+      },
+    }), 'utf8');
+
+    fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.codex', 'config.toml'), [
+      '[plugins."text-to-cad@earthtojake"]',
+      'enabled = true',
+      '',
+      '[plugins."pdf@openai-primary-runtime"]',
+      'enabled = true',
+      '',
+      '[plugins."unused-pack@openai-curated-remote"]',
+      'enabled = false',
+    ].join('\n'), 'utf8');
+
+    const { skills } = discoverSkills({ home, env: {}, bundledDir: path.join(tmp, 'empty') });
+    const byName = new Map(skills.map((s) => [s.name, s]));
+
+    assert.equal(byName.has('never-shown'), false, 'disabled cached Codex plugin must not appear');
+    assert.deepEqual(byName.get('cad').providers, ['claude', 'codex']);
+    assert.equal(byName.get('cad').origin, 'user');
+    assert.equal(byName.get('cad').plugin, 'text-to-cad@earthtojake');
+    assert.deepEqual(byName.get('fea').providers, ['claude']);
+    assert.deepEqual(byName.get('print3d').providers, ['codex']);
+    assert.ok(byName.get('print3d').file.includes('0.11.21'), 'picks latest Codex plugin version');
+    assert.equal(byName.get('pdf').origin, 'builtin');
+
+    // Cross-agent attached skill resolution:
+    // - Gemini does not have text-to-cad natively -> receives exact SKILL.md path.
+    const forGemini = resolveAttachedSkillNotes('use skill cad\nuse skill print3d\n\nBuild a bracket', 'gemini', { home, env: {}, bundledDir: path.join(tmp, 'empty') });
+    assert.ok(forGemini.includes('Attached skill "cad":'), 'injects cad path for Gemini');
+    assert.ok(forGemini.includes('Attached skill "print3d":'), 'injects print3d path for Gemini');
+    assert.ok(forGemini.includes('SKILL.md'));
+    // - Codex has cad and print3d natively -> no redundant note injected.
+    const forCodex = resolveAttachedSkillNotes('use skill cad\nuse skill print3d\n\nBuild a bracket', 'codex', { home, env: {}, bundledDir: path.join(tmp, 'empty') });
+    assert.equal(forCodex, '');
+    // - Codex running Claude-only fea -> receives exact SKILL.md path.
+    const feaForCodex = resolveAttachedSkillNotes('use skill fea\n\nCheck stress', 'codex', { home, env: {}, bundledDir: path.join(tmp, 'empty') });
+    assert.ok(feaForCodex.includes(path.join(claudePluginDir, 'skills', 'fea', 'SKILL.md')));
+    // - Normal prompt without skill chip -> empty string.
+    assert.equal(resolveAttachedSkillNotes('Just a normal prompt', 'gemini', { home, env: {}, bundledDir: path.join(tmp, 'empty') }), '');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -45,7 +45,16 @@ function textAfterLastTool(reply, messages) {
 }
 
 /** Players tried in order for the chime on Linux: PulseAudio/PipeWire's own first, ffplay (ffmpeg is already required for dictation) last. */
-const LINUX_PLAYERS = (file) => [['paplay', [file]], ['pw-play', [file]], ['ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', file]]];
+const LINUX_PLAYERS = (file, volume = 1) => {
+  const v = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
+  const paVol = Math.round(v * 65536);
+  const ffVol = Math.round(v * 100);
+  return [
+    ['paplay', [`--volume=${paVol}`, file]],
+    ['pw-play', [`--volume=${v.toFixed(2)}`, file]],
+    ['ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', '-volume', String(ffVol), file]],
+  ];
+};
 const LINUX_FALLBACK_SOUND = '/usr/share/sounds/freedesktop/stereo/complete.oga';
 
 /** Runs the first command that exists; `spawnImpl` reports a missing one as an 'error' event. */
@@ -60,7 +69,7 @@ function playFirst(candidates, spawnImpl) {
   } catch { playFirst(rest, spawnImpl); }
 }
 
-function notifyLinux({ toast, chime, appName, spawnImpl, existsImpl }) {
+function notifyLinux({ toast, chime, volume = 1, appName, spawnImpl, existsImpl }) {
   if (toast) {
     const title = `${NAMES[toast.agent] || 'Your AI'} replied${toast.chatTitle ? ` · ${toast.chatTitle}` : ''}`;
     try {
@@ -69,16 +78,17 @@ function notifyLinux({ toast, chime, appName, spawnImpl, existsImpl }) {
       child.unref?.();
     } catch { /* no notification daemon is fine */ }
   }
-  if (chime) playFirst(LINUX_PLAYERS([SOUND, LINUX_FALLBACK_SOUND].find((file) => existsImpl(file)) || SOUND), spawnImpl);
+  if (chime && volume > 0) playFirst(LINUX_PLAYERS([SOUND, LINUX_FALLBACK_SOUND].find((file) => existsImpl(file)) || SOUND, volume), spawnImpl);
 }
 
 /** Fire and forget; never throws. `toast` is { agent, text, chatTitle } or null; `chime: false` makes it a silent toast (or nothing). */
-function notifyReply({ toast = null, appName = '', chime = true, platform = process.platform, spawnImpl = spawn, existsImpl = require('node:fs').existsSync } = {}) {
-  if (process.env.NO_CHIME === '1' || process.env.AI_CHAT_PANEL_COMPACT === '1') chime = false;
+function notifyReply({ toast = null, appName = '', chime = true, volume = 1, platform = process.platform, spawnImpl = spawn, existsImpl = require('node:fs').existsSync } = {}) {
+  const vol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
+  if (process.env.NO_CHIME === '1' || process.env.AI_CHAT_PANEL_COMPACT === '1' || vol <= 0) chime = false;
   if (!chime && !toast) return;
-  if (platform === 'linux') { notifyLinux({ toast, chime, appName, spawnImpl, existsImpl }); return; }
+  if (platform === 'linux') { notifyLinux({ toast, chime, volume: vol, appName, spawnImpl, existsImpl }); return; }
   if (platform !== 'win32') return;
-  const env = { ...process.env, CHAT_SOUND: chime ? SOUND : '', CHAT_APP_NAME: appName, CHAT_TOAST_ICON: TOAST_ICON };
+  const env = { ...process.env, CHAT_SOUND: chime ? SOUND : '', CHAT_SOUND_VOLUME: vol.toFixed(2), CHAT_APP_NAME: appName, CHAT_TOAST_ICON: TOAST_ICON };
   if (toast) {
     env.CHAT_TOAST_TITLE = `${NAMES[toast.agent] || 'Your AI'} replied${toast.chatTitle ? ` · ${toast.chatTitle}` : ''}`;
     env.CHAT_TOAST_BODY = firstSentence(toast.text) || 'Your response is ready.';

@@ -23,7 +23,7 @@ const HEARTBEAT_MS = 5000;
 const NEVER_STARTED_MS = 30000;
 const WAIT_SECONDS = 540; // under the 10 minutes a shell tool usually allows
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
-const AGENTS = ['claude', 'codex', 'gemini', 'copilot'];
+const AGENTS = ['claude', 'codex', 'gemini', 'copilot', 'grok'];
 const VENDOR_TARGET = new RegExp(`^(${AGENTS.join('|')})(?::(.*))?$`, 'i');
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 const now = () => new Date().toISOString();

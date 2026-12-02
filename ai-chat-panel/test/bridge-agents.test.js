@@ -23,14 +23,19 @@ test('bridge viewer isolates chats, tracks model and detached completion, and re
     assert.equal(events[1].status, 'background');
     viewer.poll(cwd);
     assert.equal(events.length, 2, 'polls do not duplicate events');
+    fs.writeFileSync(path.join(job.dir, 'result.md'), '# Findings\n\nVerified **all sources** cleanly.\n');
     fs.writeFileSync(path.join(job.dir, 'status.json'), JSON.stringify({ id: job.id, state: 'done', resultFile: 'result.md' }));
     viewer.poll(cwd);
     assert.equal(viewer.active, false);
     assert.equal(events[2].status, 'completed');
-    assert.match(events[3].event.text, /result\.md/);
+    assert.equal(events[3].type, 'subagent_end');
+    assert.equal(events[3].error, false);
+    assert.match(events[3].output, /Verified \*\*all sources\*\* cleanly\./);
     const restored = [];
     new BridgeAgents('chat-a', e => restored.push(e), { home }).poll(cwd);
     assert.equal(restored[1].status, 'completed');
+    assert.equal(restored[2].type, 'subagent_end');
+    assert.match(restored[2].output, /Verified \*\*all sources\*\* cleanly\./);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -83,5 +88,44 @@ test('the Copilot bridge viewer streams tool activity once and restores split JS
     const count = events.length;
     viewer.poll(cwd);
     assert.equal(events.length, count);
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('the bridge viewer streams Claude and Gemini log.jsonl steps and renders result.md content', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-steps-'));
+  try {
+    const home = path.join(cwd, 'home');
+    const claudeJob = await start({ cwd, from: 'chat-a', to: 'claude:claude-opus-5-5', task: 'claude-review', prompt: 'Review architecture' }, { inline: true, catalog: [], home });
+    fs.writeFileSync(path.join(claudeJob.dir, 'log.jsonl'), [
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Checking the layout files first.' }] } }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: path.join(cwd, 'src', 'app.js') } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'console.log("ok");' }] } }),
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(claudeJob.dir, 'result.md'), '## Review\n\nLooks clean.\n');
+    fs.writeFileSync(path.join(claudeJob.dir, 'status.json'), JSON.stringify({ id: claudeJob.id, state: 'done', resultFile: 'result.md' }));
+
+    const geminiJob = await start({ cwd, from: 'chat-a', to: 'gemini:gemini-4-neon-high', task: 'gemini-review', prompt: 'Check styles' }, { inline: true, catalog: [], home });
+    fs.writeFileSync(path.join(geminiJob.dir, 'log.jsonl'), [
+      JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: path.join(cwd, 'style.css') } } } }),
+      JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', duration_seconds: 1.5, tool_info: { name: 'read_file', output: '120 lines' } } }),
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(geminiJob.dir, 'result.md'), 'Styles verified.\n');
+    fs.writeFileSync(path.join(geminiJob.dir, 'status.json'), JSON.stringify({ id: geminiJob.id, state: 'done', resultFile: 'result.md' }));
+
+    const events = [];
+    const viewer = new BridgeAgents('chat-a', (e) => events.push(e), { home });
+    viewer.poll(cwd);
+
+    const claudeEvents = events.filter((e) => e.id === `bridge:${claudeJob.dir}`);
+    assert.equal(claudeEvents.filter((e) => e.event?.type === 'thought').length, 1);
+    assert.equal(claudeEvents.find((e) => e.event?.type === 'tool_start')?.event.file, path.join('src', 'app.js'));
+    assert.equal(claudeEvents.find((e) => e.event?.type === 'tool_end')?.event.output, 'console.log("ok");');
+    assert.equal(claudeEvents.find((e) => e.type === 'subagent_end')?.output, '## Review\n\nLooks clean.');
+
+    const geminiEvents = events.filter((e) => e.id === `bridge:${geminiJob.dir}`);
+    assert.equal(geminiEvents.find((e) => e.event?.type === 'tool_start')?.event.command, 'style.css');
+    assert.equal(geminiEvents.find((e) => e.event?.type === 'tool_end')?.event.output, '120 lines');
+    assert.equal(geminiEvents.find((e) => e.event?.type === 'tool_end')?.event.durationMs, 1500);
+    assert.equal(geminiEvents.find((e) => e.type === 'subagent_end')?.output, 'Styles verified.');
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });

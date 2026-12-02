@@ -165,8 +165,7 @@ try {
   await prompt.press('Enter');
   const queued = await page.evaluate(() => window.sent.findLast(msg => msg.type === 'queueTurn').turn);
   assert.equal(queued.text, 'use skill ship-check');
-  await page.locator('.turn-queue-item').first().hover();
-  await page.getByRole('button', { name: 'Move back into the composer' }).click();
+  await page.locator('.turn-queue-item').first().locator('.turn-queue-text').dblclick();
   assert.equal(await chips.locator('.attachment-name').textContent(), 'ship-check');
   assert.equal(await prompt.inputValue(), '');
   await prompt.press('Enter');
@@ -187,7 +186,7 @@ try {
   assert.ok(await page.evaluate(() => window.sent.some((m) => m.type === 'toggleFavoriteSkill' && m.name === 'anki-deck-builder')));
   await page.locator('.cs-skill-row[data-skill="anki-deck-builder"] .cs-skill-icon-btn').click();
   await page.locator('.cs-skill-icon-tray').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('.cs-skill-preset-btn').count(), 24, '24 preset icons available');
+  assert.equal(await page.locator('.cs-skill-preset-btn').count(), 48, '48 preset icons available');
   await page.screenshot({ path: path.join(outDir, '02-skills-browser-icon-picker.png') });
   await page.locator('.cs-skill-ai-btn').click();
   assert.ok(await page.evaluate(() => window.sent.some((m) => m.type === 'generateSkillIcon' && m.name === 'anki-deck-builder')));

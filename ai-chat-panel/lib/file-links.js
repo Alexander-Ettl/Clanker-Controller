@@ -13,9 +13,11 @@ const lists = new Map();
 const deepLists = new Map();
 const DEEP_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target']);
 
-/** Fallback project walk that includes build/output folders (out/, dist/, build/) skipped by the @-mention picker. */
+/** Fallback project walk that includes build/output folders (out/, dist/, build/) and symlinks skipped by the @-mention picker. */
 async function allProjectEntries(root, limit = LIST_LIMIT) {
   const files = [], dirs = [], pending = [''];
+  const visitedDirs = new Set();
+  try { visitedDirs.add(await fs.promises.realpath(root)); } catch {}
   while (pending.length && files.length + dirs.length < limit) {
     const relative = pending.pop();
     try {
@@ -24,10 +26,24 @@ async function allProjectEntries(root, limit = LIST_LIMIT) {
         if (DEEP_SKIP.has(entry.name)) continue;
         const target = path.join(relative, entry.name);
         const posix = target.split(path.sep).join('/');
-        if (entry.isDirectory()) {
+        let isDir = entry.isDirectory();
+        let isFile = entry.isFile();
+        if (!isDir && !isFile && entry.isSymbolicLink()) {
+          try {
+            const full = path.join(root, target);
+            const st = await fs.promises.stat(full);
+            if (st.isDirectory()) {
+              const real = await fs.promises.realpath(full);
+              if (!visitedDirs.has(real)) { visitedDirs.add(real); isDir = true; }
+            } else if (st.isFile()) {
+              isFile = true;
+            }
+          } catch { /* broken symlink */ }
+        }
+        if (isDir) {
           dirs.push(posix);
           pending.push(target);
-        } else if (entry.isFile()) {
+        } else if (isFile) {
           files.push(posix);
         }
         if (files.length + dirs.length >= limit) break;
@@ -67,17 +83,22 @@ function clean(ref) {
  * for a file whose path ends with `ref`; of several, the most recently changed wins (the file the agent just wrote).
  * Returns null when nothing matches.
  */
-async function resolveFileRef(ref, root, { list = projectFiles, exists = fs.existsSync, mtime = (file) => fs.statSync(file).mtimeMs } = {}) {
+function normalizeHit(file) {
+  const norm = path.normalize(file);
+  return norm.length > 1 && !/^[a-zA-Z]:[\\/]$/.test(norm) ? norm.replace(/[\\/]+$/, '') : norm;
+}
+
+async function resolveSingleFileRef(ref, root, { list = projectFiles, exists = fs.existsSync, mtime = (file) => fs.statSync(file).mtimeMs } = {}) {
   const target = clean(ref);
   if (!target) return null;
-  if (path.isAbsolute(target)) return exists(target) ? path.normalize(target) : null;
+  if (path.isAbsolute(target)) return exists(target) ? normalizeHit(target) : null;
   const normalized = process.platform !== 'win32' ? target.replaceAll('\\', '/') : target;
   if (root) {
     const direct = path.join(root, normalized);
-    if (exists(direct)) return path.normalize(direct);
+    if (exists(direct)) return normalizeHit(direct);
   }
   // Recover POSIX absolute paths whose leading '/' was omitted (e.g. "home/user/project/file.html").
-  if (process.platform !== 'win32' && !normalized.startsWith('.') && exists('/' + normalized)) return path.normalize('/' + normalized);
+  if (process.platform !== 'win32' && !normalized.startsWith('.') && exists('/' + normalized)) return normalizeHit('/' + normalized);
   const wanted = target.split(/[\\/]+/).filter((part) => part && part !== '.');
   if (!wanted.length || wanted.includes('..') || !root) return null;
   const rootPrefix = path.resolve(root).split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
@@ -87,7 +108,7 @@ async function resolveFileRef(ref, root, { list = projectFiles, exists = fs.exis
       const suffix = rootParts.slice(i);
       if (wanted.length > suffix.length && suffix.every((part, j) => wanted[j].toLowerCase() === part)) {
         const candidate = path.join(root, ...wanted.slice(suffix.length));
-        if (exists(candidate)) return path.normalize(candidate);
+        if (exists(candidate)) return normalizeHit(candidate);
       }
     }
   }
@@ -116,6 +137,24 @@ async function resolveFileRef(ref, root, { list = projectFiles, exists = fs.exis
   const stamped = matches.map((file) => { const full = path.join(root, file); let at = 0; try { at = mtime(full); } catch { /* vanished since the listing */ } return { full, at }; });
   stamped.sort((a, b) => b.at - a.at || a.full.length - b.full.length || (a.full < b.full ? -1 : 1));
   return stamped[0].full;
+}
+
+async function resolveFileRef(ref, root, opts = {}) {
+  const { fallbackRefs, ...rest } = opts || {};
+  const primary = await resolveSingleFileRef(ref, root, rest);
+  if (primary) return primary;
+  if (Array.isArray(fallbackRefs)) {
+    const tried = new Set([clean(ref)]);
+    for (const candidate of fallbackRefs) {
+      if (typeof candidate !== 'string' || !candidate) continue;
+      const key = clean(candidate);
+      if (!key || tried.has(key)) continue;
+      tried.add(key);
+      const hit = await resolveSingleFileRef(candidate, root, rest);
+      if (hit) return hit;
+    }
+  }
+  return null;
 }
 
 /** Forget remembered file lists (tests, or after the project folder changed). */

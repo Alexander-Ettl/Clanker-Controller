@@ -40,7 +40,7 @@ try {
   await page.goto(origin);
   await page.locator('#stopBtn').waitFor({ state: 'attached' });
   const send = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
-  assert.equal(await page.locator('.rail-scroll > *').first().getAttribute('class'), 'launcher-actions', 'actions lead the sidebar');
+  assert.equal(await page.locator('.rail-top > *').first().getAttribute('class'), 'launcher-actions', 'actions lead the sidebar');
   assert.equal(await page.locator('.rail #apiValue').count(), 0, 'API value leaves the sidebar');
   await send({ type: 'apiValue', totalUsd: 568, monthUsd: 300, byAgent: { claude: 497, codex: 55, gemini: 16 }, since: '2026-09-22', prices: { verified: '2026-10-01' }, unpriced: 2 });
   await send({ type: 'openSettings', tab: 'usage' });

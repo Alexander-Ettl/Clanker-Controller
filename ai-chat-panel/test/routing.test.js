@@ -600,3 +600,76 @@ test('a bare "continue" is routed on the last real prompt', () => {
   assert.equal(continuedPrompt(messages, 'continue the migration'), 'continue the migration');
   assert.equal(continuedPrompt([], 'continue'), 'continue');
 });
+
+test('screenshot turns already run full Clef and never send a duplicate image retry on low confidence', async () => {
+  const { router, calls } = make({ default_model: 'fast' }, async () => cf('deep', .15));
+  router.image = async () => 'smallJPEG';
+  const r = await router.route({ prompt: 'Inspect screenshot', screenshot: true, attachments: ['shot.png'] }, models);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.model, 'clef');
+  assert.equal(r.retries, 0);
+  assert.equal(r.used_default, true);
+});
+
+test('timed-out, network-failed, and HTTP-error routing calls refund their reserved budget and lease', async () => {
+  for (const fetcher of [
+    async () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); },
+    async () => { throw new Error('fetch failed'); },
+    async () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'unavailable' } }) }),
+  ]) {
+    const { router } = make({ tiers: ['cloudflare', 'deterministic'] }, fetcher);
+    router.image = async () => 'smallJPEG';
+    const settled = [];
+    await assert.rejects(router.callTier('cloudflare', { state: { screenshot: true }, images: [{ content_type: 'image/jpeg', base64: 'smallJPEG' }], questions: {} }, false, { cap: 5000, lease: () => ({ settle: (n) => settled.push(n) }) }));
+    assert.equal(router.usage().neurons, 0, 'failed Cloudflare call must refund reserved Neurons');
+    assert.deepEqual(settled, [0], 'failed Cloudflare call must settle lease to 0');
+    const r = await router.route({ prompt: 'Inspect screenshot', screenshot: true }, models);
+    assert.equal(r.tier, 'deterministic');
+    assert.equal(router.usage().neurons, 0);
+  }
+  // Groq failed calls also refund reserved tokens and request count.
+  const { router: groqRouter } = make({ primary: 'groq', tiers: ['groq', 'deterministic'] }, async () => { throw new Error('fetch failed'); });
+  await groqRouter.route({ prompt: 'Rename variable' }, models);
+  assert.equal(groqRouter.usage().groq_tokens, 0);
+  assert.equal(groqRouter.usage().groq_requests, 0);
+  assert.equal(groqRouter.usage().minutes.length, 0);
+});
+
+test('Clef confidence gate scales with large candidate catalogs and stops unhelpful full-Clef retries', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    id: `model-${i}`,
+    agent: ['codex', 'claude', 'gemini'][i % 3],
+    effort: i % 2 ? 'high' : 'low',
+    context: 200000,
+    vision: true,
+    complexity: .2 + (i % 5) * .15,
+  }));
+  // With 12 candidates (uniform = 0.083), a 0.14 pick (1.68x uniform) is accepted on clef-flash with zero retry.
+  const { router: accepted, calls: acceptedCalls } = make({}, async () => ({
+    ok: true, status: 200,
+    json: async () => ({ result: { answers: { pick: { choice: 'model-4', confidence: .14, probabilities: Object.fromEntries(many.map((m) => [m.id, m.id === 'model-4' ? .14 : .078])) }, complexity: { score: 1.5 }, needs_vision: { noul: 0 }, needs_long_context: { noul: 0 }, continuation: { noul: 1 } } } }),
+  }));
+  const good = await accepted.route({ prompt: 'Update the header' }, many);
+  assert.equal(acceptedCalls.length, 1);
+  assert.equal(acceptedCalls[0].body.model, 'clef-flash');
+  assert.equal(good.retries, 0);
+  assert.equal(good.used_default, false);
+  assert.equal(good.pick, 'model-4');
+
+  // If retries repeatedly fail to cross the gate (3 straight misses -> 0% win rate), further turns skip full-Clef retry.
+  const { router: breaker, calls: breakerCalls } = make({ default_model: 'model-0' }, async () => ({
+    ok: true, status: 200,
+    json: async () => ({ result: { answers: { pick: { choice: 'model-4', confidence: .085, probabilities: Object.fromEntries(many.map((m) => [m.id, .083])) }, complexity: { score: 1.5 }, needs_vision: { noul: 0 }, needs_long_context: { noul: 0 }, continuation: { noul: 1 } } } }),
+  }));
+  for (let i = 0; i < 3; i++) {
+    const res = await breaker.route({ prompt: `Turn ${i}` }, many);
+    assert.equal(res.retries, 1);
+    assert.equal(res.used_default, true);
+  }
+  assert.equal(breakerCalls.length, 6);
+  // 4th turn: circuit breaker suppresses the 6.3x-pricier full Clef retry.
+  const fourth = await breaker.route({ prompt: 'Turn 3' }, many);
+  assert.equal(fourth.retries, 0);
+  assert.equal(breakerCalls.length, 7);
+  assert.equal(breakerCalls.at(-1).body.model, 'clef-flash');
+});

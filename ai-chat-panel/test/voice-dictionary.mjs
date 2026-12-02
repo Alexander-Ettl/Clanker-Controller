@@ -193,9 +193,20 @@ try {
   assert.deepEqual(await latest('voiceDraftEdited'), beforeSkill, 'deleting alone does not suggest a word');
   await page.keyboard.insertText('SimTalk');
   await suggestions();
-  await page.getByRole('button', { name: 'Cancel adding SimTalk to voice dictionary' }).waitFor();
+  const confirmNow = page.getByRole('button', { name: 'Add SimTalk to voice dictionary now' });
+  await confirmNow.waitFor();
+  const savesBeforeConfirm = await saveCount();
+  await confirmNow.click();
+  assert.equal(await saveCount(), savesBeforeConfirm + 1, 'checkmark saves immediately without waiting out the countdown');
+  const instantSave = await latest('voiceDictionarySave');
+  assert.equal(instantSave.term, 'SimTalk');
+  assert.equal(await confirmNow.isDisabled(), true);
+  await page.clock.runFor(11000);
+  assert.equal(await saveCount(), savesBeforeConfirm + 1, 'instant save does not double-fire when timer window elapses');
+  await post({ type: 'voiceTermsLearned', requestId: instantSave.requestId, terms: ['SimTalk'] });
+  await page.waitForFunction(() => document.querySelector('.voice-dictionary-bud').hidden);
   assert.deepEqual(errors, []);
-  console.log('Voice dictionary: ten-second countdown, late trash cancellation, hidden-window pause, hover hold, no restart on typing, persistence, retry, typed prefixes, chat switching, stale responses and narrow layout passed.');
+  console.log('Voice dictionary: ten-second countdown, instant checkmark save, late trash cancellation, hidden-window pause, hover hold, no restart on typing, persistence, retry, typed prefixes, chat switching, stale responses and narrow layout passed.');
 } finally {
   await browser.close();
   fs.rmSync(temporary, { recursive: true, force: true });

@@ -52,8 +52,10 @@ function discoverCustomAgents({ workspaceDir = '', home = os.homedir() } = {}) {
     dirs.push([path.join(workspaceDir, '.clanker', 'agents'), 'workspace']);
     dirs.push([path.join(workspaceDir, '.claude', 'agents'), 'claude']);
     dirs.push([path.join(workspaceDir, '.github', 'agents'), 'copilot']);
+    dirs.push([path.join(workspaceDir, '.grok', 'agents'), 'grok']);
   }
   dirs.push([path.join(home, '.clanker', 'agents'), 'user']);
+  dirs.push([path.join(home, '.grok', 'personas'), 'grok']);
   const byName = new Map();
   for (const [dir, source] of dirs) {
     for (const agent of scanAgentDir(dir, source)) {

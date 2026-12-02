@@ -187,4 +187,66 @@ function historyWindow(messages = [], targetTurn, rangeStart = 0, rangeEnd = mes
   return { messages: messages.slice(start, end), historyStart: start, historyEnd: end, historyUserStart: userStart, historyUserEnd: userEnd, rangeStart: lo, rangeEnd: hi };
 }
 
-module.exports = { ChatFind, plainText, normalize, countIn, historyRange, historyWindow };
+/**
+ * Extracts a compact, word-aligned snippet around the first occurrence of `needle` inside `clean`
+ * (single-line plain text) so Manage Chats can show where the searched term appears.
+ */
+function buildMatchSnippet(clean, needle, { maxLen = 190, lead = 48 } = {}) {
+  if (!clean || clean.length <= maxLen) return clean;
+  const lower = clean.toLowerCase();
+  const at = lower.indexOf(needle);
+  if (at === -1) return clean.slice(0, maxLen).trimEnd() + '…';
+  let start = Math.max(0, at - lead);
+  if (start > 0) {
+    const space = clean.indexOf(' ', start);
+    if (space !== -1 && space < at) start = space + 1;
+  }
+  let end = Math.min(clean.length, start + maxLen);
+  if (end < clean.length) {
+    const minEnd = Math.min(clean.length, at + needle.length);
+    const space = clean.lastIndexOf(' ', end);
+    if (space >= minEnd) end = space;
+  }
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < clean.length ? '…' : '';
+  return `${prefix}${clean.slice(start, end).trim()}${suffix}`;
+}
+
+/**
+ * Searches a chat's user prompts and AI replies ONLY (never tool calls, tool outputs, thoughts, or external links).
+ * Prefers the last AI reply containing the query, falling back to the last user prompt containing the query.
+ * @returns {{ role: 'user' | 'assistant', agent: string | null, snippet: string, matchCount: number } | null}
+ */
+function findHistoryMatch(messages = [], query = '') {
+  const needle = normalize(query).trim();
+  if (!needle || !Array.isArray(messages) || !messages.length) return null;
+  let totalMatches = 0;
+  let chosenAssistant = null;
+  let chosenUser = null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message || message.compact) continue;
+    if (message.role !== 'assistant' && message.role !== 'user') continue;
+    if (typeof message.text !== 'string' || !message.text.trim()) continue;
+    const clean = plainText(message.text).replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const hits = countIn(clean.toLowerCase(), needle);
+    if (!hits) continue;
+    totalMatches += hits;
+    if (message.role === 'assistant' && !chosenAssistant) {
+      chosenAssistant = { role: 'assistant', agent: message.agent || null, clean };
+    } else if (message.role === 'user' && !chosenUser) {
+      chosenUser = { role: 'user', agent: null, clean };
+    }
+  }
+  const chosen = chosenAssistant || chosenUser;
+  if (!chosen) return null;
+  return {
+    role: chosen.role,
+    agent: chosen.agent,
+    snippet: buildMatchSnippet(chosen.clean, needle),
+    matchCount: totalMatches,
+  };
+}
+
+module.exports = { ChatFind, plainText, normalize, countIn, historyRange, historyWindow, buildMatchSnippet, findHistoryMatch };

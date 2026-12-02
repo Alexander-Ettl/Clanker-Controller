@@ -345,6 +345,14 @@
       rows[1].hidden = true;
     }
     card.querySelector('.ring-fault-btn').addEventListener('click', () => card._fault && vscode.postMessage({ type: card._fault.action, agent }));
+    const ring = card.querySelector('.ring');
+    const fitPeek = () => {
+      const room = ring.getBoundingClientRect().right - 8;
+      ring.style.setProperty('--ring-room', `${room}px`);
+      ring.classList.toggle('is-compact-peek', room < (agent === 'gemini' ? (card.classList.contains('has-argon') ? 620 : 500) : 290));
+    };
+    ring.addEventListener('pointerenter', fitPeek);
+    ring.addEventListener('focusin', fitPeek);
     return updateModelCard(card, quota, extras, connection);
   }
 
@@ -701,7 +709,9 @@
   const peekShapes = new ResizeObserver((entries) => entries.forEach(({ target, contentRect }) => {
     if (!contentRect.width) return;
     const isFolder = target.classList.contains('is-folder-peek');
-    const outline = window.bubbleOutline(contentRect.width, isFolder ? 40 : 46, isFolder ? 0 : 6);
+    const isTray = Boolean(target.closest('.project-chats-tray'));
+    const h = Math.round(contentRect.height) || (isFolder || isTray ? 38 : 42);
+    const outline = window.bubbleOutline(contentRect.width, h, isFolder || isTray ? 0 : 6);
     target.querySelectorAll('.history-peek-shape path').forEach((path) => path.setAttribute('d', outline));
   }));
 
@@ -735,6 +745,12 @@
       chip.hidden = false;
       chip.innerHTML = context.svg;
       chip.append(context.label);
+    }
+    if (session.branchCount > 1) {
+      const branchTag = document.createElement('span');
+      branchTag.className = 'history-peek-branches';
+      branchTag.innerHTML = `${MENU_ICONS.fork}<span>${session.branchCount}</span>`;
+      peek.querySelector('.history-peek-head')?.append(branchTag);
     }
     const parentProjectId = options.parentProjectId || null;
     const project = peek.querySelector('.history-peek-project');
@@ -774,7 +790,7 @@
 
   // Every row is a provider mark with a small work icon, so a long history is still a wall of look-alikes: the rail shows the live chats
   // and the latest few, and a "9+" chip opens Manage Chats (which also renames and deletes) for the rest.
-  // Settings sets how many (window.RAIL_LIMITS.chats, 0 = all); 5 is the default.
+  // Settings sets how many (window.RAIL_LIMITS.chats, 0 = all); 3 is the default.
   const railChats = () => window.RAIL_LIMITS?.chats || Infinity;
   let recentTimer;
 
@@ -844,7 +860,7 @@
   function confirmRailAction(options) {
     if (typeof window.showClankerConfirm === 'function') return window.showClankerConfirm(options);
     closeRailConfirm?.(false);
-    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false } = options || {};
+    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, choices = null } = options || {};
     return new Promise((resolve) => {
       const backdrop = document.createElement('div');
       backdrop.className = 'clanker-confirm-backdrop';
@@ -869,26 +885,39 @@
       cancelBtn.className = 'clanker-confirm-btn';
       cancelBtn.dataset.action = 'cancel';
       cancelBtn.textContent = cancelText;
-      const confirmBtn = document.createElement('button');
-      confirmBtn.type = 'button';
-      confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
-      confirmBtn.dataset.action = 'confirm';
-      confirmBtn.textContent = confirmText;
-      actions.append(cancelBtn, confirmBtn);
-      dialog.append(actions);
-      backdrop.append(dialog);
+      actions.append(cancelBtn);
       let settled = false;
-      const finish = (ok) => {
+      const finish = (result) => {
         if (settled) return;
         settled = true;
         closeRailConfirm = null;
         document.removeEventListener('keydown', onKeyDown, true);
         backdrop.remove();
-        resolve(ok);
+        resolve(result);
       };
+      if (Array.isArray(choices) && choices.length) {
+        for (const choice of choices) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `clanker-confirm-btn ${choice.danger ? 'is-danger' : choice.primary ? 'is-primary' : ''}`.trim();
+          btn.dataset.action = String(choice.value);
+          btn.textContent = choice.label;
+          btn.addEventListener('click', () => finish(choice.value));
+          actions.append(btn);
+        }
+      } else {
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
+        confirmBtn.dataset.action = 'confirm';
+        confirmBtn.textContent = confirmText;
+        confirmBtn.addEventListener('click', () => finish(true));
+        actions.append(confirmBtn);
+      }
+      dialog.append(actions);
+      backdrop.append(dialog);
       const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } };
       cancelBtn.addEventListener('click', () => finish(false));
-      confirmBtn.addEventListener('click', () => finish(true));
       backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) finish(false); });
       closeRailConfirm = finish;
       document.addEventListener('keydown', onKeyDown, true);
@@ -1003,7 +1032,10 @@
     const lead = document.createElement('span');
     lead.className = 'history-lead';
     lead.append(tileMark(session, agent));
-    row.append(lead);
+    const wideTitle = document.createElement('span');
+    wideTitle.className = 'history-wide-title';
+    wideTitle.textContent = title;
+    row.append(lead, wideTitle);
     const time = document.createElement('span');
     time.className = 'history-time';
     time.dataset.at = session.updatedAt || '';
@@ -1014,6 +1046,7 @@
     item.dataset.id = session.id;
     item.setAttribute('role', 'button');
     item.setAttribute('aria-label', row.getAttribute('aria-label'));
+    wideTitle.title = title;
     if (session.selected) item.setAttribute('aria-current', 'true');
     item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) vscode.postMessage({ type: 'restoreChat', id: session.id }); });
     item.addEventListener('keydown', event => {
@@ -1028,6 +1061,17 @@
         { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
         { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
       ];
+      if (session.branchCount > 1) {
+        entries.push({
+          icon: MENU_ICONS.fork,
+          text: `View branches (${session.branchCount})`,
+          action: 'viewBranches',
+          run: () => {
+            if (typeof window.openClankerBranchTree === 'function') window.openClankerBranchTree(session.id);
+            else vscode.postMessage({ type: 'openBranchTree', chatId: session.id });
+          },
+        });
+      }
       if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
       entries.push({
         icon: MENU_ICONS.delete,
@@ -1035,6 +1079,20 @@
         action: 'deleteChat',
         danger: true,
         run: () => {
+          const branches = Number(session.branchCount) || 1;
+          if (branches > 1) {
+            void confirmRailAction({
+              title: 'Delete branched chat?',
+              body: `“${title}” has ${branches} connected branches in its fork tree. Delete only this branch (falling back to the previous branch), or delete the entire tree?`,
+              choices: [
+                { label: 'This branch', value: 'branch' },
+                { label: `All ${branches} branches`, value: 'family', danger: true },
+              ],
+            }).then((scope) => {
+              if (scope === 'branch' || scope === 'family') vscode.postMessage({ type: 'deleteChat', id: session.id, scope });
+            });
+            return;
+          }
           void confirmRailAction({
             title: 'Delete chat?',
             body: `“${title}” will be moved to Recently Deleted and can be recovered for 7 days.`,
@@ -1071,6 +1129,13 @@
       orb.className = 'pending-orb history-spinner';
       orb.setAttribute('aria-hidden', 'true');
       item.append(orb);
+    }
+    if (session.branchCount > 1) {
+      const branches = document.createElement('span');
+      branches.className = 'history-branches';
+      branches.textContent = String(session.branchCount);
+      branches.setAttribute('aria-hidden', 'true');
+      item.append(branches);
     }
     return item;
   }

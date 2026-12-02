@@ -9,7 +9,6 @@ const COMPOSER_FEATURES = [
   ['polish', 'Format with LLM', 'Restructure a draft before sending.'],
   ['mic', 'Dictate', 'Record, transcribe, correct or cancel voice input.'],
   ['files', 'Attach files', 'Pick files or drop and paste them into the composer.'],
-  ['explorer', 'Open Explorer', 'Browse the workspace in the editor.'],
   ['addMcp', 'Add MCP server', 'Configure a local command or remote endpoint.'],
   ['extensions', 'Plugins & MCPs', 'Inspect configuration and Claude runtime status.'],
   ['worktree', 'Git worktree', 'Create, inspect, diff, open or remove this chat’s worktree.'],

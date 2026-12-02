@@ -87,6 +87,33 @@
   // Pop out: a new, empty chat in an editor tab beside this one (no rail there, the same chat window otherwise), for
   // working on several chats at once. Never a second view of this chat.
   document.getElementById('popOutBtn').addEventListener('click', () => vscode.postMessage({ type: 'newChatWindow' }));
+  // Refresh: re-renders open chats and refreshes usage, history, queues and CLI state if anything gets stuck.
+  const refreshBtn = document.getElementById('refreshBtn');
+  let refreshStartedAt = 0, refreshTimer = null;
+  const finishRefresh = () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+    if (!refreshBtn) return;
+    const wait = Math.max(0, 480 - (Date.now() - refreshStartedAt));
+    refreshTimer = setTimeout(() => {
+      refreshBtn.classList.remove('is-refreshing');
+      refreshBtn.removeAttribute('aria-busy');
+      refreshTimer = null;
+    }, wait);
+  };
+  refreshBtn?.addEventListener('click', () => {
+    if (refreshBtn.classList.contains('is-refreshing')) return;
+    refreshStartedAt = Date.now();
+    refreshBtn.classList.add('is-refreshing');
+    refreshBtn.setAttribute('aria-busy', 'true');
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      refreshBtn.classList.remove('is-refreshing');
+      refreshBtn.removeAttribute('aria-busy');
+      refreshTimer = null;
+    }, 5000);
+    vscode.postMessage({ type: 'refreshSidebar' });
+  });
   // One click starts every available update without leaving the chat.
   const updatesBtn = document.getElementById('updatesBtn');
 
@@ -318,6 +345,14 @@
       rows[1].hidden = true;
     }
     card.querySelector('.ring-fault-btn').addEventListener('click', () => card._fault && vscode.postMessage({ type: card._fault.action, agent }));
+    const ring = card.querySelector('.ring');
+    const fitPeek = () => {
+      const room = ring.getBoundingClientRect().right - 8;
+      ring.style.setProperty('--ring-room', `${room}px`);
+      ring.classList.toggle('is-compact-peek', room < (agent === 'gemini' ? (card.classList.contains('has-argon') ? 620 : 500) : 290));
+    };
+    ring.addEventListener('pointerenter', fitPeek);
+    ring.addEventListener('focusin', fitPeek);
     return updateModelCard(card, quota, extras, connection);
   }
 
@@ -634,7 +669,7 @@
   document.addEventListener('clanker-webview-visibility', () => {
     if (isLauncherVisible()) {
       if (lastQuotas) renderModelCards(lastQuotas);
-      historyList.querySelectorAll('.history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
+      document.querySelectorAll('.rail .history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
     }
     syncQuotaSecTimer();
   });
@@ -660,10 +695,10 @@
 
   // Under each tile, the Manage Chats wording in its short form (chat-time.js): "Just now", "4 min ago", the clock time today,
   // "Yesterday", then the date ("Sep 28"; "Sep 2025" once a year old).
-  const railTime = (iso) => window.chatTime.chatTime(iso, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE, compact: true });
+  const railTime = (iso) => window.chatTime.chatTime(iso, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE, compact: true }).replace(/\s*min ago$/, 'm');
   setInterval(() => {
     if (!isLauncherVisible()) return;
-    historyList.querySelectorAll('.history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
+    document.querySelectorAll('.rail .history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
   }, 30000);
 
   // Hovering a tile pulls its left edge out over the chat into a preview (launcher.css): the same bubble outline at the
@@ -674,24 +709,15 @@
   const peekShapes = new ResizeObserver((entries) => entries.forEach(({ target, contentRect }) => {
     if (!contentRect.width) return;
     const isFolder = target.classList.contains('is-folder-peek');
-    const outline = window.bubbleOutline(contentRect.width, isFolder ? 40 : 46, isFolder ? 0 : 6);
+    const isTray = Boolean(target.closest('.project-chats-tray'));
+    const h = Math.round(contentRect.height) || (isFolder || isTray ? 38 : 42);
+    const outline = window.bubbleOutline(contentRect.width, h, isFolder || isTray ? 0 : 6);
     target.querySelectorAll('.history-peek-shape path').forEach((path) => path.setAttribute('d', outline));
   }));
 
-  // A tile's main mark is the chat's project (the rail's project icon); its provider is told by the tint of the work icon on the
-  // corner and by the label. A chat without a project keeps the provider's logo, and one with no turn yet an open slot. While the
-  // project list is still loading the mark stays blank, so the logo never flashes before the icon replaces it.
-  function tileMark(session, agent) {
-    if (session.projectId) {
-      const project = window.railProjectMark?.(session.projectId);
-      if (project) { project.classList.add('is-tile'); return project; }
-      if (!window.railProjectsReady?.()) {
-        const mark = document.createElement('span');
-        mark.className = 'rail-skeleton-mark skeleton';
-        mark.setAttribute('aria-hidden', 'true');
-        return mark;
-      }
-    }
+  // Each chat sits beneath its project in the rail, so the tile leads directly with its provider logo (Claude, Codex,
+  // Antigravity, Copilot) and uses an open dashed slot for a brand-new chat with no turn yet.
+  function tileMark(_session, agent) {
     if (agent) { const logo = modelMark(agent); logo.removeAttribute('title'); return logo; }
     const slot = document.createElement('span');
     slot.className = 'slot-mark';
@@ -707,7 +733,7 @@
     return category && CONTEXT.icons[id] ? { label: category.label, svg: CONTEXT.icons[id] } : null;
   }
 
-  function historyPeek(session, rowClasses, agent, title, context) {
+  function historyPeek(session, rowClasses, agent, title, context, options = {}) {
     const id = ++peekCount;
     const peek = document.createElement('div');
     peek.className = `history-peek ${rowClasses.replace('history-row', '').trim()}`;
@@ -720,14 +746,31 @@
       chip.innerHTML = context.svg;
       chip.append(context.label);
     }
-    // Like the preview in Manage Chats: the project it last worked in, then who spoke last and what they said.
+    if (session.branchCount > 1) {
+      const branchTag = document.createElement('span');
+      branchTag.className = 'history-peek-branches';
+      branchTag.innerHTML = `${MENU_ICONS.fork}<span>${session.branchCount}</span>`;
+      peek.querySelector('.history-peek-head')?.append(branchTag);
+    }
+    const parentProjectId = options.parentProjectId || null;
     const project = peek.querySelector('.history-peek-project');
-    project.textContent = session.projectNames?.[0] || session.projectName || '';
-    // Their icons lead the line, the same marks as the rail's project tiles (up to three, the latest first).
     const icons = peek.querySelector('.history-peek-icons');
-    for (const id of [...new Set([...(session.touchedProjectIds || []), session.projectId])].slice(0, 3)) {
-      const icon = window.railProjectMark?.(id);
-      if (icon) icons.append(icon);
+    if (parentProjectId === '__unassigned__') {
+      project.textContent = 'Unassigned';
+    } else if (parentProjectId) {
+      // Already nested under its project: omit the parent project icon/name and only show cross-project touches.
+      const otherIds = [...new Set(session.touchedProjectIds || [])].filter((pid) => pid && pid !== parentProjectId).slice(0, 3);
+      for (const pid of otherIds) {
+        const icon = window.railProjectMark?.(pid);
+        if (icon) icons.append(icon);
+      }
+      project.textContent = '';
+    } else {
+      project.textContent = session.projectNames?.[0] || session.projectName || '';
+      for (const pid of [...new Set([...(session.touchedProjectIds || []), session.projectId])].slice(0, 3)) {
+        const icon = window.railProjectMark?.(pid);
+        if (icon) icons.append(icon);
+      }
     }
     const last = peek.querySelector('.history-peek-last');
     const message = session.lastMessage;
@@ -738,7 +781,7 @@
     } else {
       last.textContent = 'No messages yet';
     }
-    // The mark stays where it is on the tile, at the right end of the preview.
+    // The provider mark stays at the right end of the preview.
     peek.querySelector('.history-peek-mark').append(tileMark(session, agent));
     // The surrounding item opens the chat from either the tile or this expanded preview.
     peekShapes.observe(peek);
@@ -747,7 +790,7 @@
 
   // Every row is a provider mark with a small work icon, so a long history is still a wall of look-alikes: the rail shows the live chats
   // and the latest few, and a "9+" chip opens Manage Chats (which also renames and deletes) for the rest.
-  // Settings sets how many (window.RAIL_LIMITS.chats, 0 = all); 5 is the default.
+  // Settings sets how many (window.RAIL_LIMITS.chats, 0 = all); 3 is the default.
   const railChats = () => window.RAIL_LIMITS?.chats || Infinity;
   let recentTimer;
 
@@ -817,7 +860,7 @@
   function confirmRailAction(options) {
     if (typeof window.showClankerConfirm === 'function') return window.showClankerConfirm(options);
     closeRailConfirm?.(false);
-    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false } = options || {};
+    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, choices = null } = options || {};
     return new Promise((resolve) => {
       const backdrop = document.createElement('div');
       backdrop.className = 'clanker-confirm-backdrop';
@@ -842,26 +885,39 @@
       cancelBtn.className = 'clanker-confirm-btn';
       cancelBtn.dataset.action = 'cancel';
       cancelBtn.textContent = cancelText;
-      const confirmBtn = document.createElement('button');
-      confirmBtn.type = 'button';
-      confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
-      confirmBtn.dataset.action = 'confirm';
-      confirmBtn.textContent = confirmText;
-      actions.append(cancelBtn, confirmBtn);
-      dialog.append(actions);
-      backdrop.append(dialog);
+      actions.append(cancelBtn);
       let settled = false;
-      const finish = (ok) => {
+      const finish = (result) => {
         if (settled) return;
         settled = true;
         closeRailConfirm = null;
         document.removeEventListener('keydown', onKeyDown, true);
         backdrop.remove();
-        resolve(ok);
+        resolve(result);
       };
+      if (Array.isArray(choices) && choices.length) {
+        for (const choice of choices) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `clanker-confirm-btn ${choice.danger ? 'is-danger' : choice.primary ? 'is-primary' : ''}`.trim();
+          btn.dataset.action = String(choice.value);
+          btn.textContent = choice.label;
+          btn.addEventListener('click', () => finish(choice.value));
+          actions.append(btn);
+        }
+      } else {
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
+        confirmBtn.dataset.action = 'confirm';
+        confirmBtn.textContent = confirmText;
+        confirmBtn.addEventListener('click', () => finish(true));
+        actions.append(confirmBtn);
+      }
+      dialog.append(actions);
+      backdrop.append(dialog);
       const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } };
       cancelBtn.addEventListener('click', () => finish(false));
-      confirmBtn.addEventListener('click', () => finish(true));
       backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) finish(false); });
       closeRailConfirm = finish;
       document.addEventListener('keydown', onKeyDown, true);
@@ -888,6 +944,7 @@
       const next = input.value.trim();
       if (save && next && next !== currentTitle) onCommit(next);
       if (lastSessions) renderHistory(lastSessions, lastFolders);
+      window.dispatchEvent(new Event('rail-rename-done'));
     };
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); finish(true); }
@@ -959,7 +1016,7 @@
     return peek;
   }
 
-  function renderChatItem(session, isRecent) {
+  function renderChatItem(session, isRecent, options = {}) {
     // A plain div, not a button: it hosts its own nested controls cleanly.
     const row = document.createElement('div');
     row.className = `history-row${session.state === 'waiting' ? ' is-waiting' : ''}${isRecent(session) ? ' is-recent' : ''}${session.selected ? ' is-selected' : ''}`;
@@ -975,7 +1032,10 @@
     const lead = document.createElement('span');
     lead.className = 'history-lead';
     lead.append(tileMark(session, agent));
-    row.append(lead);
+    const wideTitle = document.createElement('span');
+    wideTitle.className = 'history-wide-title';
+    wideTitle.textContent = title;
+    row.append(lead, wideTitle);
     const time = document.createElement('span');
     time.className = 'history-time';
     time.dataset.at = session.updatedAt || '';
@@ -986,6 +1046,7 @@
     item.dataset.id = session.id;
     item.setAttribute('role', 'button');
     item.setAttribute('aria-label', row.getAttribute('aria-label'));
+    wideTitle.title = title;
     if (session.selected) item.setAttribute('aria-current', 'true');
     item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) vscode.postMessage({ type: 'restoreChat', id: session.id }); });
     item.addEventListener('keydown', event => {
@@ -1000,6 +1061,17 @@
         { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
         { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
       ];
+      if (session.branchCount > 1) {
+        entries.push({
+          icon: MENU_ICONS.fork,
+          text: `View branches (${session.branchCount})`,
+          action: 'viewBranches',
+          run: () => {
+            if (typeof window.openClankerBranchTree === 'function') window.openClankerBranchTree(session.id);
+            else vscode.postMessage({ type: 'openBranchTree', chatId: session.id });
+          },
+        });
+      }
       if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
       entries.push({
         icon: MENU_ICONS.delete,
@@ -1007,6 +1079,20 @@
         action: 'deleteChat',
         danger: true,
         run: () => {
+          const branches = Number(session.branchCount) || 1;
+          if (branches > 1) {
+            void confirmRailAction({
+              title: 'Delete branched chat?',
+              body: `“${title}” has ${branches} connected branches in its fork tree. Delete only this branch (falling back to the previous branch), or delete the entire tree?`,
+              choices: [
+                { label: 'This branch', value: 'branch' },
+                { label: `All ${branches} branches`, value: 'family', danger: true },
+              ],
+            }).then((scope) => {
+              if (scope === 'branch' || scope === 'family') vscode.postMessage({ type: 'deleteChat', id: session.id, scope });
+            });
+            return;
+          }
           void confirmRailAction({
             title: 'Delete chat?',
             body: `“${title}” will be moved to Recently Deleted and can be recovered for 7 days.`,
@@ -1020,7 +1106,7 @@
       showRailMenu(event.clientX, event.clientY, `Actions for ${title}`, entries);
     });
     if (agent) item.dataset.agent = agent; // the provider's colour for the orb
-    item.append(row, time, historyPeek(session, row.className, agent, title, context));
+    item.append(row, time, historyPeek(session, row.className, agent, title, context, options));
     if (context) {
       // The work icon sits on the tile's lower-left corner, on the item (the tile itself is clipped to the bubble).
       const badge = document.createElement('span');
@@ -1043,6 +1129,13 @@
       orb.className = 'pending-orb history-spinner';
       orb.setAttribute('aria-hidden', 'true');
       item.append(orb);
+    }
+    if (session.branchCount > 1) {
+      const branches = document.createElement('span');
+      branches.className = 'history-branches';
+      branches.textContent = String(session.branchCount);
+      branches.setAttribute('aria-hidden', 'true');
+      item.append(branches);
     }
     return item;
   }
@@ -1111,12 +1204,17 @@
   }
 
   function renderHistory(sessions, folders = lastFolders) {
-    historyList.removeAttribute('aria-busy');
     lastSessions = sessions;
     lastFolders = Array.isArray(folders) ? folders : [];
+    clearTimeout(recentTimer);
+    const list = sessions || [];
+    const now = Date.now();
+    const nextExpiry = Math.min(...list.map((session) => Number(session.recentUntil)).filter((until) => until > now));
+    if (Number.isFinite(nextExpiry)) recentTimer = setTimeout(() => vscode.postMessage({ type: 'requestHistory' }), nextExpiry - now + 20);
+    if (!historyList) return;
+    historyList.removeAttribute('aria-busy');
     if (railRenaming) return;
     const activeFolders = chatFoldersEnabled ? lastFolders : [];
-    clearTimeout(recentTimer);
     // Where each tile was, so the ones that move glide smoothly into place.
     const before = new Map([...historyList.querySelectorAll('.history-item[data-id]')].map((el) => [el.dataset.id, el.getBoundingClientRect().top]));
     const wasExpanded = expandedFolderId;
@@ -1131,11 +1229,7 @@
       historyList.appendChild(empty);
       return;
     }
-    const list = sessions || [];
-    const now = Date.now();
     const isRecent = (session) => Number(session.recentUntil) > now;
-    const nextExpiry = Math.min(...list.map((session) => Number(session.recentUntil)).filter((until) => until > now));
-    if (Number.isFinite(nextExpiry)) recentTimer = setTimeout(() => vscode.postMessage({ type: 'requestHistory' }), nextExpiry - now + 20);
 
     if (!activeFolders.length) {
       expandedFolderId = null;
@@ -1252,11 +1346,12 @@
   // A short, soft slide (FLIP): each tile that kept its chat but changed place starts at its old spot and eases to the new one.
   // The one travelling furthest up (the chat just opened) passes over the others. Skipped for reduced motion.
   const HISTORY_GLIDE_MS = 260;
-  function glideHistory(before) {
-    if (!before.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  function glideHistory(before, container = historyList) {
+    if (!container || !before.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let rising = null;
-    for (const item of historyList.querySelectorAll('.history-item[data-id]')) {
-      const from = before.get(item.dataset.id);
+    for (const item of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+      const key = item.dataset.folderId ? `f:${item.dataset.folderId}` : item.classList.contains('project-item') ? `p:${item.dataset.id}` : `c:${item.dataset.id}`;
+      const from = before.get(key) ?? before.get(item.dataset.id);
       if (from === undefined) continue;
       const dy = from - item.getBoundingClientRect().top;
       if (Math.abs(dy) < 1) continue;
@@ -1272,6 +1367,17 @@
       rising.glide.addEventListener('cancel', done);
     }
   }
+
+  window.railChatRenderer = {
+    renderChatItem,
+    glide: glideHistory,
+    railTime,
+    isRenaming: () => railRenaming,
+    FOLDER_ICON_SVG,
+    FOLDER_OPEN_SVG,
+    PIN_BADGE_SVG,
+  };
+  window.dispatchEvent(new Event('rail-chat-renderer-ready'));
 
   window.addEventListener('message', (event) => {
     const message = event.data;
@@ -1300,6 +1406,9 @@
         modelCards.classList.remove('is-loading');
         modelCards.removeAttribute('aria-busy');
         renderModelCards(lastQuotas);
+        break;
+      case 'sidebarRefreshed':
+        finishRefresh();
         break;
       default: break;
     }

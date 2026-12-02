@@ -1,6 +1,6 @@
 /**
- * Chat Settings popup (opened from the launcher's gear). Core sections (Accounts, Look, Chats & Safety,
- * Usage & Updates, Developer) sit above feature sections (Models, Routing, Voice, Remote, Loops).
+ * Chat Settings popup (opened from the launcher's gear). Ordered from daily essentials to advanced tools:
+ * Accounts, Models, Routing, Skills, Appearance, Chats & Sound, Voice, Usage & Limits, Safety & Privacy, Remote, Developer.
  */
 (function () {
   'use strict';
@@ -11,9 +11,10 @@
     { id: 'codex', name: 'Codex', cli: 'codex', company: 'OpenAI' },
     { id: 'gemini', name: 'Antigravity', accountName: 'Gemini / Antigravity', cli: 'agy', company: 'Google' },
     { id: 'copilot', name: 'GitHub Copilot', cli: 'copilot', company: 'GitHub', optional: true },
+    { id: 'grok', name: 'Grok', accountName: 'Grok Build', cli: 'grok', company: 'xAI', optional: true },
   ];
   const CLI_NAMES = Object.fromEntries(REGISTRY.map((provider) => [provider.id, provider.cli]));
-  const PROVIDERS = window.PROVIDER_IDS || ['claude', 'codex', 'gemini', 'copilot']; // from the extension's registry (agent-icons.js)
+  const PROVIDERS = window.PROVIDER_IDS || ['claude', 'codex', 'gemini', 'copilot', 'grok']; // from the extension's registry (agent-icons.js)
 
   const svg = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const ICON = {
@@ -27,6 +28,7 @@
     refresh: svg('<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/>'),
     server: svg('<rect x="2.5" y="3" width="11" height="4" rx="1.2"/><rect x="2.5" y="9" width="11" height="4" rx="1.2"/><path d="M5 5h.01M5 11h.01"/>'),
     shield: svg('<path d="M8 2.2 3 4.2v4.3c0 3.3 2.1 6.3 5 7.3 2.9-1 5-4 5-7.3V4.2z"/>'),
+    chat: svg('<path d="M3 4.2A1.7 1.7 0 0 1 4.7 2.5h6.6A1.7 1.7 0 0 1 13 4.2v5.1A1.7 1.7 0 0 1 11.3 11H6.5L3.6 13.4c-.3.25-.6.05-.6-.35z"/>'),
     note: svg('<path d="M3 4.5h10M3 8h10M3 11.5h6"/>'),
     heart: svg('<path d="M8 13.6S2.2 10.2 2.2 6.3A3.1 3.1 0 0 1 8 4.8a3.1 3.1 0 0 1 5.8 1.5c0 3.9-5.8 7.3-5.8 7.3z"/>'),
     search: svg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
@@ -56,7 +58,12 @@
     book: svg('<path d="M3.5 3.2h6.3a2 2 0 0 1 2 2v8.1H5.5a2 2 0 0 1-2-2zM3.5 11.3a2 2 0 0 1 2-2h6.3"/>'),
     plus: svg('<path d="M8 3.5v9M3.5 8h9"/>'),
     pencil: svg('<path d="m10.2 3.3 2.5 2.5M3 13l.6-2.8 7-7 2.2 2.2-7 7z"/>'),
+    signOut: svg('<path d="M9.5 3.5h2a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-2M6.5 5.2 3.7 8l2.8 2.8M3.8 8h6.7"/>'),
+    signIn: svg('<path d="M9.5 3.5h2a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-2M6.8 5.2 9.6 8l-2.8 2.8M2.8 8h6.7"/>'),
+    swap: svg('<path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/>'),
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>'),
+    groq: '<svg class="agent-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.25a8.75 8.75 0 1 0 8.75 8.75v-.5h-7.25v3h4.02A5.75 5.75 0 1 1 12 6.25c1.66 0 3.16.7 4.21 1.83l2.18-2.06A8.72 8.72 0 0 0 12 3.25Z" fill="#f55036"/><circle cx="12" cy="12" r="2.1" fill="#f55036"/></svg>',
+    cloudflare: '<svg class="agent-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18.1 18.2H5.8a4.2 4.2 0 0 1-.5-8.37A6.15 6.15 0 0 1 16.9 8.3a4.05 4.05 0 0 1 1.2 9.9Z" fill="#f38020"/><path d="M18.9 10.9a3.7 3.7 0 0 1 3.5 3.65c0 2-1.6 3.65-3.6 3.65h-1.9a4.05 4.05 0 0 0 2-7.3Z" fill="#faae40"/></svg>',
   };
 
   // A provider's logo (agent-icons.js) for headings and labels; '' for one without.
@@ -244,27 +251,40 @@
     </div>
     <div class="cs-tabs" role="tablist" aria-label="Clanker Controller settings">
       <button class="cs-tab" role="tab" data-tab="accounts" aria-selected="true" aria-label="Accounts" title="Accounts" type="button"><span class="cs-tab-icon" data-tint="accounts">${ICON.plug}</span><span class="cs-tab-copy"><span class="cs-tab-name">Accounts</span><span class="cs-tab-meta" data-role="tabMetaAccounts"></span></span></button>
-      <button class="cs-tab" role="tab" data-tab="look" aria-selected="false" aria-label="Look" title="Look" type="button"><span class="cs-tab-icon" data-tint="look">${ICON.layers}</span><span class="cs-tab-copy"><span class="cs-tab-name">Look</span><span class="cs-tab-meta" data-role="tabMetaLook"></span></span></button>
-      <button class="cs-tab" role="tab" data-tab="chats" aria-selected="false" aria-label="Chats &amp; Safety" title="Chats &amp; Safety" type="button"><span class="cs-tab-icon" data-tint="chats">${ICON.shield}</span><span class="cs-tab-copy"><span class="cs-tab-name">Chats &amp; Safety</span><span class="cs-tab-meta" data-role="tabMetaChats"></span></span></button>
-      <button class="cs-tab" role="tab" data-tab="usage" aria-selected="false" aria-label="Usage &amp; Updates" title="Usage &amp; Updates" type="button"><span class="cs-tab-icon" data-tint="usage">${ICON.gauge}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage &amp; Updates</span><span class="cs-tab-meta" data-role="tabMetaUsage"></span></span></button>
-      <button class="cs-tab" role="tab" data-tab="developer" aria-selected="false" aria-label="Developer" title="Developer" type="button"><span class="cs-tab-icon" data-tint="developer">${ICON.terminal}</span><span class="cs-tab-copy"><span class="cs-tab-name">Developer</span><span class="cs-tab-meta" data-role="tabMetaDeveloper"></span></span></button>
-      <div class="cs-tabs-sep" aria-hidden="true"></div>
       <button class="cs-tab" role="tab" data-tab="models" aria-selected="false" aria-label="Models" title="Models" type="button"><span class="cs-tab-icon" data-tint="models">${ICON.cube}</span><span class="cs-tab-copy"><span class="cs-tab-name">Models</span><span class="cs-tab-meta" data-role="tabMetaModels"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="routing" aria-selected="false" aria-label="Routing" title="Routing" type="button"><span class="cs-tab-icon" data-tint="routing">${ICON.route}</span><span class="cs-tab-copy"><span class="cs-tab-name">Routing</span><span class="cs-tab-meta" data-role="tabMetaRouting"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="skills" aria-selected="false" aria-label="Skills" title="Skills" type="button"><span class="cs-tab-icon" data-tint="skills">${ICON.spark}</span><span class="cs-tab-copy"><span class="cs-tab-name">Skills</span><span class="cs-tab-meta" data-role="tabMetaSkills"></span></span></button>
-      <button class="cs-tab" role="tab" data-tab="routing" aria-selected="false" aria-label="Routing" title="Routing" type="button"><span class="cs-tab-icon" data-tint="routing">${ICON.server}</span><span class="cs-tab-copy"><span class="cs-tab-name">Routing</span><span class="cs-tab-meta" data-role="tabMetaRouting"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="look" aria-selected="false" aria-label="Appearance" title="Appearance" type="button"><span class="cs-tab-icon" data-tint="look">${ICON.layers}</span><span class="cs-tab-copy"><span class="cs-tab-name">Appearance</span><span class="cs-tab-meta" data-role="tabMetaLook"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="chats" aria-selected="false" aria-label="Chats &amp; Sound" title="Chats &amp; Sound" type="button"><span class="cs-tab-icon" data-tint="chats">${ICON.chat}</span><span class="cs-tab-copy"><span class="cs-tab-name">Chats &amp; Sound</span><span class="cs-tab-meta" data-role="tabMetaChats"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="voice" aria-selected="false" aria-label="Voice" title="Voice" type="button"><span class="cs-tab-icon" data-tint="voice">${ICON.mic}</span><span class="cs-tab-copy"><span class="cs-tab-name">Voice</span><span class="cs-tab-meta" data-role="tabMetaVoice"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="usage" aria-selected="false" aria-label="Usage &amp; Limits" title="Usage &amp; Limits" type="button"><span class="cs-tab-icon" data-tint="usage">${ICON.gauge}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage &amp; Limits</span><span class="cs-tab-meta" data-role="tabMetaUsage"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="safety" aria-selected="false" aria-label="Safety &amp; Privacy" title="Safety &amp; Privacy" type="button"><span class="cs-tab-icon" data-tint="safety">${ICON.shield}</span><span class="cs-tab-copy"><span class="cs-tab-name">Safety &amp; Privacy</span><span class="cs-tab-meta" data-role="tabMetaSafety"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="remote" aria-selected="false" aria-label="Remote" title="Remote" type="button"><span class="cs-tab-icon" data-tint="remote">${ICON.tunnel}</span><span class="cs-tab-copy"><span class="cs-tab-name">Remote</span><span class="cs-tab-meta" data-role="tabMetaRemote"></span></span></button>
-      <button class="cs-tab" role="tab" data-tab="loops" aria-selected="false" aria-label="Loops" title="Loops" type="button"><span class="cs-tab-icon" data-tint="loops">${ICON.loop}</span><span class="cs-tab-copy"><span class="cs-tab-name">Loops</span><span class="cs-tab-meta" data-role="tabMetaLoops"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="developer" aria-selected="false" aria-label="Developer" title="Developer" type="button"><span class="cs-tab-icon" data-tint="developer">${ICON.terminal}</span><span class="cs-tab-copy"><span class="cs-tab-name">Developer</span><span class="cs-tab-meta" data-role="tabMetaDeveloper"></span></span></button>
     </div>
 
     <div class="cs-pane" data-pane="accounts" role="tabpanel">
       <div class="cs-pane-head"><h3 class="cs-pane-title">Accounts</h3></div>
       <div class="cs-grp-slot" data-role="generalAccountsSlot"></div>
+      <div class="cs-grp" data-role="accountsUpdatesGrp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Automatic Updates</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Automatically update idle CLIs</span><span class="cs-desc">Update connected providers silently when they have no active work and you have not typed with them for 30 seconds. Other providers can update while you chat. Turn off to update manually.</span></div>
+            <button class="cs-switch" data-role="autoUpdateClis" role="switch" aria-checked="true" aria-label="Automatically update idle CLIs" type="button"></button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Automatically update desktop apps</span><span class="cs-desc">Also update the ChatGPT app and Claude Desktop when they are installed from an apt repository and idle. Each update asks for your system password, so this is off by default. Without it, the provider row shows an Update button.</span></div>
+            <button class="cs-switch" data-role="autoUpdateApps" role="switch" aria-checked="false" aria-label="Automatically update desktop apps" type="button"></button>
+          </div>
+        </section>
+      </div>
     </div>
 
     <div class="cs-pane" data-pane="look" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Look</h3><p class="cs-pane-sub">Layout, detail level, timestamps, and project icons.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Appearance</h3><p class="cs-pane-sub">Interface style, detail level, sidebar limits, and project icons.</p></div>
       <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Interface</span></div>
         <section class="cs-card">
           <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Look</span><span class="cs-desc">Clanker shows every control. Halo is the minimal look, with fewer buttons and folded steps.</span></div>
@@ -292,19 +312,25 @@
             </div>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Chat names</span><span class="cs-desc">Agent: use the name the agent writes itself. Antigravity does; Claude Code and Codex don't for chats run here, so Groq names those. Groq: always name chats with Groq.</span></div>
-            <div class="chat-names-picker pill-track" role="radiogroup" aria-label="Chat names">
-              <button class="names-pill" data-names="agent" type="button" title="The agent's own title where it writes one, Groq otherwise">Agent</button>
-              <button class="names-pill" data-names="groq" type="button" title="Always name chats with Groq">Groq</button>
-            </div>
-          </div>
-          <div class="cs-row">
             <div class="cs-info"><span class="cs-title">3D viewer height axis</span><span class="cs-desc">Which axis points up by default in 3D CAD previews (Z for mechanical CAD, Y for OBJ/SolidWorks/glTF). Can also be changed per model in the 3D viewer.</span></div>
             <div class="cad-axis-picker pill-track" role="radiogroup" aria-label="3D viewer height axis">
               <button class="cad-up-pill" data-axis="x" type="button" role="radio" aria-checked="false" title="X axis points up">X</button>
               <button class="cad-up-pill" data-axis="y" type="button" role="radio" aria-checked="false" title="Y axis points up (OBJ, SolidWorks, Blender)">Y</button>
               <button class="cad-up-pill active" data-axis="z" type="button" role="radio" aria-checked="true" title="Z axis points up (STEP, Fusion, FreeCAD)">Z</button>
             </div>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Sidebar</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Projects in the sidebar</span><span class="cs-desc">Top-level projects and project folders shown in the rail. Pinned, current, and running items always stay visible.</span></div>
+            <select class="cs-select" data-role="railProjects" aria-label="Projects in the sidebar"><option value="1">1</option><option value="2">2</option><option value="3">3 (default)</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="0">All</option></select>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Chats per project in the sidebar</span><span class="cs-desc">How many chats show inside each expanded project dropdown. Pinned, active, and running chats always stay visible.</span></div>
+            <select class="cs-select" data-role="railChats" aria-label="Chats per project in the sidebar"><option value="3">3 (default)</option><option value="5">5</option><option value="8">8</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="0">All</option></select>
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Work-context icons</span><span class="cs-desc">Classify prompts with the configured free routing service and show category icons beside chats.</span></div>
@@ -325,32 +351,15 @@
     </div>
 
     <div class="cs-pane" data-pane="chats" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Chats &amp; Safety</h3><p class="cs-pane-sub">Permissions, tool cards, links, and sidebar limits.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Chats &amp; Sound</h3><p class="cs-pane-sub">Chat naming, step display, folders, chimes, and volume.</p></div>
       <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Chat Behavior</span></div>
         <section class="cs-card">
-          <div class="cs-row cs-row-wrap">
-            <div class="cs-info">
-              <span class="cs-title">Permissions</span>
-              <span class="cs-desc" data-role="permissionDesc">Execution permissions for Claude, Codex, and Gemini.</span>
-            </div>
-            <div class="permission-mode-picker pill-track" role="radiogroup" aria-label="Permission mode">
-              <button class="permission-pill" data-mode="ask" type="button" title="Ask when the provider can show approval prompts; headless Gemini skips blocked actions">Ask</button>
-              <button class="permission-pill" data-mode="auto" type="button" title="Automated safety classifier where supported">Auto</button>
-              <button class="permission-pill" data-mode="fullAccess" type="button" title="Full execution access without confirmation prompts">Full Access</button>
-            </div>
-          </div>
-          <div class="cs-permission-support" data-role="permissionSupport">
-            <div class="cs-support-item">
-              <span class="cs-support-name" data-agent="claude">${LOGO.claude}Claude Code</span>
-              <span class="cs-support-status is-ok" data-role="claudePerm">Supported</span>
-            </div>
-            <div class="cs-support-item">
-              <span class="cs-support-name" data-agent="codex">${LOGO.codex}Codex</span>
-              <span class="cs-support-status is-ok" data-role="codexPerm">Supported</span>
-            </div>
-            <div class="cs-support-item">
-              <span class="cs-support-name" data-agent="gemini">${LOGO.gemini}Gemini (Antigravity)</span>
-              <span class="cs-support-status" data-role="geminiPerm">Supported</span>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Chat names</span><span class="cs-desc">Agent: use the name the agent writes itself. Antigravity does; Claude Code and Codex don't for chats run here, so Groq names those. Groq: always name chats with Groq.</span></div>
+            <div class="chat-names-picker pill-track" role="radiogroup" aria-label="Chat names">
+              <button class="names-pill" data-names="agent" type="button" title="The agent's own title where it writes one, Groq otherwise">Agent</button>
+              <button class="names-pill" data-names="groq" type="button" title="Always name chats with Groq">Groq</button>
             </div>
           </div>
           <div class="cs-row">
@@ -358,32 +367,30 @@
             <button class="cs-switch" data-role="openFailedToolCards" role="switch" aria-checked="false" aria-label="Open failed steps" type="button"></button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Confirm external links</span><span class="cs-desc" id="cs-confirm-links-desc">Ask before opening links from chat. When off, links open directly.</span></div>
-            <button class="cs-switch" data-role="confirmExternalLinks" role="switch" aria-checked="false" aria-label="Confirm external links" aria-describedby="cs-confirm-links-desc" type="button"></button>
+            <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats. Turn off to hide chat folder controls and list chats flat.</span></div>
+            <button class="cs-switch" data-role="chatFolders" role="switch" aria-checked="true" aria-label="Chat folders" type="button"></button>
           </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Sound &amp; Audio</span></div>
+        <section class="cs-card">
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Completion sound</span><span class="cs-desc">Play a chime when a reply finishes and nothing you queued is left to run. The notification while the IDE is in the background stays.</span></div>
             <button class="cs-switch" data-role="completionSound" role="switch" aria-checked="true" aria-label="Completion sound" type="button"></button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats and expand them from the sidebar's Recent list. Turn off to hide folder controls and list chats flat.</span></div>
-            <button class="cs-switch" data-role="chatFolders" role="switch" aria-checked="true" aria-label="Chat folders" type="button"></button>
-          </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Projects in the sidebar</span><span class="cs-desc">The chat's own project always stays, then up to two pinned favorites, then the most recent. Choose All on a very large monitor.</span></div>
-            <select class="cs-select" data-role="railProjects" aria-label="Projects in the sidebar"><option value="1">1</option><option value="2">2</option><option value="3">3 (default)</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="0">All</option></select>
-          </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Recent chats in the sidebar</span><span class="cs-desc">Running and recently used chats come first. Choose All to list every chat.</span></div>
-            <select class="cs-select" data-role="railChats" aria-label="Recent chats in the sidebar"><option value="3">3</option><option value="5">5 (default)</option><option value="8">8</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="0">All</option></select>
+            <div class="cs-info"><span class="cs-title">Volume</span><span class="cs-desc">Overall volume for Clanker Controller audio players, chimes, and cues. Linked to the hover volume slider on every audio player.</span></div>
+            <div class="cs-slider"><input type="range" data-role="mediaVolume" min="0" max="100" step="1" value="100" aria-label="Volume"><output data-role="mediaVolumeOut">100%</output></div>
           </div>
         </section>
       </div>
     </div>
 
     <div class="cs-pane" data-pane="usage" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Usage &amp; Updates</h3><p class="cs-pane-sub">Usage resets, background warm-ups, and automatic updates.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Usage &amp; Limits</h3><p class="cs-pane-sub">Usage resets, quota rings, background warm-ups, and API value.</p></div>
       <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Usage Resets</span></div>
         <section class="cs-card cs-resets" data-role="resetsCard">
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Usage resets</span><span class="cs-desc">Resets you hold at your providers, soonest expiry first. Codex and Antigravity fill this in by themselves; add the others by hand.</span></div>
@@ -392,7 +399,7 @@
           <div class="cs-reset-list" data-role="resetList"></div>
           <div class="cs-actions cs-reset-form">
             <select class="cs-field cs-reset-provider" data-role="resetProvider" aria-label="Reset provider">
-              <option value="claude">Claude</option><option value="groq">Groq</option><option value="antigravity">Antigravity</option><option value="gemini">Gemini</option><option value="copilot">Copilot</option><option value="codex">Codex</option><option value="other">Other</option>
+              <option value="claude">Claude</option><option value="groq">Groq</option><option value="grok">Grok</option><option value="antigravity">Antigravity</option><option value="gemini">Gemini</option><option value="copilot">Copilot</option><option value="codex">Codex</option><option value="other">Other</option>
             </select>
             <input class="cs-field" data-role="resetTitle" type="text" maxlength="80" placeholder="Label (optional)" aria-label="Reset label" autocomplete="off">
             <input class="cs-field cs-reset-date" data-role="resetExpiry" type="date" aria-label="Reset expiry date (optional)" title="Expiry date, optional">
@@ -403,7 +410,9 @@
             <button class="cs-switch" data-role="resetNotifications" role="switch" aria-checked="true" aria-label="Reset reminders" aria-describedby="cs-reset-notify-desc" type="button"></button>
           </div>
         </section>
-
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Quotas &amp; Warm-ups</span></div>
         <section class="cs-card">
           <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Antigravity usage circle</span><span class="cs-desc">What the Gemini circle in the launcher draws. Hovering it still lists every group.</span></div>
@@ -457,14 +466,6 @@
             <p class="cs-desc">Stops prompts after 30 days unless renewed. Login warnings appear when Clanker is open; phone or email alerts while the PC is off are not configured. Pausing retains cloud resources and credentials.</p>
             <div class="cs-actions cs-cloud-actions"><button class="cs-btn is-quiet" data-role="cloudWarmupConsole" type="button">Open Google console</button><button class="cs-btn is-quiet" data-role="cloudWarmupRemove" type="button">Remove cloud runner &amp; credentials</button></div>
           </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Automatically update idle CLIs</span><span class="cs-desc">Update connected providers silently when they have no active work and you have not typed with them for 30 seconds. Other providers can update while you chat. Turn off to update manually.</span></div>
-            <button class="cs-switch" data-role="autoUpdateClis" role="switch" aria-checked="true" aria-label="Automatically update idle CLIs" type="button"></button>
-          </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Automatically update desktop apps</span><span class="cs-desc">Also update the ChatGPT app and Claude Desktop when they are installed from an apt repository and idle. Each update asks for your system password, so this is off by default. Without it, the provider row shows an Update button.</span></div>
-            <button class="cs-switch" data-role="autoUpdateApps" role="switch" aria-checked="false" aria-label="Automatically update desktop apps" type="button"></button>
-          </div>
         </section>
 
         <details class="cs-card cs-group cs-api-value">
@@ -485,29 +486,88 @@
       </div>
     </div>
 
-    <div class="cs-pane" data-pane="developer" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Developer</h3><p class="cs-pane-sub">Status bar, event diagnostics, telemetry, and agent logs.</p></div>
+    <div class="cs-pane" data-pane="safety" role="tabpanel" hidden>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Safety &amp; Privacy</h3><p class="cs-pane-sub">Execution permissions, external links, loop compliance, and telemetry.</p></div>
       <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Permissions</span></div>
+        <section class="cs-card">
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info">
+              <span class="cs-title">Permissions</span>
+              <span class="cs-desc" data-role="permissionDesc">Execution permissions for Claude, Codex, and Gemini.</span>
+            </div>
+            <div class="permission-mode-picker pill-track" role="radiogroup" aria-label="Permission mode">
+              <button class="permission-pill" data-mode="ask" type="button" title="Ask when the provider can show approval prompts; headless Gemini skips blocked actions">Ask</button>
+              <button class="permission-pill" data-mode="auto" type="button" title="Automated safety classifier where supported">Auto</button>
+              <button class="permission-pill" data-mode="fullAccess" type="button" title="Full execution access without confirmation prompts">Full Access</button>
+            </div>
+          </div>
+          <div class="cs-permission-support" data-role="permissionSupport">
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="claude">${LOGO.claude}Claude Code</span>
+              <span class="cs-support-status is-ok" data-role="claudePerm">Supported</span>
+            </div>
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="codex">${LOGO.codex}Codex</span>
+              <span class="cs-support-status is-ok" data-role="codexPerm">Supported</span>
+            </div>
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="gemini">${LOGO.gemini}Gemini (Antigravity)</span>
+              <span class="cs-support-status" data-role="geminiPerm">Supported</span>
+            </div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Confirm external links</span><span class="cs-desc" id="cs-confirm-links-desc">Ask before opening links from chat. When off, links open directly.</span></div>
+            <button class="cs-switch" data-role="confirmExternalLinks" role="switch" aria-checked="false" aria-label="Confirm external links" aria-describedby="cs-confirm-links-desc" type="button"></button>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Loops &amp; Data Privacy</span></div>
         <section class="cs-card">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Status bar item</span><span class="cs-desc">Show the tunnel state at the bottom of the window.</span></div>
-            <button class="cs-switch" data-role="statusBar" role="switch" aria-checked="false" aria-label="Status bar item" type="button"></button>
+            <div class="cs-info"><span class="cs-title">EU compliance check in loops</span><span class="cs-desc">One more scout and free text checks look for GDPR and TDDDG indicators: remote fonts, trackers, CDNs, embeds, a missing imprint or privacy page, forms without a notice, personal data in logs. They are listed for you to judge and never fixed automatically.</span></div>
+            <button class="cs-switch" data-role="complianceScout" role="switch" aria-checked="true" aria-label="EU compliance check in loops" type="button"></button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Flag unrendered provider events</span><span class="cs-desc">Mark events, content blocks, or tool shapes a CLI sends that Clanker does not render yet right inside the chat. Unique schemas (keys and types only, never file contents) are always recorded locally in unrendered-events.json.</span></div>
-            <button class="cs-switch" data-role="flagUnrenderedEvents" role="switch" aria-checked="false" aria-label="Flag unrendered provider events" type="button"></button>
+            <div class="cs-info"><span class="cs-title">Hide personal data from cloud models</span><span class="cs-desc">Before a loop sends project text to a cloud model, real-looking e-mail addresses, IBANs and phone numbers are replaced with placeholders. Your files and the loop's private copy keep the real values.</span></div>
+            <button class="cs-switch" data-role="complianceRedact" role="switch" aria-checked="true" aria-label="Hide personal data from cloud models" type="button"></button>
           </div>
+        </section>
+        <p class="cs-note">The EU check lists indicators for you to judge. It is technical guidance, not legal advice.</p>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Telemetry</span></div>
+        <section class="cs-card">
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">CLI telemetry</span><span class="cs-desc" id="cs-cli-telemetry-desc">On (default) respects each CLI's own settings. Turn off to block Codex and Claude Code telemetry and Agy feedback surveys. Reload the editor to apply changes to running sessions. Agy's account-level telemetry has no CLI override in headless mode: toggle Enable Telemetry in agy /config.</span></div>
+            <div class="cs-info"><span class="cs-title">CLI telemetry</span><span class="cs-desc" id="cs-cli-telemetry-desc">On (default) respects each CLI's own settings. Turn off to block Codex, Claude Code, GitHub Copilot, Grok, cloudflared, and Agy survey telemetry. Reload the editor to apply changes to running sessions. Agy's account-level telemetry has no CLI override in headless mode: toggle Enable Telemetry in agy /config.</span></div>
             <div class="cs-ractions">
               <button class="cs-btn is-small" data-role="openAgyConfig" type="button" title="Open agy in a VS Code terminal so you can type /config and toggle Enable Telemetry">Open Agy /config</button>
               <button class="cs-switch" data-role="cliTelemetry" role="switch" aria-checked="true" aria-label="CLI telemetry" aria-describedby="cs-cli-telemetry-desc" type="button"></button>
             </div>
           </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="cs-pane" data-pane="developer" role="tabpanel" hidden>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Developer</h3><p class="cs-pane-sub">Event diagnostics, raw agent logs, JSON settings, and recovery.</p></div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Diagnostics</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Flag unrendered provider events</span><span class="cs-desc">Mark events, content blocks, or tool shapes a CLI sends that Clanker does not render yet right inside the chat. Unique schemas (keys and types only, never file contents) are always recorded locally in unrendered-events.json.</span></div>
+            <button class="cs-switch" data-role="flagUnrenderedEvents" role="switch" aria-checked="false" aria-label="Flag unrendered provider events" type="button"></button>
+          </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Agent terminal</span><span class="cs-desc">Raw session output, for debugging.</span></div>
             <button class="cs-btn" data-role="openTerminal" type="button">Open</button>
           </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Configuration &amp; Recovery</span></div>
+        <section class="cs-card">
           <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Settings file</span><span class="cs-desc">All Clanker settings as one JSON file. Saving it applies the change at once, and agents can edit it to fix a setting for you.</span></div>
             <div class="cs-ractions">
@@ -517,8 +577,6 @@
             </div>
           </div>
           <p class="cs-status cs-status-flush" data-role="settingsFileStatus" role="status" aria-live="polite"></p>
-        </section>
-        <section class="cs-card">
           <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Reset &amp; repair</span><span class="cs-desc">Something broken? <b>Repair</b> clears leftovers of a crash, sets damaged files aside and looks up your CLIs again. <b>Reset</b> puts every setting back to its default and saves the old ones first. Neither touches your chats, projects or accounts.</span></div>
             <div class="cs-ractions">
@@ -637,11 +695,11 @@
         </section>
       </div>
 
-      <details class="cs-card cs-provider cs-api" data-role="groqAccount" open>
+      <details class="cs-provider cs-api" data-role="groqAccount" data-service="groq" open>
         <summary class="cs-row">
-          <span class="cs-icon">${ICON.key}</span>
-          <div class="cs-info"><div class="cs-title-line"><span class="cs-title">Groq</span><span class="cs-tag">API</span></div><span class="cs-desc">Dictation, chat titles, skill icons, and automatic model routing. Runs in the background; unavailable in the chat model picker.</span></div>
-          <span class="cs-tag" data-role="groqTag">No key</span>${ICON.chevron}
+          <span class="cs-icon">${ICON.groq}<i class="cs-dot" data-role="groqDot"></i></span>
+          <div class="cs-info"><span class="cs-title-line"><span class="cs-title">Groq</span><code class="cs-ver">API</code></span><span class="cs-models" data-role="groqSub">Dictation · Titles · Fallback — add free API key</span></div>
+          <span class="cs-state" data-role="groqTag">No key</span>${ICON.chevron}
         </summary>
         <p class="cs-provider-note" data-role="groqDesc">Paste an API key to connect your account.</p>
         <div class="cs-actions">
@@ -666,8 +724,9 @@
 
 
     <div class="cs-pane" data-pane="remote" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Phone approvals via Telegram and live Cloudflare tunnels.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Phone approvals via Telegram, Cloudflare tunnels, and status bar.</p></div>
       <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Mobile &amp; Webhooks</span></div>
         <section class="cs-card">
           <div class="cs-row">
             <span class="cs-icon">${ICON.telegram}</span>
@@ -687,24 +746,11 @@
           <div class="cs-actions">
             <button class="cs-btn is-primary" data-role="toggleTunnel" type="button">Start tunnel</button>
           </div>
-        </section>
-      </div>
-    </div>
-
-    <div class="cs-pane" data-pane="loops" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Loops</h3><p class="cs-pane-sub">EU compliance checks and personal data redaction.</p></div>
-      <div class="cs-grp">
-        <section class="cs-card">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">EU compliance check in loops</span><span class="cs-desc">One more scout and free text checks look for GDPR and TDDDG indicators: remote fonts, trackers, CDNs, embeds, a missing imprint or privacy page, forms without a notice, personal data in logs. They are listed for you to judge and never fixed automatically.</span></div>
-            <button class="cs-switch" data-role="complianceScout" role="switch" aria-checked="true" aria-label="EU compliance check in loops" type="button"></button>
-          </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Hide personal data from cloud models</span><span class="cs-desc">Before a loop sends project text to a cloud model, real-looking e-mail addresses, IBANs and phone numbers are replaced with placeholders. Your files and the loop's private copy keep the real values.</span></div>
-            <button class="cs-switch" data-role="complianceRedact" role="switch" aria-checked="true" aria-label="Hide personal data from cloud models" type="button"></button>
+            <div class="cs-info"><span class="cs-title">Status bar item</span><span class="cs-desc">Show the tunnel state at the bottom of the window.</span></div>
+            <button class="cs-switch" data-role="statusBar" role="switch" aria-checked="false" aria-label="Status bar item" type="button"></button>
           </div>
         </section>
-        <p class="cs-note">The EU check lists indicators for you to judge. It is technical guidance, not legal advice.</p>
       </div>
     </div>
 
@@ -810,7 +856,9 @@
     const MODE_NAMES = { manual: 'Manual', auto: 'Auto' };
     const SERVICES = {
       cloudflare: {
-        name: 'Cloudflare Workers AI', icon: ICON.tunnel, tint: '#f6821f',
+        name: 'Cloudflare Workers AI', icon: ICON.cloudflare, tint: '#f38020', badge: 'Free tier',
+        summaryConnected: 'Auto routing · Free fallback · 10k Neurons/day',
+        summaryDisconnected: 'Auto routing · Free fallback — add token',
         blurb: 'Reads your message (and screenshots) and picks the model. Also takes over Groq\'s text work (GPT OSS 120B) when Groq is nearly used up.',
         note: 'Stay on the Workers Free plan (10,000 Neurons a day, no card needed) so overage can never be billed. Cloudflare does not train on your prompts or share them with other customers.',
         steps: [
@@ -821,7 +869,9 @@
         ],
       },
       groq: {
-        name: 'Groq', icon: ICON.bolt, tint: '#ffb08a',
+        name: 'Groq', icon: ICON.groq, tint: '#f55036', badge: 'API',
+        summaryConnected: 'Dictation · Titles · Fallback',
+        summaryDisconnected: 'Dictation · Titles · Fallback — add free API key',
         blurb: 'The fallback router, and the free model for simple text tasks. Uses your single Groq sign-in in Accounts.',
         note: 'Free-tier limits differ by account. Check yours on the limits page and match them under Free-tier limits below.',
         steps: [],
@@ -887,10 +937,26 @@
 
       const serviceRow = (name, account = false) => {
         const info = SERVICES[name], ok = !!connected[name];
-        const row = el('details', 'cs-svc'); row.dataset.key = `svc:${name}`; row.dataset.service = name; row.open = before.get(row.dataset.key) ?? !ok;
+        const row = el('details', account ? 'cs-provider cs-api cs-svc cs-svc-account' : 'cs-svc');
+        row.dataset.key = `svc:${name}`; row.dataset.service = name; row.open = before.get(row.dataset.key) ?? !ok;
         row.style.setProperty('--tint', info.tint);
-        const head = el('summary', '', `<span class="cs-icon">${info.icon}</span><span class="cs-title"></span><span class="cs-tag ${ok ? 'is-ok' : 'is-warn'}">${ok ? 'Connected' : 'Not connected'}</span>${ICON.chevron}`);
+        const dotClass = ok ? ' is-ok' : ' is-warn';
+        const stateClass = ok ? ' is-ok' : ' is-warn';
+        const stateText = ok ? 'Connected' : 'Not connected';
+        const neuronsUsed = Math.round(Number(usage?.neurons) || 0);
+        const summaryLine = account
+          ? (ok
+              ? (name === 'cloudflare' && neuronsUsed > 0 ? `Auto routing · ${neuronsUsed.toLocaleString()} / ${Math.round(cfg.cloudflare_neurons || 10000).toLocaleString()} Neurons today` : info.summaryConnected)
+              : info.summaryDisconnected)
+          : '';
+        const head = account
+          ? el('summary', 'cs-row', `<span class="cs-icon">${info.icon}<i class="cs-dot${dotClass}"></i></span><div class="cs-info"><span class="cs-title-line"><span class="cs-title"></span><code class="cs-ver"></code></span><span class="cs-models"></span></div><span class="cs-state${stateClass}">${stateText}</span>${ICON.chevron}`)
+          : el('summary', '', `<span class="cs-icon">${info.icon}<i class="cs-dot${dotClass}"></i></span><span class="cs-title"></span><span class="cs-state${stateClass}">${stateText}</span>${ICON.chevron}`);
         head.querySelector('.cs-title').textContent = info.name;
+        if (account) {
+          head.querySelector('.cs-ver').textContent = info.badge || 'API';
+          head.querySelector('.cs-models').textContent = summaryLine;
+        }
         const inner = el('div', 'cs-svc-body');
         const blurb = el('p', 'cs-guide-note'); blurb.textContent = info.blurb;
         const note = el('p', 'cs-guide-note'); note.textContent = info.note;
@@ -952,12 +1018,13 @@
       routeCard.append(routeHead, serviceList);
       const cloudflareCard = cloudflareSlot.firstElementChild;
       const cloudflareConnected = String(Boolean(connected.cloudflare));
-      if (cloudflareCard?.dataset.connected !== cloudflareConnected) {
+      const cloudflareSig = `${cloudflareConnected}:${Math.round(Number(usage?.neurons) || 0)}`;
+      if (cloudflareCard?.dataset.sig !== cloudflareSig) {
         const card = serviceRow('cloudflare', true);
         card.dataset.role = 'cloudflareAccount';
         card.dataset.connected = cloudflareConnected;
-        card.classList.add('cs-card', 'cs-svc-account');
-        card.open = cloudflareCard?.open ?? !connected.cloudflare;
+        card.dataset.sig = cloudflareSig;
+        card.open = cloudflareCard && cloudflareCard.dataset.connected === cloudflareConnected ? cloudflareCard.open : !connected.cloudflare;
         cloudflareSlot.replaceChildren(card);
       }
 
@@ -1124,12 +1191,16 @@
     const setTabMeta = (role, text) => { const node = $(role); if (node) node.textContent = text || ''; };
     const accountsPane = body.querySelector('[data-pane="accounts"]');
     const accountsSlot = $('generalAccountsSlot');
-    const cloudflareSlot = el('div');
+    const cloudflareSlot = el('div', 'cs-slot-contents');
     cloudflareSlot.addEventListener('focusout', flushRouting);
     creds.cloudflareKey.dataset.role = 'cloudflareKey';
     const cliHeading = $('providers').previousElementSibling;
     accountsPane.querySelector('.cs-pane-head').append(cliHeading);
-    accountsSlot.append($('providers'), $('groqAccount'), cloudflareSlot, body.querySelector('.cs-footer'));
+    const apiProviders = el('div', 'cs-providers cs-api-providers');
+    apiProviders.append($('groqAccount'), cloudflareSlot);
+    const apiGroup = el('div', 'cs-grp', '<div class="cs-grp-head"><span class="cs-grp-title">API Services</span></div>');
+    apiGroup.append(apiProviders);
+    accountsSlot.append($('providers'), apiGroup, $('accountsUpdatesGrp'), body.querySelector('.cs-footer'));
     const updateAll = document.createElement('button');
     updateAll.type = 'button';
     updateAll.className = 'cs-btn is-small is-primary';
@@ -1146,7 +1217,7 @@
     const names = window.AGENT_NAMES || { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' };
     const tabs = body.querySelectorAll('.cs-tab');
     const panes = body.querySelectorAll('.cs-pane');
-    const TAB_ALIASES = { general: 'accounts' };
+    const TAB_ALIASES = { general: 'accounts', loops: 'safety', compliance: 'safety' };
     const pingLabel = $('pingClis').querySelector('span');
     const formatPills = body.querySelectorAll('.format-pill');
     const ringPills = body.querySelectorAll('.ring-source-pill');
@@ -1173,7 +1244,7 @@
     const PERM_LABELS = { ask: 'Ask', auto: 'Auto', fullAccess: 'Full Access' };
 
     function renderPermissionSupport(mode = 'fullAccess') {
-      setTabMeta('tabMetaChats', PERM_LABELS[mode] || 'Full Access');
+      setTabMeta('tabMetaSafety', PERM_LABELS[mode] || 'Full Access');
       const claude = $('claudePerm');
       const codex = $('codexPerm');
       const gemini = $('geminiPerm');
@@ -1390,14 +1461,115 @@
       panel.querySelector('[data-act="cancel"]').focus({ preventScroll: true });
     }
 
+    // "Show usage" on an account: a small glass popover under the pill. It asks the extension (lib/account-usage.js), which
+    // reads that one account without switching to it, and shows each window's share left and when it resets.
+    const USAGE_AGENTS = new Set(['gemini', 'codex', 'copilot']);
+    let usagePop = null; // { agent, id, el, close }
+    const resetText = (seconds) => {
+      if (!seconds) return 'Not used yet';
+      const minutes = Math.max(0, Math.round((seconds * 1000 - Date.now()) / 60000));
+      if (minutes < 60) return `Resets in ${minutes} min`;
+      if (minutes < 24 * 60) return `Resets in ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+      return `Resets ${new Date(seconds * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    };
+    function closeAccountUsage() { usagePop?.close(); }
+    function showAccountUsage(agent, account, anchor, isActive) {
+      closeAccountUsage();
+      const el = document.createElement('div');
+      el.className = 'cs-acct-usage';
+      el.setAttribute('role', 'dialog');
+      el.setAttribute('aria-label', `Usage for ${account.label}`);
+      el.innerHTML = `<div class="cs-acct-usage-head"><div><b></b><span></span></div><button class="cs-icon-btn" type="button" aria-label="Close">${ICON.close}</button></div><div class="cs-acct-usage-body" aria-live="polite"><p class="cs-state is-busy">Reading usage…</p><p class="cs-acct-usage-hint"></p></div>`;
+      el.querySelector('b').textContent = account.label;
+      el.querySelector('.cs-acct-usage-head span').textContent = [account.signedInAs, isActive ? 'In use' : ''].filter(Boolean).join(' · ') || names[agent] || agent;
+      el.querySelector('.cs-acct-usage-hint').textContent = isActive ? '' : 'Checked under this account on its own; the account in use stays selected.';
+      document.body.append(el);
+      const opened = anchor.getBoundingClientRect(); // the strip may redraw while it loads; the pill it came from is then gone
+      const place = () => {
+        const at = document.contains(anchor) ? anchor.getBoundingClientRect() : opened, box = el.getBoundingClientRect();
+        el.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - box.width - 8))}px`;
+        const below = at.bottom + 6;
+        el.style.top = `${below + box.height > window.innerHeight - 8 ? Math.max(8, at.top - box.height - 6) : below}px`;
+      };
+      place();
+      const onDown = (event) => { if (!el.contains(event.target)) close(); };
+      const onKey = (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };
+      const close = () => {
+        if (usagePop?.el !== el) return;
+        usagePop = null;
+        document.removeEventListener('pointerdown', onDown, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('resize', close);
+        el.remove();
+        if (document.contains(anchor)) anchor.focus({ preventScroll: true });
+      };
+      el.querySelector('button').addEventListener('click', close);
+      document.addEventListener('pointerdown', onDown, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('resize', close);
+      usagePop = { agent, id: account.id, el, close, place };
+      el.querySelector('button').focus({ preventScroll: true });
+      vscode.postMessage({ type: 'accountUsage', agent, id: account.id });
+    }
+    window.addEventListener('message', (event) => {
+      const message = event.data;
+      if (message?.type !== 'accountUsage' || !usagePop || usagePop.agent !== message.agent || usagePop.id !== message.id) return;
+      const body = usagePop.el.querySelector('.cs-acct-usage-body');
+      body.replaceChildren();
+      if (message.error || !message.windows?.length) {
+        const error = document.createElement('p');
+        error.className = 'cs-acct-usage-error';
+        error.textContent = message.error || 'No usage was reported for this account.';
+        body.append(error);
+      }
+      let group = '';
+      for (const window of message.windows || []) {
+        if (window.group !== group) {
+          group = window.group;
+          const title = document.createElement('h4');
+          title.textContent = group;
+          body.append(title);
+        }
+        const left = Math.max(0, Math.min(100, Math.round(window.remaining)));
+        const item = document.createElement('div');
+        item.className = 'cs-usage-row';
+        item.innerHTML = '<div class="cs-usage-head"><span></span><span></span></div><div class="cs-usage-bar" role="meter" aria-valuemin="0" aria-valuemax="100"><b></b></div><small></small>';
+        const [label, value] = item.querySelectorAll('.cs-usage-head span');
+        label.textContent = window.span;
+        value.textContent = `${left}% left`;
+        const bar = item.querySelector('.cs-usage-bar');
+        bar.setAttribute('aria-valuenow', String(left));
+        bar.setAttribute('aria-label', `${group} ${window.span}: ${left}% left`);
+        bar.classList.add(left <= 15 ? 'is-low' : left <= 40 ? 'is-mid' : 'is-ok');
+        bar.style.setProperty('--left', String(left));
+        item.querySelector('small').textContent = resetText(window.resetsAt);
+        body.append(item);
+      }
+      if (message.plan) {
+        const plan = document.createElement('p');
+        plan.className = 'cs-acct-usage-hint';
+        plan.textContent = `Plan: ${message.plan}`;
+        body.append(plan);
+      }
+      usagePop.place();
+    });
+
     const accountUi = new Map();
     const uiFor = (agent) => {
-      if (!accountUi.has(agent)) accountUi.set(agent, { adding: false, renaming: null, draft: '', selectDraft: false, removeArmed: false, shown: 'default' });
+      if (!accountUi.has(agent)) accountUi.set(agent, { adding: false, renaming: null, draft: '', selectDraft: false, removeArmed: null, shown: 'default' });
       return accountUi.get(agent);
     };
-    function accountStrip(agent, { active, accounts }) {
+    // One pill per account. Rename, Sign out / Sign in and Remove act on the chosen one; right-click any pill for the same on it.
+    function accountStrip(agent, { active, accounts, notice = '' }, connection = {}) {
       const ui = uiFor(agent);
-      if (ui.shown !== active) { ui.removeArmed = false; ui.renaming = null; ui.shown = active; }
+      if (ui.shown !== active) { ui.removeArmed = null; ui.renaming = null; ui.shown = active; }
+      const signedIn = ['connected', 'ready'].includes(connection.auth);
+      const signingIn = Boolean(connection.login) || Boolean(connection.settingUp);
+      const removable = accounts.length > 1;
+      // Two accounts signed in to the same one show it on hover and in the pill (a duplicate is no second quota).
+      const owners = new Map();
+      for (const account of accounts) if (account.signedInAs) owners.set(account.signedInAs.toLowerCase(), [...(owners.get(account.signedInAs.toLowerCase()) || []), account.label]);
+      const twinsOf = (account) => (account.signedInAs ? owners.get(account.signedInAs.toLowerCase()).filter((label) => label !== account.label) : []);
       const providerName = names[agent] || agent;
       const strip = document.createElement('div');
       strip.className = 'cs-accounts';
@@ -1423,7 +1595,25 @@
         requestAnimationFrame(() => { input.focus({ preventScroll: true }); if (select) input.select(); });
         return form;
       };
-      const rename = (account) => { ui.renaming = account.id; ui.adding = false; ui.removeArmed = false; ui.draft = account.label; ui.selectDraft = true; draw(); };
+      const rename = (account) => { ui.renaming = account.id; ui.adding = false; ui.removeArmed = null; ui.draft = account.label; ui.selectDraft = true; draw(); };
+      const armRemove = (account) => { ui.removeArmed = account.id; ui.adding = false; ui.renaming = null; draw(); };
+      const signOut = (account) => { ui.removeArmed = null; send({ op: 'signOut', id: account.id }); };
+      const signIn = () => { ui.removeArmed = null; send({ op: 'signIn' }); };
+      const menu = (account, event) => {
+        if (typeof window.showClankerContextMenu !== 'function') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const isActive = account.id === active;
+        const entries = [];
+        if (!isActive) entries.push({ icon: ICON.swap, text: 'Use this account', action: 'use', run: () => { active = account.id; ui.shown = active; draw(); send({ op: 'use', id: account.id }); } });
+        const pill = event.currentTarget;
+        if (USAGE_AGENTS.has(agent)) entries.push({ icon: ICON.gauge, text: 'Show usage', action: 'usage', run: () => showAccountUsage(agent, account, pill, isActive) });
+        entries.push({ icon: ICON.pencil, text: 'Rename', action: 'rename', run: () => rename(account) });
+        if (isActive && !signedIn) entries.push({ icon: ICON.signIn, text: 'Sign in', action: 'signIn', disabled: signingIn, run: signIn });
+        else entries.push({ icon: ICON.signOut, text: 'Sign out', action: 'signOut', run: () => signOut(account) });
+        if (removable) entries.push({ icon: ICON.trash, text: 'Remove', action: 'remove', danger: true, run: () => armRemove(account) });
+        window.showClankerContextMenu(event.clientX, event.clientY, `${account.label} account`, entries);
+      };
       const draw = () => {
         strip.replaceChildren();
         for (const account of accounts) {
@@ -1431,32 +1621,70 @@
           const button = pill(account.label);
           button.setAttribute('aria-pressed', String(account.id === active));
           button.title = `${account.id === 'default' ? `The ${providerName} sign-in already on this computer` : `Use ${account.label}`}. Double-click to rename.`;
-          button.addEventListener('click', () => { ui.removeArmed = false; if (account.id !== active) { active = account.id; ui.shown = active; draw(); send({ op: 'use', id: account.id }); } });
+          const shownAs = account.id === active && connection.auth === 'signin' ? '' : account.signedInAs;
+          const twins = shownAs ? twinsOf(account) : [];
+          button.title = [shownAs ? `Signed in as ${shownAs}` : 'Not signed in, or the account is not known yet',
+            twins.length ? `Same account as ${twins.join(', ')}` : '', button.title, 'Right-click for more.'].filter(Boolean).join('\n');
+          if (twins.length) button.classList.add('is-duplicate');
+          button.addEventListener('click', () => { ui.removeArmed = null; if (account.id !== active) { active = account.id; ui.shown = active; draw(); send({ op: 'use', id: account.id }); } });
           button.addEventListener('dblclick', () => rename(account));
+          button.addEventListener('contextmenu', (event) => menu(account, event));
           strip.append(button);
         }
         if (ui.adding) strip.append(nameForm('Add & sign in', (label) => send({ op: 'add', label })));
         else if (!ui.renaming) {
           const add = pill('+ Add account');
           add.classList.add('is-add');
-          add.addEventListener('click', () => { ui.adding = true; ui.renaming = null; ui.removeArmed = false; ui.draft = ''; draw(); });
+          add.addEventListener('click', () => { ui.adding = true; ui.renaming = null; ui.removeArmed = null; ui.draft = ''; draw(); });
           strip.append(add);
         }
         if (ui.adding || ui.renaming) return;
         const tools = document.createElement('span');
         tools.className = 'cs-account-tools';
+        const armed = accounts.find((a) => a.id === ui.removeArmed);
+        if (armed) {
+          // Removing asks once, in place: the default only leaves the list, an added account takes its sign-in with it.
+          const text = document.createElement('span');
+          text.className = 'cs-account-confirm';
+          text.textContent = armed.id === 'default' ? `Remove ${armed.label}? Its sign-in stays on this computer.` : `Remove ${armed.label} and its sign-in?`;
+          const cancel = pill('Cancel', 'cs-btn is-small is-quiet');
+          cancel.addEventListener('click', () => { ui.removeArmed = null; draw(); });
+          const drop = pill('Remove', 'cs-btn is-small is-danger');
+          drop.addEventListener('click', () => { ui.removeArmed = null; send({ op: 'remove', id: armed.id }); draw(); });
+          tools.append(text, cancel, drop);
+          strip.append(tools);
+          requestAnimationFrame(() => cancel.focus({ preventScroll: true }));
+          return;
+        }
         const current = accounts.find((a) => a.id === active);
         if (current) {
           const edit = pill('Rename', 'cs-btn is-small is-quiet');
           edit.addEventListener('click', () => rename(current));
           tools.append(edit);
-        }
-        if (active !== 'default') {
-          const drop = pill(ui.removeArmed ? 'Confirm: sign this account out here' : 'Remove', 'cs-btn is-small is-quiet');
-          drop.addEventListener('click', () => { if (ui.removeArmed) { ui.removeArmed = false; send({ op: 'remove', id: active }); } else { ui.removeArmed = true; draw(); } });
-          tools.append(drop);
+          if (signedIn) {
+            const out = pill('Sign out', 'cs-btn is-small is-quiet');
+            out.title = current.id === 'default' ? `Sign ${current.label} out of the ${providerName} CLI on this computer` : `Sign ${current.label} out; sign in again with any account`;
+            out.addEventListener('click', () => signOut(current));
+            tools.append(out);
+          } else if (!signingIn && connection.installed !== false) {
+            const login = pill('Sign in', 'cs-btn is-small is-quiet');
+            login.addEventListener('click', signIn);
+            tools.append(login);
+          }
+          if (removable) {
+            const drop = pill('Remove', 'cs-btn is-small is-quiet');
+            drop.addEventListener('click', () => armRemove(current));
+            tools.append(drop);
+          }
         }
         strip.append(tools);
+        if (notice) {
+          const note = document.createElement('p');
+          note.className = 'cs-account-notice';
+          note.setAttribute('role', 'status');
+          note.textContent = notice;
+          strip.append(note);
+        }
       };
       draw();
       return strip;
@@ -1589,7 +1817,7 @@
         hint.textContent = details.description;
         card.append(hint);
       }
-      if (connection?.enabled && connections.profiles?.[agent]) card.append(accountStrip(agent, connections.profiles[agent]));
+      if (connection?.enabled && connections.profiles?.[agent]) card.append(accountStrip(agent, connections.profiles[agent], connection));
       if (confirming === agent) removePanel(card, agent);
       return card;
     }
@@ -1931,9 +2159,9 @@
       $('toggleTunnel').classList.toggle('is-primary', !live);
       $('toggleTunnel').disabled = connecting;
       setTabMeta('tabMetaRemote', configured || live ? (live ? 'Tunnel live' : 'Connected') : 'Off');
-      setTabMeta('tabMetaLoops', services.complianceScout !== false ? 'EU check' : 'Standard');
-      setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (services.autoUpdateClis !== false ? 'Auto-update' : 'Manual'));
-      setTabMeta('tabMetaDeveloper', services.cliTelemetry === false ? 'Telemetry off' : '');
+      setTabMeta('tabMetaChats', services.completionSound === false ? 'Muted' : 'Sound on');
+      setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (services.autoContinueOnLimit !== false ? 'Auto-continue' : 'Manual'));
+      setTabMeta('tabMetaDeveloper', services.flagUnrenderedEvents === true ? 'Flagging on' : '');
 
       if (services.voice) voice(services.voice);
       $('statusBar').setAttribute('aria-checked', String(Boolean(services.statusBar)));
@@ -1943,6 +2171,7 @@
       $('cliTelemetry').setAttribute('aria-checked', String(services.cliTelemetry !== false));
       $('confirmExternalLinks').setAttribute('aria-checked', String(services.confirmExternalLinks === true));
       $('completionSound').setAttribute('aria-checked', String(services.completionSound !== false));
+      syncMediaVolumeSetting(services.mediaVolume ?? window.CLANKER_VOLUME ?? 100);
       $('resetNotifications').setAttribute('aria-checked', String(services.resetNotifications !== false));
       $('workContextIcons').setAttribute('aria-checked', String(services.workContextIcons === true));
       $('chatFolders').setAttribute('aria-checked', String(services.chatFolders !== false));
@@ -2041,12 +2270,12 @@
     $('autoContinueOnLimit').addEventListener('click', () => {
       const enabled = $('autoContinueOnLimit').getAttribute('aria-checked') !== 'true';
       $('autoContinueOnLimit').setAttribute('aria-checked', String(enabled));
+      setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (enabled ? 'Auto-continue' : 'Manual'));
       vscode.postMessage({ type: 'setAutoContinueOnLimit', enabled });
     });
     $('autoUpdateClis').addEventListener('click', () => {
       const enabled = $('autoUpdateClis').getAttribute('aria-checked') !== 'true';
       $('autoUpdateClis').setAttribute('aria-checked', String(enabled));
-      setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (enabled ? 'Auto-update' : 'Manual'));
       vscode.postMessage({ type: 'setAutoUpdateClis', enabled });
     });
     $('autoUpdateApps').addEventListener('click', () => {
@@ -2058,7 +2287,6 @@
     $('cliTelemetry').addEventListener('click', () => {
       const enabled = $('cliTelemetry').getAttribute('aria-checked') !== 'true';
       $('cliTelemetry').setAttribute('aria-checked', String(enabled));
-      setTabMeta('tabMetaDeveloper', enabled ? '' : 'Telemetry off');
       vscode.postMessage({ type: 'setCliTelemetry', enabled });
     });
     $('confirmExternalLinks').addEventListener('click', () => {
@@ -2069,15 +2297,37 @@
     $('completionSound').addEventListener('click', () => {
       const enabled = $('completionSound').getAttribute('aria-checked') !== 'true';
       $('completionSound').setAttribute('aria-checked', String(enabled));
+      setTabMeta('tabMetaChats', enabled ? 'Sound on' : 'Muted');
       vscode.postMessage({ type: 'setCompletionSound', enabled });
     });
+    const mediaVolInput = $('mediaVolume');
+    const mediaVolOut = $('mediaVolumeOut');
+    function syncMediaVolumeSetting(vol) {
+      const n = Number(vol);
+      const next = Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 100;
+      if (mediaVolInput) mediaVolInput.value = String(next);
+      if (mediaVolOut) mediaVolOut.textContent = `${next}%`;
+    }
+    mediaVolInput?.addEventListener('input', () => {
+      const v = Number(mediaVolInput.value);
+      if (mediaVolOut) mediaVolOut.textContent = `${v}%`;
+      window.setClankerVolume?.(v, { persist: false });
+    });
+    mediaVolInput?.addEventListener('change', () => {
+      const v = Number(mediaVolInput.value);
+      if (mediaVolOut) mediaVolOut.textContent = `${v}%`;
+      if (typeof window.setClankerVolume === 'function') window.setClankerVolume(v, { persist: true });
+      else vscode.postMessage({ type: 'setMediaVolume', volume: v });
+    });
+    window.addEventListener('clanker-volume-changed', (ev) => syncMediaVolumeSetting(ev.detail?.volume));
+    syncMediaVolumeSetting(window.CLANKER_VOLUME ?? 100);
     $('resetNotifications').addEventListener('click', () => {
       const enabled = $('resetNotifications').getAttribute('aria-checked') !== 'true';
       $('resetNotifications').setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type: 'setResetNotifications', enabled });
     });
     // ---------- Usage resets: every reset held across providers (lib/reset-credits.js) ----------
-    const RESET_PROVIDERS = { codex: 'Codex', claude: 'Claude', groq: 'Groq', antigravity: 'Antigravity', gemini: 'Gemini', copilot: 'Copilot', other: 'Other' };
+    const RESET_PROVIDERS = { codex: 'Codex', claude: 'Claude', groq: 'Groq', grok: 'Grok', antigravity: 'Antigravity', gemini: 'Gemini', copilot: 'Copilot', other: 'Other' };
     function resetExpiry(expiresAt) {
       if (expiresAt == null) return { text: 'No expiry date', soon: false };
       const left = expiresAt * 1000 - Date.now();
@@ -2091,7 +2341,7 @@
       const list = $('resetList');
       list.replaceChildren();
       $('resetCount').textContent = credits.length ? String(credits.length) : 'None';
-      setTabMeta('tabMetaUsage', credits.length ? `${credits.length} reset${credits.length === 1 ? '' : 's'}` : ($('autoUpdateClis')?.getAttribute('aria-checked') !== 'false' ? 'Auto-update' : 'Manual'));
+      setTabMeta('tabMetaUsage', credits.length ? `${credits.length} reset${credits.length === 1 ? '' : 's'}` : ($('autoContinueOnLimit')?.getAttribute('aria-checked') !== 'false' ? 'Auto-continue' : 'Manual'));
       for (const credit of credits) {
         const { text, soon } = resetExpiry(credit.expiresAt);
         const row = document.createElement('div');
@@ -2162,6 +2412,7 @@
     $('flagUnrenderedEvents').addEventListener('click', () => {
       const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
       $('flagUnrenderedEvents').setAttribute('aria-checked', String(enabled));
+      setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : '');
       vscode.postMessage({ type: 'setFlagUnrenderedEvents', enabled });
     });
     $('workContextIcons').addEventListener('click', () => {
@@ -2320,10 +2571,21 @@
 
     let groqConnected = null;
     function renderGroq(groq) {
-      setTag($('groqTag'), ...(groq.source ? ['ok', 'Connected'] : ['', 'No key']));
+      const ok = Boolean(groq.source);
+      const tag = $('groqTag');
+      tag.textContent = ok ? 'Connected' : 'No key';
+      tag.className = `cs-state ${ok ? 'is-ok' : 'is-warn'}`;
+      const dot = $('groqDot');
+      if (dot) dot.className = `cs-dot ${ok ? 'is-ok' : 'is-warn'}`;
+      const sub = $('groqSub');
+      if (sub) {
+        sub.textContent = ok
+          ? `${groq.masked ? `${groq.masked} · ` : ''}Dictation · Titles · Fallback`
+          : 'Dictation · Titles · Fallback — add free API key';
+      }
       // Open until a key is connected, then folded away; only a change of state moves it, so a manual toggle sticks.
-      if (groqConnected !== Boolean(groq.source)) { groqConnected = Boolean(groq.source); $('groqAccount').open = !groqConnected; }
-      $('groqDesc').textContent = !groq.source ? GROQ_INTRO
+      if (groqConnected !== ok) { groqConnected = ok; $('groqAccount').open = !groqConnected; }
+      $('groqDesc').textContent = !ok ? GROQ_INTRO
         : groq.source === 'env' ? `Connected with ${groq.masked}, from voice-router/.env. Paste a key below to use your own account instead.`
           : `Connected with ${groq.masked}.`;
       $('groqRemove').hidden = groq.source !== 'account';
@@ -3075,6 +3337,7 @@
     }
     let iconPickerSkill = null;
     const generatingIcons = new Set();
+    const recentGeneratedIcons = new Map();
     // The project gallery's pushpin: pinning a skill puts it in the composer, the same as its pin in the + menu.
     const PIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>';
     const SPARKLE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6z"/></svg>';
@@ -3191,8 +3454,17 @@
         aiBtn.innerHTML = `${SPARKLE_ICON}<span>${busy ? 'Generating…' : 'AI generate'}</span>`;
         aiBtn.addEventListener('click', () => {
           generatingIcons.add(skill.name);
+          const history = recentGeneratedIcons.get(skill.name) || [];
+          if (skill.iconSvg && !history.includes(skill.iconSvg)) history.push(skill.iconSvg);
+          recentGeneratedIcons.set(skill.name, history.slice(-6));
           renderSkills();
-          vscode.postMessage({ type: 'generateSkillIcon', name: skill.name, description: skill.description || '' });
+          vscode.postMessage({
+            type: 'generateSkillIcon',
+            name: skill.name,
+            description: skill.description || '',
+            previousSvg: skill.iconSvg || '',
+            avoidSvgs: recentGeneratedIcons.get(skill.name) || [],
+          });
         });
         trayActs.append(aiBtn);
         if (skill.iconSvg) {
@@ -3363,8 +3635,21 @@
       renderSkills();
     }
     function skillIconGenerated(payload) {
-      if (payload?.name) generatingIcons.delete(payload.name);
-      iconPickerSkill = null;
+      if (payload?.name) {
+        generatingIcons.delete(payload.name);
+        if (payload.svg) {
+          const history = recentGeneratedIcons.get(payload.name) || [];
+          if (!history.includes(payload.svg)) history.push(payload.svg);
+          recentGeneratedIcons.set(payload.name, history.slice(-6));
+          const hit = skillsData?.skills?.find((s) => s.name === payload.name);
+          if (hit) {
+            hit.icon = { kind: 'svg', svg: payload.svg };
+            hit.iconSvg = payload.svg;
+            hit.iconSource = 'custom';
+          }
+        }
+      }
+      // Keep the icon tray open so the user can click AI generate again immediately for another creative variation.
       renderSkills();
     }
     function focusSkills() {
@@ -3379,6 +3664,140 @@
       renderSkills();
       vscode.postMessage({ type: 'requestSkills' });
     });
+
+    // Universal Liquid Glass dropdown menu for every <select> in Chat Settings:
+    // suppresses the flat native OS popup while keeping the real <select> in the DOM for forms, keyboard, and tests.
+    const selectMenu = document.createElement('div');
+    selectMenu.className = 'cs-dd-menu cs-select-menu';
+    selectMenu.setAttribute('role', 'listbox');
+    selectMenu.hidden = true;
+    document.body.append(selectMenu);
+    let openSelect = null;
+
+    const closeSelectMenu = (refocus = false) => {
+      if (!openSelect) return;
+      const target = openSelect;
+      openSelect = null;
+      target.classList.remove('is-dd-open');
+      selectMenu.hidden = true;
+      selectMenu.classList.remove('is-above');
+      selectMenu.replaceChildren();
+      if (refocus && target.isConnected) target.focus({ preventScroll: true });
+    };
+
+    const openSelectMenu = (select) => {
+      if (!select || select.disabled || select.multiple) return;
+      if (openSelect === select) { closeSelectMenu(true); return; }
+      closeSelectMenu(false);
+      openSelect = select;
+      select.classList.add('is-dd-open');
+      selectMenu.replaceChildren();
+
+      const addOption = (opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cs-dd-option';
+        btn.setAttribute('role', 'option');
+        const selected = opt.selected;
+        btn.classList.toggle('is-selected', selected);
+        btn.setAttribute('aria-selected', String(selected));
+        btn.disabled = opt.disabled;
+        btn.dataset.value = opt.value;
+        btn.innerHTML = `<span class="cs-dd-text"></span>${ICON.check}`;
+        btn.querySelector('.cs-dd-text').textContent = opt.textContent || opt.label || opt.value;
+        btn.addEventListener('click', () => {
+          if (opt.disabled) return;
+          const changed = select.value !== opt.value;
+          select.value = opt.value;
+          closeSelectMenu(true);
+          if (changed) {
+            select.dispatchEvent(new Event('input', { bubbles: true }));
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        });
+        selectMenu.append(btn);
+      };
+
+      for (const child of select.children) {
+        if (child.tagName === 'OPTGROUP') {
+          if (child.label) {
+            const head = document.createElement('div');
+            head.className = 'cs-dd-group';
+            head.textContent = child.label;
+            selectMenu.append(head);
+          }
+          for (const opt of child.children) if (opt.tagName === 'OPTION') addOption(opt);
+        } else if (child.tagName === 'OPTION') {
+          addOption(child);
+        }
+      }
+
+      selectMenu.hidden = false;
+      selectMenu.classList.remove('is-above');
+      const rect = select.getBoundingClientRect();
+      const pad = 8;
+      selectMenu.style.minWidth = `${Math.round(rect.width)}px`;
+      selectMenu.style.maxWidth = `${Math.min(340, window.innerWidth - pad * 2)}px`;
+      const mRect = selectMenu.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom - pad;
+      const spaceAbove = rect.top - pad;
+      const placeAbove = spaceBelow < Math.min(mRect.height, 260) && spaceAbove > spaceBelow;
+      let left = rect.left;
+      if (left + mRect.width > window.innerWidth - pad) left = Math.max(pad, rect.right - mRect.width);
+      const top = placeAbove ? Math.max(pad, rect.top - Math.min(mRect.height, 260) - 6) : Math.min(window.innerHeight - pad - 40, rect.bottom + 6);
+      selectMenu.style.left = `${Math.round(left)}px`;
+      selectMenu.style.top = `${Math.round(top)}px`;
+      selectMenu.classList.toggle('is-above', placeAbove);
+      const active = selectMenu.querySelector('.cs-dd-option.is-selected') || selectMenu.querySelector('.cs-dd-option:not(:disabled)');
+      active?.focus({ preventScroll: true });
+      active?.scrollIntoView({ block: 'nearest' });
+    };
+
+    body.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      const select = event.target.closest?.('select');
+      if (!select || select.disabled || select.multiple) return;
+      event.preventDefault();
+      select.focus({ preventScroll: true });
+      openSelectMenu(select);
+    });
+    body.addEventListener('keydown', (event) => {
+      const select = event.target.closest?.('select');
+      if (!select || select.disabled || select.multiple) return;
+      if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
+        event.preventDefault();
+        openSelectMenu(select);
+      }
+    });
+    selectMenu.addEventListener('keydown', (event) => {
+      const options = [...selectMenu.querySelectorAll('.cs-dd-option:not(:disabled)')];
+      if (!options.length) return;
+      const idx = options.indexOf(document.activeElement);
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        event.preventDefault();
+        closeSelectMenu(true);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        options[(idx + 1 + options.length) % options.length].focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        options[(idx - 1 + options.length) % options.length].focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        options[0].focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        options[options.length - 1].focus();
+      }
+    });
+    document.addEventListener('mousedown', (event) => {
+      if (!openSelect) return;
+      if (selectMenu.contains(event.target) || openSelect.contains(event.target)) return;
+      closeSelectMenu(false);
+    });
+    window.addEventListener('resize', () => closeSelectMenu(false));
+    window.addEventListener('blur', () => closeSelectMenu(false));
+    body.addEventListener('scroll', () => closeSelectMenu(false), true);
 
     showTab('accounts');
     return { fleet, resets, cliStatus, cliConnections, showTab, voice, micDevices, projectIcons, skills, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,

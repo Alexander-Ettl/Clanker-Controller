@@ -188,6 +188,7 @@ module.exports = {
   ],
 
   login: ['login'],
+  logout: { command: '/logout' }, // interactive only: it clears the keychain token or the plain-text one in config.json
   // `copilot login` may show a device code or ask before it stores the token in plain text, so it runs in a terminal you can see.
   terminalLogin: true,
   authStatus: {

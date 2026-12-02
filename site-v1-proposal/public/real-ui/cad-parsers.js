@@ -123,7 +123,7 @@
     return [nx, ny, nz];
   }
 
-  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures }) {
+  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree }) {
     const triCount = Math.floor((triList?.length || 0) / 10);
     const positions = new Float32Array(triCount * 9);
     const normals = new Float32Array(triCount * 3);
@@ -197,6 +197,7 @@
       } else hasClear = true;
       const rec = { part: pIdx, color: fill.color || parts[pIdx].color, rings, opacity: fill.opacity ?? 0.28 };
       if (fill.clear) rec.clear = true;
+      if (fill.union) rec.union = true;
       if (fill.seq != null) rec.seq = fill.seq;
       cleanFills.push(rec);
     }
@@ -224,7 +225,7 @@
     }
 
     const nonEmptyParts = [];
-    const remap = new Int32Array(parts.length).fill(0);
+    const remap = new Int32Array(parts.length).fill(-1);
     parts.forEach((p, idx) => {
       const entityCount = p.triCount + p.edgeCount + p.textCount + p.fillCount + p.pointCount;
       if (entityCount > 0 || parts.length === 1) {
@@ -246,11 +247,53 @@
     if (!nonEmptyParts.length) {
       nonEmptyParts.push({ id: 'part-1', name: 'Model', color: partColor(0), triCount: 0, edgeCount: 0, textCount: 0, fillCount: 0, count: 0, bounds: finalizeBounds(sceneBounds) });
     }
-    for (let i = 0; i < triCount; i++) triParts[i] = remap[triParts[i]] || 0;
-    for (const e of cleanEdges) e.part = remap[e.part] || 0;
-    for (const f of cleanFills) f.part = remap[f.part] || 0;
-    for (const pt of cleanPoints) pt.part = remap[pt.part] || 0;
-    for (const t of cleanTexts) t.part = remap[t.part] || 0;
+    for (let i = 0; i < triCount; i++) triParts[i] = Math.max(0, remap[triParts[i]]);
+    for (const e of cleanEdges) e.part = Math.max(0, remap[e.part]);
+    for (const f of cleanFills) f.part = Math.max(0, remap[f.part]);
+    for (const pt of cleanPoints) pt.part = Math.max(0, remap[pt.part]);
+    for (const t of cleanTexts) t.part = Math.max(0, remap[t.part]);
+    if (cadFeatures?.circles) {
+      for (const c of cadFeatures.circles) {
+        if (c && c.part != null) c.part = Math.max(0, remap[c.part]);
+      }
+    }
+    // Remap or infer hierarchical assembly tree (subassemblies -> child subassemblies / parts).
+    const cleanTreeNodes = (nodes) => {
+      const out = [];
+      for (const node of Array.isArray(nodes) ? nodes : []) {
+        if (!node) continue;
+        if (node.kind === 'part') {
+          const mapped = remap[node.part];
+          if (mapped != null && mapped >= 0) out.push({ kind: 'part', part: mapped });
+        } else if (node.kind === 'assembly') {
+          const children = cleanTreeNodes(node.children);
+          if (!children.length) continue;
+          if (!node.name) out.push(...children);
+          else out.push({ kind: 'assembly', name: String(node.name), children });
+        }
+      }
+      return out;
+    };
+    const inferPathTree = (partList) => {
+      if (mode !== '3d' || partList.length < 2) return null;
+      const splitParts = partList.map((p, idx) => {
+        const segs = String(p.name || '').split(/\s*(?:\/|::|\\)\s*/).filter(Boolean);
+        return { idx, segs };
+      });
+      if (!splitParts.some((s) => s.segs.length > 1)) return null;
+      const root = [];
+      const insert = (list, segs, idx) => {
+        if (segs.length <= 1) { list.push({ kind: 'part', part: idx }); return; }
+        const head = segs[0];
+        let grp = list.find((n) => n.kind === 'assembly' && n.name === head);
+        if (!grp) { grp = { kind: 'assembly', name: head, children: [] }; list.push(grp); }
+        insert(grp.children, segs.slice(1), idx);
+      };
+      for (const s of splitParts) insert(root, s.segs, s.idx);
+      return root.some((n) => n.kind === 'assembly') ? root : null;
+    };
+    const remappedTree = Array.isArray(assemblyTree) && assemblyTree.length ? cleanTreeNodes(assemblyTree) : null;
+    const finalTree = remappedTree?.some((n) => n.kind === 'assembly') ? remappedTree : inferPathTree(nonEmptyParts);
     // Explode groups: disconnected shells of a single-body mesh (e.g. an STL assembly) move independently.
     let triGroups = null;
     if (triGroupsList && triGroupsList.length >= triCount && triCount > 0) {
@@ -262,6 +305,7 @@
       format,
       unit: unit || 'mm',
       parts: nonEmptyParts,
+      ...(finalTree ? { assemblyTree: finalTree } : {}),
       positions,
       normals,
       triParts,
@@ -1130,10 +1174,12 @@
 
     const parts = [];
     const triList = [];
+    const assemblyTree = [];
     const emitObject = (key, xform, fallbackName, depth = 0) => {
-      if (depth > 8) return;
+      if (depth > 8) return [];
       const obj = objects.get(key);
-      if (!obj) return;
+      if (!obj) return [];
+      const localNodes = [];
       if (obj.tris.length && obj.verts.length) {
         const pIdx = parts.length;
         parts.push({ id: `3mf-${pIdx + 1}`, name: obj.name || fallbackName || `Part ${pIdx + 1}`, color: obj.color || partColor(pIdx) });
@@ -1143,7 +1189,9 @@
           const pa = applyMat34(a, xform), pb = applyMat34(b, xform), pc = applyMat34(c, xform);
           triList.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2], pIdx);
         }
+        localNodes.push({ kind: 'part', part: pIdx });
       }
+      const childNodes = [];
       for (const comp of obj.comps) {
         const combined = comp.transform && xform
           ? (() => {
@@ -1156,17 +1204,23 @@
             ];
           })()
           : (comp.transform || xform);
-        emitObject(comp.key, combined, obj.name, depth + 1);
+        childNodes.push(...emitObject(comp.key, combined, obj.name, depth + 1));
       }
+      if (childNodes.length) {
+        const all = [...localNodes, ...childNodes];
+        if (all.length === 1 && all[0].kind === 'part') return all;
+        return [{ kind: 'assembly', name: obj.name || fallbackName || `Assembly ${obj.id}`, children: all }];
+      }
+      return localNodes;
     };
 
     if (buildItems.length) {
-      for (const item of buildItems) emitObject(item.key, item.transform, name.replace(/\.[^.]+$/, ''));
+      for (const item of buildItems) assemblyTree.push(...emitObject(item.key, item.transform, name.replace(/\.[^.]+$/, '')));
     } else {
-      for (const key of objects.keys()) emitObject(key, null, name.replace(/\.[^.]+$/, ''));
+      for (const key of objects.keys()) assemblyTree.push(...emitObject(key, null, name.replace(/\.[^.]+$/, '')));
     }
 
-    return finalizeScene({ mode: '3d', format: '3MF', unit, parts, triList });
+    return finalizeScene({ mode: '3d', format: '3MF', unit, parts, triList, assemblyTree });
   }
 
   // ---------- PLY (ASCII + Binary LE/BE) ----------
@@ -1398,22 +1452,33 @@
     };
 
     const ident = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const assemblyTree = [];
     const visit = (nodeIdx, parentMat) => {
       const node = json.nodes?.[nodeIdx];
-      if (!node) return;
+      if (!node) return [];
       const world = mat4Mul(parentMat, mat4FromNode(node));
+      const before = parts.length;
       if (node.mesh != null) emitMesh(node.mesh, world, node.name || '');
-      for (const ch of node.children || []) visit(ch, world);
+      const ownParts = [];
+      for (let idx = before; idx < parts.length; idx++) ownParts.push({ kind: 'part', part: idx });
+      const childNodes = [];
+      for (const ch of node.children || []) childNodes.push(...visit(ch, world));
+      if (childNodes.length) {
+        const all = [...ownParts, ...childNodes];
+        if (all.length === 1 && all[0].kind === 'part') return all;
+        return [{ kind: 'assembly', name: node.name || `Assembly ${nodeIdx + 1}`, children: all }];
+      }
+      return ownParts;
     };
 
     const sceneObj = json.scenes?.[json.scene || 0];
     if (sceneObj?.nodes?.length) {
-      for (const n of sceneObj.nodes) visit(n, ident);
+      for (const n of sceneObj.nodes) assemblyTree.push(...visit(n, ident));
     } else if (json.meshes?.length) {
       for (let i = 0; i < json.meshes.length; i++) emitMesh(i, ident, name.replace(/\.[^.]+$/, ''));
     }
 
-    return finalizeScene({ mode: '3d', format: isGlb ? 'GLB' : 'GLTF', unit: 'm', parts, triList });
+    return finalizeScene({ mode: '3d', format: isGlb ? 'GLB' : 'GLTF', unit: 'm', parts, triList, assemblyTree });
   }
 
   // ---------- OFF ----------
@@ -3794,7 +3859,7 @@
         if (curRing.length >= 3) regionRings.push(curRing);
         if (regionRings.length) {
           const pIdx = getSubPart(baseMeta.format === 'GERBER' ? 'Copper Pour' : baseMeta.name);
-          fills.push({ part: pIdx, color: parts[pIdx].color, rings: regionRings, opacity: isClear ? 1 : 0.72, clear: isClear, seq: seq++ });
+          fills.push({ part: pIdx, color: parts[pIdx].color, rings: regionRings, opacity: isClear ? 1 : 0.72, clear: isClear, union: true, seq: seq++ });
         }
         inRegion = false; regionRings = []; curRing = [];
         continue;

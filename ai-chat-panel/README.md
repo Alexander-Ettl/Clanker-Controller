@@ -231,7 +231,7 @@ Then run **Developer: Reload Window** (`Ctrl+Shift+P`) in Antigravity.
 
 ## The launcher rail (no sidebar patch needed)
 
-The launcher is a 64px rail (new chat, Manage chats, the Scheduled timer pill, Settings, usage rings, recent chats) down the far right edge of the chat in the **secondary sidebar** (`aiChatPanel.chatView`), inside the chat's own webview, split from the chat by a full-height divider (popups such as Settings cover the chat only, not the rail): `railMarkup()` in `extension.js`, styled by `media/launcher.css`, driven by `media/launcher.js`. The chat is wide anyway, so the IDE's minimum sidebar width no longer matters and nothing in the IDE is patched. Chats opened as editor tabs have no rail.
+The launcher is a 58px vertical dock on the right edge of the chat in the **secondary sidebar** (`aiChatPanel.chatView`). Drag the dock's left divider to grow the controls and usage rings and make room for project, folder and chat names. Double-click the divider to reset the width, or push it nearly shut to hide the dock. Clanker remembers the chosen width. Chats opened as editor tabs have no rail.
 
 **Pinned chats.** The pushpin on a card in Manage chats pins that chat: it moves to a **Pinned** section on top of Manage chats (above Active, whatever the sort) and to the top of the rail's **Recent** list, where its tile wears a small pin. Pinned chats keep the order they were pinned in and always fit in the rail (the "chats in the rail" limit counts the rest). The ids are kept in the extension's global state (`pinnedChatIds`, `ChatWindowManager.pinChat`/`chatPins`), not in the chat files, so a running chat's window cannot overwrite them; a deleted chat's pin is dropped on the next change. Browser check: `node ai-chat-panel/test/chat-pins.mjs` (`SHOT_DIR=<folder>` saves screenshots in dark and light).
 
@@ -358,3 +358,9 @@ anything. The fixtures are hand-written markup shaped like what `launcher.js` an
 AGY's headless JSON stream reports native `ask_question` steps as `unknown`, without their text or options, and auto-skips the answer. Clanker reads the original tool arguments from that conversation's local SQLite trajectory in read-only mode, shows the usual question card, and ends the turn before AGY continues past the question. Your answer starts the next turn on the model that asked it. Cards and their answered state are saved with the chat.
 
 This bridge uses AGY's current local protobuf trajectory layout. If the database cannot be read, Clanker shows a notice. Regression checks: `node --test ai-chat-panel/test/agy-question.test.js ai-chat-panel/test/turn-queue.test.js` and `node ai-chat-panel/test/agy-question-ui.mjs` from the repository root. They do not send prompts to a live CLI.
+
+## Secure Text Transfer
+
+Install [age](https://github.com/FiloSottile/age) from a trusted source and make sure it is on the editor’s PATH. In a local Clanker window, open **+ → Secure Text Transfer**, choose a new `.age` file, and enter the recipient’s native `age1…` public key and your text. If asked to confirm the age executable, check its path against your installation before continuing. Clanker writes ciphertext and keeps the text out of chat history, drafts, and provider requests.
+
+Generate and keep the private key in a trusted environment outside the agent’s reach. Use `age --decrypt -i <private-key-file> <transfer.age>` in that environment, or give the encrypted file to an app that supports age. Verify the public key with the recipient. The editor and the installed age binary handle plaintext in memory, so use them on a trusted host. An app that expects plaintext, such as a token in `.env`, needs a separate trusted setup path. Keep decrypted text outside the agent workspace.

@@ -4,6 +4,7 @@
 const { locate, refresh, resolveShim, unixBinDirs } = require('./binary-locator');
 const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { runCli } = require('./cli-tools');
 const { callLanguageServer } = require('./antigravity-quota');
 const providers = require('./providers'); // name, sign-in, install line and auth check per provider: lib/providers/<id>.js
@@ -20,7 +21,7 @@ function posixPathPrefix() {
   return dirs.length ? `export PATH="${dirs.join(':')}:$PATH"; ` : '';
 }
 
-function terminalSpec(agent, file, platform = process.platform) {
+function terminalSpec(agent, file, platform = process.platform, args = providers.get(agent)?.login || []) {
   const provider = providers.get(agent);
   if (!provider) throw new Error('Unknown CLI');
   if (!file) {
@@ -34,9 +35,9 @@ function terminalSpec(agent, file, platform = process.platform) {
   }
   const shim = /\.cmd$/i.test(file) ? resolveShim(file) : null;
   if (/\.cmd$/i.test(file) && !shim) {
-    return { shellPath: 'powershell.exe', shellArgs: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `& '${file.replace(/'/g, "''")}' ${provider.login.join(' ')}`] };
+    return { shellPath: 'powershell.exe', shellArgs: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `& '${file.replace(/'/g, "''")}' ${args.join(' ')}`] };
   }
-  return { shellPath: shim?.command || file, shellArgs: [...(shim?.args || []), ...provider.login] };
+  return { shellPath: shim?.command || file, shellArgs: [...(shim?.args || []), ...args] };
 }
 
 // A status check the machine could not finish (killed on its timeout, a spawn that failed for want of memory) says nothing about the
@@ -277,6 +278,55 @@ class CliAccounts {
     terminal?.dispose();
     this.notes[agent] = '';
     await this.save();
+  }
+  /**
+   * Signs the active account of a CLI out, the CLI's own way (provider `logout`): `files` it keeps the token in under the account's
+   * home, `args` for a sign-out command, or `command`, typed into the CLI's own session in a terminal when the token lives somewhere
+   * Clanker cannot reach (the system keyring). The card then offers "Sign in" again. { ok } once the CLI reports signed out.
+   */
+  async signOut(agent) {
+    const out = providers.get(agent)?.logout;
+    const file = this.find(agent).path;
+    if (!out || !file) return { ok: false };
+    this.cancelLogin(agent, { quiet: true });
+    this.usageArrived(agent, { quiet: true });
+    delete this.expired[agent];
+    const home = accountEnv(agent).HOME || this.home;
+    for (const rel of out.files || []) {
+      const at = path.join(home, rel);
+      try { if (!fs.lstatSync(at).isSymbolicLink()) fs.unlinkSync(at); } catch {}
+    }
+    if (out.args) await this.run(file, out.args, 15000, undefined, '', agent);
+    const signedOut = () => !['connected', 'ready'].includes(this.auth[agent]);
+    if (await this.verify(agent) === 'signin' || (!out.command && signedOut())) { this.notes[agent] = ''; this.push(); return { ok: true }; }
+    if (!out.command) { this.notes[agent] = 'Sign-out did not finish. Try again.'; this.push(); return { ok: false }; }
+    const previous = this.terminals.get(agent);
+    this.terminals.delete(agent);
+    previous?.dispose();
+    try {
+      const env = accountEnv(agent);
+      const terminal = this.vscode.window.createTerminal({ name: `Clanker sign-out · ${providers.get(agent).accountName}`, cwd: this.cwd, ...this.spec(agent, file, process.platform, []), ...(Object.keys(env).length ? { env } : {}) });
+      this.terminals.set(agent, terminal);
+      this.notes[agent] = `Signing out in the terminal. If it asks something first, answer it, then type ${out.command}.`;
+      terminal.show(true);
+      const typed = setTimeout(() => { if (this.vscode.window.terminals.includes(terminal)) terminal.sendText(out.command, true); }, out.delayMs || 3000);
+      typed.unref?.();
+      this.watchSignOut(agent, terminal);
+    } catch { this.notes[agent] = `Could not open a terminal. Run ${providers.get(agent).cli} and type ${out.command}.`; }
+    this.push();
+    return { ok: false };
+  }
+  watchSignOut(agent, terminal, { everyMs = 4000, forMs = 2 * 60 * 1000 } = {}) {
+    const until = this.now() + forMs;
+    const step = async () => {
+      if (this.disposed || this.terminals.get(agent) !== terminal || this.now() > until) return;
+      if (await this.verify(agent).catch(() => 'unknown') === 'signin') {
+        if (this.terminals.get(agent) !== terminal) return;
+        this.notes[agent] = ''; this.terminals.delete(agent); terminal.dispose(); this.push(); return;
+      }
+      const timer = setTimeout(step, everyMs); timer.unref?.();
+    };
+    const timer = setTimeout(step, everyMs); timer.unref?.();
   }
   check() {
     if (this.disposed) return Promise.resolve();

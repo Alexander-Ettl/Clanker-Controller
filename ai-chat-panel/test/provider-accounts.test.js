@@ -10,6 +10,7 @@ const {
   MULTI_ACCOUNT_PROVIDERS,
   CodexAccounts,
   CopilotAccounts,
+  GrokAccounts,
   setAccountManager,
   accountEnv,
   accountId,
@@ -29,12 +30,40 @@ function tmpFixture() {
   return { base, home };
 }
 
-test('multi-account allowlist includes gemini, codex, and copilot, and excludes claude', () => {
-  assert.deepEqual(MULTI_ACCOUNT_PROVIDERS, ['gemini', 'codex', 'copilot']);
+test('multi-account allowlist includes gemini, codex, copilot, and grok, and excludes claude', () => {
+  assert.deepEqual(MULTI_ACCOUNT_PROVIDERS, ['gemini', 'codex', 'copilot', 'grok']);
   setAccountManager('claude', { env: () => ({ CLAUDE_CONFIG_DIR: '/tmp/nope' }), active: 'a1', labelOf: () => 'Work' });
   assert.deepEqual(accountEnv('claude'), {});
   assert.equal(accountId('claude'), DEFAULT);
   assert.equal(accountLabel('claude'), '');
+});
+
+test('GrokAccounts isolates GROK_HOME while sharing skills and copying config.toml', async () => {
+  const { base, home } = tmpFixture();
+  fs.mkdirSync(path.join(home, '.grok/skills'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.grok/config.toml'), 'model = "grok-4.7"\n');
+  const prevGrokHome = process.env.GROK_HOME;
+  delete process.env.GROK_HOME;
+  try {
+    let saved;
+    const grokAcc = new GrokAccounts({
+      store: { get: () => saved, set: async (v) => { saved = v; } },
+      root: path.join(base, 'grok-accounts'),
+      home,
+    });
+    setAccountManager('grok', grokAcc);
+    assert.deepEqual(accountEnv('grok'), {});
+    await grokAcc.act({ op: 'add', label: 'Free' });
+    const env = accountEnv('grok');
+    assert.ok(env.GROK_HOME && env.GROK_HOME.startsWith(path.join(base, 'grok-accounts')));
+    assert.equal(accountLabel('grok'), 'Free');
+    assert.equal(fs.readFileSync(path.join(env.GROK_HOME, 'config.toml'), 'utf8'), 'model = "grok-4.7"\n');
+    assert.ok(fs.lstatSync(path.join(env.GROK_HOME, 'skills')).isSymbolicLink());
+  } finally {
+    setAccountManager('grok', null);
+    if (prevGrokHome !== undefined) process.env.GROK_HOME = prevGrokHome;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test('CodexAccounts isolates CODEX_HOME auth and sqlite while sharing AGENTS.md and skills', async () => {
@@ -256,3 +285,75 @@ for (const [agent, key] of [['gemini', 'HOME'], ['copilot', 'COPILOT_HOME']]) {
     assert.equal(events.filter(event => event.type === 'context_reset' && event.kind === 'resume').length, 1);
   });
 }
+
+test('the default account can be removed while another is left, and the first one left takes over', async () => {
+  const { base, home } = tmpFixture();
+  let saved = null;
+  const store = { get: () => saved, set: async (value) => { saved = value; } };
+  const accounts = new CodexAccounts({ store, root: path.join(base, 'codex-accounts'), home });
+  assert.equal(await accounts.remove(DEFAULT), false, 'the only account stays');
+  const work = await accounts.add('Work');
+  await accounts.act({ op: 'use', id: DEFAULT });
+  assert.equal(await accounts.act({ op: 'remove', id: DEFAULT }), work);
+  assert.deepEqual(accounts.snapshot().accounts.map((a) => a.id), [work]);
+  assert.equal(accounts.has(DEFAULT), false);
+  assert.equal(fs.existsSync(path.join(home, '.codex/auth.json')), true, 'the CLI keeps its own sign-in');
+  assert.equal(await accounts.remove(work), false, 'the last account stays');
+  const reloaded = new CodexAccounts({ store, root: path.join(base, 'codex-accounts'), home });
+  assert.equal(reloaded.active, work);
+  assert.equal(reloaded.has(DEFAULT), false);
+  const studio = await reloaded.add('Studio');
+  await reloaded.act({ op: 'remove', id: work });
+  assert.deepEqual(reloaded.snapshot(), { active: studio, switching: false, notice: '', accounts: [{ id: studio, label: 'Studio', signedInAs: '' }] });
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('sign out chooses the account and hands it to the sign-out hook; sign in acts on the chosen one', async () => {
+  const { base, home } = tmpFixture();
+  const calls = [];
+  const accounts = new CodexAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(base, 'codex-accounts'), home,
+    onSignOut: async (id) => calls.push(['out', id]), onSignIn: async (id) => calls.push(['in', id]) });
+  const work = await accounts.add('Work');
+  await accounts.act({ op: 'signOut', id: DEFAULT });
+  assert.equal(accounts.active, DEFAULT);
+  await accounts.act({ op: 'signIn' });
+  await accounts.act({ op: 'signOut', id: 'missing' });
+  assert.deepEqual(calls, [['out', DEFAULT], ['in', DEFAULT]]);
+  assert.ok(work);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('each account shows who it is signed in as, and a sign-in to an account already on the list is caught once', async () => {
+  const { base, home } = tmpFixture();
+  const jwt = (claims) => `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.y`;
+  fs.writeFileSync(path.join(home, '.codex/auth.json'), JSON.stringify({ tokens: { id_token: jwt({ email: 'Me@Example.com' }) } }));
+  const accounts = new CodexAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(base, 'codex-accounts'), home });
+  assert.equal(accounts.snapshot().accounts[0].signedInAs, 'Me@Example.com');
+  await accounts.act({ op: 'add', label: 'Work' });
+  const work = accounts.active;
+  assert.equal(accounts.duplicateSignIn(), null, 'not signed in yet: nothing to compare');
+  fs.writeFileSync(path.join(accounts.dirOf(work), 'auth.json'), JSON.stringify({ tokens: { id_token: jwt({ email: 'me@example.com' }) } }));
+  assert.deepEqual(accounts.duplicateSignIn(), { id: work, text: 'me@example.com', existing: 'Default', previous: DEFAULT, added: true });
+  assert.equal(accounts.duplicateSignIn(), null, 'reported once');
+  await accounts.act({ op: 'add', label: 'Other' });
+  fs.writeFileSync(path.join(accounts.dirOf(accounts.active), 'auth.json'), JSON.stringify({ tokens: { id_token: jwt({ email: 'other@example.com' }) } }));
+  assert.equal(accounts.duplicateSignIn(), null, 'a new account passes');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('identities come from each CLI\'s own files, never a token', () => {
+  const { identityOf } = require('../lib/account-identity.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-identity-'));
+  fs.mkdirSync(path.join(dir, '.gemini/antigravity-cli/log'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/log/cli-1.log'), 'I1 server_oauth.go:226] OAuth: authenticated successfully as old@gmail.com\n');
+  fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/log/cli-2.log'), 'I1 server_oauth.go:226] OAuth: authenticated successfully as new@gmail.com\n');
+  assert.equal(identityOf('gemini', dir, { keyring: true }).text, 'new@gmail.com', 'the keyring sign-in: newest log');
+  assert.equal(identityOf('gemini', dir), null, 'an added profile only trusts its token file');
+  fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/antigravity-oauth-token'), JSON.stringify({ token: { access_token: 'secret' }, id_token_email: 'file@gmail.com' }));
+  assert.deepEqual(identityOf('gemini', dir), { key: 'file@gmail.com', text: 'file@gmail.com' });
+  fs.writeFileSync(path.join(dir, 'config.json'), '// managed\n{"lastLoggedInUser":{"host":"https://github.com","login":"octo"}}');
+  assert.equal(identityOf('copilot', dir).text, 'octo (github.com)');
+  fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ 'https://auth.x.ai::id': { key: 'secret', email: 'g@x.ai' } }));
+  assert.equal(identityOf('grok', dir).text, 'g@x.ai');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -3,7 +3,7 @@
 // A CLI that exits without a reply because its output no longer looks like what Clanker parses (a renamed event, a new format)
 // used to end the turn silently: an empty answer with nothing to act on. This is the message that goes into the chat instead.
 
-const NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity', copilot: 'GitHub Copilot' };
+const NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity', copilot: 'GitHub Copilot', grok: 'Grok' };
 
 /**
  * The text for a turn that ended with no reply, or '' when the usual handling is enough.

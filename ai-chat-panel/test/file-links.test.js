@@ -90,3 +90,41 @@ test('POSIX file:// URIs, spaces, ~/ paths, missing leading slash, project-prefi
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('fallbackRefs resolves folder-scoped candidates in order and handles symlinked folders', async () => {
+  const { root, put } = project();
+  const manual = put('OptiAim_B_Brille_V21_SolidCraft/OptiAim_V21_Assembly_Manual.pdf');
+  const partsFile = put('OptiAim_B_Brille_V21_SolidCraft/Manual_Renders/parts/lens.png');
+  const srcFile = put('OptiAim_B_Brille_V21_SolidCraft/src/build.py');
+  const rootReadme = put('README.md');
+  assert.equal(
+    await resolveFileRef('OptiAim_B_Brille_V21_SolidCraft/OptiAim_V21_Assembly_Manual.pdf', root, { fallbackRefs: ['OptiAim_V21_Assembly_Manual.pdf'] }),
+    manual,
+  );
+  // Scoped folder misses for root-level file -> falls back cleanly to bare README.md
+  assert.equal(
+    await resolveFileRef('OptiAim_B_Brille_V21_SolidCraft/README.md', root, { fallbackRefs: ['README.md'] }),
+    rootReadme,
+  );
+  // Nested inline folder candidate misses for src/, second fallback under parent folder hits!
+  assert.equal(
+    await resolveFileRef('OptiAim_B_Brille_V21_SolidCraft/Manual_Renders/src/', root, { fallbackRefs: ['OptiAim_B_Brille_V21_SolidCraft/src/', 'src/'] }),
+    path.dirname(srcFile),
+  );
+  assert.equal(
+    await resolveFileRef('OptiAim_B_Brille_V21_SolidCraft/Manual_Renders/parts/', root, { fallbackRefs: ['OptiAim_B_Brille_V21_SolidCraft/parts/', 'parts/'] }),
+    path.dirname(partsFile),
+  );
+  if (process.platform !== 'win32') {
+    const extDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-links-sym-'));
+    try {
+      const targetPdf = path.join(extDir, 'Symlinked_Manual.pdf');
+      fs.writeFileSync(targetPdf, '%PDF-1.4\n');
+      fs.symlinkSync(extDir, path.join(root, 'LinkedFolder'));
+      clearFileListCache();
+      assert.equal(await resolveFileRef('Symlinked_Manual.pdf', root), path.join(root, 'LinkedFolder', 'Symlinked_Manual.pdf'));
+    } finally {
+      fs.rmSync(extDir, { recursive: true, force: true });
+    }
+  }
+});

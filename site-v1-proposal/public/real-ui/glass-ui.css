@@ -175,7 +175,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
 
   /* Segmented controls: a recessed track with a raised 3D glass capsule thumb gliding inside it. */
-  & #settingsModal .pill-track, & .pill-track {
+  & #settingsModal .pill-track, & .pill-track:not(.question-options) {
     background: var(--gc-well-fill);
     box-shadow: var(--gc-well);
   }
@@ -187,12 +187,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
   /* ----- Cards and rows ----- */
-  & :is(.cs-card, .queue-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .turn-queue-item, .project-gallery-open) {
+  & :is(.cs-card, .queue-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
   }
-  &.vscode-light :is(.queue-card, .msg-pending, .turn-queue-item) {
+  &.vscode-light :is(.queue-card, .msg-pending) {
     background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
   }
@@ -340,7 +340,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --user-bubble-rim: rgb(var(--ink) / 0.18);
   --user-bubble-sheen: 0.08;
 
-  & :is(.markup-bar, .inv-bar) {
+  & :is(.markup-bar, .markup-pill, .markup-wheel-pop, .inv-bar) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--panel) / 0.9);
     box-shadow: var(--shadow-panel), var(--gc-hair), var(--gc-lit), var(--gc-glow);
@@ -352,17 +352,16 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & .inv-status.is-error { background: var(--gc-sheen-soft), color-mix(in srgb, var(--fg-red) 14%, rgb(var(--panel) / 0.7)); }
   & .inv-status.is-ok { background: var(--gc-sheen-soft), rgba(52, 211, 153, 0.12); }
-  & :is(.timer-chip, .timer-off, .timer-window, .timer-nav, .timer-day, .markup-tool, .markup-act, .markup-size, .markup-cancel) {
+  & :is(.timer-chip, .timer-off, .timer-window, .timer-nav, .timer-day) {
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.04);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }
-  & :is(.timer-chip, .markup-tool, .markup-size)[aria-pressed='true'],
+  & .timer-chip[aria-pressed='true'],
   & .timer-chip[aria-checked='true'], & .timer-day.is-sel, & .timer-window.is-sel {
     background: var(--gc-sheen), color-mix(in srgb, var(--accent) 22%, rgb(var(--panel)));
     box-shadow: inset 0 0 0 1px var(--accent), var(--gc-lit-soft);
     color: var(--text-primary);
   }
-  & .markup-bar .markup-done { background: var(--gc-sheen), var(--accent); box-shadow: var(--gc-lit-soft), var(--gc-hair); }
   & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--panel) / 0.9);
@@ -376,7 +375,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.045);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }
-  & :is(.markup-bar button, .timer-card button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  & :is(.markup-bar button, .markup-pill button, .markup-wheel-pop button, .timer-card button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   & :is(.approval-card, .question-card):not(.resolved) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.88);
@@ -385,7 +384,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .doc-preview { box-shadow: var(--shadow-modal), var(--gc-hair), var(--gc-lit-soft); }
   & .markup-hint { color: var(--text-secondary); }
   & :is(.doc-preview-head, .doc-preview-note) { background: var(--gc-sheen-soft), rgb(var(--ink) / 0.025); }
-  & :is(.timer-chip, .timer-off, .timer-window, .timer-nav, .timer-day, .markup-tool, .markup-act, .markup-size, .markup-cancel):hover:not(:disabled, [aria-checked='true'], [aria-pressed='true'], .is-sel) {
+  & :is(.timer-chip, .timer-off, .timer-window, .timer-nav, .timer-day):hover:not(:disabled, [aria-checked='true'], [aria-pressed='true'], .is-sel) {
     background: var(--gc-sheen), rgb(var(--ink) / 0.12);
   }
 }

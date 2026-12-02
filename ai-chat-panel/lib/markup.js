@@ -68,6 +68,7 @@ function cleanMarkup(raw) {
   if (!(width > 0 && height > 0 && width <= 20000 && height <= 20000)) return null;
   const rawPage = Number(raw?.page);
   const page = Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 10000 ? rawPage : undefined;
+  const sketch = raw?.sketch === true;
   const cad = cleanCad(raw?.cad);
   const canvas = cleanCanvas(raw?.canvas, width, height);
   const items = [];
@@ -83,7 +84,7 @@ function cleanMarkup(raw) {
       if (points.length) items.push({ kind: item.kind, color, size, points });
     }
   }
-  return { version: 1, width, height, ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), items };
+  return { version: 1, width, height, ...(sketch ? { sketch: true } : {}), ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), items };
 }
 
 function readMarkup(file) {
@@ -204,6 +205,12 @@ function markupPrompt(file) {
       `CAD markup: ${file} was annotated by the user from ${markup.original} (${details}). The highlights and marks show what the request is about; inspect those parts and regions first.`,
       ...extra,
       `The source CAD file is at ${markup.original}.${lines.length ? ' Marks, in percent of the view from its top left corner:' : ''}`,
+      ...lines,
+    ].join('\n');
+  }
+  if (markup.sketch) {
+    return [
+      `Sketch: ${file} is a freehand sketch drawn by the user (${markup.width}×${markup.height}px). Inspect the sketch image carefully.${lines.length ? ' Drawn elements, in percent from the top left corner:' : ''}`,
       ...lines,
     ].join('\n');
   }

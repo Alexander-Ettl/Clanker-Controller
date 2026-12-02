@@ -297,6 +297,49 @@ try {
   });
   assert.deepEqual(stepDiam, { diameter: 16, isHole: true, exact: true }, 'STEP B-Rep bore hole has exact Ø 16mm metadata');
 
+  // Verify Ctrl+Z / Ctrl+Shift+Z across Measure, 3D Brush, Smart Fill, and focus isolation from #promptInput.
+  const stlStats = () => viewport.evaluate(({ _cadViewport: { state } }) => ({
+    strokes: state.brushStrokes.length,
+    fills: state.filledFaces.length,
+    measurements: state.measurements.length,
+    pickA: Boolean(state.measurePickA),
+    undoLen: state.undoStack.length,
+    redoLen: state.redoStack.length,
+  }));
+  const beforeUndo = await stlStats();
+  assert.ok(beforeUndo.measurements >= 1 && beforeUndo.strokes >= 5 && beforeUndo.fills >= 2);
+  // 1. Ctrl+Z in composer (after Attach 3D view focused #promptInput) must NOT undo CAD actions.
+  await page.locator('#promptInput').fill('keep my 3D annotations');
+  await page.keyboard.press('Control+z');
+  const afterInputUndo = await stlStats();
+  assert.equal(afterInputUndo.measurements, beforeUndo.measurements, 'Ctrl+Z in composer must not undo CAD actions');
+  // 2. Focus back on the CAD viewer: Ctrl+Z undoes the latest measure action, Ctrl+Shift+Z redoes it.
+  await stlCard.locator('.cad-tool-btn[data-tool="measure"]').click();
+  await page.keyboard.press('Control+z');
+  const afterMeasureUndo = await stlStats();
+  assert.ok(afterMeasureUndo.measurements < beforeUndo.measurements || afterMeasureUndo.pickA !== beforeUndo.pickA, 'Ctrl+Z undid the latest measure action');
+  await page.keyboard.press('Control+Shift+z');
+  const afterMeasureRedo = await stlStats();
+  assert.equal(afterMeasureRedo.measurements, beforeUndo.measurements, 'Ctrl+Shift+Z redid the measure action');
+  // 3. Painting on the CAD canvas while #promptInput was focused moves focus so Ctrl+Z immediately undoes the brush stroke.
+  await stlCard.locator('.cad-tool-btn[data-tool="brush"]').click();
+  await page.locator('#promptInput').focus();
+  await drawStroke([[0.25, 0.48], [0.28, 0.56]]);
+  const afterExtraStroke = await stlStats();
+  assert.equal(afterExtraStroke.strokes, beforeUndo.strokes + 1, 'extra brush stroke added');
+  await page.keyboard.press('Control+z');
+  const afterBrushUndo = await stlStats();
+  assert.equal(afterBrushUndo.strokes, beforeUndo.strokes, 'Ctrl+Z immediately undoes the 3D brush stroke even if composer held focus before painting');
+  // 4. Smart Fill undo via Ctrl+Z.
+  await stlCard.locator('.cad-tool-btn[data-tool="fill"]').click();
+  await stlCard.locator('.cad-swatch[title="yellow"]').click();
+  await page.mouse.click(rx, ry);
+  const afterExtraFill = await stlStats();
+  assert.equal(afterExtraFill.fills, beforeUndo.fills + 1, 'extra smart fill added');
+  await page.keyboard.press('Control+z');
+  const afterFillUndo = await stlStats();
+  assert.equal(afterFillUndo.fills, beforeUndo.fills, 'Ctrl+Z immediately undoes 3D smart fill');
+
   assert.equal(errors.length, 0, `Browser errors:\n${errors.join('\n')}`);
   console.log('cad-3d-tools ok:', {
     stlPaintedRegions: metaAfter.paintedRegions.length,

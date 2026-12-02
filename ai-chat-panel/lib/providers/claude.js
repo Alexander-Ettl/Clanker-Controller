@@ -77,6 +77,7 @@ module.exports = {
   },
   claudeUpdateChannel,
   login: ['auth', 'login'],
+  logout: { args: ['auth', 'logout'] },
   authStatus: { args: ['auth', 'status'], interpret: (result) => (result.ok ? 'connected' : 'signin') },
   entitlement,
   installPosix: 'curl -fsSL https://claude.ai/install.sh | bash && "$HOME/.local/bin/claude" auth login',

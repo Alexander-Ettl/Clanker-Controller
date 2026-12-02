@@ -43,6 +43,9 @@ if ($env:CHAT_TOAST_TITLE) {
 if ($env:CHAT_SOUND -and (Test-Path -LiteralPath $env:CHAT_SOUND)) {
     Add-Type -AssemblyName PresentationCore
     $player = New-Object System.Windows.Media.MediaPlayer
+    if ($env:CHAT_SOUND_VOLUME) {
+        try { $player.Volume = [Math]::Max(0.0, [Math]::Min(1.0, [double]$env:CHAT_SOUND_VOLUME)) } catch { }
+    }
     $player.Open([Uri]$env:CHAT_SOUND)
     $player.Play()
     # Until the file has played to its end, not for a fixed time: opening it takes over a second (longer while an

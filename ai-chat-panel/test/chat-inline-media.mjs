@@ -241,10 +241,50 @@ try {
     // Real WAV audio loaded real duration (0:02) and transport controls work.
     const audioCard = page.locator('.chat-media-card.is-audio').first();
     assert.match(await audioCard.locator('.media-time').textContent(), /0:02/);
+    assert.equal(await audioCard.locator('.media-speed').evaluate(el => getComputedStyle(el).borderTopColor), 'rgba(0, 0, 0, 0)');
+    await audioCard.screenshot({ path: path.join(outDir, `audio-card-${theme}.png`) });
     await audioCard.locator('.media-speed').click();
     assert.equal(await audioCard.locator('.media-speed').textContent(), '1.25×');
     await audioCard.locator('.media-loop').click();
     assert.equal(await audioCard.locator('.media-loop').getAttribute('aria-pressed'), 'true');
+    // Hover mute -> vertical volume slider appears below it, adjusts Clanker volume, and syncs with Settings.
+    const muteBtn = audioCard.locator('.media-mute');
+    await muteBtn.hover();
+    await page.waitForTimeout(220);
+    const volPop = audioCard.locator('.media-vol-pop');
+    assert.equal(await volPop.isVisible(), true, 'volume slider opens on mute hover');
+    const muteBox = await muteBtn.boundingBox();
+    const popBox = await volPop.boundingBox();
+    assert.ok(popBox.y >= muteBox.y + muteBox.height - 2, 'volume slider sits below the mute button');
+    // Drag volume down to ~50% -> posts setMediaVolume, updates video player too, and reflects in Settings.
+    const trackBox = await audioCard.locator('.media-vol-track').boundingBox();
+    await page.mouse.move(trackBox.x + trackBox.width / 2, trackBox.y + trackBox.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const volSent = await page.evaluate(() => window.sent.findLast(m => m.type === 'setMediaVolume'));
+    assert.ok(volSent && volSent.volume >= 40 && volSent.volume <= 60, `volume persisted (~50%, got ${volSent?.volume})`);
+    assert.equal(await page.locator('.chat-media-card.is-video .media-vol-pct').textContent(), `${volSent.volume}%`, 'all players stay synced');
+    assert.equal(await page.locator('[data-role="mediaVolume"]').inputValue(), String(volSent.volume), 'Settings volume slider stays synced');
+    // Keep slider hovered and take a tight screenshot showing the audio card + volume popover below the mute button!
+    await muteBtn.hover();
+    await page.waitForTimeout(200);
+    const cardBox = await audioCard.boundingBox();
+    const popBox2 = await volPop.boundingBox();
+    await page.screenshot({
+      path: path.join(outDir, `audio-volume-hover-${theme}.png`),
+      clip: {
+        x: Math.max(0, Math.floor(cardBox.x - 8)),
+        y: Math.max(0, Math.floor(cardBox.y - 8)),
+        width: Math.ceil(cardBox.width + 16),
+        height: Math.ceil(Math.max(cardBox.y + cardBox.height, popBox2.y + popBox2.height) - cardBox.y + 18),
+      },
+    });
+    // Host mediaVolume broadcast updates all players and Settings back to 80%.
+    await send({ type: 'mediaVolume', volume: 80 });
+    await page.waitForTimeout(80);
+    assert.equal(await audioCard.locator('.media-vol-pct').textContent(), '80%');
+    assert.equal(await page.locator('[data-role="mediaVolume"]').inputValue(), '80');
     await audioCard.locator('.media-mute').click();
     assert.equal(await audioCard.locator('.media-mute').getAttribute('aria-pressed'), 'true');
 

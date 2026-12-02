@@ -3,9 +3,57 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readStatus, indexedJobs, readJobMetadata } = require('./clanker-agent');
 const { normalizeEvent: normalizeCopilot } = require('./providers/copilot');
+const { normalizeEvent: normalizeGrok } = require('./providers/grok');
 
-// The worker appends complete JSON lines. A bounded read keeps a large tool result from blocking the extension host.
-function readCopilotTools(dir, cursor, terminal, emit) {
+const MAX_RESULT_BYTES = 128 * 1024;
+const MAX_PROMPT_BYTES = 64 * 1024;
+const MAX_TOOL_OUTPUT_CHARS = 16 * 1024;
+const LOG_EVENT_TYPES = new Set(['tool_start', 'tool_progress', 'tool_end', 'thought', 'notice']);
+
+function readBoundedText(file, maxBytes) {
+  let fd;
+  try {
+    if (!fs.lstatSync(file).isFile()) return '';
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size <= 0) return '';
+    const len = Math.min(stat.size, maxBytes);
+    const buf = Buffer.allocUnsafe(len);
+    const bytes = fs.readSync(fd, buf, 0, len, 0);
+    return buf.toString('utf8', 0, bytes).trim();
+  } catch { return ''; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+/** Reads the full original task prompt from `prompt.md` (untruncated), falling back to `request.task`. */
+function readFullPrompt(dir, request) {
+  const raw = readBoundedText(path.join(dir, 'prompt.md'), MAX_PROMPT_BYTES);
+  if (raw) {
+    const marker = raw.indexOf('\nTask:\n');
+    if (marker >= 0) {
+      const body = raw.slice(marker + 7).trim();
+      if (body) return body;
+    }
+  }
+  return typeof request?.task === 'string' ? request.task : '';
+}
+
+/** Reads the finished markdown answer written to `result.md` (or custom `status.resultFile`). */
+function readResultFile(dir, status) {
+  const name = typeof status?.resultFile === 'string' && status.resultFile ? path.basename(status.resultFile) : 'result.md';
+  return readBoundedText(path.join(dir, name), MAX_RESULT_BYTES);
+}
+
+function relativeToCwd(value, cwd) {
+  if (typeof value !== 'string' || !value || !cwd) return value;
+  const root = path.resolve(cwd);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  if (value.startsWith(prefix)) return value.slice(prefix.length);
+  return value;
+}
+
+// The worker appends complete JSON lines for every vendor (Claude, Codex, Gemini, Copilot).
+// A bounded read keeps a large tool result from blocking the extension host.
+function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
   let fd;
   try {
     const file = path.join(dir, 'log.jsonl');
@@ -22,12 +70,59 @@ function readCopilotTools(dir, cursor, terminal, emit) {
     const end = buffer.subarray(0, bytes).lastIndexOf(10) + 1;
     const atEnd = cursor.offset + bytes >= size;
     cursor.offset += terminal && atEnd ? bytes : end || (bytes === buffer.length && !atEnd ? bytes : 0);
-    for (const line of buffer.toString('utf8', 0, end).split('\n')) {
+    // Lazy require avoids circular load with stream-engine.js.
+    const normalizeEvents = (agent === 'copilot' || agent === 'grok') ? null : require('./stream-engine').normalizeEvents;
+    const started = cursor.startedTools || (cursor.startedTools = new Set());
+    const emitStep = (event) => {
+      if (!event || !LOG_EVENT_TYPES.has(event.type)) return;
+      if (event.type === 'tool_end' && event.fallbackStart && (!event.toolId || !started.has(event.toolId))) {
+        emitStep(event.fallbackStart);
+      }
+      if (event.type === 'tool_start') {
+        if (event.toolId) {
+          if (started.has(event.toolId)) return;
+          started.add(event.toolId);
+        }
+        const clean = { ...event };
+        if (clean.file) clean.file = relativeToCwd(clean.file, cwd);
+        if (clean.command) clean.command = relativeToCwd(clean.command, cwd);
+        emit(clean);
+        return;
+      }
+      if (event.type === 'tool_end' && typeof event.output === 'string' && event.output.length > MAX_TOOL_OUTPUT_CHARS) {
+        emit({ ...event, output: `${event.output.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (truncated)` });
+        return;
+      }
+      emit(event);
+    };
+    const chunk = buffer.toString('utf8', 0, terminal && atEnd ? bytes : end);
+    for (const line of chunk.split('\n')) {
+      if (!line.trim()) continue;
       let raw;
       try { raw = JSON.parse(line); } catch { continue; }
-      if (!/^(tool\.(?:execution_(?:start|complete|partial_result)|shell_output)|skill\.invoked|assistant\.reasoning|session\.warning)$/.test(raw?.type)) continue;
-      const event = normalizeCopilot(raw);
-      if (event) emit(event);
+      if (agent === 'copilot') {
+        if (!/^(tool\.(?:execution_(?:start|complete|partial_result)|shell_output)|skill\.invoked|assistant\.reasoning|session\.warning)$/.test(raw?.type)) continue;
+        const event = normalizeCopilot(raw);
+        if (event) emitStep(event);
+        continue;
+      }
+      if (agent === 'grok') {
+        if (!/^(tool_call|tool_call_update|thought|plan|max_turns_reached)$/.test(raw?.type)) continue;
+        const normalized = normalizeGrok(raw);
+        for (const event of Array.isArray(normalized) ? normalized : normalized ? [normalized] : []) emitStep(event);
+        continue;
+      }
+      if (raw?.parent_tool_use_id) continue; // skip nested sub-subagents in Claude logs
+      for (const event of normalizeEvents(raw, agent)) {
+        if (agent === 'gemini' && event.type === 'tool_end') {
+          const step = raw?.step_update;
+          if (!event.output && typeof step?.tool_info?.output === 'string') event.output = step.tool_info.output;
+          if (typeof step?.duration_seconds === 'number' && Number.isFinite(step.duration_seconds)) {
+            event.durationMs = Math.round(step.duration_seconds * 1000);
+          }
+        }
+        emitStep(event);
+      }
     }
     return cursor.offset >= size;
   } finally { fs.closeSync(fd); }
@@ -56,18 +151,39 @@ class BridgeAgents {
         const working = status.state === 'queued' || status.state === 'running';
         this.active ||= working;
         const base = { id, agent: request.agent, model: request.model, effort: request.effort, external: true };
-        if (!previous) this.emit({ ...base, type: 'subagent_start', description: request.id, subagentType: 'Cross-vendor task', prompt: request.task });
-        const cursor = previous || { offset: 0, state: null };
+        if (!previous) {
+          this.emit({
+            ...base,
+            type: 'subagent_start',
+            description: request.id,
+            subagentType: 'Cross-vendor task',
+            prompt: readFullPrompt(dir, request),
+          });
+        }
+        const cursor = previous || { offset: 0, state: null, startedTools: new Set() };
         this.seen.set(id, cursor);
-        const drained = request.agent !== 'copilot' || (!working && cursor.state === status.state)
-          || readCopilotTools(dir, cursor, !working, (event) => this.emit({ ...base, type: 'subagent_event', event }));
+        const jobCwd = request.cwd || cwd;
+        const drained = (!working && cursor.state === status.state)
+          || readJobLog(dir, request.agent, jobCwd, cursor, !working, (event) => this.emit({ ...base, type: 'subagent_event', event }));
         if (!drained) this.active = true;
         if (!working && !drained) continue;
         if (cursor.state !== status.state) {
           this.emit({ ...base, type: 'subagent_status', status: working ? 'background' : status.state === 'done' ? 'completed' : status.state === 'cancelled' ? 'stopped' : 'failed' });
           if (!working) {
-            const result = status.resultFile === 'result.md' ? `\nResult: ${path.join(dir, 'result.md')}` : '';
-            this.emit({ ...base, type: 'subagent_event', event: { type: 'delta', text: `${status.state}${status.error ? `: ${status.error}` : ''}${result}` } });
+            const content = readResultFile(dir, status);
+            const fallback = status.error ? `${status.state}: ${status.error}` : '';
+            const output = content || fallback;
+            const durationMs = status.startedAt && status.finishedAt
+              ? Math.max(0, Date.parse(status.finishedAt) - Date.parse(status.startedAt))
+              : 0;
+            this.emit({
+              ...base,
+              type: 'subagent_end',
+              output,
+              error: status.state !== 'done',
+              launched: false,
+              ...(durationMs ? { durationMs } : {}),
+            });
           }
         }
         cursor.state = status.state;
@@ -75,4 +191,4 @@ class BridgeAgents {
     }
   }
 }
-module.exports = { BridgeAgents };
+module.exports = { BridgeAgents, readJobLog, readResultFile, readFullPrompt };

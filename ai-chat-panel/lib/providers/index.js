@@ -28,7 +28,7 @@
 //   normalizeEvent(raw)               optional JSONL event normalizer for lib/stream-engine.js
 //   optional                          true when omitted from legacy default-enabled sets until connected
 
-const BUILTIN = [require('./claude.js'), require('./codex.js'), require('./gemini.js'), require('./copilot.js')];
+const BUILTIN = [require('./claude.js'), require('./codex.js'), require('./gemini.js'), require('./copilot.js'), require('./grok.js')];
 const providers = new Map();
 
 const COLOR = /^#[0-9a-f]{6}$/i;

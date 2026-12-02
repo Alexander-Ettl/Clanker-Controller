@@ -164,9 +164,33 @@
     return svg;
   }
 
+  /** Returns the set of chat IDs belonging to `focusId`'s connected fork family. */
+  function familyIdsFor(chats, focusId) {
+    const list = Array.isArray(chats) ? chats : [];
+    if (!focusId || !list.length) return new Set();
+    const byId = new Map(list.map((c) => [c.id, c]));
+    if (!byId.has(focusId)) return new Set();
+    const rootOf = (id) => {
+      let cur = id;
+      const seen = new Set();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const item = byId.get(cur);
+        if (!item?.forkedFrom || !byId.has(item.forkedFrom)) break;
+        cur = item.forkedFrom;
+      }
+      return cur;
+    };
+    const targetRoot = rootOf(focusId);
+    const out = new Set();
+    for (const c of list) if (rootOf(c.id) === targetRoot) out.add(c.id);
+    return out;
+  }
+
   window.initGitTree = function initGitTree({ vscode, root, onClose, onSummary }) {
     const state = {
-      tab: 'all', // 'all' | 'active' | 'chats'
+      tab: 'all', // 'family' | 'all' | 'active' | 'chats'
+      focusChatId: null,
       query: '',
       data: null,
       loading: false,
@@ -187,6 +211,7 @@
     tabsEl.className = 'gt-tabs';
     tabsEl.setAttribute('role', 'tablist');
     const tabDefs = [
+      ['family', 'This chat'],
       ['all', 'All branches'],
       ['active', 'Active branch'],
       ['chats', 'Chats'],
@@ -203,7 +228,7 @@
         state.tab = id;
         state.skip = 0;
         syncTabs();
-        if (id === 'chats') render();
+        if (id === 'chats' || id === 'family') render();
         else requestData({ skip: 0 });
       });
       tabButtons.set(id, btn);
@@ -364,6 +389,7 @@
         type: 'requestGitTree',
         branchFilter: state.tab === 'active' ? 'active' : 'all',
         limit,
+        ...(state.focusChatId ? { focusChatId: state.focusChatId } : {}),
       });
     }
 
@@ -411,20 +437,32 @@
       return container;
     }
 
-    function renderChatsMode(data) {
+    function getFamilyChats(data) {
+      const all = data?.chats || [];
+      const focusId = state.focusChatId || data?.focusChatId || all.find((c) => c.active)?.id || null;
+      const ids = Array.isArray(data?.familyChatIds) && data.familyChatIds.length
+        ? new Set(data.familyChatIds)
+        : familyIdsFor(all, focusId);
+      return ids.size ? all.filter((c) => ids.has(c.id)) : [];
+    }
+
+    function renderChatsMode(data, { familyOnly = false } = {}) {
       const q = state.query;
-      const chats = (data?.chats || []).filter((c) => {
+      const base = familyOnly ? getFamilyChats(data) : (data?.chats || []);
+      const chats = base.filter((c) => {
         if (!q) return true;
         return `${c.title} ${c.gitBranch || ''} ${c.worktreeBranch || ''}`.toLowerCase().includes(q);
       });
       if (!chats.length) {
         const empty = document.createElement('div');
         empty.className = 'gt-empty';
-        empty.textContent = q ? 'No matching chats.' : 'No chats in this project yet.';
+        empty.textContent = q ? 'No matching chats.' : (familyOnly ? 'This chat has no other branches yet.' : 'No chats in this project yet.');
         listEl.appendChild(empty);
         return;
       }
       const { rows, maxLane } = layoutChatTree(chats);
+      const byId = new Map(chats.map((c) => [c.id, c]));
+      const multiBranch = chats.length > 1;
       const graphW = Math.max(54, LANE_OFFSET * 2 + maxLane * LANE_SPACING + 8);
       wrap.style.setProperty('--gt-graph-w', `${graphW}px`);
 
@@ -449,7 +487,14 @@
         const titleLine = document.createElement('div');
         titleLine.className = 'gt-title-line';
 
-        if (chat.worktreeBranch || chat.gitBranch) {
+        const isFamilyRoot = familyOnly && multiBranch && (!chat.forkedFrom || !byId.has(chat.forkedFrom));
+        if (isFamilyRoot) {
+          const rootPill = document.createElement('span');
+          rootPill.className = 'gt-pill';
+          rootPill.style.setProperty('--gt-lane-color', laneColor(colorIndex));
+          rootPill.textContent = 'Main';
+          titleLine.appendChild(rootPill);
+        } else if (chat.worktreeBranch || (!familyOnly && chat.gitBranch)) {
           const pill = document.createElement('span');
           pill.className = 'gt-pill';
           pill.style.setProperty('--gt-lane-color', laneColor(colorIndex));
@@ -461,6 +506,13 @@
         subj.className = 'gt-subject';
         subj.textContent = chat.title;
         titleLine.appendChild(subj);
+
+        if (chat.active) {
+          const cur = document.createElement('span');
+          cur.className = 'gt-sha gt-current-tag';
+          cur.textContent = 'current';
+          titleLine.appendChild(cur);
+        }
 
         if (chat.forkedFrom) {
           const sha = document.createElement('span');
@@ -488,6 +540,18 @@
         forkBtn.textContent = 'Fork chat';
         forkBtn.addEventListener('click', () => { vscode.postMessage({ type: 'forkChat', id: chat.id }); onClose?.(); });
         actions.appendChild(forkBtn);
+        if (multiBranch) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'gt-mini-btn is-danger';
+          delBtn.textContent = 'Delete';
+          delBtn.title = 'Delete only this branch';
+          delBtn.addEventListener('click', () => {
+            vscode.postMessage({ type: 'deleteChat', id: chat.id, scope: 'branch' });
+            setTimeout(() => requestData({ limit: state.limit || 250 }), 80);
+          });
+          actions.appendChild(delBtn);
+        }
 
         subLine.appendChild(actions);
         main.append(titleLine, subLine);
@@ -508,8 +572,15 @@
     }
 
     function render() {
-      syncTabs();
       const data = state.data;
+      const familyChats = getFamilyChats(data);
+      const showFamilyTab = familyChats.length > 1 || state.tab === 'family';
+      const familyTabBtn = tabButtons.get('family');
+      if (familyTabBtn) {
+        familyTabBtn.hidden = !showFamilyTab;
+        familyTabBtn.textContent = familyChats.length > 1 ? `This chat (${familyChats.length})` : 'This chat';
+      }
+      syncTabs();
       const isGit = data?.mode === 'git';
       commitToggleBtn.hidden = !isGit;
       branchToggleBtn.hidden = !isGit;
@@ -517,7 +588,10 @@
       commitToggleBtn.querySelector('span').textContent = dirtyCount > 0 ? `Commit (${dirtyCount})` : 'Commit';
       commitToggleBtn.disabled = dirtyCount === 0;
       if (onSummary && data) {
-        if (data.mode === 'git') {
+        if (state.tab === 'family') {
+          const n = familyChats.length;
+          onSummary(`${n} branch${n === 1 ? '' : 'es'}`);
+        } else if (data.mode === 'git' && state.tab !== 'chats') {
           const localBranches = (data.branches || []).filter((b) => !b.isRemote).length;
           onSummary(`${localBranches} branch${localBranches === 1 ? '' : 'es'}`);
         } else {
@@ -533,7 +607,7 @@
         bannerEl.hidden = false;
         bannerEl.classList.add('is-error');
         bannerEl.textContent = state.error;
-      } else if (data && data.mode === 'chats-only') {
+      } else if (data && data.mode === 'chats-only' && state.tab !== 'family') {
         bannerEl.hidden = false;
         const msg = document.createElement('span');
         msg.textContent = 'This project is not a Git repository yet — showing conversation forks.';
@@ -557,6 +631,10 @@
       }
       if (!data) return;
 
+      if (state.tab === 'family') {
+        renderChatsMode(data, { familyOnly: true });
+        return;
+      }
       if (state.tab === 'chats' || data.mode === 'chats-only') {
         renderChatsMode(data);
         return;
@@ -827,7 +905,12 @@
     }
 
     return {
-      show() {
+      show(opts = {}) {
+        state.tab = opts?.tab || 'all';
+        state.focusChatId = opts?.focusChatId || null;
+        state.query = '';
+        searchInput.value = '';
+        syncTabs();
         requestData({ skip: 0 });
       },
       refresh() {

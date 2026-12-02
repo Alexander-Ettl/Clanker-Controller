@@ -123,6 +123,81 @@ function perceptualMicLevel({ rms = 0, peak = 0 } = {}) {
   return Math.min(1, ((energy - noiseFloor) / (speechCeiling - noiseFloor)) ** 0.58);
 }
 
+/**
+ * Adaptive per-recording microphone meter for little-endian 16-bit mono PCM (16 kHz).
+ * Strips DC offset and low-frequency hum (< ~180 Hz), locks onto the microphone's true
+ * ambient noise floor (so hot wireless/PipeWire mics rest at 0 in silence instead of
+ * pegging at 1.0), and scales speech dynamically between the ambient gate and live peaks.
+ */
+function createMicMeter() {
+  const MIN_FLOOR = 0.0035;
+  const MIN_CEILING = 0.095;
+  const HP_ALPHA = 0.93;
+  const STEADY_WIN = 16; // ~250ms at 16ms intervals
+  let hpPrevX = 0;
+  let hpPrevY = 0;
+  let skipWarmup = 2; // ignore initial device-open click/pop frames
+  let floor = 0;
+  let ceiling = MIN_CEILING;
+  const recent = [];
+  return function push(buffer) {
+    const samples = Math.floor(buffer.length / 2);
+    if (!samples) return { rms: 0, peak: 0, level: 0 };
+    let rawSum = 0;
+    let rawPeak = 0;
+    let hpSum = 0;
+    let hpPeak = 0;
+    for (let i = 0; i < samples; i++) {
+      const x = buffer.readInt16LE(i * 2) / 32768;
+      rawSum += x * x;
+      const ax = Math.abs(x);
+      if (ax > rawPeak) rawPeak = ax;
+      const y = HP_ALPHA * (hpPrevY + x - hpPrevX);
+      hpPrevX = x;
+      hpPrevY = y;
+      hpSum += y * y;
+      const ay = Math.abs(y);
+      if (ay > hpPeak) hpPeak = ay;
+    }
+    const rms = Math.sqrt(rawSum / samples);
+    const hpRms = Math.sqrt(hpSum / samples);
+    const crest = Math.min(hpPeak, hpRms * 4);
+    const energy = hpRms * 0.78 + crest * 0.22;
+    if (energy > 1e-4) {
+      if (skipWarmup > 0) {
+        skipWarmup--;
+        return { rms, peak: rawPeak, level: 0 };
+      }
+      recent.push(energy);
+      if (recent.length > STEADY_WIN) recent.shift();
+      if (!floor) {
+        floor = energy;
+      } else if (energy < floor) {
+        floor += (energy - floor) * 0.3;
+      } else if (energy < floor * 1.6) {
+        floor += (energy - floor) * 0.05;
+      } else if (recent.length >= 8) {
+        // Low-variance steady ambient tone (e.g. after device fade-in or fan spin-up) is not speech.
+        const sorted = [...recent].sort((a, b) => a - b);
+        const lo = sorted[Math.floor(sorted.length * 0.15)];
+        const hi = sorted[Math.floor(sorted.length * 0.85)];
+        const med = sorted[Math.floor(sorted.length * 0.5)];
+        if (lo > 0 && hi / lo < 1.9 && med < Math.max(ceiling * 0.45, 0.25)) {
+          floor += (med - floor) * 0.35;
+        }
+      }
+    }
+    const activeFloor = Math.max(MIN_FLOOR, floor);
+    const gate = Math.max(MIN_FLOOR, activeFloor * 1.65);
+    const baseCeiling = Math.max(MIN_CEILING, activeFloor * 4.5);
+    if (energy > ceiling) ceiling += (energy - ceiling) * 0.28;
+    else ceiling += (Math.max(baseCeiling, ceiling * 0.996) - ceiling) * 0.06;
+    const span = Math.max(0.06, ceiling - gate);
+    const level = energy <= gate ? 0 : Math.min(1, ((energy - gate) / span) ** 0.75);
+    return { rms, peak: rawPeak, level };
+  };
+}
+
 const VOLUME_INTERVAL_MS = 16;
 // With no device list (pactl missing) ffmpeg's own default input is still worth a try.
 const SYSTEM_DEFAULT = 'default';
@@ -296,6 +371,7 @@ class VoiceCapture {
     let pending = Buffer.alloc(0);
     let lastEmit = 0;
     let onFirstAudio = null;
+    const meter = createMicMeter();
     proc.stdout?.on('data', (chunk) => {
       if (chunk && chunk.length > 0) onFirstAudio?.();
       if (!this.onVolume) return;
@@ -304,8 +380,7 @@ class VoiceCapture {
       if (now - lastEmit < VOLUME_INTERVAL_MS) return;
       lastEmit = now;
       const even = pending.length - (pending.length % 2);
-      const levels = pcmLevels(pending.subarray(0, even));
-      this.onVolume({ ...levels, level: perceptualMicLevel(levels) });
+      this.onVolume(meter(pending.subarray(0, even)));
       pending = pending.subarray(even);
     });
     proc.stdin?.on('error', () => {});
@@ -422,4 +497,4 @@ class VoiceCapture {
   }
 }
 
-module.exports = { VoiceCapture, AudioCaptureError, SEGMENT_SECONDS, listSegments, parseDshowAudioDevices, parsePulseSources, parseAvfoundationAudioDevices, pcmLevels, perceptualMicLevel };
+module.exports = { VoiceCapture, AudioCaptureError, SEGMENT_SECONDS, listSegments, parseDshowAudioDevices, parsePulseSources, parseAvfoundationAudioDevices, pcmLevels, perceptualMicLevel, createMicMeter };

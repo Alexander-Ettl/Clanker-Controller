@@ -143,3 +143,54 @@ test('Manage Chats: a chat is active while it runs or within five minutes of its
   assert.equal(stale.active, false);
   assert.equal(never.active, false);
 });
+
+test('Manage Chats: ChatStore.searchMessages filters by user prompts and AI replies only (excluding tool output)', async () => {
+  const { ChatStore } = require('../lib/chat-store.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-search-'));
+  const store = new ChatStore(root);
+
+  const c1 = store.create();
+  c1.title = 'Cloudflare Pages and Email Migration';
+  c1.messages.push(
+    { role: 'user', text: 'Help me set up Cloudflare email routing.' },
+    { role: 'assistant', agent: 'gemini', text: 'Configured Cloudflare Pages DNS and Cloudflare MX records.' },
+    { role: 'assistant', agent: 'gemini', text: 'Done — created the symlink:' },
+  );
+  store.save(c1);
+
+  const c2 = store.create();
+  c2.title = 'Unrelated Build Fix';
+  c2.messages.push(
+    { role: 'user', text: 'Run the build script.' },
+    { role: 'tool', event: { name: 'Bash', output: 'cloudflare wrangler output should not match' } },
+    { role: 'assistant', agent: 'claude', text: 'The build succeeded cleanly.' },
+  );
+  store.save(c2);
+
+  const c3 = store.create();
+  c3.title = 'Domain Notes';
+  c3.messages.push(
+    { role: 'user', text: 'Remind me about the Cloudflare zone ID later.' },
+    { role: 'assistant', agent: 'codex', text: 'Noted.' },
+  );
+  store.save(c3);
+
+  const matches = await store.searchMessages('CloudFlare');
+  assert.equal(matches.has(c1.id), true);
+  assert.equal(matches.get(c1.id).role, 'assistant');
+  assert.equal(matches.get(c1.id).agent, 'gemini');
+  assert.equal(matches.get(c1.id).matchCount, 3);
+  assert.match(matches.get(c1.id).snippet, /Cloudflare Pages DNS and Cloudflare MX/);
+
+  assert.equal(matches.has(c2.id), false, 'tool-only mention must not match');
+
+  assert.equal(matches.has(c3.id), true);
+  assert.equal(matches.get(c3.id).role, 'user');
+  assert.match(matches.get(c3.id).snippet, /Cloudflare zone ID/);
+
+  // Second search hits the warm message cache with identical results.
+  const cachedMatches = await store.searchMessages('cloudflare');
+  assert.deepEqual([...cachedMatches.keys()].sort(), [c1.id, c3.id].sort());
+
+  fs.rmSync(root, { recursive: true, force: true });
+});

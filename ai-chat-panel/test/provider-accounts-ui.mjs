@@ -30,7 +30,8 @@ try {
     checking: false,
     profiles: {
       codex: { active: 'a1', switching: false, accounts: [{ id: 'default', label: 'Personal' }, { id: 'a1', label: 'Work' }] },
-      gemini: { active: 'default', switching: false, accounts: [{ id: 'default', label: 'Default' }, { id: 'g1', label: 'Studio' }] },
+      gemini: { active: 'default', switching: false, notice: 'Account already exists: me@gmail.com is already connected as "Default".',
+        accounts: [{ id: 'default', label: 'Default', signedInAs: 'me@gmail.com' }, { id: 'g1', label: 'Studio', signedInAs: 'Me@gmail.com' }, { id: 'g2', label: 'Work', signedInAs: 'work@gmail.com' }] },
       copilot: { active: 'default', switching: false, accounts: [{ id: 'default', label: 'Personal' }] },
     },
     providers: {
@@ -61,6 +62,64 @@ try {
     await page.evaluate(() => window.sent.findLast((m) => m.type === 'providerAccount')),
     { type: 'providerAccount', agent: 'copilot', op: 'add', label: 'Enterprise' },
   );
+
+  const gemini = page.locator('.cs-provider[data-agent="gemini"] .cs-accounts');
+  assert.match(await gemini.locator('button', { hasText: 'Work' }).getAttribute('title'), /^Signed in as work@gmail\.com\n/);
+  assert.match(await gemini.locator('button', { hasText: 'Studio' }).getAttribute('title'), /Same account as Default/);
+  assert.equal(await gemini.locator('.cs-company.is-duplicate').count(), 2);
+  assert.match(await gemini.locator('.cs-account-notice').textContent(), /Account already exists/);
+  await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).screenshot({ path: path.join(outDir, 'gemini-duplicates.png') });
+  await gemini.locator('button', { hasText: 'Sign out' }).click();
+  assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'signOut', id: 'default' });
+  await gemini.locator('button', { hasText: 'Remove' }).click();
+  assert.match(await gemini.locator('.cs-account-confirm').textContent(), /stays on this computer/);
+  await gemini.locator('button.is-danger', { hasText: 'Remove' }).click();
+  assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'remove', id: 'default' });
+
+  assert.equal(await gemini.locator('.cs-account-confirm').count(), 0, 'the confirm closes once sent');
+  await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).screenshot({ path: path.join(outDir, 'gemini-strip.png') });
+  await gemini.locator('button', { hasText: 'Studio' }).click({ button: 'right' });
+  const menu = page.locator('.image-context-menu');
+  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Rename', 'Sign out', 'Remove']);
+  const box = await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).boundingBox();
+  await page.screenshot({ path: path.join(outDir, 'account-menu.png'), clip: { x: box.x, y: box.y, width: Math.min(box.width, 460), height: box.height + 110 } });
+  await menu.locator('[data-action="signOut"]').click();
+  assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'signOut', id: 'g1' });
+
+  await gemini.locator('button', { hasText: 'Work' }).click({ button: 'right' });
+  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Rename', 'Sign out', 'Remove']);
+  await menu.locator('[data-action="usage"]').click();
+  assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'accountUsage')), { type: 'accountUsage', agent: 'gemini', id: 'g2' });
+  const pop = page.locator('.cs-acct-usage');
+  assert.match(await pop.textContent(), /Reading usage/);
+  const card = await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).boundingBox();
+  const popClip = async (file) => {
+    const box = await pop.boundingBox();
+    const x = Math.min(card.x, box.x), y = card.y + 50;
+    await page.screenshot({ path: path.join(outDir, file), clip: { x, y, width: Math.max(box.x + box.width, card.x + 320) - x + 8, height: box.y + box.height - y + 8 } });
+  };
+  await page.waitForTimeout(250); // past the 180 ms entrance
+  await popClip('account-usage-loading.png');
+  const now = Math.floor(await page.evaluate(() => Date.now()) / 1000);
+  await send({ type: 'accountUsage', agent: 'gemini', id: 'g2', windows: [
+    { group: 'Gemini models', span: '5-hour', remaining: 91, resetsAt: now + 3 * 3600 + 720 },
+    { group: 'Gemini models', span: 'Weekly', remaining: 5, resetsAt: now + 5 * 86400 },
+    { group: 'Claude and GPT models', span: '5-hour', remaining: 100, resetsAt: null },
+    { group: 'Claude and GPT models', span: 'Weekly', remaining: 32, resetsAt: now + 4 * 86400 },
+  ] });
+  assert.equal(await pop.locator('.cs-usage-row').count(), 4);
+  assert.deepEqual(await pop.locator('h4').allTextContents(), ['Gemini models', 'Claude and GPT models']);
+  assert.match(await pop.textContent(), /91% left.*Resets in 3 h 12 min/s);
+  assert.equal(await pop.locator('.cs-usage-bar.is-low').count(), 1);
+  await popClip('account-usage.png');
+  await page.keyboard.press('Escape');
+  assert.equal(await pop.count(), 0);
+
+  const copilot = page.locator('.cs-provider[data-agent="copilot"] .cs-accounts');
+  assert.equal(await copilot.locator('button', { hasText: 'Remove' }).count(), 0, 'the only account cannot be removed');
+  await copilot.locator('button', { hasText: 'Personal' }).click({ button: 'right' });
+  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Show usage', 'Rename', 'Sign out']);
+  await page.keyboard.press('Escape');
 
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);

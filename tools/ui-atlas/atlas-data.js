@@ -262,6 +262,16 @@ const COMPETITOR_MATRIX = [
     verdict: 'Tune how much activity stays visible. Level 2 keeps the newest Update Steps checklist in each turn. Higher levels reveal earlier steps.',
   },
   {
+    id: 'secure-text-transfer', name: 'Secure Text Transfer (encrypted handoff)', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: '+ menu → Secure Text Transfer',
+    verdict: 'Paste a token or multiline text into a separate panel, never the chat, and save it as an age-encrypted file. The text stays out of history, drafts and provider requests. The private key has to live outside the agent environment.',
+  },
+  {
+    id: 'resizable-rail', name: 'Resizable project & chat sidebar', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Sidebar · drag the left divider',
+    verdict: 'A slim 58 px dock by default. Drag it wider to grow usage rings and show nested project, folder and chat names. Double-click to reset.',
+  },
+  {
     id: 'smart-queue-schedule', name: 'Queued, scheduled & repeating prompts', category: 'Scheduling', status: 'edge', priority: '',
     clanker: 'Queue · clock time / reset · /loop',
     verdict: 'Edit text, quotes, attachments and model in place. Pinned turns can wait for their reset. Auto waits for fresh quota if all choices are spent. An optional Windows or Linux runner handles due prompts with the editor closed.',
@@ -297,7 +307,7 @@ const COMPETITOR_MATRIX = [
     id: 'provider-accounts', name: 'Provider connections & account profiles', category: 'Providers & Routing', status: 'have', priority: '',
     clanker: 'Settings → General → Your CLIs',
     providers: { claude: ['part', 'One connection'], codex: ['yes', 'Isolated profiles'], gemini: ['yes', 'Profiles and code sign-in'], copilot: ['yes', 'Isolated profiles'] },
-    verdict: 'Switch Antigravity, Codex and Copilot profiles for the next launch. Paste Antigravity’s Google sign-in code or callback URL on its card when the installed CLI offers browser sign-in.',
+    verdict: 'Switch Antigravity, Codex, Copilot and Grok profiles for the next launch. Hover a profile to see the account it is signed in to; duplicates turn amber and a second sign-in to the same account is turned away. Sign out, sign in, rename or remove any profile (the default included) from its card or right-click menu, and use Show usage there to read what is left on any Antigravity, Codex or Copilot profile without switching to it. Paste Antigravity’s Google sign-in code or callback URL on its card when the installed CLI offers browser sign-in.',
   },
   {
     id: 'chat-find-quotes', name: 'Replies-only Find & jump to a quoted message', category: 'Editor & Chat', status: 'have', priority: '',

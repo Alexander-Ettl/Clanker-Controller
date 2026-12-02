@@ -4,7 +4,15 @@ Milestone Zero describes what the working Clanker Controller does before the Rus
 
 ## Baseline and coverage
 
-This edition describes the local 0.2.1 development checkout on 2026-12-01 (commit `3bee0a7` plus working-tree changes). Features labeled below as local changes may be ahead of an installed release. [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md)
+This edition describes release 0.2.5 on 2026-12-02 (built on 0.2.4, commit `538d7a5`). Features labeled below as local changes may be ahead of an installed release. [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md)
+
+### December 2 local changes
+
+| Task | How it works |
+| --- | --- |
+| Save a token as an encrypted file | **+ → Secure Text Transfer…** asks you to choose a new `.age` file, then opens a separate panel for an `age1…` public key and the text. Only ciphertext is written, and the text stays out of chat history, drafts and provider requests. [Secure Text Transfer](chat/composer-and-editor-input.md#secure-text-transfer) |
+| Widen the sidebar | The sidebar starts as the slim 58 px dock. Drag its left edge to grow the buttons and usage rings. From 148 px it also shows project, folder and chat names with indent guides. [Sidebar width](chat/projects-and-worktrees.md#resize-the-sidebar) |
+| Send a running command to the background | Press **Ctrl/Cmd+B**. The **Background** button on the shell card is gone. [Background shell commands](chat/composer-and-editor-input.md#background-shell-commands) |
 
 ### December 1 local changes
 
@@ -49,6 +57,8 @@ The command and settings inventory covers the registered surface. Workflow chapt
 The offline pass also exercises [editor handoff acknowledgement failure](scheduling/queued-and-repeating-prompts.md#retry-restart-and-editor-ownership), [active-turn account switching and missing sessions](providers/connections-and-usage.md#sign-in-setup-and-account-changes), [drops after panel closure](chat/composer-and-editor-input.md#drops-that-finish-after-panel-closure), and [markup recovery and deletion during backup](chat/history-and-recovery.md#restoring-marked-attachments).
 
 ## Verification ledger
+
+The December 2 changes were checked in Chromium: `rail-resize.mjs`, `rail-nested-folders.mjs` and `rail-project-tree.mjs` for the sidebar in dark and light themes, and the Secure Text Transfer panel at three widths plus an age encryption round trip. `rail-glide.mjs`, `chat-folders-ui.mjs` and `project-rail.mjs` have older failures that [TODO.md](../../TODO.md#L151-L153) tracks.
 
 The November 29 update passed 363 focused unit checks covering routing, account and voice settings, editor input, chat search, scheduling and investigations. Chromium exercised detail levels, sign-in, model settings, the voice dictionary and the Atlas walkthroughs. The wiki browser fixture checked search, navigation, source excerpts, raw Markdown and narrow layouts in both the local server and a temporary packaged dashboard.
 

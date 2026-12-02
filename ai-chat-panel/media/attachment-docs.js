@@ -946,6 +946,24 @@
       for (const type of ['pause', 'ended']) media.addEventListener(type, () => stage.classList.remove('is-playing'));
     }
     const srcVideo = isVideo ? hooks.videoEl : null;
+    const applyGlobalVol = (vol) => {
+      const v = Number.isFinite(Number(vol)) ? Math.min(100, Math.max(0, Math.round(Number(vol)))) : 100;
+      media.volume = v / 100;
+      media.muted = v === 0;
+    };
+    let syncingVol = false;
+    const onGlobalVol = (ev) => {
+      syncingVol = true;
+      applyGlobalVol(ev?.detail?.volume ?? window.CLANKER_VOLUME);
+      syncingVol = false;
+    };
+    applyGlobalVol(window.CLANKER_VOLUME ?? 100);
+    window.addEventListener('clanker-volume-changed', onGlobalVol);
+    media.addEventListener('volumechange', () => {
+      if (syncingVol) return;
+      const pct = Math.round((media.muted ? 0 : media.volume) * 100);
+      if (pct !== (window.CLANKER_VOLUME ?? 100)) window.setClankerVolume?.(pct, { persist: true });
+    });
     media.addEventListener('error', () => { view.note.hidden = false; view.note.textContent = 'This codec cannot be played here. Open the file in an external player; the agent still reads the original.'; });
     media.addEventListener('loadedmetadata', () => {
       view.meta.textContent = `${isVideo && media.videoWidth ? `${media.videoWidth}×${media.videoHeight} · ` : ''}${clock(media.duration)} · ${fmt(attachment.size)}`;
@@ -962,6 +980,7 @@
     return {
       element: view.root,
       dispose: () => {
+        window.removeEventListener('clanker-volume-changed', onGlobalVol);
         if (srcVideo && srcVideo.isConnected) {
           srcVideo.playbackRate = media.playbackRate || 1;
           srcVideo.muted = Boolean(media.muted);

@@ -74,6 +74,18 @@ try {
     });
     const refreshBtn = page.locator('#refreshBtn');
     await refreshBtn.waitFor({ state: 'visible' });
+    // Tight crop of the bottom rail buttons (Settings + Refresh) at rest.
+    const settingsBox = await page.locator('#settingsBtn').boundingBox();
+    const refreshBox = await refreshBtn.boundingBox();
+    await page.screenshot({
+      path: path.join(outDir, `sidebar-refresh-icon-${theme}.png`),
+      clip: {
+        x: Math.max(0, Math.floor(refreshBox.x - 14)),
+        y: Math.max(0, Math.floor(settingsBox.y - 10)),
+        width: Math.ceil(refreshBox.width + 28),
+        height: Math.ceil((refreshBox.y + refreshBox.height) - settingsBox.y + 20),
+      },
+    });
     await refreshBtn.hover();
     await page.waitForTimeout(180);
 

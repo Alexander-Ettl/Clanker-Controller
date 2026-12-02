@@ -1,6 +1,6 @@
 /* The rail: the launcher's column at the far right of the sidebar chat (railMarkup() in extension.js). Design tokens,
    .glass, .round-btn and .dot-* come from style.css, loaded alongside, so the palette stays in one place. The rail is
-   always this slim: new chat, quota rings, the chat list. Scheduled and Settings open as popups in the chat. */
+   a compact vertical dock with room to expand for quota rings and the project tree. Scheduled and Settings open as popups in the chat. */
 
 /* Charcoal: the exact glass fill of the round buttons and the message box (style.css), not a new grey. */
 :root,
@@ -12,10 +12,15 @@ body {
 
 /* The chat's own rows sit in the first column; the rail spans all of them in the second, at the far right. */
 body.has-rail {
+  --rail-w: 58px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 75px;
+  grid-template-columns: minmax(0, 1fr) max(0px, calc(var(--rail-w, 58px) - 10px));
   grid-template-rows: minmax(0, 1fr) auto;
+  transition: grid-template-columns 0.22s var(--eo-ease);
 }
+body.has-rail.rail-resizing { transition: none; cursor: col-resize; user-select: none; }
+body.has-rail.rail-resizing * { cursor: col-resize !important; }
+body.has-rail.rail-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
 body.has-rail > .transcript { grid-area: 1 / 1; }
 body.has-rail > .compose-row { grid-area: 2 / 1; }
 body.has-rail > .rail { grid-area: 1 / 2 / -1 / 3; }
@@ -35,13 +40,12 @@ body.has-rail::after {
 }
 
 /* Popups (Settings, Scheduled, Manage Chats) cover the chat only: the rail is a menu of its own. */
-body.has-rail > .fs-modal { right: 85px; }
+body.has-rail > .fs-modal { right: var(--rail-w, 58px); transition: right 0.22s var(--eo-ease); }
+body.has-rail.rail-resizing > .fs-modal { transition: none; }
+body.has-rail.rail-collapsed > .fs-modal { right: 0; }
 
-/* Three sections, well apart: the buttons, the usage, the chats. The rail runs edge to edge (it pulls out over the
-   body's 10px padding), so its left border is one full-height line between it and the chat. Even margins: 10px from
-   the chat to that line (the body's gap), 10px from the line to the content, 10px from the content to the window
-   edge; that leaves 64px of content. Vertically it clips, horizontally it doesn't, so the hover tags of the
-   buttons can reach over the chat. */
+/* Three zones: fixed top (buttons + detail slider), scrollable middle (projects tree), fixed bottom (usage rings).
+   Dragging the left edge widens the dock. Pushing it nearly shut hides the rail. */
 .rail {
   position: relative;
   display: flex;
@@ -49,25 +53,229 @@ body.has-rail > .fs-modal { right: 85px; }
   min-height: 0;
   margin: -10px -10px -10px 0;
   overflow: visible clip;
+  transition: opacity 0.18s var(--eo-ease);
 }
-/* The sections scroll when the window is too short for them. A scroll container clips sideways too, and the hover tags
-   and cards grow leftward over the chat, so the scroller itself reaches 330px out over the chat (the extra is left
-   padding). It lets clicks through everywhere except on the sections, so the chat under it stays usable. */
+body.rail-will-collapse > .rail { opacity: 0.34; }
+body.rail-collapsed > .rail {
+  width: 0;
+  min-width: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* Drag hit area just inside the divider, with a handle at the midpoint. */
+.rail-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  z-index: 30;
+  cursor: col-resize;
+  touch-action: none;
+  outline: 0;
+}
+.rail-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.16s var(--eo-ease);
+}
+.rail-resizer-grip {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 4px;
+  height: 30px;
+  border-radius: 999px;
+  transform: translateY(-50%) scaleY(0.75);
+  background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
+  opacity: 0.34;
+  pointer-events: none;
+  transition: opacity 0.16s var(--eo-ease), transform 0.2s var(--eo-ease);
+}
+.rail-resizer:is(:hover, :focus-visible)::before,
+body.rail-resizing .rail-resizer::before { opacity: 0.65; }
+.rail-resizer:is(:hover, :focus-visible) .rail-resizer-grip,
+body.rail-resizing .rail-resizer-grip { opacity: 1; transform: translateY(-50%) scaleY(1); }
+
+/* Floating Liquid Glass reopen pill in the top-right corner when the sidebar is collapsed. */
+.rail-reopen-btn {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--eo-border);
+  background: color-mix(in srgb, var(--eo-surface) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: 0 6px 18px -6px rgb(0 0 0 / calc(0.28 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.16);
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: none;
+  transition: background 0.16s var(--eo-ease), color 0.16s var(--eo-ease), transform 0.18s var(--eo-ease), border-color 0.16s var(--eo-ease);
+}
+.rail-reopen-btn[hidden] { display: none; }
+body.rail-resizing .rail-reopen-btn { opacity: 0; }
+.rail-reopen-btn svg { width: 15px; height: 15px; display: block; }
+.rail-reopen-btn:hover {
+  background: var(--eo-surface-raised);
+  border-color: rgb(var(--ink) / 0.22);
+  color: var(--text-primary);
+  transform: translateX(-1px);
+}
+.rail-reopen-btn:active { transform: scale(0.94); }
+.rail-reopen-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body.vscode-light:not(.vscode-high-contrast-light) .rail-reopen-btn {
+  background: rgb(255 255 255 / 0.84);
+  border-color: rgb(22 24 30 / 0.1);
+  box-shadow: 0 5px 16px -6px rgb(0 0 0 / 0.14), inset 0 1px 0 #fff;
+}
+
+/* Slim tiles reveal their names in hover peeks. */
+.project-wide-info,
+.history-wide-title { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  body.has-rail, body.has-rail > .fs-modal, .rail, .rail-reopen-btn, .rail-resizer::before, .rail-resizer-grip { transition: none !important; }
+}
+.rail-top,
+.rail-bottom {
+  position: relative;
+  z-index: 7;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: visible;
+}
+.rail-top {
+  gap: 7px;
+  padding: 8px 6px 9px 7px;
+}
+/* Soft ambient under-lip shadow when projects/chats are tucked underneath the top controls. */
+.rail-top::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 0;
+  top: 100%;
+  height: 14px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / calc(0.16 * var(--shadow-k))), rgb(0 0 0 / calc(0.04 * var(--shadow-k))) 48%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s var(--eo-ease);
+}
+.rail-top::after {
+  content: '';
+  position: absolute;
+  left: 11px;
+  right: 10px;
+  bottom: 0;
+  height: 1px;
+  background: rgb(var(--ink) / 0.1);
+  pointer-events: none;
+  transition: left 0.2s var(--eo-ease), right 0.2s var(--eo-ease), background 0.2s var(--eo-ease);
+}
+.rail.can-scroll-top > .rail-top::before { opacity: 1; }
+.rail.can-scroll-top > .rail-top::after { left: 7px; right: 6px; background: rgb(var(--ink) / 0.2); }
+.rail-bottom {
+  padding: 9px 6px 12px 7px;
+}
+.rail-bottom::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  right: 10px;
+  top: 0;
+  height: 1px;
+  background: rgb(var(--ink) / 0.1);
+  pointer-events: none;
+  transition: left 0.2s var(--eo-ease), right 0.2s var(--eo-ease), background 0.2s var(--eo-ease);
+}
+/* Soft ambient under-lip shadow when projects/chats are tucked underneath the bottom usage rings. */
+.rail-bottom::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 0;
+  bottom: 100%;
+  height: 14px;
+  background: linear-gradient(to top, rgb(0 0 0 / calc(0.16 * var(--shadow-k))), rgb(0 0 0 / calc(0.04 * var(--shadow-k))) 48%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s var(--eo-ease);
+}
+.rail.can-scroll-bottom > .rail-bottom::before { left: 7px; right: 6px; background: rgb(var(--ink) / 0.2); }
+.rail.can-scroll-bottom > .rail-bottom::after { opacity: 1; }
+body.vscode-light:not(.vscode-high-contrast-light) .rail-top::before {
+  background: linear-gradient(to bottom, rgb(15 23 42 / 0.085), rgb(15 23 42 / 0.02) 48%, transparent);
+}
+body.vscode-light:not(.vscode-high-contrast-light) .rail-bottom::after {
+  background: linear-gradient(to top, rgb(15 23 42 / 0.085), rgb(15 23 42 / 0.02) 48%, transparent);
+}
+.rail-bottom:has(> .rail-usage-section > .model-cards:empty) { display: none; }
+/* Only the middle projects dock scrolls. Because a scroll container clips horizontally too, it extends 340px leftward over the chat
+   with pointer-events: none (children re-enable pointer-events) so hovered project/chat peeks expand freely over the chat.
+   Its child .project-toolbar.is-rail uses margin-block: auto so the dock sits centered with balanced top/bottom gaps when it fits,
+   and cleanly collapses to top-aligned scrolling that tucks underneath .rail-top and .rail-bottom when overflowing. */
 .rail-scroll {
-  flex: 1;
+  --rail-fade-t: 0px;
+  --rail-fade-b: 0px;
+  position: relative;
+  z-index: 3;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 22px;
-  margin-left: -330px;
-  padding: 10px 10px 10px 340px;
+  gap: 10px;
+  margin-left: -340px;
+  padding: 14px 4px 14px 344px;
   overflow: hidden auto;
   scrollbar-width: none;
   pointer-events: none;
 }
+.rail-scroll::-webkit-scrollbar { display: none !important; width: 0; height: 0; }
 .rail-scroll > * { flex: none; pointer-events: auto; }
+.rail.can-scroll-top > .rail-scroll { --rail-fade-t: 22px; }
+.rail.can-scroll-bottom > .rail-scroll { --rail-fade-b: 22px; }
+.rail:is(.can-scroll-top, .can-scroll-bottom) > .rail-scroll {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--rail-fade-t, 0px),
+    #000 calc(100% - var(--rail-fade-b, 0px)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--rail-fade-t, 0px),
+    #000 calc(100% - var(--rail-fade-b, 0px)),
+    transparent 100%
+  );
+}
+.rail-scroll:has(:hover, :focus-within) { z-index: 4; }
+.rail-top:has(:hover, :focus-within),
+.rail-bottom:has(:hover, :focus-within) { z-index: 9; }
+.rail .launcher-label { display: none; }
 /* The divider runs at full strength up to the top edge; it sits above the chat's top fade, which only masks the chat column. */
 .rail::before {
   content: '';
@@ -86,41 +294,57 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
    and concentric corner: outer radius = tile radius + padding + border). The chat's own project has the white rim; a
    ring turns around the project the agent is editing right now and glides when it moves on (main.js). The "Manage"
    button under it renames, relocates and lists. */
-.project-toolbar.is-rail { flex-direction: column; align-items: center; gap: 8px; margin: 0; max-width: none; }
-.project-toolbar.is-rail .project-picker { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 14px; text-align: center; font-size: 11px; color: var(--text-secondary); }
+.project-toolbar.is-rail { flex-direction: column; align-items: center; gap: 6px; margin: auto 0; max-width: none; }
+.project-toolbar.is-rail .project-picker { width: 100%; box-sizing: border-box; padding: 5px 6px; border-radius: 12px; text-align: center; font-size: 10px; color: var(--text-secondary); }
 .project-pill { display: none; }
 .project-toolbar.is-rail .project-pill {
   --tile-r: 9px;
-  --pad: 8px;
+  --pad: 4px;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   align-self: center;
-  gap: 10px;
-  padding: var(--pad);
+  gap: 5px;
+  padding: 4px 3px;
   border: 1px solid var(--passive-border, var(--eo-border));
-  border-radius: calc(var(--tile-r) + var(--pad) + 1px);
+  border-radius: calc(var(--tile-r) + var(--pad) + 2px);
   background: var(--passive-top, none), var(--rail-pill);
   box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
+  transition: border-color 0.2s var(--eo-ease), box-shadow 0.25s var(--eo-ease);
 }
-.project-item { position: relative; z-index: 1; flex: none; width: 40px; height: 40px; }
+.project-toolbar.is-rail .project-pill.is-dock-active {
+  border-color: color-mix(in srgb, var(--passive-border, var(--eo-border)) 58%, rgb(var(--ink) / 0.26));
+  box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.09)), 0 8px 22px rgb(0 0 0 / calc(0.18 * var(--shadow-k)));
+}
+.project-item {
+  position: relative;
+  z-index: var(--dock-z, 2);
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin-block: var(--dock-pad, 0px);
+}
 .project-tile {
   --rim: rgb(var(--ink) / 0.14);
   position: relative;
   flex: none;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
   background: var(--rim);
   clip-path: url(#squircle);
   color: var(--text-primary);
   cursor: pointer;
-  transition: background 0.15s var(--eo-ease);
+  transform-origin: center;
+  transform: translate3d(var(--dock-x, 0px), 0, 0) scale(var(--dock-s, 1));
+  filter: drop-shadow(0 calc(var(--dock-lift, 0) * 3px) calc(var(--dock-lift, 0) * 7px) rgb(0 0 0 / calc(var(--dock-lift, 0) * 0.22 * var(--shadow-k))));
+  transition: background 0.15s var(--eo-ease), opacity 0.1s var(--eo-ease);
 }
+.project-item:has(> .project-peek):is(:hover, .is-editing) > .project-tile { opacity: 0; }
 .project-tile::before { content: ''; position: absolute; inset: 1px; background: var(--rail-tile); clip-path: url(#squircle); transition: background 0.15s var(--eo-ease); }
 .project-tile:hover::before { background: var(--rail-tile-hover); }
 .project-tile:focus-visible { outline: 0; --rim: var(--text-secondary); }
@@ -128,9 +352,9 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 :is(.project-tile, .project-peek).is-recent { --rim: rgba(100, 210, 255, 0.48); }
 :is(.project-tile, .project-peek).is-working { --rim: var(--auto-color); }
 :is(.project-tile, .project-peek).is-active { --rim: rgb(var(--ink) / 0.85); }
-:is(.project-tile, .project-peek).is-expanded:not(.is-active):not(.is-waiting) { --rim: color-mix(in srgb, hsl(var(--hue, 220) 76% 58%) 62%, rgb(var(--ink) / 0.25)); }
+:is(.project-tile, .project-peek).is-expanded:not(.is-active):not(.is-waiting) { --rim: color-mix(in srgb, hsl(var(--hue, 220) 76% 58%) 62%, rgb(var(--ink) / 0.22)); }
 :is(.project-tile, .project-peek).is-waiting { --rim: #ffd60a; }
-.project-item.is-waiting { filter: drop-shadow(0 0 5px rgba(255, 214, 10, 0.4)); }
+.project-item.is-waiting { filter: drop-shadow(0 0 4px rgba(255, 214, 10, 0.4)); }
 .project-tile.is-active::before { background: var(--rail-tile-hover); }
 .project-tile.is-expanded::before { background: var(--rail-tile-hover); }
 .project-tile.is-unassigned-tile { --rim: rgb(var(--ink) / 0.16); }
@@ -141,47 +365,26 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-tile.is-folder-tile.is-expanded::before { background: var(--rail-tile-hover); }
 .project-tile.is-folder-tile.is-expanded { --rim: color-mix(in srgb, var(--accent) 65%, rgb(var(--ink) / 0.3)); }
 
-/* Subtle bottom-center chevron pip signalling that each project tile opens a chats dropdown. */
-.project-chevron-pip {
-  position: absolute;
-  left: 50%;
-  bottom: -4px;
-  transform: translateX(-50%);
-  z-index: 3;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--charcoal);
-  box-shadow: 0 0 0 1px rgb(var(--ink) / 0.16), 0 2px 4px rgb(0 0 0 / calc(0.32 * var(--shadow-k)));
-  color: var(--text-secondary);
-  pointer-events: none;
-  transition: transform 0.22s var(--eo-ease), opacity 0.12s var(--eo-ease), color 0.15s var(--eo-ease);
-}
-.project-chevron-pip svg { width: 8px; height: 5px; display: block; transition: transform 0.22s var(--eo-ease); }
-.project-chevron-pip.is-open { color: var(--text-primary); }
-.project-chevron-pip.is-open svg { transform: rotate(180deg); }
-.project-item:is(:hover, .is-editing) .project-chevron-pip { opacity: 0; }
-.project-item .project-pin-badge { left: -5px; top: -4px; }
+.project-item .project-pin-badge { left: -2px; top: -2px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.7) calc(var(--dock-pad, 0px) * -1); }
+.project-item .project-pin-badge svg { width: 6.5px; height: 6.5px; }
 .project-item:is(:hover, :focus-within, .is-editing) .project-pin-badge { transform: scale(0.85); opacity: 0; visibility: hidden; }
-.project-item .history-spinner { position: absolute; top: -4px; right: -4px; z-index: 3; width: 16px; height: 16px; pointer-events: none; }
+.project-item .history-spinner { position: absolute; top: -2px; right: -2px; z-index: 3; width: 11px; height: 11px; pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
 .project-item { --agent: var(--auto-color); }
 .project-item[data-agent='claude'] { --agent: var(--claude-color); }
 .project-item[data-agent='codex'] { --agent: var(--codex-color); }
 .project-item[data-agent='gemini'] { --agent: var(--gemini-color); }
-.project-mark { position: relative; z-index: 1; display: grid; place-items: center; font: 700 14px var(--font-text); letter-spacing: -0.02em; color: hsl(var(--hue, 220) 72% var(--mark-l, 80%)); }
-.project-mark svg { width: 16px; height: 16px; }
+.project-mark { position: relative; z-index: 1; display: grid; place-items: center; font: 700 12.5px var(--font-text); letter-spacing: -0.025em; color: hsl(var(--hue, 220) 72% var(--mark-l, 80%)); }
+.project-mark svg { width: 15px; height: 15px; }
 /* A favicon replaces the initials once it has loaded. */
-.project-icon { display: block; width: 24px; height: 24px; object-fit: contain; border-radius: 6px; pointer-events: none; user-select: none; }
+.project-icon { display: block; width: 23px; height: 23px; object-fit: contain; border-radius: 5.5px; pointer-events: none; user-select: none; }
 /* Dark artwork needs a light backing in every IDE theme. */
-.project-icon.is-dark { box-sizing: border-box; padding: 3px; background: rgb(var(--sheen) / 0.9); }
+.project-icon.is-dark { box-sizing: border-box; padding: 2px; background: rgb(var(--sheen) / 0.9); }
 .is-add .project-tile { --rim: rgb(var(--ink) / 0.1); }
 .is-add .project-tile::before { background: rgb(var(--ink) / 0.03); }
 .is-add .project-mark { color: var(--text-secondary); }
 .is-add .project-tile:hover .project-mark { color: var(--text-primary); }
 .is-all .project-mark { color: var(--text-secondary); }
-.project-overflow-live { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--success, #34c759); border: 2px solid var(--rail-pill); pointer-events: none; }
+.project-overflow-live { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--success, #34c759); border: 1.5px solid var(--rail-pill); pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
 /* All projects: a search row with the favorites counter, then one compact row per project (icon, name, live status) with
    the pin tucked into its right edge. Pinned rows take a sky rim, the chat's own project the white one, like the rail. */
 .project-gallery-tools { display: flex; align-items: center; gap: 8px; }
@@ -213,8 +416,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-gallery-card:is(:hover, :focus-within) .project-gallery-pin:not(:disabled) { opacity: 1; }
 .project-gallery-pin:hover:not(:disabled) { background: rgb(var(--ink) / 0.1); color: var(--text-primary); transform: scale(1.08); }
 .project-gallery-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.project-gallery-pin[aria-pressed='true'] { opacity: 1; color: var(--fg-cyan); background: rgba(100, 210, 255, 0.14); }
-.project-gallery-pin[aria-pressed='true']:hover { background: rgba(100, 210, 255, 0.22); color: light-dark(#007dad, #8fe0ff); }
+.project-gallery-pin[aria-pressed='true'] { opacity: 1; color: var(--fg-cyan); background: transparent; }
+.project-gallery-pin[aria-pressed='true']:hover { background: rgb(var(--ink) / 0.08); color: light-dark(#007dad, #8fe0ff); }
 .project-gallery-pin[aria-pressed='true'] .pin-head { fill: currentColor; fill-opacity: .85; }
 .project-gallery-pin:disabled { opacity: .35; cursor: not-allowed; }
 /* Rename and Remove: a small glass chip that slides in left of the pin while the row is hovered or focused. */
@@ -235,17 +438,18 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 /* Hover reveals the project's full-size squircle leftward, like Recent. main.js sets --peek-w from its name;
    clipping moves instead of width, so the SVG path stays fixed. The icon stays at the right end. */
 .rail:has(.project-item:is(:hover, .is-editing)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
-.project-item:is(:hover, .is-editing) { z-index: 5; }
+.project-item:is(:hover, :focus-within, .is-editing) { z-index: 20; }
 .project-item:hover .project-live { opacity: 0; animation: none; } /* the card covers its corner; the × takes it */
 .project-peek {
   --rim: rgb(var(--ink) / 0.14);
   position: absolute;
-  top: 0;
-  right: 0;
+  top: -4px;
+  right: -3px;
   z-index: 2;
   width: var(--peek-w, 160px);
-  height: 40px;
-  clip-path: inset(-24px -24px -24px calc(100% - 40px) round 20px);
+  height: 42px;
+  translate: var(--dock-x, 0px) 0;
+  clip-path: inset(-24px -24px -24px calc(100% - 42px) round 21px);
   color: var(--text-primary);
   cursor: pointer;
   opacity: 0;
@@ -294,9 +498,9 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .project-peek-text {
   position: absolute;
   top: 0;
-  left: 16px;
-  right: 72px; /* clear of the + button and the icon */
-  height: 40px;
+  left: 14px;
+  right: 46px; /* clear of the magnified icon */
+  height: 42px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -308,15 +512,24 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
   transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease);
 }
 .project-peek.is-folder-peek .project-peek-text,
-.project-item.is-unassigned .project-peek-text { right: 44px; }
-.project-peek-title { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 12.5px/1.25 var(--font-text); letter-spacing: -0.01em; color: var(--text-primary); }
-.project-peek-sub { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 10.5px/1.2 var(--font-text); color: var(--text-secondary); }
+.project-item.is-unassigned .project-peek-text { right: 46px; }
+.project-peek-title { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 12px/1.2 var(--font-text); letter-spacing: -0.01em; color: var(--text-primary); }
+.project-peek-sub { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 10px/1.15 var(--font-text); color: var(--text-secondary); }
 .project-item:is(:hover, .is-editing) :is(.project-peek-text, .project-edit, .project-new-chat) { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
-.project-peek-mark { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; transition: scale 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
-.project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.08; }
+.project-peek-mark { position: absolute; top: 0; right: 0; width: 42px; height: 42px; display: grid; place-items: center; transition: scale 0.32s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.project-peek-mark .project-icon { width: 26px; height: 26px; border-radius: 6.5px; }
+.project-peek-mark .project-mark { font-size: 14px; }
+.project-peek-mark .project-mark svg { width: 17px; height: 17px; }
+.project-peek-mark .project-folder-grid { grid-template-columns: repeat(2, 11px); grid-template-rows: repeat(2, 11px); gap: 2.5px; }
+.project-peek-mark .project-folder-cell { width: 11px; height: 11px; border-radius: 3px; }
+.project-peek-mark .project-folder-cell .project-mark { font-size: 6px; }
+.project-peek-mark .project-folder-cell .project-icon { width: 9px; height: 9px; border-radius: 2px; }
+.project-peek-mark .project-folder-open-mark svg,
+.project-peek-mark .project-folder-empty-mark svg { width: 16px; height: 16px; }
+.project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.06; }
 .project-edit,
 .project-new-chat {
-  position: absolute; top: 8px; right: 42px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  position: absolute; top: 6px; right: 38px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
   border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer;
   opacity: 0; translate: 14px 0; transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease), background 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
 }
@@ -325,89 +538,155 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .project-edit:hover, .project-edit:focus-visible,
 .project-new-chat:hover, .project-new-chat:focus-visible { background: rgb(var(--ink) / 0.14); color: var(--text-primary); outline: 0; }
 .project-item.is-editing :is(.project-edit, .project-new-chat, .project-peek-sub) { display: none; }
-.project-item.is-editing .project-peek-text { right: 44px; }
+.project-item.is-editing .project-peek-text { right: 40px; }
 
-/* Unified Projects tree: Level 1 Project Folders -> Level 2 Project Branches -> Chats Dropdown Tray. */
+/* Unified Projects tree: Level 1 Project Folders -> Level 2 Project Branches -> Right-anchored Curved Spine + Frameless Chats. */
 .project-branch {
   position: relative;
   z-index: 1;
+  width: 42px;
+  box-sizing: border-box;
+  padding: 0 3px;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
+  transition: background 0.18s var(--eo-ease), box-shadow 0.18s var(--eo-ease);
+}
+.project-branch.is-expanded {
+  padding: 3px 3px 5px;
+  background: hsl(var(--hue, 220) 68% 60% / 0.08);
+}
+:where(body.vscode-light:not(.vscode-high-contrast-light)) .project-branch.is-expanded {
+  background: hsl(var(--hue, 220) 68% 48% / 0.065);
+}
+.project-branch.is-unassigned.is-expanded {
+  background: rgb(var(--ink) / 0.048);
 }
 .project-branch:has(:is(.project-item, .history-item):is(:hover, :focus-within, .is-editing)),
 .project-folder-group:has(:is(.project-item, .history-item):is(:hover, :focus-within, .is-editing)) { z-index: 6; }
 
 .project-chats-tray {
+  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  width: 46px;
-  padding: 6px 3px;
-  border-radius: 13px;
-  background: hsl(var(--hue, 220) 56% 52% / 0.09);
-  box-shadow: inset 0 0 0 1px hsl(var(--hue, 220) 56% 52% / 0.22);
+  align-items: flex-start;
+  gap: 2px;
+  width: 36px;
+  box-sizing: border-box;
+  padding: 2px 11px 1px 0;
   overflow: visible;
 }
-body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
-  background: hsl(var(--hue, 220) 58% 48% / 0.08);
-  box-shadow: inset 0 0 0 1px hsl(var(--hue, 220) 58% 44% / 0.2);
+.project-chats-tray:not(:has(.history-item)) { padding: 0; }
+.project-spine-svg {
+  position: absolute;
+  right: 0;
+  top: -3.5px;
+  z-index: 0;
+  width: 14px;
+  overflow: visible;
+  pointer-events: none;
+  color: hsl(var(--hue, 220) 76% 68%);
 }
-.project-branch.is-unassigned .project-chats-tray {
-  background: rgb(var(--ink) / 0.055);
-  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12);
+body.vscode-light:not(.vscode-high-contrast-light) .project-spine-svg {
+  color: hsl(var(--hue, 220) 64% 44%);
+}
+.project-branch.is-unassigned .project-spine-svg {
+  color: rgb(var(--ink) / 1);
+}
+.project-spine-group { opacity: 0.46; }
+body.vscode-light:not(.vscode-high-contrast-light) .project-spine-group { opacity: 0.42; }
+.project-branch.is-unassigned .project-spine-group { opacity: 0.28; }
+.project-spine-path {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
 }
 .project-chats-tray.is-opening,
 .project-folder-contents.is-opening {
   animation: folder-contents-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-/* Subordinate chat bubble tiles inside a project's dropdown so parent-child hierarchy reads instantaneously. */
-.project-chats-tray .history-item { width: 36px; }
-.project-chats-tray .history-row { width: 36px; height: 41px; padding: 0 0 5px; }
-.project-chats-tray .history-row .agent-logo { width: 19px; height: 19px; }
-.project-chats-tray .slot-mark { width: 19px; height: 19px; }
-.project-chats-tray .history-time { font-size: 9.5px; max-width: 44px; overflow: hidden; text-overflow: ellipsis; }
-.project-chats-tray .history-context { left: -5px; top: 23px; width: 17px; height: 17px; }
-.project-chats-tray .history-context svg { width: 10.5px; height: 10.5px; }
-.project-chats-tray .history-pin { left: -4px; top: -4px; width: 16px; height: 16px; }
-.project-chats-tray .history-pin svg { width: 10px; height: 10px; }
-.project-chats-tray .history-spinner { top: -3px; right: -3px; width: 14px; height: 14px; }
-.project-chats-tray .history-peek { right: -2px; }
-
-.project-chats-more {
-  min-width: 30px;
-  height: 19px;
-  padding: 0 6px;
-  border: 1px solid rgb(var(--ink) / 0.14);
-  border-radius: 999px;
-  background: rgb(var(--ink) / 0.06);
-  color: var(--text-secondary);
-  font: 600 10px/1 var(--font-text);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease);
+/* Frameless chat icons sitting left of the right-side curved spine; magnify leftward on hover without crossing the stem. */
+.project-chats-tray .history-item {
+  width: 25px;
+  height: 25px;
+  gap: 0;
+  margin-block: var(--dock-pad, 0px);
+  z-index: var(--dock-z, 2);
 }
-.project-chats-more:hover { background: rgb(var(--ink) / 0.12); color: var(--text-primary); border-color: rgb(var(--ink) / 0.24); }
-.project-chats-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.project-chats-tray .history-item:is(:hover, :focus-within, .is-editing) { z-index: 20; }
+.project-chats-tray .history-row {
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  clip-path: url(#squircle);
+  background: transparent;
+  transform-origin: center;
+  transform: translate3d(var(--dock-x, 0px), 0, 0) scale(var(--dock-s, 1));
+  filter: drop-shadow(0 calc(var(--dock-lift, 0) * 3px) calc(var(--dock-lift, 0) * 7px) rgb(0 0 0 / calc(var(--dock-lift, 0) * 0.2 * var(--shadow-k))));
+  transition: background 0.15s var(--eo-ease);
+}
+.project-chats-tray .history-row::before {
+  background: transparent;
+  mask: var(--squircle-fill-mask) center / 100% 100% no-repeat;
+  transition: background 0.15s var(--eo-ease);
+}
+.project-chats-tray .history-row:hover { background: rgb(var(--ink) / 0.16); }
+.project-chats-tray .history-row:hover::before { background: var(--rail-tile-hover); }
+.project-chats-tray .history-row.is-recent:not(.is-selected):not(.is-waiting) { background: rgba(100, 210, 255, 0.34); }
+.project-chats-tray .history-row.is-recent:not(.is-selected):not(.is-waiting)::before { background: color-mix(in srgb, rgba(100, 210, 255, 0.08), var(--eo-surface)); }
+.project-chats-tray .history-row.is-selected { background: hsl(var(--hue, 220) 74% 62% / 0.56); }
+.project-chats-tray .history-row.is-selected::before { background: color-mix(in srgb, hsl(var(--hue, 220) 72% 58% / 0.22), var(--eo-surface-raised)); }
+:where(body.vscode-light:not(.vscode-high-contrast-light)) .project-chats-tray .history-row.is-selected { background: hsl(var(--hue, 220) 68% 48% / 0.46); }
+body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-row.is-selected::before { background: color-mix(in srgb, hsl(var(--hue, 220) 72% 48% / 0.14), var(--eo-surface-raised)); }
+.project-branch.is-unassigned .project-chats-tray .history-row.is-selected { background: rgb(var(--ink) / 0.48); }
+.project-branch.is-unassigned .project-chats-tray .history-row.is-selected::before { background: var(--rail-tile-hover); }
+.project-chats-tray .history-row.is-waiting { background: #ffd60a; }
+.project-chats-tray .history-row.is-waiting::before { background: color-mix(in srgb, rgba(255, 214, 10, 0.16), var(--eo-surface-raised)); }
+.project-chats-tray .history-row .agent-logo { width: 15px; height: 15px; }
+.project-chats-tray .slot-mark { width: 15px; height: 15px; }
+.project-chats-tray .history-time { display: none; }
+.project-chats-tray .history-item .history-context { left: -3px; top: 14px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.55) calc(var(--dock-pad, 0px) * 0.25); }
+.project-chats-tray .history-item .history-context svg { width: 7px; height: 7px; }
+.project-chats-tray .history-item .history-pin { left: -2px; top: -2px; width: 10px; height: 10px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.65) calc(var(--dock-pad, 0px) * -0.9); }
+.project-chats-tray .history-item .history-pin svg { width: 6px; height: 6px; }
+.project-chats-tray .history-item .history-spinner { top: -1px; right: -1px; width: 9px; height: 9px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); }
+.project-chats-tray .history-item .history-branches { right: -2px; bottom: -2px; min-width: 11px; height: 11px; padding: 0 2.5px; font-size: 8px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * 0.85); }
+.project-chats-tray .history-peek {
+  top: -6px;
+  right: -4px;
+  height: 38px;
+  translate: var(--dock-x, 0px) 0;
+  clip-path: inset(-24px -24px -24px calc(100% - 38px) round 19px);
+}
+.project-chats-tray .history-peek-text { height: 38px; right: 40px; }
+.project-chats-tray .history-peek-mark { width: 38px; height: 38px; }
+.project-chats-tray .history-peek .agent-logo { width: 20px; height: 20px; }
 
 .project-chats-add {
+  position: relative;
+  z-index: var(--dock-z, 1);
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 22px;
+  width: 24px;
+  height: 16px;
+  margin-block: var(--dock-pad, 0px);
   padding: 0;
   border: 1px dashed rgb(var(--ink) / 0.22);
-  border-radius: 8px;
+  border-radius: 6px;
   background: rgb(var(--ink) / 0.03);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease), transform 0.15s var(--eo-ease);
+  transform-origin: center;
+  transform: translate3d(var(--dock-x, 0px), 0, 0) scale(var(--dock-s, 1));
+  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease);
 }
-.project-chats-add svg { width: 12px; height: 12px; display: block; }
+.project-chats-add svg { width: 10px; height: 10px; display: block; }
 .project-chats-add:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text-primary); }
-.project-chats-add:active { transform: scale(0.95); }
+.project-chats-add:active { transform: translate3d(var(--dock-x, 0px), 0, 0) scale(calc(var(--dock-s, 1) * 0.94)); }
 .project-chats-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Project Folders (Level 1): 2x2 mini-grid of member project marks when collapsed, recessed glass tray when expanded. */
@@ -421,11 +700,12 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
   overflow: visible;
 }
 .project-folder-group.is-expanded {
-  gap: 6px;
-  width: 52px;
-  padding: 4px 3px 7px;
-  margin: -2px -4px 2px;
-  border-radius: 14px;
+  gap: 5px;
+  width: 44px;
+  box-sizing: border-box;
+  padding: 4px 1px 5px;
+  margin: -2px -1px 2px;
+  border-radius: 13px;
   background: rgb(var(--ink) / 0.055);
   box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12);
 }
@@ -433,45 +713,36 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   overflow: visible;
 }
-.project-folder-label {
-  font: 500 9.5px/1.2 var(--font-text);
-  color: var(--text-secondary);
-  max-width: 52px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: center;
-}
-.project-folder-group.is-expanded > .project-folder-label { color: var(--text-primary); font-weight: 600; margin-top: -2px; }
+.project-folder-label { display: none; }
 .project-folder-grid {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: repeat(2, 12px);
-  grid-template-rows: repeat(2, 12px);
-  gap: 3px;
+  grid-template-columns: repeat(2, 10px);
+  grid-template-rows: repeat(2, 10px);
+  gap: 2.5px;
   align-items: center;
   justify-items: center;
 }
 .project-folder-cell {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   display: grid;
   place-items: center;
-  border-radius: 3.5px;
+  border-radius: 3px;
   overflow: hidden;
   background: rgb(var(--ink) / 0.07);
 }
-.project-folder-cell .project-mark { font-size: 6.5px; line-height: 1; letter-spacing: -0.02em; }
-.project-folder-cell .project-icon { width: 10px; height: 10px; border-radius: 2px; padding: 0; }
+.project-folder-cell .project-mark { font-size: 6px; line-height: 1; letter-spacing: -0.02em; }
+.project-folder-cell .project-icon { width: 9px; height: 9px; border-radius: 2px; padding: 0; }
 .project-folder-empty-mark,
-.project-folder-open-mark { position: relative; z-index: 1; display: grid; place-items: center; width: 20px; height: 20px; color: var(--text-primary); }
+.project-folder-open-mark { position: relative; z-index: 1; display: grid; place-items: center; width: 17px; height: 17px; color: var(--text-primary); }
 .project-folder-empty-mark { opacity: 0.72; }
 .project-folder-empty-mark svg,
-.project-folder-open-mark svg { width: 17px; height: 17px; display: block; }
+.project-folder-open-mark svg { width: 15px; height: 15px; display: block; }
 
 /* Drag-and-drop states in the rail: hide hover peeks while dragging so drop targets stay clear. */
 .rail.is-dragging :is(.project-peek, .history-peek) { display: none !important; }
@@ -545,16 +816,16 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
   background: var(--rail-tile);
   box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.1);
 }
-.project-folder-card-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-.project-folder-card-title strong { font: 600 13px/1.3 var(--font-text); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-folder-card-title { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.project-folder-card-title strong { font: 600 13px/1.3 var(--font-text); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .project-folder-card-title span { font: 400 11px/1.2 var(--font-text); color: var(--text-secondary); white-space: nowrap; }
 .project-folder-card-actions { display: flex; align-items: center; gap: 2px; }
-.project-folder-pin.is-active { color: var(--fg-cyan); background: rgba(100, 210, 255, 0.14); }
+.project-folder-pin.is-active { color: var(--fg-cyan); background: transparent; }
 .project-folder-pin.is-active .pin-head { fill: currentColor; fill-opacity: 0.85; }
 .project-folder-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px; }
 .project-gallery-card.is-dragging { opacity: 0.5; }
 @media (prefers-reduced-motion: reduce) {
-  .project-chats-tray.is-opening, .project-folder-contents.is-opening, .project-chevron-pip, .project-chevron-pip svg { animation: none !important; transition: none !important; }
+  .project-chats-tray.is-opening, .project-folder-contents.is-opening { animation: none !important; transition: none !important; }
 }
 .project-rename {
   width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--accent, #64d2ff); border-radius: 8px;
@@ -569,10 +840,12 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
 .project-focus {
   position: absolute;
   top: 0;
-  left: calc(var(--pad) - 3px);
+  left: 50%;
+  margin-left: -20px;
   z-index: 0;
-  width: 46px;
-  height: 46px;
+  width: 40px;
+  height: 40px;
+  transform-origin: center center;
   background: conic-gradient(var(--auto-color), color-mix(in srgb, var(--auto-color) 12%, transparent) 55%, var(--auto-color));
   clip-path: url(#squircle);
   opacity: 0;
@@ -580,26 +853,32 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
   transition: transform 0.6s cubic-bezier(0.34, 1.25, 0.64, 1), opacity 0.25s var(--eo-ease);
 }
 .is-busy > .project-focus { opacity: 1; }
+.project-pill.is-dock-active > .project-focus { transition: opacity 0.25s var(--eo-ease); }
 
-.project-live { position: absolute; top: -3px; right: -3px; z-index: 3; width: 9px; height: 9px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 2px var(--charcoal); }
-.project-x { position: absolute; top: -5px; right: -5px; z-index: 4; display: grid; place-items: center; width: 16px; height: 16px; padding: 0 0 1px; border: 1px solid var(--eo-border); border-radius: 50%; background: var(--charcoal); color: var(--text-secondary); font: 400 12px/1 var(--font-text); cursor: pointer; opacity: 0; scale: 0.8; pointer-events: none; transition: opacity 0.15s var(--eo-ease), scale 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
+.project-live { position: absolute; top: -2px; right: -2px; z-index: 3; width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 1.5px var(--charcoal); }
+.project-x { position: absolute; top: -4px; right: -4px; z-index: 4; display: grid; place-items: center; width: 14px; height: 14px; padding: 0 0 1px; border: 1px solid var(--eo-border); border-radius: 50%; background: var(--charcoal); color: var(--text-secondary); font: 400 11px/1 var(--font-text); cursor: pointer; opacity: 0; scale: 0.8; pointer-events: none; transition: opacity 0.15s var(--eo-ease), scale 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
 .project-item:is(:hover, .force) .project-x, .project-x:focus-visible { opacity: 1; scale: 1; pointer-events: auto; }
 .project-x:hover { color: var(--fg-red); }
 .project-x:focus-visible { outline: 2px solid var(--text-secondary); }
 
-@media (prefers-reduced-motion: reduce) { .project-focus { transition: opacity 0.1s; } .project-peek, .project-peek-text, .project-peek-mark, .project-edit { transition: none !important; } }
-.project-toolbar.is-rail .round-btn { width: 42px; height: 42px; }
-.project-toolbar.is-rail .round-btn svg { width: 20px; height: 20px; }
+@media (prefers-reduced-motion: reduce) { .project-focus { transition: opacity 0.1s; } .project-tile, .project-chats-tray .history-row, .project-peek, .project-peek-text, .project-peek-mark, .project-edit { transition: none !important; } }
+.project-toolbar.is-rail .round-btn { width: 30px; height: 30px; }
+.project-toolbar.is-rail .round-btn svg { width: 15px; height: 15px; }
 
-/* Buttons: new chat, scheduled, settings. Round, like every other icon button in the chat. */
+/* Buttons: compact round icon buttons pinned at the top of the rail. */
 .launcher-actions {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
 }
-.launcher-actions .round-btn { width: 42px; height: 42px; }
-.launcher-actions .round-btn svg { width: 20px; height: 20px; }
+.launcher-actions .round-btn {
+  --rail-button-size: clamp(30px, calc(30px + (var(--rail-w, 58px) - 58px) * 0.035), 36px);
+  width: var(--rail-button-size);
+  height: var(--rail-button-size);
+}
+.launcher-actions .round-btn svg { width: 15px; height: 15px; }
+.launcher-actions .round-btn > svg { width: calc(var(--rail-button-size) / 2); height: calc(var(--rail-button-size) / 2); }
 /* Each button paints its own glass layer; lift the hovered one so its tooltip clears the buttons below it. */
 .launcher-actions .round-btn:is(:hover, :focus-visible) { z-index: 5; } /* its tip paints over the next button */
 .round-btn-refresh.is-refreshing { color: var(--accent); }
@@ -610,24 +889,24 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
 /* The Scheduled timer pill is the same width as the round button, with its countdown stacked below the clock. */
 .launcher-actions .round-btn-queue.is-pill {
   flex-direction: column;
-  gap: 4px;
-  width: 42px;
+  gap: 3px;
+  width: 30px;
   height: auto;
-  padding: 10px 2px 9px;
-  border-radius: 24px;
+  padding: 7px 2px 6px;
+  border-radius: 16px;
 }
 .launcher-actions .round-btn-queue.is-pill .queue-countdown {
   display: grid;
   justify-items: center;
   text-align: center;
-  font-size: 10.5px;
-  line-height: 1.25;
+  font-size: 9px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
 /* The loop timer uses the same stacked pill, with a smooth growth and return to its circle. */
 .launcher-actions .round-btn-loop { transition: height .35s cubic-bezier(.34, 1.36, .64, 1), padding .35s var(--eo-ease), color .2s var(--eo-ease); }
-.launcher-actions .round-btn-loop.is-pill { height: 64px; }
+.launcher-actions .round-btn-loop.is-pill { height: 50px; }
 @media (prefers-reduced-motion: reduce) { .launcher-actions .round-btn-loop { transition: none; } }
 
 /* Hover opens the version list to the left of the arrow. The same rows show progress and the result after updating. */
@@ -661,8 +940,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
   flex-direction: column;
   justify-content: center;
   gap: 8px;
-  padding: 4px 46px 4px 14px; /* the right padding keeps the icon clear */
-  border-radius: 21px; /* top-right arc shares the 42px button's centre */
+  padding: 4px 36px 4px 12px; /* the right padding keeps the icon clear */
+  border-radius: 15px; /* top-right arc shares the 30px button's centre */
   text-align: left;
   cursor: default;
   pointer-events: none;
@@ -775,20 +1054,24 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
   color: var(--text-tertiary);
 }
 
-/* Model cards: a ring per provider (5h outside, the week inside) and its numbers underneath. */
+/* Model cards: compact fixed usage rings at the bottom of the rail (5h outside, week inside). Hover expands leftward with full details. */
 .model-cards {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-flow: row wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 6px;
 }
+.rail-usage-section { width: 100%; }
 .model-card {
   --agent: var(--text-secondary);
   --usage-low: color-mix(in srgb, var(--agent) 85%, light-dark(black, white)); /* the stronger tint: lighter on dark, darker on light */
   display: flex;
   flex-direction: column;
   align-items: center;
+  max-width: 100%;
   gap: 1px;
-  font: 500 10.5px var(--font-text);
+  font: 500 9.5px var(--font-text);
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
@@ -796,19 +1079,18 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
 .model-card-codex { --agent: var(--codex-color); }
 .model-card-gemini { --agent: var(--gemini-color); }
 
-/* Halfway between the original 32px ring and the 63px one that filled the rail (47.5px box, so the drawn ring,
-   which is 33/36 of it, is about 43.5px). */
+/* Expand the glass lens itself as horizontal space becomes available. */
 .ring {
+  --ring-size: clamp(30px, calc(34px + (var(--rail-w, 58px) - 58px) * 0.22), 58px);
   position: relative;
   flex-shrink: 0;
-  width: 100%;
-  max-width: 47.5px;
+  width: var(--ring-size);
   height: auto;
   aspect-ratio: 1;
 }
 /* Only the ring itself starts at twelve o'clock; the provider mark inside stays upright. */
 .ring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-.ring > svg :is(circle, path) { fill: none; stroke-width: 3; stroke-linecap: round; }
+.ring > svg :is(circle, path) { fill: none; stroke-width: 3.2; stroke-linecap: round; }
 .ring-track, .seg-track { stroke: rgb(var(--ink) / 0.07); }
 .ring-fill, .seg-fill {
   /* The agent colour, desaturated toward grey: identifiable, not loud. */
@@ -826,14 +1108,15 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray {
 .model-card.is-split .ring-split { display: inline; }
 .model-card.is-split .ring > svg > circle { display: none; }
 .model-card-split { display: none; }
-.model-card.is-split:not(.is-faulty) .model-card-split { display: flex; justify-content: center; gap: 6px; max-width: 100%; }
+.model-card.is-split:not(.is-faulty) .model-card-split { display: flex; justify-content: center; gap: 4px; max-width: 100%; }
 .model-cards:not(.is-loading) .model-card.is-split:not(.is-faulty) :is(.model-card-5h, .model-card-reset) { display: none; }
-.split-col { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
-.split-pct { font-size: 11px; font-weight: 600; color: var(--text-primary); }
+.split-col { display: flex; flex-direction: column; align-items: center; gap: 0; min-width: 0; }
+.split-pct { font-size: 9.5px; line-height: 1.15; font-weight: 600; color: var(--text-primary); }
 .split-pct::after { content: '%'; }
 .model-card-split.is-crowded .split-pct::after { content: none; }
 .split-col.is-low .split-pct { color: var(--usage-low); }
-.split-eta { font-size: 9.5px; color: var(--text-tertiary); white-space: nowrap; }
+.split-eta { font-size: 8px; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
+.model-card-split.is-crowded .split-eta { font-size: 7.5px; }
 .split-eta:empty { display: none; }
 .is-loading .model-card-split { display: none !important; }
 .ring-logo {
@@ -896,19 +1179,23 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .ring:focus-visible { outline: 1px solid var(--agent); outline-offset: 3px; border-radius: 50%; }
 .ring-pill {
   position: absolute;
-  inset: 0 0 0 auto;
+  top: 50%;
+  right: 0;
+  bottom: auto;
   box-sizing: border-box;
   width: 100%;
+  height: 100%;
+  transform: translateY(-50%);
   border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: flex-end; /* contents hang off the circle end, so while the pill is short they overflow leftward, never past the circle */
   gap: 8px;
-  padding: 0 44px 0 6px; /* inset badge on the left, provider mark clear on the right */
+  padding: 0 max(38px, var(--ring-size)) 0 6px; /* inset badge on the left, provider mark clear on the right */
   pointer-events: none;
   /* The left edge clips the overflowing contents while the pill grows; the other sides stay open for the shadow. It opens once grown. */
   clip-path: inset(-60px -60px -60px 0);
-  transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s; /* eases in, so the circle is still visible while it starts to stretch */
+  transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), height 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s; /* eases in, so the circle is still visible while it starts to stretch */
 }
 .ring-pill::before {
   content: '';
@@ -970,8 +1257,8 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .ring-row-name { color: var(--text-tertiary); }
 /* Copilot has one monthly allowance: "Month" is wider than the 12px "5h"/"7d" column, so the column takes what the word needs. */
 .model-card-copilot .ring-row { grid-template-columns: max-content minmax(0, 1fr) 30px 36px; column-gap: 8px; }
-.ring-row-pct { text-align: right; font-weight: 600; color: var(--text-primary); }
-.ring-row-eta { text-align: right; white-space: nowrap; color: var(--text-tertiary); }
+.ring-row-pct { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.ring-row-eta { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .ring-bar {
   height: 5px;
   border-radius: 999px;
@@ -988,7 +1275,21 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 }
 .ring-row.is-low .ring-bar b { background: var(--usage-low); }
 
-/* Antigravity's two quota pools grow together out of the same circle. */
+/* Fade the small caption below a ring while its hover pill is open so the pill never slices through the percentage text. */
+.model-card :is(.model-card-5h, .model-card-reset, .model-card-split) { transition: opacity 0.14s var(--eo-ease); }
+.model-cards:not(.is-loading) .model-card:not(.is-loading):has(.ring:is(:hover, :focus-visible, :focus-within)) :is(.model-card-5h, .model-card-reset, .model-card-split) { opacity: 0; }
+
+/* Base expanded pill dimensions for single-pool cards (Claude, Codex, Copilot). Antigravity's multi-pool override follows below. */
+.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) > svg { opacity: 0; }
+.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill { width: min(356px, var(--ring-room, 100vw), calc(100vw - 32px)); height: 48px; pointer-events: auto; }
+.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill { clip-path: inset(-60px); }
+.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill::before { opacity: 1; }
+/* The contents fade in once the pill is mostly open, so they appear grown out of the circle rather than beside it. */
+.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) :is(.ring-row, .ring-burn, .ring-group-name) { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.1s; }
+.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-bar b { width: calc(var(--pct, 0) * 1%); transition: width 0.7s var(--eo-ease) 0.2s; }
+.is-loading .ring-pill { display: none; }
+
+/* Antigravity's multi-pool quota pill: sits after the base open rule with matching specificity so its height & width always win. */
 .rail-scroll:has(.model-card-gemini .ring:is(:hover, :focus-visible)) { margin-left: -600px; padding-left: 610px; }
 .model-card-gemini .ring-pill {
   top: 50%;
@@ -997,44 +1298,73 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   transform: translateY(-50%);
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  padding: 8px 44px 8px 14px;
+  gap: 12px;
+  padding: 8px max(42px, var(--ring-size)) 8px 8px; /* concentric gutter and clear space before the logo */
   transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), height 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s;
 }
-.model-card-gemini .ring-burn { height: 48px; width: 130px; padding: 0 8px; }
-.model-card-gemini .ring-rows { gap: 4px; font-size: 9px; }
-.model-card-gemini .ring-row { grid-template-columns: 12px minmax(0, 1fr) 24px 32px; column-gap: 3px; }
-.ring-group-name { display: flex; align-items: center; height: 22px; color: var(--text-secondary); font-weight: 600; line-height: 11px; }
-.ring-rows-claude-gpt, .ring-rows-argon { border-left: 1px solid transparent; padding-left: 10px; } /* the divider shows only once the pill is open */
-.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) :is(.ring-rows-claude-gpt, .ring-rows-argon) { border-left-color: var(--eo-border); }
-.ring-rows[hidden] { display: none; }
-.ring-rows-argon { min-height: 54px; } /* one weekly row, but as tall as the two-row groups (54px) so its title stays level with theirs */
-.model-cards:not(.is-loading) .model-card-gemini .ring:is(:hover, :focus-visible) .ring-pill { width: min(600px, calc(100vw - 32px)); height: 76px; }
-/* The third pool (Gemini 4 Argon, Pro plans) makes the pill longer. */
-.rail-scroll:has(.model-card-gemini.has-argon .ring:is(:hover, :focus-visible)) { margin-left: -760px; padding-left: 770px; }
-.model-cards:not(.is-loading) .model-card-gemini.has-argon .ring:is(:hover, :focus-visible) .ring-pill { width: min(760px, calc(100vw - 32px)); }
-@media (max-width: 540px) {
-  .model-card-gemini .ring-burn { display: none; }
-  .model-card-gemini .ring-pill { gap: 8px; }
-  .ring-rows-claude-gpt, .ring-rows-argon { padding-left: 8px; }
+.model-card-gemini .ring-burn {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 100%;
+  width: auto;
+  min-width: 106px;
+  padding: 0 16px;
 }
-@media (max-width: 380px) {
+.model-card-gemini .ring-burn-label { color: var(--text-secondary); }
+.model-card-gemini .ring-rows {
+  align-self: stretch;
+  justify-content: flex-start;
+  gap: 5px;
+  padding-block: 3px;
+  font-size: 10px;
+}
+.model-card-gemini .ring-row { grid-template-columns: 15px minmax(18px, 1fr) 26px minmax(28px, max-content); column-gap: 5px; }
+.ring-group-name {
+  display: block;
+  height: 15px;
+  margin-bottom: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 15px;
+}
+.ring-rows-claude-gpt, .ring-rows-argon { border-left: 1px solid transparent; padding-left: 12px; } /* divider stays strictly inside the pill's padding box */
+.model-cards:not(.is-loading) .ring:is(:hover, :focus-visible) :is(.ring-rows-claude-gpt, .ring-rows-argon) { border-left-color: rgb(var(--ink) / 0.11); }
+.ring-rows[hidden] { display: none; }
+.model-cards:not(.is-loading) .model-card-gemini:not(.is-loading, .is-faulty) .ring:is(:hover, :focus-visible) .ring-pill {
+  width: min(580px, var(--ring-room, 100vw), calc(100vw - 32px));
+  height: 74px;
+}
+/* The third pool (Gemini 4 Argon, Pro plans) makes the pill wider. */
+.rail-scroll:has(.model-card-gemini.has-argon .ring:is(:hover, :focus-visible)) { margin-left: -760px; padding-left: 770px; }
+.model-cards:not(.is-loading) .model-card-gemini.has-argon:not(.is-loading, .is-faulty) .ring:is(:hover, :focus-visible) .ring-pill {
+  width: min(740px, var(--ring-room, 100vw), calc(100vw - 32px));
+}
+.ring.is-compact-peek .ring-burn { display: none; }
+@media (max-width: 620px) {
+  .model-card-gemini.has-argon .ring-burn { display: none; }
+  .model-card-gemini.has-argon .ring-pill { padding-left: 26px; gap: 10px; }
+  .model-card-gemini.has-argon :is(.ring-rows-claude-gpt, .ring-rows-argon) { padding-left: 10px; }
+}
+@media (max-width: 500px) {
+  .model-card-gemini .ring-burn { display: none; }
+  .model-card-gemini .ring-pill { padding-left: 26px; gap: 10px; }
+  .ring-rows-claude-gpt, .ring-rows-argon { padding-left: 10px; }
+}
+@media (max-width: 400px) {
   /* Three pools will not fit side by side with their reset times: each keeps its bar and percentage, the tooltip has the resets. */
   .has-argon .ring-rows { flex: 1; }
-  .has-argon .ring-rows-argon { flex: 0.7; }
-  .has-argon .ring-row { grid-template-columns: 12px minmax(0, 1fr) 24px; }
+  .has-argon .ring-rows-argon { flex: 0.72; }
+  .has-argon .ring-row { grid-template-columns: 15px minmax(14px, 1fr) 26px; }
   .has-argon .ring-row-eta { display: none; }
-  .ring-rows-argon .ring-group-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; line-height: 22px; }
 }
-
-.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) > svg { opacity: 0; }
-.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill { width: min(356px, calc(100vw - 32px)); pointer-events: auto; }
-.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill { clip-path: inset(-60px); }
-.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-pill::before { opacity: 1; }
-/* The contents fade in once the pill is mostly open, so they appear grown out of the circle rather than beside it. */
-.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) :is(.ring-row, .ring-burn, .ring-group-name) { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.1s; }
-.model-cards:not(.is-loading) .model-card:not(.is-loading) .ring:is(:hover, :focus-visible) .ring-bar b { width: calc(var(--pct, 0) * 1%); transition: width 0.7s var(--eo-ease) 0.2s; }
-.is-loading .ring-pill { display: none; }
 
 /* Not available (not signed in, damaged install, plan ended): a full red ring, "Not available" under it, and on hover the same
    pill, taller, with the exit code, the reason and the button that fixes it. The pill is anchored on the ring's centre like
@@ -1056,9 +1386,10 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   transition: opacity 0.1s var(--eo-ease);
 }
 .model-card.is-faulty :is(.ring-burn, .ring-rows, .ring-group-name) { display: none; }
-.model-card.is-faulty .ring-pill { top: 50%; bottom: auto; height: 100%; transform: translateY(-50%); padding: 8px 44px 8px 16px; transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), height 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s; }
+.model-card.is-faulty .ring-pill { top: 50%; bottom: auto; height: 100%; transform: translateY(-50%); padding: 8px max(38px, var(--ring-size)) 8px 16px; transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), height 0.24s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.15s ease 0.2s; }
+.model-card.is-faulty:last-child .ring-pill { top: auto; bottom: -10px; transform: none; }
 .model-card.is-faulty .ring-pill::before { border-color: color-mix(in srgb, var(--fault) 45%, var(--eo-border)); box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), 0 0 22px -6px color-mix(in srgb, var(--fault) 55%, transparent), inset 0 1px 0 rgb(var(--sheen) / 0.06); }
-.model-cards:not(.is-loading) .model-card.is-faulty:not(.is-loading) .ring:is(:hover, :focus-visible, :focus-within) .ring-pill { width: min(380px, calc(100vw - 32px)); height: 92px; pointer-events: auto; }
+.model-cards:not(.is-loading) .model-card.is-faulty:not(.is-loading) .ring:is(:hover, :focus-visible, :focus-within) .ring-pill { width: min(380px, var(--ring-room, 100vw), calc(100vw - 32px)); height: 92px; pointer-events: auto; }
 .model-cards:not(.is-loading) .model-card.is-faulty:not(.is-loading) .ring:is(:hover, :focus-visible, :focus-within) .ring-pill::before { opacity: 1; }
 .model-cards:not(.is-loading) .model-card.is-faulty:not(.is-loading) .ring:is(:hover, :focus-visible, :focus-within) > svg { opacity: 0; }
 .model-cards:not(.is-loading) .model-card.is-faulty:not(.is-loading) .ring:is(:hover, :focus-visible, :focus-within) .ring-fault { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.1s; }
@@ -1107,10 +1438,12 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .ring-fault-btn:active { transform: scale(0.97); }
 .ring-fault-btn:focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
 
-.model-card-5h { font-size: 11px; font-weight: 600; color: var(--text-primary); }
+.model-card-5h { font-size: 9.5px; line-height: 1.15; font-weight: 600; color: var(--text-primary); }
 .model-card.is-empty .model-card-5h { color: var(--text-tertiary); }
 .model-card-7d { display: none; }
-.model-card-reset { font-size: 10px; color: var(--text-tertiary); white-space: nowrap; }
+.model-card-reset { font-size: 8.5px; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
+.rail.is-wide :is(.model-card-5h, .split-pct) { font-size: 11px; }
+.rail.is-wide .model-card-reset { font-size: 9px; }
 .model-card-reset:empty { display: none; }
 
 /* Loading (first quotas, an account switch): the tracks stay, the fills step aside, and one arc per ring sweeps its track,
@@ -1162,7 +1495,7 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 
 /* Match the loaded project and recent tiles, using the chat/usage shimmer. */
 .rail-skeleton { pointer-events: none; }
-.rail-skeleton-tile { width: 40px; height: 40px; border-radius: 9px; clip-path: url(#squircle); }
+.rail-skeleton-tile { width: 34px; height: 34px; border-radius: 9px; clip-path: url(#squircle); }
 .rail-skeleton .history-row.skeleton { height: 46px; border-radius: 0; background: var(--skeleton-bg); cursor: default; }
 .rail-skeleton .history-row::before { content: none; }
 .rail-skeleton-mark { width: 26px; height: 26px; border-radius: 8px; }
@@ -1297,6 +1630,42 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .history-pin svg { width: 11px; height: 11px; display: block; }
 .history-pin .pin-head { fill: currentColor; fill-opacity: .85; }
 .history-item:is(:hover, :focus-within) .history-pin { transform: scale(0.85); opacity: 0; visibility: hidden; transition: transform 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s; }
+
+/* A chat with connected forks: compact count badge on the tile's bottom-right corner; gives way to the hover preview. */
+.history-branches {
+  position: absolute;
+  z-index: 2;
+  right: -4px;
+  bottom: 14px;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
+  border-radius: var(--pill);
+  background: var(--charcoal);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k)));
+  color: var(--accent);
+  font: 700 9.5px/1 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: transform 0.25s var(--eo-ease), opacity 0.12s var(--eo-ease);
+}
+.history-item:is(:hover, :focus-within) .history-branches { transform: scale(0.85); opacity: 0; visibility: hidden; transition: transform 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s; }
+.history-peek-branches {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px 1px 4px;
+  border-radius: var(--pill);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font: 600 10px/1.3 var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+.history-peek-branches svg { width: 10px; height: 10px; flex-shrink: 0; }
 
 .history-lead { position: relative; z-index: 2; display: flex; }
 .agent-mark { display: inline-grid; place-items: center; vertical-align: middle; }
@@ -1613,3 +1982,140 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .api-value-figure:is(:hover, :focus-visible) .api-value-bar b { width: calc(var(--pct, 0) * 1%); transition: width 0.7s var(--eo-ease) 0.2s; }
 .api-value-card-foot { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--eo-border); color: var(--text-tertiary); font-size: 10.5px; }
 @media (prefers-reduced-motion: reduce) { .api-value-figure, .api-value-card, .api-value-card > *, .api-value-amount, .api-value-note, .api-value-bar b { transition: none !important; } }
+
+/* Nested tiles keep the slim dock's layered trays. The expanded dock uses the same icons in labeled rows. */
+.project-tree-chevron { display: none; }
+.project-folder-group.is-nested.is-expanded {
+  width: 100%;
+  margin: 0;
+  padding: 3px 1px 4px;
+  background: rgb(var(--ink) / 0.045);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.1);
+}
+.project-folder-group.is-drop-target { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.project-item.is-folder-item[draggable="true"] { cursor: pointer; }
+
+.project-folder-open-mark svg:nth-child(2) { display: none; }
+
+.rail.is-wide .rail-top {
+  flex-flow: row wrap;
+  justify-content: center;
+  gap: 12px;
+}
+.rail.is-wide .launcher-actions {
+  width: min(100%, 160px);
+  flex-flow: row wrap;
+  justify-content: center;
+}
+.rail.is-wide .rail-scroll { padding-right: 7px; padding-left: 347px; }
+.rail.is-wide .project-toolbar.is-rail .project-pill {
+  align-self: stretch;
+  align-items: stretch;
+  padding: 4px;
+  gap: 2px;
+}
+.rail.is-wide :is(.project-item, .project-branch, .project-folder-group, .project-chats-tray .history-item) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.rail.is-wide :is(.project-branch, .project-folder-group).is-expanded {
+  background: transparent;
+  box-shadow: none;
+  margin: 0;
+  padding: 0;
+  gap: 2px;
+}
+.rail.is-wide .project-folder-group.is-drop-target { box-shadow: inset 0 0 0 1px var(--accent); }
+.rail.is-wide :is(.project-folder-contents, .project-chats-tray) {
+  align-items: stretch;
+  width: auto;
+  align-self: stretch;
+  margin-left: clamp(2px, calc((var(--rail-w) - 140px) / 12), 10px);
+  padding: 0 0 0 3px;
+  border-left: 1px solid rgb(var(--ink) / 0.14);
+  gap: 2px;
+}
+.rail.is-wide :is(.project-tile, .project-chats-tray .history-row) {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 9px;
+  clip-path: none;
+  background: transparent;
+  text-align: left;
+}
+.rail.is-wide .project-tile[aria-expanded] { padding-left: 4px; }
+.rail.is-wide .project-tile::before,
+.rail.is-wide .project-chats-tray .history-row::before { display: none; }
+.rail.is-wide :is(.project-tile, .project-chats-tray .history-row):hover { background: rgb(var(--ink) / 0.07); }
+.rail.is-wide :is(.project-tile, .project-chats-tray .history-row):is(.is-active, .is-selected) {
+  background: color-mix(in srgb, hsl(var(--hue, 220) 68% 58%) 14%, var(--eo-surface-raised));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.rail.is-wide :is(.project-tile, .project-chats-tray .history-row).is-waiting { background: rgb(255 214 10 / 0.12); }
+.rail.is-wide .project-tile.is-working { box-shadow: inset 2px 0 0 var(--auto-color); }
+.rail.is-wide .project-tile:focus-visible,
+.rail.is-wide .project-chats-tray .history-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 9px; }
+.rail.is-wide .project-item:has(> .project-peek):hover:not(.is-editing) > .project-tile { opacity: 1; }
+.rail.is-wide :not(.is-editing) > :is(.project-peek, .history-peek),
+.rail.is-wide :is(.project-focus, .project-spine-svg) { display: none; }
+.rail.is-wide .project-tree-chevron {
+  display: grid;
+  place-items: center;
+  flex: 0 0 12px;
+  color: var(--text-secondary);
+}
+.rail.is-wide .project-tree-chevron svg { width: 12px; height: 12px; }
+.rail.is-wide .project-tile.is-expanded .project-tree-chevron { transform: rotate(90deg); }
+.rail.is-wide .project-tile > :is(.project-mark, .project-folder-grid, .project-folder-open-mark, .project-folder-empty-mark) {
+  flex: 0 0 24px;
+}
+.rail.is-wide .project-folder-grid { justify-content: center; }
+.rail.is-wide .project-tile .project-folder-open-mark svg:first-child { display: none; }
+.rail.is-wide .project-tile .project-folder-open-mark svg:nth-child(2) { display: block; }
+.rail.is-wide .project-wide-info {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+.rail.is-wide :is(.project-wide-name, .history-wide-title) {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 12px var(--font-text);
+}
+.rail.is-wide .history-wide-title { font-weight: 500; }
+.rail.is-wide .project-wide-count { color: var(--text-secondary); font: 500 10px var(--font-text); font-variant-numeric: tabular-nums; }
+.rail.is-wide .project-item .project-pin-badge { left: 16px; top: 3px; }
+.rail.is-wide .project-chats-tray .history-item .history-pin { left: 5px; top: 1px; }
+.rail.is-wide .project-chats-tray .history-item .history-context { left: 4px; }
+.rail.is-wide .project-chats-tray .history-item .history-spinner { top: 8px; right: 3px; }
+.rail.is-wide .history-item:has(> :is(.history-spinner, .history-branches)) .history-row { padding-right: 17px; }
+.rail.is-wide .project-item:not(.is-editing) .project-pin-badge,
+.rail.is-wide .history-item:not(.is-editing) :is(.history-pin, .history-context, .history-branches) {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
+
+/* All Projects: a subfolder is a titled section inside its parent, set off by an indent guide rather than another card. */
+.project-folder-card.is-sub {
+  grid-column: 1 / -1;
+  padding: 2px 0 2px 14px;
+  border: 0;
+  border-left: 1.5px solid rgb(var(--ink) / 0.14);
+  border-radius: 0;
+  background: none;
+}
+.project-folder-card.is-sub.is-drop-target { outline-offset: 0; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; }
+.project-folder-card.is-sub .project-folder-card-title strong { font-weight: 550; }
+.project-folder-parent.cs-select { flex: 0 1 190px; height: 32px; min-width: 0; }

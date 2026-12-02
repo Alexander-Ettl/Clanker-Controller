@@ -50,9 +50,13 @@ The **+** menu exposes controls, file and worktree actions, and discovered skill
 
 ## Background shell commands
 
-On a running shell card with a command, click **Background**. **Ctrl/Cmd+B** chooses the latest running shell card in the displayed chat. Clanker starts the command again in a new integrated terminal in the chat’s working directory, then interrupts the active agent turn. Any effects from the first invocation can already be on disk. Use `/tasks` and choose **Focus** to see the new terminal or **Stop** to close it. [Running shell action](../../../ai-chat-panel/media/main.js#L8459-L8474) · [Keyboard target](../../../ai-chat-panel/media/main.js#L4288-L4295) · [Terminal restart and task picker](../../../ai-chat-panel/extension.js#L3154-L3179)
+Press **Ctrl/Cmd+B** to background the latest running shell card in the displayed chat. Clanker starts the command again in a new integrated terminal in the chat’s working directory, then interrupts the active agent turn. Any effects from the first invocation can already be on disk. Use `/tasks` and choose **Focus** to see the new terminal or **Stop** to close it. [Shell selection and shortcut](../../../ai-chat-panel/media/main.js#L7770-L7811) · [Terminal restart and task picker](../../../ai-chat-panel/extension.js#L4105-L4131)
 
 Claude Code can also start its own background shell job. If it reports that the turn is waiting for that job, the chat can stay busy and resume the same reply when Claude reports back. You can switch chats while it runs. [Claude job detection](../../../ai-chat-panel/lib/stream-engine.js#L2054-L2064) · [Waiting for the continuation](../../../ai-chat-panel/lib/stream-engine.js#L1903-L1908) · [Chat switch and reload fixture](../../../ai-chat-panel/test/turn-queue.test.js#L1201-L1234)
+
+## Secure Text Transfer
+
+**+ → Secure Text Transfer…** is available in local chat windows. Choose a new `.age` destination first. In the separate editor panel, enter the recipient's native `age1…` public key and paste the text. Clanker encrypts with the installed [age](https://github.com/FiloSottile/age) executable and writes only the ciphertext. Clanker asks you to confirm the path for executables outside system-protected installations. After a failed save the text stays in the panel for another try. Hiding or closing the panel discards the text. Clanker keeps it out of chat history, drafts, its logs and provider requests. The private key must stay outside the agent's environment, because an agent under the same account can read ordinary plaintext files. An app that needs a plaintext `.env` still needs a separate credential setup. [Menu entry](../../../ai-chat-panel/media/main.js#L4796-L4798) · [Panel](../../../ai-chat-panel/lib/secure-transfer-panel.js#L1-L179) · [Encryption and file writer](../../../ai-chat-panel/lib/secure-transfer.js#L1-L101) · [Setup guide](../../../ai-chat-panel/README.md#L362-L366)
 
 ## Appearance and navigation
 

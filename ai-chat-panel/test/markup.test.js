@@ -51,15 +51,38 @@ test('markup validates arrows, rectangles, and ellipses and describes them clear
       width: 400,
       height: 300,
       items: [
-        { kind: 'arrow', color: '#ff3b30', size: 4, points: [[100, -40], [160, 120]] },
+        { kind: 'arrow', color: '#ff3b30', size: 4, points: [[100, -40], [115, 25], [140, 80], [160, 120]] },
         { kind: 'rect', color: '#ffd60a', size: 4, points: [[40, 60], [180, 140]] },
         { kind: 'ellipse', color: '#30d158', size: 4, points: [[220, 120], [340, 240]] },
       ],
     });
     assert.equal(saved.items.length, 3);
+    assert.equal(saved.items[0].points.length, 4, 'curved arrow preserves smoothed multi-point path');
     const prompt = markupPrompt(composite);
     assert.match(prompt, /red arrow pointing to x 40%, y 40%/);
     assert.match(prompt, /yellow rectangle around/);
     assert.match(prompt, /green circle\/oval around/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sketch markup preserves sketch flag and formats sketch prompt cleanly', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-sketch-'));
+  try {
+    const blank = path.join(dir, 'sketch-canvas.png'), sketch = path.join(dir, 'sketch.png');
+    fs.writeFileSync(blank, 'blank'); fs.writeFileSync(sketch, 'sketch');
+    const saved = writeMarkup(sketch, blank, {
+      width: 1600,
+      height: 1200,
+      sketch: true,
+      items: [
+        { kind: 'pen', color: '#000000', size: 6, points: [[200, 200], [800, 500]] },
+        { kind: 'text', color: '#0a84ff', size: 32, x: 400, y: 600, text: 'Main layout' },
+      ],
+    });
+    assert.equal(saved.sketch, true);
+    const prompt = markupPrompt(sketch);
+    assert.match(prompt, /^Sketch: .*freehand sketch drawn by the user \(1600×1200px\)/);
+    assert.match(prompt, /black pen marks around/);
+    assert.match(prompt, /text "Main layout" in blue/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

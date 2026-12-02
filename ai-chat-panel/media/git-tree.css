@@ -462,6 +462,15 @@ body.vscode-light .gt-root {
   border-color: color-mix(in srgb, var(--accent, #2f7df6) 45%, transparent);
   color: var(--text-primary);
 }
+.gt-mini-btn.is-danger:hover {
+  border-color: color-mix(in srgb, var(--destructive, #ff3b30) 50%, transparent);
+  background: color-mix(in srgb, var(--destructive, #ff3b30) 14%, transparent);
+  color: var(--destructive, #ff3b30);
+}
+.gt-current-tag {
+  color: var(--accent, #0a84ff);
+  font-weight: 600;
+}
 
 .gt-meta {
   display: flex;

@@ -231,3 +231,16 @@ test('a switch is marked as switching until its sign-in check and usage read end
   await accounts.act({ op: 'rename', id: accounts.active, label: 'Day job' });
   assert.equal(accounts.snapshot().switching, false, 'a rename is no switch');
 });
+
+test('a one-off quota read for another profile runs its own hub under that HOME and always stops it', async () => {
+  const { readQuotaOnce } = require('../lib/antigravity-quota.js');
+  if (process.platform !== 'linux') return;
+  const { EventEmitter } = require('node:events');
+  let spawned = null;
+  const spawnFn = (file, args, options) => { const child = new EventEmitter(); child.pid = 999999; child.kill = () => { child.killed = true; }; spawned = { file, args, options, child }; setTimeout(() => child.emit('exit'), 5); return child; };
+  await assert.rejects(readQuotaOnce({ account: 'a2', env: { HOME: '/profiles/a2' }, agyPath: '/bin/agy', spawnFn, attempts: 3, waitMs: 10 }), /not signed in/);
+  assert.equal(spawned.file, 'script');
+  assert.equal(spawned.options.env.HOME, '/profiles/a2');
+  assert.match(spawned.args[1], /--hub --hub-port \d+ --csrf_token /);
+  assert.equal(spawned.child.killed, true);
+});

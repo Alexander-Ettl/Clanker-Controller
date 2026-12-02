@@ -4,7 +4,7 @@
 (() => {
   'use strict';
 
-  const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac']);
+  const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3']);
   const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv']);
   const PDF_EXTS = new Set(['pdf']);
   const TABLE_EXTS = new Set(['csv', 'tsv']);
@@ -330,7 +330,162 @@
     return card;
   }
 
-  function wireMediaTransport(media, { playBtn, seek, timeEl, speedBtn, speeds, loopBtn, muteBtn, onPlayChange, onTimeSync }) {
+  // Global Clanker Controller media volume (0..100%), synced with Settings > General and every open player.
+  const volumeListeners = new Set();
+  const clampVol = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 100;
+  };
+  let lastNonZeroVolume = clampVol(typeof window !== 'undefined' ? window.CLANKER_VOLUME : 100) || 70;
+  const getGlobalVolume = () => clampVol(typeof window !== 'undefined' ? window.CLANKER_VOLUME : 100);
+  const setGlobalVolume = (pct, { persist = true } = {}) => {
+    const next = clampVol(pct);
+    if (next > 0) lastNonZeroVolume = next;
+    if (typeof window !== 'undefined' && typeof window.setClankerVolume === 'function') {
+      window.setClankerVolume(next, { persist });
+    } else if (typeof window !== 'undefined') {
+      window.CLANKER_VOLUME = next;
+      window.dispatchEvent(new CustomEvent('clanker-volume-changed', { detail: { volume: next } }));
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('clanker-volume-changed', (ev) => {
+      const next = clampVol(ev?.detail?.volume ?? window.CLANKER_VOLUME);
+      if (next > 0) lastNonZeroVolume = next;
+      for (const listener of [...volumeListeners]) {
+        if (!listener.isConnected()) { volumeListeners.delete(listener); continue; }
+        listener.sync(next);
+      }
+    });
+  }
+
+  function buildVolumeControl(media, muteBtn) {
+    const wrap = el('div', 'media-vol-wrap');
+    const pop = el('div', 'media-vol-pop');
+    const slider = el('div', 'media-vol-slider');
+    slider.tabIndex = 0;
+    slider.setAttribute('role', 'slider');
+    slider.setAttribute('aria-label', 'Clanker Controller volume');
+    slider.setAttribute('aria-orientation', 'vertical');
+    slider.setAttribute('aria-valuemin', '0');
+    slider.setAttribute('aria-valuemax', '100');
+    const track = el('div', 'media-vol-track');
+    const fill = el('div', 'media-vol-fill');
+    const thumb = el('div', 'media-vol-thumb');
+    thumb.setAttribute('aria-hidden', 'true');
+    track.append(fill, thumb);
+    const pctEl = el('span', 'media-vol-pct', '100%');
+    slider.append(track);
+    pop.append(slider, pctEl);
+    wrap.append(muteBtn, pop);
+
+    let localMuted = false;
+    const sync = (globalVol = getGlobalVolume()) => {
+      const v = clampVol(globalVol);
+      const effective = localMuted ? 0 : v;
+      media.volume = v / 100;
+      media.muted = effective === 0;
+      const isMuted = media.muted;
+      muteBtn.innerHTML = isMuted ? ICONS.muted : ICONS.volume;
+      muteBtn.setAttribute('aria-pressed', String(isMuted));
+      muteBtn.title = isMuted ? 'Unmute' : `Mute (${effective}%)`;
+      muteBtn.classList.toggle('is-active', isMuted);
+      slider.style.setProperty('--vol-pct', `${effective}%`);
+      slider.setAttribute('aria-valuenow', String(effective));
+      slider.setAttribute('aria-valuetext', `${effective}%`);
+      pctEl.textContent = `${effective}%`;
+    };
+
+    const volFromPointer = (clientY) => {
+      const rect = track.getBoundingClientRect();
+      if (!rect.height) return getGlobalVolume();
+      const ratio = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      return clampVol(ratio * 100);
+    };
+
+    let dragging = false;
+    let liveVol = getGlobalVolume();
+    slider.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragging = true;
+      wrap.classList.add('is-dragging');
+      slider.setPointerCapture?.(event.pointerId);
+      localMuted = false;
+      liveVol = volFromPointer(event.clientY);
+      setGlobalVolume(liveVol, { persist: false });
+      sync(liveVol);
+    });
+    slider.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      const next = volFromPointer(event.clientY);
+      if (next !== liveVol) {
+        liveVol = next;
+        localMuted = false;
+        setGlobalVolume(liveVol, { persist: false });
+        sync(liveVol);
+      }
+    });
+    const finishDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      wrap.classList.remove('is-dragging');
+      setGlobalVolume(liveVol, { persist: true });
+      sync(liveVol);
+    };
+    slider.addEventListener('pointerup', finishDrag);
+    slider.addEventListener('pointercancel', finishDrag);
+    slider.addEventListener('click', (event) => event.stopPropagation());
+    pop.addEventListener('click', (event) => event.stopPropagation());
+    slider.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const step = event.deltaY < 0 ? 5 : -5;
+      localMuted = false;
+      const next = clampVol((media.muted ? 0 : getGlobalVolume()) + step);
+      setGlobalVolume(next, { persist: true });
+      sync(next);
+    }, { passive: false });
+    slider.addEventListener('keydown', (event) => {
+      const cur = media.muted ? 0 : getGlobalVolume();
+      let next = null;
+      if (event.key === 'ArrowUp' || event.key === 'ArrowRight') next = clampVol(cur + 5);
+      else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') next = clampVol(cur - 5);
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = 100;
+      if (next === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      localMuted = false;
+      setGlobalVolume(next, { persist: true });
+      sync(next);
+    });
+
+    muteBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (media.muted) {
+        localMuted = false;
+        if (getGlobalVolume() === 0) setGlobalVolume(lastNonZeroVolume || 70, { persist: true });
+        sync(getGlobalVolume());
+      } else {
+        localMuted = true;
+        sync(getGlobalVolume());
+      }
+    });
+
+    volumeListeners.add({
+      isConnected: () => wrap.isConnected,
+      sync: (next) => {
+        if (next > 0) localMuted = false;
+        sync(next);
+      },
+    });
+    sync(getGlobalVolume());
+    return wrap;
+  }
+
+  function wireMediaTransport(media, { playBtn, seek, timeEl, speedBtn, speeds, loopBtn, muteBtn, volumeWired = false, onPlayChange, onTimeSync }) {
     activePlayers.add(media);
     let speedIdx = 0;
     let scrubbing = false;
@@ -390,14 +545,16 @@
       loopBtn.setAttribute('aria-pressed', String(media.loop));
       loopBtn.classList.toggle('is-active', media.loop);
     });
-    muteBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      media.muted = !media.muted;
-      muteBtn.innerHTML = media.muted ? ICONS.muted : ICONS.volume;
-      muteBtn.setAttribute('aria-pressed', String(media.muted));
-      muteBtn.title = media.muted ? 'Unmute' : 'Mute';
-      muteBtn.classList.toggle('is-active', media.muted);
-    });
+    if (!volumeWired && muteBtn) {
+      muteBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        media.muted = !media.muted;
+        muteBtn.innerHTML = media.muted ? ICONS.muted : ICONS.volume;
+        muteBtn.setAttribute('aria-pressed', String(media.muted));
+        muteBtn.title = media.muted ? 'Unmute' : 'Mute';
+        muteBtn.classList.toggle('is-active', media.muted);
+      });
+    }
     media.addEventListener('loadedmetadata', syncTime);
     media.addEventListener('durationchange', syncTime);
     media.addEventListener('timeupdate', syncTime);
@@ -409,7 +566,7 @@
     return { togglePlay, syncTime };
   }
 
-  function renderAudio(card, reply, { openFile, onDownload, onAnswerRange, onExpand }) {
+  function renderAudio(card, reply, { openFile, onDownload, onAnswerRange, onExpand, onTranscode }) {
     const name = card.dataset.label || reply.name || 'Audio';
     const filePath = reply.path || card.dataset.path;
     const audio = document.createElement('audio');
@@ -429,8 +586,9 @@
     loopBtn.setAttribute('aria-pressed', 'false');
     const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
     muteBtn.setAttribute('aria-pressed', 'false');
+    const volControl = buildVolumeControl(audio, muteBtn);
     const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
-    actions.append(speedBtn, loopBtn, muteBtn);
+    actions.append(speedBtn, loopBtn, volControl);
     if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
     if (onExpand) actions.append(iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
       audio.pause();
@@ -669,7 +827,7 @@
     };
 
     wireMediaTransport(audio, {
-      playBtn, seek, timeEl, speedBtn, speeds: AUDIO_SPEEDS, loopBtn, muteBtn,
+      playBtn, seek, timeEl, speedBtn, speeds: AUDIO_SPEEDS, loopBtn, muteBtn, volumeWired: true,
       onPlayChange: (playing) => {
         card.classList.toggle('is-playing', playing);
         if (playing && !rafId) rafId = requestAnimationFrame(tick);
@@ -680,7 +838,35 @@
         else drawWave();
       },
     });
+    let transcodeTried = Boolean(reply.convertedFormat);
     audio.addEventListener('error', () => {
+      if (!transcodeTried && onTranscode && filePath) {
+        transcodeTried = true;
+        timeEl.textContent = 'Converting…';
+        void Promise.resolve(onTranscode(filePath)).then((next) => {
+          if (!card.isConnected) return;
+          if (next && !next.error && next.uri && next.uri !== audio.src) {
+            card.classList.remove('is-error');
+            card._preview = next;
+            audio.src = next.uri;
+            audio.load();
+            void decodeWaveform(next.uri, WAVE_BARS).then((decoded) => {
+              if (!card.isConnected || !decoded) return;
+              peaks = decoded;
+              card.classList.add('has-decoded-wave');
+              drawWave();
+            });
+            return;
+          }
+          card.classList.add('is-error');
+          timeEl.textContent = 'Unavailable';
+        }).catch(() => {
+          if (!card.isConnected) return;
+          card.classList.add('is-error');
+          timeEl.textContent = 'Unavailable';
+        });
+        return;
+      }
       card.classList.add('is-error');
       timeEl.textContent = 'Unavailable';
     });
@@ -736,7 +922,8 @@
     loopBtn.setAttribute('aria-pressed', 'false');
     const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
     muteBtn.setAttribute('aria-pressed', 'false');
-    controls.append(playBtn, seek, timeEl, speedBtn, loopBtn, muteBtn);
+    const volControl = buildVolumeControl(video, muteBtn);
+    controls.append(playBtn, seek, timeEl, speedBtn, loopBtn, volControl);
     if (typeof document !== 'undefined' && document.pictureInPictureEnabled && !video.disablePictureInPicture) {
       const pipBtn = iconBtn('media-icon-btn media-pip', 'Picture-in-Picture', ICONS.pip, () => {
         if (document.pictureInPictureElement === video) void document.exitPictureInPicture().catch(() => {});
@@ -748,7 +935,7 @@
     card._videoEl = video;
     card.replaceChildren(head, stage, controls);
     const { togglePlay } = wireMediaTransport(video, {
-      playBtn, seek, timeEl, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn,
+      playBtn, seek, timeEl, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn, volumeWired: true,
       onPlayChange: (playing) => card.classList.toggle('is-playing', playing),
     });
     stage.addEventListener('click', (event) => { event.stopPropagation(); togglePlay(); });

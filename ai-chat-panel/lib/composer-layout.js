@@ -3,7 +3,7 @@
 // The composer is a taskbar: the + menu lists everything, and the pins say what sits in the bar and in which order.
 // Like a desktop taskbar it has two ends: `pins` run from + rightwards, `pinsRight` sit against send (dictate by default).
 // Built-in ids name a composer control or a + menu action; a skill is `skill:<name>`. Plus and Send are always there.
-const BUILTIN_IDS = ['model', 'agents', 'plan', 'perm', 'schedule', 'polish', 'mic', 'files', 'explorer', 'addMcp', 'extensions', 'worktree', 'manageSkills'];
+const BUILTIN_IDS = ['model', 'agents', 'plan', 'perm', 'schedule', 'polish', 'mic', 'files', 'addMcp', 'extensions', 'worktree', 'manageSkills'];
 const DEFAULT_PINS = ['model', 'agents'];
 const DEFAULT_PINS_RIGHT = ['mic'];
 

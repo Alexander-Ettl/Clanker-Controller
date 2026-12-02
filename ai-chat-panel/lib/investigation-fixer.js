@@ -30,10 +30,18 @@ function copilotTask(found, { cwd, model, prompt }, edit) {
     ...(edit ? ['--allow-tool=read,write'] : ['--allow-tool=read', '--deny-tool=write,shell', '--allow-all-urls'])], input);
 }
 
+function grokTask(found, { cwd, model, effort, prompt }, edit) {
+  const { commandFor } = require('./providers/grok.js');
+  const { args, input } = commandFor({ fullPrompt: prompt, model, effort, cwd, permissionMode: 'fullAccess' });
+  const tools = edit ? 'read_file,list_dir,grep,search_replace,write' : 'read_file,list_dir,grep,web_search,web_fetch';
+  return withShim('grok', found, [...args, '--tools', tools, '--no-subagents'], input);
+}
+
 function fixerSpec(agent, { model, effort, cwd, prompt }) {
   const found = locate(agent).path;
   if (!found) throw new Error(`The ${agent} CLI is not installed.`);
   if (agent === 'copilot') return copilotTask(found, { cwd, model, prompt }, true);
+  if (agent === 'grok') return grokTask(found, { cwd, model, effort, prompt }, true);
   let args, input = `${prompt}\n`;
   if (agent === 'claude') {
     args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--no-session-persistence', ...claudeModel(model, effort)];
@@ -72,6 +80,7 @@ function researchSpec(agent, { model, effort, cwd, prompt }) {
   const found = locate(agent).path;
   if (!found) throw new Error(`The ${agent} CLI is not installed.`);
   if (agent === 'copilot') return copilotTask(found, { cwd, model, prompt }, false);
+  if (agent === 'grok') return grokTask(found, { cwd, model, effort, prompt }, false);
   let args, input = `${prompt}\n`;
   if (agent === 'claude') {
     let safe = []; // keeps the user's hooks (completion chimes), CLAUDE.md and MCP servers out of a delegated run, when this CLI has it
@@ -110,6 +119,21 @@ function parseLine(line, state, agent) {
     }
     const counts = usage(raw);
     if (counts) state.tokens = (state.tokens || 0) + counts.input + counts.output;
+    return;
+  }
+  if (agent === 'grok') {
+    const { usage } = require('./providers/grok.js');
+    if (raw.type === 'error') {
+      state.providerError = typeof raw.message === 'string' ? raw.message : 'Grok request failed';
+      state.errored = true;
+    } else if (raw.type === 'text' && typeof raw.data === 'string') {
+      state.partial = (state.partial || '') + raw.data;
+    } else if (raw.type === 'end') {
+      if (raw.error) { state.providerError = String(raw.error); state.errored = true; }
+      else { state.reply = state.partial || ''; state.errored = false; state.providerError = null; }
+    }
+    const counts = usage(raw);
+    if (counts) state.tokens = counts.final ? counts.input + counts.output : (state.tokens || 0) + counts.input + counts.output;
     return;
   }
   if (raw.type === 'result') { if (typeof raw.result === 'string') state.reply = raw.result; if (raw.is_error) state.errored = true; state.tokens = usageTotal(raw.usage) ?? state.tokens; } // claude

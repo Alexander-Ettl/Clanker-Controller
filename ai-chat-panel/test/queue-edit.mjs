@@ -83,8 +83,7 @@ try {
   await input.fill('Unsent composer draft');
   const edit = async (id) => {
     const row = page.locator('.turn-queue-item[data-id="' + id + '"]');
-    await row.hover();
-    await row.getByRole('button', { name: 'Move back into the composer' }).click();
+    await row.locator('.turn-queue-text').dblclick();
   };
   await edit('qt');
   assert.equal(await input.inputValue(), 'Qt picture task');
@@ -221,8 +220,7 @@ try {
     ],
   });
   await page.evaluate(() => { window.sent = []; });
-  await page.locator('.turn-queue-item[data-id="q-3d"]').hover();
-  await page.locator('.turn-queue-item[data-id="q-3d"]').getByRole('button', { name: 'Move back into the composer' }).click();
+  await page.locator('.turn-queue-item[data-id="q-3d"] .turn-queue-text').dblclick();
   assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
   assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1);
   // Right-click previous user message -> Answer
@@ -245,8 +243,7 @@ try {
   await page.locator('.compose-row').screenshot({ path: 'out/ui-review/queue-edit-attachments.png', animations: 'disabled' });
 
   // Re-editing the saved queued prompt restores BOTH the quote chip and the photo attachment cleanly!
-  await q3dRow.hover();
-  await q3dRow.getByRole('button', { name: 'Move back into the composer' }).click();
+  await q3dRow.locator('.turn-queue-text').dblclick();
   assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
   assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 1, 're-editing restores the attached quote chip');
   assert.match(await page.locator('.reply-strip .reply-quote-text').textContent(), /Fill tool – click to select an area\./);
@@ -291,6 +288,35 @@ try {
   assert.equal(await autoQueuedRow.locator('.model-pill-label').textContent(), 'Auto');
   await page.waitForTimeout(260);
   await page.locator('.turn-queue-strip').screenshot({ path: 'out/ui-review/auto-queue-strip.png', animations: 'disabled' });
+
+  // Double-left-clicking a queued prompt brings it straight into the composer for editing.
+  await page.evaluate(() => { window.sent = []; });
+  await autoQueuedRow.locator('.turn-queue-text').dblclick();
+  assert.equal(await input.inputValue(), 'Follow up after that', 'double-clicking a queued row moves it into the composer');
+  assert.equal(await page.locator('#sendBtn').getAttribute('data-mode'), 'edit');
+  assert.equal(await page.evaluate(() => document.activeElement === document.getElementById('promptInput')), true, 'composer input is focused');
+  assert.equal(await page.locator('.turn-queue-item[data-id="auto-queued"]').count(), 0);
+  await page.locator('#sendBtn').click();
+  assert.equal(await page.locator('.turn-queue-item[data-id="auto-queued"]').count(), 1);
+
+  // Quick touch double-tap on a queued prompt also brings it into the composer.
+  await page.evaluate(() => {
+    const text = document.querySelector('.turn-queue-item[data-id="auto-queued"] .turn-queue-text');
+    const r = text.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    for (let i = 0; i < 2; i++) {
+      text.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 10 + i, pointerType: 'touch', clientX: cx, clientY: cy }));
+      text.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, pointerId: 10 + i, pointerType: 'touch', clientX: cx, clientY: cy }));
+    }
+  });
+  assert.equal(await input.inputValue(), 'Follow up after that', 'double-tapping a queued row moves it into the composer');
+  await page.locator('#sendBtn').click();
+
+  // Double-left-clicking a scheduled prompt sends unscheduleToComposer exactly once.
+  await page.evaluate(() => { window.sent = []; });
+  await autoScheduledRow.locator('.turn-queue-text').dblclick();
+  const unscheduled = await page.evaluate(() => window.sent.filter(item => item.type === 'unscheduleToComposer' && item.taskId === 'auto-later'));
+  assert.equal(unscheduled.length, 1, 'double-clicking a scheduled row sends unscheduleToComposer once');
 
   assert.deepEqual(errors, []);
   console.log('Queue editor UI: separate prompts, edited text/model/images, quotes/answers preserved across edits, original slots, saved edits, scheduled switching, queueing behind scheduled prompts, Auto scheduling and independent composer draft passed.');

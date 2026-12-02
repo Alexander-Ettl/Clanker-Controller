@@ -52,6 +52,7 @@ module.exports = {
   ],
   npmPackage: '@openai/codex',
   login: ['login'],
+  logout: { args: ['logout'] },
   authStatus: { args: ['login', 'status'], interpret: (result) => (result.ok ? 'connected' : launchFailure(result.stderr || result.stdout) ? 'broken' : 'signin') },
   entitlement,
   installPosix: 'npm install -g @openai/codex@latest && codex login',

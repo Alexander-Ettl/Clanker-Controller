@@ -4,13 +4,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const Module = require('node:module');
 const { kindForExt, formatTime, formatBytes, parseTableSnippet } = require('../media/inline-media');
 const { cardTarget, lineTarget } = require('../media/tool-targets');
 const { targetsAt } = require('../media/copy-targets');
 
 test('inline-media classifies audio, video, pdf, and table extensions cleanly', () => {
-  for (const ext of ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', '.WAV']) {
+  for (const ext of ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3', '.WAV', '.M4A']) {
     assert.equal(kindForExt(ext), 'audio');
   }
   for (const ext of ['mp4', 'm4v', 'webm', 'mov', 'ogv', '.MP4']) {
@@ -173,6 +174,86 @@ test('previewFile keeps resource roots fixed when previewing files from other fo
     assert.equal(optionChanges, 0, 'changing webview options reloads the page');
     await host.closePanel();
     assert.equal(fs.existsSync(dir), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('previewFile transcodes .m4a automatically and supports on-demand .mp3 fallback', async (t) => {
+  const probe = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+  if (probe.error || probe.status !== 0) {
+    t.skip('ffmpeg not installed');
+    return;
+  }
+  const uri = (filePath) => ({ fsPath: filePath, path: filePath, toString: () => `file://${filePath}` });
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'vscode') {
+      return {
+        env: { language: 'en' },
+        Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base.fsPath || base), ...parts)) },
+        workspace: { getConfiguration: () => ({ get: (_k, fallback) => fallback }) },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  const { ChatWindowHost } = require('../extension');
+  Module._load = originalLoad;
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-audio-transcode-'));
+  try {
+    const sessionDir = fs.mkdtempSync(path.join(tmp, 'session-'));
+    const m4aPath = path.join(tmp, 'memo.m4a');
+    const mp3Path = path.join(tmp, 'track.mp3');
+    const mkM4a = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.15', '-c:a', 'aac', m4aPath], { stdio: 'ignore' });
+    assert.equal(mkM4a.status, 0, 'ffmpeg should synthesize a test .m4a file');
+    const mkMp3 = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=520:duration=0.15', mp3Path], { stdio: 'ignore' });
+    const hasMp3 = mkMp3.status === 0 && fs.existsSync(mp3Path);
+
+    const posted = [];
+    const options = { enableScripts: true, localResourceRoots: Object.freeze([uri('/panel/media'), uri(sessionDir)]) };
+    const webview = {
+      get options() { return options; },
+      asWebviewUri: (u) => ({ toString: () => `vscode-webview://host${u.fsPath}` }),
+      postMessage: (msg) => posted.push(msg),
+    };
+    const host = Object.assign(Object.create(ChatWindowHost.prototype), {
+      extensionUri: uri('/panel'),
+      panel: { webview },
+      deps: { workspaceDir: tmp, sessionDir, chatWindowManager: { release() {} } },
+      run: { hosts: new Set() },
+    });
+
+    await host.previewFile('memo.m4a', 'a1');
+    assert.equal(posted[0].kind, 'audio');
+    assert.equal(posted[0].name, 'memo.m4a');
+    assert.equal(posted[0].path, m4aPath);
+    assert.equal(posted[0].mime, 'audio/wav');
+    assert.equal(posted[0].convertedFormat, 'wav');
+    const m4aPreview = posted[0].uri.replace('vscode-webview://host', '');
+    const m4aBytes = fs.readFileSync(m4aPreview);
+    assert.equal(m4aBytes.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(m4aBytes.subarray(8, 12).toString('ascii'), 'WAVE');
+
+    if (hasMp3) {
+      await host.previewFile('track.mp3', 'a2');
+      assert.equal(posted[1].kind, 'audio');
+      assert.equal(posted[1].name, 'track.mp3');
+      assert.equal(posted[1].mime, 'audio/mpeg');
+      assert.equal(posted[1].convertedFormat, undefined);
+
+      await host.previewFile('track.mp3', 'a3', '', true);
+      assert.equal(posted[2].kind, 'audio');
+      assert.equal(posted[2].name, 'track.mp3');
+      assert.equal(posted[2].mime, 'audio/wav');
+      assert.equal(posted[2].convertedFormat, 'wav');
+      const mp3Preview = posted[2].uri.replace('vscode-webview://host', '');
+      const mp3Bytes = fs.readFileSync(mp3Preview);
+      assert.equal(mp3Bytes.subarray(0, 4).toString('ascii'), 'RIFF');
+      assert.equal(mp3Bytes.subarray(8, 12).toString('ascii'), 'WAVE');
+    }
+
+    await host.closePanel();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

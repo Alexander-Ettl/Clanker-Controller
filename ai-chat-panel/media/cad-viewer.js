@@ -10,8 +10,9 @@
     right: { yaw: Math.PI / 2, pitch: 0 },
     left: { yaw: -Math.PI / 2, pitch: 0 },
   };
-  const RENDER_MODES = ['studio', 'clay', 'xray', 'wireframe', 'hairline'];
-  const MODE_LABELS = { studio: 'Studio', clay: 'Clay', xray: 'X-Ray', wireframe: 'Wireframe', hairline: 'Hairline' };
+  const RENDER_MODES = ['studio', 'clay', 'xray', 'wireframe', 'hairline', 'cartoon'];
+  const MODE_LABELS = { studio: 'Studio', clay: 'Clay', xray: 'X-Ray', wireframe: 'Wireframe', hairline: 'Hairline', cartoon: 'Cartoon' };
+  const isLineMode = (mode) => mode === 'hairline' || mode === 'cartoon';
   const cadSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const CAD_ICONS = {
     studio: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" opacity="0.28"/><path d="M5.6 5.6a3 3 0 0 1 3-1"/>'),
@@ -19,6 +20,7 @@
     xray: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" stroke-dasharray="2 1.5"/><path d="M8 2.2v11.6M2.8 5 8 7.8 13.2 5" opacity="0.55"/>'),
     wireframe: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6"/>'),
     hairline: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="1.25"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.05"/>'),
+    cartoon: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="2.15"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.0"/>'),
     orbit: cadSvg('<ellipse cx="8" cy="8" rx="6" ry="2.6" transform="rotate(-24 8 8)"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M12.2 4.8 13.5 6l-1.5.7"/>'),
     brush: cadSvg('<path d="M11.8 2.4a1.5 1.5 0 0 1 2.1 2.1l-6 6-2.8.7.7-2.8z"/><path d="M5.4 10.9c-1.4.2-2.2 1-2.4 2.4 1.6.2 2.9-.3 3.4-1.5"/>'),
     fill: cadSvg('<path d="m2.8 8.4 4.7-4.7 4.4 4.4-4.7 4.7a1.5 1.5 0 0 1-2.1 0L2.8 10.5a1.5 1.5 0 0 1 0-2.1z"/><path d="M6.2 2.4 7.5 3.7"/><path d="M13.2 10.2c.8 1 .8 2.2 0 2.7a1.2 1.2 0 0 1-1.7 0c-.8-.5-.8-1.7 0-2.7l.85-1.1z" fill="currentColor" stroke="none"/>'),
@@ -72,6 +74,7 @@
 
   const sceneCache = new Map();
   const activeViewports = new Set();
+  let activeKeyboardViewport = null;
   const assetRoot = new URL('.', document.currentScript?.src || document.baseURI);
   let importWorkerUrl;
   let occtWasmBytes;
@@ -478,20 +481,27 @@
     return list.slice(0, 6);
   };
 
-  function computeCamera(scene, state, cssW, cssH) {
+  function computeCamera(scene, state, cssW, cssH, tile = null) {
     const frame = state.frame;
     const upAxis = normUpAxis(state.upAxis);
     const R = Math.max(1e-4, frame?.radius || scene.bounds.radius);
-    const isHairline = state.renderMode === 'hairline';
-    const zoom = Math.max(0.2, state.zoom);
+    const isHairline = isLineMode(state.renderMode);
+    const zoom = Math.max(0.1, state.zoom);
     const baseFov = (34 * Math.PI) / 180;
     const hairFov = (6 * Math.PI) / 180;
-    const fov = isHairline ? 2 * Math.atan(Math.tan(hairFov / 2) / zoom) : baseFov;
-    const aspect = Math.max(0.2, cssW / Math.max(1, cssH));
+    const fullW = tile ? tile.fullW : cssW;
+    const fullH = tile ? tile.fullH : cssH;
+    const aspect = Math.max(0.2, fullW / Math.max(1, fullH));
     const fitAspect = aspect < 1 ? 1 / aspect : 1;
-    const dist = isHairline
-      ? R * 3.38 * fitAspect * (Math.tan(baseFov / 2) / Math.tan(hairFov / 2))
-      : (R * 3.38 * fitAspect) / zoom;
+    const useCustomDist = Number.isFinite(frame?.customDist) && frame.customDist > 0;
+    const fov = isHairline
+      ? (useCustomDist ? hairFov : 2 * Math.atan(Math.tan(hairFov / 2) / zoom))
+      : baseFov;
+    const dist = useCustomDist
+      ? frame.customDist / zoom
+      : isHairline
+        ? R * 3.38 * fitAspect * (Math.tan(baseFov / 2) / Math.tan(hairFov / 2))
+        : (R * 3.38 * fitAspect) / zoom;
     const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
     const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
     const dirD = [sinY * cosP, -cosY * cosP, sinP];
@@ -500,7 +510,7 @@
     const baseEye = [baseTarget[0] + dir[0] * dist, baseTarget[1] + dir[1] * dist, baseTarget[2] + dir[2] * dist];
     const worldUp = displayToModel(Math.abs(dirD[2]) > 0.995 ? [-sinY, cosY, 0] : [0, 0, 1], upAxis);
     const basis = lookAt(baseEye, baseTarget, worldUp);
-    const worldPerPx = (2 * dist * Math.tan(fov / 2)) / Math.max(1, cssH);
+    const worldPerPx = (2 * dist * Math.tan(fov / 2)) / Math.max(1, fullH);
     const target = [
       baseTarget[0] - basis.right[0] * state.panX * worldPerPx + basis.up[0] * state.panY * worldPerPx,
       baseTarget[1] - basis.right[1] * state.panX * worldPerPx + basis.up[1] * state.panY * worldPerPx,
@@ -508,9 +518,24 @@
     ];
     const eye = [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
     const view = lookAt(eye, target, worldUp);
-    const near = Math.max(R * 0.015, dist - R * 6);
-    const far = dist + R * 12;
+    const depthPad = Math.max(R * 6, frame?.halfDepth ? frame.halfDepth * 3 : 0);
+    const near = Math.max(R * 0.005, dist - depthPad);
+    const far = dist + Math.max(R * 12, depthPad * 2);
     const proj = perspective(fov, aspect, near, far);
+    if (tile) {
+      const nx0 = (tile.x / tile.fullW) * 2 - 1;
+      const nx1 = ((tile.x + tile.w) / tile.fullW) * 2 - 1;
+      const ny1 = 1 - (tile.y / tile.fullH) * 2;
+      const ny0 = 1 - ((tile.y + tile.h) / tile.fullH) * 2;
+      const sx = 2 / Math.max(1e-6, nx1 - nx0);
+      const tx = -(nx1 + nx0) / Math.max(1e-6, nx1 - nx0);
+      const sy = 2 / Math.max(1e-6, ny1 - ny0);
+      const ty = -(ny1 + ny0) / Math.max(1e-6, ny1 - ny0);
+      proj[0] *= sx;
+      proj[8] = proj[8] * sx + tx * proj[11];
+      proj[5] *= sy;
+      proj[9] = proj[9] * sy + ty * proj[11];
+    }
     const vp = mul4(proj, view.mat);
     return { eye, target, dist, fov, aspect, near, far, view: view.mat, proj, vp, right: view.right, up: view.up, forward: view.forward, worldPerPx };
   }
@@ -552,10 +577,12 @@
     const min = new Float32Array(count * 3).fill(Infinity);
     const max = new Float32Array(count * 3).fill(-Infinity);
     const tris = new Int32Array(count);
+    const groupPart = new Int32Array(count).fill(-1);
     const pos = scene.positions;
     for (let i = 0; i < triCount; i++) {
       const g = ids[i], g3 = g * 3;
       tris[g] += 1;
+      if (groupPart[g] < 0) groupPart[g] = scene.triParts[i];
       for (let v = 0; v < 9; v += 3) {
         const x = pos[i * 9 + v], y = pos[i * 9 + v + 1], z = pos[i * 9 + v + 2];
         if (x < min[g3]) min[g3] = x; if (x > max[g3]) max[g3] = x;
@@ -565,24 +592,38 @@
     }
     let active = 0;
     for (let g = 0; g < count; g++) if (tris[g] > 0) active += 1;
-    scene._groups = { ids, count, active, min, max, tris, byShell };
+    scene._groups = { ids, count, active, min, max, tris, groupPart, byShell };
     return scene._groups;
+  }
+
+  function isGroupVisible(G, g, hiddenParts) {
+    if (!G.tris[g]) return false;
+    if (!hiddenParts || !hiddenParts.size) return true;
+    const p = G.groupPart[g];
+    return p < 0 || !hiddenParts.has(p);
   }
 
   // Stacking direction: every pair of touching or overlapping parts votes for the axis that
   // separates them with the least travel (a chip on a PCB → board normal, plates on a shaft → shaft).
-  function autoExplodeAxis(scene) {
-    if (scene._autoAxis) return scene._autoAxis;
+  function autoExplodeAxis(scene, hiddenParts = null) {
+    const filtered = Boolean(hiddenParts && hiddenParts.size > 0);
+    if (!filtered && scene._autoAxis) return scene._autoAxis;
     const G = explodeGroups(scene);
-    const diag = Math.max(1e-9, len3(scene.bounds.size));
-    const tol = diag * 0.002;
+    let loAll = [Infinity, Infinity, Infinity], hiAll = [-Infinity, -Infinity, -Infinity];
     let items = [];
     for (let g = 0; g < G.count; g++) {
-      if (!G.tris[g]) continue;
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
       const lo = [G.min[g * 3], G.min[g * 3 + 1], G.min[g * 3 + 2]];
       const hi = [G.max[g * 3], G.max[g * 3 + 1], G.max[g * 3 + 2]];
-      const size = sub3(hi, lo);
-      items.push({ lo, hi, vol: (size[0] + tol) * (size[1] + tol) * (size[2] + tol) });
+      for (let k = 0; k < 3; k++) { loAll[k] = Math.min(loAll[k], lo[k]); hiAll[k] = Math.max(hiAll[k], hi[k]); }
+      items.push({ lo, hi });
+    }
+    const spanVec = Number.isFinite(loAll[0]) ? sub3(hiAll, loAll) : scene.bounds.size;
+    const diag = Math.max(1e-9, len3(spanVec));
+    const tol = diag * 0.002;
+    for (const it of items) {
+      const size = sub3(it.hi, it.lo);
+      it.vol = (size[0] + tol) * (size[1] + tol) * (size[2] + tol);
     }
     if (items.length > 600) items = items.sort((p, q) => q.vol - p.vol).slice(0, 600);
     const scores = [0, 0, 0];
@@ -604,24 +645,38 @@
       }
     }
     const top = Math.max(...scores);
-    scene._autoAxis = top > 0 ? 'xyz'[scores.indexOf(top)] : 'xyz'[scene.bounds.size.indexOf(Math.max(...scene.bounds.size))];
-    scene._axisScores = scores;
-    return scene._autoAxis;
+    const chosen = top > 0 ? 'xyz'[scores.indexOf(top)] : 'xyz'[spanVec.indexOf(Math.max(...spanVec))];
+    if (!filtered) {
+      scene._autoAxis = chosen;
+      scene._axisScores = scores;
+    }
+    return chosen;
   }
 
   // Per-group displacement along one axis at 100% spread. Half follows real spacing, half
   // follows stacking order, so thin parts get clean gaps and big parts keep their proportions.
-  function explodePlan(scene, axis, upAxis = 'z') {
+  // When hiddenParts is non-empty, only visible parts participate and bounds come from the subset.
+  function explodePlan(scene, axis, upAxis = 'z', hiddenParts = null) {
     const up = normUpAxis(upAxis);
+    const filtered = Boolean(hiddenParts && hiddenParts.size > 0);
     const key = `${axis}:${up}`;
     scene._explodePlans ||= {};
-    if (scene._explodePlans[key]) return scene._explodePlans[key];
+    if (!filtered && scene._explodePlans[key]) return scene._explodePlans[key];
     const G = explodeGroups(scene);
     const a = AXIS_INDEX[axis];
-    const L = Math.max(1e-6, scene.bounds.size[a]);
-    const big = Math.max(...scene.bounds.size);
     const items = [];
-    for (let g = 0; g < G.count; g++) if (G.tris[g]) items.push({ g, c: (G.min[g * 3 + a] + G.max[g * 3 + a]) / 2 });
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let g = 0; g < G.count; g++) {
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], G.min[g * 3 + k]);
+        hi[k] = Math.max(hi[k], G.max[g * 3 + k]);
+      }
+      items.push({ g, c: (G.min[g * 3 + a] + G.max[g * 3 + a]) / 2 });
+    }
+    const spanVec = Number.isFinite(lo[0]) ? sub3(hi, lo) : scene.bounds.size;
+    const L = Math.max(1e-6, spanVec[a]);
+    const big = Math.max(1e-6, ...spanVec);
     items.sort((p, q) => p.c - q.c);
     const disp = new Float32Array(G.count);
     if (items.length > 1) {
@@ -641,26 +696,27 @@
         disp[it.g] = (u - anchor) * spread;
       }
     }
-    scene._explodePlans[key] = disp;
+    if (!filtered) scene._explodePlans[key] = disp;
     return disp;
   }
 
-  function explodeOffsetsFor(scene, axis, amount, upAxis = 'z') {
+  function explodeOffsetsFor(scene, axis, amount, upAxis = 'z', hiddenParts = null) {
     const G = explodeGroups(scene);
     const out = new Float32Array(G.count * 3);
     if (!axis || !(amount > 0)) return out;
-    const disp = explodePlan(scene, axis, upAxis);
+    const disp = explodePlan(scene, axis, upAxis, hiddenParts);
     const a = AXIS_INDEX[axis];
     for (let g = 0; g < G.count; g++) out[g * 3 + a] = disp[g] * amount;
     return out;
   }
 
-  // Bounds of the displaced groups, used for camera framing and floor shadows.
-  function explodedFrame(scene, offsets) {
+  // Bounds of the displaced visible groups, used for camera framing and floor shadows.
+  function explodedFrame(scene, offsets, hiddenParts = null) {
     const G = explodeGroups(scene);
+    const filtered = Boolean(hiddenParts && hiddenParts.size > 0);
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (let g = 0; g < G.count; g++) {
-      if (!G.tris[g]) continue;
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
       for (let k = 0; k < 3; k++) {
         const o = offsets ? offsets[g * 3 + k] : 0;
         lo[k] = Math.min(lo[k], G.min[g * 3 + k] + o);
@@ -669,17 +725,18 @@
     }
     if (!Number.isFinite(lo[0])) return null;
     const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
-    return { center, radius: Math.max(scene.bounds.radius, dist3(lo, hi) / 2) };
+    const rad = Math.max(1e-4, dist3(lo, hi) / 2);
+    return { center, radius: filtered ? rad : Math.max(scene.bounds.radius, rad) };
   }
 
-  function explodedShadows(scene, offsets, upAxis = 'z') {
+  function explodedShadows(scene, offsets, upAxis = 'z', hiddenParts = null) {
     const G = explodeGroups(scene);
     const { u, v, w } = upFrame(upAxis);
     const R = Math.max(1e-4, scene.bounds.radius);
     const minW = scene.bounds.min[w];
     const out = [];
     for (let g = 0; g < G.count; g++) {
-      if (!G.tris[g]) continue;
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
       const g3 = g * 3;
       const hx = Math.max(R * 0.08, (G.max[g3 + u] - G.min[g3 + u]) * 0.5);
       const hy = Math.max(R * 0.08, (G.max[g3 + v] - G.min[g3 + v]) * 0.5);
@@ -697,10 +754,226 @@
   function sectionPlane(scene, state) {
     const sec = state.section;
     if (!sec?.on || scene.mode !== '3d') return null;
+    if (sec.plane && Array.isArray(sec.plane.n) && sec.plane.n.length === 3) {
+      const n = norm3(sec.plane.n);
+      const absN = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])];
+      const axis = absN[0] >= absN[1] && absN[0] >= absN[2] ? 0 : absN[1] >= absN[2] ? 1 : 2;
+      return { n, d: Number(sec.plane.d) || 0, axis, custom: true };
+    }
     const a = AXIS_INDEX[sec.axis] ?? 0;
     const n = [0, 0, 0];
     n[a] = sec.sign < 0 ? -1 : 1;
-    return { n, d: n[a] * sec.offset, axis: a };
+    return { n, d: n[a] * sec.offset, axis: a, custom: false };
+  }
+
+  // Clips a 3D triangle against dot(n, p) <= d and returns surviving polygon vertices (0..4 points).
+  function clipTriByPlane(a, b, c, n, d) {
+    const da = dot3(n, a) - d, db = dot3(n, b) - d, dc = dot3(n, c) - d;
+    if (da <= 1e-7 && db <= 1e-7 && dc <= 1e-7) return [a, b, c];
+    if (da > 1e-7 && db > 1e-7 && dc > 1e-7) return [];
+    const pts = [a, b, c], ds = [da, db, dc], out = [];
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      const p0 = pts[i], p1 = pts[j], d0 = ds[i], d1 = ds[j];
+      const in0 = d0 <= 1e-7, in1 = d1 <= 1e-7;
+      if (in0) out.push(p0);
+      if (in0 !== in1) {
+        const t = d0 / (d0 - d1);
+        out.push([p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t]);
+      }
+    }
+    return out;
+  }
+
+  /** Computes tight 3D bounds of visible parts (respecting hiddenParts, explodeOffsets, and section clip). */
+  function computeVisibleBounds(scene, { hiddenParts = null, explodeOffsets = null, clip = null } = {}) {
+    if (!scene || scene.mode !== '3d') return scene?.bounds || null;
+    const G = explodeGroups(scene);
+    const pos = scene.positions;
+    const triCount = scene.triParts.length;
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const include = (x, y, z) => {
+      if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
+      if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
+      if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
+    };
+    for (let t = 0; t < triCount; t++) {
+      if (hasHidden && hiddenParts.has(scene.triParts[t])) continue;
+      const g = G.ids[t];
+      const ox = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3] : 0;
+      const oy = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 1] : 0;
+      const oz = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 2] : 0;
+      const o = t * 9;
+      if (clip) {
+        const poly = clipTriByPlane(
+          [pos[o], pos[o + 1], pos[o + 2]],
+          [pos[o + 3], pos[o + 4], pos[o + 5]],
+          [pos[o + 6], pos[o + 7], pos[o + 8]],
+          clip.n, clip.d,
+        );
+        for (const p of poly) include(p[0] + ox, p[1] + oy, p[2] + oz);
+      } else {
+        include(pos[o] + ox, pos[o + 1] + oy, pos[o + 2] + oz);
+        include(pos[o + 3] + ox, pos[o + 4] + oy, pos[o + 5] + oz);
+        include(pos[o + 6] + ox, pos[o + 7] + oy, pos[o + 8] + oz);
+      }
+    }
+    if (!Number.isFinite(lo[0])) return null;
+    const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+    const radius = Math.max(1e-4, dist3(lo, hi) / 2);
+    return { min: lo, max: hi, size, center, radius };
+  }
+
+  /** Computes exact perspective-correct tight camera framing for the current view angle & visible geometry. */
+  function computeTightFrame(scene, state, cssW, cssH, { fit = 'selection', margin = 0.08 } = {}) {
+    if (!scene || scene.mode !== '3d') return null;
+    const useSelection = fit !== 'all';
+    const hiddenParts = useSelection ? state.hiddenParts : null;
+    const explodeOffsets = state.explode?.on ? state.explodeOffsets : null;
+    const clip = useSelection ? sectionPlane(scene, state) : null;
+    const bounds = computeVisibleBounds(scene, { hiddenParts, explodeOffsets, clip }) || scene.bounds;
+    const upAxis = normUpAxis(state.upAxis);
+    const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
+    const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
+    const dirD = [sinY * cosP, -cosY * cosP, sinP];
+    const dir = displayToModel(dirD, upAxis);
+    const worldUp = displayToModel(Math.abs(dirD[2]) > 0.995 ? [-sinY, cosY, 0] : [0, 0, 1], upAxis);
+    const c0 = bounds.center;
+    const basis = lookAt(add3(c0, dir), c0, worldUp);
+    const R = basis.right, U = basis.up, F = dir; // F points from target toward eye
+
+    const G = explodeGroups(scene);
+    const pos = scene.positions;
+    const triCount = scene.triParts.length;
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity, minW = Infinity, maxW = -Infinity;
+    const samplePt = (px, py, pz) => {
+      const dx = px - c0[0], dy = py - c0[1], dz = pz - c0[2];
+      const u = dx * R[0] + dy * R[1] + dz * R[2];
+      const v = dx * U[0] + dy * U[1] + dz * U[2];
+      const w = dx * F[0] + dy * F[1] + dz * F[2];
+      if (u < minU) minU = u; if (u > maxU) maxU = u;
+      if (v < minV) minV = v; if (v > maxV) maxV = v;
+      if (w < minW) minW = w; if (w > maxW) maxW = w;
+    };
+    const forEachVisiblePt = (fn) => {
+      for (let t = 0; t < triCount; t++) {
+        if (hasHidden && hiddenParts.has(scene.triParts[t])) continue;
+        const g = G.ids[t];
+        const ox = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3] : 0;
+        const oy = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 1] : 0;
+        const oz = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 2] : 0;
+        const o = t * 9;
+        if (clip) {
+          const poly = clipTriByPlane(
+            [pos[o], pos[o + 1], pos[o + 2]],
+            [pos[o + 3], pos[o + 4], pos[o + 5]],
+            [pos[o + 6], pos[o + 7], pos[o + 8]],
+            clip.n, clip.d,
+          );
+          for (const p of poly) fn(p[0] + ox, p[1] + oy, p[2] + oz);
+        } else {
+          fn(pos[o] + ox, pos[o + 1] + oy, pos[o + 2] + oz);
+          fn(pos[o + 3] + ox, pos[o + 4] + oy, pos[o + 5] + oz);
+          fn(pos[o + 6] + ox, pos[o + 7] + oy, pos[o + 8] + oz);
+        }
+      }
+    };
+    forEachVisiblePt(samplePt);
+    if (!Number.isFinite(minU)) return { center: bounds.center, radius: bounds.radius };
+
+    const midU = (minU + maxU) / 2;
+    const midV = (minV + maxV) / 2;
+    const midW = (minW + maxW) / 2;
+    const center = [
+      c0[0] + R[0] * midU + U[0] * midV + F[0] * midW,
+      c0[1] + R[1] * midU + U[1] * midV + F[1] * midW,
+      c0[2] + R[2] * midU + U[2] * midV + F[2] * midW,
+    ];
+    const isHairline = isLineMode(state.renderMode);
+    const fov = isHairline ? (6 * Math.PI) / 180 : (34 * Math.PI) / 180;
+    const tanHalf = Math.tan(fov / 2);
+    const aspect = Math.max(0.2, cssW / Math.max(1, cssH));
+    const safeMargin = Math.max(0, Math.min(0.45, Number.isFinite(margin) ? margin : 0.08));
+    const fill = Math.max(0.1, 1 - 2 * safeMargin);
+    const halfDepth = Math.max(1e-4, (maxW - minW) / 2);
+
+    let reqDist = halfDepth * 1.15;
+    forEachVisiblePt((px, py, pz) => {
+      const dx = px - center[0], dy = py - center[1], dz = pz - center[2];
+      const u = Math.abs(dx * R[0] + dy * R[1] + dz * R[2]);
+      const v = Math.abs(dx * U[0] + dy * U[1] + dz * U[2]);
+      const w = dx * F[0] + dy * F[1] + dz * F[2];
+      const du = w + u / (fill * tanHalf * aspect);
+      const dv = w + v / (fill * tanHalf);
+      if (du > reqDist) reqDist = du;
+      if (dv > reqDist) reqDist = dv;
+    });
+    return {
+      center,
+      radius: bounds.radius,
+      customDist: Math.max(bounds.radius * 0.5, reqDist),
+      halfDepth,
+      bounds,
+    };
+  }
+
+  /** Picks a readable isometric camera angle for the visible geometry and current up-axis. */
+  function computeAutoView(scene, state) {
+    const upAxis = normUpAxis(state.upAxis);
+    const { u, v, w } = upFrame(upAxis);
+    const clip = sectionPlane(scene, state);
+    const explodeOffsets = state.explode?.on ? state.explodeOffsets : null;
+    const bounds = computeVisibleBounds(scene, { hiddenParts: state.hiddenParts, explodeOffsets, clip }) || scene.bounds;
+    const widthU = Math.max(1e-4, bounds.size[u]);
+    const depthV = Math.max(1e-4, bounds.size[v]);
+    const heightW = Math.max(1e-4, bounds.size[w]);
+    const footprint = Math.max(widthU, depthV);
+    const ratio = heightW / footprint;
+    const pitch = ratio < 0.32 ? 0.54 : ratio > 1.7 ? 0.30 : 0.40; // ~31° flat, ~23° balanced, ~17° tall
+
+    // Candidate 3/4 isometric corners; bias yaw slightly so the broader face is angled ~33° toward camera.
+    const baseYaw = widthU >= depthV ? 0.56 : 0.98;
+    const candidates = [baseYaw, Math.PI - baseYaw, -Math.PI + baseYaw, -baseYaw];
+    const G = explodeGroups(scene);
+    const pos = scene.positions;
+    const triCount = scene.triParts.length;
+    const hasHidden = Boolean(state.hiddenParts && state.hiddenParts.size > 0);
+    const step = Math.max(1, Math.floor(triCount / 2500));
+
+    let bestYaw = candidates[0], bestScore = -Infinity;
+    for (const yaw of candidates) {
+      const dirD = [Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+      const dir = displayToModel(dirD, upAxis);
+      let visArea = 0;
+      let featureScore = 0;
+      for (let t = 0; t < triCount; t += step) {
+        if (hasHidden && state.hiddenParts.has(scene.triParts[t])) continue;
+        const o = t * 9;
+        const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
+        if (clip && (clip.n[0] * ax + clip.n[1] * ay + clip.n[2] * az) > clip.d + 1e-6) continue;
+        const ux = pos[o + 3] - ax, uy = pos[o + 4] - ay, uz = pos[o + 5] - az;
+        const vx = pos[o + 6] - ax, vy = pos[o + 7] - ay, vz = pos[o + 8] - az;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const area = 0.5 * Math.hypot(nx, ny, nz);
+        if (area < 1e-10) continue;
+        const ndot = (nx * dir[0] + ny * dir[1] + nz * dir[2]) / (2 * area);
+        if (ndot > 0.05) {
+          visArea += area * ndot;
+          // Smaller triangles on front-facing surfaces indicate cutouts, bosses, fillets, and holes.
+          featureScore += ndot;
+        }
+      }
+      // If a section cut is active, strongly prefer viewing the exposed cut face!
+      const clipBonus = clip ? Math.max(0, dot3(clip.n, dir)) * Math.max(1, featureScore * 0.6) : 0;
+      // Gentle tie-breaker toward classic front-right iso (+0.56).
+      const classicBias = yaw === candidates[0] ? 1.02 : 1.0;
+      const score = (featureScore + visArea * 1e-4 + clipBonus) * classicBias;
+      if (score > bestScore) { bestScore = score; bestYaw = yaw; }
+    }
+    return { yaw: bestYaw, pitch };
   }
 
   function groupOffset(state, group) {
@@ -2252,6 +2525,165 @@
       gl_FragColor = vec4(0.08, 0.09, 0.115, alpha);
     }`;
 
+  // Exact 2-pass separable Euclidean Distance Transform for print-ready hairline & cartoon strokes.
+  const INK_EDT_X_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uInkTex;
+    uniform vec2 uTexel;
+    uniform float uMaxR;
+    void main() {
+      float bestD = 24.0;
+      vec3 bestCol = vec3(0.08, 0.09, 0.115);
+      for (int ix = -20; ix <= 20; ix++) {
+        float fx = abs(float(ix));
+        if (fx > uMaxR) continue;
+        vec3 c = texture2D(uInkTex, vUv + vec2(float(ix) * uTexel.x, 0.0)).rgb;
+        float cov = clamp((1.0 - min(c.r, min(c.g, c.b))) / 0.88, 0.0, 1.0);
+        if (cov > 0.08) {
+          float d = fx + (1.0 - cov) * 0.45;
+          if (d < bestD) {
+            bestD = d;
+            bestCol = cov > 0.15 ? clamp((c - vec3(1.0 - cov)) / cov, 0.0, 1.0) : vec3(0.08, 0.09, 0.115);
+          }
+        }
+      }
+      gl_FragColor = vec4(bestCol, clamp(bestD / 24.0, 0.0, 1.0));
+    }`;
+  const INK_EDT_Y_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uBaseTex;
+    uniform sampler2D uEdtXTex;
+    uniform vec2 uTexel;
+    uniform float uMaxR;
+    uniform float uRadius;
+    void main() {
+      vec3 base = texture2D(uBaseTex, vUv).rgb;
+      float bestD = 24.0;
+      vec3 bestCol = vec3(0.08, 0.09, 0.115);
+      for (int iy = -20; iy <= 20; iy++) {
+        float fy = abs(float(iy));
+        if (fy > uMaxR) continue;
+        vec4 s = texture2D(uEdtXTex, vUv + vec2(0.0, float(iy) * uTexel.y));
+        float dx = s.a * 24.0;
+        if (dx < 23.5) {
+          float d = length(vec2(dx, fy));
+          if (d < bestD) {
+            bestD = d;
+            bestCol = s.rgb;
+          }
+        }
+      }
+      float alpha = 1.0 - smoothstep(max(0.0, uRadius - 0.62), uRadius + 0.62, bestD);
+      gl_FragColor = vec4(mix(base, bestCol, alpha), 1.0);
+    }`;
+  // Outermost object-vs-background silhouette mask for Cartoon mode (strictly outer contour, ignoring internal occlusions).
+  const SILHOUETTE_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uHairTex;
+    uniform vec2 uTexel;
+    void main() {
+      float c = step(0.05, texture2D(uHairTex, vUv).a);
+      if (c < 0.5) discard;
+      float l = step(0.05, texture2D(uHairTex, vUv - vec2(uTexel.x, 0.0)).a);
+      float r = step(0.05, texture2D(uHairTex, vUv + vec2(uTexel.x, 0.0)).a);
+      float u = step(0.05, texture2D(uHairTex, vUv + vec2(0.0, uTexel.y)).a);
+      float d = step(0.05, texture2D(uHairTex, vUv - vec2(0.0, uTexel.y)).a);
+      if (l > 0.5 && r > 0.5 && u > 0.5 && d > 0.5) discard;
+      gl_FragColor = vec4(0.08, 0.09, 0.115, 1.0);
+    }`;
+  // FXAA 3.11 directional edge-span anti-aliasing for stairstep-free hairline & cartoon ink lines (especially shallow slopes).
+  const FXAA_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uSrcTex;
+    uniform vec2 uTexel;
+    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    void main() {
+      vec3 rgbM = texture2D(uSrcTex, vUv).rgb;
+      float lM  = luma(rgbM);
+      float lN  = luma(texture2D(uSrcTex, vUv + vec2( 0.0,  uTexel.y)).rgb);
+      float lS  = luma(texture2D(uSrcTex, vUv + vec2( 0.0, -uTexel.y)).rgb);
+      float lE  = luma(texture2D(uSrcTex, vUv + vec2( uTexel.x,  0.0)).rgb);
+      float lW  = luma(texture2D(uSrcTex, vUv + vec2(-uTexel.x,  0.0)).rgb);
+      float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
+      float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
+      float lRange = lMax - lMin;
+      if (lRange < max(0.0312, lMax * 0.0625)) {
+        gl_FragColor = vec4(rgbM, 1.0);
+        return;
+      }
+      float lNW = luma(texture2D(uSrcTex, vUv + vec2(-uTexel.x,  uTexel.y)).rgb);
+      float lNE = luma(texture2D(uSrcTex, vUv + vec2( uTexel.x,  uTexel.y)).rgb);
+      float lSW = luma(texture2D(uSrcTex, vUv + vec2(-uTexel.x, -uTexel.y)).rgb);
+      float lSE = luma(texture2D(uSrcTex, vUv + vec2( uTexel.x, -uTexel.y)).rgb);
+      float lNS = lN + lS;
+      float lEW = lE + lW;
+      float edgeH = abs(-2.0 * lW + (lNW + lSW)) + abs(-2.0 * lM + lNS) * 2.0 + abs(-2.0 * lE + (lNE + lSE));
+      float edgeV = abs(-2.0 * lN + (lNW + lNE)) + abs(-2.0 * lM + lEW) * 2.0 + abs(-2.0 * lS + (lSW + lSE));
+      bool isHoriz = edgeH >= edgeV;
+      float l1 = isHoriz ? lS : lW;
+      float l2 = isHoriz ? lN : lE;
+      float grad1 = abs(l1 - lM);
+      float grad2 = abs(l2 - lM);
+      bool is1Steep = grad1 >= grad2;
+      float gradScaled = 0.25 * max(grad1, grad2);
+      float stepLen = isHoriz ? uTexel.y : uTexel.x;
+      float lLocalAvg;
+      if (is1Steep) {
+        stepLen = -stepLen;
+        lLocalAvg = 0.5 * (l1 + lM);
+      } else {
+        lLocalAvg = 0.5 * (l2 + lM);
+      }
+      vec2 curUv = vUv;
+      if (isHoriz) curUv.y += stepLen * 0.5;
+      else curUv.x += stepLen * 0.5;
+      vec2 off = isHoriz ? vec2(uTexel.x, 0.0) : vec2(0.0, uTexel.y);
+      vec2 uv1 = curUv - off;
+      vec2 uv2 = curUv + off;
+      float lEnd1 = luma(texture2D(uSrcTex, uv1).rgb) - lLocalAvg;
+      float lEnd2 = luma(texture2D(uSrcTex, uv2).rgb) - lLocalAvg;
+      bool done1 = abs(lEnd1) >= gradScaled;
+      bool done2 = abs(lEnd2) >= gradScaled;
+      if (!done1) uv1 -= off;
+      if (!done2) uv2 += off;
+      for (int i = 0; i < 12; i++) {
+        if (done1 && done2) break;
+        float mult = i < 4 ? 1.0 : (i < 8 ? 1.5 : 2.0);
+        if (!done1) {
+          lEnd1 = luma(texture2D(uSrcTex, uv1).rgb) - lLocalAvg;
+          done1 = abs(lEnd1) >= gradScaled;
+          if (!done1) uv1 -= off * mult;
+        }
+        if (!done2) {
+          lEnd2 = luma(texture2D(uSrcTex, uv2).rgb) - lLocalAvg;
+          done2 = abs(lEnd2) >= gradScaled;
+          if (!done2) uv2 += off * mult;
+        }
+      }
+      float dist1 = isHoriz ? (vUv.x - uv1.x) : (vUv.y - uv1.y);
+      float dist2 = isHoriz ? (uv2.x - vUv.x) : (uv2.y - vUv.y);
+      bool dir1 = dist1 < dist2;
+      float distFinal = min(dist1, dist2);
+      float span = max(1e-5, dist1 + dist2);
+      float pxOff = -distFinal / span + 0.5;
+      bool lMSmaller = lM < lLocalAvg;
+      bool correctVar = ((dir1 ? lEnd1 : lEnd2) < 0.0) != lMSmaller;
+      float finalOff = correctVar ? pxOff : 0.0;
+      float lAvg = (1.0 / 12.0) * (2.0 * (lNS + lEW) + lNW + lNE + lSW + lSE);
+      float sub1 = clamp(abs(lAvg - lM) / lRange, 0.0, 1.0);
+      float sub2 = (-2.0 * sub1 + 3.0) * sub1 * sub1;
+      float subOff = sub2 * sub2 * 0.55;
+      finalOff = max(finalOff, subOff);
+      vec2 finalUv = vUv;
+      if (isHoriz) finalUv.y += finalOff * stepLen;
+      else finalUv.x += finalOff * stepLen;
+      gl_FragColor = vec4(texture2D(uSrcTex, finalUv).rgb, 1.0);
+    }`;
+
   // Section shaders need fwidth: core in GLSL ES 3.00 (WebGL2), an extension on WebGL1.
   function sectionShaderSources(gl, isGl2) {
     if (isGl2) {
@@ -2730,7 +3162,7 @@
     }`;
 
   const WGSL_HAIR_EDGE = `
-    struct EdgeU { stepPx: f32, _p0: f32, _p1: f32, _p2: f32 };
+    struct EdgeU { stepPx: f32, isCartoon: f32, outerR: f32, _p2: f32 };
     @group(0) @binding(0) var<uniform> u: EdgeU;
     @group(0) @binding(1) var hairTex: texture_2d<f32>;
     struct VOut { @builtin(position) pos: vec4<f32> };
@@ -2753,7 +3185,27 @@
       let p = vec2<i32>(i.pos.xy);
       let s = max(1, i32(u.stepPx + 0.5));
       let c = sampleG(p, lim);
-      if (c.a < 0.05) { discard; }
+      var outerAlpha = 0.0;
+      if (u.isCartoon > 0.5) {
+        let rMax = max(2, min(8, i32(ceil(u.outerR + 0.5))));
+        var minDist = 99.0;
+        let inObj = c.a >= 0.05;
+        for (var oy = -8; oy <= 8; oy++) {
+          if (abs(oy) > rMax) { continue; }
+          for (var ox = -8; ox <= 8; ox++) {
+            if (abs(ox) > rMax) { continue; }
+            let n = sampleG(p + vec2<i32>(ox, oy), lim);
+            if ((n.a >= 0.05) != inObj) {
+              minDist = min(minDist, length(vec2<f32>(f32(ox), f32(oy))));
+            }
+          }
+        }
+        outerAlpha = 1.0 - smoothstep(max(0.0, u.outerR - 0.65), u.outerR + 0.65, minDist);
+      }
+      if (c.a < 0.05) {
+        if (outerAlpha < 0.01) { discard; }
+        return vec4<f32>(0.08, 0.09, 0.115, outerAlpha * 0.96);
+      }
       let l = sampleG(p - vec2<i32>(s, 0), lim);
       let r = sampleG(p + vec2<i32>(s, 0), lim);
       let u0 = sampleG(p - vec2<i32>(0, s), lim);
@@ -2771,7 +3223,8 @@
       let normEdge = smoothstep(0.32, 0.58, nDiff);
       let idDiff = max(select(0.0, abs(c.a - r.a), r.a > 0.05 && abs(c.b - r.b) > 0.006), select(0.0, abs(c.a - d0.a), d0.a > 0.05 && abs(c.b - d0.b) > 0.006));
       let idEdge = step(0.025, idDiff);
-      let alpha = max(max(sil * 0.94, depthEdge * 0.90), max(normEdge * 0.80, idEdge * 0.65));
+      let innerAlpha = max(max(sil * 0.94, depthEdge * 0.90), max(normEdge * 0.80, idEdge * 0.65));
+      let alpha = max(innerAlpha, outerAlpha * 0.96);
       if (alpha < 0.01) { discard; }
       return vec4<f32>(0.08, 0.09, 0.115, alpha);
     }`;
@@ -3121,7 +3574,8 @@
       }
       const clip = sectionPlane(scene, state);
       const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
-      const isHairline = modeIdx === 4;
+      const isCartoon = modeIdx === 5;
+      const isHairline = modeIdx === 4 || isCartoon;
       const lightVal = isHairline ? 2 : (light ? 1 : 0);
 
       bgData[0] = lightVal;
@@ -3191,6 +3645,8 @@
         hairData.set(clip ? [clip.n[0], clip.n[1], clip.n[2], clip.d] : [0, 0, 0, 0], 36);
         device.queue.writeBuffer(hairU, 0, hairData);
         hairEdgeData[0] = Math.max(1, Math.round(dpr * 0.65));
+        hairEdgeData[1] = isCartoon ? 1 : 0;
+        hairEdgeData[2] = isCartoon ? Math.max(2.8, Math.min(8.0, 3.2 * dpr)) : 0;
         device.queue.writeBuffer(hairEdgeU, 0, hairEdgeData);
         const hPass = enc.beginRenderPass({
           colorAttachments: [{ view: hairTex.createView(), clearValue: { r: 0.5, g: 0.5, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
@@ -3318,7 +3774,7 @@
     const api = gl2 ? 'WebGL2' : 'WebGL';
     const backend = /vulkan/i.test(rawRenderer) ? `${api} · Vulkan` : api;
 
-    let bgProg, floorProg, meshProg, decalProg, edgeProg, hairGbufProg = null, hairEdgeProg = null;
+    let bgProg, floorProg, meshProg, decalProg, edgeProg, hairGbufProg = null, hairEdgeProg = null, inkEdtXProg = null, inkEdtYProg = null, silhouetteProg = null, fxaaProg = null;
     try {
       bgProg = compileProgram(gl, BG_VS, BG_FS);
       floorProg = compileProgram(gl, FLOOR_VS, FLOOR_FS);
@@ -3331,6 +3787,10 @@
     try {
       hairGbufProg = compileProgram(gl, HAIR_GBUF_VS, HAIR_GBUF_FS);
       hairEdgeProg = compileProgram(gl, BG_VS, HAIR_EDGE_FS);
+      inkEdtXProg = compileProgram(gl, BG_VS, INK_EDT_X_FS);
+      inkEdtYProg = compileProgram(gl, BG_VS, INK_EDT_Y_FS);
+      silhouetteProg = compileProgram(gl, BG_VS, SILHOUETTE_FS);
+      fxaaProg = compileProgram(gl, BG_VS, FXAA_FS);
     } catch (err) {
       console.warn('CAD hairline shader unavailable:', err?.message || err);
     }
@@ -3354,7 +3814,34 @@
     const hairFbo = gl.createFramebuffer();
     const hairTex = gl.createTexture();
     const hairDepth = gl.createRenderbuffer();
-    let hairW = 0, hairH = 0;
+    const inkTmpFbo = gl.createFramebuffer();
+    const inkBaseTex = gl.createTexture();
+    const inkRawTex = gl.createTexture();
+    const inkTmpTex = gl.createTexture();
+    const inkAaTex = gl.createTexture();
+    let hairW = 0, hairH = 0, inkW = 0, inkH = 0;
+    const initTex2D = (unit, tex, pw, ph, fmt = gl.RGBA, filter = gl.NEAREST) => {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, pw, ph, 0, fmt, gl.UNSIGNED_BYTE, null);
+    };
+    const ensureInkTargets = (pw, ph) => {
+      if (inkW === pw && inkH === ph) return;
+      inkW = pw; inkH = ph;
+      // Default framebuffer has alpha:false (gl.RGB), so copyTexSubImage2D targets must use gl.RGB.
+      initTex2D(gl.TEXTURE3, inkBaseTex, pw, ph, gl.RGB, gl.NEAREST);
+      initTex2D(gl.TEXTURE3, inkRawTex, pw, ph, gl.RGB, gl.NEAREST);
+      initTex2D(gl.TEXTURE3, inkTmpTex, pw, ph, gl.RGBA, gl.NEAREST);
+      initTex2D(gl.TEXTURE3, inkAaTex, pw, ph, gl.RGB, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, inkTmpFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, inkTmpTex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE0);
+    };
     const ensureHairTarget = (pw, ph) => {
       if (hairW === pw && hairH === ph) return;
       hairW = pw; hairH = ph;
@@ -3524,21 +4011,29 @@
       gl.uniform1f(gl.getUniformLocation(prog, 'uExplodeOn'), on ? 1 : 0);
     };
 
-    function render(scene, state, cssW, cssH, dpr, light) {
+    function render(scene, state, cssW, cssH, dpr, light, tile = null) {
       const pw = Math.max(1, Math.round(cssW * dpr));
       const ph = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
       gl.viewport(0, 0, pw, ph);
 
-      const cam = computeCamera(scene, state, cssW, cssH);
+      const cam = computeCamera(scene, state, cssW, cssH, tile);
       const buf = uploadScene(scene);
       syncDynamicBuffers(buf, state);
       const explodeOn = syncOffsets(buf, state);
       const clip = caps.section ? sectionPlane(scene, state) : null;
       const clipVec = clip ? [clip.n[0], clip.n[1], clip.n[2], clip.d] : [0, 0, 0, 0];
       const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
-      const isHairline = modeIdx === 4;
+      const isCartoon = modeIdx === 5;
+      const isHairline = modeIdx === 4 || isCartoon;
       const lightVal = isHairline ? 2 : (light ? 1 : 0);
+      const fullMinDim = tile ? Math.min(tile.fullW, tile.fullH) : Math.min(pw, ph);
+      const resScale = Math.max(1, fullMinDim / 1000);
+      const requestedLineW = Number.isFinite(state.hairlineWidth) && state.hairlineWidth > 0 ? state.hairlineWidth : null;
+      const effectiveLinePx = isHairline
+        ? (requestedLineW != null ? requestedLineW * resScale : (fullMinDim > 1100 ? resScale : 1))
+        : 1;
+      const dilateInk = Boolean(isHairline && effectiveLinePx > 1.08 && inkEdtXProg && inkEdtYProg);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, offsetTexture);
       gl.activeTexture(gl.TEXTURE0);
@@ -3563,7 +4058,7 @@
         return loc;
       };
 
-      const R = Math.max(1e-4, scene.bounds.radius);
+      const R = Math.max(1e-4, state.frame?.radius || scene.bounds.radius);
       const runHairline = isHairline && hairGbufProg && hairEdgeProg && buf.triVertCount > 0;
       if (runHairline) {
         ensureHairTarget(pw, ph);
@@ -3772,6 +4267,18 @@
         gl.disable(gl.POLYGON_OFFSET_FILL);
       }
 
+      // When hairline stroke thickening is active, snapshot the shaded base mesh and render
+      // Passes 3c + 4 onto a clean white color buffer while preserving depth + stencil buffers.
+      if (dilateInk) {
+        ensureInkTargets(pw, ph);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkBaseTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.clearColor(1, 1, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+
       // Pass 3c: Hairline screen-space silhouette, depth & crease ink pass
       if (runHairline) {
         gl.disable(gl.DEPTH_TEST);
@@ -3820,6 +4327,112 @@
         if (egroup >= 0) gl.disableVertexAttribArray(egroup);
       }
 
+      const runEdtComposite = (radius) => {
+        const clampedR = Math.min(19.0, Math.max(0.35, radius));
+        const maxR = Math.min(20, Math.ceil(clampedR + 1));
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthMask(false);
+
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkRawTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+
+        // Horizontal EDT pass -> inkTmpFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, inkTmpFbo);
+        gl.viewport(0, 0, pw, ph);
+        gl.useProgram(inkEdtXProg);
+        gl.uniform1i(gl.getUniformLocation(inkEdtXProg, 'uInkTex'), 3);
+        gl.uniform2f(gl.getUniformLocation(inkEdtXProg, 'uTexel'), 1 / pw, 1 / ph);
+        gl.uniform1f(gl.getUniformLocation(inkEdtXProg, 'uMaxR'), maxR);
+        const ixLoc = gl.getAttribLocation(inkEdtXProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(ixLoc);
+        gl.vertexAttribPointer(ixLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(ixLoc);
+
+        // Vertical EDT + composite over inkBaseTex -> default framebuffer
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, pw, ph);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, inkBaseTex);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkTmpTex);
+        gl.useProgram(inkEdtYProg);
+        gl.uniform1i(gl.getUniformLocation(inkEdtYProg, 'uBaseTex'), 2);
+        gl.uniform1i(gl.getUniformLocation(inkEdtYProg, 'uEdtXTex'), 3);
+        gl.uniform2f(gl.getUniformLocation(inkEdtYProg, 'uTexel'), 1 / pw, 1 / ph);
+        gl.uniform1f(gl.getUniformLocation(inkEdtYProg, 'uMaxR'), maxR);
+        gl.uniform1f(gl.getUniformLocation(inkEdtYProg, 'uRadius'), clampedR);
+        const iyLoc = gl.getAttribLocation(inkEdtYProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(iyLoc);
+        gl.vertexAttribPointer(iyLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(iyLoc);
+      };
+
+      // Pass 4b: Exact 2-pass Euclidean circular ink dilation for print-weight hairline lines
+      if (dilateInk) {
+        runEdtComposite((effectiveLinePx - 0.5) * 0.55);
+      }
+
+      // Pass 4c: Cartoon mode bold outermost contour around all visible objects against the background
+      if (isCartoon && runHairline && silhouetteProg && inkEdtXProg && inkEdtYProg) {
+        ensureInkTargets(pw, ph);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthMask(false);
+
+        // Snapshot current hairline result as base, then extract outermost silhouette onto clean white
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkBaseTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+        gl.clearColor(1, 1, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, hairTex);
+        gl.useProgram(silhouetteProg);
+        gl.uniform1i(gl.getUniformLocation(silhouetteProg, 'uHairTex'), 2);
+        gl.uniform2f(gl.getUniformLocation(silhouetteProg, 'uTexel'), 1 / pw, 1 / ph);
+        const silLoc = gl.getAttribLocation(silhouetteProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(silLoc);
+        gl.vertexAttribPointer(silLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(silLoc);
+
+        const outerLinePx = Math.max(effectiveLinePx * 3.6, 3.8 * resScale);
+        runEdtComposite((outerLinePx - 0.5) * 0.55);
+      }
+
+      // Pass 4d: FXAA 3.11 directional edge-span anti-aliasing for stairstep-free hairline & cartoon lines
+      if (isHairline && fxaaProg) {
+        ensureInkTargets(pw, ph);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthMask(false);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkAaTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+        gl.useProgram(fxaaProg);
+        gl.uniform1i(gl.getUniformLocation(fxaaProg, 'uSrcTex'), 3);
+        gl.uniform2f(gl.getUniformLocation(fxaaProg, 'uTexel'), 1 / pw, 1 / ph);
+        const fxLoc = gl.getAttribLocation(fxaaProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(fxLoc);
+        gl.vertexAttribPointer(fxLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(fxLoc);
+      }
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
       return cam;
@@ -3830,13 +4443,18 @@
         for (const b of Object.values(meshBuffers)) if (b instanceof WebGLBuffer) gl.deleteBuffer(b);
       }
       for (const b of [bgBuf, floorBuf, paintBuf, decalPosBuf, decalNormBuf, decalAoBuf, decalColBuf, decalGroupBuf]) gl.deleteBuffer(b);
-      for (const p of [bgProg, floorProg, meshProg, meshSectionProg, decalProg, edgeProg, hairGbufProg, hairEdgeProg]) if (p) gl.deleteProgram(p);
+      for (const p of [bgProg, floorProg, meshProg, meshSectionProg, decalProg, edgeProg, hairGbufProg, hairEdgeProg, inkEdtXProg, inkEdtYProg, silhouetteProg, fxaaProg]) if (p) gl.deleteProgram(p);
       gl.deleteTexture(partTexture);
       gl.deleteTexture(offsetTexture);
       gl.deleteTexture(shadowTexture);
       gl.deleteTexture(hairTex);
       gl.deleteRenderbuffer(hairDepth);
       gl.deleteFramebuffer(hairFbo);
+      gl.deleteTexture(inkBaseTex);
+      gl.deleteTexture(inkRawTex);
+      gl.deleteTexture(inkTmpTex);
+      gl.deleteTexture(inkAaTex);
+      gl.deleteFramebuffer(inkTmpFbo);
     }
 
     return { render, dispose, backend, caps, isWebGPU: false };
@@ -5674,7 +6292,11 @@
     selActions.append(attachViewBtn, askBtn, clearBtn);
 
     stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions);
+    root.tabIndex = -1;
+    root.style.outline = 'none';
     root.append(stage);
+    root.addEventListener('pointerdown', () => { activeKeyboardViewport = root; }, true);
+    root.addEventListener('focusin', () => { activeKeyboardViewport = root; });
 
     const state = {
       yaw: PRESET_VIEWS.iso.yaw,
@@ -5701,6 +6323,7 @@
       decalVersion: 0,
       filledFaces: [],
       undoStack: [],
+      redoStack: [],
       measurements: [],
       measurePickA: null,
       measureUnit: 'mm',
@@ -5754,14 +6377,73 @@
       }
     };
 
-    const pushUndo = () => {
-      if (!state.fillPaint) return;
-      state.undoStack.push({
-        fillPaint: new Float32Array(state.fillPaint),
+    const captureUndoSnapshot = (reuseList = state.undoStack) => {
+      const prev = reuseList[reuseList.length - 1];
+      const fillPaint = state.fillPaint
+        ? (prev && prev.paintVersion === state.paintVersion && prev.fillPaint ? prev.fillPaint : new Float32Array(state.fillPaint))
+        : null;
+      return {
+        fillPaint,
+        paintVersion: state.paintVersion,
         brushStrokes: state.brushStrokes.slice(),
         filledFaces: state.filledFaces.slice(),
-      });
-      if (state.undoStack.length > 25) state.undoStack.shift();
+        measurements: state.measurements.slice(),
+        measurePickA: state.measurePickA,
+        regions: state.regions.map((r) => ({ ...r })),
+        hiddenParts: new Set(state.hiddenParts),
+      };
+    };
+
+    const pushUndo = () => {
+      state.undoStack.push(captureUndoSnapshot(state.undoStack));
+      if (state.undoStack.length > 40) state.undoStack.shift();
+      state.redoStack.length = 0;
+    };
+
+    const applyUndoSnapshot = (snap) => {
+      if (!snap) return;
+      if (state.fillPaint && snap.fillPaint) {
+        if (state.fillPaint.length === snap.fillPaint.length) state.fillPaint.set(snap.fillPaint);
+        else state.fillPaint = new Float32Array(snap.fillPaint);
+      }
+      state.brushStrokes = snap.brushStrokes.slice();
+      state.filledFaces = snap.filledFaces.slice();
+      state.measurements = snap.measurements.slice();
+      state.measurePickA = snap.measurePickA;
+      state.regions = snap.regions.map((r) => ({ ...r }));
+      state.hiddenParts = new Set(snap.hiddenParts);
+      state.paintVersion += 1;
+      state.decalVersion += 1;
+      fillHover = null;
+      state.fillPreview = null;
+      syncPartVisibilityUi();
+      syncSelectionUi();
+      buildToolDrawer();
+      schedule();
+    };
+
+    const performUndo = () => {
+      if (!state.undoStack.length) {
+        if (state.measurePickA) {
+          state.measurePickA = null;
+          buildToolDrawer();
+          schedule();
+          return true;
+        }
+        return false;
+      }
+      state.redoStack.push(captureUndoSnapshot(state.redoStack));
+      if (state.redoStack.length > 40) state.redoStack.shift();
+      applyUndoSnapshot(state.undoStack.pop());
+      return true;
+    };
+
+    const performRedo = () => {
+      if (!state.redoStack.length) return false;
+      state.undoStack.push(captureUndoSnapshot(state.undoStack));
+      if (state.undoStack.length > 40) state.undoStack.shift();
+      applyUndoSnapshot(state.redoStack.pop());
+      return true;
     };
 
     const hasAnnotations = () => state.brushStrokes.length > 0 || state.filledFaces.length > 0 || state.measurements.length > 0;
@@ -5801,8 +6483,8 @@
     const explodeChanged = () => {
       state.explodeVersion += 1;
       const o = state.explodeOffsets;
-      state.frame = o ? explodedFrame(scene, o) : null;
-      state.explodeShadows = o ? explodedShadows(scene, o, state.upAxis) : null;
+      state.frame = o ? explodedFrame(scene, o, state.hiddenParts) : null;
+      state.explodeShadows = o ? explodedShadows(scene, o, state.upAxis, state.hiddenParts) : null;
     };
 
     const draw = () => {
@@ -5850,7 +6532,7 @@
         if (glRenderer) {
           updateFillPreview(rect, w, h);
           lastCam = glRenderer.render(scene, state, w, h, dpr, light);
-          gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || state.renderMode === 'hairline', hoverAxis, hoverHit, hoverFeature });
+          gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || isLineMode(state.renderMode), hoverAxis, hoverHit, hoverFeature });
           overlay.hidden = false;
         } else {
           status.hidden = false;
@@ -5966,7 +6648,9 @@
       const deg = (r) => `${Math.round((r * 180) / Math.PI)}°`;
       const displayUnit = state.measureUnit || scene.unit || 'mm';
       const section = state.section.on
-        ? `${state.section.axis.toUpperCase()} = ${formatNum(state.section.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}, ${state.section.sign > 0 ? '+' : '−'}${state.section.axis.toUpperCase()} side removed`
+        ? (state.section.plane
+          ? `plane [${state.section.plane.n.map((v) => formatNum(v, 3)).join(', ')}] = ${formatNum(state.section.plane.d * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}`
+          : `${state.section.axis.toUpperCase()} = ${formatNum(state.section.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}, ${state.section.sign > 0 ? '+' : '−'}${state.section.axis.toUpperCase()} side removed`)
         : '';
       const exploded = state.explode.on ? `along ${state.explode.axis.toUpperCase()} at ${Math.round(state.explode.amount * 100)}%` : '';
       const view = scene.mode === '3d'
@@ -6020,29 +6704,161 @@
       };
     };
 
-    const captureView = async (reqW = 1280, reqH = 800) => {
+    const cropCanvasToContent = (srcCanvas, { padPx = 8, tolerance = 14 } = {}) => {
+      const w = srcCanvas.width, h = srcCanvas.height;
+      const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(0, 0, w, h).data;
+      // Sample all 4 corners to infer the backdrop color cleanly (handles light, dark, and subtle studio gradients).
+      const corners = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + (w - 1)) * 4];
+      const bgR = Math.round(corners.reduce((s, i) => s + data[i], 0) / 4);
+      const bgG = Math.round(corners.reduce((s, i) => s + data[i + 1], 0) / 4);
+      const bgB = Math.round(corners.reduce((s, i) => s + data[i + 2], 0) / 4);
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        const row = y * w * 4;
+        for (let x = 0; x < w; x++) {
+          const i = row + x * 4;
+          if (Math.abs(data[i] - bgR) > tolerance || Math.abs(data[i + 1] - bgG) > tolerance || Math.abs(data[i + 2] - bgB) > tolerance) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return { canvas: srcCanvas, cropped: false, contentBounds: null };
+      const pad = Math.max(0, Math.round(padPx));
+      const x0 = Math.max(0, minX - pad);
+      const y0 = Math.max(0, minY - pad);
+      const x1 = Math.min(w - 1, maxX + pad);
+      const y1 = Math.min(h - 1, maxY + pad);
+      const cw = Math.max(1, x1 - x0 + 1);
+      const ch = Math.max(1, y1 - y0 + 1);
+      const croppedCanvas = document.createElement('canvas');
+      croppedCanvas.width = cw;
+      croppedCanvas.height = ch;
+      croppedCanvas.getContext('2d').drawImage(srcCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
+      return {
+        canvas: croppedCanvas,
+        cropped: true,
+        contentBounds: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
+      };
+    };
+
+    const captureView = async (reqW = 1280, reqH = 800, options = {}) => {
       if (!scene) return null;
-      const w = Math.max(160, Math.min(4096, Math.round(Number(reqW) || 1280)));
-      const h = Math.max(120, Math.min(4096, Math.round(Number(reqH) || 800)));
-      const out = document.createElement('canvas');
+      const MAX_DIM = 8192;
+      const MAX_SINGLE_TILE = 4096;
+      const TILE_SIZE = 2048;
+      const w = Math.max(160, Math.min(MAX_DIM, Math.round(Number(reqW) || 1280)));
+      const h = Math.max(120, Math.min(MAX_DIM, Math.round(Number(reqH) || 800)));
+      const scale = Number.isFinite(options.scale) ? Math.max(1, Math.min(4, Number(options.scale))) : 1;
+      const noOverlay = Boolean(options.noOverlay);
+      const cropToContent = Boolean(options.cropToContent);
+      const lineWidth = Number.isFinite(options.lineWidth) && options.lineWidth > 0 ? Number(options.lineWidth) : null;
+      const fitMode = options.fit === 'all' || options.fit === 'selection' ? options.fit : null;
+      const margin = Number.isFinite(options.margin) ? Math.max(0, Math.min(0.45, Number(options.margin))) : null;
+      const zoomOverride = Number.isFinite(options.zoom) && options.zoom > 0 ? Number(options.zoom) : null;
+
+      let out = document.createElement('canvas');
       out.width = w; out.height = h;
       const ctx = out.getContext('2d');
+      let frameInfo = null;
       if (scene.mode === '3d') {
         const tmpGl = document.createElement('canvas');
-        const tmpOv = document.createElement('canvas');
         const renderer = createWebGLRenderer(tmpGl);
         if (renderer) {
-          const snapState = { ...state, dragging: false, tool: 'orbit', measurePickA: null, panel: null };
-          const cam = renderer.render(scene, snapState, w, h, 1, isLight());
-          draw3DOverlay(tmpOv, scene, snapState, cam, w, h, 1, { light: isLight() || snapState.renderMode === 'hairline' });
-          ctx.drawImage(tmpGl, 0, 0);
-          ctx.drawImage(tmpOv, 0, 0);
+          const snapState = {
+            ...state,
+            dragging: false,
+            tool: 'orbit',
+            measurePickA: null,
+            panel: null,
+            ...(zoomOverride != null ? { zoom: zoomOverride } : {}),
+            ...(lineWidth != null ? { hairlineWidth: lineWidth } : {}),
+          };
+          if (fitMode || margin != null) {
+            const tight = computeTightFrame(scene, snapState, w, h, { fit: fitMode || 'selection', margin: margin ?? 0.08 });
+            if (tight) {
+              snapState.frame = tight;
+              frameInfo = tight;
+            }
+          }
+          // Auto 2x supersampling (SSAA) for crisp anti-aliased hairline & cartoon stills up to 2048px when --scale isn't overridden.
+          const renderScale = (scale === 1 && isLineMode(snapState.renderMode) && Math.max(w, h) <= 2048) ? 2 : scale;
+          const rw = Math.min(MAX_DIM * 2, Math.round(w * renderScale));
+          const rh = Math.min(MAX_DIM * 2, Math.round(h * renderScale));
+          const needsTiling = rw > MAX_SINGLE_TILE || rh > MAX_SINGLE_TILE;
+          let fullCanvas = out;
+          let fullCtx = ctx;
+          if (renderScale > 1) {
+            fullCanvas = document.createElement('canvas');
+            fullCanvas.width = rw;
+            fullCanvas.height = rh;
+            fullCtx = fullCanvas.getContext('2d');
+          }
+          let cam = null;
+          if (!needsTiling) {
+            cam = renderer.render(scene, snapState, rw, rh, 1, isLight());
+            fullCtx.drawImage(tmpGl, 0, 0, rw, rh);
+          } else {
+            // Render in overlapped tiles so sizes > 4096px or high --scale work cleanly without WebGL limits or seams.
+            const resK = Math.max(1, Math.min(rw, rh) / 1000);
+            const effLine = isLineMode(snapState.renderMode) ? ((lineWidth || 1) * resK) : 1;
+            const maxLine = snapState.renderMode === 'cartoon' ? Math.max(effLine * 3.6, 3.8 * resK) : effLine;
+            const pad = Math.min(96, Math.ceil(maxLine) + 14);
+            cam = computeCamera(scene, snapState, rw, rh);
+            for (let ty = 0; ty < rh; ty += TILE_SIZE) {
+              const th = Math.min(TILE_SIZE, rh - ty);
+              for (let tx = 0; tx < rw; tx += TILE_SIZE) {
+                const tw = Math.min(TILE_SIZE, rw - tx);
+                const px0 = Math.max(0, tx - pad);
+                const py0 = Math.max(0, ty - pad);
+                const px1 = Math.min(rw, tx + tw + pad);
+                const py1 = Math.min(rh, ty + th + pad);
+                const pw = px1 - px0;
+                const ph = py1 - py0;
+                renderer.render(scene, snapState, pw, ph, 1, isLight(), { x: px0, y: py0, w: pw, h: ph, fullW: rw, fullH: rh });
+                fullCtx.drawImage(tmpGl, tx - px0, ty - py0, tw, th, tx, ty, tw, th);
+              }
+            }
+          }
+          if (renderScale > 1) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(fullCanvas, 0, 0, rw, rh, 0, 0, w, h);
+          }
+          if (!noOverlay) {
+            const tmpOv = document.createElement('canvas');
+            const ovCam = renderScale > 1 || needsTiling ? computeCamera(scene, snapState, w, h) : cam;
+            draw3DOverlay(tmpOv, scene, snapState, ovCam, w, h, 1, { light: isLight() || isLineMode(snapState.renderMode) });
+            ctx.drawImage(tmpOv, 0, 0);
+          }
           renderer.dispose();
         }
       } else {
-        render2DScene(out, scene, { ...state, dragging: false }, w, h, 1, { light: isLight(), previewImg, isCapture: true });
+        const snap2D = { ...state, dragging: false, ...(zoomOverride != null ? { zoom: zoomOverride } : {}) };
+        if (noOverlay) render2DStatic(out, scene, snap2D, w, h, 1, { light: isLight(), previewImg });
+        else render2DScene(out, scene, snap2D, w, h, 1, { light: isLight(), previewImg, isCapture: true });
       }
-      return { dataUrl: out.toDataURL('image/png'), width: w, height: h, cad: metadata() };
+      let cropped = false;
+      let contentBounds = null;
+      if (cropToContent) {
+        const defaultPad = margin === 0 ? 0 : Math.min(18, Math.max(4, Math.round(Math.min(out.width, out.height) * 0.012)));
+        const res = cropCanvasToContent(out, { padPx: Number.isFinite(options.cropPad) ? options.cropPad : defaultPad });
+        out = res.canvas;
+        cropped = res.cropped;
+        contentBounds = res.contentBounds;
+      }
+      return {
+        dataUrl: out.toDataURL('image/png'),
+        width: out.width,
+        height: out.height,
+        cropped,
+        contentBounds,
+        frameBounds: frameInfo?.bounds || null,
+        cad: metadata(),
+      };
     };
 
     const hudBtn = (iconSvg, title, onClick) => {
@@ -6109,7 +6925,7 @@
       anim = null;
       if (scene && state.explode.on) {
         explodeAnim = null;
-        state.explodeOffsets = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis);
+        state.explodeOffsets = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis, state.hiddenParts);
         explodeChanged();
       }
       syncViewButtons();
@@ -6119,24 +6935,37 @@
 
     const setSectionAxis = (axis) => {
       const a = AXIS_INDEX[axis];
+      state.section.plane = null;
       state.section.axis = axis;
-      state.section.offset = scene.bounds.center[a];
+      const visBounds = computeVisibleBounds(scene, { hiddenParts: state.hiddenParts }) || scene.bounds;
+      state.section.offset = visBounds.center[a];
       state.section.sign = cameraDir()[a] >= 0 ? 1 : -1; // cut away the half facing the camera
     };
 
     const setSection = (on, opts = {}) => {
       if (!scene || scene.mode !== '3d') return;
-      if (on && !state.section.ready) {
-        const stack = AXIS_INDEX[autoExplodeAxis(scene)];
+      if (on && !state.section.ready && !opts.plane) {
+        const stack = AXIS_INDEX[autoExplodeAxis(scene, state.hiddenParts)];
         const dir = cameraDir();
         const others = [0, 1, 2].filter((a) => a !== stack);
         setSectionAxis('xyz'[Math.abs(dir[others[0]]) >= Math.abs(dir[others[1]]) ? others[0] : others[1]]);
         state.section.ready = true;
       }
-      if (opts.axis) setSectionAxis(opts.axis);
-      if (Number.isFinite(opts.offset)) state.section.offset = opts.offset;
-      if (opts.sign) state.section.sign = opts.sign < 0 ? -1 : 1;
+      if (opts.plane && Array.isArray(opts.plane.n) && opts.plane.n.length === 3) {
+        const n = norm3(opts.plane.n);
+        const absN = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])];
+        state.section.axis = absN[0] >= absN[1] && absN[0] >= absN[2] ? 'x' : absN[1] >= absN[2] ? 'y' : 'z';
+        state.section.plane = { n, d: Number(opts.plane.d) || 0 };
+        state.section.offset = Number(opts.plane.d) || 0;
+        state.section.sign = 1;
+        state.section.ready = true;
+      } else {
+        if (opts.axis) setSectionAxis(opts.axis);
+        if (Number.isFinite(opts.offset)) state.section.offset = opts.offset;
+        if (opts.sign) state.section.sign = opts.sign < 0 ? -1 : 1;
+      }
       state.section.on = !!on;
+      if (!on) state.section.plane = null;
       if (!on && state.panel === 'section') state.panel = null;
       syncViewButtons();
       buildToolDrawer();
@@ -6158,13 +6987,13 @@
     const setExplode = (on, opts = {}) => {
       if (!scene || scene.mode !== '3d') return;
       if (opts.axis) state.explode.axis = opts.axis;
-      if (!state.explode.axis) state.explode.axis = autoExplodeAxis(scene);
+      if (!state.explode.axis || opts.recomputeAxis) state.explode.axis = autoExplodeAxis(scene, state.hiddenParts);
       if (Number.isFinite(opts.amount)) state.explode.amount = Math.max(0, Math.min(1.5, opts.amount));
       const G = explodeGroups(scene);
       const current = state.explodeOffsets ? new Float32Array(state.explodeOffsets) : new Float32Array(G.count * 3);
       state.explode.on = !!on;
       if (on) {
-        const to = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis);
+        const to = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis, state.hiddenParts);
         if (opts.instant) {
           explodeAnim = null;
           state.explodeOffsets = to;
@@ -6263,7 +7092,7 @@
         const modeGrid = el('div', 'cad-drawer-pills is-3');
         modeGrid.setAttribute('role', 'group');
         modeGrid.setAttribute('aria-label', 'Render style');
-        for (const [id, label] of [['studio', 'Studio'], ['hairline', 'Hairline'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire']]) {
+        for (const [id, label] of [['studio', 'Studio'], ['hairline', 'Hairline'], ['cartoon', 'Cartoon'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire']]) {
           const b = drawerPill(label, `${MODE_LABELS[id]} rendering`, () => {
             setRenderMode(id);
             toolDrawer.querySelector(`[data-render-mode="${id}"]`)?.focus();
@@ -6467,19 +7296,11 @@
         const actRow = el('div', 'cad-drawer-actions');
         const undoBtn = el('button', 'cad-drawer-mini', 'Undo');
         undoBtn.type = 'button';
+        undoBtn.title = 'Undo (Ctrl+Z)';
         undoBtn.disabled = !state.undoStack.length;
         undoBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const prev = state.undoStack.pop();
-          if (!prev) return;
-          state.fillPaint = prev.fillPaint;
-          state.brushStrokes = prev.brushStrokes;
-          state.filledFaces = prev.filledFaces;
-          state.paintVersion += 1;
-          state.decalVersion += 1;
-          syncSelectionUi();
-          buildToolDrawer();
-          schedule();
+          performUndo();
         });
         const eraseAllBtn = el('button', 'cad-drawer-mini', 'Erase all');
         eraseAllBtn.type = 'button';
@@ -6538,6 +7359,7 @@
             del.type = 'button';
             del.addEventListener('click', (e) => {
               e.stopPropagation();
+              pushUndo();
               state.measurements = state.measurements.filter((x) => x.id !== m.id);
               syncSelectionUi();
               buildToolDrawer();
@@ -6547,17 +7369,34 @@
             list.append(item);
           }
           toolDrawer.append(list);
-          const clearM = el('button', 'cad-drawer-mini', 'Clear measurements');
-          clearM.type = 'button';
-          clearM.addEventListener('click', (e) => {
+        }
+        if (state.measurements.length || state.undoStack.length || state.measurePickA) {
+          const actRow = el('div', 'cad-drawer-actions');
+          const undoM = el('button', 'cad-drawer-mini', 'Undo');
+          undoM.type = 'button';
+          undoM.title = 'Undo (Ctrl+Z)';
+          undoM.disabled = !state.undoStack.length && !state.measurePickA;
+          undoM.addEventListener('click', (e) => {
             e.stopPropagation();
-            state.measurements = [];
-            state.measurePickA = null;
-            syncSelectionUi();
-            buildToolDrawer();
-            schedule();
+            performUndo();
           });
-          toolDrawer.append(clearM);
+          actRow.append(undoM);
+          if (state.measurements.length) {
+            const clearM = el('button', 'cad-drawer-mini', 'Clear all');
+            clearM.type = 'button';
+            clearM.title = 'Clear all measurements';
+            clearM.addEventListener('click', (e) => {
+              e.stopPropagation();
+              pushUndo();
+              state.measurements = [];
+              state.measurePickA = null;
+              syncSelectionUi();
+              buildToolDrawer();
+              schedule();
+            });
+            actRow.append(clearM);
+          }
+          toolDrawer.append(actRow);
         }
       }
     };
@@ -6670,6 +7509,7 @@
     };
 
     const togglePartHidden = (idx) => {
+      pushUndo();
       if (state.hiddenParts.has(idx)) {
         state.hiddenParts.delete(idx);
       } else {
@@ -6678,10 +7518,12 @@
       }
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
     const isolatePart = (idx) => {
+      pushUndo();
       state.hiddenParts.clear();
       for (let k = 0; k < scene.parts.length; k++) {
         if (k !== idx) {
@@ -6691,14 +7533,17 @@
       }
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
     const showAllParts = () => {
       if (!state.hiddenParts.size) return;
+      pushUndo();
       state.hiddenParts.clear();
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
@@ -6770,6 +7615,7 @@
 
     const togglePartsGroupHidden = (partIds) => {
       if (!partIds.length) return;
+      pushUndo();
       const allHidden = partIds.every((id) => state.hiddenParts.has(id));
       for (const id of partIds) {
         if (allHidden) state.hiddenParts.delete(id);
@@ -6777,10 +7623,12 @@
       }
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
     const isolatePartsGroup = (partIds) => {
+      pushUndo();
       const keep = new Set(partIds);
       state.hiddenParts.clear();
       for (let k = 0; k < scene.parts.length; k++) {
@@ -6791,6 +7639,7 @@
       }
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
@@ -7150,12 +7999,13 @@
     });
     clearBtn.addEventListener('click', (event) => {
       event.stopPropagation();
+      const hasUndoable = state.regions.length || state.measurements.length || state.measurePickA || state.brushStrokes.length || state.filledFaces.length;
+      if (hasUndoable) pushUndo();
       state.selectedParts.clear();
       state.regions = [];
       state.measurements = [];
       state.measurePickA = null;
       if (state.brushStrokes.length || state.filledFaces.length) {
-        pushUndo();
         state.fillPaint?.fill(0);
         state.brushStrokes = [];
         state.filledFaces = [];
@@ -7206,6 +8056,7 @@
       if (!view) return;
       const snap = find2DSnap(scene, state, view, lx, ly);
       const pt = snap ? [snap.wx, snap.wy, 0] : [...view.toWorld(lx, ly), 0];
+      pushUndo();
       if (!state.measurePickA) {
         state.measurePickA = pt;
       } else {
@@ -7293,6 +8144,7 @@
     const applyMeasureClick = (hit, lx, ly, rect) => {
       const feat = analyzeFeature(scene, hit, lastCam, lx, ly, rect.width, rect.height);
       if (!feat) return;
+      pushUndo();
       if (!state.measurePickA) {
         const single = computeSingleMeasurement(feat);
         if (single) {
@@ -7317,6 +8169,8 @@
     let suppressContextMenu = false;
     canvas.addEventListener('pointerdown', (event) => {
       if (!scene || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
+      activeKeyboardViewport = root;
+      root.focus?.({ preventScroll: true });
       if (!assemblyMenu.hidden) setAssemblyOpen(false);
       if (fillPointer) { fillPointer = null; schedule(); }
       event.preventDefault();
@@ -7335,6 +8189,7 @@
       canvas.setPointerCapture?.(event.pointerId);
 
       if (state.regionTool && event.button === 0) {
+        pushUndo();
         const box = { x0: lx / rect.width, y0: ly / rect.height, x1: lx / rect.width, y1: ly / rect.height };
         state.regions.push(box);
         drag = { mode: 'region', box, rect, startX: event.clientX, startY: event.clientY, moved: false };
@@ -7528,7 +8383,10 @@
         return;
       }
       if (d.mode === 'region') {
-        if (!d.moved || (Math.abs(d.box.x1 - d.box.x0) < 0.02 && Math.abs(d.box.y1 - d.box.y0) < 0.02)) state.regions.pop();
+        if (!d.moved || (Math.abs(d.box.x1 - d.box.x0) < 0.02 && Math.abs(d.box.y1 - d.box.y0) < 0.02)) {
+          state.regions.pop();
+          state.undoStack.pop();
+        }
         syncSelectionUi();
         schedule();
         return;
@@ -7608,11 +8466,42 @@
       if (assemblyMenu.contains(e.target) || assemblyBtn?.contains(e.target) || partCtxMenu?.contains(e.target)) return;
       setAssemblyOpen(false);
     };
+    const isEditableTarget = (target) => {
+      if (!target || target.nodeType !== 1) return false;
+      if (target.isContentEditable) return true;
+      const tag = target.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = String(target.type || 'text').toLowerCase();
+        return !['range', 'checkbox', 'radio', 'button', 'color', 'submit', 'reset'].includes(type);
+      }
+      return false;
+    };
+    const isActiveForShortcut = () => {
+      if (disposed || !scene || !root.isConnected || !root.getClientRects().length) return false;
+      const blocking = document.querySelector('.fs-modal:not([hidden]), .image-lightbox.is-open, .markup-editor');
+      if (blocking && !blocking.contains(root)) return false;
+      if (activeKeyboardViewport === root) return true;
+      if (root.contains(document.activeElement) || root.matches(':hover')) return true;
+      return Boolean(blocking && blocking.contains(root));
+    };
     const onDocKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (partCtxMenu) { closePartContextMenu(); return; }
         if (!assemblyMenu.hidden) setAssemblyOpen(false);
         if (state.measurePickA) { state.measurePickA = null; buildToolDrawer(); schedule(); }
+        return;
+      }
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = String(e.key || '').toLowerCase();
+      const wantUndo = key === 'z' && !e.shiftKey;
+      const wantRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+      if (!wantUndo && !wantRedo) return;
+      if (isEditableTarget(e.target)) return;
+      if (!isActiveForShortcut()) return;
+      if (wantUndo ? performUndo() : performRedo()) {
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
     document.addEventListener('pointerdown', onDocPointerDown);
@@ -7696,6 +8585,7 @@
       if (scratch2D.canvas) { scratch2D.canvas.width = 0; scratch2D.canvas.height = 0; scratch2D.canvas = null; scratch2D.ctx = null; }
       if (gesture2D.canvas) { gesture2D.canvas.width = 0; gesture2D.canvas.height = 0; gesture2D.canvas = null; gesture2D.ctx = null; }
       closePartContextMenu();
+      if (activeKeyboardViewport === root) activeKeyboardViewport = null;
       activeViewports.delete(api);
       if (raf) cancelAnimationFrame(raf);
       glRenderer?.dispose();
@@ -7725,9 +8615,17 @@
     };
 
     const get2DStats = () => ({ staticDraws: last2DStaticDrawCount, lastRenderMs: gesture2D.lastRenderMs });
+    const getVisibleBounds = () => (scene ? computeVisibleBounds(scene, {
+      hiddenParts: state.hiddenParts,
+      explodeOffsets: state.explode.on ? state.explodeOffsets : null,
+      clip: sectionPlane(scene, state),
+    }) : null);
+    const getAutoView = () => (scene && scene.mode === '3d' ? computeAutoView(scene, state) : null);
     const api = {
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
       setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, setCompact, setHooks, resize: schedule,
+      undo: performUndo, redo: performRedo,
+      getVisibleBounds, getAutoView,
       get2DStats, state,
     };
     activeViewports.add(api);

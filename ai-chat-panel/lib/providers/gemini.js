@@ -62,6 +62,9 @@ module.exports = {
   pasteLogin: ['acp', '--login'],
   terminalLogin: true,
   autoSelectLogin: 3000,
+  // No sign-out command: an added account keeps its token in this file (AGY_CLI_FORCE_FILE_TOKEN_STORAGE); the sign-in already on
+  // the computer may sit in the system keyring instead, which only the CLI's own /logout clears.
+  logout: { files: ['.gemini/antigravity-cli/antigravity-oauth-token'], command: '/logout' },
   watchSignIn: true,
   // agy has no separate auth-status command. A model-list response confirms CLI readiness, not account validity.
   authStatus: {

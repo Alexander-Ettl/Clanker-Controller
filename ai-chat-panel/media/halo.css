@@ -32,7 +32,8 @@ body.ui-halo.vscode-high-contrast-light {
 .halo-top, .halo-menu { display: none; }
 body.ui-halo > .topbar,
 body.ui-halo > .rail,
-body.ui-halo > .rail-glass { display: none; }
+body.ui-halo > .rail-glass,
+body.ui-halo > .rail-reopen-btn { display: none; }
 /* Without the rail the sidebar chat is the same single column as an editor tab. */
 body.ui-halo.has-rail { display: flex; flex-direction: column; }
 body.ui-halo.has-rail > .fs-modal { right: 0; }

@@ -200,8 +200,7 @@ function stopOwnHub() {
   if (!hub) return;
   const state = states.get(hub.account);
   if (state?.connection?.pid === `own:${hub.child.pid}`) state.connection = null;
-  // The hub was started as a process-group leader: `script` and the `agy` under it both get the signal.
-  try { process.kill(-hub.child.pid, 'SIGTERM'); } catch { try { hub.child.kill('SIGTERM'); } catch { /* already gone */ } }
+  killHub(hub.child);
 }
 
 /** Free any previous hub and clear retry backoff; `force` also restarts the active account's hub (after a fresh sign-in). */
@@ -213,18 +212,27 @@ function resetConnection(account = accountId('gemini'), { force = false } = {}) 
   }
 }
 
+/** A hub for one profile (`env` is its HOME etc.), on a port and token of our own; null when it cannot start. */
+async function spawnHub({ agyPath, spawnFn = spawn, env: profileEnv = {} }) {
+  const port = await freePort();
+  const csrfToken = crypto.randomUUID();
+  const { file, args } = hubCommand(agyPath, port, csrfToken);
+  const env = { ...process.env, ...profileEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  delete env.ANTIGRAVITY_LS_ADDRESS;
+  delete env.ANTIGRAVITY_CSRF_TOKEN;
+  try { return { child: spawnFn(file, args, { stdio: 'ignore', detached: true, env }), port, csrfToken }; } catch { return null; }
+}
+
+// The hub runs as a process-group leader: `script` and the `agy` under it both get the signal.
+const killHub = (child) => { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* already gone */ } } };
+
 async function startOwnHub({ agyPath = locateAgy(), spawnFn = spawn, account = accountId('gemini') } = {}) {
   if (process.platform !== 'linux' || !agyPath || account !== accountId('gemini')) return null;
   if (ownHub && ownHub.account === account) return ownHub;
   if (ownHub) stopOwnHub();
-  const port = await freePort();
-  const csrfToken = crypto.randomUUID();
-  const { file, args } = hubCommand(agyPath, port, csrfToken);
-  const env = { ...process.env, ...accountEnv('gemini'), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
-  delete env.ANTIGRAVITY_LS_ADDRESS;
-  delete env.ANTIGRAVITY_CSRF_TOKEN;
-  let child;
-  try { child = spawnFn(file, args, { stdio: 'ignore', detached: true, env }); } catch { return null; }
+  const spawned = await spawnHub({ agyPath, spawnFn, env: accountEnv('gemini') });
+  if (!spawned) return null;
+  const { child, port, csrfToken } = spawned;
   const hub = { child, port, csrfToken, account };
   for (const event of ['error', 'exit']) child.on(event, () => { if (ownHub === hub) ownHub = null; });
   ownHub = hub;
@@ -291,4 +299,33 @@ async function callLanguageServer(rpc, { errors = false } = {}) {
   catch (err) { return errors ? { error: err.message } : null; }
 }
 
-module.exports = { fetchQuotaSummary, callLanguageServer, pickLanguageServer, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };
+/**
+ * One look at the quota of an account that is not the active one, without switching: the IDE's language server for the
+ * default sign-in when it runs, otherwise a short-lived hub under that profile's own HOME and token (Linux), stopped as soon
+ * as it has answered. The active account's hub and token are not touched. Throws with a reason when there is no way to ask.
+ */
+async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn = spawn, attempts = 24, waitMs = 750 } = {}) {
+  if (account === DEFAULT_ACCOUNT) {
+    const discovery = await discoverLanguageServer().catch(() => null);
+    const found = discovery?.candidatePorts?.length ? await probeAndConnect(discovery) : null;
+    if (found?.initialData) return found.initialData;
+  }
+  if (process.platform !== 'linux') throw new Error('Reading another account without switching needs Linux for now.');
+  if (!agyPath) throw new Error('The agy CLI was not found.');
+  const hub = await spawnHub({ agyPath, spawnFn, env });
+  if (!hub) throw new Error('The agy hub could not start.');
+  let exited = false;
+  hub.child.on?.('exit', () => { exited = true; });
+  hub.child.on?.('error', () => { exited = true; });
+  try {
+    let last = null;
+    for (let attempt = 0; attempt < attempts && !exited; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      try { return await readQuota(hub, 1500, account); } catch (err) { last = err; }
+    }
+    if (last && VERIFY.test(last.message)) throw new Error('Google asks you to verify this account first.');
+    throw new Error(exited ? 'This account is not signed in, or agy stopped before it answered.' : 'agy did not answer in time. Is this account signed in?');
+  } finally { killHub(hub.child); }
+}
+
+module.exports = { readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };

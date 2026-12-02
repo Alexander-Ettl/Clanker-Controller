@@ -9,7 +9,7 @@
  *   resume   the CLI could not resume its session, so a fresh one took over
  *   drop     the gauge fell sharply and nothing said why (Gemini compacts without a signal)
  */
-const AGENT_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot' };
+const AGENT_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', grok: 'Grok' };
 const KINDS = new Set(['native', 'session', 'resume', 'drop']);
 
 const kTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `${Math.max(1, Math.round(n / 1000))}k`);

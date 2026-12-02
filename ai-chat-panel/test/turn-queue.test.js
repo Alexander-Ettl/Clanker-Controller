@@ -389,6 +389,37 @@ test('Steer Now and automatic queue draining preserve an active saved reset wait
   }
 });
 
+test('moving or steering a queued prompt ahead of a manually scheduled at-reset prompt sends it immediately without rescheduling it', async t => {
+  for (const mode of ['reorder', 'steer', 'legacy']) {
+    const f = fixture(t), run = f.chat(), host = f.host(run);
+    const queue = run.deps.schedulerQueue = f.deps.schedulerQueue = host.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+    const resetAt = Date.now() / 1000 + 3600;
+    quotaHook = () => ({ codex: { remaining: 60, resetsAt: resetAt } });
+    if (mode === 'legacy') {
+      await queue.enqueue({ model: 'codex', modelId: 'gpt-6.1-sol-high', chatId: run.chat.id, prompt: 'IKEA-style instruction manual', dispatchTrigger: 'quota-reset', notBefore: new Date(resetAt * 1000).toISOString() });
+    } else {
+      await host.handleMessage({ type: 'scheduleTask', task: { model: 'codex', modelId: 'gpt-6.1-sol-high', prompt: 'IKEA-style instruction manual', dispatchTrigger: 'quota-reset' }, attachments: [] });
+    }
+    const [scheduled] = await queue.getQueue();
+    if (mode !== 'legacy') assert.equal(scheduled.manual, true);
+    run.queue.push({ id: 'urgent', text: 'Fix clamping mechanism now', modelId: 'gpt-6.1-sol-high', queued: true });
+    run.queueOrder = [`scheduled:${scheduled.id}`, 'turn:urgent'];
+    await run.drain();
+    assert.equal(run.streamEngine.runs.length, 0, 'stays queued while beneath the scheduled prompt');
+    if (mode === 'steer') {
+      await host.handleMessage({ type: 'steerQueuedTurn', chatId: run.chat.id, id: 'urgent' });
+    } else {
+      run.setQueueOrder(['turn:urgent', `scheduled:${scheduled.id}`]);
+      await until(() => run.streamEngine.runs.length, n => n === 1);
+    }
+    assert.equal(run.streamEngine.runs.length, 1, `${mode}: queued prompt sends immediately`);
+    assert.equal(run.chat.messages.filter(m => m.role === 'user').at(-1).text, 'Fix clamping mechanism now');
+    assert.equal(run.queue.length, 0);
+    const remaining = await queue.getQueue();
+    assert.deepEqual(remaining.map(task => task.prompt), ['IKEA-style instruction manual'], `${mode}: only the manually scheduled prompt remains scheduled`);
+  }
+});
+
 test('each restored pop-out replays its own chat after the webview becomes ready', async t => {
   const f = fixture(t);
   const first = f.chat(), second = f.chat();
@@ -1492,7 +1523,7 @@ test('legacy snapshots with actual drafts remain preserved despite lacking user-
   assert.equal(store.load(draft.id).draft, 'Actual unsent text');
 });
 
-test('a draft is retained in slot five and removed with its backup when a sixth chat displaces it', async t => {
+test('a draft is retained in the last default rail slot and removed with its backup when displaced', async t => {
   const f = fixture(t), store = f.deps.chatStore;
   const draft = store.save({ ...store.create(), draft: 'Unsent idea' });
   store.save(draft);
@@ -1500,15 +1531,15 @@ test('a draft is retained in slot five and removed with its backup when a sixth 
   // Give the draft an unambiguous older timestamp without depending on clock resolution.
   const file = store.fileFor(draft.id);
   fs.writeFileSync(file, JSON.stringify({ ...draft, updatedAt: '2000-01-01T00:00:00Z' }));
-  for (let i = 0; i < 4; i++) addNewer(i);
+  for (let i = 0; i < 2; i++) addNewer(i);
   await f.manager.pruneEmptyChats();
-  assert.equal(f.manager.listChats()[4].id, draft.id);
+  assert.equal(f.manager.listChats()[2].id, draft.id);
   assert.equal(store.load(draft.id).draft, 'Unsent idea');
-  addNewer(4);
+  addNewer(2);
   await f.manager.pruneEmptyChats();
   assert.equal(store.load(draft.id), null);
   assert.equal(fs.readdirSync(store.dir).some(name => name.includes(draft.id)), false);
-  assert.equal(store.list().length, 5, 'sent conversations survive cleanup');
+  assert.equal(store.list().length, 3, 'sent conversations survive cleanup');
 });
 
 test('pinned chats lead the list in pin order and their pins are dropped when the chat is deleted', async t => {

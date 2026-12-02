@@ -31,6 +31,7 @@ const projects = [
   { id: 'visor', name: 'Visor', root: '/workspace/Visor', iconUri: svgUri('#38bdf8', '<rect width="32" height="32" rx="8" fill="FILL"/><circle cx="16" cy="16" r="6" fill="#0f172a"/>') },
   { id: 'portfolio', name: 'Portfolio 2026', root: '/workspace/Portfolio' },
   { id: 'hardware', name: 'Hydro Pod', root: '/workspace/HydroPod' },
+  { id: 'archive', name: 'Old Sandbox', root: '/workspace/Archive' },
 ];
 const projectFolders = [
   { id: 'f-tools', name: 'Dev Tools', projectIds: ['visor', 'portfolio'], pinned: true, pinnedAt: 1000, createdAt: iso(120), updatedAt: iso(5) },
@@ -39,6 +40,8 @@ const sessions = [
   { id: 'c1', projectId: 'clanker', touchedProjectIds: ['clanker'], projectName: 'Clanker Controller', projectNames: ['Clanker Controller'], title: 'Sidebar tree redesign', lastMessage: { role: 'assistant', agent: 'claude', text: 'Nested project folders and chat dropdowns are ready.' }, latestAgent: 'claude', models: ['claude'], updatedAt: iso(1), selected: true, state: null, pinned: true, pinOrder: 0 },
   { id: 'c2', projectId: 'clanker', touchedProjectIds: ['visor', 'clanker'], projectName: 'Clanker Controller', projectNames: ['Visor', 'Clanker Controller'], title: 'Bridge quota sync', lastMessage: { role: 'assistant', agent: 'codex', text: 'Updated the Visor quota polling loop.' }, latestAgent: 'codex', models: ['codex'], updatedAt: iso(8), state: 'running' },
   { id: 'c3', projectId: 'clanker', touchedProjectIds: ['clanker'], projectName: 'Clanker Controller', projectNames: ['Clanker Controller'], title: 'Glass attachment opacity', lastMessage: { role: 'assistant', agent: 'gemini', text: 'Matched bud veil opacity to the composer.' }, latestAgent: 'gemini', models: ['gemini'], updatedAt: iso(25), state: null },
+  { id: 'c4', projectId: 'clanker', touchedProjectIds: ['clanker'], projectName: 'Clanker Controller', projectNames: ['Clanker Controller'], title: 'Older archived chat 4', lastMessage: { role: 'assistant', agent: 'claude', text: 'Should be hidden by default limit of 3.' }, latestAgent: 'claude', models: ['claude'], updatedAt: iso(120), state: null },
+  { id: 'c5', projectId: 'clanker', touchedProjectIds: ['clanker'], projectName: 'Clanker Controller', projectNames: ['Clanker Controller'], title: 'Older archived chat 5', lastMessage: { role: 'assistant', agent: 'codex', text: 'Should also be hidden without a +N chip.' }, latestAgent: 'codex', models: ['codex'], updatedAt: iso(240), state: null },
   { id: 'v1', projectId: 'visor', touchedProjectIds: ['visor'], projectName: 'Visor', projectNames: ['Visor'], title: 'Overlay focus ring', lastMessage: { role: 'assistant', agent: 'claude', text: 'Waiting for approval to run build.' }, latestAgent: 'claude', models: ['claude'], updatedAt: iso(4), state: 'waiting' },
   { id: 'p1', projectId: 'portfolio', touchedProjectIds: ['portfolio'], projectName: 'Portfolio 2026', projectNames: ['Portfolio 2026'], title: 'Hero typography', lastMessage: { role: 'user', text: 'Tighten the display tracking.' }, latestAgent: 'gemini', models: ['gemini'], updatedAt: iso(90), state: null },
 ];
@@ -70,13 +73,40 @@ try {
     await send({ type: 'chatLoaded', chat: { id: 'c1', projectId: 'clanker', messages: [], turnQueue: { turns: [], paused: false } } });
     await send({ type: 'project', project: projects[0], projects, projectFolders, pinnedProjectIds: [], chatId: 'c1', required: false });
     await send({ type: 'history', sessions });
+    await send({
+      type: 'quotas',
+      quotas: {
+        claude: { fiveHour: { remaining: 76, resetsAt: Math.floor(now / 1000) + 7200 }, sevenDay: { remaining: 82, resetsAt: Math.floor(now / 1000) + 250000 } },
+        codex: { fiveHour: { remaining: 92, resetsAt: Math.floor(now / 1000) + 10800 }, sevenDay: { remaining: 88, resetsAt: Math.floor(now / 1000) + 320000 } },
+        gemini: { fiveHour: { remaining: 84, resetsAt: Math.floor(now / 1000) + 5400 }, sevenDay: { remaining: 90, resetsAt: Math.floor(now / 1000) + 400000 } },
+      },
+    });
     await page.waitForTimeout(250);
 
-    // 1. Standalone Recent list is gone; chats live inside expanded Clanker Controller project dropdown.
+    // 0. 3-zone fixed/scroll/fixed rail geometry: top (buttons + detail slider), middle (scrollable projects), bottom (fixed usage).
+    const topBox = await page.locator('.rail-top').boundingBox();
+    const midBox = await page.locator('.rail-scroll').boundingBox();
+    const botBox = await page.locator('.rail-bottom').boundingBox();
+    const railRect = await page.locator('.rail').boundingBox();
+    assert.equal(railRect.width, 58, 'the rail opens as a slim vertical dock');
+    assert.ok(topBox.y < midBox.y && midBox.y + midBox.height <= botBox.y + 1, 'top buttons+slider -> middle projects -> bottom usage');
+    assert.equal(await page.locator('.rail-top #detailSlider').count(), 1, 'detail slider pinned in top zone');
+    assert.equal(await page.locator('.rail-bottom #modelCards').count(), 1, 'usage circles pinned in bottom zone');
+
+    // 1. Standalone Recent list is gone; top-level projects default to 3, chats per project default to 3, and no +N chip.
     assert.equal(await page.locator('#historyList').count(), 0, 'standalone Recent pill removed');
+    assert.equal(await page.locator('.project-pill > :is(.project-branch, .project-folder-group)').count(), 3, 'default limit caps top-level rail projects to 3');
+    assert.equal(await page.locator('.project-branch[data-id="archive"]').count(), 0, 'older 4th project stays tucked in All projects');
     const clankerBranch = page.locator('.project-branch[data-id="clanker"]');
     assert.equal(await clankerBranch.locator('.project-chats-tray').count(), 1, 'active project auto-expands its chats dropdown');
-    assert.equal(await clankerBranch.locator('.project-chats-tray .history-item').count(), 3, 'all 3 Clanker chats shown inside its dropdown');
+    assert.equal(await clankerBranch.locator('.project-chats-tray .history-item').count(), 3, 'default limit caps project chats to 3');
+    assert.equal(await clankerBranch.locator('.project-chats-more').count(), 0, 'no +N overflow button');
+
+    // Full rail screenshot (fixed top + scrollable middle + fixed bottom)
+    await page.screenshot({
+      path: path.join(outDir, `rail-full-${theme}.png`),
+      clip: { x: Math.max(0, Math.floor(railRect.x - 10)), y: 0, width: Math.ceil(railRect.width + 10), height: 920 },
+    });
 
     // 2. Chat tiles lead with provider logo, NOT redundant project icon.
     assert.equal(await clankerBranch.locator('.project-chats-tray .history-row .history-project-icon').count(), 0, 'chat tiles drop the redundant project icon');
@@ -103,7 +133,7 @@ try {
       clip: { x: Math.max(0, Math.floor(railBox.x - 16)), y: Math.max(0, Math.floor(railBox.y - 12)), width: Math.ceil(railBox.width + 24), height: Math.min(920 - Math.max(0, Math.floor(railBox.y - 12)), Math.ceil(railBox.height + 24)) },
     });
 
-    // 5. Click folder to expand -> click Visor to toggle its dropdown -> does NOT send openProject!
+    // 5. Click folder to expand -> click Visor to toggle its dropdown -> Clanker STAYS open alongside Visor!
     await folderItem.click();
     await page.waitForTimeout(260);
     assert.equal(await page.locator('.project-folder-group[data-folder-id="f-tools"].is-expanded').count(), 1, 'folder expanded');
@@ -111,6 +141,12 @@ try {
     await page.waitForTimeout(260);
     assert.equal(await page.evaluate(() => window.sent.filter(m => m.type === 'openProject').length), 0, 'clicking a project tile only toggles its dropdown, never fires openProject');
     assert.equal(await page.locator('.project-branch[data-id="visor"] .project-chats-tray .history-item').count(), 1, 'Visor dropdown expanded inside folder');
+    assert.equal(await page.locator('.project-branch[data-id="clanker"] .project-chats-tray .history-item').count(), 3, 'Clanker stays expanded while Visor is also open');
+    await page.locator('.project-item[data-id="portfolio"]').click();
+    await page.waitForTimeout(180);
+    assert.equal(await page.locator('.project-branch[data-id="portfolio"] .project-chats-tray .history-item').count(), 1, 'Portfolio also opens alongside Visor and Clanker');
+    assert.equal(await page.locator('.project-branch[data-id="visor"] .project-chats-tray .history-item').count(), 1, 'Visor still stays open');
+    assert.equal(await page.locator('.project-branch[data-id="clanker"] .project-chats-tray .history-item').count(), 3, 'Clanker still stays open');
 
     await page.mouse.move(5, 5);
     await page.waitForTimeout(260);
@@ -120,16 +156,14 @@ try {
       clip: { x: Math.max(0, Math.floor(railBox2.x - 16)), y: Math.max(0, Math.floor(railBox2.y - 12)), width: Math.ceil(railBox2.width + 24), height: Math.min(920 - Math.max(0, Math.floor(railBox2.y - 12)), Math.ceil(railBox2.height + 24)) },
     });
 
-    // 6. Clicking + inside Visor dropdown emits newChat with projectId='visor', and clicking v1 emits restoreChat.
-    await page.locator('.project-branch[data-id="visor"] .project-chats-add').click();
-    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'newChat').at(-1)), { type: 'newChat', projectId: 'visor' });
+    // 6. Redundant + buttons inside project trays and hover peeks are gone; clicking v1 still emits restoreChat.
+    assert.equal(await page.locator('.project-chats-add').count(), 0, 'no redundant + button under project trays');
+    assert.equal(await page.locator('.project-new-chat').count(), 0, 'no redundant + button inside project hover peeks');
     await page.locator('.project-branch[data-id="visor"] .history-item[data-id="v1"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'restoreChat').at(-1)), { type: 'restoreChat', id: 'v1' });
 
-    // 7. Hover a chat tile inside the expanded tray to verify clean hover peek without redundant project icon.
+    // 7. Hover a chat tile inside the expanded Clanker tray (already open) to verify clean hover peek without redundant project icon.
     if (theme === 'light') {
-      await page.locator('.project-item[data-id="clanker"]').click();
-      await page.waitForTimeout(260);
       await page.locator('.project-branch[data-id="clanker"] .history-item[data-id="c1"]').hover();
       await page.waitForTimeout(350);
       const railBox3 = await page.locator('.project-toolbar.is-rail').boundingBox();

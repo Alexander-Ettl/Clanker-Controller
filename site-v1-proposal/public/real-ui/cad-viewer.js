@@ -10,8 +10,9 @@
     right: { yaw: Math.PI / 2, pitch: 0 },
     left: { yaw: -Math.PI / 2, pitch: 0 },
   };
-  const RENDER_MODES = ['studio', 'clay', 'xray', 'wireframe', 'hairline'];
-  const MODE_LABELS = { studio: 'Studio', clay: 'Clay', xray: 'X-Ray', wireframe: 'Wireframe', hairline: 'Hairline' };
+  const RENDER_MODES = ['studio', 'clay', 'xray', 'wireframe', 'hairline', 'cartoon'];
+  const MODE_LABELS = { studio: 'Studio', clay: 'Clay', xray: 'X-Ray', wireframe: 'Wireframe', hairline: 'Hairline', cartoon: 'Cartoon' };
+  const isLineMode = (mode) => mode === 'hairline' || mode === 'cartoon';
   const cadSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const CAD_ICONS = {
     studio: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" opacity="0.28"/><path d="M5.6 5.6a3 3 0 0 1 3-1"/>'),
@@ -19,6 +20,7 @@
     xray: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" stroke-dasharray="2 1.5"/><path d="M8 2.2v11.6M2.8 5 8 7.8 13.2 5" opacity="0.55"/>'),
     wireframe: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6"/>'),
     hairline: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="1.25"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.05"/>'),
+    cartoon: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="2.15"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.0"/>'),
     orbit: cadSvg('<ellipse cx="8" cy="8" rx="6" ry="2.6" transform="rotate(-24 8 8)"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M12.2 4.8 13.5 6l-1.5.7"/>'),
     brush: cadSvg('<path d="M11.8 2.4a1.5 1.5 0 0 1 2.1 2.1l-6 6-2.8.7.7-2.8z"/><path d="M5.4 10.9c-1.4.2-2.2 1-2.4 2.4 1.6.2 2.9-.3 3.4-1.5"/>'),
     fill: cadSvg('<path d="m2.8 8.4 4.7-4.7 4.4 4.4-4.7 4.7a1.5 1.5 0 0 1-2.1 0L2.8 10.5a1.5 1.5 0 0 1 0-2.1z"/><path d="M6.2 2.4 7.5 3.7"/><path d="M13.2 10.2c.8 1 .8 2.2 0 2.7a1.2 1.2 0 0 1-1.7 0c-.8-.5-.8-1.7 0-2.7l.85-1.1z" fill="currentColor" stroke="none"/>'),
@@ -28,7 +30,9 @@
     fit: cadSvg('<path d="M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"/>'),
     region: cadSvg('<rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke-dasharray="2.4 1.8"/>'),
     assembly: cadSvg('<path d="M8 2.2 13.2 5 8 7.8 2.8 5z"/><path d="M2.8 8 8 10.8 13.2 8M2.8 11 8 13.8 13.2 11"/>'),
+    subassembly: cadSvg('<path d="M8 2.1 12.8 4.7v5.6L8 12.9 3.2 10.3V4.7z"/><path d="M3.2 4.7 8 7.3l4.8-2.6M8 7.3v5.6" opacity="0.72"/><path d="M8 2.1 12.8 4.7 8 7.3 3.2 4.7z" fill="currentColor" stroke="none" opacity="0.22"/>'),
     chevron: cadSvg('<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>'),
+    chevronRight: cadSvg('<path d="m6 4.2 3.8 3.8L6 11.8"/>'),
     section: cadSvg('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 1.4v13.2"/><path d="M2.5 6.6 6.6 2.5M2.5 10.6 8 5.1M5 13.5l3-3" stroke-width="1.1"/>'),
     explode: cadSvg('<rect x="5.6" y="1.6" width="7.6" height="2.9" rx="0.9"/><rect x="5.6" y="6.55" width="7.6" height="2.9" rx="0.9" fill="currentColor" fill-opacity="0.22"/><rect x="5.6" y="11.5" width="7.6" height="2.9" rx="0.9"/><path d="M2.6 4.2v7.6M1.3 5.5l1.3-1.3 1.3 1.3M1.3 10.5l1.3 1.3 1.3-1.3"/>'),
     eye: cadSvg('<path d="M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4-6.4-4-6.4-4z"/><circle cx="8" cy="8" r="1.8"/>'),
@@ -70,6 +74,7 @@
 
   const sceneCache = new Map();
   const activeViewports = new Set();
+  let activeKeyboardViewport = null;
   const assetRoot = new URL('.', document.currentScript?.src || document.baseURI);
   let importWorkerUrl;
   let occtWasmBytes;
@@ -255,6 +260,205 @@
     }
     return out;
   };
+  // Baked 128x128 3-layer studio floor contact shadow (R=tight contact, G=soft key-light cast, B=wide ambient).
+  // Computed once per geometry/axis/visibility state (~2-5ms, 64KB VRAM) so orbiting/zooming costs only 1 texture tap.
+  const SHADOW_RES = 128;
+  const blurBox1D = (src, dst, N, r, horiz) => {
+    const inv = 1 / (2 * r + 1);
+    for (let y = 0; y < N; y++) {
+      let sum = 0;
+      const base = horiz ? y * N : y;
+      const stride = horiz ? 1 : N;
+      for (let k = -r; k <= r; k++) sum += src[base + Math.max(0, Math.min(N - 1, k)) * stride];
+      for (let x = 0; x < N; x++) {
+        dst[base + x * stride] = sum * inv;
+        const add = Math.min(N - 1, x + r + 1);
+        const sub = Math.max(0, x - r);
+        sum += src[base + add * stride] - src[base + sub * stride];
+      }
+    }
+  };
+  const blurSeparable = (buf, tmp, N, r, passes) => {
+    for (let p = 0; p < passes; p++) {
+      blurBox1D(buf, tmp, N, r, true);
+      blurBox1D(tmp, buf, N, r, false);
+    }
+  };
+  function splatShadowTri(grid, N, ax, ay, ah, bx, by, bh, cx, cy, ch) {
+    const minX = Math.max(1, Math.min(N - 2, Math.floor(Math.min(ax, bx, cx))));
+    const maxX = Math.max(1, Math.min(N - 2, Math.floor(Math.max(ax, bx, cx))));
+    const minY = Math.max(1, Math.min(N - 2, Math.floor(Math.min(ay, by, cy))));
+    const maxY = Math.max(1, Math.min(N - 2, Math.floor(Math.max(ay, by, cy))));
+    if (minX === maxX && minY === maxY) {
+      const idx = minY * N + minX;
+      const h = ah < bh ? (ah < ch ? ah : ch) : (bh < ch ? bh : ch);
+      if (h < grid[idx]) grid[idx] = h;
+      return;
+    }
+    const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+    if (Math.abs(area) < 1e-4) {
+      // Thin sliver or edge-on triangle: stamp along longest span so crisp thin walls still cast shadows.
+      const steps = Math.max(1, Math.min(N, Math.ceil(Math.max(maxX - minX, maxY - minY))));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const px = Math.max(1, Math.min(N - 2, Math.floor(ax + (bx - ax) * t)));
+        const py = Math.max(1, Math.min(N - 2, Math.floor(ay + (by - ay) * t)));
+        const h1 = ah + (bh - ah) * t;
+        const idx1 = py * N + px;
+        if (h1 < grid[idx1]) grid[idx1] = h1;
+        const qx = Math.max(1, Math.min(N - 2, Math.floor(bx + (cx - bx) * t)));
+        const qy = Math.max(1, Math.min(N - 2, Math.floor(by + (cy - by) * t)));
+        const h2 = bh + (ch - bh) * t;
+        const idx2 = qy * N + qx;
+        if (h2 < grid[idx2]) grid[idx2] = h2;
+      }
+      return;
+    }
+    const invA = 1 / area;
+    const sign = area > 0 ? 1 : -1;
+    const sInv = sign * invA;
+    for (let y = minY; y <= maxY; y++) {
+      const py = y + 0.5;
+      const row = y * N;
+      for (let x = minX; x <= maxX; x++) {
+        const px = x + 0.5;
+        const e0 = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * sign;
+        if (e0 < -1e-4) continue;
+        const e1 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * sign;
+        if (e1 < -1e-4) continue;
+        const e2 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * sign;
+        if (e2 < -1e-4) continue;
+        const h = (e1 * ah + e2 * bh + e0 * ch) * sInv;
+        const idx = row + x;
+        if (h < grid[idx]) grid[idx] = h;
+      }
+    }
+  }
+  function bakeFloorShadow(scene, upAxis, hiddenParts = null, explodeOffsets = null) {
+    const N = SHADOW_RES;
+    const axis = normUpAxis(upAxis);
+    const { u, v, w } = upFrame(axis);
+    const R = Math.max(1e-4, scene.bounds.radius);
+    const invR = 1 / R;
+    const minW = scene.bounds.min[w];
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    const triCount = Math.floor((scene.positions?.length || 0) / 9);
+    const pos = scene.positions;
+    const triParts = scene.triParts;
+    const grpInfo = explodeOffsets ? explodeGroups(scene) : null;
+    const groupIds = grpInfo ? grpInfo.ids : null;
+
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    if (triCount > 0) {
+      for (let t = 0; t < triCount; t++) {
+        if (hasHidden && hiddenParts.has(triParts[t])) continue;
+        const o = t * 9;
+        let ox = 0, oy = 0, oz = 0;
+        if (explodeOffsets && groupIds) {
+          const g = groupIds[t] * 3;
+          if (g + 2 < explodeOffsets.length) { ox = explodeOffsets[g]; oy = explodeOffsets[g + 1]; oz = explodeOffsets[g + 2]; }
+        }
+        const offU = u === 0 ? ox : u === 1 ? oy : oz;
+        const offV = v === 0 ? ox : v === 1 ? oy : oz;
+        for (let k = 0; k < 9; k += 3) {
+          const pu = pos[o + k + u] + offU;
+          const pv = pos[o + k + v] + offV;
+          if (pu < minU) minU = pu;
+          if (pu > maxU) maxU = pu;
+          if (pv < minV) minV = pv;
+          if (pv > maxV) maxV = pv;
+        }
+      }
+    }
+    if (!Number.isFinite(minU)) {
+      minU = scene.bounds.min[u]; maxU = scene.bounds.max[u];
+      minV = scene.bounds.min[v]; maxV = scene.bounds.max[v];
+    }
+    const spanU0 = Math.max(R * 0.12, maxU - minU);
+    const spanV0 = Math.max(R * 0.12, maxV - minV);
+    const pad = Math.max(R * 0.56, Math.max(spanU0, spanV0) * 0.30);
+    const uMin = minU - pad, vMin = minV - pad;
+    const uSpan = spanU0 + 2 * pad, vSpan = spanV0 + 2 * pad;
+    const scaleU = (N - 2) / uSpan, scaleV = (N - 2) / vSpan;
+
+    const size = N * N;
+    const hContact = new Float32Array(size).fill(Infinity);
+    const hCast = new Float32Array(size).fill(Infinity);
+    // Soft studio key-light directional offset (matches Lkey = normalize(0.46, -0.56, 0.69) in display frame).
+    const castKU = -0.28, castKV = 0.34, maxCastH = R * 1.35;
+
+    for (let t = 0; t < triCount; t++) {
+      if (hasHidden && hiddenParts.has(triParts[t])) continue;
+      const o = t * 9;
+      let ox = 0, oy = 0, oz = 0;
+      if (explodeOffsets && groupIds) {
+        const g = groupIds[t] * 3;
+        if (g + 2 < explodeOffsets.length) { ox = explodeOffsets[g]; oy = explodeOffsets[g + 1]; oz = explodeOffsets[g + 2]; }
+      }
+      const offU = u === 0 ? ox : u === 1 ? oy : oz;
+      const offV = v === 0 ? ox : v === 1 ? oy : oz;
+      const offW = w === 0 ? ox : w === 1 ? oy : oz;
+
+      const au = pos[o + u] + offU, av = pos[o + v] + offV, aw = Math.max(0, pos[o + w] + offW - minW);
+      const bu = pos[o + 3 + u] + offU, bv = pos[o + 3 + v] + offV, bw = Math.max(0, pos[o + 3 + w] + offW - minW);
+      const cu = pos[o + 6 + u] + offU, cv = pos[o + 6 + v] + offV, cw = Math.max(0, pos[o + 6 + w] + offW - minW);
+      const ah = aw * invR, bh = bw * invR, ch = cw * invR;
+
+      splatShadowTri(
+        hContact, N,
+        1 + (au - uMin) * scaleU, 1 + (av - vMin) * scaleV, ah,
+        1 + (bu - uMin) * scaleU, 1 + (bv - vMin) * scaleV, bh,
+        1 + (cu - uMin) * scaleU, 1 + (cv - vMin) * scaleV, ch,
+      );
+      const saw = Math.min(aw, maxCastH), sbw = Math.min(bw, maxCastH), scw = Math.min(cw, maxCastH);
+      splatShadowTri(
+        hCast, N,
+        1 + (au + castKU * saw - uMin) * scaleU, 1 + (av + castKV * saw - vMin) * scaleV, ah,
+        1 + (bu + castKU * sbw - uMin) * scaleU, 1 + (bv + castKV * sbw - vMin) * scaleV, bh,
+        1 + (cu + castKU * scw - uMin) * scaleU, 1 + (cv + castKV * scw - vMin) * scaleV, ch,
+      );
+    }
+
+    const chContact = new Float32Array(size);
+    const chCast = new Float32Array(size);
+    const chAmbient = new Float32Array(size);
+    const tmp = new Float32Array(size);
+    for (let i = 0; i < size; i++) {
+      const hc = hContact[i];
+      if (hc < 1e6) {
+        chContact[i] = Math.exp(-hc * 8.5);
+        chAmbient[i] = Math.exp(-hc * 0.72);
+      }
+      const hs = hCast[i];
+      if (hs < 1e6) chCast[i] = Math.exp(-hs * 1.45);
+    }
+    blurSeparable(chContact, tmp, N, 2, 2);
+    blurSeparable(chCast, tmp, N, 5, 2);
+    blurSeparable(chAmbient, tmp, N, 10, 3);
+
+    const data = new Uint8Array(size * 4);
+    for (let y = 0; y < N; y++) {
+      const edgeY = y === 0 || y === N - 1;
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x;
+        const p = i * 4;
+        if (edgeY || x === 0 || x === N - 1) {
+          data[p] = 0; data[p + 1] = 0; data[p + 2] = 0; data[p + 3] = 255;
+        } else {
+          data[p] = Math.min(255, Math.round(chContact[i] * 255));
+          data[p + 1] = Math.min(255, Math.round(chCast[i] * 255));
+          data[p + 2] = Math.min(255, Math.round(chAmbient[i] * 255));
+          data[p + 3] = 255;
+        }
+      }
+    }
+    return { size: N, data, uMin, vMin, uSpan, vSpan };
+  }
+  const shadowCacheKey = (upAxis, hiddenParts, explodeOn, explodeVersion) => {
+    const h = hiddenParts && hiddenParts.size > 0 ? [...hiddenParts].sort((a, b) => a - b).join(',') : '';
+    return `${normUpAxis(upAxis)}|${h}|${explodeOn ? explodeVersion : -1}`;
+  };
+
   const partShadows = (scene, upAxis, hidden = null) => {
     const axis = normUpAxis(upAxis);
     scene._shadowsByAxis ||= {};
@@ -277,20 +481,27 @@
     return list.slice(0, 6);
   };
 
-  function computeCamera(scene, state, cssW, cssH) {
+  function computeCamera(scene, state, cssW, cssH, tile = null) {
     const frame = state.frame;
     const upAxis = normUpAxis(state.upAxis);
     const R = Math.max(1e-4, frame?.radius || scene.bounds.radius);
-    const isHairline = state.renderMode === 'hairline';
-    const zoom = Math.max(0.2, state.zoom);
+    const isHairline = isLineMode(state.renderMode);
+    const zoom = Math.max(0.1, state.zoom);
     const baseFov = (34 * Math.PI) / 180;
     const hairFov = (6 * Math.PI) / 180;
-    const fov = isHairline ? 2 * Math.atan(Math.tan(hairFov / 2) / zoom) : baseFov;
-    const aspect = Math.max(0.2, cssW / Math.max(1, cssH));
+    const fullW = tile ? tile.fullW : cssW;
+    const fullH = tile ? tile.fullH : cssH;
+    const aspect = Math.max(0.2, fullW / Math.max(1, fullH));
     const fitAspect = aspect < 1 ? 1 / aspect : 1;
-    const dist = isHairline
-      ? R * 3.38 * fitAspect * (Math.tan(baseFov / 2) / Math.tan(hairFov / 2))
-      : (R * 3.38 * fitAspect) / zoom;
+    const useCustomDist = Number.isFinite(frame?.customDist) && frame.customDist > 0;
+    const fov = isHairline
+      ? (useCustomDist ? hairFov : 2 * Math.atan(Math.tan(hairFov / 2) / zoom))
+      : baseFov;
+    const dist = useCustomDist
+      ? frame.customDist / zoom
+      : isHairline
+        ? R * 3.38 * fitAspect * (Math.tan(baseFov / 2) / Math.tan(hairFov / 2))
+        : (R * 3.38 * fitAspect) / zoom;
     const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
     const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
     const dirD = [sinY * cosP, -cosY * cosP, sinP];
@@ -299,7 +510,7 @@
     const baseEye = [baseTarget[0] + dir[0] * dist, baseTarget[1] + dir[1] * dist, baseTarget[2] + dir[2] * dist];
     const worldUp = displayToModel(Math.abs(dirD[2]) > 0.995 ? [-sinY, cosY, 0] : [0, 0, 1], upAxis);
     const basis = lookAt(baseEye, baseTarget, worldUp);
-    const worldPerPx = (2 * dist * Math.tan(fov / 2)) / Math.max(1, cssH);
+    const worldPerPx = (2 * dist * Math.tan(fov / 2)) / Math.max(1, fullH);
     const target = [
       baseTarget[0] - basis.right[0] * state.panX * worldPerPx + basis.up[0] * state.panY * worldPerPx,
       baseTarget[1] - basis.right[1] * state.panX * worldPerPx + basis.up[1] * state.panY * worldPerPx,
@@ -307,9 +518,24 @@
     ];
     const eye = [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
     const view = lookAt(eye, target, worldUp);
-    const near = Math.max(R * 0.015, dist - R * 6);
-    const far = dist + R * 12;
+    const depthPad = Math.max(R * 6, frame?.halfDepth ? frame.halfDepth * 3 : 0);
+    const near = Math.max(R * 0.005, dist - depthPad);
+    const far = dist + Math.max(R * 12, depthPad * 2);
     const proj = perspective(fov, aspect, near, far);
+    if (tile) {
+      const nx0 = (tile.x / tile.fullW) * 2 - 1;
+      const nx1 = ((tile.x + tile.w) / tile.fullW) * 2 - 1;
+      const ny1 = 1 - (tile.y / tile.fullH) * 2;
+      const ny0 = 1 - ((tile.y + tile.h) / tile.fullH) * 2;
+      const sx = 2 / Math.max(1e-6, nx1 - nx0);
+      const tx = -(nx1 + nx0) / Math.max(1e-6, nx1 - nx0);
+      const sy = 2 / Math.max(1e-6, ny1 - ny0);
+      const ty = -(ny1 + ny0) / Math.max(1e-6, ny1 - ny0);
+      proj[0] *= sx;
+      proj[8] = proj[8] * sx + tx * proj[11];
+      proj[5] *= sy;
+      proj[9] = proj[9] * sy + ty * proj[11];
+    }
     const vp = mul4(proj, view.mat);
     return { eye, target, dist, fov, aspect, near, far, view: view.mat, proj, vp, right: view.right, up: view.up, forward: view.forward, worldPerPx };
   }
@@ -351,10 +577,12 @@
     const min = new Float32Array(count * 3).fill(Infinity);
     const max = new Float32Array(count * 3).fill(-Infinity);
     const tris = new Int32Array(count);
+    const groupPart = new Int32Array(count).fill(-1);
     const pos = scene.positions;
     for (let i = 0; i < triCount; i++) {
       const g = ids[i], g3 = g * 3;
       tris[g] += 1;
+      if (groupPart[g] < 0) groupPart[g] = scene.triParts[i];
       for (let v = 0; v < 9; v += 3) {
         const x = pos[i * 9 + v], y = pos[i * 9 + v + 1], z = pos[i * 9 + v + 2];
         if (x < min[g3]) min[g3] = x; if (x > max[g3]) max[g3] = x;
@@ -364,24 +592,38 @@
     }
     let active = 0;
     for (let g = 0; g < count; g++) if (tris[g] > 0) active += 1;
-    scene._groups = { ids, count, active, min, max, tris, byShell };
+    scene._groups = { ids, count, active, min, max, tris, groupPart, byShell };
     return scene._groups;
+  }
+
+  function isGroupVisible(G, g, hiddenParts) {
+    if (!G.tris[g]) return false;
+    if (!hiddenParts || !hiddenParts.size) return true;
+    const p = G.groupPart[g];
+    return p < 0 || !hiddenParts.has(p);
   }
 
   // Stacking direction: every pair of touching or overlapping parts votes for the axis that
   // separates them with the least travel (a chip on a PCB → board normal, plates on a shaft → shaft).
-  function autoExplodeAxis(scene) {
-    if (scene._autoAxis) return scene._autoAxis;
+  function autoExplodeAxis(scene, hiddenParts = null) {
+    const filtered = Boolean(hiddenParts && hiddenParts.size > 0);
+    if (!filtered && scene._autoAxis) return scene._autoAxis;
     const G = explodeGroups(scene);
-    const diag = Math.max(1e-9, len3(scene.bounds.size));
-    const tol = diag * 0.002;
+    let loAll = [Infinity, Infinity, Infinity], hiAll = [-Infinity, -Infinity, -Infinity];
     let items = [];
     for (let g = 0; g < G.count; g++) {
-      if (!G.tris[g]) continue;
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
       const lo = [G.min[g * 3], G.min[g * 3 + 1], G.min[g * 3 + 2]];
       const hi = [G.max[g * 3], G.max[g * 3 + 1], G.max[g * 3 + 2]];
-      const size = sub3(hi, lo);
-      items.push({ lo, hi, vol: (size[0] + tol) * (size[1] + tol) * (size[2] + tol) });
+      for (let k = 0; k < 3; k++) { loAll[k] = Math.min(loAll[k], lo[k]); hiAll[k] = Math.max(hiAll[k], hi[k]); }
+      items.push({ lo, hi });
+    }
+    const spanVec = Number.isFinite(loAll[0]) ? sub3(hiAll, loAll) : scene.bounds.size;
+    const diag = Math.max(1e-9, len3(spanVec));
+    const tol = diag * 0.002;
+    for (const it of items) {
+      const size = sub3(it.hi, it.lo);
+      it.vol = (size[0] + tol) * (size[1] + tol) * (size[2] + tol);
     }
     if (items.length > 600) items = items.sort((p, q) => q.vol - p.vol).slice(0, 600);
     const scores = [0, 0, 0];
@@ -403,24 +645,38 @@
       }
     }
     const top = Math.max(...scores);
-    scene._autoAxis = top > 0 ? 'xyz'[scores.indexOf(top)] : 'xyz'[scene.bounds.size.indexOf(Math.max(...scene.bounds.size))];
-    scene._axisScores = scores;
-    return scene._autoAxis;
+    const chosen = top > 0 ? 'xyz'[scores.indexOf(top)] : 'xyz'[spanVec.indexOf(Math.max(...spanVec))];
+    if (!filtered) {
+      scene._autoAxis = chosen;
+      scene._axisScores = scores;
+    }
+    return chosen;
   }
 
   // Per-group displacement along one axis at 100% spread. Half follows real spacing, half
   // follows stacking order, so thin parts get clean gaps and big parts keep their proportions.
-  function explodePlan(scene, axis, upAxis = 'z') {
+  // When hiddenParts is non-empty, only visible parts participate and bounds come from the subset.
+  function explodePlan(scene, axis, upAxis = 'z', hiddenParts = null) {
     const up = normUpAxis(upAxis);
+    const filtered = Boolean(hiddenParts && hiddenParts.size > 0);
     const key = `${axis}:${up}`;
     scene._explodePlans ||= {};
-    if (scene._explodePlans[key]) return scene._explodePlans[key];
+    if (!filtered && scene._explodePlans[key]) return scene._explodePlans[key];
     const G = explodeGroups(scene);
     const a = AXIS_INDEX[axis];
-    const L = Math.max(1e-6, scene.bounds.size[a]);
-    const big = Math.max(...scene.bounds.size);
     const items = [];
-    for (let g = 0; g < G.count; g++) if (G.tris[g]) items.push({ g, c: (G.min[g * 3 + a] + G.max[g * 3 + a]) / 2 });
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let g = 0; g < G.count; g++) {
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], G.min[g * 3 + k]);
+        hi[k] = Math.max(hi[k], G.max[g * 3 + k]);
+      }
+      items.push({ g, c: (G.min[g * 3 + a] + G.max[g * 3 + a]) / 2 });
+    }
+    const spanVec = Number.isFinite(lo[0]) ? sub3(hi, lo) : scene.bounds.size;
+    const L = Math.max(1e-6, spanVec[a]);
+    const big = Math.max(1e-6, ...spanVec);
     items.sort((p, q) => p.c - q.c);
     const disp = new Float32Array(G.count);
     if (items.length > 1) {
@@ -440,26 +696,27 @@
         disp[it.g] = (u - anchor) * spread;
       }
     }
-    scene._explodePlans[key] = disp;
+    if (!filtered) scene._explodePlans[key] = disp;
     return disp;
   }
 
-  function explodeOffsetsFor(scene, axis, amount, upAxis = 'z') {
+  function explodeOffsetsFor(scene, axis, amount, upAxis = 'z', hiddenParts = null) {
     const G = explodeGroups(scene);
     const out = new Float32Array(G.count * 3);
     if (!axis || !(amount > 0)) return out;
-    const disp = explodePlan(scene, axis, upAxis);
+    const disp = explodePlan(scene, axis, upAxis, hiddenParts);
     const a = AXIS_INDEX[axis];
     for (let g = 0; g < G.count; g++) out[g * 3 + a] = disp[g] * amount;
     return out;
   }
 
-  // Bounds of the displaced groups, used for camera framing and floor shadows.
-  function explodedFrame(scene, offsets) {
+  // Bounds of the displaced visible groups, used for camera framing and floor shadows.
+  function explodedFrame(scene, offsets, hiddenParts = null) {
     const G = explodeGroups(scene);
+    const filtered = Boolean(hiddenParts && hiddenParts.size > 0);
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (let g = 0; g < G.count; g++) {
-      if (!G.tris[g]) continue;
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
       for (let k = 0; k < 3; k++) {
         const o = offsets ? offsets[g * 3 + k] : 0;
         lo[k] = Math.min(lo[k], G.min[g * 3 + k] + o);
@@ -468,17 +725,18 @@
     }
     if (!Number.isFinite(lo[0])) return null;
     const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
-    return { center, radius: Math.max(scene.bounds.radius, dist3(lo, hi) / 2) };
+    const rad = Math.max(1e-4, dist3(lo, hi) / 2);
+    return { center, radius: filtered ? rad : Math.max(scene.bounds.radius, rad) };
   }
 
-  function explodedShadows(scene, offsets, upAxis = 'z') {
+  function explodedShadows(scene, offsets, upAxis = 'z', hiddenParts = null) {
     const G = explodeGroups(scene);
     const { u, v, w } = upFrame(upAxis);
     const R = Math.max(1e-4, scene.bounds.radius);
     const minW = scene.bounds.min[w];
     const out = [];
     for (let g = 0; g < G.count; g++) {
-      if (!G.tris[g]) continue;
+      if (!isGroupVisible(G, g, hiddenParts)) continue;
       const g3 = g * 3;
       const hx = Math.max(R * 0.08, (G.max[g3 + u] - G.min[g3 + u]) * 0.5);
       const hy = Math.max(R * 0.08, (G.max[g3 + v] - G.min[g3 + v]) * 0.5);
@@ -496,10 +754,226 @@
   function sectionPlane(scene, state) {
     const sec = state.section;
     if (!sec?.on || scene.mode !== '3d') return null;
+    if (sec.plane && Array.isArray(sec.plane.n) && sec.plane.n.length === 3) {
+      const n = norm3(sec.plane.n);
+      const absN = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])];
+      const axis = absN[0] >= absN[1] && absN[0] >= absN[2] ? 0 : absN[1] >= absN[2] ? 1 : 2;
+      return { n, d: Number(sec.plane.d) || 0, axis, custom: true };
+    }
     const a = AXIS_INDEX[sec.axis] ?? 0;
     const n = [0, 0, 0];
     n[a] = sec.sign < 0 ? -1 : 1;
-    return { n, d: n[a] * sec.offset, axis: a };
+    return { n, d: n[a] * sec.offset, axis: a, custom: false };
+  }
+
+  // Clips a 3D triangle against dot(n, p) <= d and returns surviving polygon vertices (0..4 points).
+  function clipTriByPlane(a, b, c, n, d) {
+    const da = dot3(n, a) - d, db = dot3(n, b) - d, dc = dot3(n, c) - d;
+    if (da <= 1e-7 && db <= 1e-7 && dc <= 1e-7) return [a, b, c];
+    if (da > 1e-7 && db > 1e-7 && dc > 1e-7) return [];
+    const pts = [a, b, c], ds = [da, db, dc], out = [];
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      const p0 = pts[i], p1 = pts[j], d0 = ds[i], d1 = ds[j];
+      const in0 = d0 <= 1e-7, in1 = d1 <= 1e-7;
+      if (in0) out.push(p0);
+      if (in0 !== in1) {
+        const t = d0 / (d0 - d1);
+        out.push([p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t]);
+      }
+    }
+    return out;
+  }
+
+  /** Computes tight 3D bounds of visible parts (respecting hiddenParts, explodeOffsets, and section clip). */
+  function computeVisibleBounds(scene, { hiddenParts = null, explodeOffsets = null, clip = null } = {}) {
+    if (!scene || scene.mode !== '3d') return scene?.bounds || null;
+    const G = explodeGroups(scene);
+    const pos = scene.positions;
+    const triCount = scene.triParts.length;
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const include = (x, y, z) => {
+      if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
+      if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
+      if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
+    };
+    for (let t = 0; t < triCount; t++) {
+      if (hasHidden && hiddenParts.has(scene.triParts[t])) continue;
+      const g = G.ids[t];
+      const ox = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3] : 0;
+      const oy = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 1] : 0;
+      const oz = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 2] : 0;
+      const o = t * 9;
+      if (clip) {
+        const poly = clipTriByPlane(
+          [pos[o], pos[o + 1], pos[o + 2]],
+          [pos[o + 3], pos[o + 4], pos[o + 5]],
+          [pos[o + 6], pos[o + 7], pos[o + 8]],
+          clip.n, clip.d,
+        );
+        for (const p of poly) include(p[0] + ox, p[1] + oy, p[2] + oz);
+      } else {
+        include(pos[o] + ox, pos[o + 1] + oy, pos[o + 2] + oz);
+        include(pos[o + 3] + ox, pos[o + 4] + oy, pos[o + 5] + oz);
+        include(pos[o + 6] + ox, pos[o + 7] + oy, pos[o + 8] + oz);
+      }
+    }
+    if (!Number.isFinite(lo[0])) return null;
+    const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+    const radius = Math.max(1e-4, dist3(lo, hi) / 2);
+    return { min: lo, max: hi, size, center, radius };
+  }
+
+  /** Computes exact perspective-correct tight camera framing for the current view angle & visible geometry. */
+  function computeTightFrame(scene, state, cssW, cssH, { fit = 'selection', margin = 0.08 } = {}) {
+    if (!scene || scene.mode !== '3d') return null;
+    const useSelection = fit !== 'all';
+    const hiddenParts = useSelection ? state.hiddenParts : null;
+    const explodeOffsets = state.explode?.on ? state.explodeOffsets : null;
+    const clip = useSelection ? sectionPlane(scene, state) : null;
+    const bounds = computeVisibleBounds(scene, { hiddenParts, explodeOffsets, clip }) || scene.bounds;
+    const upAxis = normUpAxis(state.upAxis);
+    const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
+    const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
+    const dirD = [sinY * cosP, -cosY * cosP, sinP];
+    const dir = displayToModel(dirD, upAxis);
+    const worldUp = displayToModel(Math.abs(dirD[2]) > 0.995 ? [-sinY, cosY, 0] : [0, 0, 1], upAxis);
+    const c0 = bounds.center;
+    const basis = lookAt(add3(c0, dir), c0, worldUp);
+    const R = basis.right, U = basis.up, F = dir; // F points from target toward eye
+
+    const G = explodeGroups(scene);
+    const pos = scene.positions;
+    const triCount = scene.triParts.length;
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity, minW = Infinity, maxW = -Infinity;
+    const samplePt = (px, py, pz) => {
+      const dx = px - c0[0], dy = py - c0[1], dz = pz - c0[2];
+      const u = dx * R[0] + dy * R[1] + dz * R[2];
+      const v = dx * U[0] + dy * U[1] + dz * U[2];
+      const w = dx * F[0] + dy * F[1] + dz * F[2];
+      if (u < minU) minU = u; if (u > maxU) maxU = u;
+      if (v < minV) minV = v; if (v > maxV) maxV = v;
+      if (w < minW) minW = w; if (w > maxW) maxW = w;
+    };
+    const forEachVisiblePt = (fn) => {
+      for (let t = 0; t < triCount; t++) {
+        if (hasHidden && hiddenParts.has(scene.triParts[t])) continue;
+        const g = G.ids[t];
+        const ox = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3] : 0;
+        const oy = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 1] : 0;
+        const oz = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 2] : 0;
+        const o = t * 9;
+        if (clip) {
+          const poly = clipTriByPlane(
+            [pos[o], pos[o + 1], pos[o + 2]],
+            [pos[o + 3], pos[o + 4], pos[o + 5]],
+            [pos[o + 6], pos[o + 7], pos[o + 8]],
+            clip.n, clip.d,
+          );
+          for (const p of poly) fn(p[0] + ox, p[1] + oy, p[2] + oz);
+        } else {
+          fn(pos[o] + ox, pos[o + 1] + oy, pos[o + 2] + oz);
+          fn(pos[o + 3] + ox, pos[o + 4] + oy, pos[o + 5] + oz);
+          fn(pos[o + 6] + ox, pos[o + 7] + oy, pos[o + 8] + oz);
+        }
+      }
+    };
+    forEachVisiblePt(samplePt);
+    if (!Number.isFinite(minU)) return { center: bounds.center, radius: bounds.radius };
+
+    const midU = (minU + maxU) / 2;
+    const midV = (minV + maxV) / 2;
+    const midW = (minW + maxW) / 2;
+    const center = [
+      c0[0] + R[0] * midU + U[0] * midV + F[0] * midW,
+      c0[1] + R[1] * midU + U[1] * midV + F[1] * midW,
+      c0[2] + R[2] * midU + U[2] * midV + F[2] * midW,
+    ];
+    const isHairline = isLineMode(state.renderMode);
+    const fov = isHairline ? (6 * Math.PI) / 180 : (34 * Math.PI) / 180;
+    const tanHalf = Math.tan(fov / 2);
+    const aspect = Math.max(0.2, cssW / Math.max(1, cssH));
+    const safeMargin = Math.max(0, Math.min(0.45, Number.isFinite(margin) ? margin : 0.08));
+    const fill = Math.max(0.1, 1 - 2 * safeMargin);
+    const halfDepth = Math.max(1e-4, (maxW - minW) / 2);
+
+    let reqDist = halfDepth * 1.15;
+    forEachVisiblePt((px, py, pz) => {
+      const dx = px - center[0], dy = py - center[1], dz = pz - center[2];
+      const u = Math.abs(dx * R[0] + dy * R[1] + dz * R[2]);
+      const v = Math.abs(dx * U[0] + dy * U[1] + dz * U[2]);
+      const w = dx * F[0] + dy * F[1] + dz * F[2];
+      const du = w + u / (fill * tanHalf * aspect);
+      const dv = w + v / (fill * tanHalf);
+      if (du > reqDist) reqDist = du;
+      if (dv > reqDist) reqDist = dv;
+    });
+    return {
+      center,
+      radius: bounds.radius,
+      customDist: Math.max(bounds.radius * 0.5, reqDist),
+      halfDepth,
+      bounds,
+    };
+  }
+
+  /** Picks a readable isometric camera angle for the visible geometry and current up-axis. */
+  function computeAutoView(scene, state) {
+    const upAxis = normUpAxis(state.upAxis);
+    const { u, v, w } = upFrame(upAxis);
+    const clip = sectionPlane(scene, state);
+    const explodeOffsets = state.explode?.on ? state.explodeOffsets : null;
+    const bounds = computeVisibleBounds(scene, { hiddenParts: state.hiddenParts, explodeOffsets, clip }) || scene.bounds;
+    const widthU = Math.max(1e-4, bounds.size[u]);
+    const depthV = Math.max(1e-4, bounds.size[v]);
+    const heightW = Math.max(1e-4, bounds.size[w]);
+    const footprint = Math.max(widthU, depthV);
+    const ratio = heightW / footprint;
+    const pitch = ratio < 0.32 ? 0.54 : ratio > 1.7 ? 0.30 : 0.40; // ~31° flat, ~23° balanced, ~17° tall
+
+    // Candidate 3/4 isometric corners; bias yaw slightly so the broader face is angled ~33° toward camera.
+    const baseYaw = widthU >= depthV ? 0.56 : 0.98;
+    const candidates = [baseYaw, Math.PI - baseYaw, -Math.PI + baseYaw, -baseYaw];
+    const G = explodeGroups(scene);
+    const pos = scene.positions;
+    const triCount = scene.triParts.length;
+    const hasHidden = Boolean(state.hiddenParts && state.hiddenParts.size > 0);
+    const step = Math.max(1, Math.floor(triCount / 2500));
+
+    let bestYaw = candidates[0], bestScore = -Infinity;
+    for (const yaw of candidates) {
+      const dirD = [Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+      const dir = displayToModel(dirD, upAxis);
+      let visArea = 0;
+      let featureScore = 0;
+      for (let t = 0; t < triCount; t += step) {
+        if (hasHidden && state.hiddenParts.has(scene.triParts[t])) continue;
+        const o = t * 9;
+        const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
+        if (clip && (clip.n[0] * ax + clip.n[1] * ay + clip.n[2] * az) > clip.d + 1e-6) continue;
+        const ux = pos[o + 3] - ax, uy = pos[o + 4] - ay, uz = pos[o + 5] - az;
+        const vx = pos[o + 6] - ax, vy = pos[o + 7] - ay, vz = pos[o + 8] - az;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const area = 0.5 * Math.hypot(nx, ny, nz);
+        if (area < 1e-10) continue;
+        const ndot = (nx * dir[0] + ny * dir[1] + nz * dir[2]) / (2 * area);
+        if (ndot > 0.05) {
+          visArea += area * ndot;
+          // Smaller triangles on front-facing surfaces indicate cutouts, bosses, fillets, and holes.
+          featureScore += ndot;
+        }
+      }
+      // If a section cut is active, strongly prefer viewing the exposed cut face!
+      const clipBonus = clip ? Math.max(0, dot3(clip.n, dir)) * Math.max(1, featureScore * 0.6) : 0;
+      // Gentle tie-breaker toward classic front-right iso (+0.56).
+      const classicBias = yaw === candidates[0] ? 1.02 : 1.0;
+      const score = (featureScore + visArea * 1e-4 + clipBonus) * classicBias;
+      if (score > bestScore) { bestScore = score; bestYaw = yaw; }
+    }
+    return { yaw: bestYaw, pitch };
   }
 
   function groupOffset(state, group) {
@@ -1485,8 +1959,8 @@
     const cosLimit = Math.cos((Math.max(2, angleDeg) * Math.PI) / 180);
     const visited = new Set([seedTri]);
     const queue = [seedTri];
-    while (queue.length) {
-      const t = queue.shift();
+    for (let i = 0; i < queue.length; i++) {
+      const t = queue[i];
       for (const nb of topo.triAdj[t]) {
         if (visited.has(nb.tri)) continue;
         if (edgeDetection) {
@@ -1499,6 +1973,18 @@
       }
     }
     return [...visited];
+  }
+
+  function paintTriangles(paint, triangles, rgb) {
+    const [r, g, b] = rgb;
+    for (const tri of triangles) {
+      for (let i = tri * 12; i < (tri + 1) * 12; i += 4) {
+        paint[i] = r;
+        paint[i + 1] = g;
+        paint[i + 2] = b;
+        paint[i + 3] = 1;
+      }
+    }
   }
 
   // ---------- WebGL1 Studio Shader Sources ----------
@@ -1550,9 +2036,8 @@
     uniform float uStep;
     uniform float uLight;
     uniform float uUpAxis;
-    uniform int uShadowCount;
-    uniform vec4 uShadowRect[6];
-    uniform float uShadowLift[6];
+    uniform vec4 uShadowBounds;
+    uniform sampler2D uShadowTex;
 
     vec2 floorProj(vec3 p) {
       if (uUpAxis < 0.5) return p.yz;
@@ -1593,24 +2078,18 @@
         lineCol = mix(lineCol, colV, axisV * 0.55);
         gridAlpha = max(gridAlpha, axisV * 0.16 * fade);
       }
+      vec2 suv = (fp - uShadowBounds.xy) / max(vec2(0.0001), uShadowBounds.zw);
       float shadow = 0.0;
-      for (int i = 0; i < 6; i++) {
-        if (i >= uShadowCount) break;
-        vec2 sc = uShadowRect[i].xy;
-        vec2 hs = max(vec2(uRadius * 0.06), uShadowRect[i].zw);
-        float lift = uShadowLift[i];
-        vec2 q = abs(fp - sc) - hs * 0.78;
-        float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-        float spread = uRadius * (0.14 + lift * 0.32);
-        float penumbra = 1.0 - smoothstep(-hs.x * 0.2, spread * 1.65, sdf);
-        float umbra = 1.0 - smoothstep(-hs.x * 0.15, spread * 0.45, sdf);
-        shadow = max(shadow, (penumbra * 0.38 + umbra * 0.52) / (1.0 + lift * 2.2));
+      if (suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0) {
+        vec3 sh = texture2D(uShadowTex, suv).rgb;
+        shadow = 1.0 - (1.0 - sh.r * 0.62) * (1.0 - sh.g * 0.36) * (1.0 - sh.b * 0.24);
       }
-      shadow = clamp(shadow, 0.0, 0.80) * mix(0.84, 0.46, uLight);
-      vec3 shadowCol = mix(vec3(0.015, 0.018, 0.028), vec3(0.10, 0.13, 0.20), uLight);
-      float outAlpha = shadow + gridAlpha * (1.0 - shadow);
+      shadow = clamp(shadow, 0.0, 0.86) * mix(0.88, 0.56, uLight);
+      vec3 shadowCol = mix(vec3(0.012, 0.016, 0.026), vec3(0.11, 0.14, 0.21), uLight);
+      float gVis = gridAlpha * (1.0 - shadow * 0.82);
+      float outAlpha = shadow + gVis * (1.0 - shadow);
       if (outAlpha < 0.003) discard;
-      vec3 outCol = (shadowCol * shadow + lineCol * gridAlpha * (1.0 - shadow)) / max(0.0001, outAlpha);
+      vec3 outCol = (shadowCol * shadow + lineCol * gVis * (1.0 - shadow)) / max(0.0001, outAlpha);
       gl_FragColor = vec4(outCol, outAlpha);
     }`;
 
@@ -2046,6 +2525,165 @@
       gl_FragColor = vec4(0.08, 0.09, 0.115, alpha);
     }`;
 
+  // Exact 2-pass separable Euclidean Distance Transform for print-ready hairline & cartoon strokes.
+  const INK_EDT_X_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uInkTex;
+    uniform vec2 uTexel;
+    uniform float uMaxR;
+    void main() {
+      float bestD = 24.0;
+      vec3 bestCol = vec3(0.08, 0.09, 0.115);
+      for (int ix = -20; ix <= 20; ix++) {
+        float fx = abs(float(ix));
+        if (fx > uMaxR) continue;
+        vec3 c = texture2D(uInkTex, vUv + vec2(float(ix) * uTexel.x, 0.0)).rgb;
+        float cov = clamp((1.0 - min(c.r, min(c.g, c.b))) / 0.88, 0.0, 1.0);
+        if (cov > 0.08) {
+          float d = fx + (1.0 - cov) * 0.45;
+          if (d < bestD) {
+            bestD = d;
+            bestCol = cov > 0.15 ? clamp((c - vec3(1.0 - cov)) / cov, 0.0, 1.0) : vec3(0.08, 0.09, 0.115);
+          }
+        }
+      }
+      gl_FragColor = vec4(bestCol, clamp(bestD / 24.0, 0.0, 1.0));
+    }`;
+  const INK_EDT_Y_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uBaseTex;
+    uniform sampler2D uEdtXTex;
+    uniform vec2 uTexel;
+    uniform float uMaxR;
+    uniform float uRadius;
+    void main() {
+      vec3 base = texture2D(uBaseTex, vUv).rgb;
+      float bestD = 24.0;
+      vec3 bestCol = vec3(0.08, 0.09, 0.115);
+      for (int iy = -20; iy <= 20; iy++) {
+        float fy = abs(float(iy));
+        if (fy > uMaxR) continue;
+        vec4 s = texture2D(uEdtXTex, vUv + vec2(0.0, float(iy) * uTexel.y));
+        float dx = s.a * 24.0;
+        if (dx < 23.5) {
+          float d = length(vec2(dx, fy));
+          if (d < bestD) {
+            bestD = d;
+            bestCol = s.rgb;
+          }
+        }
+      }
+      float alpha = 1.0 - smoothstep(max(0.0, uRadius - 0.62), uRadius + 0.62, bestD);
+      gl_FragColor = vec4(mix(base, bestCol, alpha), 1.0);
+    }`;
+  // Outermost object-vs-background silhouette mask for Cartoon mode (strictly outer contour, ignoring internal occlusions).
+  const SILHOUETTE_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uHairTex;
+    uniform vec2 uTexel;
+    void main() {
+      float c = step(0.05, texture2D(uHairTex, vUv).a);
+      if (c < 0.5) discard;
+      float l = step(0.05, texture2D(uHairTex, vUv - vec2(uTexel.x, 0.0)).a);
+      float r = step(0.05, texture2D(uHairTex, vUv + vec2(uTexel.x, 0.0)).a);
+      float u = step(0.05, texture2D(uHairTex, vUv + vec2(0.0, uTexel.y)).a);
+      float d = step(0.05, texture2D(uHairTex, vUv - vec2(0.0, uTexel.y)).a);
+      if (l > 0.5 && r > 0.5 && u > 0.5 && d > 0.5) discard;
+      gl_FragColor = vec4(0.08, 0.09, 0.115, 1.0);
+    }`;
+  // FXAA 3.11 directional edge-span anti-aliasing for stairstep-free hairline & cartoon ink lines (especially shallow slopes).
+  const FXAA_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uSrcTex;
+    uniform vec2 uTexel;
+    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    void main() {
+      vec3 rgbM = texture2D(uSrcTex, vUv).rgb;
+      float lM  = luma(rgbM);
+      float lN  = luma(texture2D(uSrcTex, vUv + vec2( 0.0,  uTexel.y)).rgb);
+      float lS  = luma(texture2D(uSrcTex, vUv + vec2( 0.0, -uTexel.y)).rgb);
+      float lE  = luma(texture2D(uSrcTex, vUv + vec2( uTexel.x,  0.0)).rgb);
+      float lW  = luma(texture2D(uSrcTex, vUv + vec2(-uTexel.x,  0.0)).rgb);
+      float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
+      float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
+      float lRange = lMax - lMin;
+      if (lRange < max(0.0312, lMax * 0.0625)) {
+        gl_FragColor = vec4(rgbM, 1.0);
+        return;
+      }
+      float lNW = luma(texture2D(uSrcTex, vUv + vec2(-uTexel.x,  uTexel.y)).rgb);
+      float lNE = luma(texture2D(uSrcTex, vUv + vec2( uTexel.x,  uTexel.y)).rgb);
+      float lSW = luma(texture2D(uSrcTex, vUv + vec2(-uTexel.x, -uTexel.y)).rgb);
+      float lSE = luma(texture2D(uSrcTex, vUv + vec2( uTexel.x, -uTexel.y)).rgb);
+      float lNS = lN + lS;
+      float lEW = lE + lW;
+      float edgeH = abs(-2.0 * lW + (lNW + lSW)) + abs(-2.0 * lM + lNS) * 2.0 + abs(-2.0 * lE + (lNE + lSE));
+      float edgeV = abs(-2.0 * lN + (lNW + lNE)) + abs(-2.0 * lM + lEW) * 2.0 + abs(-2.0 * lS + (lSW + lSE));
+      bool isHoriz = edgeH >= edgeV;
+      float l1 = isHoriz ? lS : lW;
+      float l2 = isHoriz ? lN : lE;
+      float grad1 = abs(l1 - lM);
+      float grad2 = abs(l2 - lM);
+      bool is1Steep = grad1 >= grad2;
+      float gradScaled = 0.25 * max(grad1, grad2);
+      float stepLen = isHoriz ? uTexel.y : uTexel.x;
+      float lLocalAvg;
+      if (is1Steep) {
+        stepLen = -stepLen;
+        lLocalAvg = 0.5 * (l1 + lM);
+      } else {
+        lLocalAvg = 0.5 * (l2 + lM);
+      }
+      vec2 curUv = vUv;
+      if (isHoriz) curUv.y += stepLen * 0.5;
+      else curUv.x += stepLen * 0.5;
+      vec2 off = isHoriz ? vec2(uTexel.x, 0.0) : vec2(0.0, uTexel.y);
+      vec2 uv1 = curUv - off;
+      vec2 uv2 = curUv + off;
+      float lEnd1 = luma(texture2D(uSrcTex, uv1).rgb) - lLocalAvg;
+      float lEnd2 = luma(texture2D(uSrcTex, uv2).rgb) - lLocalAvg;
+      bool done1 = abs(lEnd1) >= gradScaled;
+      bool done2 = abs(lEnd2) >= gradScaled;
+      if (!done1) uv1 -= off;
+      if (!done2) uv2 += off;
+      for (int i = 0; i < 12; i++) {
+        if (done1 && done2) break;
+        float mult = i < 4 ? 1.0 : (i < 8 ? 1.5 : 2.0);
+        if (!done1) {
+          lEnd1 = luma(texture2D(uSrcTex, uv1).rgb) - lLocalAvg;
+          done1 = abs(lEnd1) >= gradScaled;
+          if (!done1) uv1 -= off * mult;
+        }
+        if (!done2) {
+          lEnd2 = luma(texture2D(uSrcTex, uv2).rgb) - lLocalAvg;
+          done2 = abs(lEnd2) >= gradScaled;
+          if (!done2) uv2 += off * mult;
+        }
+      }
+      float dist1 = isHoriz ? (vUv.x - uv1.x) : (vUv.y - uv1.y);
+      float dist2 = isHoriz ? (uv2.x - vUv.x) : (uv2.y - vUv.y);
+      bool dir1 = dist1 < dist2;
+      float distFinal = min(dist1, dist2);
+      float span = max(1e-5, dist1 + dist2);
+      float pxOff = -distFinal / span + 0.5;
+      bool lMSmaller = lM < lLocalAvg;
+      bool correctVar = ((dir1 ? lEnd1 : lEnd2) < 0.0) != lMSmaller;
+      float finalOff = correctVar ? pxOff : 0.0;
+      float lAvg = (1.0 / 12.0) * (2.0 * (lNS + lEW) + lNW + lNE + lSW + lSE);
+      float sub1 = clamp(abs(lAvg - lM) / lRange, 0.0, 1.0);
+      float sub2 = (-2.0 * sub1 + 3.0) * sub1 * sub1;
+      float subOff = sub2 * sub2 * 0.55;
+      finalOff = max(finalOff, subOff);
+      vec2 finalUv = vUv;
+      if (isHoriz) finalUv.y += finalOff * stepLen;
+      else finalUv.x += finalOff * stepLen;
+      gl_FragColor = vec4(texture2D(uSrcTex, finalUv).rgb, 1.0);
+    }`;
+
   // Section shaders need fwidth: core in GLSL ES 3.00 (WebGL2), an extension on WebGL1.
   function sectionShaderSources(gl, isGl2) {
     if (isGl2) {
@@ -2119,10 +2757,11 @@
       vp: mat4x4<f32>,
       p0: vec4<f32>,
       p1: vec4<f32>,
-      shadowRect: array<vec4<f32>, 6>,
-      shadowLift: array<vec4<f32>, 2>,
+      shadowBounds: vec4<f32>,
     };
     @group(0) @binding(0) var<uniform> u: FloorU;
+    @group(0) @binding(1) var shadowSampler: sampler;
+    @group(0) @binding(2) var shadowTex: texture_2d<f32>;
     struct VOut { @builtin(position) pos: vec4<f32>, @location(0) world: vec3<f32> };
     @vertex fn vs(@location(0) aPos: vec3<f32>) -> VOut {
       var o: VOut;
@@ -2146,7 +2785,6 @@
       let uRadius = u.p0.z;
       let uStep = u.p0.w;
       let uLight = u.p1.x;
-      let uShadowCount = i32(u.p1.y + 0.5);
       let uUpAxis = u.p1.z;
       let fp = floorProj(i.world, uUpAxis);
       let rel = fp - uCenter;
@@ -2174,24 +2812,16 @@
         lineCol = mix(lineCol, colV, axisV * 0.55);
         gridAlpha = max(gridAlpha, axisV * 0.16 * fade);
       }
-      var shadow = 0.0;
-      for (var k: i32 = 0; k < 6; k = k + 1) {
-        if (k >= uShadowCount) { break; }
-        let sc = u.shadowRect[k].xy;
-        let hs = max(vec2<f32>(uRadius * 0.06), u.shadowRect[k].zw);
-        let lift = select(u.shadowLift[1][k - 4], u.shadowLift[0][k], k < 4);
-        let q = abs(fp - sc) - hs * 0.78;
-        let sdf = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
-        let spread = uRadius * (0.14 + lift * 0.32);
-        let penumbra = 1.0 - smoothstep(-hs.x * 0.2, spread * 1.65, sdf);
-        let umbra = 1.0 - smoothstep(-hs.x * 0.15, spread * 0.45, sdf);
-        shadow = max(shadow, (penumbra * 0.38 + umbra * 0.52) / (1.0 + lift * 2.2));
-      }
-      shadow = clamp(shadow, 0.0, 0.80) * mix(0.84, 0.46, uLight);
-      let shadowCol = mix(vec3<f32>(0.015, 0.018, 0.028), vec3<f32>(0.10, 0.13, 0.20), uLight);
-      let outAlpha = shadow + gridAlpha * (1.0 - shadow);
+      let suv = (fp - u.shadowBounds.xy) / max(vec2<f32>(0.0001), u.shadowBounds.zw);
+      let shSample = textureSample(shadowTex, shadowSampler, clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+      let inBounds = select(0.0, 1.0, suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0);
+      let rawShadow = (1.0 - (1.0 - shSample.r * 0.62) * (1.0 - shSample.g * 0.36) * (1.0 - shSample.b * 0.24)) * inBounds;
+      let shadow = clamp(rawShadow, 0.0, 0.86) * mix(0.88, 0.56, uLight);
+      let shadowCol = mix(vec3<f32>(0.012, 0.016, 0.026), vec3<f32>(0.11, 0.14, 0.21), uLight);
+      let gVis = gridAlpha * (1.0 - shadow * 0.82);
+      let outAlpha = shadow + gVis * (1.0 - shadow);
       if (outAlpha < 0.003) { discard; }
-      let outCol = (shadowCol * shadow + lineCol * gridAlpha * (1.0 - shadow)) / max(0.0001, outAlpha);
+      let outCol = (shadowCol * shadow + lineCol * gVis * (1.0 - shadow)) / max(0.0001, outAlpha);
       return vec4<f32>(outCol, outAlpha);
     }`;
 
@@ -2532,7 +3162,7 @@
     }`;
 
   const WGSL_HAIR_EDGE = `
-    struct EdgeU { stepPx: f32, _p0: f32, _p1: f32, _p2: f32 };
+    struct EdgeU { stepPx: f32, isCartoon: f32, outerR: f32, _p2: f32 };
     @group(0) @binding(0) var<uniform> u: EdgeU;
     @group(0) @binding(1) var hairTex: texture_2d<f32>;
     struct VOut { @builtin(position) pos: vec4<f32> };
@@ -2555,7 +3185,27 @@
       let p = vec2<i32>(i.pos.xy);
       let s = max(1, i32(u.stepPx + 0.5));
       let c = sampleG(p, lim);
-      if (c.a < 0.05) { discard; }
+      var outerAlpha = 0.0;
+      if (u.isCartoon > 0.5) {
+        let rMax = max(2, min(8, i32(ceil(u.outerR + 0.5))));
+        var minDist = 99.0;
+        let inObj = c.a >= 0.05;
+        for (var oy = -8; oy <= 8; oy++) {
+          if (abs(oy) > rMax) { continue; }
+          for (var ox = -8; ox <= 8; ox++) {
+            if (abs(ox) > rMax) { continue; }
+            let n = sampleG(p + vec2<i32>(ox, oy), lim);
+            if ((n.a >= 0.05) != inObj) {
+              minDist = min(minDist, length(vec2<f32>(f32(ox), f32(oy))));
+            }
+          }
+        }
+        outerAlpha = 1.0 - smoothstep(max(0.0, u.outerR - 0.65), u.outerR + 0.65, minDist);
+      }
+      if (c.a < 0.05) {
+        if (outerAlpha < 0.01) { discard; }
+        return vec4<f32>(0.08, 0.09, 0.115, outerAlpha * 0.96);
+      }
       let l = sampleG(p - vec2<i32>(s, 0), lim);
       let r = sampleG(p + vec2<i32>(s, 0), lim);
       let u0 = sampleG(p - vec2<i32>(0, s), lim);
@@ -2573,7 +3223,8 @@
       let normEdge = smoothstep(0.32, 0.58, nDiff);
       let idDiff = max(select(0.0, abs(c.a - r.a), r.a > 0.05 && abs(c.b - r.b) > 0.006), select(0.0, abs(c.a - d0.a), d0.a > 0.05 && abs(c.b - d0.b) > 0.006));
       let idEdge = step(0.025, idDiff);
-      let alpha = max(max(sil * 0.94, depthEdge * 0.90), max(normEdge * 0.80, idEdge * 0.65));
+      let innerAlpha = max(max(sil * 0.94, depthEdge * 0.90), max(normEdge * 0.80, idEdge * 0.65));
+      let alpha = max(innerAlpha, outerAlpha * 0.96);
       if (alpha < 0.01) { discard; }
       return vec4<f32>(0.08, 0.09, 0.115, alpha);
     }`;
@@ -2755,15 +3406,28 @@
     } catch { return null; }
 
     const mkUniform = (size) => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const bgU = mkUniform(16), floorU = mkUniform(224), meshU = mkUniform(160), hairU = mkUniform(160), hairEdgeU = mkUniform(16);
+    const bgU = mkUniform(16), floorU = mkUniform(112), meshU = mkUniform(160), hairU = mkUniform(160), hairEdgeU = mkUniform(16);
+    const shadowTex = device.createTexture({
+      size: [SHADOW_RES, SHADOW_RES, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    const shadowSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     const bgBG = device.createBindGroup({ layout: bgPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: bgU } }] });
-    const floorBG = device.createBindGroup({ layout: floorPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: floorU } }] });
+    const floorBG = device.createBindGroup({
+      layout: floorPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: floorU } },
+        { binding: 1, resource: shadowSampler },
+        { binding: 2, resource: shadowTex.createView() },
+      ],
+    });
     let partBuffer, partData, offsetBuffer, offsetData, meshOpaqueBG, meshXrayBG, meshSectionBG, meshSectionBackBG, meshSectionXrayBG, decalBG, decalSectionBG, edgeBG, edgeSectionBG;
     let hairGbufBG, hairGbufFrontBG, hairGbufBackBG, hairEdgeBG;
-    let lastOffsetVer = -1;
+    let lastOffsetVer = -1, lastShadowScene = null, lastShadowKey = '', shadowMeta = { uMin: 0, vMin: 0, uSpan: 1, vSpan: 1 };
 
     const bgData = new Float32Array(4);
-    const floorData = new Float32Array(56);
+    const floorData = new Float32Array(28);
     const meshData = new Float32Array(40);
     const hairData = new Float32Array(40);
     const hairEdgeData = new Float32Array(4);
@@ -2777,7 +3441,7 @@
 
     let msaaTex = null, depthTex = null, hairTex = null, hairDepthTex = null, texW = 0, texH = 0;
     let uploadedScene = null, uploadedFloorAxis = '', meshBuffers = null, floorBuf = null;
-    let paintBuf = null, lastPaintVer = -1;
+    let paintBuf = null, lastPaintVer = -1, lastFillPreview = null;
     let decalBufs = null, lastDecalVer = -1, decalVertCount = 0;
     const caps = { section: true, explode: true };
 
@@ -2858,11 +3522,14 @@
 
     const syncDynamic = (buf, state) => {
       const pVer = state.paintVersion || 0;
-      if (pVer !== lastPaintVer || !paintBuf) {
+      const preview = state.tool === 'fill' ? state.fillPreview : null;
+      const previewKey = preview ? (state.fillPreviewVersion || 1) : 0;
+      if (pVer !== lastPaintVer || previewKey !== lastFillPreview || !paintBuf) {
         lastPaintVer = pVer;
-        const arr = state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
-        paintBuf?.destroy();
-        paintBuf = makeVertexBuf(arr);
+        lastFillPreview = previewKey;
+        const arr = preview || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
+        if (paintBuf?.size === arr.byteLength) device.queue.writeBuffer(paintBuf, 0, arr);
+        else { paintBuf?.destroy(); paintBuf = makeVertexBuf(arr); }
       }
       const dVer = state.decalVersion || 0;
       if (dVer !== lastDecalVer) {
@@ -2907,7 +3574,8 @@
       }
       const clip = sectionPlane(scene, state);
       const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
-      const isHairline = modeIdx === 4;
+      const isCartoon = modeIdx === 5;
+      const isHairline = modeIdx === 4 || isCartoon;
       const lightVal = isHairline ? 2 : (light ? 1 : 0);
 
       bgData[0] = lightVal;
@@ -2923,18 +3591,20 @@
       const rawStep = R / 4.2;
       const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
       const step = (rawStep / pow10 >= 5 ? 5 : rawStep / pow10 >= 2 ? 2 : 1) * pow10;
+      const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeVersion || 0);
+      if (scene !== lastShadowScene || sKey !== lastShadowKey) {
+        lastShadowScene = scene;
+        lastShadowKey = sKey;
+        const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null);
+        shadowMeta = baked;
+        device.queue.writeTexture({ texture: shadowTex }, baked.data, { bytesPerRow: baked.size * 4, rowsPerImage: baked.size }, [baked.size, baked.size, 1]);
+      }
       floorData.set(cam.vp, 0);
       floorData[16] = scene.bounds.center[u]; floorData[17] = scene.bounds.center[v];
       floorData[18] = R; floorData[19] = step;
-      const shadows = (explodeOn && state.explodeShadows) || partShadows(scene, upAxis, state.hiddenParts);
-      const sc = Math.min(6, shadows.length);
-      floorData[20] = lightVal; floorData[21] = sc; floorData[22] = w;
-      for (let i = 0; i < sc; i++) {
-        const s = shadows[i];
-        floorData[24 + i * 4] = s.cx; floorData[24 + i * 4 + 1] = s.cy;
-        floorData[24 + i * 4 + 2] = s.hx; floorData[24 + i * 4 + 3] = s.hy;
-        floorData[48 + i] = s.lift;
-      }
+      floorData[20] = lightVal; floorData[21] = 0; floorData[22] = w; floorData[23] = 0;
+      floorData[24] = shadowMeta.uMin; floorData[25] = shadowMeta.vMin;
+      floorData[26] = shadowMeta.uSpan; floorData[27] = shadowMeta.vSpan;
       device.queue.writeBuffer(floorU, 0, floorData);
 
       meshData.set(cam.vp, 0);
@@ -2975,6 +3645,8 @@
         hairData.set(clip ? [clip.n[0], clip.n[1], clip.n[2], clip.d] : [0, 0, 0, 0], 36);
         device.queue.writeBuffer(hairU, 0, hairData);
         hairEdgeData[0] = Math.max(1, Math.round(dpr * 0.65));
+        hairEdgeData[1] = isCartoon ? 1 : 0;
+        hairEdgeData[2] = isCartoon ? Math.max(2.8, Math.min(8.0, 3.2 * dpr)) : 0;
         device.queue.writeBuffer(hairEdgeU, 0, hairEdgeData);
         const hPass = enc.beginRenderPass({
           colorAttachments: [{ view: hairTex.createView(), clearValue: { r: 0.5, g: 0.5, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
@@ -3081,7 +3753,7 @@
     }
 
     function dispose() {
-      msaaTex?.destroy(); depthTex?.destroy(); hairTex?.destroy(); hairDepthTex?.destroy();
+      msaaTex?.destroy(); depthTex?.destroy(); hairTex?.destroy(); hairDepthTex?.destroy(); shadowTex.destroy();
       bgU.destroy(); floorU.destroy(); meshU.destroy(); hairU.destroy(); hairEdgeU.destroy();
       partBuffer?.destroy(); offsetBuffer?.destroy();
       floorBuf?.destroy(); paintBuf?.destroy();
@@ -3102,7 +3774,7 @@
     const api = gl2 ? 'WebGL2' : 'WebGL';
     const backend = /vulkan/i.test(rawRenderer) ? `${api} · Vulkan` : api;
 
-    let bgProg, floorProg, meshProg, decalProg, edgeProg, hairGbufProg = null, hairEdgeProg = null;
+    let bgProg, floorProg, meshProg, decalProg, edgeProg, hairGbufProg = null, hairEdgeProg = null, inkEdtXProg = null, inkEdtYProg = null, silhouetteProg = null, fxaaProg = null;
     try {
       bgProg = compileProgram(gl, BG_VS, BG_FS);
       floorProg = compileProgram(gl, FLOOR_VS, FLOOR_FS);
@@ -3115,6 +3787,10 @@
     try {
       hairGbufProg = compileProgram(gl, HAIR_GBUF_VS, HAIR_GBUF_FS);
       hairEdgeProg = compileProgram(gl, BG_VS, HAIR_EDGE_FS);
+      inkEdtXProg = compileProgram(gl, BG_VS, INK_EDT_X_FS);
+      inkEdtYProg = compileProgram(gl, BG_VS, INK_EDT_Y_FS);
+      silhouetteProg = compileProgram(gl, BG_VS, SILHOUETTE_FS);
+      fxaaProg = compileProgram(gl, BG_VS, FXAA_FS);
     } catch (err) {
       console.warn('CAD hairline shader unavailable:', err?.message || err);
     }
@@ -3138,7 +3814,34 @@
     const hairFbo = gl.createFramebuffer();
     const hairTex = gl.createTexture();
     const hairDepth = gl.createRenderbuffer();
-    let hairW = 0, hairH = 0;
+    const inkTmpFbo = gl.createFramebuffer();
+    const inkBaseTex = gl.createTexture();
+    const inkRawTex = gl.createTexture();
+    const inkTmpTex = gl.createTexture();
+    const inkAaTex = gl.createTexture();
+    let hairW = 0, hairH = 0, inkW = 0, inkH = 0;
+    const initTex2D = (unit, tex, pw, ph, fmt = gl.RGBA, filter = gl.NEAREST) => {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, pw, ph, 0, fmt, gl.UNSIGNED_BYTE, null);
+    };
+    const ensureInkTargets = (pw, ph) => {
+      if (inkW === pw && inkH === ph) return;
+      inkW = pw; inkH = ph;
+      // Default framebuffer has alpha:false (gl.RGB), so copyTexSubImage2D targets must use gl.RGB.
+      initTex2D(gl.TEXTURE3, inkBaseTex, pw, ph, gl.RGB, gl.NEAREST);
+      initTex2D(gl.TEXTURE3, inkRawTex, pw, ph, gl.RGB, gl.NEAREST);
+      initTex2D(gl.TEXTURE3, inkTmpTex, pw, ph, gl.RGBA, gl.NEAREST);
+      initTex2D(gl.TEXTURE3, inkAaTex, pw, ph, gl.RGB, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, inkTmpFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, inkTmpTex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE0);
+    };
     const ensureHairTarget = (pw, ph) => {
       if (hairW === pw && hairH === ph) return;
       hairW = pw; hairH = ph;
@@ -3167,7 +3870,7 @@
     let uploadedScene = null;
     let uploadedFloorAxis = '';
     let meshBuffers = null;
-    let lastPaintVer = -1;
+    let lastPaintVer = -1, lastFillPreview = null;
     let lastDecalVer = -1;
     let decalVertCount = 0;
 
@@ -3210,9 +3913,12 @@
 
     const syncDynamicBuffers = (buf, state) => {
       const pVer = state.paintVersion || 0;
-      if (pVer !== lastPaintVer) {
+      const preview = state.tool === 'fill' ? state.fillPreview : null;
+      const previewKey = preview ? (state.fillPreviewVersion || 1) : 0;
+      if (pVer !== lastPaintVer || previewKey !== lastFillPreview) {
         lastPaintVer = pVer;
-        const arr = state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
+        lastFillPreview = previewKey;
+        const arr = preview || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
         gl.bindBuffer(gl.ARRAY_BUFFER, paintBuf);
         gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
       }
@@ -3256,8 +3962,16 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const shadowRectsFlat = new Float32Array(6 * 4);
-    const shadowLiftsFlat = new Float32Array(6);
+    const shadowTexture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.activeTexture(gl.TEXTURE0);
+    let lastShadowScene = null, lastShadowKey = '', shadowMeta = { uMin: 0, vMin: 0, uSpan: 1, vSpan: 1 };
 
     const offsetTexture = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
@@ -3297,21 +4011,29 @@
       gl.uniform1f(gl.getUniformLocation(prog, 'uExplodeOn'), on ? 1 : 0);
     };
 
-    function render(scene, state, cssW, cssH, dpr, light) {
+    function render(scene, state, cssW, cssH, dpr, light, tile = null) {
       const pw = Math.max(1, Math.round(cssW * dpr));
       const ph = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
       gl.viewport(0, 0, pw, ph);
 
-      const cam = computeCamera(scene, state, cssW, cssH);
+      const cam = computeCamera(scene, state, cssW, cssH, tile);
       const buf = uploadScene(scene);
       syncDynamicBuffers(buf, state);
       const explodeOn = syncOffsets(buf, state);
       const clip = caps.section ? sectionPlane(scene, state) : null;
       const clipVec = clip ? [clip.n[0], clip.n[1], clip.n[2], clip.d] : [0, 0, 0, 0];
       const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
-      const isHairline = modeIdx === 4;
+      const isCartoon = modeIdx === 5;
+      const isHairline = modeIdx === 4 || isCartoon;
       const lightVal = isHairline ? 2 : (light ? 1 : 0);
+      const fullMinDim = tile ? Math.min(tile.fullW, tile.fullH) : Math.min(pw, ph);
+      const resScale = Math.max(1, fullMinDim / 1000);
+      const requestedLineW = Number.isFinite(state.hairlineWidth) && state.hairlineWidth > 0 ? state.hairlineWidth : null;
+      const effectiveLinePx = isHairline
+        ? (requestedLineW != null ? requestedLineW * resScale : (fullMinDim > 1100 ? resScale : 1))
+        : 1;
+      const dilateInk = Boolean(isHairline && effectiveLinePx > 1.08 && inkEdtXProg && inkEdtYProg);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, offsetTexture);
       gl.activeTexture(gl.TEXTURE0);
@@ -3336,7 +4058,7 @@
         return loc;
       };
 
-      const R = Math.max(1e-4, scene.bounds.radius);
+      const R = Math.max(1e-4, state.frame?.radius || scene.bounds.radius);
       const runHairline = isHairline && hairGbufProg && hairEdgeProg && buf.triVertCount > 0;
       if (runHairline) {
         ensureHairTarget(pw, ph);
@@ -3430,17 +4152,23 @@
         gl.uniform1f(gl.getUniformLocation(floorProg, 'uStep'), step);
         gl.uniform1f(gl.getUniformLocation(floorProg, 'uLight'), lightVal);
         gl.uniform1f(gl.getUniformLocation(floorProg, 'uUpAxis'), w);
-        const shadows = (explodeOn && state.explodeShadows) || partShadows(scene, upAxis, state.hiddenParts);
-        const sc = Math.min(6, shadows.length);
-        for (let i = 0; i < sc; i++) {
-          const s = shadows[i];
-          shadowRectsFlat[i * 4] = s.cx; shadowRectsFlat[i * 4 + 1] = s.cy;
-          shadowRectsFlat[i * 4 + 2] = s.hx; shadowRectsFlat[i * 4 + 3] = s.hy;
-          shadowLiftsFlat[i] = s.lift;
+        const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeVersion || 0);
+        if (scene !== lastShadowScene || sKey !== lastShadowKey) {
+          lastShadowScene = scene;
+          lastShadowKey = sKey;
+          const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null);
+          shadowMeta = baked;
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, baked.size, baked.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, baked.data);
+          gl.activeTexture(gl.TEXTURE0);
+        } else {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+          gl.activeTexture(gl.TEXTURE0);
         }
-        gl.uniform1i(gl.getUniformLocation(floorProg, 'uShadowCount'), sc);
-        gl.uniform4fv(gl.getUniformLocation(floorProg, 'uShadowRect[0]'), shadowRectsFlat);
-        gl.uniform1fv(gl.getUniformLocation(floorProg, 'uShadowLift[0]'), shadowLiftsFlat);
+        gl.uniform1i(gl.getUniformLocation(floorProg, 'uShadowTex'), 2);
+        gl.uniform4f(gl.getUniformLocation(floorProg, 'uShadowBounds'), shadowMeta.uMin, shadowMeta.vMin, shadowMeta.uSpan, shadowMeta.vSpan);
         const flLoc = gl.getAttribLocation(floorProg, 'aPos');
         gl.bindBuffer(gl.ARRAY_BUFFER, floorBuf);
         gl.enableVertexAttribArray(flLoc);
@@ -3539,6 +4267,18 @@
         gl.disable(gl.POLYGON_OFFSET_FILL);
       }
 
+      // When hairline stroke thickening is active, snapshot the shaded base mesh and render
+      // Passes 3c + 4 onto a clean white color buffer while preserving depth + stencil buffers.
+      if (dilateInk) {
+        ensureInkTargets(pw, ph);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkBaseTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.clearColor(1, 1, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+
       // Pass 3c: Hairline screen-space silhouette, depth & crease ink pass
       if (runHairline) {
         gl.disable(gl.DEPTH_TEST);
@@ -3587,6 +4327,112 @@
         if (egroup >= 0) gl.disableVertexAttribArray(egroup);
       }
 
+      const runEdtComposite = (radius) => {
+        const clampedR = Math.min(19.0, Math.max(0.35, radius));
+        const maxR = Math.min(20, Math.ceil(clampedR + 1));
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthMask(false);
+
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkRawTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+
+        // Horizontal EDT pass -> inkTmpFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, inkTmpFbo);
+        gl.viewport(0, 0, pw, ph);
+        gl.useProgram(inkEdtXProg);
+        gl.uniform1i(gl.getUniformLocation(inkEdtXProg, 'uInkTex'), 3);
+        gl.uniform2f(gl.getUniformLocation(inkEdtXProg, 'uTexel'), 1 / pw, 1 / ph);
+        gl.uniform1f(gl.getUniformLocation(inkEdtXProg, 'uMaxR'), maxR);
+        const ixLoc = gl.getAttribLocation(inkEdtXProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(ixLoc);
+        gl.vertexAttribPointer(ixLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(ixLoc);
+
+        // Vertical EDT + composite over inkBaseTex -> default framebuffer
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, pw, ph);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, inkBaseTex);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkTmpTex);
+        gl.useProgram(inkEdtYProg);
+        gl.uniform1i(gl.getUniformLocation(inkEdtYProg, 'uBaseTex'), 2);
+        gl.uniform1i(gl.getUniformLocation(inkEdtYProg, 'uEdtXTex'), 3);
+        gl.uniform2f(gl.getUniformLocation(inkEdtYProg, 'uTexel'), 1 / pw, 1 / ph);
+        gl.uniform1f(gl.getUniformLocation(inkEdtYProg, 'uMaxR'), maxR);
+        gl.uniform1f(gl.getUniformLocation(inkEdtYProg, 'uRadius'), clampedR);
+        const iyLoc = gl.getAttribLocation(inkEdtYProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(iyLoc);
+        gl.vertexAttribPointer(iyLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(iyLoc);
+      };
+
+      // Pass 4b: Exact 2-pass Euclidean circular ink dilation for print-weight hairline lines
+      if (dilateInk) {
+        runEdtComposite((effectiveLinePx - 0.5) * 0.55);
+      }
+
+      // Pass 4c: Cartoon mode bold outermost contour around all visible objects against the background
+      if (isCartoon && runHairline && silhouetteProg && inkEdtXProg && inkEdtYProg) {
+        ensureInkTargets(pw, ph);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthMask(false);
+
+        // Snapshot current hairline result as base, then extract outermost silhouette onto clean white
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkBaseTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+        gl.clearColor(1, 1, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, hairTex);
+        gl.useProgram(silhouetteProg);
+        gl.uniform1i(gl.getUniformLocation(silhouetteProg, 'uHairTex'), 2);
+        gl.uniform2f(gl.getUniformLocation(silhouetteProg, 'uTexel'), 1 / pw, 1 / ph);
+        const silLoc = gl.getAttribLocation(silhouetteProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(silLoc);
+        gl.vertexAttribPointer(silLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(silLoc);
+
+        const outerLinePx = Math.max(effectiveLinePx * 3.6, 3.8 * resScale);
+        runEdtComposite((outerLinePx - 0.5) * 0.55);
+      }
+
+      // Pass 4d: FXAA 3.11 directional edge-span anti-aliasing for stairstep-free hairline & cartoon lines
+      if (isHairline && fxaaProg) {
+        ensureInkTargets(pw, ph);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthMask(false);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, inkAaTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
+        gl.useProgram(fxaaProg);
+        gl.uniform1i(gl.getUniformLocation(fxaaProg, 'uSrcTex'), 3);
+        gl.uniform2f(gl.getUniformLocation(fxaaProg, 'uTexel'), 1 / pw, 1 / ph);
+        const fxLoc = gl.getAttribLocation(fxaaProg, 'aPos');
+        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+        gl.enableVertexAttribArray(fxLoc);
+        gl.vertexAttribPointer(fxLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disableVertexAttribArray(fxLoc);
+      }
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
       return cam;
@@ -3597,12 +4443,18 @@
         for (const b of Object.values(meshBuffers)) if (b instanceof WebGLBuffer) gl.deleteBuffer(b);
       }
       for (const b of [bgBuf, floorBuf, paintBuf, decalPosBuf, decalNormBuf, decalAoBuf, decalColBuf, decalGroupBuf]) gl.deleteBuffer(b);
-      for (const p of [bgProg, floorProg, meshProg, meshSectionProg, decalProg, edgeProg, hairGbufProg, hairEdgeProg]) if (p) gl.deleteProgram(p);
+      for (const p of [bgProg, floorProg, meshProg, meshSectionProg, decalProg, edgeProg, hairGbufProg, hairEdgeProg, inkEdtXProg, inkEdtYProg, silhouetteProg, fxaaProg]) if (p) gl.deleteProgram(p);
       gl.deleteTexture(partTexture);
       gl.deleteTexture(offsetTexture);
+      gl.deleteTexture(shadowTexture);
       gl.deleteTexture(hairTex);
       gl.deleteRenderbuffer(hairDepth);
       gl.deleteFramebuffer(hairFbo);
+      gl.deleteTexture(inkBaseTex);
+      gl.deleteTexture(inkRawTex);
+      gl.deleteTexture(inkTmpTex);
+      gl.deleteTexture(inkAaTex);
+      gl.deleteFramebuffer(inkTmpFbo);
     }
 
     return { render, dispose, backend, caps, isWebGPU: false };
@@ -3980,31 +4832,37 @@
     return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
   }
 
+  const adapt2DColorCache = new Map();
   function adapt2DColor(hex, light) {
     if (!hex) return light ? '#1e293b' : '#dbeafe';
+    const key = (light ? 'L|' : 'D|') + hex;
+    const cached = adapt2DColorCache.get(key);
+    if (cached !== undefined) return cached;
     const [r, g, b] = hexToRgb01(hex);
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const cHex = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
+    let out = hex;
     if (light) {
       if (lum > 0.56) {
         const sat = Math.max(r, g, b) - Math.min(r, g, b);
         if (sat < 0.14) {
           // Near-white / light gray -> crisp slate ink on light paper
           const v = Math.max(0.14, 0.85 - lum * 0.72);
-          return `#${cHex(v)}${cHex(v * 1.05)}${cHex(v * 1.15)}`;
+          out = `#${cHex(v)}${cHex(v * 1.05)}${cHex(v * 1.15)}`;
+        } else {
+          // Bright saturated CAD hues (yellow, cyan, mint) -> darken cleanly while preserving hue
+          const k = 0.44 / Math.max(lum, 0.01);
+          out = `#${cHex(r * k)}${cHex(g * k)}${cHex(b * k)}`;
         }
-        // Bright saturated CAD hues (yellow, cyan, mint) -> darken cleanly while preserving hue
-        const k = 0.44 / Math.max(lum, 0.01);
-        return `#${cHex(r * k)}${cHex(g * k)}${cHex(b * k)}`;
       }
-      return hex;
-    }
-    if (lum < 0.15) {
+    } else if (lum < 0.15) {
       // Very dark / black strokes -> lift onto dark drafting canvas
       const lift = 0.34;
-      return `#${cHex(r + (1 - r) * lift)}${cHex(g + (1 - g) * lift)}${cHex(b + (1 - b) * lift)}`;
+      out = `#${cHex(r + (1 - r) * lift)}${cHex(g + (1 - g) * lift)}${cHex(b + (1 - b) * lift)}`;
     }
-    return hex;
+    if (adapt2DColorCache.size > 4096) adapt2DColorCache.clear();
+    adapt2DColorCache.set(key, out);
+    return out;
   }
 
   function lineDashFor2D(lineType) {
@@ -4052,43 +4910,787 @@
     return { baseScale, cx, cy, padX, padTop, padBottom, toScreen, toWorld, isThumb };
   }
 
-  function find2DSnap(scene, state, view, sx, sy, radiusPx = 11) {
-    const hidden = state.hiddenParts;
-    let best = null;
-    let bestDist = radiusPx;
-    for (const c of scene.cadFeatures?.circles || []) {
-      if (hidden?.has(c.part)) continue;
-      const [px, py] = view.toScreen(c.center[0], c.center[1]);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = { kind: 'center', wx: c.center[0], wy: c.center[1], sx: px, sy: py, part: c.part };
+  // ---------- Retained 2D Scene Compiler (Origin-Centered Path2D + Spatial Chunks) ----------
+  const compiled2DCache = new WeakMap();
+  const spatial2DCache = new WeakMap();
+  const MAX_PATH2D_VERBS = 4000;
+  const MAX_2D_STROKE_PX = 4096;
+
+  function ringSignedArea2Local(ring, ox, oy, norm) {
+    const n = ring.length;
+    if (n < 3) return 0;
+    let sum = 0;
+    let px = (ring[n - 1][0] - ox) * norm;
+    let py = (ring[n - 1][1] - oy) * norm;
+    for (let i = 0; i < n; i++) {
+      const qx = (ring[i][0] - ox) * norm;
+      const qy = (ring[i][1] - oy) * norm;
+      sum += px * qy - qx * py;
+      px = qx;
+      py = qy;
+    }
+    return sum;
+  }
+
+  function appendRingLocal(path, ring, ox, oy, norm, reverse = false) {
+    const n = ring.length;
+    if (n < 3) return 0;
+    if (reverse) {
+      path.moveTo((ring[n - 1][0] - ox) * norm, (ring[n - 1][1] - oy) * norm);
+      for (let i = n - 2; i >= 0; i--) {
+        path.lineTo((ring[i][0] - ox) * norm, (ring[i][1] - oy) * norm);
+      }
+    } else {
+      path.moveTo((ring[0][0] - ox) * norm, (ring[0][1] - oy) * norm);
+      for (let i = 1; i < n; i++) {
+        path.lineTo((ring[i][0] - ox) * norm, (ring[i][1] - oy) * norm);
       }
     }
+    path.closePath();
+    return n + 1;
+  }
+
+  function appendEdgeLocal(path, pts, ox, oy, norm) {
+    const n = pts.length;
+    if (n < 2) return 0;
+    path.moveTo((pts[0][0] - ox) * norm, (pts[0][1] - oy) * norm);
+    for (let i = 1; i < n; i++) {
+      path.lineTo((pts[i][0] - ox) * norm, (pts[i][1] - oy) * norm);
+    }
+    return n;
+  }
+
+  function fillBounds(fill) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, verbs = 0;
+    for (let ri = 0; ri < fill.rings.length; ri++) {
+      const ring = fill.rings[ri];
+      verbs += ring.length + 1;
+      for (let k = 0; k < ring.length; k++) {
+        const x = ring[k][0], y = ring[k][1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    return { minX, minY, maxX, maxY, verbs };
+  }
+
+  function edgeBounds(edge) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const pts = edge.points;
+    for (let k = 0; k < pts.length; k++) {
+      const x = pts[k][0], y = pts[k][1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return { minX, minY, maxX, maxY, verbs: pts.length };
+  }
+
+  // Sweep-line AABB-disjoint bin packing for multi-ring evenodd fills (e.g. holed vias & DXF HATCH).
+  // Collapses non-overlapping holed pads into minimal Path2D draw calls while keeping overlapping fills collision-free.
+  function packEvenOddFillRecs(recs, ox, oy, norm, part, rawColor, opacity, outBatches) {
+    if (!recs.length) return;
+    if (recs.length === 1) {
+      const p = new Path2D();
+      for (const ring of recs[0].fill.rings) appendRingLocal(p, ring, ox, oy, norm, false);
+      outBatches.push({ part, rawColor, opacity, fillRule: 'evenodd', path: p });
+      return;
+    }
+    recs.sort((a, b) => a.minX - b.minX);
+    const openBins = [];
+    const MAX_OPEN_BINS = 8;
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i];
+      let chosen = null;
+      for (let b = 0; b < openBins.length; b++) {
+        const bin = openBins[b];
+        if (bin.verbs + r.verbs > MAX_PATH2D_VERBS) continue;
+        // Drop active boxes that end strictly before r.minX
+        let w = 0;
+        let overlaps = false;
+        const act = bin.active;
+        for (let j = 0; j < act.length; j++) {
+          const bx = act[j];
+          if (bx.maxX < r.minX) continue;
+          act[w++] = bx;
+          if (!overlaps && bx.maxY >= r.minY && bx.minY <= r.maxY) overlaps = true;
+        }
+        act.length = w;
+        if (!overlaps) { chosen = bin; break; }
+      }
+      if (!chosen) {
+        if (openBins.length < MAX_OPEN_BINS) {
+          chosen = { path: new Path2D(), verbs: 0, active: [] };
+          openBins.push(chosen);
+          outBatches.push({ part, rawColor, opacity, fillRule: 'evenodd', path: chosen.path });
+        } else {
+          // Spillover: emit individual Path2D so overlapping multi-ring fills never XOR each other.
+          const p = new Path2D();
+          for (const ring of r.fill.rings) appendRingLocal(p, ring, ox, oy, norm, false);
+          outBatches.push({ part, rawColor, opacity, fillRule: 'evenodd', path: p });
+          continue;
+        }
+      }
+      for (const ring of r.fill.rings) {
+        chosen.verbs += appendRingLocal(chosen.path, ring, ox, oy, norm, false);
+      }
+      chosen.active.push({ maxX: r.maxX, minY: r.minY, maxY: r.maxY });
+    }
+  }
+
+  function compileChunk2D(chunkFills, chunkEdges, ox, oy, norm) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let maxWorldWidth = 0;
+    const fillBatches = [];
+    const edgeBatches = [];
+
+    // Two-track fill batching:
+    // Track A (single-ring or union=true): CCW-normalized into nonzero Path2D -> exact geometric union.
+    // Track B (multi-ring with holes): sweep-line AABB-disjoint evenodd bins -> zero XOR artifacts.
+    const unionBuckets = new Map();
+    const evenOddBuckets = new Map();
+    for (let i = 0; i < chunkFills.length; i++) {
+      const rec = chunkFills[i];
+      const f = rec.fill;
+      if (rec.minX < minX) minX = rec.minX;
+      if (rec.maxX > maxX) maxX = rec.maxX;
+      if (rec.minY < minY) minY = rec.minY;
+      if (rec.maxY > maxY) maxY = rec.maxY;
+      const op = f.opacity ?? 0.34;
+      const opKey = Math.round(op * 1000);
+      const rawColor = f.color || '';
+      const key = `${f.part}|${rawColor}|${opKey}`;
+      if (f.rings.length === 1 || f.union) {
+        let cur = unionBuckets.get(key);
+        if (!cur || (cur.verbs > 0 && cur.verbs + rec.verbs > MAX_PATH2D_VERBS)) {
+          cur = { part: f.part, rawColor, opacity: op, fillRule: 'nonzero', path: new Path2D(), verbs: 0 };
+          unionBuckets.set(key, cur);
+          fillBatches.push(cur);
+        }
+        for (let ri = 0; ri < f.rings.length; ri++) {
+          const ring = f.rings[ri];
+          const area2 = ringSignedArea2Local(ring, ox, oy, norm);
+          cur.verbs += appendRingLocal(cur.path, ring, ox, oy, norm, area2 < 0);
+        }
+      } else {
+        let list = evenOddBuckets.get(key);
+        if (!list) {
+          list = { part: f.part, rawColor, opacity: op, recs: [] };
+          evenOddBuckets.set(key, list);
+        }
+        list.recs.push(rec);
+      }
+    }
+    for (const bucket of evenOddBuckets.values()) {
+      packEvenOddFillRecs(bucket.recs, ox, oy, norm, bucket.part, bucket.rawColor, bucket.opacity, fillBatches);
+    }
+
+    const edgeBuckets = new Map();
+    for (let i = 0; i < chunkEdges.length; i++) {
+      const rec = chunkEdges[i];
+      const e = rec.edge;
+      if (rec.minX < minX) minX = rec.minX;
+      if (rec.maxX > maxX) maxX = rec.maxX;
+      if (rec.minY < minY) minY = rec.minY;
+      if (rec.maxY > maxY) maxY = rec.maxY;
+      const w = e.width > 0 ? e.width : 0;
+      if (w > maxWorldWidth) maxWorldWidth = w;
+      const dash = lineDashFor2D(e.lineType);
+      const dashKey = dash ? dash.join(',') : '';
+      const rawColor = e.color || '';
+      const wKey = w > 0 ? Math.round(w * 1e5) : 0;
+      const key = `${e.part}|${rawColor}|${wKey}|${dashKey}`;
+      let cur = edgeBuckets.get(key);
+      if (!cur || (cur.verbs > 0 && cur.verbs + rec.verbs > MAX_PATH2D_VERBS)) {
+        cur = { part: e.part, rawColor, worldWidth: w, dash, dashKey, path: new Path2D(), verbs: 0, edgeCount: 0 };
+        edgeBuckets.set(key, cur);
+        edgeBatches.push(cur);
+      }
+      cur.verbs += appendEdgeLocal(cur.path, e.points, ox, oy, norm);
+      cur.edgeCount += 1;
+    }
+
+    return { minX, minY, maxX, maxY, maxWorldWidth, fillBatches, edgeBatches };
+  }
+
+  function compileClearRuns2D(scene, ox, oy, norm) {
+    const items = [];
+    let order = 0;
+    for (const fill of scene.fills || []) {
+      const b = fillBounds(fill);
+      items.push({ kind: 'fill', seq: fill.seq ?? 0, order: order++, item: fill, ...b });
+    }
     for (const edge of scene.edges || []) {
-      if (hidden?.has(edge.part) || !edge.points?.length) continue;
-      const pts = edge.points;
-      // Snap to endpoints and corners (limit dense circle vertices to avoid noise)
-      const step = pts.length > 16 ? Math.floor(pts.length / 4) : 1;
-      for (let k = 0; k < pts.length; k += step) {
-        const [px, py] = view.toScreen(pts[k][0], pts[k][1]);
-        const d = Math.hypot(px - sx, py - sy);
-        if (d < bestDist) {
-          bestDist = d;
-          best = { kind: 'vertex', wx: pts[k][0], wy: pts[k][1], sx: px, sy: py, part: edge.part };
+      const b = edgeBounds(edge);
+      items.push({ kind: 'edge', seq: edge.seq ?? 0, order: order++, item: edge, ...b });
+    }
+    items.sort((a, b) => (a.seq - b.seq) || (a.order - b.order));
+
+    const runs = [];
+    let cur = null;
+    const flushRun = () => {
+      if (cur) {
+        cur.activeBoxes = null;
+        runs.push(cur);
+        cur = null;
+      }
+    };
+    const expandRun = (run, entry, worldWidth = 0) => {
+      if (entry.minX < run.minX) run.minX = entry.minX;
+      if (entry.maxX > run.maxX) run.maxX = entry.maxX;
+      if (entry.minY < run.minY) run.minY = entry.minY;
+      if (entry.maxY > run.maxY) run.maxY = entry.maxY;
+      if (worldWidth > run.maxWorldWidth) run.maxWorldWidth = worldWidth;
+    };
+
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i];
+      if (entry.kind === 'fill') {
+        const fill = entry.item;
+        const clear = !!fill.clear;
+        const op = clear ? 1 : (fill.opacity || 0.85);
+        const opKey = Math.round(op * 1000);
+        const rawColor = clear ? '' : (fill.color || '');
+        const part = clear ? -1 : fill.part;
+        const isUnion = fill.rings.length === 1 || !!fill.union;
+        const fillRule = isUnion ? 'nonzero' : 'evenodd';
+        const runKey = `F|${clear ? 1 : 0}|${part}|${rawColor}|${opKey}|${fillRule}`;
+        let canMerge = Boolean(cur && cur.runKey === runKey && cur.verbs + entry.verbs <= MAX_PATH2D_VERBS);
+        if (canMerge && fillRule === 'evenodd') {
+          // Only merge consecutive multi-ring evenodd fills when their AABBs are provably disjoint.
+          const boxes = cur.activeBoxes;
+          if (boxes.length >= 64) {
+            canMerge = false;
+          } else {
+            for (let j = 0; j < boxes.length; j++) {
+              const bx = boxes[j];
+              if (bx.maxX >= entry.minX && bx.minX <= entry.maxX && bx.maxY >= entry.minY && bx.minY <= entry.maxY) {
+                canMerge = false;
+                break;
+              }
+            }
+          }
+        }
+        if (!canMerge) {
+          flushRun();
+          cur = {
+            runKey,
+            kind: 'fill',
+            clear,
+            part,
+            rawColor,
+            opacity: op,
+            fillRule,
+            worldWidth: 0,
+            dash: null,
+            dashKey: '',
+            path: new Path2D(),
+            verbs: 0,
+            minX: Infinity,
+            minY: Infinity,
+            maxX: -Infinity,
+            maxY: -Infinity,
+            maxWorldWidth: 0,
+            activeBoxes: fillRule === 'evenodd' ? [] : null,
+          };
+        }
+        for (let ri = 0; ri < fill.rings.length; ri++) {
+          const ring = fill.rings[ri];
+          const rev = isUnion && ringSignedArea2Local(ring, ox, oy, norm) < 0;
+          cur.verbs += appendRingLocal(cur.path, ring, ox, oy, norm, rev);
+        }
+        if (cur.activeBoxes) cur.activeBoxes.push({ minX: entry.minX, minY: entry.minY, maxX: entry.maxX, maxY: entry.maxY });
+        expandRun(cur, entry, 0);
+      } else {
+        const edge = entry.item;
+        const clear = !!edge.clear;
+        const part = clear ? -1 : edge.part;
+        const rawColor = clear ? '' : (edge.color || '');
+        const w = edge.width > 0 ? edge.width : 0;
+        const wKey = w > 0 ? Math.round(w * 1e5) : 0;
+        const dash = lineDashFor2D(edge.lineType);
+        const dashKey = dash ? dash.join(',') : '';
+        const runKey = `E|${clear ? 1 : 0}|${part}|${rawColor}|${wKey}|${dashKey}`;
+        if (!cur || cur.runKey !== runKey || cur.verbs + entry.verbs > MAX_PATH2D_VERBS) {
+          flushRun();
+          cur = {
+            runKey,
+            kind: 'edge',
+            clear,
+            part,
+            rawColor,
+            opacity: 1,
+            fillRule: '',
+            worldWidth: w,
+            dash,
+            dashKey,
+            path: new Path2D(),
+            verbs: 0,
+            minX: Infinity,
+            minY: Infinity,
+            maxX: -Infinity,
+            maxY: -Infinity,
+            maxWorldWidth: w,
+            activeBoxes: null,
+          };
+        }
+        cur.verbs += appendEdgeLocal(cur.path, edge.points, ox, oy, norm);
+        expandRun(cur, entry, w);
+      }
+    }
+    flushRun();
+    return runs;
+  }
+
+  function compile2DScene(scene) {
+    const cached = compiled2DCache.get(scene);
+    if (cached) return cached;
+
+    const { bounds } = scene;
+    const ox = bounds.center[0];
+    const oy = bounds.center[1];
+    const maxSpan = Math.max(1e-4, bounds.size[0], bounds.size[1]);
+    const norm = 1000 / maxSpan;
+
+    const partEdgeCounts = new Int32Array(Math.max(1, scene.parts?.length || 1));
+    for (const e of scene.edges || []) {
+      if (!e.clear && e.part >= 0 && e.part < partEdgeCounts.length) partEdgeCounts[e.part] += 1;
+    }
+
+    let chunks = [];
+    let clearRuns = null;
+
+    if (scene.hasClear) {
+      clearRuns = compileClearRuns2D(scene, ox, oy, norm);
+    } else {
+      const fills = scene.fills || [];
+      const edges = scene.edges || [];
+      const totalPrims = fills.length + edges.length;
+
+      const fillRecs = new Array(fills.length);
+      for (let i = 0; i < fills.length; i++) {
+        const b = fillBounds(fills[i]);
+        fillRecs[i] = { fill: fills[i], ...b };
+      }
+      const edgeRecs = new Array(edges.length);
+      for (let i = 0; i < edges.length; i++) {
+        const b = edgeBounds(edges[i]);
+        edgeRecs[i] = { edge: edges[i], ...b };
+      }
+
+      if (totalPrims <= 2000) {
+        if (totalPrims > 0) {
+          chunks.push(compileChunk2D(fillRecs, edgeRecs, ox, oy, norm));
+        }
+      } else {
+        const G = Math.max(2, Math.min(16, Math.ceil(Math.sqrt(totalPrims / 1500))));
+        const bMinX = bounds.min[0], bMinY = bounds.min[1];
+        const tileW = Math.max(1e-4, bounds.size[0]) / G;
+        const tileH = Math.max(1e-4, bounds.size[1]) / G;
+        const cellFills = Array.from({ length: G * G }, () => []);
+        const cellEdges = Array.from({ length: G * G }, () => []);
+        const overFills = [];
+        const overEdges = [];
+
+        for (let i = 0; i < fillRecs.length; i++) {
+          const r = fillRecs[i];
+          if ((r.maxX - r.minX) > tileW * 2 || (r.maxY - r.minY) > tileH * 2) {
+            overFills.push(r);
+          } else {
+            const gx = Math.max(0, Math.min(G - 1, Math.floor(((r.minX + r.maxX) * 0.5 - bMinX) / tileW)));
+            const gy = Math.max(0, Math.min(G - 1, Math.floor(((r.minY + r.maxY) * 0.5 - bMinY) / tileH)));
+            cellFills[gy * G + gx].push(r);
+          }
+        }
+        for (let i = 0; i < edgeRecs.length; i++) {
+          const r = edgeRecs[i];
+          if ((r.maxX - r.minX) > tileW * 2 || (r.maxY - r.minY) > tileH * 2) {
+            overEdges.push(r);
+          } else {
+            const gx = Math.max(0, Math.min(G - 1, Math.floor(((r.minX + r.maxX) * 0.5 - bMinX) / tileW)));
+            const gy = Math.max(0, Math.min(G - 1, Math.floor(((r.minY + r.maxY) * 0.5 - bMinY) / tileH)));
+            cellEdges[gy * G + gx].push(r);
+          }
+        }
+        if (overFills.length || overEdges.length) {
+          chunks.push(compileChunk2D(overFills, overEdges, ox, oy, norm));
+        }
+        for (let c = 0; c < G * G; c++) {
+          if (cellFills[c].length || cellEdges[c].length) {
+            chunks.push(compileChunk2D(cellFills[c], cellEdges[c], ox, oy, norm));
+          }
         }
       }
     }
+
+    // Pre-group POINT entities by (part, rawColor) for batched screen-space + strokes.
+    const pointGroupMap = new Map();
     for (const pt of scene.points || []) {
-      if (hidden?.has(pt.part)) continue;
-      const [px, py] = view.toScreen(pt.x, pt.y);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d < bestDist) {
-        bestDist = d;
-        best = { kind: 'vertex', wx: pt.x, wy: pt.y, sx: px, sy: py, part: pt.part };
+      const rawColor = pt.color || '';
+      const key = `${pt.part}|${rawColor}`;
+      let g = pointGroupMap.get(key);
+      if (!g) {
+        g = { part: pt.part, rawColor, list: [], minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        pointGroupMap.set(key, g);
+      }
+      g.list.push(pt.x, pt.y);
+      if (pt.x < g.minX) g.minX = pt.x;
+      if (pt.x > g.maxX) g.maxX = pt.x;
+      if (pt.y < g.minY) g.minY = pt.y;
+      if (pt.y > g.maxY) g.maxY = pt.y;
+    }
+    const pointGroups = [];
+    for (const g of pointGroupMap.values()) {
+      pointGroups.push({
+        part: g.part,
+        rawColor: g.rawColor,
+        coords: Float64Array.from(g.list),
+        minX: g.minX,
+        minY: g.minY,
+        maxX: g.maxX,
+        maxY: g.maxY,
+      });
+    }
+
+    // Pre-split TEXT strings once so draw frames never split or inspect strings repeatedly.
+    const compiledTexts = [];
+    for (const t of scene.texts || []) {
+      const lines = String(t.text).split('\n');
+      let maxLineLen = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].length > maxLineLen) maxLineLen = lines[i].length;
+      }
+      compiledTexts.push({
+        part: t.part,
+        rawColor: t.color || '',
+        x: t.x,
+        y: t.y,
+        height: t.height || 2.5,
+        rotation: t.rotation || 0,
+        widthFactor: t.widthFactor && Math.abs(t.widthFactor - 1) > 0.02 ? Math.max(0.4, Math.min(2.5, t.widthFactor)) : 0.92,
+        hAlign: t.hAlign || 'left',
+        vAlign: t.vAlign || 'alphabetic',
+        lines,
+        maxLineLen,
+      });
+    }
+
+    const compiled = {
+      ox,
+      oy,
+      norm,
+      hasClear: !!scene.hasClear,
+      chunks,
+      clearRuns,
+      partEdgeCounts,
+      pointGroups,
+      texts: compiledTexts,
+    };
+    compiled2DCache.set(scene, compiled);
+    return compiled;
+  }
+
+  // ---------- Lazy World-Space 2D BVH (Picking & Snapping) ----------
+  function buildBVH2D(minXs, minYs, maxXs, maxYs, count) {
+    if (!count) return null;
+    const order = new Int32Array(count);
+    for (let i = 0; i < count; i++) order[i] = i;
+    const maxNodes = Math.max(1, count * 2);
+    const nodeMinX = new Float64Array(maxNodes);
+    const nodeMinY = new Float64Array(maxNodes);
+    const nodeMaxX = new Float64Array(maxNodes);
+    const nodeMaxY = new Float64Array(maxNodes);
+    const nodeLeft = new Int32Array(maxNodes);
+    const nodeRight = new Int32Array(maxNodes);
+    let nodeCount = 0;
+    const LEAF_SIZE = 12;
+
+    const buildNode = (start, end) => {
+      const idx = nodeCount++;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      let cMinX = Infinity, cMinY = Infinity, cMaxX = -Infinity, cMaxY = -Infinity;
+      for (let i = start; i < end; i++) {
+        const id = order[i];
+        const x0 = minXs[id], y0 = minYs[id], x1 = maxXs[id], y1 = maxYs[id];
+        if (x0 < minX) minX = x0;
+        if (y0 < minY) minY = y0;
+        if (x1 > maxX) maxX = x1;
+        if (y1 > maxY) maxY = y1;
+        const cx = (x0 + x1) * 0.5;
+        const cy = (y0 + y1) * 0.5;
+        if (cx < cMinX) cMinX = cx;
+        if (cy < cMinY) cMinY = cy;
+        if (cx > cMaxX) cMaxX = cx;
+        if (cy > cMaxY) cMaxY = cy;
+      }
+      nodeMinX[idx] = minX;
+      nodeMinY[idx] = minY;
+      nodeMaxX[idx] = maxX;
+      nodeMaxY[idx] = maxY;
+
+      const n = end - start;
+      if (n <= LEAF_SIZE) {
+        nodeLeft[idx] = -1 - start;
+        nodeRight[idx] = n;
+        return idx;
+      }
+
+      const spanX = cMaxX - cMinX;
+      const spanY = cMaxY - cMinY;
+      const useX = spanX >= spanY;
+      let mid = (start + end) >> 1;
+      if ((useX ? spanX : spanY) > 1e-12) {
+        const split = useX ? (cMinX + cMaxX) * 0.5 : (cMinY + cMaxY) * 0.5;
+        let l = start, r = end - 1;
+        while (l <= r) {
+          const id = order[l];
+          const c = useX ? (minXs[id] + maxXs[id]) * 0.5 : (minYs[id] + maxYs[id]) * 0.5;
+          if (c < split) l++;
+          else {
+            const tmp = order[l];
+            order[l] = order[r];
+            order[r] = tmp;
+            r--;
+          }
+        }
+        if (l > start && l < end) mid = l;
+      }
+
+      nodeLeft[idx] = buildNode(start, mid);
+      nodeRight[idx] = buildNode(mid, end);
+      return idx;
+    };
+
+    buildNode(0, count);
+    return {
+      order,
+      minXs,
+      minYs,
+      maxXs,
+      maxYs,
+      nodeMinX: nodeMinX.subarray(0, nodeCount),
+      nodeMinY: nodeMinY.subarray(0, nodeCount),
+      nodeMaxX: nodeMaxX.subarray(0, nodeCount),
+      nodeMaxY: nodeMaxY.subarray(0, nodeCount),
+      nodeLeft: nodeLeft.subarray(0, nodeCount),
+      nodeRight: nodeRight.subarray(0, nodeCount),
+    };
+  }
+
+  function queryBVH2D(bvh, qMinX, qMinY, qMaxX, qMaxY, visit) {
+    if (!bvh) return;
+    const { order, minXs, minYs, maxXs, maxYs, nodeMinX, nodeMinY, nodeMaxX, nodeMaxY, nodeLeft, nodeRight } = bvh;
+    const stack = [0];
+    while (stack.length) {
+      const n = stack.pop();
+      if (nodeMaxX[n] < qMinX || nodeMinX[n] > qMaxX || nodeMaxY[n] < qMinY || nodeMinY[n] > qMaxY) continue;
+      const left = nodeLeft[n];
+      if (left < 0) {
+        const start = -1 - left;
+        const end = start + nodeRight[n];
+        for (let i = start; i < end; i++) {
+          const id = order[i];
+          if (maxXs[id] < qMinX || minXs[id] > qMaxX || maxYs[id] < qMinY || minYs[id] > qMaxY) continue;
+          visit(id);
+        }
+      } else {
+        stack.push(nodeRight[n], left);
       }
     }
-    return best;
+  }
+
+  function pointInRing2D(px, py, ring) {
+    let inside = false;
+    const n = ring.length;
+    if (n < 3) return false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = ring[i][0], yi = ring[i][1];
+      const xj = ring[j][0], yj = ring[j][1];
+      if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi)) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  function pointInFill2D(px, py, fill) {
+    const rings = fill.rings;
+    if (rings.length === 1 || fill.union) {
+      for (let i = 0; i < rings.length; i++) {
+        if (pointInRing2D(px, py, rings[i])) return true;
+      }
+      return false;
+    }
+    let inside = false;
+    for (let i = 0; i < rings.length; i++) {
+      if (pointInRing2D(px, py, rings[i])) inside = !inside;
+    }
+    return inside;
+  }
+
+  function get2DSpatialIndex(scene) {
+    const cached = spatial2DCache.get(scene);
+    if (cached) return cached;
+
+    // 1. Pick BVH: edges (subdivided into chunks of <= 16 segments for tight AABBs) + fills
+    const pickItems = [];
+    const pMinX = [], pMinY = [], pMaxX = [], pMaxY = [];
+    const SEG_CHUNK = 16;
+
+    for (const edge of scene.edges || []) {
+      if (edge.clear || !edge.points || edge.points.length < 2) continue;
+      const pts = edge.points;
+      const halfW = edge.width > 0 ? edge.width * 0.5 : 0;
+      for (let start = 0; start < pts.length - 1; start += SEG_CHUNK) {
+        const end = Math.min(pts.length - 1, start + SEG_CHUNK);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let k = start; k <= end; k++) {
+          const x = pts[k][0], y = pts[k][1];
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+        pickItems.push({ kind: 0, part: edge.part, edge, start, end, halfW });
+        pMinX.push(minX - halfW);
+        pMinY.push(minY - halfW);
+        pMaxX.push(maxX + halfW);
+        pMaxY.push(maxY + halfW);
+      }
+    }
+
+    for (const fill of scene.fills || []) {
+      if (fill.clear || !fill.rings?.length) continue;
+      const b = fillBounds(fill);
+      if (!Number.isFinite(b.minX)) continue;
+      const area = Math.max(0, (b.maxX - b.minX) * (b.maxY - b.minY));
+      pickItems.push({ kind: 1, part: fill.part, fill, area });
+      pMinX.push(b.minX);
+      pMinY.push(b.minY);
+      pMaxX.push(b.maxX);
+      pMaxY.push(b.maxY);
+    }
+
+    const pickBVH = buildBVH2D(
+      Float64Array.from(pMinX),
+      Float64Array.from(pMinY),
+      Float64Array.from(pMaxX),
+      Float64Array.from(pMaxY),
+      pickItems.length,
+    );
+
+    // 2. Snap BVH: circle centers, polyline vertices (including final vertex!), and POINT entities
+    const snapItems = [];
+    const sX = [], sY = [];
+    const pushSnap = (kind, wx, wy, part) => {
+      snapItems.push({ kind, wx, wy, part });
+      sX.push(wx);
+      sY.push(wy);
+    };
+    for (const c of scene.cadFeatures?.circles || []) {
+      if (c?.center) pushSnap('center', c.center[0], c.center[1], c.part ?? 0);
+    }
+    for (const edge of scene.edges || []) {
+      if (edge.clear || !edge.points?.length) continue;
+      const pts = edge.points;
+      const step = pts.length > 16 ? Math.floor(pts.length / 4) : 1;
+      for (let k = 0; k < pts.length; k += step) {
+        pushSnap('vertex', pts[k][0], pts[k][1], edge.part);
+      }
+      if (step > 1 && (pts.length - 1) % step !== 0) {
+        const last = pts[pts.length - 1];
+        pushSnap('vertex', last[0], last[1], edge.part);
+      }
+    }
+    for (const pt of scene.points || []) {
+      pushSnap('vertex', pt.x, pt.y, pt.part);
+    }
+    const sxArr = Float64Array.from(sX);
+    const syArr = Float64Array.from(sY);
+    const snapBVH = buildBVH2D(sxArr, syArr, sxArr, syArr, snapItems.length);
+
+    const index = { pickItems, pickBVH, snapItems, snapBVH };
+    spatial2DCache.set(scene, index);
+    return index;
+  }
+
+  function pick2DPartAt(scene, state, view, sx, sy, radiusPx = 9) {
+    if (!scene || !view) return -1;
+    const { pickItems, pickBVH } = get2DSpatialIndex(scene);
+    if (!pickBVH) return -1;
+    const hidden = state.hiddenParts;
+    const [wx, wy] = view.toWorld(sx, sy);
+    const tolWorld = radiusPx / Math.max(1e-9, view.baseScale);
+    let bestEdgePart = -1, bestEdgeDist = tolWorld;
+    let bestFillPart = -1, bestFillArea = Infinity;
+    let bestBorderPart = -1, bestBorderDist = tolWorld;
+
+    queryBVH2D(pickBVH, wx - tolWorld, wy - tolWorld, wx + tolWorld, wy + tolWorld, (id) => {
+      const item = pickItems[id];
+      if (hidden?.has(item.part)) return;
+      if (item.kind === 0) {
+        const pts = item.edge.points;
+        const halfW = item.halfW;
+        for (let k = item.start; k < item.end; k++) {
+          const d = Math.max(0, distToSegment(wx, wy, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1]) - halfW);
+          if (d < bestEdgeDist) {
+            bestEdgeDist = d;
+            bestEdgePart = item.part;
+          }
+        }
+      } else {
+        if (item.area < bestFillArea && pointInFill2D(wx, wy, item.fill)) {
+          bestFillArea = item.area;
+          bestFillPart = item.part;
+        } else if (bestFillPart < 0 && bestEdgePart < 0) {
+          const ring0 = item.fill.rings[0];
+          if (ring0 && ring0.length >= 3) {
+            for (let k = 0; k < ring0.length; k++) {
+              const a = ring0[k];
+              const b = ring0[(k + 1) % ring0.length];
+              const d = distToSegment(wx, wy, a[0], a[1], b[0], b[1]);
+              if (d < bestBorderDist) {
+                bestBorderDist = d;
+                bestBorderPart = item.part;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    if (bestEdgePart >= 0) return bestEdgePart;
+    if (bestFillPart >= 0) return bestFillPart;
+    return bestBorderPart;
+  }
+
+  function find2DSnap(scene, state, view, sx, sy, radiusPx = 11) {
+    if (!scene || !view) return null;
+    const { snapItems, snapBVH } = get2DSpatialIndex(scene);
+    if (!snapBVH) return null;
+    const hidden = state.hiddenParts;
+    const [wx, wy] = view.toWorld(sx, sy);
+    const rWorld = radiusPx / Math.max(1e-9, view.baseScale);
+    let best = null;
+    let bestDist2 = rWorld * rWorld;
+
+    queryBVH2D(snapBVH, wx - rWorld, wy - rWorld, wx + rWorld, wy + rWorld, (id) => {
+      const s = snapItems[id];
+      if (hidden?.has(s.part)) return;
+      const dx = s.wx - wx, dy = s.wy - wy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
+        best = s;
+      }
+    });
+
+    if (!best) return null;
+    const [px, py] = view.toScreen(best.wx, best.wy);
+    return { kind: best.kind, wx: best.wx, wy: best.wy, sx: px, sy: py, part: best.part };
   }
 
   function draw2DMeasurePill(ctx, x, y, text, light, accent = false) {
@@ -4113,23 +5715,34 @@
     ctx.restore();
   }
 
-  function render2DScene(canvas, scene, state, cssW, cssH, dpr, { light = false, previewImg = null, hover2D = null, isCapture = false } = {}) {
+  function scaledDashForCTM(dash, dashKey, s, cache) {
+    if (!dash) return [];
+    let scaled = cache.get(dashKey);
+    if (!scaled) {
+      scaled = dash.map((v) => v / s);
+      cache.set(dashKey, scaled);
+    }
+    return scaled;
+  }
+
+  function render2DStatic(canvas, scene, state, cssW, cssH, dpr, { light = false, previewImg = null, scratch = null } = {}) {
     const pw = Math.max(1, Math.round(cssW * dpr));
     const ph = Math.max(1, Math.round(cssH * dpr));
     if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
     const ctx = canvas.getContext('2d');
-    if (!ctx) return { hitEdges: [], view: null };
+    if (!ctx) return { view: null, compiled: null };
+
+    const compiled = compile2DScene(scene);
+    const view = compute2DView(scene, state, cssW, cssH);
+    const { baseScale, cx, cy, toScreen, toWorld, isThumb } = view;
 
     ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const bg = ctx.createRadialGradient(cssW * 0.5, cssH * 0.48, 12, cssW * 0.5, cssH * 0.5, Math.max(cssW, cssH) * 0.72);
     if (light) { bg.addColorStop(0, '#f8f9fc'); bg.addColorStop(1, '#e6e9f1'); }
     else { bg.addColorStop(0, '#181c26'); bg.addColorStop(1, '#0e1017'); }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssW, cssH);
-
-    const view = compute2DView(scene, state, cssW, cssH);
-    const { baseScale, toScreen, toWorld, isThumb } = view;
 
     // World-space 1-2-5 CAD grid anchored at (0, 0)
     const { major, minor } = niceGridStep(64 / baseScale);
@@ -4172,13 +5785,13 @@
 
     // Subtle origin crosshair at world (0, 0)
     if (!isThumb) {
-      const [ox, oy] = toScreen(0, 0);
-      if (ox >= -20 && ox <= cssW + 20 && oy >= -20 && oy <= cssH + 20) {
+      const [oxScr, oyScr] = toScreen(0, 0);
+      if (oxScr >= -20 && oxScr <= cssW + 20 && oyScr >= -20 && oyScr <= cssH + 20) {
         ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.22)' : 'rgba(226, 232, 240, 0.22)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(ox - 5, oy); ctx.lineTo(ox + 5, oy);
-        ctx.moveTo(ox, oy - 5); ctx.lineTo(ox, oy + 5);
+        ctx.moveTo(oxScr - 5, oyScr); ctx.lineTo(oxScr + 5, oyScr);
+        ctx.moveTo(oxScr, oyScr - 5); ctx.lineTo(oxScr, oyScr + 5);
         ctx.stroke();
       }
     }
@@ -4190,269 +5803,349 @@
     }
 
     const hidden = state.hiddenParts;
-    const hasSel = state.selectedParts.size > 0;
-    const hoveredPart = (!isCapture && !state.dragging && hover2D && hover2D.part >= 0 && state.tool !== 'measure') ? hover2D.part : -1;
+    const selected = state.selectedParts;
+    const hasSel = selected.size > 0;
     const defaultLineW = isThumb ? 1.0 : Math.min(1.75, Math.max(0.85, 1.05 + Math.log2(Math.max(1, state.zoom)) * 0.14));
-    const hitEdges = [];
+    const s = baseScale / compiled.norm;
+    const dashCache = new Map();
+    const invBaseScale16 = 16 / Math.max(1e-9, baseScale);
 
-    if (scene.hasClear) {
-      // RS-274X polarity compositing: draw dark & clear items in exact sequence on a scratch layer so %LPC* cleanly subtracts geometry.
-      const layerCanvas = document.createElement('canvas');
-      layerCanvas.width = pw;
-      layerCanvas.height = ph;
-      const lctx = layerCanvas.getContext('2d');
-      lctx.scale(dpr, dpr);
+    if (compiled.hasClear && compiled.clearRuns?.length) {
+      // RS-274X polarity compositing on a single reusable scratch canvas (or transient local scratch for exports).
+      let lCanvas = scratch?.canvas || null;
+      let lctx = scratch?.ctx || null;
+      const isTemp = !scratch;
+      if (!lCanvas) {
+        lCanvas = document.createElement('canvas');
+        lctx = lCanvas.getContext('2d');
+        if (scratch) { scratch.canvas = lCanvas; scratch.ctx = lctx; }
+      }
+      if (lCanvas.width !== pw || lCanvas.height !== ph) {
+        lCanvas.width = pw;
+        lCanvas.height = ph;
+        if (scratch) { scratch.pw = pw; scratch.ph = ph; }
+      } else {
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.clearRect(0, 0, pw, ph);
+      }
+
+      lctx.setTransform(s * dpr, 0, 0, -s * dpr, cx * dpr, cy * dpr);
       lctx.lineCap = 'round';
       lctx.lineJoin = 'round';
-      const items = [];
-      for (const fill of scene.fills || []) {
-        if (!fill.clear && hidden?.has(fill.part)) continue;
-        items.push({ kind: 'fill', seq: fill.seq ?? 0, item: fill });
-      }
-      for (const edge of scene.edges || []) {
-        if (!edge.clear && hidden?.has(edge.part)) continue;
-        items.push({ kind: 'edge', seq: edge.seq ?? 0, item: edge });
-      }
-      items.sort((a, b) => a.seq - b.seq);
-      for (const entry of items) {
-        if (entry.kind === 'fill') {
-          const fill = entry.item;
-          lctx.save();
-          lctx.beginPath();
-          for (const ring of fill.rings) {
-            for (let k = 0; k < ring.length; k++) {
-              const [sx, sy] = toScreen(ring[k][0], ring[k][1]);
-              if (k === 0) lctx.moveTo(sx, sy);
-              else lctx.lineTo(sx, sy);
-            }
-            lctx.closePath();
-          }
-          if (fill.clear) {
+      let curDashKey = '';
+
+      for (let i = 0; i < compiled.clearRuns.length; i++) {
+        const run = compiled.clearRuns[i];
+        if (!run.clear && hidden?.has(run.part)) continue;
+        const pad = run.maxWorldWidth * 0.5 + invBaseScale16;
+        if (run.maxX < minX - pad || run.minX > maxX + pad || run.maxY < minY - pad || run.minY > maxY + pad) continue;
+
+        if (run.kind === 'fill') {
+          if (run.clear) {
             lctx.globalCompositeOperation = 'destination-out';
             lctx.fillStyle = '#000';
             lctx.globalAlpha = 1;
           } else {
-            const sel = state.selectedParts.has(fill.part);
-            lctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(fill.color, light);
-            lctx.globalAlpha = sel ? 0.95 : (hasSel ? (fill.opacity || 0.85) * 0.28 : (fill.opacity || 0.85));
+            lctx.globalCompositeOperation = 'source-over';
+            const sel = selected.has(run.part);
+            lctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(run.rawColor, light);
+            lctx.globalAlpha = sel ? 0.95 : (hasSel ? run.opacity * 0.28 : run.opacity);
           }
-          lctx.fill('evenodd');
-          lctx.restore();
+          lctx.fill(run.path, run.fillRule);
         } else {
-          const edge = entry.item;
-          const screenPts = [];
-          let sxMin = Infinity, syMin = Infinity, sxMax = -Infinity, syMax = -Infinity;
-          for (let k = 0; k < edge.points.length; k++) {
-            const [sx, sy] = toScreen(edge.points[k][0], edge.points[k][1]);
-            screenPts.push([sx, sy]);
-            if (sx < sxMin) sxMin = sx; if (sx > sxMax) sxMax = sx;
-            if (sy < syMin) syMin = sy; if (sy > syMax) syMax = sy;
+          const lwCss = run.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, run.worldWidth * baseScale)) : defaultLineW;
+          lctx.lineWidth = lwCss / s;
+          if (run.dashKey !== curDashKey) {
+            lctx.setLineDash(scaledDashForCTM(run.dash, run.dashKey, s, dashCache));
+            curDashKey = run.dashKey;
           }
-          if (!isThumb && !edge.clear) hitEdges.push({ part: edge.part, pts: screenPts, minX: sxMin, minY: syMin, maxX: sxMax, maxY: syMax });
-          if (sxMax < -16 || sxMin > cssW + 16 || syMax < -16 || syMin > cssH + 16) continue;
-          const lw = edge.width > 0 ? Math.max(defaultLineW, Math.min(28, edge.width * baseScale)) : defaultLineW;
-          lctx.save();
-          lctx.beginPath();
-          lctx.moveTo(screenPts[0][0], screenPts[0][1]);
-          for (let k = 1; k < screenPts.length; k++) lctx.lineTo(screenPts[k][0], screenPts[k][1]);
-          lctx.lineWidth = lw;
-          if (edge.clear) {
+          if (run.clear) {
             lctx.globalCompositeOperation = 'destination-out';
             lctx.strokeStyle = '#000';
             lctx.globalAlpha = 1;
           } else {
-            const sel = state.selectedParts.has(edge.part);
-            lctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(edge.color, light);
+            lctx.globalCompositeOperation = 'source-over';
+            const sel = selected.has(run.part);
+            lctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(run.rawColor, light);
             lctx.globalAlpha = sel ? 1 : (hasSel ? 0.24 : 0.94);
           }
-          lctx.stroke();
-          lctx.restore();
+          lctx.stroke(run.path);
         }
       }
-      ctx.drawImage(layerCanvas, 0, 0, cssW, cssH);
-    } else {
-      // 1. Render 2D fills (SOLID / HATCH / Gerber pads & pours) underneath vector strokes
-      const fillBatches = new Map();
-      for (const fill of scene.fills || []) {
-        if (hidden?.has(fill.part)) continue;
-        const sel = state.selectedParts.has(fill.part);
-        const col = sel ? '#ff6a38' : adapt2DColor(fill.color, light);
-        const alpha = sel
-          ? Math.min(0.95, (fill.opacity || 0.34) + 0.18)
-          : (hasSel ? (fill.opacity || 0.34) * 0.25 : (fill.part === hoveredPart ? Math.min(1, (fill.opacity || 0.34) + 0.12) : (fill.opacity || 0.34)));
-        const key = `${col}|${Math.round(alpha * 100)}`;
-        let group = fillBatches.get(key);
-        if (!group) { group = { col, alpha, fills: [] }; fillBatches.set(key, group); }
-        group.fills.push(fill);
+      if (curDashKey) lctx.setLineDash([]);
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.globalAlpha = 1;
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(lCanvas, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (isTemp) { lCanvas.width = 0; lCanvas.height = 0; }
+    } else if (compiled.chunks.length) {
+      const visibleChunks = [];
+      for (let ci = 0; ci < compiled.chunks.length; ci++) {
+        const ch = compiled.chunks[ci];
+        const pad = ch.maxWorldWidth * 0.5 + invBaseScale16;
+        if (ch.maxX < minX - pad || ch.minX > maxX + pad || ch.maxY < minY - pad || ch.minY > maxY + pad) continue;
+        visibleChunks.push(ch);
       }
-      for (const group of fillBatches.values()) {
-        ctx.save();
-        ctx.fillStyle = group.col;
-        ctx.globalAlpha = group.alpha;
-        for (const fill of group.fills) {
-          ctx.beginPath();
-          let sxMin = Infinity, syMin = Infinity, sxMax = -Infinity, syMax = -Infinity;
-          let firstRingPts = null;
-          for (let ri = 0; ri < fill.rings.length; ri++) {
-            const ring = fill.rings[ri];
-            const rPts = ri === 0 && !isThumb ? [] : null;
-            for (let k = 0; k < ring.length; k++) {
-              const [sx, sy] = toScreen(ring[k][0], ring[k][1]);
-              if (rPts) rPts.push([sx, sy]);
-              if (sx < sxMin) sxMin = sx; if (sx > sxMax) sxMax = sx;
-              if (sy < syMin) syMin = sy; if (sy > syMax) syMax = sy;
-              if (k === 0) ctx.moveTo(sx, sy);
-              else ctx.lineTo(sx, sy);
+
+      if (visibleChunks.length) {
+        ctx.setTransform(s * dpr, 0, 0, -s * dpr, cx * dpr, cy * dpr);
+
+        // 1. Render 2D fills underneath vector strokes
+        for (let ci = 0; ci < visibleChunks.length; ci++) {
+          const batches = visibleChunks[ci].fillBatches;
+          for (let bi = 0; bi < batches.length; bi++) {
+            const b = batches[bi];
+            if (hidden?.has(b.part)) continue;
+            const sel = selected.has(b.part);
+            ctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(b.rawColor, light);
+            ctx.globalAlpha = sel
+              ? Math.min(0.95, b.opacity + 0.18)
+              : (hasSel ? b.opacity * 0.25 : b.opacity);
+            ctx.fill(b.path, b.fillRule);
+          }
+        }
+
+        // 2. Render vector edges (non-selected first, selected on top)
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        let curDashKey = '';
+        const selectedEdgeBatches = hasSel ? [] : null;
+        let selectedEdgeTotal = 0;
+
+        ctx.globalAlpha = hasSel ? 0.24 : 0.94;
+        for (let ci = 0; ci < visibleChunks.length; ci++) {
+          const batches = visibleChunks[ci].edgeBatches;
+          for (let bi = 0; bi < batches.length; bi++) {
+            const b = batches[bi];
+            if (hidden?.has(b.part)) continue;
+            if (hasSel && selected.has(b.part)) {
+              selectedEdgeBatches.push(b);
+              selectedEdgeTotal += b.edgeCount;
+              continue;
             }
-            if (rPts && rPts.length >= 3) { rPts.push(rPts[0]); firstRingPts = rPts; }
-            ctx.closePath();
+            const lwCss = b.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, b.worldWidth * baseScale)) : defaultLineW;
+            ctx.strokeStyle = adapt2DColor(b.rawColor, light);
+            ctx.lineWidth = lwCss / s;
+            if (b.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(b.dash, b.dashKey, s, dashCache));
+              curDashKey = b.dashKey;
+            }
+            ctx.stroke(b.path);
           }
-          if (firstRingPts && hitEdges.length < 4000) {
-            hitEdges.push({ part: fill.part, pts: firstRingPts, minX: sxMin, minY: syMin, maxX: sxMax, maxY: syMax });
+        }
+
+        if (selectedEdgeBatches && selectedEdgeBatches.length) {
+          ctx.save();
+          ctx.strokeStyle = '#ff6a38';
+          // Skip expensive Gaussian shadowBlur on huge selected layers (> 2000 edges)
+          if (selectedEdgeTotal <= 2000) {
+            ctx.shadowColor = 'rgba(255, 106, 56, 0.5)';
+            ctx.shadowBlur = 7;
           }
-          if (sxMax < -16 || sxMin > cssW + 16 || syMax < -16 || syMin > cssH + 16) continue;
-          ctx.fill('evenodd');
+          ctx.globalAlpha = 1;
+          for (let i = 0; i < selectedEdgeBatches.length; i++) {
+            const b = selectedEdgeBatches[i];
+            const lwCss = b.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, b.worldWidth * baseScale)) : defaultLineW;
+            ctx.lineWidth = Math.max(2.4, lwCss + 1.2) / s;
+            if (b.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(b.dash, b.dashKey, s, dashCache));
+              curDashKey = b.dashKey;
+            }
+            ctx.stroke(b.path);
+          }
+          ctx.restore();
+          curDashKey = '';
         }
-        ctx.restore();
-      }
 
-      // 2. Render vector edges with path batching for crispness & speed
-      const batches = new Map();
-      const selectedEdges = [];
-      const hoveredEdges = [];
-
-      for (let i = 0; i < scene.edges.length; i++) {
-        const edge = scene.edges[i];
-        if (hidden?.has(edge.part)) continue;
-        const screenPts = [];
-        let sxMin = Infinity, syMin = Infinity, sxMax = -Infinity, syMax = -Infinity;
-        for (let k = 0; k < edge.points.length; k++) {
-          const [sx, sy] = toScreen(edge.points[k][0], edge.points[k][1]);
-          screenPts.push([sx, sy]);
-          if (sx < sxMin) sxMin = sx; if (sx > sxMax) sxMax = sx;
-          if (sy < syMin) syMin = sy; if (sy > syMax) syMax = sy;
-        }
-        if (!isThumb) hitEdges.push({ part: edge.part, pts: screenPts, minX: sxMin, minY: syMin, maxX: sxMax, maxY: syMax });
-        // Viewport cull completely off-screen edges
-        if (sxMax < -16 || sxMin > cssW + 16 || syMax < -16 || syMin > cssH + 16) continue;
-
-        const sel = state.selectedParts.has(edge.part);
-        const lw = edge.width > 0 ? Math.max(defaultLineW, Math.min(28, edge.width * baseScale)) : defaultLineW;
-        const dash = lineDashFor2D(edge.lineType);
-        if (sel) {
-          selectedEdges.push({ pts: screenPts, lw, dash, closed: edge.closed });
-        } else if (edge.part === hoveredPart) {
-          hoveredEdges.push({ pts: screenPts, lw, dash, color: adapt2DColor(edge.color, light), closed: edge.closed });
-        } else {
-          const col = adapt2DColor(edge.color, light);
-          const lwKey = Math.round(lw * 10);
-          const dashKey = dash ? dash.join(',') : '';
-          const key = `${col}|${lwKey}|${dashKey}`;
-          let group = batches.get(key);
-          if (!group) { group = { col, lw, dash, items: [] }; batches.set(key, group); }
-          group.items.push(screenPts);
-        }
-      }
-
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.globalAlpha = hasSel ? 0.24 : 0.94;
-      for (const group of batches.values()) {
-        ctx.strokeStyle = group.col;
-        ctx.lineWidth = group.lw;
-        ctx.setLineDash(group.dash || []);
-        ctx.beginPath();
-        for (const pts of group.items) {
-          ctx.moveTo(pts[0][0], pts[0][1]);
-          for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
-        }
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-
-      if (hoveredEdges.length) {
-        ctx.save();
-        ctx.globalAlpha = 1;
-        for (const item of hoveredEdges) {
-          ctx.strokeStyle = item.color;
-          ctx.lineWidth = item.lw + 0.9;
-          ctx.setLineDash(item.dash || []);
-          ctx.beginPath();
-          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
-          for (let k = 1; k < item.pts.length; k++) ctx.lineTo(item.pts[k][0], item.pts[k][1]);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      if (selectedEdges.length) {
-        ctx.save();
-        ctx.strokeStyle = '#ff6a38';
-        ctx.shadowColor = 'rgba(255, 106, 56, 0.5)';
-        ctx.shadowBlur = 7;
-        ctx.globalAlpha = 1;
-        for (const item of selectedEdges) {
-          ctx.lineWidth = Math.max(2.4, item.lw + 1.2);
-          ctx.setLineDash(item.dash || []);
-          ctx.beginPath();
-          ctx.moveTo(item.pts[0][0], item.pts[0][1]);
-          for (let k = 1; k < item.pts.length; k++) ctx.lineTo(item.pts[k][0], item.pts[k][1]);
-          ctx.stroke();
-        }
-        ctx.restore();
+        if (curDashKey) ctx.setLineDash([]);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
     }
 
-    // 3. Render POINT entities as crisp + marks
-    if (scene.points?.length) {
+    // 3. Render POINT entities as batched crisp + marks in screen space
+    if (compiled.pointGroups.length) {
       ctx.save();
       ctx.lineWidth = 1.1;
-      for (const pt of scene.points) {
-        if (hidden?.has(pt.part)) continue;
-        const [sx, sy] = toScreen(pt.x, pt.y);
-        if (sx < -8 || sx > cssW + 8 || sy < -8 || sy > cssH + 8) continue;
-        const sel = state.selectedParts.has(pt.part);
-        ctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(pt.color, light);
+      const padPts = 8 / Math.max(1e-9, baseScale);
+      for (let gi = 0; gi < compiled.pointGroups.length; gi++) {
+        const g = compiled.pointGroups[gi];
+        if (hidden?.has(g.part)) continue;
+        if (g.maxX < minX - padPts || g.minX > maxX + padPts || g.maxY < minY - padPts || g.minY > maxY + padPts) continue;
+        const sel = selected.has(g.part);
+        ctx.strokeStyle = sel ? '#ff6a38' : adapt2DColor(g.rawColor, light);
         ctx.globalAlpha = hasSel && !sel ? 0.28 : 0.92;
         ctx.beginPath();
-        ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
-        ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
-        ctx.stroke();
+        const coords = g.coords;
+        let drawn = false;
+        for (let k = 0; k < coords.length; k += 2) {
+          const sx = cx + (coords[k] - compiled.ox) * baseScale;
+          const sy = cy - (coords[k + 1] - compiled.oy) * baseScale;
+          if (sx < -8 || sx > cssW + 8 || sy < -8 || sy > cssH + 8) continue;
+          ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
+          ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
+          drawn = true;
+        }
+        if (drawn) ctx.stroke();
       }
       ctx.restore();
     }
 
     // 4. Render world-scaled TEXT / MTEXT / ATTRIB with rotation, alignment, multiline, and layer color
-    for (const t of scene.texts || []) {
+    for (let ti = 0; ti < compiled.texts.length; ti++) {
+      const t = compiled.texts[ti];
       if (hidden?.has(t.part)) continue;
-      const fontPx = (t.height || 2.5) * baseScale;
+      const fontPx = t.height * baseScale;
       if (fontPx < 1.8) continue;
-      const [sx, sy] = toScreen(t.x, t.y);
-      const margin = Math.max(120, fontPx * t.text.length * 0.7);
+      const sx = cx + (t.x - compiled.ox) * baseScale;
+      const sy = cy - (t.y - compiled.oy) * baseScale;
+      const margin = Math.max(120, fontPx * t.maxLineLen * 0.75);
       if (sx < -margin || sx > cssW + margin || sy < -margin || sy > cssH + margin) continue;
-      const sel = state.selectedParts.has(t.part);
+      const sel = selected.has(t.part);
       const sizeAlpha = fontPx < 5.2 ? Math.max(0.28, (fontPx - 1.8) / 3.4) : 1;
-      const baseAlpha = hasSel && !sel ? 0.28 : (t.part === hoveredPart ? 1 : 0.93);
+      const baseAlpha = hasSel && !sel ? 0.28 : 0.93;
       ctx.save();
       ctx.translate(sx, sy);
       if (t.rotation) ctx.rotate(-t.rotation);
-      const wf = t.widthFactor && Math.abs(t.widthFactor - 1) > 0.02 ? Math.max(0.4, Math.min(2.5, t.widthFactor)) : 0.92;
-      if (wf !== 1) ctx.scale(wf, 1);
+      if (t.widthFactor !== 1) ctx.scale(t.widthFactor, 1);
       ctx.font = `500 ${fontPx.toFixed(2)}px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
-      ctx.textAlign = t.hAlign || 'left';
-      ctx.textBaseline = t.vAlign || 'alphabetic';
-      ctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(t.color, light);
+      ctx.textAlign = t.hAlign;
+      ctx.textBaseline = t.vAlign;
+      ctx.fillStyle = sel ? '#ff6a38' : adapt2DColor(t.rawColor, light);
       ctx.globalAlpha = baseAlpha * sizeAlpha;
-      const lines = String(t.text).split('\n');
       const lineStep = fontPx * 1.25;
-      for (let li = 0; li < lines.length; li++) {
-        ctx.fillText(lines[li], 0, li * lineStep);
+      for (let li = 0; li < t.lines.length; li++) {
+        ctx.fillText(t.lines[li], 0, li * lineStep);
       }
       ctx.restore();
     }
     ctx.globalAlpha = 1;
 
-    // 5. Render 2D Measurements + live measure rubber-band & snap reticle
+    // 5. Minimal CAD scale bar (bottom-left)
+    if (!isThumb && cssW >= 240 && cssH >= 150) {
+      const barPx = major * baseScale;
+      const barW = Math.max(28, Math.min(110, barPx));
+      const barWorld = barW / baseScale;
+      const fmtScale = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, '');
+      const scaleText = `${fmtScale(barWorld)} ${scene.unit || 'mm'}`;
+      const bx = 12, by = cssH - 12;
+      ctx.save();
+      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.45)' : 'rgba(226, 232, 240, 0.45)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + barW, by); ctx.lineTo(bx + barW, by - 4);
+      ctx.stroke();
+      ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = light ? 'rgba(15, 23, 42, 0.62)' : 'rgba(226, 232, 240, 0.62)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(scaleText, bx + 2, by - 4);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return { view, compiled };
+  }
+
+  function render2DOverlay(canvas, scene, state, view, cssW, cssH, dpr, { light = false, hover2D = null, isCapture = false, clear = true } = {}) {
+    if (!view) return;
+    const pw = Math.max(1, Math.round(cssW * dpr));
+    const ph = Math.max(1, Math.round(cssH * dpr));
+    if (clear) {
+      if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    if (clear) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, pw, ph);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const { baseScale, cx, cy, toScreen, toWorld, isThumb } = view;
+    const hoveredPart = (!isCapture && !state.dragging && hover2D && hover2D.part >= 0 && state.tool !== 'measure' && !state.selectedParts.has(hover2D.part))
+      ? hover2D.part
+      : -1;
+
+    // 1. Hovered-part highlight (draws only hovered part's visible cached Path2Ds — zero static redraw)
+    if (hoveredPart >= 0 && !state.hiddenParts?.has(hoveredPart)) {
+      const compiled = compile2DScene(scene);
+      const [wx0, wy1] = toWorld(0, 0);
+      const [wx1, wy0] = toWorld(cssW, cssH);
+      const minX = Math.min(wx0, wx1), maxX = Math.max(wx0, wx1);
+      const minY = Math.min(wy0, wy1), maxY = Math.max(wy0, wy1);
+      const defaultLineW = isThumb ? 1.0 : Math.min(1.75, Math.max(0.85, 1.05 + Math.log2(Math.max(1, state.zoom)) * 0.14));
+      const s = baseScale / compiled.norm;
+      const invBaseScale16 = 16 / Math.max(1e-9, baseScale);
+      const dashCache = new Map();
+
+      ctx.save();
+      ctx.setTransform(s * dpr, 0, 0, -s * dpr, cx * dpr, cy * dpr);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (compiled.hasClear && compiled.clearRuns?.length) {
+        let curDashKey = '';
+        for (let i = 0; i < compiled.clearRuns.length; i++) {
+          const run = compiled.clearRuns[i];
+          if (run.clear || run.part !== hoveredPart) continue;
+          const pad = run.maxWorldWidth * 0.5 + invBaseScale16;
+          if (run.maxX < minX - pad || run.minX > maxX + pad || run.maxY < minY - pad || run.minY > maxY + pad) continue;
+          if (run.kind === 'fill') {
+            ctx.fillStyle = adapt2DColor(run.rawColor, light);
+            ctx.globalAlpha = 0.22;
+            ctx.fill(run.path, run.fillRule);
+          } else {
+            const lwCss = run.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, run.worldWidth * baseScale)) : defaultLineW;
+            ctx.strokeStyle = adapt2DColor(run.rawColor, light);
+            ctx.lineWidth = (lwCss + 0.9) / s;
+            ctx.globalAlpha = 1;
+            if (run.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(run.dash, run.dashKey, s, dashCache));
+              curDashKey = run.dashKey;
+            }
+            ctx.stroke(run.path);
+          }
+        }
+        if (curDashKey) ctx.setLineDash([]);
+      } else {
+        let curDashKey = '';
+        for (let ci = 0; ci < compiled.chunks.length; ci++) {
+          const ch = compiled.chunks[ci];
+          const pad = ch.maxWorldWidth * 0.5 + invBaseScale16;
+          if (ch.maxX < minX - pad || ch.minX > maxX + pad || ch.maxY < minY - pad || ch.minY > maxY + pad) continue;
+          for (let bi = 0; bi < ch.fillBatches.length; bi++) {
+            const b = ch.fillBatches[bi];
+            if (b.part !== hoveredPart) continue;
+            ctx.fillStyle = adapt2DColor(b.rawColor, light);
+            ctx.globalAlpha = 0.16;
+            ctx.fill(b.path, b.fillRule);
+          }
+          for (let bi = 0; bi < ch.edgeBatches.length; bi++) {
+            const b = ch.edgeBatches[bi];
+            if (b.part !== hoveredPart) continue;
+            const lwCss = b.worldWidth > 0 ? Math.max(defaultLineW, Math.min(MAX_2D_STROKE_PX, b.worldWidth * baseScale)) : defaultLineW;
+            ctx.strokeStyle = adapt2DColor(b.rawColor, light);
+            ctx.lineWidth = (lwCss + 0.9) / s;
+            ctx.globalAlpha = 1;
+            if (b.dashKey !== curDashKey) {
+              ctx.setLineDash(scaledDashForCTM(b.dash, b.dashKey, s, dashCache));
+              curDashKey = b.dashKey;
+            }
+            ctx.stroke(b.path);
+          }
+        }
+        if (curDashKey) ctx.setLineDash([]);
+      }
+      ctx.restore();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = 1;
+    }
+
+    // 2. Render 2D Measurements + live measure rubber-band & snap reticle
     const displayUnit = state.measureUnit || scene.unit || 'mm';
     for (const m of state.measurements || []) {
       if (!m.p1 || !m.p2) continue;
@@ -4509,8 +6202,8 @@
       }
     }
 
-    // 6. Highlight region boxes
-    for (const box of state.regions) {
+    // 3. Highlight region boxes
+    for (const box of state.regions || []) {
       const rx = Math.min(box.x0, box.x1) * cssW, ry = Math.min(box.y0, box.y1) * cssH;
       const rw = Math.abs(box.x1 - box.x0) * cssW, rh = Math.abs(box.y1 - box.y0) * cssH;
       if (rw < 4 || rh < 4) continue;
@@ -4521,54 +6214,43 @@
       ctx.restore();
     }
 
-    // 7. Minimal CAD scale bar (bottom-left) & hover coordinate readout (bottom-right)
-    if (!isThumb && cssW >= 240 && cssH >= 150) {
-      const barPx = major * baseScale;
-      const barW = Math.max(28, Math.min(110, barPx));
-      const barWorld = barW / baseScale;
-      const fmtScale = (v) => (v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, '');
-      const scaleText = `${fmtScale(barWorld)} ${scene.unit || 'mm'}`;
-      const bx = 12, by = cssH - 12;
+    // 4. Hover coordinate & layer readout (bottom-right)
+    if (!isThumb && !isCapture && cssW >= 240 && cssH >= 150 && hover2D && Number.isFinite(hover2D.wx)) {
+      const coord = `${hover2D.wx.toFixed(2)}, ${hover2D.wy.toFixed(2)} ${scene.unit || 'mm'}`;
+      const layerLabel = hover2D.part >= 0 && scene.parts[hover2D.part] ? ` · ${scene.parts[hover2D.part].name}` : '';
+      const txt = `${coord}${layerLabel}`;
       ctx.save();
-      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.45)' : 'rgba(226, 232, 240, 0.45)';
-      ctx.lineWidth = 1.25;
+      ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(txt).width + 12;
+      const px = cssW - tw - 10, py = cssH - 26;
+      ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.84)' : 'rgba(16, 19, 28, 0.78)';
+      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + barW, by); ctx.lineTo(bx + barW, by - 4);
+      ctx.roundRect(px, py, tw, 18, 6);
+      ctx.fill();
       ctx.stroke();
-      ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = light ? 'rgba(15, 23, 42, 0.62)' : 'rgba(226, 232, 240, 0.62)';
+      ctx.fillStyle = light ? '#1e293b' : '#cbd5e1';
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(scaleText, bx + 2, by - 4);
-
-      if (!isCapture && hover2D && Number.isFinite(hover2D.wx)) {
-        const coord = `${hover2D.wx.toFixed(2)}, ${hover2D.wy.toFixed(2)} ${scene.unit || 'mm'}`;
-        const layerLabel = hover2D.part >= 0 && scene.parts[hover2D.part] ? ` · ${scene.parts[hover2D.part].name}` : '';
-        const txt = `${coord}${layerLabel}`;
-        ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const tw = ctx.measureText(txt).width + 12;
-        const px = cssW - tw - 10, py = cssH - 26;
-        ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.84)' : 'rgba(16, 19, 28, 0.78)';
-        ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(px, py, tw, 18, 6);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = light ? '#1e293b' : '#cbd5e1';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(txt, px + 6, py + 9.5);
-      }
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, px + 6, py + 9.5);
       ctx.restore();
     }
 
     ctx.restore();
-    return { hitEdges, view };
+  }
+
+  function render2DScene(canvas, scene, state, cssW, cssH, dpr, { light = false, previewImg = null, hover2D = null, isCapture = false } = {}) {
+    const res = render2DStatic(canvas, scene, state, cssW, cssH, dpr, { light, previewImg });
+    if (res.view) {
+      render2DOverlay(canvas, scene, state, res.view, cssW, cssH, dpr, { light, hover2D, isCapture, clear: false });
+    }
+    return { view: res.view };
   }
 
   // ---------- Viewport Widget ----------
   function createViewport({ uri, name, formatOverride = '', size, compact = false, onMarkup, onAttachView, onAnswerSelection }) {
+    const hooks = { onMarkup, onAttachView, onAnswerSelection };
     const root = el('div', `cad-viewport is-loading${compact ? ' is-compact' : ''}`);
     const stage = el('div', 'cad-stage is-loading');
     const canvas = document.createElement('canvas');
@@ -4580,10 +6262,13 @@
     const status = el('div', 'cad-status is-loading', 'Loading CAD model…');
 
     const hud = el('div', 'cad-hud');
+    const hudTopLeft = el('div', 'cad-hud-group cad-hud-left');
+    const assemblySlot = el('div', 'cad-assembly-slot');
     const hudLeft = el('div', 'cad-hud-group cad-hud-seg');
     hudLeft.hidden = true;
+    hudTopLeft.append(assemblySlot, hudLeft);
     const hudRight = el('div', 'cad-hud-group');
-    hud.append(hudLeft, hudRight);
+    hud.append(hudTopLeft, hudRight);
 
     const toolDrawer = el('div', 'cad-tool-drawer');
     toolDrawer.hidden = true;
@@ -4592,8 +6277,9 @@
     assemblyMenu.hidden = true;
     assemblyMenu.setAttribute('role', 'menu');
 
-    const footer = el('div', 'cad-footer');
-    const partsBar = el('div', 'cad-parts');
+    const noteBadge = el('div', 'cad-note-badge');
+    noteBadge.hidden = true;
+
     const selActions = el('div', 'cad-sel-actions');
     selActions.hidden = true;
     const attachViewBtn = el('button', 'cad-attach-btn', 'Attach 3D view');
@@ -4604,10 +6290,13 @@
     const clearBtn = el('button', 'cad-clear-btn', 'Clear');
     clearBtn.type = 'button';
     selActions.append(attachViewBtn, askBtn, clearBtn);
-    footer.append(partsBar, selActions);
 
-    stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu);
-    root.append(stage, footer);
+    stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions);
+    root.tabIndex = -1;
+    root.style.outline = 'none';
+    root.append(stage);
+    root.addEventListener('pointerdown', () => { activeKeyboardViewport = root; }, true);
+    root.addEventListener('focusin', () => { activeKeyboardViewport = root; });
 
     const state = {
       yaw: PRESET_VIEWS.iso.yaw,
@@ -4628,11 +6317,13 @@
       smartFillAngle: 15,
       edgeDetection: true,
       fillPaint: null,
+      fillPreview: null,
       paintVersion: 0,
       brushStrokes: [],
       decalVersion: 0,
       filledFaces: [],
       undoStack: [],
+      redoStack: [],
       measurements: [],
       measurePickA: null,
       measureUnit: 'mm',
@@ -4650,12 +6341,19 @@
     let webGpuCtx = null;
     let glRenderer = null;
     let lastCam = null;
-    let last2DHit = { hitEdges: [], view: null };
+    let last2DHit = { view: null };
+    let last2DStaticKey = '';
+    let last2DStaticDrawCount = 0;
+    const scratch2D = { canvas: null, ctx: null, pw: 0, ph: 0 };
+    const gesture2D = { canvas: null, ctx: null, pw: 0, ph: 0, view: null, baseKey: '', timer: 0, lastRenderMs: 0, active: false };
     let hover2D = null;
     let gizmoHits = null;
     let hoverAxis = '';
     let hoverHit = null;
     let hoverFeature = null;
+    let fillPointer = null;
+    let fillHover = null;
+    let fillPreviewScratch = null;
     let assemblyBtn = null;
     let assemblyCountEl = null;
     let partCtxMenu = null;
@@ -4670,20 +6368,82 @@
 
     const setAssemblyOpen = (open) => {
       assemblyMenu.hidden = !open;
+      if (open) {
+        assemblyMenu.style.top = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 6)}px`;
+      }
       if (assemblyBtn) {
         assemblyBtn.setAttribute('aria-expanded', String(open));
         assemblyBtn.classList.toggle('is-open', open);
       }
     };
 
-    const pushUndo = () => {
-      if (!state.fillPaint) return;
-      state.undoStack.push({
-        fillPaint: new Float32Array(state.fillPaint),
+    const captureUndoSnapshot = (reuseList = state.undoStack) => {
+      const prev = reuseList[reuseList.length - 1];
+      const fillPaint = state.fillPaint
+        ? (prev && prev.paintVersion === state.paintVersion && prev.fillPaint ? prev.fillPaint : new Float32Array(state.fillPaint))
+        : null;
+      return {
+        fillPaint,
+        paintVersion: state.paintVersion,
         brushStrokes: state.brushStrokes.slice(),
         filledFaces: state.filledFaces.slice(),
-      });
-      if (state.undoStack.length > 25) state.undoStack.shift();
+        measurements: state.measurements.slice(),
+        measurePickA: state.measurePickA,
+        regions: state.regions.map((r) => ({ ...r })),
+        hiddenParts: new Set(state.hiddenParts),
+      };
+    };
+
+    const pushUndo = () => {
+      state.undoStack.push(captureUndoSnapshot(state.undoStack));
+      if (state.undoStack.length > 40) state.undoStack.shift();
+      state.redoStack.length = 0;
+    };
+
+    const applyUndoSnapshot = (snap) => {
+      if (!snap) return;
+      if (state.fillPaint && snap.fillPaint) {
+        if (state.fillPaint.length === snap.fillPaint.length) state.fillPaint.set(snap.fillPaint);
+        else state.fillPaint = new Float32Array(snap.fillPaint);
+      }
+      state.brushStrokes = snap.brushStrokes.slice();
+      state.filledFaces = snap.filledFaces.slice();
+      state.measurements = snap.measurements.slice();
+      state.measurePickA = snap.measurePickA;
+      state.regions = snap.regions.map((r) => ({ ...r }));
+      state.hiddenParts = new Set(snap.hiddenParts);
+      state.paintVersion += 1;
+      state.decalVersion += 1;
+      fillHover = null;
+      state.fillPreview = null;
+      syncPartVisibilityUi();
+      syncSelectionUi();
+      buildToolDrawer();
+      schedule();
+    };
+
+    const performUndo = () => {
+      if (!state.undoStack.length) {
+        if (state.measurePickA) {
+          state.measurePickA = null;
+          buildToolDrawer();
+          schedule();
+          return true;
+        }
+        return false;
+      }
+      state.redoStack.push(captureUndoSnapshot(state.redoStack));
+      if (state.redoStack.length > 40) state.redoStack.shift();
+      applyUndoSnapshot(state.undoStack.pop());
+      return true;
+    };
+
+    const performRedo = () => {
+      if (!state.redoStack.length) return false;
+      state.undoStack.push(captureUndoSnapshot(state.undoStack));
+      if (state.undoStack.length > 40) state.undoStack.shift();
+      applyUndoSnapshot(state.redoStack.pop());
+      return true;
     };
 
     const hasAnnotations = () => state.brushStrokes.length > 0 || state.filledFaces.length > 0 || state.measurements.length > 0;
@@ -4691,6 +6451,12 @@
     const syncSelectionUi = () => {
       assemblyMenu.querySelectorAll('.cad-part-chip').forEach((chip) => {
         chip.setAttribute('aria-pressed', String(state.selectedParts.has(Number(chip.dataset.part))));
+      });
+      assemblyMenu.querySelectorAll('.cad-tree-group-btn').forEach((btn) => {
+        const ids = (btn.dataset.parts || '').split(',').filter(Boolean).map(Number);
+        const selCnt = ids.filter((id) => state.selectedParts.has(id)).length;
+        btn.setAttribute('aria-pressed', String(ids.length > 0 && selCnt === ids.length));
+        btn.classList.toggle('is-partial', selCnt > 0 && selCnt < ids.length);
       });
       if (assemblyBtn && assemblyCountEl && scene) {
         const total = scene.parts.length;
@@ -4701,7 +6467,8 @@
       const annCount = state.brushStrokes.length + state.filledFaces.length + state.measurements.length;
       const count = state.selectedParts.size + state.regions.length + annCount;
       selActions.hidden = count === 0;
-      attachViewBtn.hidden = !(onAttachView && annCount > 0);
+      noteBadge.hidden = !scene?.stats?.note || count > 0;
+      attachViewBtn.hidden = !(hooks.onAttachView && annCount > 0);
       attachViewBtn.textContent = scene?.mode === '2d' ? 'Attach 2D view' : 'Attach 3D view';
       if (count > 0) {
         const bits = [];
@@ -4716,8 +6483,8 @@
     const explodeChanged = () => {
       state.explodeVersion += 1;
       const o = state.explodeOffsets;
-      state.frame = o ? explodedFrame(scene, o) : null;
-      state.explodeShadows = o ? explodedShadows(scene, o, state.upAxis) : null;
+      state.frame = o ? explodedFrame(scene, o, state.hiddenParts) : null;
+      state.explodeShadows = o ? explodedShadows(scene, o, state.upAxis, state.hiddenParts) : null;
     };
 
     const draw = () => {
@@ -4751,8 +6518,9 @@
       }
       if (more) raf = requestAnimationFrame(draw);
       const rect = canvas.getBoundingClientRect();
-      const w = Math.max(160, Math.round(rect.width || (compact ? 420 : 780)));
-      const h = Math.max(140, Math.round(rect.height || (compact ? 250 : 480)));
+      const isCompact = root.classList.contains('is-compact');
+      const w = Math.max(160, Math.round(rect.width || (isCompact ? 420 : 780)));
+      const h = Math.max(140, Math.round(rect.height || (isCompact ? 250 : 480)));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const light = isLight();
 
@@ -4762,17 +6530,90 @@
           syncViewButtons();
         }
         if (glRenderer) {
+          updateFillPreview(rect, w, h);
           lastCam = glRenderer.render(scene, state, w, h, dpr, light);
-          gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || state.renderMode === 'hairline', hoverAxis, hoverHit, hoverFeature });
+          gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || isLineMode(state.renderMode), hoverAxis, hoverHit, hoverFeature });
           overlay.hidden = false;
         } else {
           status.hidden = false;
           status.textContent = '3D preview needs WebGL or WebGPU.';
         }
       } else {
-        overlay.hidden = true;
+        overlay.hidden = false;
         gizmoHits = null;
-        last2DHit = render2DScene(canvas, scene, state, w, h, dpr, { light, previewImg, hover2D });
+        const selKey = state.selectedParts.size ? [...state.selectedParts].sort((a, b) => a - b).join(',') : '';
+        const hidKey = state.hiddenParts.size ? [...state.hiddenParts].sort((a, b) => a - b).join(',') : '';
+        const baseKey = `${w}|${h}|${dpr}|${light ? 1 : 0}|${selKey}|${hidKey}|${previewImg?.naturalWidth || 0}`;
+        const staticKey = `${baseKey}|${state.zoom}|${state.panX}|${state.panY}`;
+
+        if (staticKey !== last2DStaticKey) {
+          const nextView = compute2DView(scene, state, w, h);
+          const useGestureCache =
+            gesture2D.lastRenderMs > 24 &&
+            (state.dragging || gesture2D.active) &&
+            gesture2D.canvas &&
+            gesture2D.view &&
+            gesture2D.baseKey === baseKey;
+
+          if (useGestureCache) {
+            const pw = Math.max(1, Math.round(w * dpr));
+            const ph = Math.max(1, Math.round(h * dpr));
+            if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.save();
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              const bg = ctx.createRadialGradient(w * 0.5, h * 0.48, 12, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+              if (light) { bg.addColorStop(0, '#f8f9fc'); bg.addColorStop(1, '#e6e9f1'); }
+              else { bg.addColorStop(0, '#181c26'); bg.addColorStop(1, '#0e1017'); }
+              ctx.fillStyle = bg;
+              ctx.fillRect(0, 0, w, h);
+              const gv = gesture2D.view;
+              const k = nextView.baseScale / Math.max(1e-9, gv.baseScale);
+              const dx = nextView.cx - gv.cx * k;
+              const dy = nextView.cy - gv.cy * k;
+              ctx.drawImage(gesture2D.canvas, dx, dy, w * k, h * k);
+              ctx.restore();
+            }
+            last2DHit = { view: nextView };
+            last2DStaticKey = staticKey;
+            if (gesture2D.timer) clearTimeout(gesture2D.timer);
+            gesture2D.timer = setTimeout(() => {
+              gesture2D.timer = 0;
+              gesture2D.active = false;
+              last2DStaticKey = '';
+              schedule();
+            }, 95);
+          } else {
+            const t0 = performance.now();
+            const res = render2DStatic(canvas, scene, state, w, h, dpr, { light, previewImg, scratch: scratch2D });
+            const dt = performance.now() - t0;
+            gesture2D.lastRenderMs = dt;
+            last2DStaticDrawCount += 1;
+            last2DStaticKey = staticKey;
+            last2DHit = { view: res.view };
+
+            if (dt > 20) {
+              const pw = canvas.width, ph = canvas.height;
+              if (!gesture2D.canvas) {
+                gesture2D.canvas = document.createElement('canvas');
+                gesture2D.ctx = gesture2D.canvas.getContext('2d');
+              }
+              if (gesture2D.canvas.width !== pw || gesture2D.canvas.height !== ph) {
+                gesture2D.canvas.width = pw;
+                gesture2D.canvas.height = ph;
+                gesture2D.pw = pw;
+                gesture2D.ph = ph;
+              }
+              gesture2D.ctx.setTransform(1, 0, 0, 1, 0, 0);
+              gesture2D.ctx.clearRect(0, 0, pw, ph);
+              gesture2D.ctx.drawImage(canvas, 0, 0);
+              gesture2D.view = res.view;
+              gesture2D.baseKey = baseKey;
+            }
+          }
+        }
+        render2DOverlay(overlay, scene, state, last2DHit.view, w, h, dpr, { light, hover2D });
       }
     };
     const schedule = () => { if (!raf && !disposed) raf = requestAnimationFrame(draw); };
@@ -4807,7 +6648,9 @@
       const deg = (r) => `${Math.round((r * 180) / Math.PI)}°`;
       const displayUnit = state.measureUnit || scene.unit || 'mm';
       const section = state.section.on
-        ? `${state.section.axis.toUpperCase()} = ${formatNum(state.section.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}, ${state.section.sign > 0 ? '+' : '−'}${state.section.axis.toUpperCase()} side removed`
+        ? (state.section.plane
+          ? `plane [${state.section.plane.n.map((v) => formatNum(v, 3)).join(', ')}] = ${formatNum(state.section.plane.d * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}`
+          : `${state.section.axis.toUpperCase()} = ${formatNum(state.section.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}, ${state.section.sign > 0 ? '+' : '−'}${state.section.axis.toUpperCase()} side removed`)
         : '';
       const exploded = state.explode.on ? `along ${state.explode.axis.toUpperCase()} at ${Math.round(state.explode.amount * 100)}%` : '';
       const view = scene.mode === '3d'
@@ -4861,28 +6704,161 @@
       };
     };
 
-    const captureView = async () => {
+    const cropCanvasToContent = (srcCanvas, { padPx = 8, tolerance = 14 } = {}) => {
+      const w = srcCanvas.width, h = srcCanvas.height;
+      const ctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+      const data = ctx.getImageData(0, 0, w, h).data;
+      // Sample all 4 corners to infer the backdrop color cleanly (handles light, dark, and subtle studio gradients).
+      const corners = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + (w - 1)) * 4];
+      const bgR = Math.round(corners.reduce((s, i) => s + data[i], 0) / 4);
+      const bgG = Math.round(corners.reduce((s, i) => s + data[i + 1], 0) / 4);
+      const bgB = Math.round(corners.reduce((s, i) => s + data[i + 2], 0) / 4);
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        const row = y * w * 4;
+        for (let x = 0; x < w; x++) {
+          const i = row + x * 4;
+          if (Math.abs(data[i] - bgR) > tolerance || Math.abs(data[i + 1] - bgG) > tolerance || Math.abs(data[i + 2] - bgB) > tolerance) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return { canvas: srcCanvas, cropped: false, contentBounds: null };
+      const pad = Math.max(0, Math.round(padPx));
+      const x0 = Math.max(0, minX - pad);
+      const y0 = Math.max(0, minY - pad);
+      const x1 = Math.min(w - 1, maxX + pad);
+      const y1 = Math.min(h - 1, maxY + pad);
+      const cw = Math.max(1, x1 - x0 + 1);
+      const ch = Math.max(1, y1 - y0 + 1);
+      const croppedCanvas = document.createElement('canvas');
+      croppedCanvas.width = cw;
+      croppedCanvas.height = ch;
+      croppedCanvas.getContext('2d').drawImage(srcCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
+      return {
+        canvas: croppedCanvas,
+        cropped: true,
+        contentBounds: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
+      };
+    };
+
+    const captureView = async (reqW = 1280, reqH = 800, options = {}) => {
       if (!scene) return null;
-      const w = 1280, h = 800;
-      const out = document.createElement('canvas');
+      const MAX_DIM = 8192;
+      const MAX_SINGLE_TILE = 4096;
+      const TILE_SIZE = 2048;
+      const w = Math.max(160, Math.min(MAX_DIM, Math.round(Number(reqW) || 1280)));
+      const h = Math.max(120, Math.min(MAX_DIM, Math.round(Number(reqH) || 800)));
+      const scale = Number.isFinite(options.scale) ? Math.max(1, Math.min(4, Number(options.scale))) : 1;
+      const noOverlay = Boolean(options.noOverlay);
+      const cropToContent = Boolean(options.cropToContent);
+      const lineWidth = Number.isFinite(options.lineWidth) && options.lineWidth > 0 ? Number(options.lineWidth) : null;
+      const fitMode = options.fit === 'all' || options.fit === 'selection' ? options.fit : null;
+      const margin = Number.isFinite(options.margin) ? Math.max(0, Math.min(0.45, Number(options.margin))) : null;
+      const zoomOverride = Number.isFinite(options.zoom) && options.zoom > 0 ? Number(options.zoom) : null;
+
+      let out = document.createElement('canvas');
       out.width = w; out.height = h;
       const ctx = out.getContext('2d');
+      let frameInfo = null;
       if (scene.mode === '3d') {
         const tmpGl = document.createElement('canvas');
-        const tmpOv = document.createElement('canvas');
         const renderer = createWebGLRenderer(tmpGl);
         if (renderer) {
-          const snapState = { ...state, dragging: false, tool: 'orbit', measurePickA: null, panel: null };
-          const cam = renderer.render(scene, snapState, w, h, 1, isLight());
-          draw3DOverlay(tmpOv, scene, snapState, cam, w, h, 1, { light: isLight() || snapState.renderMode === 'hairline' });
-          ctx.drawImage(tmpGl, 0, 0);
-          ctx.drawImage(tmpOv, 0, 0);
+          const snapState = {
+            ...state,
+            dragging: false,
+            tool: 'orbit',
+            measurePickA: null,
+            panel: null,
+            ...(zoomOverride != null ? { zoom: zoomOverride } : {}),
+            ...(lineWidth != null ? { hairlineWidth: lineWidth } : {}),
+          };
+          if (fitMode || margin != null) {
+            const tight = computeTightFrame(scene, snapState, w, h, { fit: fitMode || 'selection', margin: margin ?? 0.08 });
+            if (tight) {
+              snapState.frame = tight;
+              frameInfo = tight;
+            }
+          }
+          // Auto 2x supersampling (SSAA) for crisp anti-aliased hairline & cartoon stills up to 2048px when --scale isn't overridden.
+          const renderScale = (scale === 1 && isLineMode(snapState.renderMode) && Math.max(w, h) <= 2048) ? 2 : scale;
+          const rw = Math.min(MAX_DIM * 2, Math.round(w * renderScale));
+          const rh = Math.min(MAX_DIM * 2, Math.round(h * renderScale));
+          const needsTiling = rw > MAX_SINGLE_TILE || rh > MAX_SINGLE_TILE;
+          let fullCanvas = out;
+          let fullCtx = ctx;
+          if (renderScale > 1) {
+            fullCanvas = document.createElement('canvas');
+            fullCanvas.width = rw;
+            fullCanvas.height = rh;
+            fullCtx = fullCanvas.getContext('2d');
+          }
+          let cam = null;
+          if (!needsTiling) {
+            cam = renderer.render(scene, snapState, rw, rh, 1, isLight());
+            fullCtx.drawImage(tmpGl, 0, 0, rw, rh);
+          } else {
+            // Render in overlapped tiles so sizes > 4096px or high --scale work cleanly without WebGL limits or seams.
+            const resK = Math.max(1, Math.min(rw, rh) / 1000);
+            const effLine = isLineMode(snapState.renderMode) ? ((lineWidth || 1) * resK) : 1;
+            const maxLine = snapState.renderMode === 'cartoon' ? Math.max(effLine * 3.6, 3.8 * resK) : effLine;
+            const pad = Math.min(96, Math.ceil(maxLine) + 14);
+            cam = computeCamera(scene, snapState, rw, rh);
+            for (let ty = 0; ty < rh; ty += TILE_SIZE) {
+              const th = Math.min(TILE_SIZE, rh - ty);
+              for (let tx = 0; tx < rw; tx += TILE_SIZE) {
+                const tw = Math.min(TILE_SIZE, rw - tx);
+                const px0 = Math.max(0, tx - pad);
+                const py0 = Math.max(0, ty - pad);
+                const px1 = Math.min(rw, tx + tw + pad);
+                const py1 = Math.min(rh, ty + th + pad);
+                const pw = px1 - px0;
+                const ph = py1 - py0;
+                renderer.render(scene, snapState, pw, ph, 1, isLight(), { x: px0, y: py0, w: pw, h: ph, fullW: rw, fullH: rh });
+                fullCtx.drawImage(tmpGl, tx - px0, ty - py0, tw, th, tx, ty, tw, th);
+              }
+            }
+          }
+          if (renderScale > 1) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(fullCanvas, 0, 0, rw, rh, 0, 0, w, h);
+          }
+          if (!noOverlay) {
+            const tmpOv = document.createElement('canvas');
+            const ovCam = renderScale > 1 || needsTiling ? computeCamera(scene, snapState, w, h) : cam;
+            draw3DOverlay(tmpOv, scene, snapState, ovCam, w, h, 1, { light: isLight() || isLineMode(snapState.renderMode) });
+            ctx.drawImage(tmpOv, 0, 0);
+          }
           renderer.dispose();
         }
       } else {
-        render2DScene(out, scene, { ...state, dragging: false }, w, h, 1, { light: isLight(), previewImg, isCapture: true });
+        const snap2D = { ...state, dragging: false, ...(zoomOverride != null ? { zoom: zoomOverride } : {}) };
+        if (noOverlay) render2DStatic(out, scene, snap2D, w, h, 1, { light: isLight(), previewImg });
+        else render2DScene(out, scene, snap2D, w, h, 1, { light: isLight(), previewImg, isCapture: true });
       }
-      return { dataUrl: out.toDataURL('image/png'), width: w, height: h, cad: metadata() };
+      let cropped = false;
+      let contentBounds = null;
+      if (cropToContent) {
+        const defaultPad = margin === 0 ? 0 : Math.min(18, Math.max(4, Math.round(Math.min(out.width, out.height) * 0.012)));
+        const res = cropCanvasToContent(out, { padPx: Number.isFinite(options.cropPad) ? options.cropPad : defaultPad });
+        out = res.canvas;
+        cropped = res.cropped;
+        contentBounds = res.contentBounds;
+      }
+      return {
+        dataUrl: out.toDataURL('image/png'),
+        width: out.width,
+        height: out.height,
+        cropped,
+        contentBounds,
+        frameBounds: frameInfo?.bounds || null,
+        cad: metadata(),
+      };
     };
 
     const hudBtn = (iconSvg, title, onClick) => {
@@ -4949,7 +6925,7 @@
       anim = null;
       if (scene && state.explode.on) {
         explodeAnim = null;
-        state.explodeOffsets = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis);
+        state.explodeOffsets = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis, state.hiddenParts);
         explodeChanged();
       }
       syncViewButtons();
@@ -4959,24 +6935,37 @@
 
     const setSectionAxis = (axis) => {
       const a = AXIS_INDEX[axis];
+      state.section.plane = null;
       state.section.axis = axis;
-      state.section.offset = scene.bounds.center[a];
+      const visBounds = computeVisibleBounds(scene, { hiddenParts: state.hiddenParts }) || scene.bounds;
+      state.section.offset = visBounds.center[a];
       state.section.sign = cameraDir()[a] >= 0 ? 1 : -1; // cut away the half facing the camera
     };
 
     const setSection = (on, opts = {}) => {
       if (!scene || scene.mode !== '3d') return;
-      if (on && !state.section.ready) {
-        const stack = AXIS_INDEX[autoExplodeAxis(scene)];
+      if (on && !state.section.ready && !opts.plane) {
+        const stack = AXIS_INDEX[autoExplodeAxis(scene, state.hiddenParts)];
         const dir = cameraDir();
         const others = [0, 1, 2].filter((a) => a !== stack);
         setSectionAxis('xyz'[Math.abs(dir[others[0]]) >= Math.abs(dir[others[1]]) ? others[0] : others[1]]);
         state.section.ready = true;
       }
-      if (opts.axis) setSectionAxis(opts.axis);
-      if (Number.isFinite(opts.offset)) state.section.offset = opts.offset;
-      if (opts.sign) state.section.sign = opts.sign < 0 ? -1 : 1;
+      if (opts.plane && Array.isArray(opts.plane.n) && opts.plane.n.length === 3) {
+        const n = norm3(opts.plane.n);
+        const absN = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])];
+        state.section.axis = absN[0] >= absN[1] && absN[0] >= absN[2] ? 'x' : absN[1] >= absN[2] ? 'y' : 'z';
+        state.section.plane = { n, d: Number(opts.plane.d) || 0 };
+        state.section.offset = Number(opts.plane.d) || 0;
+        state.section.sign = 1;
+        state.section.ready = true;
+      } else {
+        if (opts.axis) setSectionAxis(opts.axis);
+        if (Number.isFinite(opts.offset)) state.section.offset = opts.offset;
+        if (opts.sign) state.section.sign = opts.sign < 0 ? -1 : 1;
+      }
       state.section.on = !!on;
+      if (!on) state.section.plane = null;
       if (!on && state.panel === 'section') state.panel = null;
       syncViewButtons();
       buildToolDrawer();
@@ -4998,13 +6987,13 @@
     const setExplode = (on, opts = {}) => {
       if (!scene || scene.mode !== '3d') return;
       if (opts.axis) state.explode.axis = opts.axis;
-      if (!state.explode.axis) state.explode.axis = autoExplodeAxis(scene);
+      if (!state.explode.axis || opts.recomputeAxis) state.explode.axis = autoExplodeAxis(scene, state.hiddenParts);
       if (Number.isFinite(opts.amount)) state.explode.amount = Math.max(0, Math.min(1.5, opts.amount));
       const G = explodeGroups(scene);
       const current = state.explodeOffsets ? new Float32Array(state.explodeOffsets) : new Float32Array(G.count * 3);
       state.explode.on = !!on;
       if (on) {
-        const to = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis);
+        const to = explodeOffsetsFor(scene, state.explode.axis, state.explode.amount, state.upAxis, state.hiddenParts);
         if (opts.instant) {
           explodeAnim = null;
           state.explodeOffsets = to;
@@ -5103,7 +7092,7 @@
         const modeGrid = el('div', 'cad-drawer-pills is-3');
         modeGrid.setAttribute('role', 'group');
         modeGrid.setAttribute('aria-label', 'Render style');
-        for (const [id, label] of [['studio', 'Studio'], ['hairline', 'Hairline'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire']]) {
+        for (const [id, label] of [['studio', 'Studio'], ['hairline', 'Hairline'], ['cartoon', 'Cartoon'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire']]) {
           const b = drawerPill(label, `${MODE_LABELS[id]} rendering`, () => {
             setRenderMode(id);
             toolDrawer.querySelector(`[data-render-mode="${id}"]`)?.focus();
@@ -5307,19 +7296,11 @@
         const actRow = el('div', 'cad-drawer-actions');
         const undoBtn = el('button', 'cad-drawer-mini', 'Undo');
         undoBtn.type = 'button';
+        undoBtn.title = 'Undo (Ctrl+Z)';
         undoBtn.disabled = !state.undoStack.length;
         undoBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const prev = state.undoStack.pop();
-          if (!prev) return;
-          state.fillPaint = prev.fillPaint;
-          state.brushStrokes = prev.brushStrokes;
-          state.filledFaces = prev.filledFaces;
-          state.paintVersion += 1;
-          state.decalVersion += 1;
-          syncSelectionUi();
-          buildToolDrawer();
-          schedule();
+          performUndo();
         });
         const eraseAllBtn = el('button', 'cad-drawer-mini', 'Erase all');
         eraseAllBtn.type = 'button';
@@ -5378,6 +7359,7 @@
             del.type = 'button';
             del.addEventListener('click', (e) => {
               e.stopPropagation();
+              pushUndo();
               state.measurements = state.measurements.filter((x) => x.id !== m.id);
               syncSelectionUi();
               buildToolDrawer();
@@ -5387,17 +7369,34 @@
             list.append(item);
           }
           toolDrawer.append(list);
-          const clearM = el('button', 'cad-drawer-mini', 'Clear measurements');
-          clearM.type = 'button';
-          clearM.addEventListener('click', (e) => {
+        }
+        if (state.measurements.length || state.undoStack.length || state.measurePickA) {
+          const actRow = el('div', 'cad-drawer-actions');
+          const undoM = el('button', 'cad-drawer-mini', 'Undo');
+          undoM.type = 'button';
+          undoM.title = 'Undo (Ctrl+Z)';
+          undoM.disabled = !state.undoStack.length && !state.measurePickA;
+          undoM.addEventListener('click', (e) => {
             e.stopPropagation();
-            state.measurements = [];
-            state.measurePickA = null;
-            syncSelectionUi();
-            buildToolDrawer();
-            schedule();
+            performUndo();
           });
-          toolDrawer.append(clearM);
+          actRow.append(undoM);
+          if (state.measurements.length) {
+            const clearM = el('button', 'cad-drawer-mini', 'Clear all');
+            clearM.type = 'button';
+            clearM.title = 'Clear all measurements';
+            clearM.addEventListener('click', (e) => {
+              e.stopPropagation();
+              pushUndo();
+              state.measurements = [];
+              state.measurePickA = null;
+              syncSelectionUi();
+              buildToolDrawer();
+              schedule();
+            });
+            actRow.append(clearM);
+          }
+          toolDrawer.append(actRow);
         }
       }
     };
@@ -5408,6 +7407,7 @@
       state.measurePickA = null;
       hoverHit = null;
       hoverFeature = null;
+      fillPointer = null;
       stage.dataset.tool = next;
       hudRight.querySelectorAll('.cad-tool-btn').forEach((b) => {
         b.setAttribute('aria-pressed', String(b.dataset.tool === next));
@@ -5433,7 +7433,7 @@
         for (const [id, tip] of [
           ['orbit', 'Orbit, zoom, and select parts'],
           ['brush', '3D Brush — paint directly on the surface (wraps corners)'],
-          ['fill', 'Smart Fill — click to fill a face or region'],
+          ['fill', 'Smart Fill — hover to preview, click to fill'],
           ['eraser', 'Eraser — remove 3D paint strokes or filled faces'],
           ['measure', 'Measure — distance between faces, angles, and hole diameters'],
         ]) {
@@ -5490,10 +7490,10 @@
         hudRight.append(boxBtn);
       }
 
-      if (onMarkup) {
+      if (hooks.onMarkup) {
         const paintBtn = hudBtn(CAD_ICONS.paint, 'Capture & annotate this view', async () => {
           const snap = await captureView();
-          if (snap) onMarkup(snap);
+          if (snap) hooks.onMarkup?.(snap);
         });
         paintBtn.classList.add('is-primary');
         paintBtn.dataset.action = 'markup';
@@ -5509,6 +7509,7 @@
     };
 
     const togglePartHidden = (idx) => {
+      pushUndo();
       if (state.hiddenParts.has(idx)) {
         state.hiddenParts.delete(idx);
       } else {
@@ -5517,10 +7518,12 @@
       }
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
     const isolatePart = (idx) => {
+      pushUndo();
       state.hiddenParts.clear();
       for (let k = 0; k < scene.parts.length; k++) {
         if (k !== idx) {
@@ -5530,14 +7533,17 @@
       }
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
     const showAllParts = () => {
       if (!state.hiddenParts.size) return;
+      pushUndo();
       state.hiddenParts.clear();
       syncPartVisibilityUi();
       syncSelectionUi();
+      buildToolDrawer();
       schedule();
     };
 
@@ -5607,9 +7613,102 @@
       return true;
     };
 
+    const togglePartsGroupHidden = (partIds) => {
+      if (!partIds.length) return;
+      pushUndo();
+      const allHidden = partIds.every((id) => state.hiddenParts.has(id));
+      for (const id of partIds) {
+        if (allHidden) state.hiddenParts.delete(id);
+        else { state.hiddenParts.add(id); state.selectedParts.delete(id); }
+      }
+      syncPartVisibilityUi();
+      syncSelectionUi();
+      buildToolDrawer();
+      schedule();
+    };
+
+    const isolatePartsGroup = (partIds) => {
+      pushUndo();
+      const keep = new Set(partIds);
+      state.hiddenParts.clear();
+      for (let k = 0; k < scene.parts.length; k++) {
+        if (!keep.has(k)) {
+          state.hiddenParts.add(k);
+          state.selectedParts.delete(k);
+        }
+      }
+      syncPartVisibilityUi();
+      syncSelectionUi();
+      buildToolDrawer();
+      schedule();
+    };
+
+    const openGroupContextMenu = (groupName, partIds, clientX, clientY) => {
+      closePartContextMenu();
+      if (!scene || !partIds.length) return false;
+      const allHidden = partIds.every((id) => state.hiddenParts.has(id));
+      const isOnlyVisible = !allHidden && scene.parts.length > partIds.length && state.hiddenParts.size === scene.parts.length - partIds.length;
+      const items = [{
+        action: allHidden ? 'show' : 'hide',
+        icon: allHidden ? CAD_ICONS.eye : CAD_ICONS.eyeOff,
+        label: allHidden ? 'Show subassembly' : 'Hide subassembly',
+        run: () => togglePartsGroupHidden(partIds),
+      }];
+      if (scene.parts.length > partIds.length && !isOnlyVisible) {
+        items.push({
+          action: 'isolate',
+          icon: CAD_ICONS.isolate,
+          label: 'Isolate subassembly',
+          run: () => isolatePartsGroup(partIds),
+        });
+      }
+      if (state.hiddenParts.size > 0) {
+        items.push({
+          action: 'show-all',
+          icon: CAD_ICONS.eye,
+          label: 'Show all parts',
+          run: () => showAllParts(),
+        });
+      }
+      const menu = el('div', 'image-context-menu cad-part-ctx');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', groupName);
+      for (const item of items) {
+        const btn = el('button', 'image-context-item');
+        btn.type = 'button';
+        btn.setAttribute('role', 'menuitem');
+        btn.dataset.action = item.action;
+        const ico = el('span', 'cad-ctx-ico');
+        ico.innerHTML = item.icon;
+        btn.append(ico, el('span', '', item.label));
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          closePartContextMenu();
+          item.run();
+        });
+        menu.append(btn);
+      }
+      menu.style.left = `${clientX}px`;
+      menu.style.top = `${clientY}px`;
+      document.body.append(menu);
+      const rect = menu.getBoundingClientRect();
+      const pad = 8;
+      menu.style.left = `${Math.max(pad, Math.min(clientX, window.innerWidth - rect.width - pad))}px`;
+      menu.style.top = `${Math.max(pad, Math.min(clientY, window.innerHeight - rect.height - pad))}px`;
+      partCtxMenu = menu;
+      return true;
+    };
+
+    const collectTreeParts = (node, out = []) => {
+      if (!node) return out;
+      if (node.kind === 'part') out.push(node.part);
+      else if (Array.isArray(node.children)) for (const ch of node.children) collectTreeParts(ch, out);
+      return out;
+    };
+
     const buildPartsBar = () => {
       closePartContextMenu();
-      partsBar.replaceChildren();
+      assemblySlot.replaceChildren();
       assemblyMenu.replaceChildren();
       assemblyBtn = null;
       assemblyCountEl = null;
@@ -5619,6 +7718,9 @@
       const is2d = scene.mode === '2d';
       const titleLabel = is2d ? 'Layers' : 'Assembly';
       const noun = is2d ? 'layer' : 'part';
+      const tree = !is2d && Array.isArray(scene.assemblyTree) && scene.assemblyTree.some((n) => n.kind === 'assembly')
+        ? scene.assemblyTree
+        : null;
 
       if (scene.parts.length > 0) {
         assemblyBtn = el('button', 'cad-assembly-btn');
@@ -5645,12 +7747,41 @@
           closePartContextMenu();
           setAssemblyOpen(assemblyMenu.hidden);
         });
-        partsBar.append(assemblyBtn);
+        assemblySlot.append(assemblyBtn);
 
         const menuHead = el('div', 'cad-assembly-head');
         const headRight = el('div', 'cad-assembly-head-right');
         const subEl = el('span', 'cad-assembly-sub', `${scene.parts.length} ${is2d ? (scene.parts.length === 1 ? 'layer' : 'layers') : (scene.parts.length === 1 ? 'part' : 'parts')}`);
         headRight.append(subEl);
+        const list = el('div', 'cad-assembly-list');
+        if (tree) {
+          list.classList.add('is-tree');
+          const expandAllBtn = el('button', 'cad-drawer-mini cad-tree-expand-all', 'Expand all');
+          expandAllBtn.type = 'button';
+          const syncExpandAllLabel = () => {
+            const branches = [...list.querySelectorAll('.cad-tree-node')];
+            const anyClosed = branches.some((n) => !n.classList.contains('is-open'));
+            expandAllBtn.textContent = anyClosed ? 'Expand all' : 'Collapse';
+            expandAllBtn.title = anyClosed ? 'Expand all subassemblies' : 'Collapse subassemblies';
+          };
+          expandAllBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const branches = [...list.querySelectorAll('.cad-tree-node')];
+            const expand = branches.some((n) => !n.classList.contains('is-open'));
+            for (const branch of branches) {
+              const depth = Number(branch.dataset.depth || 0);
+              const open = expand || (depth === 0 && tree.length === 1);
+              branch.classList.toggle('is-open', open);
+              const twist = branch.querySelector(':scope > .cad-tree-row > .cad-tree-twist');
+              if (twist) twist.setAttribute('aria-expanded', String(open));
+              const body = branch.querySelector(':scope > .cad-tree-children');
+              if (body) body.hidden = !open;
+            }
+            syncExpandAllLabel();
+          });
+          headRight.append(expandAllBtn);
+          list._syncExpandAllLabel = syncExpandAllLabel;
+        }
         const showAllBtn = el('button', 'cad-drawer-mini cad-layers-showall', 'Show all');
         showAllBtn.type = 'button';
         showAllBtn.hidden = state.hiddenParts.size === 0;
@@ -5661,7 +7792,7 @@
         });
         headRight.append(showAllBtn);
         menuHead.append(el('span', 'cad-assembly-title', titleLabel), headRight);
-        const list = el('div', 'cad-assembly-list');
+
         syncPartVisibilityUi = () => {
           showAllBtn.hidden = state.hiddenParts.size === 0;
           list.querySelectorAll('.cad-layer-row').forEach((row) => {
@@ -5675,9 +7806,27 @@
               eye.title = isHidden ? `Show ${noun} ${scene.parts[idx]?.name || ''}` : `Hide ${noun} ${scene.parts[idx]?.name || ''}`;
             }
           });
+          list.querySelectorAll('.cad-tree-row').forEach((row) => {
+            const ids = (row.dataset.parts || '').split(',').filter(Boolean).map(Number);
+            const hiddenCnt = ids.filter((id) => state.hiddenParts.has(id)).length;
+            const allHidden = ids.length > 0 && hiddenCnt === ids.length;
+            const someHidden = hiddenCnt > 0 && hiddenCnt < ids.length;
+            row.classList.toggle('is-hidden', allHidden);
+            row.classList.toggle('is-partial-hidden', someHidden);
+            const eye = row.querySelector(':scope > .cad-layer-eye');
+            if (eye) {
+              eye.innerHTML = allHidden ? CAD_ICONS.eyeOff : CAD_ICONS.eye;
+              eye.setAttribute('aria-pressed', String(allHidden));
+              eye.title = allHidden ? `Show subassembly ${row.dataset.name || ''}` : `Hide subassembly ${row.dataset.name || ''}`;
+            }
+          });
         };
-        for (let i = 0; i < scene.parts.length; i++) {
+
+        const makePartRow = (i, stripPath = false) => {
           const p = scene.parts[i];
+          const displayName = stripPath
+            ? (String(p.name || '').split(/\s*(?:\/|::|\\)\s*/).filter(Boolean).at(-1) || p.name)
+            : p.name;
           const chip = el('button', 'cad-part-chip');
           chip.type = 'button';
           chip.setAttribute('role', 'menuitemcheckbox');
@@ -5686,7 +7835,7 @@
           chip.title = `${p.name} (right-click for hide / isolate)`;
           const dot = el('i', 'cad-part-dot');
           dot.style.background = p.color;
-          const nameSpan = el('span', 'cad-part-name', p.name);
+          const nameSpan = el('span', 'cad-part-name', displayName);
           chip.append(dot, nameSpan);
           if (p.count > 0) {
             const cnt = el('span', 'cad-part-count', p.count.toLocaleString('en-US'));
@@ -5721,21 +7870,124 @@
             togglePartHidden(i);
           });
           row.append(chip, eye);
-          list.append(row);
+          return row;
+        };
+
+        const appendTreeNodes = (container, nodes, depth) => {
+          for (const node of nodes) {
+            if (node.kind === 'part') {
+              container.append(makePartRow(node.part, depth > 0));
+              continue;
+            }
+            const partIds = collectTreeParts(node);
+            if (!partIds.length) continue;
+            const branch = el('div', 'cad-tree-node');
+            branch.dataset.depth = String(depth);
+            const defaultOpen = depth === 0 && tree.length === 1;
+            branch.classList.toggle('is-open', defaultOpen);
+
+            const row = el('div', 'cad-tree-row');
+            row.dataset.parts = partIds.join(',');
+            row.dataset.name = node.name;
+            row.addEventListener('contextmenu', (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              openGroupContextMenu(node.name, partIds, event.clientX, event.clientY);
+            });
+
+            const twist = el('button', 'cad-tree-twist');
+            twist.type = 'button';
+            twist.innerHTML = CAD_ICONS.chevronRight;
+            twist.setAttribute('aria-expanded', String(defaultOpen));
+            twist.setAttribute('aria-label', `${defaultOpen ? 'Collapse' : 'Expand'} ${node.name}`);
+            twist.title = `Expand / collapse ${node.name}`;
+
+            const childrenEl = el('div', 'cad-tree-children');
+            childrenEl.hidden = !defaultOpen;
+            appendTreeNodes(childrenEl, node.children, depth + 1);
+
+            const toggleBranch = () => {
+              const open = !branch.classList.contains('is-open');
+              branch.classList.toggle('is-open', open);
+              twist.setAttribute('aria-expanded', String(open));
+              twist.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${node.name}`);
+              childrenEl.hidden = !open;
+              list._syncExpandAllLabel?.();
+            };
+
+            twist.addEventListener('click', (event) => {
+              event.stopPropagation();
+              closePartContextMenu();
+              toggleBranch();
+            });
+
+            const groupBtn = el('button', 'cad-tree-group-btn');
+            groupBtn.type = 'button';
+            groupBtn.dataset.parts = partIds.join(',');
+            groupBtn.setAttribute('aria-pressed', 'false');
+            groupBtn.title = `${node.name} (${partIds.length} parts — click to select, double-click to expand)`;
+            const gIco = el('span', 'cad-tree-ico');
+            gIco.innerHTML = CAD_ICONS.subassembly;
+            const gName = el('span', 'cad-part-name', node.name);
+            const gCnt = el('span', 'cad-part-count', String(partIds.length));
+            gCnt.setAttribute('aria-hidden', 'true');
+            groupBtn.append(gIco, gName, gCnt);
+            groupBtn.addEventListener('click', (event) => {
+              event.stopPropagation();
+              closePartContextMenu();
+              const allSelected = partIds.every((id) => state.selectedParts.has(id));
+              for (const id of partIds) {
+                if (allSelected) state.selectedParts.delete(id);
+                else { state.hiddenParts.delete(id); state.selectedParts.add(id); }
+              }
+              syncPartVisibilityUi();
+              syncSelectionUi();
+              schedule();
+            });
+            groupBtn.addEventListener('dblclick', (event) => {
+              event.stopPropagation();
+              toggleBranch();
+            });
+
+            const eye = el('button', 'cad-layer-eye');
+            eye.type = 'button';
+            eye.innerHTML = CAD_ICONS.eye;
+            eye.setAttribute('aria-pressed', 'false');
+            eye.setAttribute('aria-label', `Toggle visibility of ${node.name}`);
+            eye.title = `Hide subassembly ${node.name}`;
+            eye.addEventListener('click', (event) => {
+              event.stopPropagation();
+              closePartContextMenu();
+              togglePartsGroupHidden(partIds);
+            });
+
+            row.append(twist, groupBtn, eye);
+            branch.append(row, childrenEl);
+            container.append(branch);
+          }
+        };
+
+        if (tree) {
+          appendTreeNodes(list, tree, 0);
+          list._syncExpandAllLabel?.();
+        } else {
+          for (let i = 0; i < scene.parts.length; i++) list.append(makePartRow(i, false));
         }
+
         syncPartVisibilityUi();
         assemblyMenu.append(menuHead, list);
       }
-      if (scene.stats.note) partsBar.append(el('span', 'cad-note', scene.stats.note));
+      noteBadge.textContent = scene.stats.note || '';
+      noteBadge.hidden = !scene.stats.note || !selActions.hidden;
     };
 
     attachViewBtn.addEventListener('click', async (event) => {
       event.stopPropagation();
-      if (!onAttachView) return;
+      if (!hooks.onAttachView) return;
       attachViewBtn.disabled = true;
       try {
         const snap = await captureView();
-        if (snap) onAttachView(snap);
+        if (snap) hooks.onAttachView?.(snap);
       } finally {
         attachViewBtn.disabled = false;
       }
@@ -5743,16 +7995,17 @@
     askBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       const info = metadata();
-      if (info && onAnswerSelection) onAnswerSelection(info);
+      if (info && hooks.onAnswerSelection) hooks.onAnswerSelection(info);
     });
     clearBtn.addEventListener('click', (event) => {
       event.stopPropagation();
+      const hasUndoable = state.regions.length || state.measurements.length || state.measurePickA || state.brushStrokes.length || state.filledFaces.length;
+      if (hasUndoable) pushUndo();
       state.selectedParts.clear();
       state.regions = [];
       state.measurements = [];
       state.measurePickA = null;
       if (state.brushStrokes.length || state.filledFaces.length) {
-        pushUndo();
         state.fillPaint?.fill(0);
         state.brushStrokes = [];
         state.filledFaces = [];
@@ -5764,7 +8017,7 @@
       schedule();
     });
 
-    const pick = (lx, ly, w, h) => pickHit3D(scene, lastCam, lx, ly, w, h, {
+    const pick = (lx, ly, w, h, cam = lastCam) => pickHit3D(scene, cam, lx, ly, w, h, {
       offsets: state.explodeOffsets,
       offsetVersion: state.explodeVersion,
       clip: caps().section ? sectionPlane(scene, state) : null,
@@ -5796,24 +8049,14 @@
 
     const inGizmoZone = (x, y) => Boolean(gizmoHits && Math.hypot(x - gizmoHits.cx, y - gizmoHits.cy) <= gizmoHits.r);
 
-    const pick2DPart = (x, y) => {
-      let bestPart = -1, bestDist = 9;
-      for (const e of last2DHit.hitEdges) {
-        if (state.hiddenParts.has(e.part)) continue;
-        if (e.minX != null && (x < e.minX - bestDist || x > e.maxX + bestDist || y < e.minY - bestDist || y > e.maxY + bestDist)) continue;
-        for (let k = 0; k + 1 < e.pts.length; k++) {
-          const d = distToSegment(x, y, e.pts[k][0], e.pts[k][1], e.pts[k + 1][0], e.pts[k + 1][1]);
-          if (d < bestDist) { bestDist = d; bestPart = e.part; }
-        }
-      }
-      return bestPart;
-    };
+    const pick2DPart = (x, y) => pick2DPartAt(scene, state, last2DHit.view, x, y);
 
     const apply2DMeasureClick = (lx, ly) => {
       const view = last2DHit.view;
       if (!view) return;
       const snap = find2DSnap(scene, state, view, lx, ly);
       const pt = snap ? [snap.wx, snap.wy, 0] : [...view.toWorld(lx, ly), 0];
+      pushUndo();
       if (!state.measurePickA) {
         state.measurePickA = pt;
       } else {
@@ -5836,6 +8079,40 @@
       syncSelectionUi();
       buildToolDrawer();
       schedule();
+    };
+
+    const fillTriangles = (seed) => smartFillTriangles(scene, seed, state.fillPaint, {
+      angleDeg: state.smartFillAngle, edgeDetection: state.edgeDetection,
+    });
+
+    const updateFillPreview = (rect, w, h) => {
+      let hit = null;
+      if (fillPointer && state.tool === 'fill' && state.fillPaint && !state.regionTool && !drag && !anim && !explodeAnim) {
+        const x = fillPointer.x - rect.left, y = fillPointer.y - rect.top;
+        if (x >= 0 && y >= 0 && x < rect.width && y < rect.height && !inGizmoZone(x, y) && !hitGizmo(x, y)) {
+          hit = pick(x, y, w, h, computeCamera(scene, state, w, h));
+        }
+      }
+      if (!hit) {
+        fillHover = state.fillPreview = null;
+        return;
+      }
+      const { paintVersion, paintColor, smartFillAngle, edgeDetection } = state;
+      if (fillHover?.paintVersion === paintVersion && fillHover.paintColor === paintColor &&
+          fillHover.smartFillAngle === smartFillAngle && fillHover.edgeDetection === edgeDetection &&
+          (fillHover.seed === hit.triIdx || fillHover.region?.has(hit.triIdx))) return;
+      const tris = fillTriangles(hit.triIdx);
+      // When edge detection uses the angle alone, every triangle in this region produces the same fill.
+      const region = edgeDetection && smartFillAngle > 0.5 ? new Set(tris) : null;
+      fillHover = { seed: hit.triIdx, region, paintVersion, paintColor, smartFillAngle, edgeDetection };
+      if (!fillPreviewScratch || fillPreviewScratch.length !== state.fillPaint.length) {
+        fillPreviewScratch = new Float32Array(state.fillPaint.length);
+      }
+      fillPreviewScratch.set(state.fillPaint);
+      const tint = hexToRgb01(paintColor).map((value) => value * 0.7 + 0.3);
+      paintTriangles(fillPreviewScratch, tris, tint);
+      state.fillPreview = fillPreviewScratch;
+      state.fillPreviewVersion = (state.fillPreviewVersion || 0) + 1;
     };
 
     const eraseAtHit = (hit) => {
@@ -5867,6 +8144,7 @@
     const applyMeasureClick = (hit, lx, ly, rect) => {
       const feat = analyzeFeature(scene, hit, lastCam, lx, ly, rect.width, rect.height);
       if (!feat) return;
+      pushUndo();
       if (!state.measurePickA) {
         const single = computeSingleMeasurement(feat);
         if (single) {
@@ -5891,7 +8169,10 @@
     let suppressContextMenu = false;
     canvas.addEventListener('pointerdown', (event) => {
       if (!scene || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
+      activeKeyboardViewport = root;
+      root.focus?.({ preventScroll: true });
       if (!assemblyMenu.hidden) setAssemblyOpen(false);
+      if (fillPointer) { fillPointer = null; schedule(); }
       event.preventDefault();
       event.stopPropagation();
       const rect = canvas.getBoundingClientRect();
@@ -5908,6 +8189,7 @@
       canvas.setPointerCapture?.(event.pointerId);
 
       if (state.regionTool && event.button === 0) {
+        pushUndo();
         const box = { x0: lx / rect.width, y0: ly / rect.height, x1: lx / rect.width, y1: ly / rect.height };
         state.regions.push(box);
         drag = { mode: 'region', box, rect, startX: event.clientX, startY: event.clientY, moved: false };
@@ -5946,17 +8228,8 @@
           const hit = pick(lx, ly, rect.width, rect.height);
           if (hit && state.fillPaint) {
             pushUndo();
-            const tris = smartFillTriangles(scene, hit.triIdx, state.fillPaint, { angleDeg: state.smartFillAngle, edgeDetection: state.edgeDetection });
-            const [r, g, b] = hexToRgb01(state.paintColor);
-            for (const t of tris) {
-              const o = t * 12;
-              for (let c = 0; c < 3; c++) {
-                state.fillPaint[o + c * 4] = r;
-                state.fillPaint[o + c * 4 + 1] = g;
-                state.fillPaint[o + c * 4 + 2] = b;
-                state.fillPaint[o + c * 4 + 3] = 1;
-              }
-            }
+            const tris = fillTriangles(hit.triIdx);
+            paintTriangles(state.fillPaint, tris, hexToRgb01(state.paintColor));
             state.filledFaces.push({ seedTri: hit.triIdx, color: state.paintColor, triCount: tris.length, partName: scene.parts[hit.part]?.name || '' });
             state.paintVersion += 1;
             syncSelectionUi();
@@ -5996,6 +8269,10 @@
       const lx = event.clientX - rect.left, ly = event.clientY - rect.top;
 
       if (!drag) {
+        if (state.tool === 'fill' && event.pointerType !== 'touch') {
+          fillPointer = !event.buttons && !event.altKey && !event.shiftKey ? { x: event.clientX, y: event.clientY } : null;
+          schedule();
+        }
         if (scene?.mode === '3d' && lastCam) {
           const gHit = hitGizmo(lx, ly);
           const nextAxis = gHit ? gHit.id : '';
@@ -6089,6 +8366,12 @@
       const d = drag;
       drag = null;
       state.dragging = false;
+      if (gesture2D.timer) {
+        clearTimeout(gesture2D.timer);
+        gesture2D.timer = 0;
+        gesture2D.active = false;
+        last2DStaticKey = '';
+      }
       if (d.mode === 'gizmo') {
         if (!d.moved) animateView(d.gizmoTarget || 'iso');
         else schedule();
@@ -6100,7 +8383,10 @@
         return;
       }
       if (d.mode === 'region') {
-        if (!d.moved || (Math.abs(d.box.x1 - d.box.x0) < 0.02 && Math.abs(d.box.y1 - d.box.y0) < 0.02)) state.regions.pop();
+        if (!d.moved || (Math.abs(d.box.x1 - d.box.x0) < 0.02 && Math.abs(d.box.y1 - d.box.y0) < 0.02)) {
+          state.regions.pop();
+          state.undoStack.pop();
+        }
         syncSelectionUi();
         schedule();
         return;
@@ -6140,7 +8426,8 @@
     canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('pointerleave', () => {
-      if (hoverAxis || hoverHit || hoverFeature || hover2D) {
+      if (hoverAxis || hoverHit || hoverFeature || hover2D || fillPointer) {
+        fillPointer = null;
         hoverAxis = '';
         hoverHit = null;
         hoverFeature = null;
@@ -6179,11 +8466,42 @@
       if (assemblyMenu.contains(e.target) || assemblyBtn?.contains(e.target) || partCtxMenu?.contains(e.target)) return;
       setAssemblyOpen(false);
     };
+    const isEditableTarget = (target) => {
+      if (!target || target.nodeType !== 1) return false;
+      if (target.isContentEditable) return true;
+      const tag = target.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = String(target.type || 'text').toLowerCase();
+        return !['range', 'checkbox', 'radio', 'button', 'color', 'submit', 'reset'].includes(type);
+      }
+      return false;
+    };
+    const isActiveForShortcut = () => {
+      if (disposed || !scene || !root.isConnected || !root.getClientRects().length) return false;
+      const blocking = document.querySelector('.fs-modal:not([hidden]), .image-lightbox.is-open, .markup-editor');
+      if (blocking && !blocking.contains(root)) return false;
+      if (activeKeyboardViewport === root) return true;
+      if (root.contains(document.activeElement) || root.matches(':hover')) return true;
+      return Boolean(blocking && blocking.contains(root));
+    };
     const onDocKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (partCtxMenu) { closePartContextMenu(); return; }
         if (!assemblyMenu.hidden) setAssemblyOpen(false);
         if (state.measurePickA) { state.measurePickA = null; buildToolDrawer(); schedule(); }
+        return;
+      }
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = String(e.key || '').toLowerCase();
+      const wantUndo = key === 'z' && !e.shiftKey;
+      const wantRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+      if (!wantUndo && !wantRedo) return;
+      if (isEditableTarget(e.target)) return;
+      if (!isActiveForShortcut()) return;
+      if (wantUndo ? performUndo() : performRedo()) {
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
     document.addEventListener('pointerdown', onDocPointerDown);
@@ -6204,6 +8522,7 @@
         const [nx, ny] = nextView.toScreen(wx, wy);
         state.panX += lx - nx;
         state.panY += ly - ny;
+        if (gesture2D.lastRenderMs > 24) gesture2D.active = true;
       } else {
         state.zoom = Math.max(0.25, Math.min(12, state.zoom * factor));
       }
@@ -6215,9 +8534,12 @@
     const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
     mo?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-    const ready = Promise.all([loadScene(uri, name, formatOverride, size), getSharedWebGPU()]).then(async ([loaded, gpuCtx]) => {
+    const ready = loadScene(uri, name, formatOverride, size).then(async (loaded) => {
       if (disposed) return null;
-      webGpuCtx = gpuCtx;
+      if (loaded.mode === '3d') {
+        webGpuCtx = await getSharedWebGPU();
+        if (disposed) return null;
+      }
       scene = loaded;
       state.measureUnit = scene.unit || 'mm';
       state.hiddenParts.clear();
@@ -6256,7 +8578,14 @@
 
     const dispose = () => {
       disposed = true;
+      fillPreviewScratch = null;
+      fillHover = null;
+      state.fillPreview = null;
+      if (gesture2D.timer) { clearTimeout(gesture2D.timer); gesture2D.timer = 0; }
+      if (scratch2D.canvas) { scratch2D.canvas.width = 0; scratch2D.canvas.height = 0; scratch2D.canvas = null; scratch2D.ctx = null; }
+      if (gesture2D.canvas) { gesture2D.canvas.width = 0; gesture2D.canvas.height = 0; gesture2D.canvas = null; gesture2D.ctx = null; }
       closePartContextMenu();
+      if (activeKeyboardViewport === root) activeKeyboardViewport = null;
       activeViewports.delete(api);
       if (raf) cancelAnimationFrame(raf);
       glRenderer?.dispose();
@@ -6266,7 +8595,39 @@
       document.removeEventListener('keydown', onDocKeyDown);
     };
 
-    const api = { element: root, ready, captureView, metadata, dispose, setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, state };
+    const setCompact = (flag) => {
+      setAssemblyOpen(false);
+      closePartContextMenu();
+      root.classList.toggle('is-compact', Boolean(flag));
+      last2DStaticKey = '';
+      schedule();
+    };
+    const setHooks = (next = {}) => {
+      const prev = { ...hooks };
+      if ('onMarkup' in next) hooks.onMarkup = next.onMarkup;
+      if ('onAttachView' in next) hooks.onAttachView = next.onAttachView;
+      if ('onAnswerSelection' in next) hooks.onAnswerSelection = next.onAnswerSelection;
+      syncSelectionUi();
+      return () => {
+        Object.assign(hooks, prev);
+        if (!disposed) syncSelectionUi();
+      };
+    };
+
+    const get2DStats = () => ({ staticDraws: last2DStaticDrawCount, lastRenderMs: gesture2D.lastRenderMs });
+    const getVisibleBounds = () => (scene ? computeVisibleBounds(scene, {
+      hiddenParts: state.hiddenParts,
+      explodeOffsets: state.explode.on ? state.explodeOffsets : null,
+      clip: sectionPlane(scene, state),
+    }) : null);
+    const getAutoView = () => (scene && scene.mode === '3d' ? computeAutoView(scene, state) : null);
+    const api = {
+      element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
+      setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, setCompact, setHooks, resize: schedule,
+      undo: performUndo, redo: performRedo,
+      getVisibleBounds, getAutoView,
+      get2DStats, state,
+    };
     activeViewports.add(api);
     root._cadViewport = api;
     return api;
@@ -6313,6 +8674,9 @@
 
   window.cadViewer = {
     createViewport, thumbnail, formatBounds, setDefaultUpAxis,
-    _internal: { buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel },
+    _internal: {
+      buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel,
+      compile2DScene, get2DSpatialIndex, pick2DPartAt, find2DSnap, render2DStatic, render2DOverlay, render2DScene, compute2DView,
+    },
   };
 })();

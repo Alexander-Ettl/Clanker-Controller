@@ -23,7 +23,9 @@ const SEEDED = ['.gemini/config/config.json', '.gemini/antigravity-cli/settings.
 const names = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 
 class GeminiAccounts extends ProviderAccounts {
+  agent = 'gemini';
   homeOf(id) { return path.join(this.root, id, 'home'); }
+  sourceDir() { return this.home; }
   dirOf(id) { return this.homeOf(id); }
 
   prepare(id) {

@@ -13,7 +13,8 @@ export async function queueReset(page) {
   const next = page.locator('.turn-queue-item[data-id="next-task"]');
   assert.equal(await scheduled.getByRole('button', { name: 'Send Now' }).isDisabled(), true);
   assert.equal(await next.getByRole('button', { name: 'Send Now' }).isDisabled(), true);
-  assert.match(await scheduled.locator('.turn-queue-when').innerText(), /^at reset · [0-5]s$/);
+  assert.match(await scheduled.locator('.turn-queue-when').innerText(), /^[0-5]s$/);
+  assert.match(await scheduled.locator('.turn-queue-when').getAttribute('title'), /^Fires at reset · [0-5]s$/);
   await page.clock.fastForward(6500);
   assert.equal(await scheduled.locator('.turn-queue-when').isVisible(), false, 'a due prompt is just queued: no time and no "ready" label');
   assert.doesNotMatch(await page.locator('.turn-queue-head > span').innerText(), /ready/);

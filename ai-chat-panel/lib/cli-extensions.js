@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { readEnabledCodexPlugins } = require('./skills-catalog.js');
 
 function readJson(file) {
   try {
@@ -41,6 +42,7 @@ function configPaths({ workspaceDir = '', home = os.homedir(), env = process.env
   const codexHome = env.CODEX_HOME || path.join(home, '.codex');
   const geminiHome = path.join(geminiAccountHome, '.gemini', 'antigravity-cli');
   const copilotHome = env.COPILOT_HOME || path.join(home, '.copilot');
+  const grokHome = env.GROK_HOME || path.join(home, '.grok');
   return {
     workspaceMcp: workspaceDir ? path.join(workspaceDir, '.mcp.json') : '',
     claudeMcp: path.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'),
@@ -51,6 +53,8 @@ function configPaths({ workspaceDir = '', home = os.homedir(), env = process.env
     geminiLegacyConfig: path.join(geminiAccountHome, '.gemini', 'config', 'config.json'),
     copilotMcp: path.join(copilotHome, 'mcp-config.json'),
     copilotPlugins: path.join(copilotHome, 'installed-plugins'),
+    grokConfig: path.join(grokHome, 'config.toml'),
+    grokPlugins: path.join(grokHome, 'installed-plugins'),
   };
 }
 
@@ -94,7 +98,12 @@ function discoverCliExtensions(opts = {}) {
   for (const name of readCodexMcpServers(paths.codexConfig)) {
     mcps.push({ name, provider: 'codex', file: paths.codexConfig, transport: 'toml', target: paths.codexConfig });
   }
+  const codexPluginNames = new Set(readEnabledCodexPlugins(paths.codexConfig));
+  for (const name of codexPluginNames) {
+    plugins.push({ name, provider: 'codex', file: paths.codexConfig });
+  }
   for (const name of scanPluginDirs(paths.codexPlugins)) {
+    if (name === 'cache' || codexPluginNames.has(name)) continue;
     plugins.push({ name, provider: 'codex', file: path.join(paths.codexPlugins, name) });
   }
 
@@ -109,6 +118,13 @@ function discoverCliExtensions(opts = {}) {
     plugins.push({ name, provider: 'copilot', file: path.join(paths.copilotPlugins, name) });
   }
 
+  for (const name of readCodexMcpServers(paths.grokConfig)) {
+    mcps.push({ name, provider: 'grok', file: paths.grokConfig, transport: 'toml', target: paths.grokConfig });
+  }
+  for (const name of scanPluginDirs(paths.grokPlugins)) {
+    plugins.push({ name, provider: 'grok', file: path.join(paths.grokPlugins, name) });
+  }
+
   return { mcps, plugins, paths };
 }
 
@@ -117,8 +133,8 @@ function addMcpServer({ target, name, transport = 'stdio', command = '', args = 
   if (!cleanName) throw new Error('Server name is required.');
   const paths = configPaths({ workspaceDir, home, env, geminiHome });
 
-  if (target === 'codex') {
-    const file = paths.codexConfig;
+  if (target === 'codex' || target === 'grok') {
+    const file = target === 'grok' ? paths.grokConfig : paths.codexConfig;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     const block = transport === 'http'

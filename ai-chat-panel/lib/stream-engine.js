@@ -759,7 +759,7 @@ function normalizeEvent(raw, agent) {
 
 // How each CLI reports a resume id it doesn't have (all three seen on a bogus
 // id): Claude and Codex fail; agy only warns and starts an empty conversation.
-const RESUME_FAILED = /No conversation found with session ID|no rollout found for thread id|conversation "[^"]*" not found/i;
+const RESUME_FAILED = /No conversation found with session ID|no rollout found for thread id|conversation "[^"]*" not found|session "[^"]*" not found|no session found/i;
 
 function codexResultText(label, result) {
   if (result == null || (typeof result === 'object' && !Object.keys(result).length)) return `${label} completed.`;
@@ -992,7 +992,7 @@ class StreamEngine extends EventEmitter {
     previous?.dispose();
     const server = this.codexServerFactory({
       cwd: this.cwd,
-      env: prepareCliEnv({ ...process.env, ...this.chatEnv, ...profile.env }),
+      env: prepareCliEnv({ ...process.env, ...cliTelemetry('codex').env, ...this.chatEnv, ...profile.env }),
       wrapSpawn: this.wrapSpawn,
       stopScope: this.stopScope,
       killTree: (child) => killTree(child, execFile, { stopScope: this.stopScope }),
@@ -1345,7 +1345,7 @@ class StreamEngine extends EventEmitter {
     });
   }
 
-  start({ agent, prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, codexProfile, compact = false, autoCompact = false, groqRouter = null }) {
+  start({ agent, prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compact = false, autoCompact = false, groqRouter = null }) {
     if (agent === 'groq') {
       this.cancel();
       const marker = {}; this.groqTurn = marker;
@@ -1380,7 +1380,7 @@ class StreamEngine extends EventEmitter {
     this.tokens = noTokens(); // P17-V: this turn's token draw
     this.contextSeen = false; // set once a step reports the context size
     this.lastContextTokens = 0;
-    const spec = this.commandFor(agent, prompt, attachments, { model, effort, resume, codexCommand, codexCommandArgs, permissionMode, compact, autoCompact });
+    const spec = this.commandFor(agent, prompt, attachments, { model, effort, resume, codexCommand, codexCommandArgs, permissionMode, planMode: Boolean(planMode), compact, autoCompact });
     if (live && spec.command) spec.args.push('--replay-user-messages');
     // A session that no longer exists (cleared, or made on another machine)
     // reruns the turn once as a new session, with the chat's full handoff.
@@ -1878,7 +1878,8 @@ class StreamEngine extends EventEmitter {
       // Claude Code names each model's real window in its result; the gauge has to measure against that one.
       const windowTokens = agent === 'claude' ? contextWindowOf(raw) : 0;
       if (windowTokens && this.lastContextTokens) this.emit('event', { type: 'usage', agent, contextTokens: this.lastContextTokens, contextWindow: windowTokens });
-      const counts = agent === 'copilot' ? providers.get('copilot').usage(raw) : tokenCountsOf(raw);
+      const providerUsage = providers.get(agent)?.usage;
+      const counts = typeof providerUsage === 'function' ? providerUsage(raw) : tokenCountsOf(raw);
       if (counts && (counts.final || counts.id === null || counts.id !== this.tokens.lastId)) {
         this.tokens = counts.final
           ? { input: counts.input, output: counts.output, lastId: null, detail: counts.detail }

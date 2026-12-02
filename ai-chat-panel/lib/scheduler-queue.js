@@ -157,6 +157,8 @@ class SchedulerQueue {
         // "When the usage resets" is not "as soon as there is usage": the reset moment the model's quota reported when this
         // was scheduled, so the task waits for it even while quota is left. Unknown reset: it goes by quota alone.
         ...(task.dispatchTrigger === 'quota-reset' && Number.isFinite(Date.parse(task.notBefore || '')) ? { notBefore: new Date(task.notBefore).toISOString() } : {}),
+        ...(task.dispatchTrigger === 'quota-reset' && task.fromLimit === true ? { fromLimit: true } : {}),
+        ...(task.dispatchTrigger === 'quota-reset' && task.manual === true ? { manual: true } : {}),
         ...(recurrence ? { recurrence } : {}),
         status: 'pending',
         retryCount: 0,
@@ -171,6 +173,18 @@ class SchedulerQueue {
 
   async dequeue(taskIdValue) {
     return this.update(taskIdValue, (task) => { task.status = 'cancelled'; task.completedAt = new Date().toISOString(); });
+  }
+
+  /** Restores a cancelled scheduled prompt back to pending in its original queue slot (Ctrl+Z undo). */
+  async restore(taskIdValue) {
+    let restored = false;
+    await this.update(taskIdValue, (task) => {
+      if (task.status !== 'cancelled') return;
+      task.status = 'pending';
+      delete task.completedAt;
+      restored = true;
+    });
+    return restored;
   }
 
   // P16-K: array order *is* dispatch priority (FIFO until reordered), so
@@ -392,6 +406,8 @@ class SchedulerQueue {
             delete task.resetWindow;
             delete task.resetAgent;
             delete task.retryAfter;
+            delete task.fromLimit;
+            delete task.manual;
           }
           task.model = model;
           delete task.resetAgent;
@@ -401,9 +417,11 @@ class SchedulerQueue {
         if (schedule.dispatchTrigger === 'fixed-time' && Number.isFinite(Date.parse(schedule.dispatchTime || ''))) {
           task.dispatchTrigger = 'fixed-time';
           task.dispatchTime = new Date(schedule.dispatchTime).toISOString();
-          delete task.resetWindow; delete task.resetAgent; delete task.notBefore; delete task.retryAfter;
+          delete task.resetWindow; delete task.resetAgent; delete task.notBefore; delete task.retryAfter; delete task.fromLimit; delete task.manual;
         } else if (schedule.dispatchTrigger === 'quota-reset') {
           task.dispatchTrigger = 'quota-reset';
+          task.manual = true;
+          delete task.fromLimit;
           if (schedule.resetWindow === '7d') task.resetWindow = '7d'; else delete task.resetWindow;
           if (task.model === 'auto' && providers.has(schedule.resetAgent)) task.resetAgent = schedule.resetAgent; else delete task.resetAgent;
           if (Number.isFinite(Date.parse(schedule.notBefore || ''))) task.notBefore = new Date(schedule.notBefore).toISOString(); else delete task.notBefore;

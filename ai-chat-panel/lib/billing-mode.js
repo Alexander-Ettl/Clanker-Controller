@@ -29,6 +29,12 @@ function subscriptionBilled(agent, { env = process.env, home = os.homedir(), rea
     const auth = readFile(path.join(effEnv.CODEX_HOME || path.join(home, '.codex'), 'auth.json'));
     return /^chatgpt/i.test(String(auth?.auth_mode || '')) && !auth?.OPENAI_API_KEY;
   }
+  if (agent === 'grok') {
+    const effEnv = { ...env, ...accountEnv('grok') };
+    const auth = readFile(path.join(effEnv.GROK_HOME || path.join(home, '.grok'), 'auth.json'));
+    if (auth && typeof auth === 'object' && Object.keys(auth).length > 0) return true;
+    return !set(effEnv, 'XAI_API_KEY', 'GROK_CODE_XAI_API_KEY');
+  }
   return !set(env, 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI');
 }
 

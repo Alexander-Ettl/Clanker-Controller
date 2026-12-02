@@ -24,15 +24,19 @@
   ];
   const MARKUP_IMAGE_EXT = /^(?:png|jpe?g|webp|avif|bmp)$/i;
 
+  function turnSource(el) {
+    const turn = el.closest?.('.turn');
+    const label = turn?.querySelector?.('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim();
+    if (label) return label.split(/\s*[·•]\s*/)[0].trim();
+    const agent = el.closest?.('.msg')?.dataset?.agent || turn?.querySelector?.('.msg-assistant')?.dataset?.agent;
+    return agent ? agent[0].toUpperCase() + agent.slice(1) : '';
+  }
+
   function messageSource(el) {
     const msg = el.closest?.('.msg');
     if (!msg) return '';
     if (msg.classList?.contains('msg-user')) return 'You';
-    const turn = msg.closest?.('.turn');
-    const label = turn?.querySelector?.('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim();
-    if (label) return label.split(/\s*[·•]\s*/)[0].trim();
-    const agent = msg.dataset?.agent;
-    return agent ? agent[0].toUpperCase() + agent.slice(1) : 'AI';
+    return turnSource(el) || 'AI';
   }
 
   function targetsAt(el, { selection = '', revealLabel } = {}) {
@@ -56,10 +60,19 @@
     };
 
     const inMessage = el.closest('.msg');
+    const thoughtCard = !inMessage ? el.closest('.thought-fold') : null;
+    const toolCard = !inMessage ? el.closest('.tool-card') : null;
     const source = inMessage ? messageSource(el) : '';
+    const thoughtSource = thoughtCard ? (turnSource(el) ? `${turnSource(el)} · Thought` : 'Thought') : '';
 
     if (selection.trim()) {
       if (inMessage) add({ kind: 'answer', label: 'Answer', text: clean(selection), source });
+      else if (thoughtCard) add({ kind: 'answer', label: 'Answer', text: clean(selection), source: thoughtSource, quoteKind: 'thought' });
+      else if (toolCard) {
+        const row = el.closest('.tv-row[data-line]');
+        const rowPath = row?.closest?.('[data-path]')?.dataset?.path || el.closest('.tv-file[data-path], .tv-item[data-path]')?.dataset?.path || '';
+        add({ kind: 'answerTool', label: 'Answer', card: toolCard, selection: clean(selection), rowLine: Number(row?.dataset?.line) || null, rowPath });
+      }
       add({ kind: 'copy', label: 'Copy', text: clean(selection), noun: 'text', hint: 'Ctrl+C' });
     }
 
@@ -112,7 +125,7 @@
       if (link.textContent.trim() && link.textContent.trim() !== (mail ? address : href)) add({ kind: 'copy', label: 'Copy link text', text: link.textContent, noun: 'link text' });
     }
 
-    const selectionEntries = selection.trim() ? (inMessage ? 2 : 1) : 0;
+    const selectionEntries = selection.trim() ? ((inMessage || thoughtCard || toolCard) ? 2 : 1) : 0;
     const specific = out.length > selectionEntries; // a file or link was hit: its own entries are the point
     const block = el.closest('.code-block');
     const pre = el.closest('pre');
@@ -162,6 +175,25 @@
       if (!selection.trim()) {
         const snippet = tidy(answerSnippet || raw);
         if (snippet) out.unshift({ kind: 'answer', label: 'Answer', text: snippet, source });
+      }
+    }
+
+    if (thoughtCard && !selection.trim()) {
+      const thoughtBody = thoughtCard.querySelector?.('.thought-body') || thoughtCard.querySelector?.('.thought-preview') || thoughtCard;
+      const thoughtText = tidy(thoughtBody.innerText ?? thoughtBody.textContent);
+      if (thoughtText) {
+        out.unshift({ kind: 'answer', label: 'Answer', text: thoughtText, source: thoughtSource, quoteKind: 'thought' });
+        copy('Copy thought', thoughtText, 'thought');
+      }
+    }
+
+    if (toolCard && !selection.trim()) {
+      const row = el.closest('.tv-row[data-line]');
+      const rowPath = row?.closest?.('[data-path]')?.dataset?.path || el.closest('.tv-file[data-path], .tv-item[data-path]')?.dataset?.path || '';
+      out.unshift({ kind: 'answerTool', label: 'Answer', card: toolCard, selection: '', rowLine: Number(row?.dataset?.line) || null, rowPath });
+      if (out.length === 1) {
+        const cardText = tidy(toolCard.innerText ?? toolCard.textContent);
+        if (cardText) copy('Copy', cardText, 'text');
       }
     }
 

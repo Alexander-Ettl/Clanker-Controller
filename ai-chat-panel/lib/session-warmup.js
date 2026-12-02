@@ -44,7 +44,7 @@ function commandFor(agent, entry, binary, { lean = true } = {}) {
       ...(lean ? ['--tools', '', '--system-prompt', 'Reply with only the number the user asks for.', '--no-session-persistence', '--disable-slash-commands', '--setting-sources', 'local', '--strict-mcp-config'] : [])] };
   }
   if (agent === 'codex') {
-    return { command, env: { ...env, ...accountEnv(agent) }, input: `${PROMPT}\n`, args: [...args, 'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...cliTelemetry(agent).args, '--model', entry.model, ...(entry.effort ? ['-c', `model_reasoning_effort="${entry.effort}"`] : []), '-'] };
+    return { command, env: { ...env, ...cliTelemetry(agent).env, ...accountEnv(agent) }, input: `${PROMPT}\n`, args: [...args, 'exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...cliTelemetry(agent).args, '--model', entry.model, ...(entry.effort ? ['-c', `model_reasoning_effort="${entry.effort}"`] : []), '-'] };
   }
   const telemetry = cliTelemetry(agent);
   return { command, env: { ...env, ...telemetry.env, ...accountEnv(agent) }, input: JSON.stringify({ event: 'user', message: { content: PROMPT } }) + '\n', args: [...args, ...telemetry.args, '--model', entry.model, '--mode', 'plan', '--sandbox', '--disable-slash-commands',

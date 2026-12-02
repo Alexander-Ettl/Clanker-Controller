@@ -11,7 +11,7 @@ const WEEK_LOW_LEFT = 10; // percent left that counts as "almost out"
 const WEEK_MIN_LEFT_MS = 3 * DAY_MS;
 const NOTIFIED_KEEP_MS = 30 * DAY_MS;
 
-const PROVIDERS = Object.freeze({ codex: 'Codex', claude: 'Claude', groq: 'Groq', antigravity: 'Antigravity', gemini: 'Gemini', copilot: 'Copilot', other: 'Other' });
+const PROVIDERS = Object.freeze({ codex: 'Codex', claude: 'Claude', groq: 'Groq', grok: 'Grok', antigravity: 'Antigravity', gemini: 'Gemini', copilot: 'Copilot', other: 'Other' });
 const providerName = (id) => PROVIDERS[id] || PROVIDERS.other;
 
 const clean = (state) => ({

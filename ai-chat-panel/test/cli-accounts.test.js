@@ -513,3 +513,33 @@ process.stdin.once('data', (d) => { const code = String(d).trim(); if (code === 
   assert.equal(old.result.noLink, true);
   assert.equal(old.opened.length, 0);
 });
+
+test('sign out runs the CLI sign-out command, or deletes a file token, or types /logout in a terminal', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const f = fixture({ enabled: ['codex', 'gemini'], completed: true });
+  let codexIn = true;
+  f.accounts.run = async (file, args) => {
+    f.checks.push({ file, args });
+    if (args[0] === 'logout') codexIn = false;
+    if (file.includes('codex')) return { ok: codexIn, stdout: '' };
+    return { ok: true, stdout: 'gemini-flash\tGemini Flash' }; // the keyring sign-in a file cannot clear
+  };
+  assert.deepEqual(await f.accounts.signOut('codex'), { ok: true });
+  assert.deepEqual(f.checks.map((c) => c.args), [['logout'], ['login', 'status']]);
+  assert.equal(f.accounts.auth.codex, 'signin');
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-signout-'));
+  const token = path.join(home, '.gemini/antigravity-cli/antigravity-oauth-token');
+  fs.mkdirSync(path.dirname(token), { recursive: true });
+  fs.writeFileSync(token, '{}');
+  f.accounts.home = home; f.paths.gemini = 'C:/agy/agy.exe';
+  const sent = [];
+  f.accounts.vscode.window.createTerminal = (options) => { const t = { options, sendText: (...a) => sent.push(a), show() {}, dispose() {} }; f.terminals.push(t); return t; };
+  assert.deepEqual(await f.accounts.signOut('gemini'), { ok: false });
+  assert.equal(fs.existsSync(token), false);
+  const terminal = f.accounts.terminals.get('gemini');
+  assert.match(terminal.options.name, /sign-out/);
+  assert.deepEqual(terminal.options.shellArgs, []);
+  f.accounts.dispose();
+  fs.rmSync(home, { recursive: true, force: true });
+});

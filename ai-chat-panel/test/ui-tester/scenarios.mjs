@@ -11,6 +11,7 @@ import { hiddenDialogs } from '../render-budgets.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULTS } = require('../../lib/routing');
 const { StreamEngine } = require('../../lib/stream-engine');
+const { renderSecureTransfer } = require('../../lib/secure-transfer-panel');
 const openSettings = tab => page => page.evaluate(name => window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings', tab: name } })), tab);
 const loopsState = state => async page => {
   await page.evaluate(name => window.setFakeState(name), state);
@@ -120,6 +121,41 @@ async function copilotToolCards(page, agents) {
 }
 
 export const scenarios = [
+  { id: 'secure-transfer-menu', focus: '[data-plus-action="secureTransfer"]', setup: async page => {
+    await page.locator('#attachBtn').click();
+    const action = page.getByRole('option', { name: /Secure Text Transfer/ });
+    await action.evaluate(button => button.click());
+    assert.equal(await page.evaluate(() => window.sent.some(message => message.type === 'openSecureTransfer')), false);
+    await action.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.find(message => message.type === 'openSecureTransfer')), { type: 'openSecureTransfer' });
+    await page.locator('#attachBtn').click();
+  } },
+  { id: 'secure-transfer-panel', focus: 'main', height: 565,
+    html: renderSecureTransfer('~/Private/client-notes.age').replace(
+      /<script nonce="([^"]+)">/,
+      '<script nonce="$1">window.sent = []; window.acquireVsCodeApi = () => ({ postMessage: value => window.sent.push(value) });</script>$&',
+    ),
+    setup: async page => {
+      const field = page.getByLabel('Private text');
+      const sample = 'demo-only\ntwo lines';
+      await page.getByLabel('Recipient’s age public key').fill('age1' + 'q'.repeat(58));
+      await field.fill(sample);
+      // Exercise byte validation without rendering a million masked glyphs.
+      await field.evaluate(element => Object.defineProperty(element, 'value', { value: 'x'.repeat(1048577), configurable: true }));
+      await page.getByRole('button', { name: 'Encrypt and save' }).click();
+      assert.match(await page.getByRole('status').textContent(), /1 MiB/);
+      assert.equal(await page.evaluate(() => window.sent.length), 0);
+      await field.evaluate(element => { delete element.value; });
+      await page.getByRole('button', { name: 'Encrypt and save' }).click();
+      assert.deepEqual(await page.evaluate(() => window.sent), [{ type: 'save', recipient: 'age1' + 'q'.repeat(58), text: sample }]);
+      await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'failed', text: 'Test failure.' } })));
+      assert.equal(await field.inputValue(), sample);
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      assert.deepEqual(await page.evaluate(() => window.sent.at(-1)), { type: 'cancel' });
+      assert.equal(await field.inputValue(), '');
+      await page.locator('#cancel').blur();
+    },
+  },
   { id: 'model-handoff-divider', sidebar: true, height: 740, setup: async page => {
     const send = data => page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
     const previous = [{ role: 'user', text: 'Check the migration notes.' }, { role: 'assistant', agent: 'claude', modelLabel: 'Claude Sonnet 5.5 High', text: 'The schema changes are ready. The verification is still pending.' }];
@@ -128,7 +164,8 @@ export const scenarios = [
     const label = 'Context handoff from Claude Sonnet 5.5 High to GPT 6.1 Sol High';
     await send({ type: 'detailLevel', level: 3 });
     await send({ type: 'chatLoaded', chat });
-    const divider = page.getByRole('note', { name: label });
+    const divider = page.locator('.model-handoff-divider');
+    const note = page.getByRole('note', { name: label }); // hidden below detail level 4, so only visible dividers have a role
     const scheduleNotice = page.locator('.chat-notice.is-schedule');
     assert.equal(await divider.count(), 0);
     await send({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
@@ -143,12 +180,12 @@ export const scenarios = [
     await send({ ...user, type: 'userMessage' });
     await send({ ...user, type: 'userMessage' });
     assert.equal(await divider.count(), 1);
-    assert.equal(await divider.isVisible(), true, 'context handoff shows live at detail level 3 before reply');
+    assert.equal(await divider.isVisible(), false, 'context handoff stays hidden at detail level 3, even live before the reply');
     assert.equal(await scheduleNotice.isVisible(), true, 'usage reset notice stays live until reply');
     assert.equal(await divider.evaluate(node => node.nextElementSibling.querySelector('.msg-user-text').textContent.trim()), text);
     assert.equal(await page.locator('.msg-user-text').filter({ hasText: text }).count(), 1);
     await send({ type: 'delta', text: 'The verification passed.', model: 'codex' });
-    assert.equal(await divider.isVisible(), false, 'context handoff hides at detail level 3 once model writes back');
+    assert.equal(await divider.isVisible(), false, 'context handoff stays hidden at detail level 3 once model writes back');
     assert.equal(await scheduleNotice.isVisible(), false, 'usage reset notice hides at detail level 3 once model writes back');
     await send({ type: 'turn_complete', agent: 'codex' });
     for (const level of [1, 2, 3, 4, 5]) {
@@ -170,7 +207,8 @@ export const scenarios = [
       await send({ type: 'detailLevel', level });
       assert.equal(await marker.isVisible(), level >= 4, `handoff visibility at detail level ${level}`);
     }
-    assert.equal(await divider.count(), 1, 'restored handoff exposes its note role when visible at level 4');
+    assert.equal(await note.count(), 1, 'restored handoff exposes its note role when visible at level 4');
+    assert.equal(await divider.locator('.model-handoff-title').count(), 0, 'the route stands alone, without a "Context handoff" caption');
   } },
   { id: 'usage-favorite-providers', sidebar: true, height: 660, focus: '.rail', setup: async page => {
     const send = data => page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
@@ -1091,8 +1129,11 @@ export const scenarios = [
     assert.deepEqual(await ids(), ['b', 'a', 'd']);
     const height = await page.locator('.project-pill').evaluate(el => el.offsetHeight);
     await select('b');
+    assert.deepEqual(await ids(), ['b', 'd', 'a'], 'the previously opened project keeps its place');
+    await page.locator('.project-item[data-id="a"] .project-tile').dispatchEvent('click');
     assert.deepEqual(await ids(), ['b', 'd', 'c'], 'a pinned current project still leaves three unique tiles');
     assert.equal(await page.locator('.project-pill').evaluate(el => el.offsetHeight), height);
+    await page.locator('.project-item[data-id="b"] .project-tile').dispatchEvent('click');
     await select('a', []);
     assert.deepEqual(await ids(), ['a', 'd', 'c'], 'without pins, recent projects fill the rail');
     await post({ type: 'history', sessions: [] });
@@ -1278,6 +1319,16 @@ export const scenarios = [
       assert.equal(await body.evaluate(el => getComputedStyle(el).overflowY), 'scroll');
     }
     assert.equal(new Set(widths).size, 1, `settings width changed between tabs: ${widths}`);
+    const [chatBar, settingsBar] = await page.evaluate(() => ['.transcript', '#settingsModal .fs-modal-body'].map(sel => {
+      const el = document.querySelector(sel);
+      const rail = getComputedStyle(el, '::-webkit-scrollbar');
+      const thumb = getComputedStyle(el, '::-webkit-scrollbar-thumb');
+      const btn = getComputedStyle(el, '::-webkit-scrollbar-button');
+      return { width: rail.width, thumb: thumb.backgroundImage, radius: thumb.borderRadius, buttonDisplay: btn.display };
+    }));
+    assert.deepEqual(settingsBar, chatBar, 'settings scrollbar must match the main chat glass pill scrollbar');
+    assert.equal(settingsBar.width, '12px');
+    assert.equal(settingsBar.buttonDisplay, 'none');
   } },
   { id: 'codex-capacity', focus: '.setup-card.is-upstream', setup: async page => {
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {

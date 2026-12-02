@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { learnedTerms, learnedCorrections } = require('../lib/voice-learn.js');
-const { pcmLevels, perceptualMicLevel } = require('../lib/voice-capture.js');
+const { pcmLevels, perceptualMicLevel, createMicMeter } = require('../lib/voice-capture.js');
 
 test('learnedTerms: a respelled mishearing is learned', () => {
   assert.deepEqual(learnedTerms('open the tech no matrix model', 'open the Tecnomatix model'), ['Tecnomatix']);
@@ -59,6 +59,35 @@ test('perceptualMicLevel: suppresses room noise but keeps ordinary speech visibl
 
 test('perceptualMicLevel: rejects an isolated peak without RMS energy', () => {
   assert.equal(perceptualMicLevel({ rms: 0.002, peak: 1 }), 0);
+});
+
+test('createMicMeter: stays at 0 on hot-mic room noise and tracks voice dynamics cleanly', () => {
+  const makeChunk = (amp, freq = 600, dc = 0) => {
+    const buf = Buffer.alloc(512);
+    for (let i = 0; i < 256; i++) {
+      const sample = Math.max(-1, Math.min(1, dc + amp * Math.sin((2 * Math.PI * freq * i) / 16000)));
+      buf.writeInt16LE(Math.round(sample * 32767), i * 2);
+    }
+    return buf;
+  };
+  // Hot wireless mic: steady 0.14 ambient room tone + 0.10 DC offset must settle to 0 in silence.
+  const hot = createMicMeter();
+  for (let i = 0; i < 12; i++) hot(makeChunk(0.14, 500, 0.1));
+  const silent = hot(makeChunk(0.14, 500, 0.1));
+  assert.equal(silent.level, 0, 'hot-mic silence settles to 0');
+  // Speaking clearly above room noise produces strong live levels.
+  const spoken = hot(makeChunk(0.55, 650, 0.1));
+  assert.ok(spoken.level > 0.5, `hot-mic speech rises clearly (got ${spoken.level})`);
+  // Pausing returns straight to 0.
+  const paused = hot(makeChunk(0.14, 500, 0.1));
+  assert.equal(paused.level, 0, 'pausing after speech drops back to 0');
+
+  // Quiet low-gain mic: classic Windows profile stays silent at 0.002 and reacts to 0.04 speech.
+  const quiet = createMicMeter();
+  for (let i = 0; i < 6; i++) quiet(makeChunk(0.002, 500, 0));
+  assert.equal(quiet(makeChunk(0.002, 500, 0)).level, 0);
+  const quietSpoken = quiet(makeChunk(0.04, 650, 0));
+  assert.ok(quietSpoken.level > 0.3 && quietSpoken.level < 0.9, `quiet-mic speech visible (got ${quietSpoken.level})`);
 });
 
 

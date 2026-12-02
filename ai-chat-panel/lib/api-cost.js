@@ -144,6 +144,8 @@ function chatTurns(chat, live = {}, now = Date.now()) {
     } else if (agent === 'claude' && Number.isFinite(entry.costUsd) && entry.costUsd > 0) {
       usd = (entry.costUsd >= prevClaude ? entry.costUsd - prevClaude : entry.costUsd) * CLI_FIGURE_FACTOR;
       prevClaude = entry.costUsd;
+    } else if (agent === 'grok' && Number.isFinite(entry.costUsd) && entry.costUsd > 0) {
+      usd = entry.costUsd;
     } else if (entry.usage || tokens > 0) {
       const model = entry.apiCost?.model || entry.model || entry.modelLabel || chat?.modelId;
       usd = turnCost({ model, usage: entry.usage || tokens, live, now: at })?.usd ?? null;

@@ -42,7 +42,7 @@ const LANGUAGE_SERVER = /pylance|server\.bundle\.js|tsserver|typescript-language
 // Core editor binaries shielded at the floor (never arbitrary child scripts).
 const EDITOR_PROCESS = /(?:^|[\\/])(?:code|code-insiders|codium|cursor|windsurf|antigravity|electron)(?:\.exe)?$/i;
 // Direct agent CLI binaries shielded at the floor; tools they spawn (node, python, chrome-headless, etc.) are not.
-const AGENT_CLI = /(?:^|[\\/])(?:claude|codex|agy|copilot|gemini)(?:\.exe)?$/i;
+const AGENT_CLI = /(?:^|[\\/])(?:claude|codex|agy|copilot|grok|gemini)(?:\.exe)?$/i;
 // Apps that are never made expendable: terminals (their shells may run your work) and other editors.
 const KEEP_APP = /konsole|terminal|kitty|alacritty|wezterm|foot|tilix|yakuake|ghostty|xterm|code|codium|cursor|windsurf|antigravity|kate|zed/i;
 

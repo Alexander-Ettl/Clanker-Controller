@@ -117,3 +117,27 @@ test('typing fields and empty space offer nothing, so the native menu or none sh
   assert.deepEqual(targetsAt(node('x', { 'input, textarea, select, [contenteditable=""], [contenteditable="true"]': node('x') })), []);
   assert.deepEqual(targetsAt(node('')), []);
 });
+
+test('right-clicking a thought fold offers Answer first and Copy thought', () => {
+  const body = node('Checking toolbar icons carefully.');
+  const thought = node('Thought', {}, {});
+  thought.querySelector = (sel) => (sel === '.thought-body' ? body : null);
+  const turn = node('', {}, {});
+  turn.querySelector = (sel) => (sel.includes('.msg-agent-label') ? node('Gemini 4 Neon High · 12:10') : null);
+  const entries = targetsAt(node('Checking', { '.thought-fold': thought, '.turn': turn }));
+  assert.deepEqual(labels(entries), ['Answer', 'Copy thought']);
+  assert.equal(entries[0].kind, 'answer');
+  assert.equal(entries[0].quoteKind, 'thought');
+  assert.equal(entries[0].source, 'Gemini 4 Neon High · Thought');
+  assert.equal(entries[0].text, 'Checking toolbar icons carefully.');
+});
+
+test('right-clicking an edited tool card puts Answer first ahead of file actions', () => {
+  const card = node('Edit style.css', {}, { dataset: { path: 'ai-chat-panel/media/style.css' } });
+  const summary = node('Edit style.css');
+  const entries = targetsAt(node('style.css', { '.tool-card': card, '.tool-card[data-path]': card, summary }), { revealLabel: 'Reveal in Dolphin' });
+  assert.equal(entries[0].kind, 'answerTool');
+  assert.equal(entries[0].label, 'Answer');
+  assert.equal(entries[0].card, card);
+  assert.deepEqual(labels(entries), ['Answer', 'Open', 'Reveal in Dolphin', 'Copy path', 'Copy file', 'Copy name']);
+});

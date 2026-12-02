@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ChatFind, plainText, normalize, countIn, historyRange, historyWindow } = require('../lib/chat-find');
+const { ChatFind, plainText, normalize, countIn, historyRange, historyWindow, findHistoryMatch, buildMatchSnippet } = require('../lib/chat-find');
 const { historyPage, historyPageForward } = require('../lib/chat-history');
 
 const chat = [
@@ -111,4 +111,41 @@ test('historyWindow returns a small window around a far turn and snaps away tiny
   assert.equal(back.historyEnd, at25.historyStart);
   assert.equal(back.historyUserEnd, 24);
   assert.equal(back.historyUserStart, 12);
+});
+
+test('findHistoryMatch searches user prompts and AI replies only, preferring the last matching AI reply', () => {
+  const messages = [
+    { role: 'user', text: 'Let us migrate our DNS to Cloudflare Pages soon.' },
+    { role: 'assistant', agent: 'claude', text: 'First we should audit the existing Cloudflare DNS records.' },
+    { role: 'tool', event: { name: 'Bash', output: 'cloudflare cloudflare cloudflare tool noise' } },
+    { role: 'assistant', agent: 'gemini', text: 'Updated the Cloudflare Worker route and verified Cloudflare SSL is active.' },
+    { role: 'user', text: 'Great, create the symlink now.' },
+    { role: 'assistant', agent: 'gemini', text: 'Done — created the symlink.' },
+  ];
+  const hit = findHistoryMatch(messages, 'cloudflare');
+  assert.ok(hit);
+  assert.equal(hit.role, 'assistant');
+  assert.equal(hit.agent, 'gemini', 'picks the last AI reply containing the query, not the generic final reply');
+  assert.match(hit.snippet, /Cloudflare Worker route and verified Cloudflare SSL/);
+  assert.equal(hit.matchCount, 4, 'counts only user prompt + AI replies, never tool output');
+
+  // Tool-only matches are ignored completely.
+  assert.equal(findHistoryMatch([{ role: 'tool', event: { output: 'cloudflare secret' } }, { role: 'assistant', agent: 'gemini', text: 'All done.' }], 'cloudflare'), null);
+
+  // User-prompt fallback when no AI reply mentions the query.
+  const userOnly = findHistoryMatch([
+    { role: 'user', text: 'Can we check our Cloudflare Turnstile config?' },
+    { role: 'assistant', agent: 'codex', text: 'Sure, I checked the config and everything looks healthy.' },
+  ], 'cloudflare');
+  assert.ok(userOnly);
+  assert.equal(userOnly.role, 'user');
+  assert.equal(userOnly.agent, null);
+  assert.match(userOnly.snippet, /Cloudflare Turnstile/);
+  assert.equal(userOnly.matchCount, 1);
+
+  // Long replies produce a centered word-aligned snippet containing the match.
+  const longText = `${'intro context word '.repeat(16)}We configured Cloudflare Pages with custom headers and zero downtime.${' trailing details'.repeat(16)}`;
+  const snippet = buildMatchSnippet(longText, 'cloudflare');
+  assert.ok(snippet.includes('Cloudflare Pages'));
+  assert.ok(snippet.startsWith('…') && snippet.endsWith('…'));
 });

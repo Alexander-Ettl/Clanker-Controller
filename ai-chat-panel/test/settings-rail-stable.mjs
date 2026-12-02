@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
-const TABS = ['accounts', 'look', 'chats', 'usage', 'developer', 'models', 'skills', 'voice', 'remote'];
+const TABS = ['accounts', 'models', 'routing', 'skills', 'look', 'chats', 'voice', 'usage', 'safety', 'remote', 'developer'];
 const browser = await chromium.launch({ headless: true });
 try {
   for (const width of [780, 980]) {

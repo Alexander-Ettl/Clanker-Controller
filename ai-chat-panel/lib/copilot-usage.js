@@ -17,9 +17,9 @@ const FRESH_MS = 10 * 60 * 1000;
 const RETRY_MS = 2 * 60 * 1000;
 const TIMEOUT_MS = 8000;
 
-function copilotLogin(home = os.homedir()) {
+function copilotLogin(home = os.homedir(), profileDir = null) {
   try {
-    const dir = accountEnv('copilot').COPILOT_HOME || process.env.COPILOT_HOME || path.join(home, '.copilot');
+    const dir = profileDir || accountEnv('copilot').COPILOT_HOME || process.env.COPILOT_HOME || path.join(home, '.copilot');
     const text = fs.readFileSync(path.join(dir, 'config.json'), 'utf8');
     const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, '')); // the file starts with comment lines
     const user = config.lastLoggedInUser || (config.loggedInUsers || [])[0];
@@ -27,11 +27,11 @@ function copilotLogin(home = os.homedir()) {
   } catch { return null; }
 }
 
-function ghToken(login) {
-  const ask = (args) => new Promise((resolve) => {
-    execFile('gh', args, { timeout: 5000, windowsHide: true }, (error, stdout) => resolve(error ? '' : String(stdout).trim()));
-  });
-  return ask(['auth', 'token', '--hostname', 'github.com', '--user', login]).then((token) => token || ask(['auth', 'token', '--hostname', 'github.com']));
+const askGh = (args) => new Promise((resolve) => {
+  execFile('gh', args, { timeout: 5000, windowsHide: true }, (error, stdout) => resolve(error ? '' : String(stdout).trim()));
+});
+function ghToken(login, { strict = false } = {}) {
+  return askGh(['auth', 'token', '--hostname', 'github.com', '--user', login]).then((token) => token || (strict ? '' : askGh(['auth', 'token', '--hostname', 'github.com'])));
 }
 
 async function findToken(login) {
@@ -70,6 +70,18 @@ function parseCopilotUsage(reply, now = Date.now()) {
   return null;
 }
 
+/** One uncached read for a given GitHub login (an account that is not the active one). Null when it cannot be read. */
+async function fetchCopilotUsage({ login, fetchImpl = globalThis.fetch, token, now = Date.now() } = {}) {
+  if (!login || !fetchImpl) return null;
+  const secret = token || await ghToken(login, { strict: true }); // only that login's own gh token, never whichever is active
+  if (!secret) return null;
+  const response = await fetchImpl(ENDPOINT, {
+    headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json', 'User-Agent': 'ClankerController' },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  return response.ok ? parseCopilotUsage(await response.json(), now) : null;
+}
+
 let cached = null; // { at, value }
 let inflight = null;
 
@@ -100,4 +112,4 @@ async function readCopilotUsage({ fetchImpl = globalThis.fetch, token, login = c
 
 const resetCopilotUsageCache = () => { cached = null; inflight = null; };
 
-module.exports = { readCopilotUsage, parseCopilotUsage, copilotLogin, resetCopilotUsageCache };
+module.exports = { fetchCopilotUsage, readCopilotUsage, parseCopilotUsage, copilotLogin, resetCopilotUsageCache };

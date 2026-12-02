@@ -140,7 +140,7 @@ try {
   // Everything pinned: one line, the composer no wider, the model name stays visible, the strip scrolls; + and send stay put.
   await page.locator('#promptInput').focus();
   const composerWidth = (await page.locator('.composer').boundingBox()).width;
-  await send({ type: 'composerLayout', layout: { pins: ['model', 'skill:anki-deck-builder', 'skill:web-frontend-design', 'skill:ponytail', 'agents', 'perm', 'files', 'explorer', 'addMcp', 'extensions', 'worktree', 'manageSkills'], pinsRight: ['polish', 'schedule', 'mic'], showSkillNames: true } });
+  await send({ type: 'composerLayout', layout: { pins: ['model', 'skill:anki-deck-builder', 'skill:web-frontend-design', 'skill:ponytail', 'agents', 'perm', 'files', 'addMcp', 'extensions', 'worktree', 'manageSkills'], pinsRight: ['polish', 'schedule', 'mic'], showSkillNames: true } });
   await page.waitForTimeout(300); // the bar settles its fit steps
   await page.evaluate(() => { const s = document.querySelector('.composer-tools:not(.composer-tools-end)'); if (s) { s.scrollLeft = 0; s.dispatchEvent(new Event('scroll')); } });
   await page.waitForTimeout(50);
