@@ -270,6 +270,6 @@ test('planWorkspaceUpdate returns null when Explorer and Clanker already match',
   const f = makeFixture(t);
   const a = f.mkDir('A');
   const cur = [{ uri: { fsPath: a }, name: 'Alpha' }];
-  const desired = [{ id: '1', name: 'Alpha', root: a, key: fs.realpathSync.native(a) }];
+  const desired = [{ id: '1', name: 'Alpha', root: a, key: process.platform === 'win32' ? fs.realpathSync.native(a).toLowerCase() : fs.realpathSync.native(a) }];
   assert.equal(planWorkspaceUpdate(cur, desired), null);
 });
