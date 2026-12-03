@@ -10,7 +10,7 @@ import { messageDock } from '../message-dock.mjs';
 import { hiddenDialogs } from '../render-budgets.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULTS } = require('../../lib/routing');
-const { StreamEngine } = require('../../lib/stream-engine');
+const { StreamEngine, normalizeEvents } = require('../../lib/stream-engine');
 const { renderSecureTransfer } = require('../../lib/secure-transfer-panel');
 const openSettings = tab => page => page.evaluate(name => window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings', tab: name } })), tab);
 const loopsState = state => async page => {
@@ -121,6 +121,92 @@ async function copilotToolCards(page, agents) {
 }
 
 export const scenarios = [
+  ...['dark', 'light'].map(theme => ({ id: `sidebar-settings-${theme}`, sidebar: true, height: 900, scope: '#settingsModal, .rail', setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const rail = page.locator('.rail');
+    const tree = rail.locator('#treeBtn');
+    const search = rail.locator('#findBtn');
+    assert.equal(await tree.isVisible(), false, 'tree starts off');
+    assert.equal(await rail.locator('#popOutBtn').isVisible(), false, 'pop out starts off');
+    assert.equal(await search.isVisible(), true, 'search starts on');
+    const resize = rail.getByRole('separator', { name: 'Resize sidebar' });
+    await resize.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await rail.evaluate(el => el.inert), true);
+
+    await send({ type: 'openSettings', tab: 'sidebar' });
+    const modal = page.locator('#settingsModal');
+    const projects = [{ id: 'clanker', name: 'Clanker Controller' }, { id: 'visor', name: 'Visor' }];
+    await send({ type: 'project', projects, project: projects[0] });
+    const treeSwitch = modal.getByRole('switch', { name: 'Versions and branch tree' });
+    await treeSwitch.focus();
+    await page.keyboard.press('Space');
+    await tree.waitFor({ state: 'visible' });
+    assert.equal(await treeSwitch.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'setSidebarControl')), { type: 'setSidebarControl', id: 'tree', enabled: true });
+    await modal.getByRole('switch', { name: 'Find in chat' }).click();
+    assert.equal(await search.isVisible(), false);
+    assert.equal(await rail.locator('#settingsBtn').isVisible(), true, 'essential controls remain');
+    const enabled = await page.evaluate(() => [...window.SIDEBAR_ENABLED.filter(id => id !== 'search'), 'tree', 'popout']);
+    await send({ type: 'sidebarControls', value: enabled });
+    assert.equal(await modal.getByRole('switch', { name: 'Pop out chat' }).getAttribute('aria-checked'), 'true');
+    assert.equal(await rail.locator('#popOutBtn').isVisible(), true);
+    assert.equal(await page.evaluate(() => document.body.classList.contains('rail-collapsed')), false, 'the sidebar is visible beside settings during preview');
+    await modal.getByRole('button', { name: 'Close', exact: true }).click();
+    assert.equal(await page.evaluate(() => document.body.classList.contains('rail-collapsed')), true, 'closing settings restores the prior sidebar width state');
+    await page.getByRole('button', { name: 'Show sidebar' }).click();
+    assert.equal(await tree.isVisible(), true, 'enabled controls persist outside settings');
+    await send({ type: 'openSettings', tab: 'sidebar' });
+    const projectLimit = modal.locator('select[data-role="railProjects"]');
+    await projectLimit.evaluate(select => {
+      select.value = '2';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'setRailLimit')), { type: 'setRailLimit', key: 'railProjects', value: 2 });
+    await send({ type: 'fleet', models: [], clis: {}, services: { rail: { projects: 3, chats: 3 } } });
+    await page.mouse.move(15, 15);
+  } })),
+  { id: 'provider-audit-search', focus: '.tool-web', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await send({ type: 'detailLevel', level: 4 });
+    await send({ type: 'chatLoaded', chat: { id: 'audit-search', messages: [{ role: 'user', text: 'Find the app-server documentation.' }] } });
+    const events = normalizeEvents({ __appServer: true, method: 'item/completed', params: { item: {
+      type: 'webSearch', id: 'audit-search', query: 'Codex app-server protocol',
+      results: [
+        { title: 'Codex App Server', url: 'https://developers.openai.com/codex/app-server' },
+        { title: 'App Server protocol reference', url: 'https://github.com/openai/codex/tree/main/codex-rs/app-server' },
+      ],
+    } } }, 'codex');
+    const [result] = events;
+    await send(result.fallbackStart);
+    await send(result);
+    await page.locator('.tool-web summary').click();
+    const first = page.getByRole('button', { name: /Codex App Server/ });
+    await first.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'openUrl')?.url), 'https://developers.openai.com/codex/app-server');
+  } },
+  { id: 'provider-audit-notices', focus: '.turn', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const [warning] = normalizeEvents({ __appServer: true, method: 'mcpServer/startupStatus/updated', params: { status: 'failed', name: 'Documentation' } }, 'codex');
+    const [retry] = normalizeEvents({ type: 'system', subtype: 'api_retry', retry_delay_ms: 2500, attempt: 2, max_retries: 5 }, 'claude');
+    await send({ type: 'chatLoaded', chat: { id: 'audit-notices', messages: [
+      { role: 'user', text: 'Check the project documentation.' },
+      { role: 'assistant', agent: 'codex', text: 'I can continue with the local files.' },
+      { role: 'tool', event: warning, done: true, offset: 0 },
+      { role: 'tool', event: retry, done: true, offset: 0 },
+    ] } });
+    const mcp = page.getByText(warning.text);
+    const retried = page.getByText(retry.text);
+    await send({ type: 'detailLevel', level: 3 });
+    assert.equal(await mcp.isVisible(), false);
+    await send({ type: 'detailLevel', level: 4 });
+    assert.equal(await mcp.isVisible(), true);
+    assert.equal(await retried.isVisible(), false);
+    await send({ type: 'detailLevel', level: 5 });
+    assert.equal(await retried.isVisible(), true);
+  } },
   { id: 'secure-transfer-menu', focus: '[data-plus-action="secureTransfer"]', setup: async page => {
     await page.locator('#attachBtn').click();
     const action = page.getByRole('option', { name: /Secure Text Transfer/ });
@@ -314,6 +400,50 @@ export const scenarios = [
     await page.keyboard.press('Escape');
     await page.locator('.island-glass-upper.has-menu').waitFor({ state: 'detached' });
   } },
+  ...['dark', 'light', 'custom-dark', 'custom-light'].map(variant => ({ id: `onboarding-style-${variant}`, focus: '#cliSetupModal .fs-modal-sheet', setup: async page => {
+    if (variant.endsWith('light')) await applyIdePalette(page, IDE_PALETTES.light);
+    await page.evaluate(() => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      post({ type: 'cliConnections', setupNeeded: true, providers: { codex: { enabled: false, installed: true, auth: 'unknown' } } });
+      post({ type: 'fleet', models: [], clis: {}, services: {} });
+    });
+    const setup = page.locator('#cliSetupModal');
+    await setup.getByRole('radiogroup', { name: 'Setup style' }).waitFor();
+    if (variant.startsWith('custom')) await setup.getByRole('radio', { name: /Custom/ }).click();
+    assert.equal(await setup.locator('.cs-impact-row.is-on').count(), variant.startsWith('custom') ? 0 : 6);
+    assert.equal(await page.evaluate(() => window.sent.some(message => /^set(WorkspaceSync|EditorShortcuts|OpenChatOnStartup|OomGuard|AutoUpdateClis|SessionWarmup)$/.test(message.type))), false);
+    await page.waitForTimeout(350); // let the slider land
+  } })),
+  ...['form-dark', 'form-light', 'reports-dark', 'reports-light'].map(variant => ({ id: `feedback-${variant}`, focus: '#feedbackModal .fs-modal-sheet', setup: async page => {
+    if (variant.endsWith('light')) await applyIdePalette(page, IDE_PALETTES.light);
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await post({ type: 'openFeedback', kind: 'bug' });
+    const modal = page.locator('#feedbackModal');
+    await modal.waitFor({ state: 'visible' });
+    const now = Date.now();
+    await post({ type: 'feedbackState', gh: { available: true, login: 'a-user-with-a-fairly-long-login' }, diagnostics: 'Clanker Controller 0.2.5\nEditor: Visual Studio Code 1.147.0\nOS: linux 7.0.0 (x64)\n\nRecent errors:\n- [webview] Could not load image', reports: variant.startsWith('reports') ? [
+      { id: 'a', type: 'bug', title: 'A very long report title that has to truncate instead of pushing the status chip out of the card', number: 41, url: 'https://github.com/x/y/issues/41', state: 'open', created: now - 60e3, comments: 12 },
+      { id: 'b', type: 'feature', title: 'Pin a model per project', state: 'pending', created: now - 3600e3 },
+      { id: 'c', type: 'bug', title: 'Settings search loses focus', number: 12, url: 'https://github.com/x/y/issues/12', state: 'closed', reason: 'completed', created: now - 5 * 86400e3, comments: 1 }] : [] });
+    if (variant.startsWith('reports')) await modal.getByRole('tab', { name: /Your reports/ }).click();
+    else { await modal.getByRole('textbox', { name: /Summary/ }).fill('Chat freezes when I attach a PDF'); await modal.getByRole('textbox', { name: 'Details' }).fill('The whole window stops responding for about ten seconds.'); }
+    await page.waitForTimeout(350);
+  } })),
+  ...['dark', 'light'].map(theme => ({ id: `onboarding-options-${theme}`, focus: '#cliSetupModal .fs-modal-sheet', setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
+    await page.evaluate(() => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      post({ type: 'cliConnections', setupNeeded: true, providers: { codex: { enabled: true, installed: true, auth: 'connected' } } });
+      post({ type: 'fleet', models: [], clis: {}, services: {} });
+    });
+    const setup = page.locator('#cliSetupModal');
+    await setup.getByRole('radio', { name: /Custom/ }).click();
+    await setup.getByRole('button', { name: 'Continue with Custom' }).click();
+    await setup.getByRole('button', { name: 'Next: favorite models' }).click();
+    await setup.getByRole('button', { name: 'Next: optional settings' }).click();
+    assert.equal(await setup.getByRole('switch', { checked: false }).count(), 6);
+    assert.equal(await page.evaluate(() => window.sent.some(message => /^set(WorkspaceSync|EditorShortcuts|OpenChatOnStartup|OomGuard|AutoUpdateClis|SessionWarmup)$/.test(message.type))), false);
+  } })),
   ...['dark', 'light', 'empty', 'busy'].map(state => ({ id: `onboarding-models-${state}`, focus: '#cliSetupModal .fs-modal-sheet', setup: async page => {
     if (state === 'light') await applyIdePalette(page, IDE_PALETTES.light);
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -325,6 +455,7 @@ export const scenarios = [
     await page.evaluate(() => { window.setupModelList = document.querySelector('#settingsModal [data-role="modelList"]'); });
     await post({ type: 'cliConnections', setupNeeded: true, checking: false, providers: { codex: { enabled: true, installed: true, auth: 'connected' } } });
     const setup = page.locator('#cliSetupModal');
+    await setup.getByRole('button', { name: 'Continue with Recommended', exact: true }).click();
     await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
     assert.equal(await page.evaluate(() => window.setupModelList === document.querySelector('#cliSetupModal [data-role="modelList"]')), true, 'onboarding uses the Settings list itself');
     assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'completeCliSetup')), false);
@@ -353,12 +484,15 @@ export const scenarios = [
       await setup.getByRole('button', { name: 'Back', exact: true }).click();
       await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
       assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+      await setup.getByRole('button', { name: 'Next: optional settings' }).click();
       await setup.getByRole('button', { name: 'Start chatting', exact: true }).click();
       await setup.waitFor({ state: 'hidden' });
       await post({ type: 'openSettings', tab: 'general' });
       assert.equal(await page.evaluate(() => window.setupModelList === document.querySelector('#settingsModal [data-role="modelList"]')), true);
       assert.equal(await page.locator('#settingsModal .cs-heart[data-model-id="setup-codex"]').getAttribute('aria-pressed'), 'true');
       await page.locator('#settingsModal .cs-btn[data-role="openSetupGuide"]').click();
+      await setup.getByRole('heading', { name: 'How should Clanker set up?' }).waitFor(); // the guide starts at step 1 again
+      await setup.getByRole('button', { name: 'Continue with Recommended', exact: true }).click();
       await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
       await setup.locator('.cs-company[data-company="all"]').click();
     }
@@ -677,6 +811,45 @@ export const scenarios = [
     assert.deepEqual(await page.locator('.turn-queue-item').evaluateAll(rows => rows.map(row => row.dataset.taskId)), ['ready-two', 'ready-one', 'future']);
     assert.equal(await page.locator('[data-task-id="future"] .turn-queue-clock').count(), 1);
     await page.waitForTimeout(450);
+  } },
+  { id: 'queue-combine-auto', focus: '.turn-queue-strip', setup: async page => {
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const chatId = 'combine-auto';
+    const requests = ['write this down as a possible todo', 'write into todo', 'add as todo'];
+    const turns = ['Improve the frontend design skill', ...requests].map((request, index) => ({
+      id: `q${index}`, modelId: 'auto', attachments: [],
+      text: index ? `> [Earlier reply](#reply-${index}-1)\n> Proposal ${index}\n\n${request}` : request,
+    }));
+    await post({ type: 'chatLoaded', chat: { id: chatId, modelId: 'auto', messages: [{ role: 'user', text: 'Current task' }, { role: 'assistant', agent: 'claude', text: 'Working through the current task.\n\n'.repeat(60) }], turnQueue: { turns, paused: false } }, running: { agentId: 'claude', startedAt: Date.now() } });
+    const rows = page.locator('.turn-queue-item');
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await rows.nth(3).click({ modifiers: ['Shift'] });
+    const selection = page.locator('.turn-queue-item[aria-selected="true"]');
+    assert.equal(await selection.count(), 3);
+    assert.ok(await selection.evaluateAll(items => items.every(item => getComputedStyle(item, '::before').content === 'none')));
+
+    await rows.nth(1).click({ button: 'right' });
+    const menu = page.getByRole('menu', { name: 'Queued prompt actions' });
+    await menu.waitFor();
+    await post({ type: 'tool_start', name: 'Read', file: 'TODO.md', toolId: 'new-step' });
+    await page.locator('.transcript').evaluate(async transcript => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      transcript.scrollTop = transcript.scrollTop > 40 ? 0 : transcript.scrollHeight;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await menu.isVisible(), true, 'new tool steps and transcript scrolling keep the queue menu open');
+    await rows.nth(2).click({ button: 'right', position: { x: 8, y: 8 } });
+    await menu.waitFor();
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Combine 3', exact: true }).click();
+    const request = await page.evaluate(() => window.sent.findLast(message => message.type === 'previewQueueCombine'));
+    assert.deepEqual(request?.ids, ['q1', 'q2', 'q3']);
+    await page.keyboard.press('Escape');
+    await page.locator('#queueCompressModal').waitFor({ state: 'hidden' });
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await rows.nth(3).click({ modifiers: ['Shift'] });
+    assert.equal(await selection.count(), 3);
   } },
   { id: 'queue-mixed-drag', height: 1100, focus: '.compose-row', setup: async page => {
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -1362,6 +1535,20 @@ export const scenarios = [
     }
     await page.waitForTimeout(450);
   } })),
+  { id: 'composer-dictation-wave', focus: '.composer', setup: async page => {
+    await page.evaluate(async () => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      post({ type: 'micState', state: 'recording', target: true });
+      await sleep(320);
+      for (const displayLevel of [0.35, 0.7, 0.55, 0.19, 0.63, 0.84]) {
+        post({ type: 'micVolume', level: 0, displayLevel });
+        await sleep(50);
+      }
+      const height = document.querySelectorAll('.waveform-bar')[15].getBoundingClientRect().height;
+      if (height < 20) throw new Error(`The voice crest is only ${height}px tall`);
+    });
+  } },
   { id: 'composer-narrow-squircle', focus: '.composer', setup: async page => {
     await page.evaluate(() => {
       const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
@@ -2045,7 +2232,7 @@ export const scenarios = [
       type: 'fleet', services: { routing: { config, usage: { neurons: 1200, groq_requests: 86, groq_tokens: 197631 },
         models: [], connected: { cloudflare: true, groq: true }, reset: new Date(Date.now() + 3600000).toISOString() } },
     } })), DEFAULTS);
-    await page.getByText('Smart routing', { exact: true }).waitFor();
+    await page.locator('.cs-route-hero .cs-title', { hasText: 'Auto-Routing' }).waitFor();
   } },
   { id: 'tool-running-timer', focus: '.tool-card', setup: async page => {
     const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);

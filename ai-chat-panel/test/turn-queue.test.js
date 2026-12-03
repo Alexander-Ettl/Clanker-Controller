@@ -1104,9 +1104,15 @@ test('project favorites persist across windows without closing hidden chats or s
   assert.equal(hidden.streamEngine.running, true);
   assert.equal((await queue.getQueue()).find(task => task.id === scheduled.id).status, 'pending');
   assert.equal(projects.list().length, 4, 'hiding does not unregister projects');
-  host.openProjectExplorer = async () => {};
+  let explorerOpened = 0;
+  host.openProjectExplorer = async () => { explorerOpened++; };
+  host.deps.workspaceSync = { isEnabled: () => false };
   await host.handleMessage({ type: 'openProject', projectId: registered[3].id });
   assert.equal(host.run, hidden, 'switching opens the hidden project’s running chat');
+  assert.equal(explorerOpened, 0, 'project selection leaves Explorer alone when sync is off');
+  host.deps.workspaceSync = { isEnabled: () => true };
+  await host.handleMessage({ type: 'openProject', projectId: registered[0].id });
+  assert.equal(explorerOpened, 1, 'project selection opens Explorer when explicitly enabled');
   assert.equal(hidden.streamEngine.running, true);
   assert.equal(current.chat.projectId, registered[0].id);
   await host.handleMessage({ type: 'pinProject', projectId: 'unknown', pinned: true });

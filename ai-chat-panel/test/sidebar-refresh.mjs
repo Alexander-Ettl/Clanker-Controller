@@ -10,13 +10,23 @@ import { openChat } from './ui-tester/boot.mjs';
 const require = createRequire(import.meta.url);
 require('./model-fixture').seedModels();
 const uri = (file) => ({ fsPath: file, toString: () => `file://${file}` });
+const configuration = new Map();
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
-  if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base.fsPath || base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) }, window: { showErrorMessage() {} } };
+  if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base.fsPath || base), ...parts)) }, workspace: { getConfiguration: () => ({
+    get: (key, fallback) => configuration.get(key) ?? fallback,
+    update: async (key, value) => { await Promise.resolve(); configuration.set(key, value); },
+  }) }, ConfigurationTarget: { Global: 1 }, window: { showErrorMessage() {} } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost, LauncherViewProvider } = require('../extension');
 Module._load = originalLoad;
+
+const settings = Object.create(LauncherViewProvider.prototype);
+const toggleSidebar = (id, enabled) => settings.handleMessage({ type: 'setSidebarControl', id, enabled });
+await Promise.all([toggleSidebar('tree', true), toggleSidebar('popout', true), toggleSidebar('search', false), toggleSidebar('newChat', false)]);
+assert.deepEqual(new Set(configuration.get('sidebarControls')), new Set(['history', 'scheduled', 'loops', 'updates', 'detail', 'usage', 'feedback', 'tree', 'popout']));
+configuration.clear();
 
 // 1. Host check: ChatWindowHost.refreshSidebar() replays every open host, refreshes history, quotas, routing, scheduler, theme & CLI state.
 {
@@ -72,6 +82,7 @@ try {
         },
       }));
     });
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'sidebarControls', value: [...window.SIDEBAR_ENABLED, 'refresh'] } })));
     const refreshBtn = page.locator('#refreshBtn');
     await refreshBtn.waitFor({ state: 'visible' });
     // Tight crop of the bottom rail buttons (Settings + Refresh) at rest.

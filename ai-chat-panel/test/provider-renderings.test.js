@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
 const { StreamEngine, normalizeEvents, geminiToolTarget } = require('../lib/stream-engine');
-const { recordToolEnd } = require('../lib/turn-record');
+const { recordProviderNotice, recordToolEnd } = require('../lib/turn-record');
 const toolFormat = require('../media/tool-format');
 
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
@@ -155,6 +155,44 @@ test('Codex completion fills in late web actions and saves them on the original 
     assert.equal(step.event.output, output);
   }
   engine.dispose();
+});
+
+test('Codex search completion keeps unique, safe sources on the original card', () => {
+  const [result] = normalizeEvents({ __appServer: true, method: 'item/completed', params: { item: {
+    type: 'webSearch', id: 'search', query: 'renderer', results: [
+      { url: 'https://example.com/guide', title: 'Renderer guide', snippet: 'Untrusted snippet' },
+      { url: 'https://example.com/guide', title: 'Duplicate' },
+      { url: 'https://user:password@example.com/' },
+      { url: 'javascript:alert(1)' },
+    ],
+  } } }, 'codex');
+  const entry = { role: 'tool', event: result.fallbackStart };
+  recordToolEnd({ messages: [entry] }, result);
+  assert.deepEqual(toolFormat.parseSearch(entry.event.output).links, [{ url: 'https://example.com/guide', title: 'Renderer guide' }]);
+  assert.doesNotMatch(entry.event.output, /snippet|password|javascript/i);
+});
+
+test('provider notices preserve actionable facts without copying raw error payloads', () => {
+  const mcp = status => normalizeEvents({ __appServer: true, method: 'mcpServer/startupStatus/updated', params: {
+    name: 'example', status, error: 'sensitive endpoint', failureReason: 'reauthenticationRequired',
+  } }, 'codex');
+  assert.deepEqual(mcp('ready'), []);
+  const [failure] = mcp('failed');
+  assert.equal(failure.detail, 4);
+  assert.match(failure.text, /example.*Sign in/);
+  assert.doesNotMatch(JSON.stringify(failure), /sensitive endpoint/);
+  const claude = (subtype, data) => normalizeEvents({ type: 'system', subtype, ...data }, 'claude')[0];
+  assert.equal(claude('api_retry', { attempt: 2, max_retries: 5, retry_delay_ms: 2500 }).text, 'Claude Code is retrying in 3s (attempt 2 of 5).');
+  assert.equal(claude('permission_denied', { tool_name: 'Edit' }).warning, true);
+  assert.equal(claude('code_change_published', { url: 'https://example.com/pull/42' }).url, 'https://example.com/pull/42');
+  assert.equal(claude('code_change_published', { url: 'file:///private.txt' }), undefined);
+  const reply = { role: 'assistant', text: 'Working' };
+  const chat = { messages: [{ role: 'user' }, reply] };
+  assert.equal(recordProviderNotice(chat, failure, reply), true);
+  assert.equal(recordProviderNotice(chat, failure, reply), false);
+  assert.equal(chat.messages[2].offset, 7);
+  chat.messages.push({ role: 'user' });
+  assert.equal(recordProviderNotice(chat, failure, reply), true);
 });
 
 test('Gemini checkpoint emits native context_reset and newer agy tools resolve targets', () => {

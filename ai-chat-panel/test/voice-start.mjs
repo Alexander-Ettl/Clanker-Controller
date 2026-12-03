@@ -53,7 +53,7 @@ try {
   const bars = () => page.evaluate(() => [...document.querySelectorAll('.waveform-bar')].map(bar => {
     const scale = Number((bar.style.transform.match(/scaleY\(([\d.]+)\)/) || [0, 0])[1]);
     return {
-      h: Math.round(scale * 280) / 10,
+      h: Math.round(scale * parseFloat(getComputedStyle(bar).height) * 10) / 10,
       inlineHeight: bar.style.height,
       rot: Math.round(Number((bar.style.transform.match(/rotate\(([\d.]+)deg/) || [0, 0])[1])),
     };
@@ -109,6 +109,13 @@ try {
   const loud = await bars();
   await shot('3-recording');
   assert.ok(Math.max(...loud.map(bar => bar.h)) > 12, 'speech raises the bars');
+  await send({ type: 'micVolume', level: 0, displayLevel: 0.85 });
+  await page.waitForTimeout(72);
+  const crest = (await bars())[15].h;
+  assert.ok(crest > 25, 'a strong visual level is visible even when the silence detector does not count it as speech');
+  await send({ type: 'micVolume', level: 0, displayLevel: 0.2 });
+  await page.waitForTimeout(115);
+  assert.ok((await bars())[15].h < crest - 9, 'the display follows a dip within a syllable');
 
   // A failed start unlocks everything.
   await send({ type: 'micState', state: 'idle' });

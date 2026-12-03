@@ -7,6 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { TerminalSessionManager } = require('./lib/pty-session.js');
+const { playableVideo } = require('./lib/video-compat.js');
+const { FeedbackService } = require('./lib/feedback.js');
 const { repairStorage, describe: describeRepair } = require('./lib/repair.js');
 const { createSettingsFile, schemaFrom: settingsSchemaFrom, SCHEMA_FILE: SETTINGS_SCHEMA_FILE } = require('./lib/settings-file.js');
 const log = require('./lib/log.js'); // the Logs popup and the "Clanker Controller" output channel
@@ -116,10 +118,10 @@ const { PRESET_LIST, presetIcons, normalizeSkillPrefs, skillIcon, generateSkillI
 const { normalizeComposerLayout, togglePin, pinnedSkills } = require('./lib/composer-layout.js');
 const { connectCompare } = require('./lib/atlas-compare');
 const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
-const { CostMeter, chatTotal, chatCost, LEDGER_VERSION } = require('./lib/api-cost.js');
+const { CostMeter, chatTotal, chatCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
 const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface, checkOnline } = require('./lib/provider-access.js');
-const { recordToolEnd, quotaAvailable } = require('./lib/turn-record.js');
+const { recordProviderNotice, recordToolEnd, quotaAvailable } = require('./lib/turn-record.js');
 const queueCompress = require('./lib/queue-compress.js');
 const { AuthGate } = require('./lib/auth-gate.js');
 const clankerAgent = require('./lib/clanker-agent.js');
@@ -213,6 +215,25 @@ const railLimits = () => {
   const config = vscode.workspace.getConfiguration('aiChatPanel');
   return { projects: railLimit('railProjects', config.get('railProjects', RAIL_LIMIT_DEFAULTS.railProjects)), chats: railLimit('railChats', config.get('railChats', RAIL_LIMIT_DEFAULTS.railChats)) };
 };
+const SIDEBAR_CONTROLS = [
+  { id: 'feedback', target: '#feedbackBtn', label: 'Send feedback', description: 'Report a bug or suggest a feature.' },
+  { id: 'history', target: '#historyBtn', label: 'Manage chats', description: 'Browse chat history across projects.' },
+  { id: 'search', target: '#findBtn', label: 'Find in chat', description: 'Search the current conversation.' },
+  { id: 'tree', target: '#treeBtn', label: 'Versions and branch tree', description: 'Inspect branches and chat history.' },
+  { id: 'popout', target: '#popOutBtn', label: 'Pop out chat', description: 'Open a new chat in an editor tab.' },
+  { id: 'scheduled', target: '#queueBtn', label: 'Scheduled prompts', description: 'Show the queue shortcut when prompts are scheduled.' },
+  { id: 'loops', target: '#loopsBtn', label: 'Loops', description: 'Open and manage recurring investigations.' },
+  { id: 'refresh', target: '#refreshBtn', label: 'Refresh', description: 'Refresh chats, accounts, and usage on demand.' },
+  { id: 'updates', target: '#updatesBtn', label: 'CLI updates', description: 'Show the shortcut when a CLI update is available.' },
+  { id: 'detail', target: '.detail-rail-section', label: 'Detail slider', description: 'Adjust how much tool activity the chat shows.' },
+  { id: 'usage', target: '.rail-bottom', label: 'Usage rings', description: 'See remaining usage for connected providers.' },
+];
+const SIDEBAR_DEFAULTS = require('./package.json').contributes.configuration.properties['aiChatPanel.sidebarControls'].default;
+const sidebarControls = () => {
+  const value = vscode.workspace.getConfiguration('aiChatPanel').get('sidebarControls', SIDEBAR_DEFAULTS);
+  return SIDEBAR_CONTROLS.filter(item => (Array.isArray(value) ? value : SIDEBAR_DEFAULTS).includes(item.id)).map(item => item.id);
+};
+let sidebarControlWrites = Promise.resolve();
 const openFailedToolCards = () => vscode.workspace.getConfiguration('aiChatPanel').get('openFailedToolCards', false) === true;
 const systemPromptConfig = () => {
   const cfg = vscode.workspace.getConfiguration('aiChatPanel');
@@ -559,6 +580,7 @@ const BRIDGE_CAPABILITIES = ['routePrompt', 'injectPrompt', 'runBatch', 'favorit
 // Clanker's own state (chats, attachments, scheduler queue, handoff, voice dictionary): its per-user storage,
 // resolved in activate() by lib/session-dir.js. Nothing here belongs to a project or to another extension.
 let SESSION_DIR;
+let feedbackService = null; // bug reports and feature requests (lib/feedback.js); created in activate()
 let stopChatStorage;
 
 // P16-I: resolved per workstation by lib/binary-locator.js at activation.
@@ -1302,13 +1324,16 @@ class ChatRun {
     for (const group of groups) {
       const ids = Array.isArray(group?.sourceIds) ? group.sourceIds.map(String) : [];
       if (ids.length < 2) return { ok: false, error: 'Each combined group needs at least 2 prompts.' };
+      const members = [];
       for (const id of ids) {
         if (allSourceIds.has(id)) return { ok: false, error: 'A prompt cannot belong to more than one group.' };
         const live = this.queue.find((t) => t.queued && t.id === id);
         if (!live) return { ok: false, error: 'One or more prompts already started or were removed — review again.' };
-        if (live.editing) return { ok: false, error: 'Finish editing the selected prompt before combining.' };
+        members.push(live);
         allSourceIds.add(id);
       }
+      const check = queueCompress.checkCombineCompatibility(members);
+      if (!check.ok) return { ok: false, error: check.reason };
     }
 
     this.startVersion++;
@@ -2043,6 +2068,10 @@ class ChatRun {
       if (limit) event.contextWindow = limit;
     }
     if (event.type === 'delta' && this.activeAssistantMessage) this.activeAssistantMessage.text += event.text;
+    if (event.type === 'provider_notice' && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
+      if (!recordProviderNotice(this.chat, event, this.activeAssistantMessage)) return;
+      this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 50 });
+    }
     // `offset`: how much reply text came before this tool, so a reload shows them in order.
     if (event.type === 'tool_start') {
       if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
@@ -2142,7 +2171,9 @@ class ChatRun {
       if (meter && (event.costUsd || event.usage || event.totalTokens)) {
         const turnAgent = this.activeAssistantMessage?.agent || event.agent || this.turnAgent || 'claude';
         const turnModel = this.turnModel || defaultModel(turnAgent)?.model || this.chat.modelId;
-        const cost = meter.turnCost({ model: turnModel, reportedUsd: event.costUsd, usage: event.usage || event.totalTokens });
+        // Antigravity reports the conversation's running total: this turn is what rose since its previous reply.
+        const turnUsage = turnAgent === 'gemini' ? agyTurnUsage(this.chat.messages, this.activeAssistantMessage, event.usage, event.totalTokens) : (event.usage || event.totalTokens);
+        const cost = meter.turnCost({ model: turnModel, reportedUsd: event.costUsd, usage: turnUsage });
         this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + (cost?.usd || 0);
         this.chat.apiCostV = LEDGER_VERSION;
         if (this.activeAssistantMessage && cost) this.activeAssistantMessage.apiCost = { usd: cost.usd, source: cost.source, model: turnModel };
@@ -2385,12 +2416,35 @@ class ChatWindowHost {
    */
   receive(message) {
     const type = typeof message?.type === 'string' ? message.type : '(no type)';
-    if (this.handleLogMessage(message)) return;
+    if (this.handleLogMessage(message) || this.handleFeedbackMessage(message)) return;
     if (!QUIET_MESSAGES.has(type)) log.debug('message', `← ${type}${message?.chatId ? ` (chat ${String(message.chatId).slice(0, 8)})` : ''}`);
     let pending;
     try { pending = this.handleMessage(message); }
     catch (error) { log.error('message', `Handling "${type}" failed:`, error); return; }
     if (pending && typeof pending.then === 'function') pending.then(undefined, error => log.error('message', `Handling "${type}" failed:`, error));
+  }
+  /** The Send feedback popup: every message is `feedback…`, every answer `feedbackDone` with the user's current list. */
+  handleFeedbackMessage(message) {
+    if (!/^feedback[A-Z]/.test(message?.type || '')) return false;
+    const service = feedbackService;
+    const post = (data) => this.panel.webview.postMessage({ type: 'feedbackDone', op: message.type, ...data });
+    const finish = async (work) => {
+      try { const result = await work(); post({ ok: true, ...result, reports: service.store.list() }); }
+      catch (error) { log.warn('feedback', `${message.type} failed:`, error); post({ ok: false, error: error.message || 'Something went wrong.', reports: service?.store.list() || [] }); }
+    };
+    if (!service) { post({ ok: false, error: 'Feedback is not ready yet. Try again in a moment.', reports: [] }); return true; }
+    const recent = () => log.entries().filter(entry => entry.level === 'error' || entry.level === 'warn').slice(-6);
+    switch (message.type) {
+      case 'feedbackInit': void service.state(recent()).then(state => this.panel.webview.postMessage({ type: 'feedbackState', ...state }), () => {}); void service.refresh().then(() => this.panel.webview.postMessage({ type: 'feedbackDone', op: 'feedbackRefresh', ok: true, reports: service.store.list() }), () => {}); break;
+      case 'feedbackSubmit': void finish(() => service.submit(message.report, recent())); break;
+      case 'feedbackEdit': void finish(() => service.edit(String(message.id), message.report)); break;
+      case 'feedbackWithdraw': void finish(() => service.withdraw(String(message.id))); break;
+      case 'feedbackLink': void finish(async () => ({ report: await service.link(String(message.id), message.url) })); break;
+      case 'feedbackForget': void finish(async () => { service.forget(String(message.id)); return {}; }); break;
+      case 'feedbackOpen': { const report = service.store.list().find(item => item.id === message.id); if (report?.url) void vscode.env.openExternal(vscode.Uri.parse(report.url)); break; }
+      default: return false;
+    }
+    return true;
   }
   /** The Logs popup's own messages, and the errors media/error-report.js sends. */
   handleLogMessage(message) {
@@ -3087,8 +3141,7 @@ class ChatWindowHost {
       }
       this.postHistory();
       triggerAutoVoiceScan({ priorityId: project.id });
-      // Opening a project shows its folder in the Explorer, adding it to the workspace if needed.
-      if (project.root) await this.openProjectExplorer(project.id);
+      if (project.root && this.deps.workspaceSync?.isEnabled()) await this.openProjectExplorer(project.id);
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
   }
   /** Renames a project from its card on the rail; the folder and the chats bound to it are untouched. */
@@ -4445,7 +4498,7 @@ class ChatWindowHost {
       let serveMime = mime;
       let convertedFormat = '';
       // Electron/Linux webviews often lack proprietary audio codecs (AAC/M4A/WMA/AIFF/ALAC/AMR/AC3); transcode via ffmpeg to cached WAV.
-      const TRANSCODE_AUDIO_EXTS = new Set(['.m4a', '.m4b', '.m4r', '.aac', '.aiff', '.aif', '.wma', '.alac', '.amr', '.caf', '.mka', '.mp2', '.ac3']);
+      const TRANSCODE_AUDIO_EXTS = new Set(['.weba', '.m4a', '.m4b', '.m4r', '.aac', '.aiff', '.aif', '.wma', '.alac', '.amr', '.caf', '.mka', '.mp2', '.ac3']);
       if (kind === 'audio' && (transcodeAudio || TRANSCODE_AUDIO_EXTS.has(ext))) {
         try {
           const cacheDir = path.join(os.tmpdir(), 'clanker-audio-cache');
@@ -4466,6 +4519,14 @@ class ChatWindowHost {
             convertedFormat = 'wav';
           }
         } catch {}
+      }
+      // The editor's media stack cannot open WebM/MKV and plays AAC in MP4 silently: serve a cached MP4 it can play.
+      let needsFfmpeg = false;
+      if (kind === 'video') {
+        const ffmpeg = (() => { try { return this.deps.voiceCapture?.ffmpeg?.() || 'ffmpeg'; } catch { return 'ffmpeg'; } })();
+        const playable = await playableVideo(resolved, stat, { ffmpeg });
+        if (playable.converted) { servePath = playable.path; serveMime = 'video/mp4'; convertedFormat = 'mp4'; }
+        needsFfmpeg = Boolean(playable.missingFfmpeg);
       }
       if (ext === '.dwg') {
         try {
@@ -4502,13 +4563,13 @@ class ChatWindowHost {
       const serveStat = servePath === resolved ? stat : await fs.promises.stat(servePath).catch(() => stat);
       const uri = await this.previewUri(servePath, serveStat);
       if (uri) {
-        return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}) });
+        return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
       }
       if (this.panelDisposed) return;
       if (serveStat.size > PREVIEW_MAX_BYTES) return tooLarge();
       const bytes = await fs.promises.readFile(servePath);
       if (!hash) hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-      return reply({ uri: `data:${serveMime};base64,${bytes.toString('base64')}`, mime: serveMime, kind, name, size: stat.size, path: resolved, hash, ...(convertedFormat ? { convertedFormat } : {}) });
+      return reply({ uri: `data:${serveMime};base64,${bytes.toString('base64')}`, mime: serveMime, kind, name, size: stat.size, path: resolved, hash, ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
     } catch (error) { reply({ error: error.message || 'Could not read the file' }); }
   }
   /** Right-click "Reveal in Dolphin / Explorer / Finder": highlights the file in the OS file manager for drag-and-drop. */
@@ -4892,7 +4953,7 @@ class ChatWindowHost {
       this.postMic({ state: 'starting' });
       // Live levels go to the window that owns the recording only (ChatWindowManager.broadcastMicVolume).
       const manager = this.deps.chatWindowManager;
-      capture.onVolume = ({ rms, peak, level }) => manager.broadcastMicVolume({ rms, peak, level });
+      capture.onVolume = (volume) => manager.broadcastMicVolume(volume);
       let dir = null;
       capture.pipeline?.cancel();
       capture.pipeline = null;
@@ -5032,6 +5093,7 @@ class ChatWindowHost {
     const queued = run.queue.filter((t) => t.queued);
     const idSet = new Set((ids || []).map(String));
     const selected = queued.filter((t) => idSet.has(t.id));
+    if (selected.length !== idSet.size) return this.panel.webview.postMessage({ type: 'queueCompressPreview', requestId, error: 'One or more prompts already started or were removed. Select the prompts again.' });
     const check = queueCompress.checkCombineCompatibility(selected, queued);
     if (!check.ok) return this.panel.webview.postMessage({ type: 'queueCompressPreview', requestId, error: check.reason });
     const built = queueCompress.buildCombinedPrompt(selected);
@@ -5233,6 +5295,8 @@ class ChatWindowHost {
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'style.css'));
     const settingsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'settings.css'));
     const settingsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'settings.js'));
+    const feedbackUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'feedback.js'));
+    const feedbackStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'feedback.css'));
     const loopsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.css'));
     const loopsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.js'));
     const gitTreeStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.css'));
@@ -5271,6 +5335,7 @@ class ChatWindowHost {
 <link rel="stylesheet" href="${katexCssUri}">
 <link rel="stylesheet" href="${styleUri}">
 <link rel="stylesheet" href="${settingsStyleUri}">
+<link rel="stylesheet" href="${feedbackStyleUri}">
 <link rel="stylesheet" href="${loopsStyleUri}">
 <link rel="stylesheet" href="${gitTreeStyleUri}">
 <link rel="stylesheet" href="${timerStyleUri}">
@@ -5282,7 +5347,7 @@ ${rail ? `<link rel="stylesheet" href="${railStyleUri}">` : ''}
 <title>Clanker Controller</title>
 </head>
 <body inert${rail || look === 'halo' ? ` class="${[rail && 'has-rail', look === 'halo' && 'ui-halo'].filter(Boolean).join(' ')}"` : ''}>
-${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-actions"><div hidden>${CHAT_BUTTONS.queue}${CHAT_BUTTONS.loops}</div>${CHAT_BUTTONS.find}${CHAT_BUTTONS.tree}${CHAT_BUTTONS.history}${CHAT_BUTTONS.newChat}</div></div>`}
+${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-actions"><div hidden>${CHAT_BUTTONS.queue}${CHAT_BUTTONS.loops}</div>${CHAT_BUTTONS.find}${CHAT_BUTTONS.tree}${CHAT_BUTTONS.feedback}${CHAT_BUTTONS.history}${CHAT_BUTTONS.newChat}</div></div>`}
 
   <div class="transcript" id="transcript" aria-live="polite">
     <div class="empty-state"></div><!-- drawn by main.js (emptyState), the same for a fresh chat and a loaded empty one -->
@@ -5335,7 +5400,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   </div>
 
   <script nonce="${nonce}" src="${errorReportUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CLANKER_APPEARANCE = ${JSON.stringify(look)}; window.CLANKER_GREETING_NAME = ${JSON.stringify(greetingName())}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CLANKER_APPEARANCE = ${JSON.stringify(look)}; window.CLANKER_GREETING_NAME = ${JSON.stringify(greetingName())}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')};</script>
@@ -5349,6 +5414,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${voiceHotkeyUri}"></script>
   <script defer nonce="${nonce}" src="${loopsUri}"></script>
   <script defer nonce="${nonce}" src="${settingsUri}"></script>
+  <script defer nonce="${nonce}" src="${feedbackUri}"></script>
   <script defer nonce="${nonce}" src="${timerUri}"></script>
   ${rail ? `<script nonce="${nonce}">{ const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } /* a webview may acquire the API once; the chat and the rail share it */</script>` : ''}
   <script defer nonce="${nonce}" src="${chatTimeUri}"></script>
@@ -6272,32 +6338,6 @@ class ChatWindowManager {
   }
 }
 
-/**
- * Older versions painted the launcher's sidebar header transparent (`sideBarTitle.foreground`) while it was showing.
- * The launcher no longer has a sidebar of its own, so this only puts a colour left behind by such a version back.
- */
-const HEADER_COLOR_KEY = 'sideBarTitle.foreground';
-const HEADER_HIDDEN = '#00000000';
-let headerUserColor; // the user's own sideBarTitle.foreground, kept while the launcher covers it
-let headerQueue = Promise.resolve();
-function setLauncherHeaderHidden(hidden) {
-  headerQueue = headerQueue.then(async () => {
-    const config = vscode.workspace.getConfiguration('workbench');
-    const current = { ...(config.inspect('colorCustomizations')?.globalValue || {}) };
-    if (hidden) {
-      if (current[HEADER_COLOR_KEY] === HEADER_HIDDEN) return;
-      headerUserColor = current[HEADER_COLOR_KEY];
-      current[HEADER_COLOR_KEY] = HEADER_HIDDEN;
-    } else {
-      if (current[HEADER_COLOR_KEY] !== HEADER_HIDDEN) return;
-      if (headerUserColor) current[HEADER_COLOR_KEY] = headerUserColor; else delete current[HEADER_COLOR_KEY];
-      headerUserColor = undefined;
-    }
-    await config.update('colorCustomizations', Object.keys(current).length ? current : undefined, vscode.ConfigurationTarget.Global);
-  }).catch(() => { /* a header colour is never worth an error */ });
-  return headerQueue;
-}
-
 class LauncherViewProvider {
   constructor(extensionUri, deps) {
     this.extensionUri = extensionUri;
@@ -6318,15 +6358,14 @@ class LauncherViewProvider {
 
   /**
    * The Activity Bar icon is only a doorway. The launcher rail lives inside the chat in the secondary sidebar (the
-   * chat's own webview, see railMarkup), so whenever this view is shown it opens that chat and puts the primary
-   * sidebar away again. The view itself stays empty, in the sidebar's own colour, for the moment it is on screen.
+   * chat's own webview, see railMarkup). Showing this view opens chat in the secondary sidebar.
    */
   resolveWebviewView(webviewView) {
     webviewView.webview.options = { enableScripts: false };
     webviewView.webview.html = '<!DOCTYPE html><html><body style="background:var(--vscode-sideBar-background)"></body></html>';
     const openChat = () => {
       if (!webviewView.visible) return;
-      void vscode.commands.executeCommand('aiChatPanel.chatView.focus').then(() => vscode.commands.executeCommand('workbench.action.closeSidebar'));
+      void vscode.commands.executeCommand('aiChatPanel.chatView.focus');
     };
     openChat();
     webviewView.onDidChangeVisibility(openChat);
@@ -6604,6 +6643,14 @@ class LauncherViewProvider {
       }
       case 'cloudWarmup': void this.deps.cloudWarmup?.handle(message); break;
       case 'setAutoContinueOnLimit': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('autoContinueOnLimit', message.enabled, vscode.ConfigurationTarget.Global); break;
+      case 'setWorkspaceSync':
+      case 'setEditorShortcuts':
+      case 'setOpenChatOnStartup':
+      case 'setOomGuard': {
+        const key = { setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup', setOomGuard: 'oomGuard' }[message.type];
+        if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update(key, message.enabled, vscode.ConfigurationTarget.Global);
+        break;
+      }
       case 'setAutoUpdateClis': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('autoUpdateClis', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setAutoUpdateApps': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('autoUpdateApps', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setConfirmExternalLinks':
@@ -6663,6 +6710,18 @@ class LauncherViewProvider {
       case 'setWorkContextIcons': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('workContextIcons', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setChatFolders': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('chatFolders', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCompliance': if (COMPLIANCE_SETTINGS[message.key]) void vscode.workspace.getConfiguration('aiChatPanel').update(COMPLIANCE_SETTINGS[message.key], Boolean(message.value), vscode.ConfigurationTarget.Global); break;
+      case 'setSidebarControl': {
+        if (!SIDEBAR_CONTROLS.some(item => item.id === message.id) || typeof message.enabled !== 'boolean') break;
+        sidebarControlWrites = sidebarControlWrites.then(async () => {
+          const enabled = new Set(sidebarControls());
+          if (message.enabled) enabled.add(message.id); else enabled.delete(message.id);
+          await vscode.workspace.getConfiguration('aiChatPanel').update('sidebarControls', [...enabled], vscode.ConfigurationTarget.Global);
+        }).catch(error => {
+          this.view?.webview.postMessage({ type: 'sidebarControls', value: sidebarControls() });
+          void vscode.window.showErrorMessage(`Could not save sidebar settings: ${error.message}`);
+        });
+        return sidebarControlWrites;
+      }
       case 'setRailLimit': if (Object.hasOwn(RAIL_LIMIT_DEFAULTS, message.key) && Number.isInteger(message.value) && message.value >= 0) void vscode.workspace.getConfiguration('aiChatPanel').update(message.key, railLimit(message.key, message.value), vscode.ConfigurationTarget.Global); break;
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
@@ -6798,7 +6857,11 @@ class LauncherViewProvider {
       ...(this.deps.getServices?.() || {}),
       statusBar: vscode.workspace.getConfiguration('aiChatPanel').get('showStatusBar', false),
       autoContinueOnLimit: vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true),
-      autoUpdateClis: vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', true),
+      syncWorkspaceFolders: vscode.workspace.getConfiguration('aiChatPanel').get('syncWorkspaceFolders', false),
+      enableEditorShortcuts: vscode.workspace.getConfiguration('aiChatPanel').get('enableEditorShortcuts', false),
+      oomGuard: vscode.workspace.getConfiguration('aiChatPanel').get('oomGuard', false),
+      openChatOnStartup: vscode.workspace.getConfiguration('aiChatPanel').get('openChatOnStartup', false),
+      autoUpdateClis: vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', false),
       autoUpdateApps: vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateApps', false),
       cliTelemetry: cliTelemetryEnabled(),
       confirmExternalLinks: vscode.workspace.getConfiguration('aiChatPanel').get('confirmExternalLinks', false),
@@ -7226,6 +7289,10 @@ const CHAT_BUTTONS = {
         </svg>
         <span class="round-btn-tip" aria-hidden="true">Chats</span>
       </button>`,
+  feedback: `<button class="round-btn" id="feedbackBtn" type="button" aria-label="Send feedback" aria-haspopup="dialog" aria-controls="feedbackModal" aria-expanded="false">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.75A1.75 1.75 0 0 1 4.25 2h7.5a1.75 1.75 0 0 1 1.75 1.75v5.5A1.75 1.75 0 0 1 11.75 11H8l-3 2.5V11h-.75A1.75 1.75 0 0 1 2.5 9.25z"/><path d="M8 4.6v2.4M8 8.65v.01"/></svg>
+        <span class="round-btn-tip" aria-hidden="true">Feedback</span>
+      </button>`,
   tree: `<button class="round-btn round-btn-tree" id="treeBtn" type="button" aria-label="Versions and branch tree" aria-haspopup="dialog" aria-controls="treeModal" aria-expanded="false">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="4.5" cy="3.5" r="1.75"/>
@@ -7259,6 +7326,7 @@ function railMarkup(buttons) {
       ${buttons.find}
       ${buttons.queue}
       ${buttons.loops}
+      ${buttons.feedback}
       <button class="round-btn round-btn-notice" id="settingsBtn" type="button" title="Chat settings" aria-label="Chat settings">
         <svg class="set-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/>
@@ -7316,6 +7384,18 @@ function activate(context) {
   const repoWikiPath = path.resolve(fs.realpathSync(__dirname), '..', 'docs', 'provider-outputs-wiki.md');
   unrenderedTracker.configure({ sessionDir: SESSION_DIR, flagInChat: flagUnrenderedEventsEnabled, wikiPath: fs.existsSync(repoWikiPath) ? repoWikiPath : null });
   context.subscriptions.push({ dispose: () => unrenderedTracker.flush() });
+  feedbackService = new FeedbackService({
+    dir: path.join(SESSION_DIR, 'feedback'),
+    host: {
+      openExternal: url => vscode.env.openExternal(vscode.Uri.parse(url)),
+      copy: text => vscode.env.clipboard.writeText(text),
+      reveal: file => vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(file)),
+      changed: () => { for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'feedbackDone', op: 'feedbackRefresh', ok: true, reports: feedbackService.store.list() }); },
+    },
+    context: () => ({ version: context.extension.packageJSON.version, editor: `${vscode.env.appName} ${vscode.version}`, theme: ['', 'light', 'dark', 'high contrast', 'high contrast light'][vscode.window.activeColorTheme.kind] || '' }),
+    log: (...parts) => log.warn('feedback', ...parts),
+  });
+  context.subscriptions.push({ dispose: () => feedbackService?.dispose() });
   const recovery = new ChatRecovery(SESSION_DIR);
   const chatStore = new ChatStore(SESSION_DIR, recovery);
   chatStore.seedRecovery();
@@ -7559,7 +7639,7 @@ function activate(context) {
   const workspaceSync = createWorkspaceProjectSync({
     vscode,
     projects,
-    isEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('syncWorkspaceFolders', true) !== false,
+    isEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('syncWorkspaceFolders', false) === true,
     isTestMode: () => context.extensionMode === vscode.ExtensionMode?.Test,
     beforeUpdate: () => {
       for (const run of chatWindowManager?.runs.values() || []) run.save();
@@ -7638,6 +7718,10 @@ function activate(context) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
+    if (event.affectsConfiguration('aiChatPanel.sidebarControls')) {
+      const value = sidebarControls();
+      for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'sidebarControls', value });
+    }
     if (event.affectsConfiguration('aiChatPanel.railProjects') || event.affectsConfiguration('aiChatPanel.railChats')) {
       for (const host of chatWindowManager?.hosts || []) {
         host.panel.webview.postMessage({ type: 'railLimits', value: railLimits() });
@@ -7664,7 +7748,7 @@ function activate(context) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
-    if (event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents')) {
+    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents')) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
@@ -7742,7 +7826,7 @@ function activate(context) {
   cloudWarmup.start();
   context.subscriptions.push(cloudWarmup);
   const sessionWarmup = new SessionWarmup({
-    getConfig: () => ({ enabled: warmupConfig().get('sessionWarmup', true) }),
+    getConfig: () => ({ enabled: warmupConfig().get('sessionWarmup', false) }),
     models: () => AVAILABLE_MODELS, agents: () => cliAccounts.enabledAgents().filter(agent => !cloudWarmup.owns(agent)), locate: (agent) => locate(agent).path || '', readQuotas, record: (_agent, windows) => recordClaudeUsage(windows),
     subscription: (agent) => subscriptionBilled(agent),
     hasScheduled: async (agent) => cloudWarmup.coolingDown(agent) || Boolean(cliHub.updating[agent]) || (await schedulerQueue.getQueue()).some((task) => task.status === 'pending' && task.model === agent && task.dispatchTrigger === 'quota-reset'),
@@ -7936,7 +8020,7 @@ function activate(context) {
   const publishAgentModels = () => { try { clankerAgent.publish({ models: AVAILABLE_MODELS.filter(entry => cliAccounts.isEnabled(entry.agent) !== false), faults: Object.fromEntries(clankerAgent.AGENTS.map(agent => [agent, cliAccounts.fault(agent)])) }); } catch { /* the helper is optional */ } };
   const cliHub = new CliHub({
     accounts: cliAccounts,
-    autoUpdateEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', true),
+    autoUpdateEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', false),
     autoUpdateAppsEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateApps', false),
     checkAppsImpl: checkDesktopApps,
     isBusy: agent => watchdog.activeAgent === agent || sessionWarmup.activeAgent === agent
@@ -8020,7 +8104,7 @@ function activate(context) {
     for (const run of [...chatWindowManager.runs.values()]) chatWindowManager.release(run, { cache: false });
   };
   const oomGuard = new OomGuard({
-    enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('oomGuard', true) !== false,
+    enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('oomGuard', false) === true,
     maxRamPercent: () => vscode.workspace.getConfiguration('aiChatPanel').get('maxRamPercent', 95),
     hasWork: () => Boolean(watchdog.activeTaskId || watchdog.running)
       || [...chatWindowManager.runs.values()].some(run => run.turn || run.starting || run.remote || run.queue?.length || run.streamEngine?.hasBackgroundAgents)
@@ -8035,7 +8119,11 @@ function activate(context) {
     log: line => log.info('memory', line),
   });
   oomGuard.start();
-  context.subscriptions.push({ dispose: () => oomGuard.dispose() });
+  context.subscriptions.push({ dispose: () => oomGuard.dispose() }, vscode.workspace.onDidChangeConfiguration(event => {
+    if (!event.affectsConfiguration('aiChatPanel.oomGuard')) return;
+    oomGuard.tick();
+    for (const host of chatWindowManager.hosts) void host.settingsPane?.pushFleet();
+  }));
   const wrapAgentSpawn = (command, args, opts) => oomGuard.wrapSpawn(command, args, opts);
   const stopAgentScope = (unit) => oomGuard.stopScope(unit);
   chatWindowManager.deps.waitForMemory = (opts) => oomGuard.waitForMemory(opts);
@@ -8278,7 +8366,6 @@ function activate(context) {
   const periodicScanTimer = setInterval(() => void runAutoVoiceScan({ priorityId: chatWindowManager.activeHost?.chat?.projectId || '' }), VOICE_AUTO_SCAN_CHECK_MS);
   periodicScanTimer.unref?.();
   context.subscriptions.push({ dispose: () => { clearTimeout(autoScanDelayTimer); clearTimeout(startupScanTimer); clearInterval(periodicScanTimer); triggerAutoVoiceScan = () => {}; } });
-  void setLauncherHeaderHidden(false); // a window closed while the launcher was showing leaves its header colour behind
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('aiChatPanel.mainView', launcher));
   context.subscriptions.push(vscode.commands.registerCommand('aiChatPanel.connectCompare', async () => {
     const host = chatWindowManager.getOrCreateActive();
@@ -8304,12 +8391,13 @@ function activate(context) {
   context.subscriptions.push(vscode.commands.registerCommand('aiChatPanel.investigationsManage', () => launcher.showInChat('openLoops')));
   // The chat itself lives in the secondary sidebar. Kept alive while hidden so a streaming reply survives a toggle.
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('aiChatPanel.chatView', { resolveWebviewView: (view) => chatWindowManager.attachSidebar(view) }, { webviewOptions: { retainContextWhenHidden: true } }));
-  // Antigravity restores its own Agent panel into that sidebar on every start, so the chat claims it each time
-  // (and once more a moment later, in case the built-in panel comes up after this extension).
-  const showSidebarChat = () => void vscode.commands.executeCommand('aiChatPanel.chatView.focus');
-  showSidebarChat();
-  const sidebarRetry = setTimeout(showSidebarChat, 4000);
-  context.subscriptions.push({ dispose: () => clearTimeout(sidebarRetry) });
+  const openChatOnStartup = () => vscode.workspace.getConfiguration('aiChatPanel').get('openChatOnStartup', false) === true;
+  if (openChatOnStartup()) {
+    const showSidebarChat = () => { if (openChatOnStartup()) void vscode.commands.executeCommand('aiChatPanel.chatView.focus'); };
+    showSidebarChat();
+    const sidebarRetry = setTimeout(showSidebarChat, 4000); // Antigravity can restore its own panel after activation.
+    context.subscriptions.push({ dispose: () => clearTimeout(sidebarRetry) });
+  }
 
   // Track the latest completed shell command per terminal (VS Code Shell Integration API, when available)
   // so "Send to Clanker Controller" can attach command + exit code alongside any selected output.
@@ -8373,7 +8461,7 @@ function activate(context) {
       const result = pick.id === 'install' ? runnerService.install({ launcher: path.join(process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker'), runDueCli.LAUNCHER) }) : runnerService.remove();
       void (result.ok ? vscode.window.showInformationMessage(result.message) : vscode.window.showWarningMessage(result.message));
     }),
-    // The in-editor dictation key (F9 by default, rebindable in Keyboard Shortcuts): works on every platform, including Wayland, where no global hotkey can be grabbed.
+    // The in-editor dictation key (F9 when built-in shortcuts are enabled, rebindable in Keyboard Shortcuts): works on every platform, including Wayland, where no global hotkey can be grabbed.
     vscode.commands.registerCommand('aiChatPanel.dictateToggle', () => {
       // On Windows a global hotkey set to F9 already toggles it; the editor key must not toggle it a second time.
       if (voiceHotkey.child && /^f9$/i.test(String(voiceConfig().get('voiceHotkey', '')).trim())) return;
@@ -8610,6 +8698,12 @@ function installLog(context, manager) {
       if (!host) { log.channel()?.show(true); return; }
       host.panel.reveal?.(undefined, false);
       void host.panel.webview.postMessage({ type: 'openLogs' });
+    }),
+    vscode.commands.registerCommand('aiChatPanel.sendFeedback', (kind) => {
+      const host = manager()?.getOrCreateActive();
+      if (!host) return;
+      host.panel.reveal?.(undefined, false);
+      void host.panel.webview.postMessage({ type: 'openFeedback', kind: kind === 'feature' ? 'feature' : 'bug' });
     }),
     vscode.commands.registerCommand('aiChatPanel.showLogOutput', () => log.channel()?.show(true)),
   );

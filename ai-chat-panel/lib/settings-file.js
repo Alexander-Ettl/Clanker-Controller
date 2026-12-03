@@ -42,6 +42,15 @@ function problem(def, value) {
     if (!types.some((t) => t === got || (t === 'number' && got === 'integer'))) return `must be ${types.join(' or ')}, not ${got}`;
   }
   if (def.enum && !def.enum.some((item) => sameJson(item, value))) return `must be one of ${def.enum.map((item) => JSON.stringify(item)).join(', ')}`;
+  if (Array.isArray(value)) {
+    if (def.items) {
+      for (const [index, item] of value.entries()) {
+        const why = problem(def.items, item);
+        if (why) return `item ${index + 1} ${why}`;
+      }
+    }
+    if (def.uniqueItems && new Set(value.map(item => JSON.stringify(item))).size !== value.length) return 'must contain unique items';
+  }
   if (typeof value === 'number') {
     if (def.minimum !== undefined && value < def.minimum) return `must be at least ${def.minimum}`;
     if (def.maximum !== undefined && value > def.maximum) return `must be at most ${def.maximum}`;
@@ -80,8 +89,8 @@ function validate(text, schema) {
 function jsonSchema(schema) {
   const properties = { $schema: { type: 'string' }, _help: { type: 'string' } };
   for (const [key, def] of Object.entries(schema)) {
-    const { type, enum: options, default: fallback, minimum, maximum, markdownDescription, description } = def;
-    properties[key] = { type: [].concat(type || []).concat('null'), ...(options ? { enum: [...options, null] } : {}), ...(minimum !== undefined ? { minimum } : {}), ...(maximum !== undefined ? { maximum } : {}), default: fallback, description: description || markdownDescription || '' };
+    const { type, enum: options, default: fallback, minimum, maximum, items, uniqueItems, markdownDescription, description } = def;
+    properties[key] = { type: [].concat(type || []).concat('null'), ...(options ? { enum: [...options, null] } : {}), ...(minimum !== undefined ? { minimum } : {}), ...(maximum !== undefined ? { maximum } : {}), ...(items ? { items } : {}), ...(uniqueItems ? { uniqueItems } : {}), default: fallback, description: description || markdownDescription || '' };
   }
   return { $schema: 'http://json-schema.org/draft-07/schema#', title: 'Clanker Controller settings', type: 'object', properties, additionalProperties: false };
 }

@@ -139,10 +139,11 @@ function createMicMeter() {
   let skipWarmup = 2; // ignore initial device-open click/pop frames
   let floor = 0;
   let ceiling = MIN_CEILING;
+  let displayFloor = null;
   const recent = [];
   return function push(buffer) {
     const samples = Math.floor(buffer.length / 2);
-    if (!samples) return { rms: 0, peak: 0, level: 0 };
+    if (!samples) return { rms: 0, peak: 0, level: 0, displayLevel: 0 };
     let rawSum = 0;
     let rawPeak = 0;
     let hpSum = 0;
@@ -166,7 +167,7 @@ function createMicMeter() {
     if (energy > 1e-4) {
       if (skipWarmup > 0) {
         skipWarmup--;
-        return { rms, peak: rawPeak, level: 0 };
+        return { rms, peak: rawPeak, level: 0, displayLevel: 0 };
       }
       recent.push(energy);
       if (recent.length > STEADY_WIN) recent.shift();
@@ -194,7 +195,15 @@ function createMicMeter() {
     else ceiling += (Math.max(baseCeiling, ceiling * 0.996) - ceiling) * 0.06;
     const span = Math.max(0.06, ceiling - gate);
     const level = energy <= gate ? 0 : Math.min(1, ((energy - gate) / span) ** 0.75);
-    return { rms, peak: rawPeak, level };
+    // Let quiet frames establish the display's floor. A sustained vowel should not become room noise.
+    const dt = samples / 16; // milliseconds at 16 kHz
+    displayFloor ??= Math.min(energy, 0.2);
+    const tau = energy < displayFloor ? 80 : energy < displayFloor * 1.5 ? 2200 : 16000;
+    displayFloor += (energy - displayFloor) * -Math.expm1(-dt / tau);
+    const noise = Math.max(MIN_FLOOR, displayFloor);
+    const aboveNoise = Math.max(0, energy - noise * 1.28);
+    const displayLevel = aboveNoise / (aboveNoise + Math.max(0.045, noise * 1.7));
+    return { rms, peak: rawPeak, level, displayLevel };
   };
 }
 

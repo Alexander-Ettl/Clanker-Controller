@@ -88,6 +88,7 @@ try {
       return Boolean(orig);
     }, { tree: mockTree });
 
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'sidebarControls', value: [...window.SIDEBAR_ENABLED, 'tree'] } })));
     const treeBtn = page.locator('#treeBtn');
     assert.equal(await treeBtn.isVisible(), true, 'sidebar Tree button is visible');
     await treeBtn.click();

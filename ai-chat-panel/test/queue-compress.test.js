@@ -97,6 +97,33 @@ test('buildCombinedPrompt produces lossless checklist, hoists skills, anchors at
   assert.equal(built.sources.length, 2);
 });
 
+test('manual Combine keeps three Auto to-dos paired with their own quoted replies', () => {
+  const requests = ['write this down as a possible todo', 'write into todo', 'add as todo'];
+  const turns = requests.map((request, index) => {
+    const id = String(index + 1);
+    return makeTurn(id, `> [Earlier reply](#reply-${id}-1)\n> Proposal ${id}\n\n${request}`, { modelId: 'auto' });
+  });
+  assert.equal(qc.checkCombineCompatibility(turns).ok, true);
+  assert.equal(qc.checkCombineCompatibility([turns[0], makeTurn('fixed', 'Add a to-do')]).ok, false);
+  assert.deepEqual(qc.suggestGroupsDeterministic(turns).groups, []);
+
+  const { text, sources } = qc.buildCombinedPrompt(turns);
+  assert.match(text, /^Add these 3 to-dos, one for each quoted reply below\./);
+  for (const [index, turn] of turns.entries()) {
+    assert.ok(text.includes(`${turn.id}. ${requests[index]}\n   \n   > [Earlier reply](#reply-${turn.id}-1)\n   > Proposal ${turn.id}`));
+  }
+  assert.deepEqual(sources.map(({ modelId, text }) => [modelId, text]), turns.map(({ modelId, text }) => [modelId, text]));
+
+  const run = Object.assign(Object.create(loadChatRun().prototype), {
+    queue: turns.slice(), queueOrder: [], deps: { attachmentsDir: __dirname }, queueChanged() {}, drain() {},
+  });
+  const sourceIds = turns.map(({ id }) => id);
+  assert.equal(run.replaceQueuedTurns({ groups: [{ sourceIds, text }] }).ok, true);
+  assert.equal(run.queue.length, 1);
+  assert.equal(run.queue[0].modelId, 'auto');
+  assert.equal(run.queue[0].text, text);
+});
+
 test('suggestGroupsDeterministic groups adjacent similar turns and caps cluster size at MAX_AUTO_CLUSTER', () => {
   const turns = Array.from({ length: 7 }, (_, i) =>
     makeTurn(`t${i}`, `Fix CSS layout spacing bug in sidebar card #${i + 1}`)

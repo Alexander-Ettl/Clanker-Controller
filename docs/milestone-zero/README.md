@@ -4,7 +4,7 @@ Milestone Zero describes what the working Clanker Controller does before the Rus
 
 ## Baseline and coverage
 
-This edition describes release 0.2.5 on 2026-12-02 (built on 0.2.4, commit `538d7a5`). Features labeled below as local changes may be ahead of an installed release. [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md)
+This edition describes release 0.2.6 on 2026-12-03 (built on 0.2.5, commit `ffe794b`). Features labeled below as local changes may be ahead of an installed release. [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md)
 
 ### December 2 local changes
 

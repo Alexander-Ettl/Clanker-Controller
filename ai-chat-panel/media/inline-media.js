@@ -947,7 +947,9 @@
     });
     video.addEventListener('error', () => {
       card.classList.add('is-error');
-      timeEl.textContent = 'Unavailable';
+      // WebM, MKV and most non-H.264 clips need ffmpeg to be converted for the editor's player.
+      timeEl.textContent = reply.needsFfmpeg ? 'Needs ffmpeg' : 'Unavailable';
+      if (reply.needsFfmpeg) timeEl.title = 'Install ffmpeg so Clanker can convert this video into a format VS Code can play.';
     });
   }
 

@@ -896,15 +896,31 @@
 
   // ---------- audio and video ----------
   const mediaInfo = new Map();
+  let playableResolver = null;
+  /** The host's playable copy of an attachment the editor could not decode (WebM, MKV, AAC in MP4), or null. */
+  function playableFallback(attachment, failedUri) {
+    if (!playableResolver || !attachment?.path) return Promise.resolve(null);
+    return Promise.resolve(playableResolver(attachment.path)).then((uri) => (uri && uri !== failedUri ? uri : null), () => null);
+  }
   /** Duration, and for video one still frame, read from the file's metadata without playing it. */
   function inspectMedia(attachment, video) {
     if (!mediaInfo.has(attachment.uri)) {
       const result = new Promise((resolve, reject) => {
         const media = document.createElement(video ? 'video' : 'audio');
         media.muted = true; media.preload = 'metadata'; media.playsInline = true;
-        const timer = setTimeout(() => done(new Error('timeout')), 8000);
+        let timer = setTimeout(() => done(new Error('timeout')), 8000);
         const done = (error, value) => { clearTimeout(timer); media.removeAttribute('src'); media.load(); error ? reject(error) : resolve(value); };
-        media.addEventListener('error', () => done(new Error('Could not decode this file')), { once: true });
+        let retried = false;
+        media.addEventListener('error', () => {
+          if (retried || !media.getAttribute('src')) return done(new Error('Could not decode this file'));
+          retried = true;
+          clearTimeout(timer);
+          void playableFallback(attachment, attachment.uri).then((uri) => {
+            if (!uri) return done(new Error('Could not decode this file'));
+            timer = setTimeout(() => done(new Error('timeout')), 8000);
+            media.src = uri;
+          });
+        });
         media.addEventListener('loadedmetadata', () => {
           const duration = media.duration;
           if (!video) return done(null, { duration });
@@ -964,7 +980,23 @@
       const pct = Math.round((media.muted ? 0 : media.volume) * 100);
       if (pct !== (window.CLANKER_VOLUME ?? 100)) window.setClankerVolume?.(pct, { persist: true });
     });
-    media.addEventListener('error', () => { view.note.hidden = false; view.note.textContent = 'This codec cannot be played here. Open the file in an external player; the agent still reads the original.'; });
+    let converting = false, disposed = false;
+    media.addEventListener('error', () => {
+      if (!media.getAttribute('src')) return;
+      view.note.hidden = false;
+      if (!converting) {
+        converting = true;
+        view.note.textContent = 'Preparing a copy VS Code can play…';
+        void playableFallback(attachment, attachment.uri).then((uri) => {
+          if (disposed) return;
+          if (!uri) { view.note.textContent = 'This codec cannot be played here. Open the file in an external player; the agent still reads the original.'; return; }
+          view.note.hidden = true;
+          media.src = uri;
+        });
+        return;
+      }
+      view.note.textContent = 'This codec cannot be played here. Open the file in an external player; the agent still reads the original.';
+    });
     media.addEventListener('loadedmetadata', () => {
       view.meta.textContent = `${isVideo && media.videoWidth ? `${media.videoWidth}×${media.videoHeight} · ` : ''}${clock(media.duration)} · ${fmt(attachment.size)}`;
       if (srcVideo) {
@@ -976,10 +1008,15 @@
         }
       }
     });
-    media.src = attachment.uri;
+    // Videos go through the host first: it hands back a converted MP4 when the editor would fail or play it silently.
+    if (isVideo && playableResolver && attachment.path) {
+      void playableFallback(attachment, null).then((uri) => { if (!disposed) media.src = uri || attachment.uri; });
+      converting = true;
+    } else media.src = attachment.uri;
     return {
       element: view.root,
       dispose: () => {
+        disposed = true;
         window.removeEventListener('clanker-volume-changed', onGlobalVol);
         if (srcVideo && srcVideo.isConnected) {
           srcVideo.playbackRate = media.playbackRate || 1;
@@ -1187,5 +1224,5 @@
     return { element: tile, ready: ready.catch(() => `${fmt(attachment.size)} · Preview unavailable`) };
   }
 
-  window.attachmentDocs = { kind, viewer, thumbnail, parseDelimited, delimiterFor, openZip, docxBlocks, sheetRows, pptxSlideContent };
+  window.attachmentDocs = { setPlayableResolver: (fn) => { playableResolver = typeof fn === 'function' ? fn : null; }, kind, viewer, thumbnail, parseDelimited, delimiterFor, openZip, docxBlocks, sheetRows, pptxSlideContent };
 })();

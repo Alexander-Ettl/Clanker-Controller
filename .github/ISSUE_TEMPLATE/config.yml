@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/Alexander-Ettl/Clanker-Controller/discussions
+    about: Not sure it's a bug? Ask here first.

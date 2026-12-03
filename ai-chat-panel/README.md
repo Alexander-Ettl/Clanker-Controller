@@ -235,13 +235,15 @@ The launcher is a 58px vertical dock on the right edge of the chat in the **seco
 
 **Pinned chats.** The pushpin on a card in Manage chats pins that chat: it moves to a **Pinned** section on top of Manage chats (above Active, whatever the sort) and to the top of the rail's **Recent** list, where its tile wears a small pin. Pinned chats keep the order they were pinned in and always fit in the rail (the "chats in the rail" limit counts the rest). The ids are kept in the extension's global state (`pinnedChatIds`, `ChatWindowManager.pinChat`/`chatPins`), not in the chat files, so a running chat's window cannot overwrite them; a deleted chat's pin is dropped on the next change. Browser check: `node ai-chat-panel/test/chat-pins.mjs` (`SHOT_DIR=<folder>` saves screenshots in dark and light).
 
+**Send feedback.** The speech-bubble button (or `Clanker: Report a Bug or Request a Feature`) opens a form for bugs and feature requests with screenshots, files and a diagnostics preview you can switch off. It files a GitHub issue as you, so GitHub's own edit, close and notification features apply. With the GitHub CLI signed in (and no files) the issue is created directly and shown under **Your reports** with its status; otherwise GitHub opens with the text filled in and your files in a folder to drag in. Authors can't delete issues on GitHub, so **Withdraw** closes the issue. See `lib/feedback.js` for why this isn't a bot.
+
 The Activity Bar icon (`aiChatPanel.mainView`) is only a doorway: showing that view focuses the chat view and closes the primary sidebar again, so the left sidebar flashes briefly.
 
 ### Legacy: the sidebar patch
 
 Earlier versions locked the *primary* sidebar to 64px by editing the IDE's bundled workbench file. That is no longer needed, and the script that applied it (`patch-sidebar-width.ps1`) was removed on 2026-11-25. If an old Windows install still shows "Your Antigravity IDE installation appears to be corrupt", reinstall the IDE, which restores the pristine `workbench.desktop.main.js`.
 
-The launcher's sidebar header looks blank but is not: VS Code draws the container title ("Clanker Controller", which is also the Activity Bar tooltip) and cannot hide it. While the launcher is the visible sidebar view the extension writes `workbench.colorCustomizations["sideBarTitle.foreground"] = "#00000000"` (transparent, so the theme's sidebar background shows) to your user settings, and removes it again as soon as another view (Explorer, ...) is shown. If a window is closed while the launcher shows, the next start clears it. All sidebar titles share that one colour, which is why it is switched rather than set once. Any `sideBarTitle.foreground` you set yourself is remembered and put back.
+Use the Clanker Activity Bar icon to open chat in the secondary sidebar. For automatic opening, enable **Open chat on startup** in the Setup guide or Settings. The launcher leaves the editor's sidebar color and visibility to the editor.
 
 ## Voice input
 

@@ -48,6 +48,7 @@ const PRICES = {
   'gemini-3.8-flash': FLASH,
   'gemini-3.7-flash': FLASH,
   'gemini-3.6-flash': FLASH,
+  'gemini-4-neon': { input: 3, cachedInput: 0.15, output: 15, feed: true }, // secondary sources, 2026-12-02; the live table normally prices it
   'gemini-4-argon': { input: 2, cachedInput: 0.1, output: 10, until: '2026-11-30', then: { input: 4, cachedInput: 0.2, output: 20 } },
   'gemini-3.1-pro': { input: 2, cachedInput: 0.2, output: 12, longContext: { above: 200000, input: 4, cachedInput: 0.4, output: 18 } },
   'gemini-2.5-pro': { input: 1.25, cachedInput: 0.3125, output: 5, longContext: { above: 200000, input: 2.5, cachedInput: 0.625, output: 10 } },

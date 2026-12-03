@@ -298,6 +298,14 @@ Done 2026-11-19 (uncommitted): `ai-chat-panel/media/icon.png` is now white on bl
 
 ## Deferred
 
+### Rough ideas from 2026-12-03
+
+- [x] 2026-12-03: **Send feedback** button in the sidebar (Settings > Sidebar can hide it; command `Clanker: Report a Bug or Request a Feature`). A form for bugs and feature requests with text, screenshots/files and an opt-out diagnostics preview, filed as a GitHub issue under the user's own account: GitHub CLI when it is signed in and there are no files, otherwise the prefilled new-issue page. Your reports lists them with live status; edit and withdraw (close) work through the CLI, else open the issue. GitHub never lets authors delete an issue, so Withdraw closes it as not planned. Why not a bot or Action relay: no public image-upload API, a shipped token leaks, and an anonymous relay would own every issue. Still open: a live run against GitHub (the CLI create/patch path and the `template=` label behaviour are only tested with fakes) and the triage workflow's first real run.
+- [ ] Explore real-time collaboration beyond CliHub. Show collaborators such as Jonas in the sidebar with their avatars. Click an avatar to see what they're working on. Try dragging a skill or file onto their view to send it over Wi-Fi, with a prompt such as “Alex wants to send you a skill” and an option to accept or decline.
+- [ ] Review Jonas's new GitHub issue and record the next steps toward resolving it.
+- [ ] Restore a compact, static sidebar that stays visible without crowding or covering the main view. Keep one project-management button and decide whether it belongs at the top or on the right.
+- [ ] Make Clanker usable without a mouse. Explore a Shortcuts section in Settings where users can discover and rebind actions, and identify gaps in keyboard-only navigation.
+
 Decided on 2026-11-24 after the outside review (see "2026-11-24 outside review" under Ready). These are not forgotten, just not now; don't re-propose them without new information.
 
 ### LOOP-02 and LOOP-03 · Parked until the loop redo
@@ -342,11 +350,15 @@ Per-loop caps for wall-clock time, files touched and "stop on test regression", 
 
 **Done when:** the rewrite's design names its caps and sandbox levels and the run card shows them.
 
-### SERVER-01 · Your own server: the agents keep working with the lid closed (v1 idea, 2026-11-26)
+### SERVER-01 · Your own server: personal cloud & lid-closed continuity (v1 target, updated 2026-12-02)
 
-Idea only, no design yet. Like the vendors' cloud agents (Claude Code on the web, Codex cloud), but on a server the user owns: link it once, switch it on, close the PC, and the agents keep working on the user's projects. **We never host servers**: the user runs a Docker image (or similar) on their own always-on machine (home server, NAS, rented box). When the PC starts again it pulls what the server did, so the git trees are the newest version without a manual step. The phone remote talks to the same server.
+Design exploration only — not being built yet. Like the vendors' cloud agents (Claude Code on the web, Codex cloud), but running on a machine the user owns (e.g., an Unraid home server, NAS, or rented box with more RAM and a real GPU like a GTX 1070). **We never host servers**: the user runs a Docker container/image on their own always-on machine and pairs it with Clanker Controller. Two operating models to weigh for v1:
 
-- [ ] Architecture pass after v0.3: what runs on the server (the `clankerd` core is the natural unit), how the image is linked to the app, how the server signs in to Claude Code, Codex, Antigravity and Copilot, how it reaches git remotes, how project copies sync back (conflicts, dirty trees), security, limits and updates.
+1. **Server-first ("your own cloud" thin client):** Agents, builds, tests, headless browsers, and heavy 2D/3D CAD preview rendering run directly on the user's home server (using its RAM and GPU), while the laptop runs Clanker Controller as a lightweight live UI over Tailscale/WireGuard/tunnel. Closing the laptop lid requires zero handoff and zero file sync; reopening the lid simply reconnects the live stream. Keeps thin/low-RAM/weak-iGPU laptops quiet and cool.
+2. **Local-first with fast lid-close handoff:** Work runs on the laptop while open, hands off to the home server when the lid closes, and auto-syncs back when the laptop wakes. Supports offline laptop work, at the cost of dirty-tree/conflict sync and handoff latency.
+
+- [ ] Architecture pass after v0.3: compare server-first thin-client (similar to VS Code Remote-SSH / `clankerd` over Tailscale) vs. bidirectional handoff sync; decide whether to support server-first first and add offline sync later.
+- [ ] Core design questions: what runs in the container (`clankerd` + CLIs + optional GPU passthrough for headless Playwright/CAD previews), pairing/tunneling (Tailscale/WireGuard/Cloudflare Tunnel), how the server signs in to Claude Code, Codex, Antigravity and Copilot (and keeps OAuth tokens alive), how it accesses git remotes, conflict handling if local-first sync is included, security, limits, and container updates.
 - [ ] Decide whether it needs the Rust core (v0.4) first or can start from the current Node code.
 
 Shown in the proposal deck as slide 12 ("Close the lid. The agents keep working"), marked "not designed yet".
@@ -375,6 +387,33 @@ Parked for the v1 build, not being implemented yet. A switch that lets Clanker C
 
 **Done when:** enabling the lid-closed switch lets queued/running agents finish on a closed laptop with the display off and locked, minimal background CPU/UI overhead, AC/battery guardrails, and automatic return to normal sleep once work completes.
 
+### TELEMETRY-01 · Opt-out harmless product telemetry (v1 feature request, 2026-12-02)
+
+Parked for the v1 build, not being implemented yet. Collect lightweight, non-sensitive usage telemetry for Clanker Controller to guide future improvements, with full transparency into what is collected and a single, prominent opt-out switch in Settings.
+
+- [ ] **Reference schema first:** Before designing or implementing this feature, **ask the user for the telemetry file** that Theo (T3 Code) / the Codex lead released on Twitter/X during the T3 Code telemetry controversy, and use it as the concrete reference for which harmless fields to collect.
+- [ ] **Strict non-sensitive scope:** Collect only harmless product-usage signals (no prompts, chat transcripts, code, file paths, project names, emails, or secrets). Document the exact payload schema publicly so users can inspect everything sent.
+- [ ] **One-click opt-out in Settings:** Add a clear toggle in Chat Settings (separate from the existing CLI provider telemetry switch) to disable Clanker Controller's own telemetry immediately.
+
+**Done when:** harmless telemetry is defined against the user-provided reference file, publicly documented, ships with a verified one-click opt-out switch in Settings, and never transmits sensitive user or project data.
+
+### BENCH-01 · v1 head-to-head workflow benchmark & auto-parallel orchestration (v1 target, 2026-12-02)
+
+Parked for the v1 build, not being implemented yet. Measure—rather than assume—whether Clanker Controller's multi-provider automation (bundling queued prompts, splitting independent subtasks across best-fit providers in parallel git worktrees, and merging/verifying) actually beats sequential single-harness runs (plain Claude Code, plain Codex CLI, etc.) on quality, wall-clock time, token overhead, and effective API value. Also produces honest, reproducible side-by-side demos/reels.
+
+- [ ] **Pipeline prototype:** Combine existing pieces (`ai-chat-panel/lib/queue-compress.js`, `lib/auto-router.js`, `lib/chat-worktree.js`, `lib/bridge-agents.js`) into an automatic bundle → split-by-file-ownership → parallel worktrees → merge-and-verify flow, only parallelizing when subtasks have disjoint file scopes.
+- [ ] **Four benchmark modes.** Compare plain Claude Code, plain Codex CLI, Clanker in single-model sequential mode, and Clanker in Auto mode with bundling, splitting across up to three worktrees, merging, and verification. Match the Claude model and effort in the sequential Clanker control to plain Claude Code to measure the wrapper's overhead.
+- [ ] **Three five-prompt batches.** Start each run from the same Git commit and use the same prompts across modes. Test independent changes across modules, semi-coupled changes that share types or API contracts, and small rapid tweaks where Auto may stay sequential.
+- [ ] **Measurements.** Record automated test pass rate and blind rubric-based diff quality, end-to-end wall-clock time, fresh input/cached input/output tokens, estimated API value in USD (`lib/api-cost.js`) and the share of each provider's five-hour quota used where measurable, plus merge conflict and retry counts.
+- [ ] **Benchmark reel.** Use real runs in a split-screen replay at 20× with elapsed time, API value, and quota visible. Show commits or worktrees, merge and test results, and any quota stop that actually occurs. Include a small-task run where Auto stays sequential if observed. Publish the full results alongside the clips.
+
+**Done when:** a repeatable benchmark script and report show exact numbers (quality, speed, token/USD cost, and overhead) for Clanker Controller vs. plain Claude Code and Codex across independent, coupled, and small workloads.
+
+### CONTEXT-03 · Optional early compaction
+
+- [ ] Compare native harness compaction with opt-in compaction at an estimated 40K–80K tokens or a one-click `/compact` at a natural task boundary. Test both on multi-step tasks and measure task success, fresh and cached input tokens, summary output tokens, and latency. Trigger only between turns so active tool loops can keep using the same prompt prefix.
+- [ ] Try a structured brief that quotes the user's goal and constraints verbatim, records current state, decisions, and next steps, and points to exact file paths and transcript lines. Reuse the cross-vendor handoff's transcript pointers so an agent can reopen details as needed.
+
 ### MAC-01 · macOS and remote workspaces
 
 macOS is untested and WSL, SSH and Dev Containers are unsupported; the extension reads local `~/.codex`, Antigravity's local language server and local hotkeys, so a remote extension host breaks its premise. Estimate if revived: macOS 3-5 days plus a Mac (the Windows and Linux paths are done, the blocker is hardware), remote 1-2 weeks and uncertain. Webview `getUserMedia` for dictation isn't needed while ffmpeg and PulseAudio work, and VS Code webviews don't reliably grant microphone access (not verified here).
@@ -383,13 +422,15 @@ macOS is untested and WSL, SSH and Dev Containers are unsupported; the extension
 
 **Done when:** a go/no-go note names who tests macOS and which remote setups matter.
 
-### ACP-01 · Agent Client Protocol transports
+### ACP-01 · Shared ACP transport and harness presets (v1 target)
 
-Claude and Codex already stream structured events (`codex-app-server.js`, Claude stream-json), so ACP would replace working code for little gain, at 1.5-3 weeks. Open question to settle before any work: whether `claude-agent-acp` and `codex-acp` run on a plain subscription login, which is Clanker's premise. Copilot already uses ACP for model discovery. Gemini or Antigravity is the likeliest place it would help.
+Use Agent Client Protocol (ACP) to add harnesses through one shared transport. Keep the native Claude Code, Codex, Antigravity, Copilot, and Grok drivers and their existing quota, warm-up, and session integrations where supported.
 
-- [ ] After PROVIDER-02 ships, check whether drift in any provider still hurts; only then evaluate ACP for that provider.
+- [ ] Build a generic ACP client over stdio JSON-RPC 2.0 and a lightweight preset registry. Let users add ACP-compatible commands in Settings.
+- [ ] Verify and add presets for OpenCode, Gemini CLI, Cursor Agent, Cline CLI, Goose, Qwen Code, and Kiro CLI. Check each harness's launch command, sign-in or subscription flow, streaming, approvals, cancellation, and session resume where available.
+- [ ] Evaluate thin adapters for non-ACP harnesses. Start with Pi's native JSON-RPC and consider Amp's `--stream-json` if it makes the v1 cut.
 
-**Done when:** a note says which provider (if any) gets an ACP transport, with the subscription-login check done.
+**Done when:** the shared client, v1 presets, and custom entries work through the normal chat flow, with verified capabilities documented per harness.
 
 ### DAEMON-01 · Background daemon with an IDE client
 
@@ -427,7 +468,7 @@ User request recorded 2026-11-16, following Jonas's recommendation. Start with s
 User request recorded 2026-10-22; design before implementation.
 
 - [ ] Define a repository configuration file covering Clanker settings, including filename, format and relationship to existing settings and user storage.
-- [ ] Open a Clanker chat on first installation and start onboarding with the selected model.
+- [x] First opening Clanker offers CLI connections, favorite models, and optional editor and CLI integrations. Startup focus, Explorer sync, built-in editor shortcuts, memory protection, automatic CLI updates, and usage-window warm-ups default off. Existing explicit values still apply.
 - [ ] Give that model the feature list, documentation links and configuration format so it can ask about preferences and generate the configuration.
 - [ ] Provide a feature help section/wiki accessible from Settings or another suitable location, and include it in onboarding context.
 
@@ -447,7 +488,7 @@ Older research, not a started implementation. [Plan](docs/plans/manage-chats-sea
 
 ### ATT-02 Â· Additional preview formats
 
-- [x] Audio/video controls and video thumbnails implemented in composer and bubbles. Real IDE codec/playback validation remains open.
+- [x] Audio/video controls and video thumbnails implemented in composer and bubbles. Validated in a real VS Code 1.147 webview: its ffmpeg has no WebM/MKV demuxer and no AAC decoder, so `lib/video-compat.js` serves a cached H.264/MP3 MP4 for anything it cannot play (WebM, MKV, VP9/HEVC/AV1, AAC sound).
 - [x] AVIF recognized for picked and restored attachments.
 - [x] Image file links open the chat lightbox. SVG previews show transparency, and APNG, BMP and ICO preview in chat and attachments.
 - [x] Read-only Office previews for DOC, DOCX, PPTX, XLS and XLSX open from chat links and attachments. LibreOffice renders page layouts locally. DOCX text and XLSX sheet views also work without it.
@@ -514,6 +555,16 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 
 ## Recently closed / reconciled
 
+- 2026-12-03 · Send feedback: rail button and command open a bug/feature form (text, files, diagnostics preview) that files a GitHub issue as the user, tracks it in Your reports with status, and can edit or close it. Issues carry a hidden marker that `.github/workflows/feedback-triage.yml` turns into `bug`/`enhancement` + `from-app` labels, and that the app uses to find a browser-submitted issue again. [Library](ai-chat-panel/lib/feedback.js) · [Form](ai-chat-panel/media/feedback.js) · [Tests](ai-chat-panel/test/feedback.test.js), [UI](ai-chat-panel/test/feedback-ui.mjs).
+
+- 2026-12-03 · Videos play in the editor: VS Code's bundled ffmpeg cannot open WebM/MKV and plays AAC in MP4 silently, so the host probes each clip and serves a cached MP4 (H.264 copied when possible, MP3 sound); without ffmpeg the player says "Needs ffmpeg". Onboarding gains Step 1 · Setup style: Recommended (all six integrations on, opt out in step 4, with a note on what it changes in VS Code and the system) or Custom (all off, opt in). A return to Custom undoes only what Recommended switched on. [Tests](ai-chat-panel/test/video-compat.test.js) · [Onboarding test](ai-chat-panel/test/cli-setup.mjs).
+
+- 2026-12-03 · Settings > Sidebar lets users toggle optional rail controls and preview the real sidebar in place. Tree, Pop out, and Refresh start off. Project and chat limits moved into the same tab. [Sidebar guide](ai-chat-panel/PROJECTS.md).
+
+- 2026-12-03 · Reviewed the unrendered-event ledger across the five provider adapters. Codex search cards keep source links and Detailed shows MCP startup failures. Claude permission denials, retry status and published changes now appear at their respective detail levels. [Audit](docs/provider-outputs-wiki.md#ledger-review--2026-12-03).
+
+- 2026-12-03 · Dictation uses a separate visual meter with an adaptive noise floor and a faster syllable response. Pauses settle to dots, louder syllables keep more height, and hands-free stop still uses the original speech detector. [Browser test](ai-chat-panel/test/voice-start.mjs).
+- 2026-12-03 · Manual queue Combine supports Auto prompts and keeps each to-do next to its quoted reply. Selected rows use a tint, and their right-click menu stays open through live tool updates. [Browser scenario](ai-chat-panel/test/ui-tester/scenarios.mjs).
 - 2026-12-02 · **Secure Text Transfer** in the composer’s + menu opens a disposable local editor panel and writes an encrypted age file. The recipient keeps their private key outside the agent environment. Plaintext app setup needs a separate credential broker or an age-aware consumer.
 - 2026-12-02 · Updated the Milestone Zero wiki (December 2 changes, Secure Text Transfer, sidebar width, Ctrl+B only) and added two rows to the Atlas Compare matrix. [Wiki check](ai-chat-panel/test/atlas-wiki.mjs), [Compare check](ai-chat-panel/test/atlas-compare.mjs).
 - 2026-12-01 · Settings > Developer > **Reset & repair** (uncommitted; reload the window). **Repair** (`lib/repair.js`, `repairClanker`) removes temp files older than an hour and lock files of dead processes, sets state files that no longer parse aside as `<name>.broken-<time>` (restoring `projects.json.bak` when it is good), does the same for a typo-ridden `clanker-settings.json`, then re-resolves CLI paths, CLI status and models. **Reset…** asks in place, saves the current settings as `clanker-settings.backup-<time>.json` (Import restores it), resets every `aiChatPanel.*` setting including the protected ones, and clears the saved composer pins and queue height. Neither touches chats, projects, accounts or secrets; both offer a window reload. Tests: `repair.test.js`, `repair-ui.mjs`. Host handlers not exercised in a live window. Open: chat snapshots that fail to parse are still left to `ChatStore`'s own recovery, not reported here.

@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -58,6 +58,7 @@
             ]
         },
         "commands": [
+            { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
             {
                 "command": "aiChatPanel.switchGeminiAccount",
@@ -265,13 +266,13 @@
             {
                 "command": "aiChatPanel.dictateToggle",
                 "key": "f9",
-                "when": "!editorTextFocus"
+                "when": "config.aiChatPanel.enableEditorShortcuts && !editorTextFocus"
             },
             {
                 "command": "aiChatPanel.addSelectionToChat",
                 "key": "ctrl+alt+shift+l",
                 "mac": "cmd+alt+shift+l",
-                "when": "editorTextFocus && editorHasSelection"
+                "when": "config.aiChatPanel.enableEditorShortcuts && editorTextFocus && editorHasSelection"
             }
         ],
         "configuration": {
@@ -308,23 +309,41 @@
                     "default": "agent",
                     "markdownDescription": "Who names a new chat. `agent` takes the title the agent wrote itself once its first turn is under way, and falls back to Groq when there is none. `groq` always asks Groq (needs a Groq key in Settings > Routing; without one, chats are named from their first words)."
                 },
+                "aiChatPanel.sidebarControls": {
+                    "type": "array",
+                    "scope": "application",
+                    "items": { "type": "string", "enum": ["popout", "history", "tree", "search", "scheduled", "loops", "refresh", "updates", "detail", "usage", "feedback"] },
+                    "uniqueItems": true,
+                    "default": ["history", "search", "scheduled", "loops", "updates", "detail", "usage", "feedback"],
+                    "markdownDescription": "Optional controls shown in the right sidebar. Customize them live in Chat Settings > Sidebar."
+                },
                 "aiChatPanel.railProjects": {
                     "type": "number",
                     "default": 3,
                     "minimum": 0,
                     "maximum": 50,
-                    "markdownDescription": "How many top-level projects or project folders the sidebar rail shows. Pinned items, the current project, and live work always stay visible. `0` shows every project and folder in the scrollable middle dock. Chat Settings > General has the picker."
+                    "markdownDescription": "How many top-level projects or project folders the sidebar rail shows. Pinned items, the current project, and live work always stay visible. `0` shows every project and folder in the scrollable middle dock. Chat Settings > Sidebar has the picker."
                 },
                 "aiChatPanel.railChats": {
                     "type": "number",
                     "default": 3,
                     "minimum": 0,
                     "maximum": 100,
-                    "markdownDescription": "How many chats each expanded project dropdown shows in the sidebar rail. Pinned, active, and running chats always stay visible. `0` lists every chat in the project. Chat Settings > General has the picker."
+                    "markdownDescription": "How many chats each expanded project dropdown shows in the sidebar rail. Pinned, active, and running chats always stay visible. `0` lists every chat in the project. Chat Settings > Sidebar has the picker."
+                },
+                "aiChatPanel.openChatOnStartup": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Open the Clanker chat in the secondary sidebar when the editor starts."
+                },
+                "aiChatPanel.enableEditorShortcuts": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Enable Clanker's built-in IDE shortcuts for dictation (F9 outside text editors) and adding an editor selection to chat. Commands remain available for custom keybindings."
                 },
                 "aiChatPanel.syncWorkspaceFolders": {
                     "type": "boolean",
-                    "default": true,
+                    "default": false,
                     "markdownDescription": "Keep Clanker Controller's project list and VS Code's Explorer workspace folders in two-way sync (additions, renames, relocations, and removals). Isolated `/worktree open` windows are excluded automatically."
                 },
                 "aiChatPanel.completionSound": {
@@ -358,7 +377,7 @@
                 },
                 "aiChatPanel.oomGuard": {
                     "type": "boolean",
-                    "default": true,
+                    "default": false,
                     "markdownDescription": "Keep VS Code alive and cap memory usage at `aiChatPanel.maxRamPercent` (default 95%). On Linux (no root needed), Clanker sets `OOMPolicy=continue` plus `MemoryHigh`/`MemoryMax`/`MemorySwapMax` on VS Code's systemd unit (`~/.config/systemd/user/app-code-.scope.d/` and `app-code@.service.d/`) and runs spawned CLIs in isolated memory-capped `clanker-agents.slice` scopes so runaway tools are stopped without freezing the desktop. On all platforms, Clanker proactively releases idle CLIs, trims caches, holds new turns back near the ceiling, and stops runaway agent subprocesses if RAM hits the limit."
                 },
                 "aiChatPanel.maxRamPercent": {
@@ -439,7 +458,7 @@
                 },
                 "aiChatPanel.autoUpdateClis": {
                     "type": "boolean",
-                    "default": true,
+                    "default": false,
                     "markdownDescription": "Silently update outdated connected provider CLIs while they have no active work and you have not typed with them for 30 seconds. Other providers can update while you chat. Turn off to use manual updates. Chat Settings > General has the switch."
                 },
                 "aiChatPanel.autoUpdateApps": {
@@ -467,8 +486,8 @@
                 },
                 "aiChatPanel.sessionWarmup": {
                     "type": "boolean",
-                    "default": true,
-                    "markdownDescription": "In the background, send \"respond with 1\" to the cheapest model of each connected CLI whenever its 5-hour usage window isn't running and no prompt is queued for its usage reset, so a window is nearly always already under way when you start. It repeats every 5 hours while the IDE is running. On by default, but only for CLIs signed in with a subscription: a CLI billed per token through an API key is never pinged. Chat Settings > General has the switch."
+                    "default": false,
+                    "markdownDescription": "In the background, send \"respond with 1\" to the cheapest model of each connected CLI whenever its 5-hour usage window isn't running and no prompt is queued for its usage reset, so a window is nearly always already under way when you start. It repeats every 5 hours while the IDE is running. Off by default. When enabled it only runs for CLIs signed in with a subscription: a CLI billed per token through an API key is never pinged. Chat Settings > General has the switch."
                 },
                 "aiChatPanel.droidSounds": {
                     "type": "boolean",

@@ -22,7 +22,7 @@
   // Auto's mark: the Prism, one glass crystal split into the three providers' colours, rotated 90° clockwise
   // to point right like a play button. Each read gets its own ids, as with AGENT_ICONS, so a copy inside a
   // closed menu never leaves another one without its gradients.
-  const AUTO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2.8 2.8 18.4 18.4" class="agent-logo" aria-hidden="true" focusable="false"><defs><clipPath id="auto-prism-clip"><path d="M10.83 5.34 Q12.00 3.30 13.17 5.34 L20.18 17.46 Q21.35 19.50 19.00 19.50 L5.00 19.50 Q2.65 19.50 3.82 17.46 Z"/></clipPath><linearGradient id="auto-prism-left" x1="20%" y1="5%" x2="65%" y2="95%"><stop offset="0%" stop-color="#FFA552"/><stop offset="55%" stop-color="#F25A29"/><stop offset="100%" stop-color="#DE3768"/></linearGradient><linearGradient id="auto-prism-right" x1="25%" y1="5%" x2="88%" y2="92%"><stop offset="0%" stop-color="#B492FF"/><stop offset="52%" stop-color="#7652FA"/><stop offset="100%" stop-color="#453CE0"/></linearGradient><linearGradient id="auto-prism-bot" x1="8%" y1="50%" x2="94%" y2="50%"><stop offset="0%" stop-color="#1FD0E8"/><stop offset="52%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#2563EB"/></linearGradient><radialGradient id="auto-prism-gleam" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.18"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs><g transform="rotate(90 12 12)"><g clip-path="url(#auto-prism-clip)"><path d="M12 2.2L12 14.3L1.5 20.5L1.5 2.2Z" fill="url(#auto-prism-left)"/><path d="M12 2.2L22.5 2.2L22.5 20.5L12 14.3Z" fill="url(#auto-prism-right)"/><path d="M1.5 20.5L12 14.3L22.5 20.5L22.5 22L1.5 22Z" fill="url(#auto-prism-bot)"/><path d="M12 3.3V14.3M12 14.3L2.65 19.5M12 14.3L21.35 19.5" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="0.68" fill="none"/><circle cx="12" cy="14.3" r="3.2" fill="url(#auto-prism-gleam)"/></g></g></svg>';
+  const AUTO_ICON_SVG = window.AUTO_ICON_SVG; // the Auto triangle, defined once in agent-icons.js
   let autoIconCopy = 0;
   const autoIcon = () => { const n = ++autoIconCopy; return AUTO_ICON_SVG.replace(/\bid="([^"]+)"/g, `id="$1-${n}"`).replace(/url\(#([^)]+)\)/g, `url(#$1-${n})`); };
   // Composer model picker: 'auto' plus lib/model-catalog.js (injected by the host).
@@ -1228,6 +1228,7 @@
   window.addEventListener('rail-rename-done', () => renderProjectList());
 
   const topbar = document.querySelector('.topbar');
+  let setSidebarPreview = () => {};
   const railScroll = document.querySelector('.rail-scroll');
   const railEl = railScroll?.closest('.rail') || null;
   let railFocusEl = null;
@@ -1546,6 +1547,7 @@
       let railWidth = RAIL_DEFAULT;
       let railCollapsed = false;
       let preferredWidth = RAIL_DEFAULT;
+      let sidebarPreview = false;
 
       const saveRailSize = () => {
         try { localStorage.setItem(RAIL_STORE_KEY, JSON.stringify({ width: preferredWidth, collapsed: railCollapsed })); } catch { /* ignore */ }
@@ -1565,15 +1567,15 @@
         const clamped = Math.round(Math.min(maxRailWidth(), Math.max(RAIL_MIN, width)));
         if (persist) preferredWidth = Math.round(Math.max(RAIL_MIN, width));
         railWidth = clamped;
-        const effectiveW = railCollapsed ? 0 : railWidth;
+        const effectiveW = railCollapsed ? (sidebarPreview ? RAIL_DEFAULT : 0) : railWidth;
         document.body.style.setProperty('--rail-w', `${effectiveW}px`);
-        document.body.classList.toggle('rail-collapsed', railCollapsed);
+        document.body.classList.toggle('rail-collapsed', effectiveW === 0);
         railEl.classList.toggle('is-wide', effectiveW >= RAIL_LABELS_PX);
         railEl.inert = railCollapsed;
         resizer.setAttribute('aria-valuenow', String(effectiveW));
         resizer.setAttribute('aria-valuemin', '0');
         resizer.setAttribute('aria-valuemax', String(maxRailWidth()));
-        if (!document.body.classList.contains('rail-resizing')) reopenBtn.hidden = !railCollapsed;
+        if (!document.body.classList.contains('rail-resizing')) reopenBtn.hidden = effectiveW > 0;
         if (persist) saveRailSize();
         railDock?.invalidate();
         syncBranchSpines();
@@ -1583,6 +1585,11 @@
 
       loadRailSize();
       applyRailLayout(preferredWidth, railCollapsed);
+      setSidebarPreview = active => {
+        if (sidebarPreview === active) return;
+        sidebarPreview = active;
+        if (railCollapsed) applyRailLayout(preferredWidth, true);
+      };
 
       const startDrag = (event, { fromReopen = false } = {}) => {
         if (event.button !== 0 || !event.isPrimary) return;
@@ -2234,9 +2241,11 @@
       else el.hidden = true;
     });
     document.getElementById('loopsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'loopsModal'));
+    document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'feedbackModal'));
     document.getElementById('treeBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'treeModal'));
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
     modal.el.hidden = false;
+    setSidebarPreview(modal === settingsModal && modal.el.classList.contains('is-sidebar-settings'));
     if (modal === settingsModal) chatSettings.mountModelPicker();
     if (modal === historyModal) renderHistory(historySessions);
     if (modal === projectModal) renderProjectGallery();
@@ -2252,6 +2261,7 @@
     if (el.hidden) return;
     el.querySelector('.history-card input, .history-folder-card input.title-edit, .project-gallery input')?.blur();
     el.hidden = true;
+    if (el === settingsModal.el) setSidebarPreview(false);
     if (el.id === 'historyModal') {
       closeFolderMenu();
       closeFolderCreator();
@@ -2265,6 +2275,7 @@
     if (el.id === 'agentsModal') { agentPane.replaceChildren(); agentLog = null; }
     if (el.id === 'projectsModal') projectModal.body.querySelector('.project-gallery').replaceChildren();
     if (el.id === 'loopsModal') document.getElementById('loopsBtn')?.setAttribute('aria-expanded', 'false');
+    if (el.id === 'feedbackModal') document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', 'false');
     if (el.id === 'treeModal') {
       document.getElementById('treeBtn')?.setAttribute('aria-expanded', 'false');
       vscode.postMessage({ type: 'closeGitTree' });
@@ -2913,6 +2924,16 @@
   const logsModal = createModal('logsModal', 'Logs');
   var logViewer = window.initLogViewer ? window.initLogViewer({ vscode, modal: logsModal }) : null;
   function openLogs(level) { if (!logViewer) return; openModal(logsModal); logViewer.show(level); }
+  let enabledSidebarControls = new Set(window.SIDEBAR_ENABLED || []);
+  function applySidebarControls(enabled) {
+    enabledSidebarControls = new Set(enabled);
+    const rail = document.querySelector('.rail');
+    for (const { id, target } of window.SIDEBAR_CONTROLS || []) {
+      rail?.querySelector(target)?.toggleAttribute('data-rail-disabled', !enabledSidebarControls.has(id));
+    }
+    chatSettings.syncSidebarControls(enabled);
+    railDock?.invalidate();
+  }
   const chatSettings = window.initChatSettings({
     vscode,
     body: settingsModal.body,
@@ -2923,7 +2944,14 @@
       vscode.postMessage({ type: 'requestCliConnections' });
     },
     onOpenLogs: () => openLogs(),
+    onSidebarTab: setSidebarPreview,
+    onSidebarControl: (id, enabled) => {
+      if (enabled) enabledSidebarControls.add(id); else enabledSidebarControls.delete(id);
+      applySidebarControls([...enabledSidebarControls]);
+      vscode.postMessage({ type: 'setSidebarControl', id, enabled });
+    },
   });
+  applySidebarControls([...enabledSidebarControls]);
   window.CLANKER_OPEN_SETTINGS = (tab = 'look', selector = '') => {
     document.querySelector('.image-lightbox .image-lightbox-close')?.click();
     if (settingsModal.el.hidden) openModal(settingsModal);
@@ -2948,6 +2976,12 @@
     vscode.postMessage({ type: 'setCadUpAxis', axis });
   });
   vscode.postMessage({ type: 'requestApiValue' });
+  // ---------- Send feedback: report a bug or request a feature (media/feedback.js, lib/feedback.js) ----------
+  const feedbackModal = createModal('feedbackModal', 'Send feedback');
+  const feedback = window.initFeedback({ vscode, body: feedbackModal.body });
+  const feedbackBtn = document.getElementById('feedbackBtn');
+  function openFeedback(kind) { openModal(feedbackModal); feedback.show(kind); }
+  feedbackBtn?.addEventListener('click', () => { if (toggleModal(feedbackModal)) feedback.show(); });
   const loopsModal = createModal('loopsModal', 'Loops');
   loopsModal.body.classList.add('cs');
   const loopsBtn = document.getElementById('loopsBtn');
@@ -3038,7 +3072,7 @@
     },
     onStartOnboardingChat: () => {
       closeModal(cliSetupModal.el);
-      const guidePrompt = 'Help me finish setting up Clanker Controller for my machine. Walk me through checking my connected CLIs (including GitHub Copilot in `ai-chat-panel/lib/providers/copilot.js` and `docs/adding-a-provider.md`), favorite models, voice dictation, and smart routing.';
+      const guidePrompt = 'Help me finish setting up Clanker Controller for my machine. Walk me through checking my connected CLIs (including GitHub Copilot in `ai-chat-panel/lib/providers/copilot.js` and `docs/adding-a-provider.md`), favorite models, projects, scheduling, voice dictation, and Auto routing. Explain optional editor integration and CLI background settings, and ask before enabling them.';
       promptInput.value = guidePrompt;
       autoGrow();
       renderComposerState();
@@ -3356,6 +3390,7 @@
   }
 
   let closeImageMenu = null;
+  let queueMenuRow = null;
   function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null) {
     const entries = [];
     if (onAnswer) entries.push({ icon: REPLY_ICON, text: 'Answer', action: 'answer', run: onAnswer });
@@ -3372,8 +3407,9 @@
   }
 
   // One small glass menu for every right-click: entries are { icon, text, action, hint?, run }. The first entry has focus.
-  function showContextMenu(x, y, label, entries) {
+  function showContextMenu(x, y, label, entries, queueRow = null) {
     closeImageMenu?.();
+    queueMenuRow = queueRow;
     const menu = document.createElement('div');
     menu.className = 'image-context-menu';
     menu.setAttribute('role', 'menu');
@@ -3422,10 +3458,11 @@
     };
     let scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
-      if (closeImageMenu) window.addEventListener('scroll', onScroll, true);
+      if (closeImageMenu && !queueRow) window.addEventListener('scroll', onScroll, true);
     });
     closeImageMenu = () => {
       closeImageMenu = null;
+      queueMenuRow = null;
       if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
@@ -6511,8 +6548,8 @@
       if (/^\/[a-z][a-z0-9_-]*(\s|$)/i.test(body)) {
         return { ok: false, reason: 'Slash commands cannot be combined.' };
       }
-      if (!t.modelId || t.modelId === 'auto') {
-        return { ok: false, reason: 'Auto-routed prompts cannot be combined — pick a model first.' };
+      if (!t.modelId) {
+        return { ok: false, reason: 'Choose a model or Auto for each prompt first.' };
       }
     }
     const base = chosen[0];
@@ -7173,7 +7210,6 @@
         event.stopPropagation();
         const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
         const idx = rows.indexOf(row);
-        const promptText = String(scheduled ? row.queueEntry.prompt : row.queueEntry.text || '');
         const menuItems = [];
         if (!scheduled && selectedQueueIds.size >= 2 && selectedQueueIds.has(row.queueEntry.id)) {
           const check = clientCombineCheck([...selectedQueueIds]);
@@ -7219,10 +7255,10 @@
           { icon: QUEUE_ICONS.edit, text: 'Edit', action: 'edit', run: () => editQueueRow(row) },
           { icon: QUEUE_ICONS.remove, text: 'Delete', action: 'delete', danger: true, run: () => deleteQueueRow(row, scheduled) },
           { icon: QUEUE_ICONS.send, text: 'Send', action: 'send', run: sendNow },
-          { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(promptText, 'prompt'); } },
+          { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(String((scheduled ? row.queueEntry.prompt : row.queueEntry.text) || ''), 'prompt'); } },
           { icon: MODEL_MENU_ICON, text: 'Change model', action: 'changeModel', run: changeModel },
         );
-        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', menuItems);
+        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', menuItems, row);
       });
     }
     // Keep controls mounted; their handlers always read the latest host snapshot.
@@ -7448,6 +7484,7 @@
     if (queueStrip.hidden !== hidden) queueStrip.hidden = hidden;
     if (queueGrip.hidden !== hidden) queueGrip.hidden = hidden;
     if (queueStrip.dataset.chatId !== (currentChatId || '') || hidden) {
+      if (queueMenuRow) closeImageMenu?.();
       queueStrip.classList.remove('is-sorting', 'is-searching');
       queueSearchOpen = false;
       queueSearchQuery = '';
@@ -7589,6 +7626,7 @@
       }
     });
     for (const row of existing.values()) row.remove();
+    if (queueMenuRow && !queueMenuRow.isConnected) closeImageMenu?.();
     if (!queueStrip.querySelector('.turn-queue-item.is-dragging')) {
       const placed = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
       placed.forEach((item, i) => {
@@ -7928,7 +7966,7 @@
   voiceOverlay.append(...waveBars);
   composerEl.appendChild(voiceOverlay);
   const WAVE_MIN = 3; // px: a resting dot
-  const WAVE_MAX = 28; // px: bar canvas height (speech crests softly below ceiling via tanh)
+  const WAVE_MAX = 34; // px: fits inside the 40px voice row
   const WAVE_DASH = 6; // px: a closed-shutter dash while the microphone opens (the bar lying on its side)
   const WAVE_TURN_MS = 180; // one bar's quarter turn, from horizontal to upright
   const WAVE_STAGGER_MS = 90; // the turn travels gently from the centre to the edges
@@ -7937,8 +7975,8 @@
   const VOICE_MIN_SPEECH_MS = 300; // a cough does not arm the auto-stop
   let micLevel = 0; // latest level, 0..1
   let micLevelAt = 0;
-  let waveLevel = 0; // stage-1 viscous level: gentle onset, cushioned decay
-  let waveCalm = 0; // stage-2 critically damped envelope feeding the slow water ripple and composer rim
+  let waveLevel = 0; // fast syllable envelope
+  let waveCalm = 0; // slower envelope for the mic and composer rim
   let waveFrame = 0;
   let waveRunning = false;
   let waveLiveAt = 0; // when the microphone went live; 0 while it is still opening
@@ -8066,8 +8104,8 @@
   // Real voice energy enters at the centre bar and ripples symmetrically outward; in silence every bar rests flat.
   const WAVE_LEVEL_STEPS = 40; // --mic-level moves in 1/40 steps; a finer change is not visible
   const WAVE_HALF = (WAVE_BARS - 1) / 2;
-  const WAVE_STEP_MS = 48; // fluid, calm ripple propagation per bar (~0.72s centre-to-edge)
-  const WAVE_CALM_TAU = 58; // stage-2 smoothing: liquid S-curve onset without swallowing spoken syllables
+  const WAVE_STEP_MS = 24; // about 0.36 s from centre to edge
+  const WAVE_CALM_TAU = 80;
   const waveHistory = new Float32Array(WAVE_HALF + 3);
   const waveDrawn = new Array(WAVE_BARS).fill(''); // what each bar was last given, so an unchanged bar is not touched
   let waveLastAt = 0;
@@ -8077,9 +8115,8 @@
     waveFrame = requestAnimationFrame(waveStep);
     const dt = waveLastAt ? Math.min(50, Math.max(1, now - waveLastAt)) : 16.67;
     waveLastAt = now;
-    const target = now - micLevelAt < 380 ? micLevel : 0;
-    // Two-stage liquid low-pass filter: crisp enough to catch every syllable, cushioned release so it stays calm.
-    const tau = target > waveLevel ? 52 : 230;
+    const target = now - micLevelAt < 140 ? micLevel : 0;
+    const tau = target > waveLevel ? 22 : 92;
     waveLevel += (target - waveLevel) * (1 - Math.exp(-dt / tau));
     waveCalm += (waveLevel - waveCalm) * (1 - Math.exp(-dt / WAVE_CALM_TAU));
     if (waveLevel < 0.003 && waveCalm < 0.003 && target === 0) { waveLevel = 0; waveCalm = 0; }
@@ -8088,9 +8125,9 @@
     if (steps > 0) {
       waveShiftAcc -= steps;
       for (let k = waveHistory.length - 1; k >= steps; k--) waveHistory[k] = waveHistory[k - steps];
-      for (let k = 0; k < steps; k++) waveHistory[k] = waveCalm;
+      for (let k = 0; k < steps; k++) waveHistory[k] = waveLevel;
     } else {
-      waveHistory[0] = waveCalm;
+      waveHistory[0] = waveLevel;
     }
     const frac = waveShiftAcc;
     const t = now / 1000;
@@ -8101,7 +8138,7 @@
     const live = waveLiveAt ? now - waveLiveAt : -1;
     const glint = ((t * 0.42) % 1.8) - 0.4; // slow, calm shimmer while opening the mic
     const sampleAt = (idx) => {
-      if (idx <= 0) return waveCalm;
+      if (idx <= 0) return waveLevel;
       const clamped = Math.min(waveHistory.length - 1, idx);
       return waveHistory[clamped] * (1 - frac) + waveHistory[clamped - 1] * frac;
     };
@@ -8112,17 +8149,13 @@
       const env = 0.26 + 0.74 * Math.exp(-((x * 1.28) ** 2));
       // Light 3-tap spatial smoothing preserves syllable crests and valleys while keeping the travelling ripple liquid.
       const raw = d === 0
-        ? waveCalm * 0.78 + sampleAt(1) * 0.22
+        ? waveLevel * 0.88 + sampleAt(1) * 0.12
         : sampleAt(d - 1) * 0.14 + sampleAt(d) * 0.72 + sampleAt(d + 1) * 0.14;
       const p = live < 0 ? 0 : Math.min(1, Math.max(0, (live - x * WAVE_STAGGER_MS) / WAVE_TURN_MS));
       const ease = (v) => 1 - (1 - v) ** 3; // ease-out: the shutter glides open, then settles
       const turn = ease(Math.min(1, p / 0.7)); // the turn finishes at full dash length...
       const settle = ease(Math.max(0, (p - 0.55) / 0.45)); // ...then the upright bar relaxes to the meter's height
-      // Whisper-quiet 5.5s idle breathing ripple while silent so the user knows it is attentively listening.
-      const breath = 0.036 * (0.5 + 0.5 * Math.sin(t * 1.15 - d * 0.26)) * env;
-      // Perceptual lift + soft-knee tanh rolloff: normal speech swells generously without flat-topped clipping on peaks.
-      const voice = (raw > 0 ? Math.tanh((raw ** 0.78) * 1.95) : 0) * env * 0.98;
-      const s = Math.min(0.98, voice + breath * (1 - Math.min(1, voice * 2.5)));
+      const s = raw * env;
       const meter = WAVE_MIN + (WAVE_MAX - WAVE_MIN) * s;
       const shut = 0.3 + 0.24 * Math.exp(-((((i / (WAVE_BARS - 1)) - glint) / 0.14) ** 2));
       const scaleY = ((WAVE_DASH + (meter - WAVE_DASH) * settle) / WAVE_MAX).toFixed(4);
@@ -8183,7 +8216,7 @@
       voiceOverlay.hidden = false;
       micLevelAt = 0; micLevel = 0; speechMs = 0; lastSpeechAt = 0; lastVolumeAt = 0; voiceStopSent = false;
       if (starting) { waveLevel = 0; waveCalm = 0; waveLiveAt = 0; waveLastAt = 0; waveShiftAcc = 0; waveHistory.fill(0); waveDrawn.fill(''); waveLevelDrawn = -1; } // the bars may have been cleared since the last recording
-      else if (!waveLiveAt) { waveLiveAt = performance.now(); waveCalm = 0; waveShiftAcc = 0; waveHistory.fill(0); } // the closed dashes open into the live meter from here
+      else if (!waveLiveAt) { waveLiveAt = performance.now(); waveLevel = 0; waveCalm = 0; waveShiftAcc = 0; waveHistory.fill(0); } // the closed dashes open into the live meter from here
       // One loop serves both: opening the microphone and listening are the same animation, one fading into the other.
       if (!REDUCED_MOTION.matches && !waveRunning) { waveRunning = true; waveLastAt = 0; waveFrame = requestAnimationFrame(waveStep); }
     } else {
@@ -12199,7 +12232,9 @@
     if (!officeLayout && !transcodeAudio && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
     return new Promise((resolve) => {
       const requestId = `peek-${++previewSeq}`;
-      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : 15000);
+      // A video the editor cannot play is converted on the host first (WebM/MKV re-encode): give it time.
+      const isVideo = /\.(?:webm|mkv|avi|wmv|flv|mov|mp4|m4v|ogv|3gp)$/i.test(String(file));
+      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : isVideo ? 300000 : 15000);
       previewWaiting.set(requestId, (reply) => {
         clearTimeout(timer);
         if (!reply.error && !officeLayout) { previewCache.set(file, reply); if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value); }
@@ -12208,6 +12243,8 @@
       vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
     });
   }
+  // Composer attachments point at the original file; a clip the editor cannot decode gets the host's playable copy.
+  window.attachmentDocs?.setPlayableResolver?.((file) => loadPreview(file).then((reply) => reply?.uri || null));
   function peek(target, trigger = null) {
     if (!target) return;
     if (target.type === 'url') { vscode.postMessage({ type: 'openUrl', url: target.value }); return; }
@@ -13704,16 +13741,31 @@
     scrollTranscriptToEnd();
   }
 
-  function appendNotice(text) {
+  function appendNotice(text, provider = null) {
     clearEmptyState();
     const note = document.createElement('div');
-    const isSchedule = /when usage resets|scheduled/i.test(text);
+    const isSchedule = !provider && /when usage resets|scheduled/i.test(text);
     note.className = isSchedule ? 'chat-notice is-schedule' : 'chat-notice';
     if (isSchedule) note.insertAdjacentHTML('afterbegin', CLOCK_SVG);
     const label = document.createElement('span');
     label.className = 'chat-notice-text';
     label.textContent = text;
     note.append(label);
+    if (provider) {
+      if (provider.detail) note.dataset.providerDetail = String(provider.detail);
+      if (provider.warning) {
+        note.classList.add('is-provider-warning');
+        note.insertAdjacentHTML('afterbegin', WARN_SVG);
+      }
+      if (provider.url) {
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'provider-notice-link';
+        link.textContent = 'Open change';
+        link.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: provider.url }));
+        note.append(link);
+      }
+    }
     turnHost().appendChild(note);
     scrollTranscriptToEnd();
   }
@@ -13868,6 +13920,7 @@
     const flush = () => { if (anchor) { settleTransientMarkers(anchor.closest('.turn')); collapseTurn(anchor, startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : null); } anchor = null; };
     const storedTool = (message, at) => {
       if (message.event?.type === 'question_required' && message.event.deferred) return appendQuestionCard(message.event);
+      if (message.event?.type === 'provider_notice') return appendNotice(message.event.text, message.event);
       const isTodo = toolKind(message.event?.name) === 'todo';
       if (isTodo && currentTurnEl) {
         for (const prev of currentTurnEl.querySelectorAll(':scope > .tool-todo[open]')) prev.open = false;
@@ -15480,6 +15533,10 @@
         break;
       }
       // Settings changed how many projects and chats the rail lists.
+      case 'sidebarControls': if (Array.isArray(message.value)) applySidebarControls(message.value); break;
+      case 'feedbackState': feedback.state(message); break;
+      case 'feedbackDone': feedback.done(message); break;
+      case 'openFeedback': openFeedback(message.kind); break;
       case 'railLimits': window.RAIL_LIMITS = message.value; renderProjectList(); window.dispatchEvent(new Event('rail-limits')); break;
       case 'cadUpAxis':
         window.CAD_UP_AXIS = message.axis;
@@ -15634,7 +15691,7 @@
         const legacyLevel = legacyEnergy <= 0.0035 ? 0 : Math.min(1, ((legacyEnergy - 0.0035) / 0.0915) ** 0.58);
         const level = Math.max(0, Math.min(1, Number.isFinite(Number(message.level)) ? Number(message.level) : legacyLevel));
         const now = performance.now();
-        micLevel = level;
+        micLevel = Number.isFinite(message.displayLevel) ? Math.max(0, Math.min(1, message.displayLevel)) : level;
         micLevelAt = now;
         // Hands-free end: once real speech has been heard, a pause of VOICE_SILENCE_MS stops and transcribes, like a click would.
         if (level > VOICE_SPEECH) { speechMs += lastVolumeAt ? Math.min(now - lastVolumeAt, 100) : 40; lastSpeechAt = now; }
@@ -15870,6 +15927,10 @@
         appendNotice(message.text || '');
         break;
       }
+      case 'provider_notice': {
+        if (!isCompacting && !message.compacting) appendNotice(message.text, message);
+        break;
+      }
       case 'toast': {
         if (message.text) showToast(String(message.text), { error: message.error === true });
         break;
@@ -16024,7 +16085,7 @@
         }
         break;
       case 'routingMode': setRoutingMode(message.mode, message.connected); break;
-      case 'fleet': chatSettings.fleet(message); receivePermission({ mode: message.services?.permissionMode }); break;
+      case 'fleet': chatSettings.fleet(message); cliSetup.preferences(message.services); receivePermission({ mode: message.services?.permissionMode }); break;
       case 'permission': receivePermission(message); break;
       case 'apiValue': chatSettings.apiValue(message); break;
       case 'voice': chatSettings.voice(message.voice); break;
@@ -16140,7 +16201,7 @@
       case 'cliConnections':
         chatSettings.cliConnections(message);
         cliSetup.update(message);
-        if (message.setupNeeded && !cliSetupSeen) { cliSetupSeen = true; openModal(cliSetupModal); }
+        if (message.setupNeeded && !cliSetupSeen) { cliSetupSeen = true; openModal(cliSetupModal); vscode.postMessage({ type: 'requestFleet' }); }
         break;
       case 'modelPrompts': modelPromptIds = new Set(message.models || []); break;
       // Settings and the picker share discovered names. A restored chat keeps

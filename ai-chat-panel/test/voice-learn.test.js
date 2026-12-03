@@ -75,9 +75,14 @@ test('createMicMeter: stays at 0 on hot-mic room noise and tracks voice dynamics
   for (let i = 0; i < 12; i++) hot(makeChunk(0.14, 500, 0.1));
   const silent = hot(makeChunk(0.14, 500, 0.1));
   assert.equal(silent.level, 0, 'hot-mic silence settles to 0');
+  assert.equal(silent.displayLevel, 0);
   // Speaking clearly above room noise produces strong live levels.
   const spoken = hot(makeChunk(0.55, 650, 0.1));
   assert.ok(spoken.level > 0.5, `hot-mic speech rises clearly (got ${spoken.level})`);
+  const held = Array.from({ length: 60 }, () => hot(makeChunk(0.55, 650, 0.1))).at(-1);
+  const accented = hot(makeChunk(0.83, 650, 0.1));
+  assert.ok(held.displayLevel > 0.35, 'a sustained syllable does not become room noise');
+  assert.ok(accented.displayLevel > held.displayLevel + 0.08 && accented.displayLevel < 1, 'loud accents keep visible headroom');
   // Pausing returns straight to 0.
   const paused = hot(makeChunk(0.14, 500, 0.1));
   assert.equal(paused.level, 0, 'pausing after speech drops back to 0');

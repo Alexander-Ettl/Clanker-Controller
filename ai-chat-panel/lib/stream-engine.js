@@ -260,7 +260,9 @@ function tokenCountsOf(raw) {
       return { fresh: n(u.input_tokens), cachedInput: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens), ...(write1h ? { cacheWrite1h: write1h } : {}), output: outputOf(u) };
     }
     const cached = n(u.cached_input_tokens) || n(u.cache_read_tokens);
-    return { fresh: Math.max(0, inputOf(u) - cached), cachedInput: cached, cacheWrite: 0, output: outputOf(u) + n(u.thinking_tokens) };
+    // Antigravity's input_tokens already leaves its cache reads out; Codex's includes them.
+    const fresh = 'cache_read_tokens' in u ? n(u.input_tokens) : Math.max(0, inputOf(u) - cached);
+    return { fresh, cachedInput: cached, cacheWrite: 0, output: outputOf(u) + n(u.thinking_tokens) };
   };
   if (raw?.type === 'assistant' && raw.message?.usage) return { id: raw.message.id || null, input: inputOf(raw.message.usage), output: outputOf(raw.message.usage), detail: detailOf(raw.message.usage) };
   const final = raw?.type === 'result' || raw?.type === 'turn.completed' ? raw.usage : raw?.event === 'result' ? raw.result?.usage : null;
@@ -356,6 +358,14 @@ function codexDiff(changes, cwd, fileDiff) {
   return capDiff(out.filter(Boolean));
 }
 
+function externalResultUrl(value) {
+  if (typeof value !== 'string' || value.length > 1000) return '';
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && url.href.length <= 1000 ? url.href : '';
+  } catch { return ''; }
+}
+
 /**
  * The CLIs' real stream-json shapes (verified against claude 2.1+, codex exec & app-server, agy, copilot).
  * Returns an event object, an array of event objects (for multi-block messages), null ("known event, nothing to show"),
@@ -368,6 +378,12 @@ function vendorEvent(raw, agent) {
   if (raw?.__appServer) {
     const params = raw.params || {};
     const method = raw.method;
+    if (method === 'mcpServer/startupStatus/updated') {
+      if (params.status !== 'failed') return null;
+      const name = at(params.name).slice(0, 100);
+      const suffix = params.failureReason === 'reauthenticationRequired' ? ' Sign in to the server again.' : ' Check its MCP configuration.';
+      return { type: 'provider_notice', agent, text: `Codex could not start MCP server ${name || '(unnamed)'}.${suffix}`, detail: 4, warning: true };
+    }
     if (method === 'thread/started') return params.thread?.id ? { type: 'session', sessionId: at(params.thread.id), agent } : null;
     if (method === 'item/agentMessage/delta') return at(params.delta) ? { type: 'delta', text: at(params.delta), model: agent, agent } : null;
     if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') return at(params.delta) ? { type: 'thought', text: at(params.delta), agent } : null;
@@ -430,6 +446,22 @@ function vendorEvent(raw, agent) {
       };
     }
     return null;
+  }
+  if (agent === 'claude' && raw?.type === 'system') {
+    if (raw.subtype === 'permission_denied') {
+      const name = at(raw.tool_name).slice(0, 100) || 'a tool';
+      return { type: 'provider_notice', agent, text: `Claude Code denied permission to run ${name}.`, warning: true };
+    }
+    if (raw.subtype === 'api_retry') {
+      const attempt = Number.isInteger(raw.attempt) && raw.attempt > 0 ? raw.attempt : 0;
+      const max = Number.isInteger(raw.max_retries) && raw.max_retries >= attempt ? raw.max_retries : 0;
+      const seconds = Number.isFinite(raw.retry_delay_ms) && raw.retry_delay_ms > 0 ? Math.ceil(raw.retry_delay_ms / 1000) : 0;
+      return { type: 'provider_notice', agent, detail: 5, text: `Claude Code is retrying${seconds ? ` in ${seconds}s` : ''}${attempt ? ` (attempt ${attempt}${max ? ` of ${max}` : ''})` : ''}.` };
+    }
+    if (raw.subtype === 'code_change_published') {
+      const url = externalResultUrl(raw.url);
+      if (url) return { type: 'provider_notice', agent, detail: 4, text: 'Claude Code published a code change.', url };
+    }
   }
   // Claude interactive mode (--permission-prompt-tool stdio): the CLI stops
   // and waits for a control_response. AskUserQuestion arrives the same way.
@@ -580,7 +612,20 @@ function vendorEvent(raw, agent) {
       const start = { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
       if (raw.type === 'item.started') return start;
       if (raw.type !== 'item.completed') return null;
-      const detail = [at(action.url), at(action.pattern) && `Find: ${at(action.pattern)}`].filter(Boolean).join('\n');
+      const links = [];
+      const seen = new Set();
+      if (!isFetch && Array.isArray(item.results)) {
+        for (const result of item.results.slice(0, 40)) {
+          const url = externalResultUrl(result?.url);
+          if (!url || seen.has(url)) continue;
+          seen.add(url);
+          links.push({ title: stripVTControlCharacters(at(result.title)).replace(/\s+/g, ' ').trim().slice(0, 200) || new URL(url).hostname, url });
+          if (links.length === 8) break;
+        }
+      }
+      const detail = links.length
+        ? `Links: ${JSON.stringify(links)}`
+        : [at(action.url), at(action.pattern) && `Find: ${at(action.pattern)}`].filter(Boolean).join('\n');
       return { type: 'tool_end', toolId: start.toolId, ...(command ? { name, command } : {}), output: detail, error: false, diff: '', fallbackStart: start, agent };
     }
     if (item.type === 'mcp_tool_call') {

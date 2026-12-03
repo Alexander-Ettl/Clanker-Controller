@@ -1,0 +1,29 @@
+# Issues sent from the app carry a hidden marker (see ai-chat-panel/lib/feedback.js). People without write access
+# can't set labels themselves, so this adds them: `bug` or `enhancement`, plus `from-app`.
+name: Triage feedback from the app
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label issues sent from Clanker Controller
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.issue.body }}
+          NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ "$BODY" =~ clanker-report:[A-Za-z0-9-]+[[:space:]]+type:(bug|feature) ]]; then
+            kind="${BASH_REMATCH[1]}"
+            label=$([ "$kind" = feature ] && echo enhancement || echo bug)
+            gh label create "$label" --repo "$REPO" >/dev/null 2>&1 || true
+            gh label create from-app --repo "$REPO" --color 1d76db --description "Sent from the Clanker Controller app" >/dev/null 2>&1 || true
+            gh issue edit "$NUMBER" --repo "$REPO" --add-label "$label,from-app"
+          fi

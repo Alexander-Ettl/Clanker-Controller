@@ -16,6 +16,7 @@ const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg|avif|heic)$/i;
 const SKILL_LINE_RE = /^use\s+skill\s+([a-z0-9._:/-]+)\s*$/i;
 const QUOTE_HEADER_RE = /^>\s*\[([^\]]+)\](?:\(([^)]+)\))?\s*$/;
 const BARE_CONTINUE_RE = /^(?:continue|go on|keep going|resume)\.?$/i;
+const QUOTED_TODO_RE = /^(?:please )?(?:add|write)(?: (?:this|it))?(?: down)? (?:as (?:a )?(?:possible )?|(?:in|into|to) (?:the )?)?to-?do[.!]?$/i;
 
 function splitLeadingSkills(text) {
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
@@ -77,14 +78,15 @@ function attachmentPath(entry) {
 }
 
 /** Returns `{ ok: true }` or `{ ok: false, reason }` explaining why a turn cannot be combined. */
-function eligibilityOf(turn) {
+function eligibilityOf(turn, { allowAuto = false } = {}) {
   if (!turn || typeof turn !== 'object') return { ok: false, reason: 'Invalid prompt.' };
   if (turn.scheduled) return { ok: false, reason: 'Scheduled prompts cannot be combined.' };
   if (turn.editing) return { ok: false, reason: 'Finish editing this prompt first.' };
   if (turn.priority || turn.fromLimit) return { ok: false, reason: 'Continuation or retry prompts cannot be combined.' };
   if (turn.pipeline) return { ok: false, reason: 'Architect / pipeline prompts cannot be combined.' };
   const modelId = String(turn.modelId || '').trim();
-  if (!modelId || modelId === 'auto') return { ok: false, reason: 'Auto-routed prompts route per turn and cannot be combined.' };
+  if (!modelId) return { ok: false, reason: 'Choose a model or Auto for each prompt first.' };
+  if (modelId === 'auto' && !allowAuto) return { ok: false, reason: 'Select Auto-routed prompts manually to combine them.' };
   const { body } = splitLeadingSkills(turn.text || '');
   const { body: plain } = splitLeadingQuotes(body);
   if (!plain && !body) return { ok: false, reason: 'Empty prompts cannot be combined.' };
@@ -111,7 +113,7 @@ function quoteSignature(turn) {
   const { body } = splitLeadingSkills(turn?.text || '');
   const { quotes } = splitLeadingQuotes(body);
   if (!quotes.length) return '';
-  return quotes.map((q) => `${q.source}|${q.address}|${q.raw.slice(0, 80)}`).join('||');
+  return quotes.map((q) => q.raw).join('\n\n');
 }
 
 function isCopilotModel(modelId) {
@@ -124,7 +126,7 @@ function checkCombineCompatibility(turns, allQueuedTurns = null) {
     return { ok: false, reason: 'Select at least 2 queued prompts to combine.', warnings: [] };
   }
   for (const turn of turns) {
-    const check = eligibilityOf(turn);
+    const check = eligibilityOf(turn, { allowAuto: true });
     if (!check.ok) return { ok: false, reason: check.reason, warnings: [] };
   }
   const first = turns[0];
@@ -191,18 +193,19 @@ function checkCombineCompatibility(turns, allQueuedTurns = null) {
  */
 function buildCombinedPrompt(turns, { title = '', supersededNotes = [] } = {}) {
   const firstSkills = splitLeadingSkills(turns[0]?.text || '').skills;
-  const quoteSigs = new Set(turns.map(quoteSignature).filter(Boolean));
-  const sharedQuote = quoteSigs.size === 1
-    ? splitLeadingQuotes(splitLeadingSkills(turns.find((t) => quoteSignature(t)).text || '').body).quotes.map((q) => q.raw).join('\n\n')
-    : '';
+  const parsedTurns = turns.map((turn) => splitLeadingQuotes(splitLeadingSkills(turn.text || '').body));
+  const quoteSigs = new Set(turns.map(quoteSignature));
+  const sharedQuote = quoteSigs.size === 1 ? quoteSigs.values().next().value : '';
+  const quotedTodos = turns.length > 1 && quoteSigs.size === turns.length
+    && parsedTurns.every(({ quotes, body }) => quotes.length === 1 && QUOTED_TODO_RE.test(body));
 
   const dedupedAttachments = [];
   const seenAtt = new Set();
   const items = turns.map((turn, idx) => {
     const { body: afterSkills } = splitLeadingSkills(turn.text || '');
-    const parsedQuotes = splitLeadingQuotes(afterSkills);
-    let itemBody = sharedQuote ? parsedQuotes.body : afterSkills;
-    if (!itemBody) itemBody = afterSkills;
+    const { body, quotes } = parsedTurns[idx];
+    const itemQuote = !sharedQuote && quotes.length && body ? quotes.map((quote) => quote.raw).join('\n\n') : '';
+    const itemBody = itemQuote ? `${body}\n\n${itemQuote}` : sharedQuote && body ? body : afterSkills;
     const itemAttNames = [];
     for (const att of turn.files || turn.attachments || []) {
       const p = attachmentPath(att);
@@ -219,9 +222,9 @@ function buildCombinedPrompt(turns, { title = '', supersededNotes = [] } = {}) {
   if (firstSkills.length) prefix.push(firstSkills.map((s) => `use skill ${s}`).join('\n'));
   if (sharedQuote) prefix.push(sharedQuote);
 
-  const heading = title
-    ? `Combined request: ${title} (${turns.length} queued items). Complete every item below and keep them distinct:`
-    : `Combined request (${turns.length} queued items). Complete every item below and keep them distinct:`;
+  const heading = quotedTodos
+    ? `Add these ${turns.length} to-dos, one for each quoted reply below.`
+    : `Combined request${title ? `: ${title}` : ''} (${turns.length} queued items). Complete every item below and keep them distinct:`;
 
   const notesBlock = Array.isArray(supersededNotes) && supersededNotes.length
     ? `\nOverlap notes:\n${supersededNotes.map((n) => `- ${n}`).join('\n')}\n`

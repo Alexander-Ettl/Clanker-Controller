@@ -52,7 +52,7 @@ Scheduled prompts run while the editor is open. To run them with the editor clos
 
 ## Start usage windows early
 
-Subscription limits work in rolling 5-hour windows that begin with your first message. Clanker can start the window for you: every 5 hours it sends "respond with 1" to the cheapest model of each connected CLI, from an empty temporary folder with tools off. It costs a few tokens, and it only touches CLIs signed in with a subscription. A CLI billed per token through an API key is never pinged.
+Subscription limits work in rolling 5-hour windows that begin with your first message. Enable **Start usage windows early** in the Setup guide or Settings to have Clanker start the window for you: every 5 hours it sends "respond with 1" to the cheapest model of each connected CLI, from an empty temporary folder with tools off. It costs a few tokens, and it only touches CLIs signed in with a subscription. A CLI billed per token through an API key is never pinged.
 
 <p align="center">
   <img src="docs/images/settings-windows.png" alt="Settings rows for automatic continue, automatic CLI updates and starting usage windows early, with the last warm-up per provider" width="560">

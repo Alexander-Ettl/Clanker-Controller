@@ -101,6 +101,10 @@ function renderTranscript(chat = {}) {
     let toolNumber = 0;
     const emitTool = (step) => {
       const event = step.event || {};
+      if (event.type === 'provider_notice') {
+        emit(`Provider notice: ${oneLine(event.text, 400)}${event.url ? ` (${event.url})` : ''}\n\n`);
+        return;
+      }
       const status = toolStatus(step);
       toolNumber += 1;
       if (!info.toolLine) info.toolLine = line;

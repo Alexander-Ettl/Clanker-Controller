@@ -288,7 +288,7 @@ function createWorkspaceProjectSync({
         // Same path in both removed and added => folder was renamed or reordered in VS Code.
         if (existing) {
           const nextName = String(folder.name || '').trim();
-          if (nextName && nextName !== existing.name) {
+          if (isEnabled() && nextName && nextName !== existing.name) {
             renamed.push(projects.update(existing.id, { name: nextName }));
           }
         } else if (existsSync(folder.uri.fsPath)) {

@@ -15,7 +15,7 @@ const { ChatStore, scheduledChatHeld } = require('./chat-store.js');
 const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.js');
 const { ProjectRegistry } = require('./projects.js');
 const { RunnerLock } = require('./runner-lock.js');
-const { recordToolEnd, quotaAvailable } = require('./turn-record.js');
+const { recordProviderNotice, recordToolEnd, quotaAvailable } = require('./turn-record.js');
 const { modelOption, quotaFor, defaultModel, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js');
 const providers = require('./providers');
 const { promptFor, permissionFor, resolveSystemPrompt, appendInstructions } = require('../media/model-prompts.js');
@@ -60,6 +60,8 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock }) {
         if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
         chat.messages.push({ role: 'tool', event, offset: reply.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
         chatStore.save(chat);
+      } else if (event.type === 'provider_notice') {
+        if (recordProviderNotice(chat, event, reply)) chatStore.checkpoint(chat);
       } else if (event.type === 'tool_end') {
         recordToolEnd(chat, event);
         chatStore.save(chat);

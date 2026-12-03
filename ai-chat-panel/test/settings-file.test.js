@@ -45,6 +45,15 @@ test('validate names the key and the reason, and applies nothing on a mistake', 
   assert.deepEqual(validate('{"$schema":"x","_help":"y","aiChatPanel.detailLevel":4,"aiChatPanel.oomGuard":null}', schema).values, { 'aiChatPanel.detailLevel': 4, 'aiChatPanel.oomGuard': null });
 });
 
+test('sidebar controls accept an empty selection and reject unknown or repeated controls', () => {
+  const check = value => validate(JSON.stringify({ 'aiChatPanel.sidebarControls': value }), schema);
+  assert.equal(check([]).ok, true);
+  assert.equal(check(['tree', 'popout']).ok, true);
+  assert.match(check(['settings']).errors[0], /item 1 must be one of/);
+  assert.match(check(['tree', 'tree']).errors[0], /unique items/);
+  assert.ok(jsonSchema(schema).properties['aiChatPanel.sidebarControls'].items.enum.includes('search'));
+});
+
 test('start writes the whole current configuration plus a schema for the editor', () => {
   const f = fixture();
   try {
@@ -52,7 +61,8 @@ test('start writes the whole current configuration plus a schema for the editor'
     f.settings.start();
     const file = JSON.parse(fs.readFileSync(f.file, 'utf8'));
     assert.equal(file['aiChatPanel.detailLevel'], 4);
-    assert.equal(file['aiChatPanel.oomGuard'], true);
+    assert.equal(file['aiChatPanel.oomGuard'], false);
+    assert.deepEqual(file['aiChatPanel.sidebarControls'], schema['aiChatPanel.sidebarControls'].default);
     assert.equal(file.$schema, './clanker-settings.schema.json');
     assert.ok(fs.existsSync(path.join(f.dir, 'clanker-settings.schema.json')));
   } finally { f.cleanup(); }
@@ -68,7 +78,7 @@ test('saving the file changes the live setting, and a partial edit is enough', a
     assert.equal(f.live['aiChatPanel.timeFormat'], '12h');
     assert.deepEqual(f.results.at(-1).applied.sort(), ['aiChatPanel.detailLevel', 'aiChatPanel.timeFormat']);
     // The partial file is filled out again, with the same values.
-    assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.oomGuard'], true);
+    assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.oomGuard'], false);
   } finally { f.cleanup(); }
 });
 

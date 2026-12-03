@@ -13,4 +13,6 @@ test('the in-editor dictation key is contributed, registered, and leaves F9 in t
   const binding = pkg.contributes.keybindings.find((k) => k.command === 'aiChatPanel.dictateToggle');
   assert.equal(binding?.key, 'f9');
   assert.match(binding.when, /!editorTextFocus/, 'F9 stays Toggle Breakpoint while typing in an editor');
+  assert.match(binding.when, /config\.aiChatPanel\.enableEditorShortcuts/);
+  assert.equal(pkg.contributes.configuration.properties['aiChatPanel.enableEditorShortcuts'].default, false);
 });

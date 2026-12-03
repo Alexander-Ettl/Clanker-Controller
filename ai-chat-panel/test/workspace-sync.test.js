@@ -253,10 +253,16 @@ test('isolated /worktree open windows neither import into projects nor pull all 
   assert.equal(f.calls.length, 0);
 });
 
-test('disabling syncWorkspaceFolders skips auto-sync while force: true still works for manual command', (t) => {
+test('disabling syncWorkspaceFolders preserves project names and still allows manual sync', async (t) => {
   const f = makeFixture(t, { enabled: false });
   const a = f.mkDir('A');
-  f.projects.add('Alpha', a);
+  const project = f.projects.add('Alpha', a);
+
+  await f.sync.handleWorkspaceChange({
+    removed: [{ uri: { fsPath: a }, name: 'Alpha' }],
+    added: [{ uri: { fsPath: a }, name: 'Editor label' }],
+  });
+  assert.equal(f.projects.get(project.id).name, 'Alpha');
 
   assert.equal(f.sync.syncToWorkspace().skipped, true);
   assert.equal(f.calls.length, 0);

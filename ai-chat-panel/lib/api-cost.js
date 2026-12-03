@@ -17,6 +17,56 @@ const PER = 1e6;
 // turns matched against its session logs (2026-11-15). Applied to the figures saved before turns were priced from tokens.
 const CLI_FIGURE_FACTOR = 0.56;
 
+const USAGE_KEYS = ['fresh', 'cachedInput', 'cacheWrite', 'output'];
+const num = (x) => (Number.isFinite(x) && x > 0 ? x : 0);
+
+/**
+ * Antigravity's `result` usage is the running total of the whole conversation, not of the turn (it climbs from reply to
+ * reply and falls back when a new conversation starts). A turn's own usage is the rise since the previous reply, or the
+ * whole figure when something fell. Summing the totals instead priced every earlier call again on every turn.
+ */
+function usageRise(prev, cur) {
+  if (typeof cur === 'number') return typeof prev === 'number' && cur >= prev ? cur - prev : cur;
+  if (!cur || typeof cur !== 'object') return cur;
+  if (!prev || typeof prev !== 'object' || USAGE_KEYS.some((key) => num(cur[key]) < num(prev[key]))) return cur;
+  return Object.fromEntries(USAGE_KEYS.map((key) => [key, num(cur[key]) - num(prev[key])]));
+}
+
+/** Replies saved before the fresh part was kept have fresh 0; their token count (fresh input + output) gives it back. */
+function withFresh(usage, tokens) {
+  if (!usage || usage.fresh > 0 || !(tokens > 0)) return usage;
+  return { ...usage, fresh: Math.max(0, tokens - num(usage.output)) };
+}
+
+/** Turns one running total into per-turn figures, remembering the previous reply of the conversation. */
+function agyRiser() {
+  let prevUsage = null;
+  let prevTokens = null;
+  return (usage, tokens) => {
+    if (usage) {
+      const total = withFresh(usage, tokens);
+      const rise = usageRise(prevUsage, total);
+      prevUsage = total;
+      return rise;
+    }
+    const rise = usageRise(prevTokens, tokens);
+    prevTokens = tokens;
+    return rise;
+  };
+}
+
+/** The turn's own usage for `current` (a reply in `messages` carrying the running total `usage` / `tokens`). */
+function agyTurnUsage(messages, current, usage, tokens) {
+  const rise = agyRiser();
+  for (const entry of messages || []) {
+    if (entry === current) break;
+    if (entry?.role !== 'assistant' || (entry.agent || 'gemini') !== 'gemini') continue;
+    const t = Number.isFinite(entry.tokens) ? entry.tokens : entry.totalTokens;
+    if (entry.usage || t > 0) rise(entry.usage, t);
+  }
+  return rise(usage, tokens);
+}
+
 /** The id a price table knows: lower case, without the CLI's effort or variant suffix ("gemini-3.8-flash-high"). */
 function normalizeModel(model) {
   let id = String(model || '').trim().toLowerCase().replace(/\s+/g, '-');
@@ -111,7 +161,7 @@ function turnCost({ model, reportedUsd, usage, live, now }) {
   return null;
 }
 
-const LEDGER_VERSION = 5; // bump when pricing changes: the saved ledger is rebuilt from the chats on the next start
+const LEDGER_VERSION = 6; // bump when pricing changes: the saved ledger is rebuilt from the chats on the next start
 const emptyLedger = (now) => ({ v: LEDGER_VERSION, since: new Date(now).toISOString(), totalUsd: 0, turns: 0, unpriced: 0, byAgent: {}, byMonth: {} });
 
 /** The ledger after one more turn (a new object). `usd` null: the turn could not be priced. */
@@ -133,13 +183,20 @@ function addTurn(ledger, { agent, usd }, now = Date.now()) {
 function chatTurns(chat, live = {}, now = Date.now()) {
   const turns = [];
   let prevClaude = 0;
+  const agyRise = agyRiser();
   for (const entry of chat?.messages || []) {
     if (entry?.role !== 'assistant') continue;
     const agent = entry.agent || chat?.agent || 'claude';
     const at = Date.parse(entry.at || chat?.updatedAt) || now;
     let usd = null;
     const tokens = Number.isFinite(entry.tokens) ? entry.tokens : entry.totalTokens;
-    if (Number.isFinite(entry.apiCost?.usd) && entry.apiCost.usd > 0) {
+    if (agent === 'gemini' && (entry.usage || tokens > 0)) {
+      // Saved figures priced the running total as if it were this turn's: always price the rise.
+      const rise = agyRise(entry.usage, tokens);
+      if (!rise || (typeof rise === 'object' ? USAGE_KEYS.every((key) => !num(rise[key])) : !(rise > 0))) continue; // a repeated total: nothing new ran
+      const model = entry.apiCost?.model || entry.model || entry.modelLabel || entry.modelId || chat?.modelId;
+      usd = turnCost({ model, usage: rise, live, now: at })?.usd ?? null;
+    } else if (Number.isFinite(entry.apiCost?.usd) && entry.apiCost.usd > 0) {
       usd = entry.apiCost.usd * (entry.apiCost.source === 'reported' ? CLI_FIGURE_FACTOR : 1);
     } else if (agent === 'claude' && Number.isFinite(entry.costUsd) && entry.costUsd > 0) {
       usd = (entry.costUsd >= prevClaude ? entry.costUsd - prevClaude : entry.costUsd) * CLI_FIGURE_FACTOR;
@@ -232,4 +289,4 @@ class CostMeter {
   }
 }
 
-module.exports = { LEDGER_VERSION, FEED_URL, normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter };
+module.exports = { LEDGER_VERSION, FEED_URL, normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyTurnUsage, usageRise };

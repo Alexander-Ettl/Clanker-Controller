@@ -8,6 +8,14 @@ const { stopTarget } = require('../media/tool-format.js');
 
 const STOP_TOOL = /^(?:task_?stop|kill_?(?:shell|bash))$/i;
 
+function recordProviderNotice(chat, event, reply) {
+  const previous = chat.messages.findLast(entry => entry.role === 'user' ||
+    (entry.event?.type === event.type && entry.event.agent === event.agent && entry.event.text === event.text && entry.event.url === event.url));
+  if (previous?.event?.type === event.type) return false;
+  chat.messages.push({ role: 'tool', event, offset: reply?.text.length, done: true });
+  return true;
+}
+
 /** Marks a recorded tool step finished and keeps its (capped) output, diff and duration. */
 function recordToolEnd(chat, event) {
   if (!event.toolId) return;
@@ -40,4 +48,4 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
     : typeof quota?.remaining === 'number' && quota.remaining > 0;
 }
 
-module.exports = { recordToolEnd, quotaAvailable };
+module.exports = { recordProviderNotice, recordToolEnd, quotaAvailable };

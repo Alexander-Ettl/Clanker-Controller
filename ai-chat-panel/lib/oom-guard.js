@@ -258,7 +258,6 @@ class OomGuard {
   start() {
     if (this.timer || this.memTimer) return;
     if (this.supported) {
-      this.probeScope();
       this.tick();
       this.timer = setInterval(() => this.tick(), this.intervalMs);
       this.timer.unref?.();
@@ -350,6 +349,7 @@ class OomGuard {
     if (!this.supported) return;
     if (!this.enabled()) { this.restore(); return; }
     try {
+      this.probeScope();
       const key = `${this.ramLimitPercent()}`;
       if (this.dropInsKey !== key) { this.dropInsKey = key; this.ensureDropIns(); }
       const procs = listProcesses(this.fs);

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, LEDGER_VERSION } = require('../lib/api-cost.js');
+const { normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyTurnUsage, usageRise, LEDGER_VERSION } = require('../lib/api-cost.js');
 const { formatUsd, formatRange } = require('../media/api-value.js');
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -171,4 +171,29 @@ test('chatCost: a saved figure counts only when it is from the current pricing',
   const messages = [{ role: 'assistant', agent: 'claude', costUsd: 10 }];
   close(chatCost({ messages, apiCostUsd: 99 }, {}, OCT), 5.6);
   close(chatCost({ messages, apiCostUsd: 99, apiCostV: LEDGER_VERSION }, {}, OCT), 99);
+});
+
+test('Antigravity: a reply carries the conversation\'s running total, so a turn is priced on its rise', () => {
+  const total = (cachedInput, output, fresh = 0) => ({ fresh, cachedInput, cacheWrite: 0, output });
+  assert.deepEqual(usageRise(total(10 * M, 1 * M, 2 * M), total(15 * M, 1.5 * M, 3 * M)), total(5 * M, 0.5 * M, 1 * M));
+  assert.deepEqual(usageRise(total(15 * M, 1 * M), total(2 * M, 0.1 * M)), total(2 * M, 0.1 * M), 'a new conversation starts from zero');
+  assert.equal(usageRise(100, 250), 150);
+  assert.equal(usageRise(250, 100), 100);
+  const chat = { agent: 'gemini', messages: [
+    { role: 'user', text: 'a' },
+    { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', usage: total(10 * M, 1 * M), at: '2026-12-01T10:00:00Z' },
+    { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', usage: total(12 * M, 1.2 * M), at: '2026-12-01T10:05:00Z' },
+    { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', usage: total(12 * M, 1.2 * M), at: '2026-12-01T10:06:00Z' },
+  ] };
+  const turns = chatTurns(chat, {}, Date.parse('2026-12-02T00:00:00Z'));
+  assert.equal(turns.length, 2, 'a repeated total adds no turn');
+  close(turns[0].usd, 10 * 0.15 + 1 * 15);
+  close(turns[1].usd, 2 * 0.15 + 0.2 * 15);
+  close(chatTotal(chat, {}, Date.parse('2026-12-02T00:00:00Z')), 10 * 0.15 + 15 + 2 * 0.15 + 3);
+  // The live path prices the same rise from the messages before the reply.
+  const current = { role: 'assistant', agent: 'gemini', usage: total(14 * M, 1.4 * M) };
+  assert.deepEqual(agyTurnUsage([...chat.messages, current], current, current.usage, 0), total(2 * M, 0.2 * M));
+  // Replies saved before the fresh part was kept get it back from their token count.
+  const old = { agent: 'gemini', messages: [{ role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', usage: total(0, 1 * M), tokens: 5 * M }] };
+  close(chatTotal(old, {}, OCT), 4 * 3 + 15);
 });

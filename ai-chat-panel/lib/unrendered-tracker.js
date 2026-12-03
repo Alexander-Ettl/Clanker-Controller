@@ -19,11 +19,11 @@ const MAX_KEYS = 12;
 const MAX_DEPTH = 3;
 
 const BENIGN_CLAUDE = new Set(['ping', 'keep_alive', 'stream_event', 'rate_limit_event', 'control_response']);
-const BENIGN_CLAUDE_SYSTEM = new Set(['', 'init', 'hook_started', 'hook_progress', 'hook_response', 'files_persisted', 'status', 'compact_boundary', 'bridge_state']);
+const BENIGN_CLAUDE_SYSTEM = new Set(['', 'init', 'hook_started', 'hook_progress', 'hook_response', 'files_persisted', 'status', 'compact_boundary', 'bridge_state', 'thinking_tokens']);
 const BENIGN_CODEX_TYPES = new Set(['thread.started', 'turn.started']);
 const BENIGN_CODEX_METHODS = new Set([
   'thread/started', 'thread/status/changed', 'thread/tokenUsage/updated', 'thread/compacted', 'thread/name/updated',
-  'turn/started', 'turn/diff/updated',
+  'turn/started', 'turn/diff/updated', 'turn/moderationMetadata', 'thread/readState/changed',
   'item/reasoning/summaryPartAdded', 'item/fileChange/outputDelta', 'item/mcpToolCall/progress',
 ]);
 const BENIGN_CODEX_ITEMS = new Set(['agent_message', 'agentMessage', 'reasoning', 'contextCompaction', 'userMessage', 'user_message', 'enteredReviewMode', 'exitedReviewMode']);
@@ -188,6 +188,7 @@ function inspect(agent, raw, normalized) {
     if (raw.__appServer) {
       const method = String(raw.method || '');
       if (!method || BENIGN_CODEX_METHODS.has(method) || method.startsWith('account/')) return null;
+      if (method === 'mcpServer/startupStatus/updated' && ['starting', 'ready', 'cancelled'].includes(raw.params?.status)) return null;
       if (method === 'item/started' || method === 'item/completed') {
         const itemType = String(raw.params?.item?.type || 'unknown');
         if (BENIGN_CODEX_ITEMS.has(itemType)) return null;
