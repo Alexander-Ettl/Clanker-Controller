@@ -667,6 +667,16 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-logo path[fi
   overflow-x: auto;
   overflow-y: hidden;
 }
+.agents-launch-label {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 4px 8px;
+  color: var(--text-secondary);
+  font: 600 11px/1.3 var(--font-text);
+  border-inline-start: 1px solid rgb(var(--ink) / 0.13);
+}
 .agents-tab {
   flex: 0 0 auto;
   max-width: 210px;
@@ -866,11 +876,20 @@ body.vscode-light .agents-task-group .agents-task {
     overflow-y: auto;
     min-height: 0;
   }
+  #agentsModal .agents-launch-label {
+    padding: 7px 10px 4px;
+    border-inline-start: 0;
+    border-top: 1px solid rgb(var(--ink) / 0.10);
+    margin-top: 6px;
+  }
+  #agentsModal .agents-launch-label:first-child { border-top: 0; margin-top: 0; }
   #agentsModal .agents-tab {
     width: 100%;
     max-width: none;
     padding: 9px 10px;
   }
+  #agentsModal .agents-tab.is-launch-member { padding-inline-start: 18px; }
+  #agentsModal .agents-tab.is-launch-last { margin-bottom: 6px; }
   #agentsModal .agents-pane {
     padding: 0 0 0 24px;
   }
@@ -2496,7 +2515,7 @@ body.vscode-high-contrast-light .empty-mark .clanker-rig { --cg-fill-a: #fff; --
   animation: msg-liquid-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, :has(.msg-actions :focus-visible)) {
+html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock, :has(.msg-actions :focus-visible)) {
   background-image: var(--bubble-dock-image);
 }
 
@@ -3054,7 +3073,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, :has(.msg-acti
   transition: opacity 0.14s var(--eo-ease), transform 0.3s cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 
-html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, :has(.msg-actions :focus-visible)) .msg-actions {
+html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock, :has(.msg-actions :focus-visible)) .msg-actions {
   opacity: 1;
   pointer-events: auto;
   transform: none;
@@ -5129,6 +5148,28 @@ body.vscode-light .live-preview-card {
 
 .composer > .voice-overlay { grid-area: text; }
 .voice-overlay[hidden] { display: none; }
+.voice-status { display: none; }
+.voice-overlay.has-voice-status { mask-image: none; -webkit-mask-image: none; }
+.voice-overlay.has-voice-status .waveform-bar,
+.composer.is-voice > .voice-overlay.has-voice-status::before,
+.composer.is-voice > .voice-overlay.has-voice-status::after { display: none; }
+.voice-overlay.has-voice-status .voice-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+  font: 500 13px/1.3 var(--font-text);
+}
+.voice-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--text-secondary);
+}
+.voice-status[data-signal]::before { color: var(--accent); background: currentColor; }
+
 .composer.is-voice > .voice-overlay { opacity: 1; }
 .composer.is-voice:not(.is-voice-processing):not(.has-voice-row) > #promptInput { opacity: 0; }
 
@@ -5153,11 +5194,11 @@ body.vscode-light .live-preview-card {
 .waveform-bar {
   flex: none;
   width: 2.5px;
-  height: 28px;
+  height: 34px;
   border-radius: 999px;
   background: var(--text-primary);
   opacity: 0.22;
-  transform: scaleY(0.1071);
+  transform: scaleY(0.0882);
   transform-origin: center center;
   will-change: transform, opacity;
   transition: transform 0.36s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.28s var(--eo-ease);
@@ -5167,7 +5208,7 @@ body.vscode-light .live-preview-card {
 .composer.is-voice:not(.is-voice-processing) .waveform-bar { transition: none; }
 
 .composer.is-voice-processing .waveform-bar {
-  transform: scaleY(0.1429);
+  transform: scaleY(0.1176);
   opacity: 0;
   transition-delay: 0s, 0.12s;
 }
@@ -5253,8 +5294,8 @@ body.vscode-light .live-preview-card {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .waveform-bar { transform: scaleY(0.3929); opacity: 0.6; }
-  .composer.is-voice-starting .waveform-bar { opacity: 0.34; transform: rotate(90deg) scaleY(0.2143); } /* shut dashes until live */
+  .waveform-bar { transform: scaleY(0.3235); opacity: 0.6; }
+  .composer.is-voice-starting .waveform-bar { opacity: 0.34; transform: rotate(90deg) scaleY(0.1765); } /* shut dashes until live */
   .composer.is-voice-processing:not(.is-polishing) > .voice-overlay::before,
   .composer.is-voice-processing:not(.is-polishing) > .voice-overlay[data-row]::after { animation: none; transition: none; }
 }
@@ -5304,6 +5345,8 @@ body[data-detail-level='1'] .unrendered-flag { display: none !important; }
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .chat-notice.is-schedule.is-settled { display: none; }
 /* A model handoff shows only at detail level 4 and up, live or settled. */
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .model-handoff-divider { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) [data-provider-detail],
+body[data-detail-level='4'] [data-provider-detail='5'] { display: none; }
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .compact-divider.is-auto { display: none !important; }
 body:is([data-detail-level='1'], [data-detail-level='2']) .compact-divider.is-manual { display: none !important; }
 
@@ -6835,10 +6878,11 @@ body.vscode-light .media-vol-pop {
   height: 30px;
   border-radius: 8px;
   cursor: crosshair;
-  touch-action: none;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
   overflow: hidden;
 }
+.media-wave-wrap:has(.media-seek:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .media-wave-canvas {
   display: block;
   width: 100%;
@@ -7703,6 +7747,19 @@ body.vscode-light .question-other {
   flex-shrink: 0;
   color: color-mix(in srgb, var(--fg-cyan) 78%, var(--text-secondary));
 }
+.chat-notice.is-provider-warning svg { color: var(--fg-amber, var(--accent)); }
+.provider-notice-link {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vscode-textLink-foreground, var(--accent));
+  font: inherit;
+  text-decoration: underline;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.provider-notice-link:focus-visible { outline: 2px solid var(--accent); }
 .chat-notice.is-schedule {
   border-color: color-mix(in srgb, var(--fg-cyan) 22%, rgb(var(--ink) / 0.09));
   background:
@@ -8445,7 +8502,7 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
   align-items: center;
   gap: 3px;
 }
-.turn-queue-select-bar[hidden] { display: none; }
+.turn-queue-select-bar[hidden], .turn-queue-select-bar > [hidden] { display: none; }
 .turn-queue-select-bar .qc-combine-btn {
   height: 24px;
   padding: 0 11px;
@@ -8640,7 +8697,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-item:not(.turn-qu
 @container queued-turn (max-width: 340px) {
   .turn-queue-item .turn-queue-files { gap: 6px; }
 }
-/* Send is the only control on the row and always shows, in the last column, to the right of the model. */
+/* Prompt actions and Send are grouped at the end of the row. */
 .turn-queue-item .turn-queue-actions {
   grid-area: 1 / 5;
   display: inline-flex;
@@ -8684,6 +8741,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-item:not(.turn-qu
 @container queued-turn (max-width: 390px) {
   .turn-queue-item .turn-queue-files-word { display: none; }
   .turn-queue-item .model-pill { min-width: 0; }
+  .turn-queue-item:has(.turn-queue-attach-part:nth-child(3)) .model-pill-label { max-width: 42px; }
+  .turn-queue-item:has(.turn-queue-attach-part:nth-child(3)) .turn-queue-when:has(.turn-queue-clock) .turn-queue-when-text { display: none; }
 }
 @container queued-turn (max-width: 270px) {
   .turn-queue-item .turn-queue-when-text { display: none; }
@@ -9432,9 +9491,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-anchor-menu {
   .project-anchor-pill, .project-anchor-chev, .project-anchor-menu { animation: none; transition: none; }
 }
 
-/* ---------- Queue combine: selection rail, review sheet, follow-through ---------- */
-/* Selection is one connected accent rail beside the chosen rows, not a blue fill on every row: neighbours that are
-   selected together read as one group, and the rows keep their glass surface. */
+/* ---------- Queue combine: selection, review sheet, follow-through ---------- */
 .turn-queue-strip .turn-queue-item.is-selected:not(.turn-queue-skeleton),
 .turn-queue-strip .turn-queue-item.is-selected:not(.turn-queue-skeleton):is(:hover, :focus-within) {
   background: color-mix(in srgb, var(--accent) 8%, rgb(255 255 255 / 0.06));
@@ -9443,19 +9500,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-strip .turn-queue
 body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-strip .turn-queue-item.is-selected:not(.turn-queue-skeleton):is(:hover, :focus-within) {
   background: color-mix(in srgb, var(--accent) 9%, rgb(255 255 255 / 0.82));
 }
-.turn-queue-strip .turn-queue-item.is-selected:not(.turn-queue-skeleton)::before {
-  content: '';
-  display: block;
-  position: absolute;
-  left: 0;
-  top: 13px;
-  bottom: 13px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-}
-.turn-queue-strip .turn-queue-item.is-selected + .turn-queue-item.is-selected:not(.turn-queue-skeleton)::before { top: -5px; }
-.turn-queue-strip .turn-queue-item.is-selected:has(+ .turn-queue-item.is-selected):not(.turn-queue-skeleton)::before { bottom: -5px; }
 .turn-queue-strip .turn-queue-item.is-selected .turn-queue-num {
   color: var(--accent);
   font-weight: 700;
@@ -9468,7 +9512,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-strip .turn-queue
   pointer-events: none;
   transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s var(--eo-ease);
 }
-.turn-queue-strip .turn-queue-item.is-selected.is-dragging:not(.turn-queue-skeleton)::before { display: none; }
 .turn-queue-strip.is-sorting .turn-queue-item.is-dragging.is-drag-stack {
   box-shadow:
     0 10px 28px rgb(0 0 0 / calc(0.35 * var(--shadow-k))),
@@ -9862,4 +9905,126 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-strip .turn-queue
 @media (prefers-reduced-motion: reduce) {
   .qc-spinner { animation: none; }
   .qc-switch input, .qc-switch input::after, .qc-sources > summary::before, .qc-apply-btn { transition: none; }
+}
+
+/* Global low-cost rendering. An important layer takes precedence over component effects, including inline styles.
+   A single near-instant CSS cycle preserves animation/transition-end handlers that settle interface state. */
+@layer reduced-effects {
+  :root[data-reduced-effects],
+  :root[data-reduced-effects] *,
+  :root[data-reduced-effects] *::before,
+  :root[data-reduced-effects] *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    filter: none !important;
+  }
+  :root[data-reduced-effects] body {
+    --eo-surface: var(--eo-surface-solid) !important;
+    --eo-surface-raised: var(--eo-surface-solid) !important;
+  }
+  :root[data-reduced-effects] :is(.fs-modal-sheet, .model-menu, .compose-row > .composer, .compose-row > .island-bud) {
+    background-color: var(--eo-surface-solid) !important;
+    background-image: none !important;
+  }
+}
+
+.queue-prompt-preview {
+  position: fixed;
+  z-index: 48;
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 13px;
+  border: 1px solid var(--eo-border);
+  border-radius: 12px;
+  background: var(--popup-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-modal);
+  font: 13px/1.5 var(--font-text);
+  overflow-wrap: anywhere;
+}
+.queue-prompt-preview[hidden] { display: none; }
+.queue-prompt-preview > :first-child { margin-block-start: 0; }
+.queue-prompt-preview > :last-child { margin-block-end: 0; }
+.turn-queue-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* The stage owns the space. Decoding the image or video only changes its pixels. */
+.chat-image-card[data-preview-slot] .chat-image-stage {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  aspect-ratio: var(--preview-ratio, 1.5);
+  min-height: 0;
+  max-height: 300px;
+}
+.chat-image-card[data-preview-slot] .chat-image-stage > :is(img, .chat-image-skeleton) {
+  height: 100%;
+  max-height: none;
+}
+.chat-image-card[data-preview-slot].is-svg.is-loading .chat-image-stage { padding: 12px; }
+
+.chat-media-card.is-video :is(.media-skel-stage, .chat-video-stage) {
+  aspect-ratio: 16 / 9;
+  min-height: 0;
+  max-height: 290px;
+}
+.chat-media-card.is-video .chat-video-stage video { position: absolute; inset: 0; height: 100%; }
+.chat-media-card.is-video :is(.media-skel-controls, .media-controls) { min-height: 37px; }
+
+.chat-media-card.is-table :is(.media-skel-table, .chat-table-peek) {
+  height: 150px;
+  overflow: auto;
+}
+
+.chat-media-head .media-skel-dot,
+.chat-pdf-info + .media-skel-actions .media-skel-dot { width: 22px; height: 22px; }
+.media-skel-stage.is-cad { max-height: calc(100vh - 250px); }
+
+.image-context-menu {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.image-context-item { flex: none; }
+.turn-queue-item .is-more {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+.turn-queue-strip { touch-action: pan-y pinch-zoom; }
+.transcript:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+#shortcutsModal { align-items: center; justify-content: center; }
+#shortcutsModal .fs-modal-sheet { max-width: 520px; max-height: 100%; }
+.keyboard-shortcut-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.keyboard-shortcut-action:is(:hover, :focus-visible) { background: rgb(var(--ink) / 0.08); }
+.keyboard-shortcut-action kbd { color: var(--text-secondary); white-space: nowrap; }
+.keyboard-hints { margin: 12px 0; }
+
+@media (any-pointer: coarse) {
+  .image-context-item { min-height: 44px; }
+  .turn-queue-item .turn-queue-actions .turn-queue-btn.is-icon { min-width: 32px; min-height: 32px; }
+  .keyboard-shortcut-action { min-height: 44px; }
 }

@@ -1,6 +1,7 @@
 // Real-page check: while a start waits on the model list, usage, a CLI update or memory, the pending pill itself
 // switches from "Thinking" to "Getting ready" with the stage detail and elapsed clock instead of adding a second banner.
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
@@ -33,6 +34,26 @@ try {
   assert.equal(now.connected, true);
   assert.equal(now.waiting, false);
   assert.equal(now.label, 'Thinking', 'normal running state reads Thinking');
+
+  const thinking = page.locator('.msg-pending');
+  const ring = () => thinking.locator('.pending-orb').evaluate(orb => {
+    const style = getComputedStyle(orb, '::before');
+    return { name: style.animationName, duration: style.animationDuration, iterations: style.animationIterationCount, angle: style.transform };
+  });
+  await send({ type: 'reducedEffects', enabled: true });
+  const spinning = await ring();
+  assert.equal(spinning.name, 'pending-spin');
+  assert.equal(spinning.duration, '2.4s');
+  assert.equal(spinning.iterations, 'infinite');
+  await page.waitForTimeout(100);
+  assert.notEqual((await ring()).angle, spinning.angle, 'the ring visibly advances in Reduced Visual Effects');
+  assert.equal(await thinking.locator('.pending-orb').evaluate(orb => getComputedStyle(orb, '::after').animationIterationCount), '1');
+  await mkdir('out/ui-review/start-waiting', { recursive: true });
+  await thinking.screenshot({ path: 'out/ui-review/start-waiting/thinking-reduced-effects.png' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal((await ring()).name, 'none', 'the system preference still disables the rotation');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await send({ type: 'reducedEffects', enabled: false });
 
   await send({ type: 'startWaiting', chatId: 'wait-a', stage: 'update', label: 'Updating Claude Code…', since: Date.now() - 5000 });
   await page.waitForTimeout(200);
@@ -83,6 +104,42 @@ try {
   await page.waitForTimeout(200);
   now = await state();
   assert.equal(now.connected, false, 'an idle switched chat does not inherit the wait');
+
+  // Scheduled-only queues can check quota before a turn exists. The status survives changes in detail level.
+  await send({ type: 'turnQueue', chatId: 'wait-b', turns: [], paused: false });
+  await send({ type: 'startWaiting', source: 'scheduler', chatId: 'wait-b', stage: 'usage', label: 'Checking usage…', since: Date.now() - 1500 });
+  const pill = page.locator('.msg-pending');
+  for (const level of [1, 2, 3, 4, 5]) {
+    await send({ type: 'detailLevel', level });
+    assert.equal(await pill.isVisible(), true, `scheduled checks are visible at detail level ${level}`);
+    assert.equal(await pill.locator('.pending-detail').textContent(), 'Checking usage…');
+  }
+  await page.setViewportSize({ width: 420, height: 640 });
+  await send({ type: 'detailLevel', level: 3 });
+  await send({ type: 'reducedEffects', enabled: true });
+  await mkdir('out/ui-review/start-waiting', { recursive: true });
+  await pill.screenshot({ path: 'out/ui-review/start-waiting/scheduled-usage.png' });
+  await send({ type: 'startWaiting', chatId: 'wait-b', stage: 'memory', label: 'Waiting for free memory…' });
+  await send({ type: 'startWaiting', source: 'scheduler', chatId: 'wait-b', stage: null });
+  await page.waitForTimeout(250);
+  assert.equal((await state()).detail, 'Waiting for free memory…', 'scheduler completion leaves a turn check visible');
+  await send({ type: 'startWaiting', chatId: 'wait-b', stage: null });
+  await pill.waitFor({ state: 'detached' });
+
+  const messages = Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `Earlier message ${i}.` }));
+  await send({ type: 'chatLoaded', chat: { id: 'wait-c', messages } });
+  await send({ type: 'turnQueue', chatId: 'wait-c', turns: [{ id: 'queued', text: 'Queued while reading history', attachments: [] }], paused: false });
+  const heading = page.locator('.turn-queue-head > span').first();
+  await heading.waitFor({ state: 'visible' });
+  await page.waitForTimeout(300);
+  await page.locator('#transcript').evaluate(el => {
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event('scroll'));
+  });
+  await send({ type: 'startWaiting', source: 'scheduler', chatId: 'wait-c', stage: 'usage', label: 'Checking usage…' });
+  assert.equal(await heading.textContent(), 'Checking usage…', 'queue heading carries the status while reading older messages');
+  await send({ type: 'startWaiting', source: 'scheduler', chatId: 'wait-c', stage: null });
+  await page.waitForFunction(() => document.querySelector('.turn-queue-head > span')?.textContent.includes('queued'));
   assert.deepEqual(problems, [], 'no page errors');
   console.log('start-waiting ok');
 } finally { await browser.close(); }

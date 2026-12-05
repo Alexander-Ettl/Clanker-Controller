@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { discoverSkills, parseSkillFrontmatter, resolveAttachedSkillNotes } = require('../lib/skills-catalog.js');
+const { discoverSkills, parseSkillFrontmatter, resolveAttachedSkillNotes, skillWatchDirs } = require('../lib/skills-catalog.js');
 
 function writeSkill(root, name, content) {
   const dir = path.join(root, name);
@@ -255,6 +255,34 @@ test('discoverSkills scans enabled Claude and Codex plugins and skips disabled/u
     assert.ok(feaForCodex.includes(path.join(claudePluginDir, 'skills', 'fea', 'SKILL.md')));
     // - Normal prompt without skill chip -> empty string.
     assert.equal(resolveAttachedSkillNotes('Just a normal prompt', 'gemini', { home, env: {}, bundledDir: path.join(tmp, 'empty') }), '');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('discoverSkills parses replaces/aliases frontmatter and skillWatchDirs resolves symlinked pinned skill targets', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-skills-watch-'));
+  try {
+    const home = path.join(tmp, 'home');
+    const synced = path.join(tmp, 'synced');
+    const targetFile = writeSkill(synced, '2d-visual-design', [
+      '---',
+      'name: 2d-visual-design',
+      'description: Functional 2D layouts.',
+      'replaces: [web-frontend-design]',
+      '---',
+    ].join('\n'));
+    const agentsDir = path.join(home, '.agents', 'skills');
+    fs.mkdirSync(agentsDir, { recursive: true });
+    fs.symlinkSync(path.join(synced, '2d-visual-design'), path.join(agentsDir, '2d-visual-design'), 'dir');
+
+    const { skills } = discoverSkills({ home, env: {}, bundledDir: path.join(tmp, 'empty') });
+    assert.deepEqual(skills[0].replaces, ['web-frontend-design']);
+
+    const dirs = skillWatchDirs({ home, env: {}, bundledDir: path.join(tmp, 'empty'), pinnedFiles: [skills[0].file] });
+    assert.ok(dirs.includes(path.resolve(agentsDir)), 'watches user skill root');
+    assert.ok(dirs.includes(fs.realpathSync(path.dirname(targetFile))), 'watches pinned skill real folder');
+    assert.ok(dirs.includes(fs.realpathSync(synced)), 'watches parent of symlinked skill target');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

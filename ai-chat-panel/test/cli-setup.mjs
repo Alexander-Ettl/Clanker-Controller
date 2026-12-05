@@ -21,7 +21,8 @@ const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionU
 const html = host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
-  const page = await browser.newPage({ viewport: { width: 480, height: 900 } });
+  const width = Number(process.env.CLANKER_GUIDE_WIDTH) || 480;
+  const page = await browser.newPage({ viewport: { width, height: width < 400 ? 650 : 900 }, reducedMotion: width < 400 ? 'reduce' : 'no-preference' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route(`${origin}/**`, route => {
@@ -31,10 +32,14 @@ try {
     if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
     return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(theme => {
+    if (theme) document.addEventListener('DOMContentLoaded', () => {
+      document.body.classList.remove('vscode-dark');
+      document.body.classList.add(theme);
+    }, { once: true });
     window.sent = [];
     window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); }, getState: () => ({}), setState() {} });
-  });
+  }, process.env.CLANKER_GUIDE_THEME);
   await page.goto(origin);
   await page.locator('#stopBtn').waitFor({ state: 'attached' });
   const send = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
@@ -48,7 +53,44 @@ try {
   await send(initial);
   const setup = page.locator('#cliSetupModal');
   await setup.waitFor({ state: 'visible' });
-  await page.waitForFunction(() => document.querySelector('.cs-setup-mark img').naturalWidth > 0);
+  assert.equal(await setup.locator('.fs-modal-sheet').evaluate(node => getComputedStyle(node).backgroundColor),
+    await setup.evaluate(node => {
+      const sample = document.createElement('span');
+      node.append(sample);
+      sample.style.backgroundColor = 'var(--popup-surface)';
+      const color = getComputedStyle(sample).backgroundColor;
+      sample.remove();
+      return color;
+    }), 'the guide uses a solid surface in both themes');
+  const capture = async name => {
+    if (!process.argv[2]) return;
+    await setup.locator('.fs-modal-sheet').screenshot({ path: path.join(process.argv[2], name), animations: 'disabled' });
+  };
+  await setup.locator('.cs-guide-mascot .clanker-rig').waitFor();
+  await page.evaluate(() => { window.sent.length = 0; });
+  assert.equal(await setup.getByRole('heading', { name: 'Hey, I’m Clanker.' }).evaluate(node => document.activeElement === node), true);
+  assert.equal(await setup.locator('.cs-guide-tool details').getAttribute('open'), '');
+  assert.equal(await setup.locator('.cs-guide-copy strong').textContent(), 'one line');
+  assert.equal(await setup.locator('.cs-guide-tool .tool-peek').count(), 0, 'the practice file cannot be opened in the workspace');
+  await setup.locator('.cs-guide-tool .tv-row').first().waitFor();
+  assert.equal(await setup.locator('.cs-guide-tool .tv-row').count(), 2);
+  assert.equal(await setup.locator('.cs-guide-tool').evaluate(node =>
+    node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= node.closest('.cs-setup').getBoundingClientRect().right),
+  true, 'the diff stays in the guide');
+  await capture('guide-welcome.png');
+  await setup.locator('.cs-guide-tool summary').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await setup.locator('.cs-guide-tool details').getAttribute('open'), null);
+  await page.keyboard.press('Space');
+  assert.equal(await setup.locator('.cs-guide-tool details').getAttribute('open'), '');
+  await setup.getByRole('button', { name: 'Undo example edit' }).click();
+  assert.equal(await setup.locator('.cs-guide-tool').isVisible(), false);
+  assert.equal(await setup.getByRole('status', { name: '' }).filter({ hasText: 'Example edit undone.' }).isVisible(), true);
+  await setup.getByRole('button', { name: 'Show edit again' }).click();
+  assert.equal(await setup.locator('.cs-guide-tool').isVisible(), true);
+  assert.deepEqual(await page.evaluate(() => window.sent.filter(({ type }) => !['windowActive', 'clientLog'].includes(type))), [],
+    'practice sends no model, workspace or setup actions');
+  await setup.getByRole('button', { name: 'Go to setup' }).click();
   // Step 1: setup style. Recommended is preselected but nothing changes until Continue.
   const mode = setup.getByRole('radiogroup', { name: 'Setup style' });
   const recommended = mode.getByRole('radio', { name: /Recommended/ });
@@ -73,6 +115,7 @@ try {
   assert.equal(await setup.locator('.cs-provider').count(), 5);
   assert.equal(await setup.locator('[data-agent="copilot"] .cs-title').innerText(), 'GitHub Copilot');
   assert.equal(await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).isDisabled(), true);
+  await setup.getByText('More setup options', { exact: true }).click();
   await setup.getByRole('button', { name: 'Set up all', exact: true }).click();
   assert.equal(await page.evaluate(() => window.sent.some(message => message.type === 'connectAllClis')), true);
   await setup.locator('[data-agent="codex"]').getByRole('button', { name: 'Sign in / Sign up' }).click();
@@ -81,7 +124,7 @@ try {
   const connected = { ...initial, providers: { ...initial.providers, codex: { enabled: true, installed: true, auth: 'connected' } } };
   await send(connected);
   assert.equal(await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).isEnabled(), true);
-  assert.match(await setup.locator('[data-role="setupProgress"]').innerText(), /1 of 5 CLIs ready/);
+  assert.match(await setup.locator('[data-role="setupProgress"]').innerText(), /1 of 5 assistants ready/);
   await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
   assert.equal(await setup.locator('[data-role="setupModels"]').isVisible(), true);
   assert.equal(await page.evaluate(() => window.sent.some(message => message.type === 'completeCliSetup')), false, 'Step 1 does not finish onboarding');
@@ -89,6 +132,26 @@ try {
   assert.equal(await setup.locator('[data-role="setupProviders"]').isVisible(), true);
   await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
   await setup.getByRole('button', { name: 'Next: optional settings' }).click();
+  const auxiliaryModels = setup.locator('[data-role="setupAuxiliaryModels"]');
+  await send({ type: 'fleet', models: [], services: { localTextModel: '', groqTextModel: 'openai/gpt-oss-120b', routing: {
+    config: require('../lib/routing').config({}), models: [], reset: Date.now(), connected: {},
+  } } });
+  assert.equal(await auxiliaryModels.locator('[data-role="groqAccount"] summary').isVisible(), true);
+  assert.equal(await auxiliaryModels.locator('[data-role="cloudflareAccount"] summary').isVisible(), true);
+  await auxiliaryModels.getByText('Local models', { exact: true }).click();
+  await auxiliaryModels.getByLabel('Ollama model').selectOption('qwen3.8:27b');
+  await auxiliaryModels.getByRole('button', { name: 'Use local text and voice' }).click();
+  assert.deepEqual(await page.evaluate(() => window.sent.filter(message => message.type === 'setLocalTextModel').at(-1)),
+    { type: 'setLocalTextModel', model: 'qwen3.8:27b', localVoice: true });
+  await send({ type: 'localTextModelResult', model: 'qwen3.8:27b', error: 'Start Ollama and download the selected model, then try again.' });
+  assert.match(await auxiliaryModels.getByRole('status').filter({ hasText: 'Start Ollama' }).innerText(), /Start Ollama/);
+  await auxiliaryModels.getByRole('button', { name: 'Use local text and voice' }).click();
+  await send({ type: 'localTextModelResult', model: 'qwen3.8:27b' });
+  await send({ type: 'voice', voice: { groq: { today: { calls: 0 }, limits: {} }, provider: 'local', localModel: 'small', localStt: { ready: false } } });
+  assert.equal(await auxiliaryModels.getByLabel('Groq text model').isDisabled(), true);
+  await auxiliaryModels.getByRole('button', { name: 'Install Whisper' }).click();
+  assert.deepEqual(await page.evaluate(() => window.sent.find(message => message.type === 'installLocalStt')), { type: 'installLocalStt', model: 'small' });
+  if (process.argv[2]) await auxiliaryModels.screenshot({ path: path.join(process.argv[2], 'auxiliary-models.png'), animations: 'disabled' });
   const choices = setup.getByRole('switch');
   assert.equal(await choices.count(), 6);
   assert.deepEqual(await choices.evaluateAll(items => items.map(item => item.getAttribute('aria-checked'))), Array(6).fill('false'));
@@ -108,6 +171,7 @@ try {
   await send({ ...connected, setupNeeded: false });
   const settings = page.locator('#settingsModal');
   await settings.waitFor({ state: 'visible' });
+  assert.equal(await settings.getByText('Local models', { exact: true }).isVisible(), true, 'setup returns the same controls to Settings');
   const codex = settings.locator('[data-role="providers"] [data-agent="codex"]');
   assert.equal(await codex.locator('.cs-state').innerText() !== 'Sign in', true);
   await codex.getByRole('button', { name: 'Remove Codex', exact: true }).click(); // the trash can asks first
@@ -125,6 +189,7 @@ try {
   assert.equal(await setup.isVisible(), false, 'updates never reopen a completed welcome');
   await settings.getByRole('button', { name: 'Setup guide', exact: true }).click();
   await setup.waitFor({ state: 'visible' });
+  await setup.getByRole('button', { name: 'Go to setup' }).click();
   // Recommended switches on what is off (sync and warm-up already are), and a return to Custom undoes only those.
   await send({ type: 'fleet', models: [], clis: {}, services: { syncWorkspaceFolders: true, sessionWarmup: { enabled: true } } });
   await page.evaluate(() => { window.sent.length = 0; });

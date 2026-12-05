@@ -4,6 +4,7 @@
 // original is never overwritten and every CLI hears which regions the user pointed at (attachmentPrompt calls
 // markupPrompt for each attachment).
 const fs = require('node:fs');
+const { cleanReview, reviewPrompt } = require('./pdf-review');
 
 const SUFFIX = '.markup.json';
 const MAX_ITEMS = 400, MAX_POINTS = 2000, MAX_TEXT = 600, MAX_GROUPS = 12;
@@ -71,6 +72,7 @@ function cleanMarkup(raw) {
   const sketch = raw?.sketch === true;
   const cad = cleanCad(raw?.cad);
   const canvas = cleanCanvas(raw?.canvas, width, height);
+  const review = cleanReview(raw?.review);
   const items = [];
   for (const item of Array.isArray(raw.items) ? raw.items.slice(0, MAX_ITEMS) : []) {
     if (!KINDS.has(item?.kind)) continue;
@@ -84,7 +86,7 @@ function cleanMarkup(raw) {
       if (points.length) items.push({ kind: item.kind, color, size, points });
     }
   }
-  return { version: 1, width, height, ...(sketch ? { sketch: true } : {}), ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), items };
+  return { version: 1, width, height, ...(sketch ? { sketch: true } : {}), ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), ...(review.length ? { review } : {}), items };
 }
 
 function readMarkup(file) {
@@ -179,6 +181,7 @@ function describeRegions(markup) {
 /** The note added to the prompt for one attached file; empty when the file has no markup. */
 function markupPrompt(file) {
   const markup = readMarkup(file);
+  if (markup?.review?.length) return `Review of ${markup.original}:\n${reviewPrompt(markup.review)}`;
   if (!markup?.items.length && !markup?.cad) return '';
   const lines = describeRegions(markup);
   if (markup.cad) {

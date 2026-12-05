@@ -106,3 +106,16 @@ test('a quota-reset task waits for the reset moment it was scheduled against, ev
   assert.equal(isDue(waiting, Date.parse(later) + 1), true, 'due once the reset has passed');
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('a scheduled title survives reload and is discarded when the prompt changes', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-scheduled-title-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const queue = new SchedulerQueue({ workspaceDir: root });
+  const task = await queue.enqueue({ model: 'codex', prompt: 'Review the original draft', promptTitle: 'Draft review', dispatchTrigger: 'quota-reset' });
+  const reopened = new SchedulerQueue({ workspaceDir: root });
+  assert.equal((await reopened.getQueue())[0].promptTitle, 'Draft review');
+  await reopened.saveDraft(task.id, { text: task.prompt }, [], false);
+  assert.equal((await reopened.getQueue())[0].promptTitle, 'Draft review');
+  await reopened.editPrompt(task.id, 'Review the revised draft');
+  assert.equal((await reopened.getQueue())[0].promptTitle, undefined);
+});

@@ -1,35 +1,4 @@
-// The target tokens follow v1-ui.html. The v0.2 swatches show the chat stylesheet's fallback palette.
-const COLOR_TOKENS = [
-  ['--bg', 'Canvas background', '#0f1014', '#f4f2ec'],
-  ['--surface-card', 'Raised card, command drawer', '#13151c', '#f7f5f0'],
-  ['--surface-card-hover', 'Card hover surface', '#191c26', '#ffffff'],
-  ['--surface-pop', 'Popover, frosted pill', 'rgba(20, 22, 29, 0.96)', 'rgba(252, 251, 248, 0.96)'],
-  ['--surface-user', 'User prompt bubble', 'rgba(255, 255, 255, 0.048)', 'rgba(11, 11, 12, 0.055)'],
-  ['--surface-code', 'Inline code', 'rgba(255, 255, 255, 0.068)', 'rgba(11, 11, 12, 0.065)'],
-  ['--ink', 'Primary text, active icons', '#ecebe7', '#16161a'],
-  ['--ink-body', 'Assistant prose body', '#d9d8d2', '#2c2c30'],
-  ['--ink-soft', 'Secondary labels, rail icons', '#9c9b94', '#5f5e5a'],
-  ['--mute', 'Timestamps, hints, counts', '#6d6c67', '#8a8882'],
-  ['--hairline', 'Divider, row rule', 'rgba(255, 255, 255, 0.075)', 'rgba(11, 11, 12, 0.08)'],
-  ['--hairline-strong', 'Card border, focus rule', 'rgba(255, 255, 255, 0.14)', 'rgba(11, 11, 12, 0.14)'],
-  ['--claude', 'Claude, primary focus', '#ffa66b', '#d96436'],
-  ['--codex', 'Codex accent', '#8f84ff', '#6254e8'],
-  ['--gemini', 'Antigravity and Gemini', '#3ea8ec', '#1d7ed6'],
-  ['--amber', 'Warning accent', '#f0a24b', '#c96a12'],
-  ['--ok', 'Live agent, passing check', '#3fcf8e', '#18864b'],
-  ['--bad', 'Failed command, error text', '#ff7a60', '#c93b22'],
-];
-
-const TYPE_SCALE = [
-  { name: 'Sheet heading', role: 'Modal and sheet titles', css: '600 14.5px Inter', style: 'font:600 14.5px var(--sans);letter-spacing:-0.01em', sample: 'Settings' },
-  { name: 'Composer', role: 'Prompt textarea', css: '400 14.5px/1.45 Inter', style: 'font:400 14.5px/1.45 var(--sans)', sample: 'Ask anything, @ to mention, / for actions' },
-  { name: 'Body', role: 'Assistant replies', css: '400 14px/1.6 Inter', style: 'font:400 14px/1.6 var(--sans)', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
-  { name: 'Label', role: 'Buttons, model picker, headings', css: '600 13px/1.3 Inter', style: 'font:600 13px/1.3 var(--sans)', sample: 'Claude Sonnet High · Ran 15 commands' },
-  { name: 'Secondary', role: 'Queue details, timestamps', css: '400 12px/1.45 Inter', style: 'font:400 12px/1.45 var(--sans);color:var(--ink-soft)', sample: '4 queued · sends after this turn · 343k / 1.0M context' },
-  { name: 'Command', role: 'Shell commands, file paths, code', css: '400 11.5px/1.5 JetBrains Mono', style: 'font:400 11.5px/1.5 var(--mono)', sample: 'npm test -- sync/backoff-45s --reporter=verbose' },
-  { name: 'Rail figure', role: 'Usage ring percentages', css: '600 10px/1 JetBrains Mono', style: 'font:600 10px/1 var(--mono);letter-spacing:0.04em', sample: '44% · 71%  |  57m  |  CTRL+F' },
-];
-
+// Design tokens and specimens for the Atlas style guide, plus the competitor matrix. Colors and type come from ai-chat-panel/media/style.css.
 const svgWrap = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const UI_ICONS = [
   ['new-chat', svgWrap('<path d="M8 3.2v9.6M3.2 8h9.6"/>')],
@@ -76,7 +45,7 @@ const PROJECT_ICONS = [
 ];
 
 
-const V02_COLOR_TOKENS = [
+const COLOR_TOKENS = [
   ['--chat-bg', 'Panel background', '#111216', '#eef0f3'],
   ['--eo-surface', 'Frosted glass surface', 'rgba(20, 21, 26, 0.88)', 'rgba(255, 255, 255, 0.86)'],
   ['--eo-surface-solid', 'Opaque modal / sheet base', '#1c1e24', '#ffffff'],
@@ -103,7 +72,7 @@ const V02_COLOR_TOKENS = [
   ['--kind-plugin', 'Plugin action pin and menu key', '#f2b955', '#b06d0d'],
 ];
 
-const V02_TYPE_SCALE = [
+const TYPE_SCALE = [
   { name: 'Modal title', role: 'Settings & manager headings', css: '600 15px SF Pro / Inter', style: 'font:600 15px -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;letter-spacing:-0.01em', sample: 'Settings' },
   { name: 'Composer', role: 'Dynamic Island prompt box', css: '400 13.5px/1.45 SF Pro / Inter', style: 'font:400 13.5px/1.45 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Ask anything, @ to mention, / for actions' },
   { name: 'Reply body', role: 'Assistant markdown prose', css: '400 13.5px/1.62 SF Pro / Inter', style: 'font:400 13.5px/1.62 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
@@ -113,14 +82,14 @@ const V02_TYPE_SCALE = [
   { name: 'Rail figure', role: 'Usage rings & detail level', css: '700 10px/1 SF Mono / Inter', style: 'font:700 10px/1 ui-monospace,"SF Mono",Consolas,monospace;letter-spacing:0.03em', sample: '79% · 100%  |  L3  |  4h 12m' },
 ];
 
-const STYLE_SYSTEM_DIFF = [
-  ['Surface language', 'Layered Liquid Glass (backdrop blur, specular sheen, charcoal rims, drop shadows)', 'Ink/Paper transcript and sheets, with glass on the composer and popovers'],
-  ['Primary accent', 'Apple system blue (#0a84ff / #0a7aff) + vibrant provider colors', 'Warm terracotta (#ffa66b / #d96436) + softened pastel provider accents'],
-  ['Corner radius', '8px, 12px and 16px base tokens, 100px pill token, 20px modal sheet', '14px sheets and compact corners on transcript controls'],
-  ['Motion curve', 'Spring-like cubic-bezier(0.16, 1, 0.3, 1)', 'Balanced cubic-bezier(0.22, 1, 0.36, 1)'],
-  ['Typography', 'System SF Pro Text + SF Mono / Cascadia Code (13.5px body)', 'Inter + JetBrains Mono (14px body, tabular figures)'],
-  ['Composer', 'Dynamic Island with attached menus and a two-ended taskbar of pinned tools and skills', 'Ink/Paper dock with a shared placement for the model, permissions, timer and queue controls'],
-  ['Information density', 'Glass cards & status pills for steps, handoffs, notices, and launcher', 'Prose-first transcript, single-line folded steps, live-only transient pills'],
+const STYLE_SYSTEM = [
+  ['Surface language', 'Layered Liquid Glass: backdrop blur, specular sheen, charcoal rims and soft shadows. Reduce visual effects swaps in solid surfaces.'],
+  ['Primary accent', 'System blue (#0a84ff dark, #0a7aff light) for focus and sliders, plus one color per provider.'],
+  ['Corner radius', '8px, 12px and 16px base tokens, a 100px pill token and 20px modal sheets.'],
+  ['Motion curve', 'Spring-like cubic-bezier(0.16, 1, 0.3, 1). Reduced-motion settings turn tab gliding and pane slides off.'],
+  ['Typography', 'System SF Pro Text and SF Mono / Cascadia Code, 13.5px body.'],
+  ['Composer', 'Dynamic Island with attached menus and a two-ended taskbar of pinned tools and skills.'],
+  ['Information density', 'Flat step rows with output on a recessed surface, a one-line strip for folded steps at detail 3, and a hover card that previews a closed step.'],
 ];
 
 const COMPETITOR_STATUSES = [
@@ -278,7 +247,7 @@ const COMPETITOR_MATRIX = [
   },
   {
     id: 'usage-rings', name: 'Usage windows, reset credits & API value', category: 'Providers & Routing', status: 'edge', priority: '',
-    clanker: 'Usage rail · Settings → Usage resets',
+    clanker: 'Usage rail · Settings → Usage & Limits',
     providers: { claude: ['part', 'Quota reading'], codex: ['yes', 'Live RPC and credits'], gemini: ['yes', 'Model pools and credits'], copilot: ['part', 'Usage reading'] },
     verdict: 'Codex reads live quota from App Server. Codex and Antigravity can sync reset credits. Add other credits manually and get expiry or low-weekly-usage reminders. API value estimates the cost of saved turns at API rates.',
   },
@@ -301,11 +270,11 @@ const COMPETITOR_MATRIX = [
   {
     id: 'dictation', name: 'Dictation, project vocabulary & recording recovery', category: 'Voice', status: 'have', priority: '',
     clanker: 'Dictate · Settings → Voice',
-    verdict: 'Choose Groq Whisper or local transcription. Scan shared and project vocabulary, correct terms in the draft, or retry recordings from the last seven days.',
+    verdict: 'Choose Groq Whisper or local transcription. Scan shared and project vocabulary, correct terms in the draft, or retry recordings from the last seven days. Reduced effects shows Listening with a dot that fills when the microphone picks up sound.',
   },
   {
     id: 'provider-accounts', name: 'Provider connections & account profiles', category: 'Providers & Routing', status: 'have', priority: '',
-    clanker: 'Settings → General → Your CLIs',
+    clanker: 'Settings → Accounts → Your CLIs',
     providers: { claude: ['part', 'One connection'], codex: ['yes', 'Isolated profiles'], gemini: ['yes', 'Profiles and code sign-in'], copilot: ['yes', 'Isolated profiles'] },
     verdict: 'Switch Antigravity, Codex, Copilot and Grok profiles for the next launch. Hover a profile to see the account it is signed in to; duplicates turn amber and a second sign-in to the same account is turned away. Sign out, sign in, rename or remove any profile (the default included) from its card or right-click menu, and use Show usage there to read what is left on any Antigravity, Codex or Copilot profile without switching to it. Paste Antigravity’s Google sign-in code or callback URL on its card when the installed CLI offers browser sign-in.',
   },
@@ -314,12 +283,33 @@ const COMPETITOR_MATRIX = [
     clanker: 'Ctrl+F → Replies · click the sent quote',
     verdict: 'Limit search to final assistant text across loaded and older turns. Click a sent reply quote to jump back to its source, including paged history.',
   },
+  {
+    id: 'step-hover-preview', name: 'Hover preview of a closed step', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Rest the pointer on a step',
+    verdict: 'After a second, a card shows what the opened step would: output, code, diffs, pictures and players. The next row switches after about 180 ms, and the card never takes the pointer.',
+  },
+  {
+    id: 'suggest-open-file', name: 'Open-file attachment suggestion', category: 'Editor & Chat', status: 'have', priority: '',
+    clanker: 'Dashed chip above the composer',
+    providers: { copilot: ['yes', 'Suggests the open file'] },
+    verdict: 'The file open in the editor is offered as a click-to-attach chip, hidden when no file is open or it is already attached. Settings → Chats & Sound turns it off.',
+  },
+  {
+    id: 'document-review', name: 'Annotated review of documents, images and models', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Review in preview · Comment on a spot',
+    verdict: 'Highlight, strike through and comment on a PDF, Word document or text file and attach an annotated PDF copy. Pin comments to image pixels or 3D model coordinates and quote them in the draft.',
+  },
+  {
+    id: 'send-feedback', name: 'In-app bug reports & feature requests', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Send feedback on the rail',
+    verdict: 'Files a GitHub issue under your own account, with files and a diagnostics preview you can switch off. Your reports shows its status and lets you edit or withdraw it.',
+  },
 ].map(row => ({
   ...row,
   providers: Object.fromEntries(COMPETITOR_PROVIDERS.map(({ id }) => [id, row.providers?.[id] ?? UNVERIFIED])),
 }));
 
 Object.assign(window, {
-  COLOR_TOKENS, TYPE_SCALE, V02_COLOR_TOKENS, V02_TYPE_SCALE, STYLE_SYSTEM_DIFF,
+  COLOR_TOKENS, TYPE_SCALE, STYLE_SYSTEM,
   UI_ICONS, PROJECT_ICONS, COMPETITOR_STATUSES, COMPETITOR_PROVIDERS, COMPETITOR_MATRIX,
 });

@@ -24,6 +24,7 @@ body.has-rail.rail-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
 body.has-rail > .transcript { grid-area: 1 / 1; }
 body.has-rail > .compose-row { grid-area: 2 / 1; }
 body.has-rail > .rail { grid-area: 1 / 2 / -1 / 3; }
+.rail [data-rail-disabled] { display: none !important; }
 
 /* The sidebar's left edge: one 1px full-height line between the editor and the chat, like the line the IDE draws between the
    Explorer and the editor. It takes the IDE's own sideBar.border, so it follows the colour theme (Clanker Paper's ink rule,

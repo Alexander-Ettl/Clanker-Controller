@@ -61,7 +61,7 @@ export interface Chat {
   draftAttachments?: string[];
   textEntered?: boolean;
   workContext?: unknown;
-  turnQueue?: { turns?: QueuedTurn[]; paused?: boolean };
+  turnQueue?: { turns?: QueuedTurn[]; paused?: boolean; order?: string[] };
   telegramTopicId?: number;
   telegramChatId?: number;
   storageFormat?: string;
@@ -80,6 +80,7 @@ export interface ChatSummary {
   lastRunAt?: string;
   models: string[];
   latestAgent: string | null;
+  recoveryPending?: boolean;
   messageCount: number;
   forkedFrom?: string | null;
   forkedAtIndex?: number | null;

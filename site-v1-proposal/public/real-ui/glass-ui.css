@@ -88,7 +88,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     -webkit-backdrop-filter: none;
     box-shadow: var(--shadow-modal), inset 0 0 0 1px var(--eo-border), inset 0 1px 0 rgb(var(--sheen) / 0.15);
   }
-  &.vscode-light .fs-modal:not(#settingsModal, #agentsModal) .fs-modal-sheet {
+  &.vscode-light .fs-modal:not(#settingsModal, #agentsModal, #cliSetupModal) .fs-modal-sheet {
     background: var(--gc-wash), var(--gc-sheet-fill);
   }
   & .fs-modal-head {
@@ -241,7 +241,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
 
   /* ----- Tiles that hold a logo ----- */
-  & :is(.cs-icon, .cs-project-tile, .cs-setup-mark) {
+  & :is(.cs-icon, .cs-project-tile) {
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.055);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }

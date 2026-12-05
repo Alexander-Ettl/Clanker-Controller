@@ -24,16 +24,19 @@ test('bridge viewer isolates chats, tracks model and detached completion, and re
     viewer.poll(cwd);
     assert.equal(events.length, 2, 'polls do not duplicate events');
     fs.writeFileSync(path.join(job.dir, 'result.md'), '# Findings\n\nVerified **all sources** cleanly.\n');
-    fs.writeFileSync(path.join(job.dir, 'status.json'), JSON.stringify({ id: job.id, state: 'done', resultFile: 'result.md' }));
+    fs.writeFileSync(path.join(job.dir, 'status.json'), JSON.stringify({ id: job.id, state: 'done', finishedAt: '2025-08-03T02:03:04.000Z', resultFile: 'result.md' }));
     viewer.poll(cwd);
     assert.equal(viewer.active, false);
     assert.equal(events[2].status, 'completed');
     assert.equal(events[3].type, 'subagent_end');
+    assert.equal(events[3].at, Date.parse('2025-08-03T02:03:04.000Z'));
     assert.equal(events[3].error, false);
     assert.match(events[3].output, /Verified \*\*all sources\*\* cleanly\./);
     const restored = [];
     new BridgeAgents('chat-a', e => restored.push(e), { home }).poll(cwd);
+    assert.equal(restored[0].launchedAt, events[0].at);
     assert.equal(restored[1].status, 'completed');
+    assert.equal(restored[2].at, events[3].at);
     assert.equal(restored[2].type, 'subagent_end');
     assert.match(restored[2].output, /Verified \*\*all sources\*\* cleanly\./);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }

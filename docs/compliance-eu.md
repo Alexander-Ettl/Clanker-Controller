@@ -5,16 +5,35 @@ what you publish; a lawyer or your data protection officer has the last word. Se
 
 ## What leaves your computer
 
-Every agent you chat with sends its input to its provider: Claude Code to Anthropic, Codex to OpenAI, Antigravity to Google.
-That input is your messages, attachments and the project files the agent reads or edits. Smart routing sends message text to
-Cloudflare and Groq (secrets redacted, private projects never), Groq also receives dictation audio, Telegram receives the alerts
-you configure. Project files, chat history, routing logs and a loop's private copy stay local. Certifications and agreements change,
-so this page states none; check each provider's current processing terms: [Anthropic](https://www.anthropic.com/legal/data-processing-addendum),
-[OpenAI](https://openai.com/policies/data-processing-addendum/), [Google](https://cloud.google.com/terms/data-processing-addendum),
-[Cloudflare](https://www.cloudflare.com/cloudflare-customer-dpa/), [Groq](https://groq.com/privacy-policy/), [Telegram](https://telegram.org/privacy).
+When you run a task, the selected CLI sends the provider your prompt, supplied attachments and any file content the agent
+reads and includes in its requests. Providers are Anthropic (Claude Code), OpenAI (Codex), Google (Antigravity), GitHub
+(Copilot) and xAI (Grok). A provider switch can send quoted text, prior answers and a handoff summary to the next provider.
+Each provider's account settings and service terms govern its retention and use of that content.
 
-The point that matters most: a processing agreement (Art. 28 GDPR) is normally offered for business, team and API accounts, not for
-personal chat subscriptions. Before an agent reads real customer, patient or employee data, check which plan each CLI uses.
+Other flows depend on your settings and the services you connect:
+
+| Feature | What can leave your device |
+| --- | --- |
+| Auto routing | Cloudflare Workers AI or Groq can receive portions of your request and recent context, project identifiers and, for supported routing calls, a screenshot. Configured private-project exclusions and redaction limit what routing sends. |
+| Work-context icons | When enabled and connected, Cloudflare Workers AI can receive excerpts of the current and earlier prompts to classify the chat. |
+| Chat naming | Selecting Groq in Chat names sends the first prompt to Groq when a key is available. The default uses the agent’s title or a locally derived label. |
+| Voice | Cloud transcription sends microphone audio to Groq. Local transcription runs on your device. Optional cleanup can send text to a connected Groq or Cloudflare account. |
+| Loops | Scouts and reviewers send selected excerpts, diffs or images to their providers. Editors can read and use the contents of the working copy. Pattern redaction covers only the paths and patterns described below. |
+| Telegram | Telegram processes enabled alerts, remote prompts and replies. A Cloudflare tunnel, when enabled, carries remote interface traffic. |
+| Feedback | Submitting a report sends the selected text and diagnostics to a public GitHub issue. Attachments added on GitHub are public with the issue. Review the report and its attachments before posting. |
+| Google Cloud warm-up | The optional Codex-only experiment stores a separate Codex login and schedule in the user-selected Google Cloud project. The job sends a fixed warm-up prompt. See [setup and removal](cloud-usage-windows.md). |
+
+Clanker stores its own chat history, attachments, logs and other working data locally. Copies may also exist in the CLI's
+own history, with the selected services or in backups. Removing a local chat does not delete copies held by another service.
+
+Before enabling a flow for customer, patient or employee data, identify who controls that processing, confirm which provider
+plan is in use, and verify any processing agreement and international transfer safeguards the workflow requires. A provider's
+business or API label alone does not establish those safeguards.
+[Anthropic](https://www.anthropic.com/legal/data-processing-addendum),
+[OpenAI](https://openai.com/policies/data-processing-addendum/),
+[Google Cloud](https://cloud.google.com/terms/data-processing-addendum),
+[Cloudflare](https://www.cloudflare.com/cloudflare-customer-dpa/),
+[Groq](https://console.groq.com/docs/your-data), [Telegram](https://telegram.org/privacy).
 
 ## Loops
 

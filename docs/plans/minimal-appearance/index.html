@@ -19,7 +19,7 @@
 <body>
 <header>
   <h1>Minimal appearance</h1>
-  <label>Variant <select id="variant"><option value="all">All three</option><option value="quiet">A · Quiet</option><option value="halo">B · Halo</option><option value="ledger">C · Ledger</option></select></label>
+  <label>Variant <select id="variant"><option value="all">Both</option><option value="quiet">A · Quiet</option><option value="ledger">B · Ledger</option></select></label>
   <label>Theme <select id="theme"></select></label>
   <label>State <select id="state"></select></label>
   <label>Width <select id="width"><option>320</option><option selected>420</option><option>900</option></select></label>
@@ -29,7 +29,7 @@
 <script>
   const THEMES = { 'clanker-ink': 'Clanker Ink', 'dark-modern': 'Dark Modern', navy: 'Navy (custom dark)', 'light-modern': 'Light Modern', 'solarized-light': 'Solarized Light', 'hc-dark': 'High Contrast Dark', 'hc-light': 'High Contrast Light' };
   const STATES = { empty: 'New chat', chat: 'Finished turn', steps: 'Steps opened', running: 'Working', model: 'Model menu', more: 'More menu', settings: 'Settings toggle' };
-  const NAMES = { quiet: 'A · Quiet', halo: 'B · Halo', ledger: 'C · Ledger' };
+  const NAMES = { quiet: 'A · Quiet', ledger: 'B · Ledger' };
   const fill = (el, entries, all) => { el.innerHTML = `<option value="all">${all}</option>` + Object.entries(entries).map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); };
   fill(theme, THEMES, 'All themes'); fill(state, STATES, 'All states');
   const q = new URLSearchParams(location.search);

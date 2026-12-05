@@ -83,7 +83,7 @@ try {
     await page.locator('#promptInput').fill('/anki-deck-builder ');
     await page.waitForTimeout(350);
     assert.equal(await page.locator('.compose-row .skill-chip').count(), 3);
-    const strip = await page.locator('.compose-row > .attachment-grid').boundingBox();
+    const strip = await page.locator('.compose-row > .composer-context-strip').boundingBox();
     await page.screenshot({ path: path.join(outDir, `composer-${theme}.png`), clip: { x: Math.max(0, strip.x - 8), y: Math.max(0, strip.y - 8), width: Math.min(700, strip.width + 16), height: strip.height + 16 } });
     const bubble = await page.locator('.msg-attachments').first().boundingBox();
     await page.screenshot({ path: path.join(outDir, `sent-${theme}.png`), clip: { x: Math.max(0, bubble.x - 10), y: Math.max(0, bubble.y - 10), width: Math.min(700, bubble.width + 20), height: bubble.height + 20 } });
@@ -106,6 +106,42 @@ try {
       assert.ok(skill.glyph ? skill.glyph.w >= 18 : true, 'the icon is no smaller than 18px');
     }
     assert.match(await page.locator('.compose-row .skill-chip .attachment-meta').first().innerText(), /Skill/);
+
+    await send({ type: 'chatLoaded', chat: { id: 'mixed-context', messages: [] } });
+    await page.locator('#promptInput').fill('/web-frontend-design ');
+    await send({ type: 'addReplyQuote', source: 'GPT 6.2 Sol Medium', text: 'Invite Jonas to the project and show him the exact skill revision before he installs it.' });
+    const mixed = page.locator('.composer-context-strip');
+    const contextGeometry = () => mixed.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const chips = [...el.querySelectorAll('.skill-chip, .reply-quote-chip')].map(chip => {
+        const { top, right } = chip.getBoundingClientRect();
+        return { top, right, shape: getComputedStyle(chip).cornerShape };
+      });
+      return { chips, right: bounds.right, radius: getComputedStyle(el).borderTopLeftRadius };
+    });
+    await page.setViewportSize({ width: 620, height: 560 });
+    await send({ type: 'reducedEffects', enabled: true });
+    await mixed.locator('.reply-quote-chip').waitFor();
+    const mixedGeo = await contextGeometry();
+    assert.equal(mixedGeo.chips.length, 2);
+    assert.ok(Math.abs(mixedGeo.chips[0].top - mixedGeo.chips[1].top) < 3, 'a skill and a reply share the available row');
+    assert.equal(mixedGeo.radius, '20px');
+    await mixed.screenshot({ path: path.join(outDir, `mixed-composer-${theme}.png`) });
+
+    await page.setViewportSize({ width: 420, height: 560 });
+    const sidebarGeo = await contextGeometry();
+    assert.ok(Math.abs(sidebarGeo.chips[0].top - sidebarGeo.chips[1].top) < 3, 'the reply excerpt yields space when a narrower row can still fit both');
+
+    await page.setViewportSize({ width: 320, height: 560 });
+    await send({ type: 'addReplyQuote', source: 'Claude', text: 'Keep another reply in context without clipping its remove button.' });
+    const narrow = await contextGeometry();
+    assert.equal(narrow.chips.length, 3);
+    assert.ok(narrow.chips.every(chip => chip.right <= narrow.right + 1), 'all chips stay inside the composer');
+    assert.ok(narrow.chips[2].top > narrow.chips[0].top, 'chips wrap when the composer runs out of space');
+    for (const chip of narrow.chips) if (chip.shape) assert.match(chip.shape, /^(squircle|superellipse\(2\))$/);
+    await mixed.getByRole('button', { name: 'Remove quoted text' }).first().click();
+    assert.equal(await mixed.locator('.reply-quote-chip').count(), 1);
+    assert.equal(await mixed.locator('.skill-chip').count(), 1);
     assert.deepEqual(errors, [], 'no page errors');
     await page.close();
   }

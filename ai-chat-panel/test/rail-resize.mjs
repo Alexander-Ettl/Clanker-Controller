@@ -59,7 +59,8 @@ try {
     const railBox = el.getBoundingClientRect();
     return {
       width: Math.round(el.getBoundingClientRect().width),
-      isWide: el.classList.contains('is-wide'),
+      label: rect('.project-wide-name').width && rect('.project-wide-info').width,
+      iconRight: Math.round(rect('.project-tile').right),
       stacked: first.getBoundingClientRect().x === second.getBoundingClientRect().x,
       button: Math.round(first.getBoundingClientRect().width),
       ring: Math.round(rect('.ring').width),
@@ -87,16 +88,16 @@ try {
   };
 
   const slim = await railState();
-  assert.deepEqual(slim, { width: 58, isWide: false, stacked: true, button: 30, ring: 34, row: 34, overflow: false });
+  assert.deepEqual(slim, { width: 58, label: 0, iconRight: slim.iconRight, stacked: true, button: 30, ring: 34, row: 34, overflow: false });
   await capture('slim-dark.png');
 
   await dragTo(103, 3);
   const mid = await railState();
   assert.equal(mid.width, 103, 'the edge follows the drag without jumping to the pointer');
-  assert.equal(mid.isWide, false);
+  assert.ok(mid.label > 0);
   assert.equal(mid.stacked, true);
-  assert.ok(mid.button > slim.button);
-  assert.ok(mid.ring > slim.ring);
+  assert.equal(mid.button, slim.button);
+  assert.equal(mid.ring, slim.ring);
   assert.equal(mid.overflow, false);
   await dragTo(122);
   await capture('stretch-dark.png');
@@ -105,17 +106,25 @@ try {
     await dragTo(target);
     const st = await railState();
     assert.equal(st.width, target, 'no snap when labels appear');
-    assert.equal(st.isWide, target >= 148);
+    assert.equal(st.iconRight, slim.iconRight);
+    assert.equal(st.stacked, true);
+    assert.ok(st.label >= mid.label);
     assert.equal(st.overflow, false, `no horizontal overflow at ${target}px`);
   }
-  assert.ok((await railState()).row > 370);
-  assert.ok((await railState()).ring > mid.ring);
+  assert.equal((await railState()).row, slim.row);
+  assert.equal((await railState()).ring, mid.ring);
 
   await dragTo(232);
   await page.waitForTimeout(300);
   assert.equal(await rail.locator('.project-wide-name').first().isVisible(), true);
   assert.equal(await rail.locator('.history-wide-title').first().isVisible(), true);
   assert.equal(await rail.locator('.project-branch[data-id="visor"].is-expanded').count(), 1, 'open branches survive resizing');
+  const tree = await rail.locator('.project-pill').boundingBox();
+  const labels = await rail.locator('.project-wide-info, .history-wide-title').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+  const left = Math.min(tree.x, ...labels) - 5;
+  await page.screenshot({ path: path.join(outDir, 'projects-and-chats.png'), clip: {
+    x: left, y: tree.y - 5, width: tree.x + tree.width + 5 - left, height: tree.height + 10,
+  } });
   await rail.locator('.model-card-gemini .ring').hover();
   await page.waitForTimeout(280);
   const usagePeek = await rail.locator('.model-card-gemini .ring-pill').boundingBox();

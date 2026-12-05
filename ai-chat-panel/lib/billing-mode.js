@@ -21,7 +21,9 @@ function subscriptionBilled(agent, { env = process.env, home = os.homedir(), rea
     const dirs = [env.CLAUDE_CONFIG_DIR, path.join(home, '.claude'), path.join(home, 'Nextcloud', 'ClaudeConfig')].filter(Boolean);
     const settings = dirs.map((dir) => readFile(path.join(dir, 'settings.json')));
     if (settings.some((item) => item?.apiKeyHelper || item?.env?.ANTHROPIC_API_KEY || item?.env?.ANTHROPIC_AUTH_TOKEN)) return false;
-    return dirs.some((dir) => readFile(path.join(dir, '.credentials.json'))?.claudeAiOauth || readFile(path.join(dir, '.claude.json'))?.oauthAccount);
+    const stateFiles = env.CLAUDE_CONFIG_DIR ? [path.join(env.CLAUDE_CONFIG_DIR, '.claude.json')]
+      : [path.join(home, '.claude.json'), ...dirs.map((dir) => path.join(dir, '.claude.json'))];
+    return stateFiles.some((file) => readFile(file)?.oauthAccount);
   }
   if (agent === 'codex') {
     const effEnv = { ...env, ...accountEnv('codex') };

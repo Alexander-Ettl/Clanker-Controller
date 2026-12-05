@@ -45,11 +45,7 @@ test('normalizeSkillPrefs and generateSkillIcon work with AI response and offlin
 
   const ai = await generateSkillIcon({
     skill: { name: 'web-frontend-design', description: 'Build web UIs' },
-    groqKey: 'test-key',
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({ choices: [{ message: { content: '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>' } }] }),
-    }),
+    complete: async () => '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>',
   });
   assert.equal(ai.source, 'ai');
   assert.match(ai.svg, /<rect/);
@@ -77,16 +73,14 @@ test('normalizeSkillPrefs and generateSkillIcon work with AI response and offlin
   let aiCall = 0;
   const aiVaried = await generateSkillIcon({
     skill: { name: 'council', description: 'Debate across independent reviewers' },
-    groqKey: 'test-key',
     previousSvg: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg>',
-    fetchImpl: async (_url, opts) => {
-      const body = JSON.parse(opts.body);
+    complete: async (body) => {
       seenPrompts.push({ temp: body.temperature, user: body.messages[1].content });
       aiCall++;
       const svg = aiCall === 1
         ? '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg>'
         : '<svg viewBox="0 0 16 16"><circle cx="4" cy="6" r="2"/><circle cx="12" cy="6" r="2"/></svg>';
-      return { ok: true, json: async () => ({ choices: [{ message: { content: svg } }] }) };
+      return svg;
     },
   });
   assert.equal(aiVaried.source, 'ai');

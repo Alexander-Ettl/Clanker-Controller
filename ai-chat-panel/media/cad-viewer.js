@@ -4590,6 +4590,22 @@
       }
     }
 
+    const review = state.reviewPoint;
+    if (review && !state.hiddenParts.has(review.partIndex)) {
+      const at = projectToScreen(toDisplay(state, review.point, review.group), cam, cssW, cssH);
+      if (at) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffb938';
+        ctx.strokeStyle = '#2c1f0a';
+        ctx.lineWidth = 2;
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Active 3D measurements (Bambu Studio / Onshape callouts); points follow exploded groups.
     const displayUnit = state.measureUnit || scene.unit || 'mm';
     const lineInk = light ? '#0f172a' : '#f8fafc';
@@ -6292,8 +6308,9 @@
     selActions.append(attachViewBtn, askBtn, clearBtn);
 
     stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions);
-    root.tabIndex = -1;
-    root.style.outline = 'none';
+    root.tabIndex = 0;
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', `CAD preview of ${name}. Arrow keys move the view, plus and minus zoom, Home resets.`);
     root.append(stage);
     root.addEventListener('pointerdown', () => { activeKeyboardViewport = root; }, true);
     root.addEventListener('focusin', () => { activeKeyboardViewport = root; });
@@ -8167,8 +8184,76 @@
 
     let drag = null;
     let suppressContextMenu = false;
+    const touchPoints = new Map();
+    const pinchPosition = () => {
+      const [a, b] = touchPoints.values();
+      return b ? { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) } : null;
+    };
+    let pinch = null;
+    let pinching = false;
+
+    function zoomAt(factor, clientX, clientY) {
+      anim = null;
+      if (scene.mode === '2d') {
+        const rect = canvas.getBoundingClientRect();
+        const width = rect.width || 420, height = rect.height || 268;
+        const lx = clientX - rect.left, ly = clientY - rect.top;
+        const [wx, wy] = compute2DView(scene, state, width, height).toWorld(lx, ly);
+        state.zoom = Math.max(0.15, Math.min(64, state.zoom * factor));
+        const [nx, ny] = compute2DView(scene, state, width, height).toScreen(wx, wy);
+        state.panX += lx - nx;
+        state.panY += ly - ny;
+        if (gesture2D.lastRenderMs > 24) gesture2D.active = true;
+      } else {
+        state.zoom = Math.max(0.25, Math.min(12, state.zoom * factor));
+      }
+      schedule();
+    }
+
+    root.addEventListener('keydown', event => {
+      if (!scene || event.target !== root || event.altKey || event.ctrlKey || event.metaKey) return;
+      const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      const direction = directions[event.key];
+      if (direction) {
+        const [x, y] = direction;
+        anim = null;
+        if (scene.mode === '2d' || event.shiftKey) {
+          state.panX += x * 24;
+          state.panY += y * 24;
+        } else {
+          state.yaw -= x * 0.12;
+          state.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, state.pitch + y * 0.12));
+        }
+      } else if (['+', '=', '-'].includes(event.key)) {
+        const rect = canvas.getBoundingClientRect();
+        zoomAt(event.key === '-' ? 1 / 1.14 : 1.14, rect.x + rect.width / 2, rect.y + rect.height / 2);
+      } else if (event.key === 'Home') {
+        state.panX = 0; state.panY = 0; state.zoom = 1;
+        if (scene.mode === '3d') animateView('iso');
+      } else return;
+      event.preventDefault();
+      schedule();
+    });
+
     canvas.addEventListener('pointerdown', (event) => {
       if (!scene || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
+      if (event.pointerType === 'touch') {
+        canvas.setPointerCapture?.(event.pointerId);
+        if (state.regionTool || state.tool !== 'orbit') {
+          if (!event.isPrimary) return;
+        } else {
+          touchPoints.set(event.pointerId, event);
+          if (touchPoints.size >= 2 || pinching) {
+            event.preventDefault();
+            drag = null;
+            state.dragging = false;
+            pinching = true;
+            pinch = pinchPosition();
+            return;
+          }
+        }
+      }
       activeKeyboardViewport = root;
       root.focus?.({ preventScroll: true });
       if (!assemblyMenu.hidden) setAssemblyOpen(false);
@@ -8265,6 +8350,19 @@
     });
 
     canvas.addEventListener('pointermove', (event) => {
+      if (touchPoints.has(event.pointerId)) {
+        touchPoints.set(event.pointerId, event);
+        if (pinching) {
+          const next = pinchPosition();
+          if (pinch?.distance > 0 && next?.distance > 0) {
+            zoomAt(next.distance / pinch.distance, pinch.x, pinch.y);
+            state.panX += next.x - pinch.x;
+            state.panY += next.y - pinch.y;
+          }
+          pinch = next;
+          return;
+        }
+      }
       const rect = canvas.getBoundingClientRect();
       const lx = event.clientX - rect.left, ly = event.clientY - rect.top;
 
@@ -8362,7 +8460,12 @@
     });
 
     const endDrag = (event) => {
-      if (!drag) return;
+      if (touchPoints.delete(event.pointerId) && pinching) {
+        pinch = pinchPosition();
+        if (!touchPoints.size) pinching = false;
+        return;
+      }
+      if (!drag || (event.pointerType === 'touch' && !event.isPrimary)) return;
       const d = drag;
       drag = null;
       state.dragging = false;
@@ -8510,23 +8613,7 @@
       if (!scene) return;
       event.preventDefault();
       event.stopPropagation();
-      anim = null;
-      const factor = event.deltaY < 0 ? 1.14 : 1 / 1.14;
-      if (scene.mode === '2d') {
-        const rect = canvas.getBoundingClientRect();
-        const lx = event.clientX - rect.left, ly = event.clientY - rect.top;
-        const oldView = compute2DView(scene, state, rect.width || 420, rect.height || 268);
-        const [wx, wy] = oldView.toWorld(lx, ly);
-        state.zoom = Math.max(0.15, Math.min(64, state.zoom * factor));
-        const nextView = compute2DView(scene, state, rect.width || 420, rect.height || 268);
-        const [nx, ny] = nextView.toScreen(wx, wy);
-        state.panX += lx - nx;
-        state.panY += ly - ny;
-        if (gesture2D.lastRenderMs > 24) gesture2D.active = true;
-      } else {
-        state.zoom = Math.max(0.25, Math.min(12, state.zoom * factor));
-      }
-      schedule();
+      zoomAt(event.deltaY < 0 ? 1.14 : 1 / 1.14, event.clientX, event.clientY);
     }, { passive: false });
 
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
@@ -8621,8 +8708,31 @@
       clip: sectionPlane(scene, state),
     }) : null);
     const getAutoView = () => (scene && scene.mode === '3d' ? computeAutoView(scene, state) : null);
+    const pickReviewPoint = (clientX, clientY) => {
+      if (!scene) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left, y = clientY - rect.top;
+      if (!(x >= 0 && x <= rect.width && y >= 0 && y <= rect.height) || inGizmoZone(x, y)) return null;
+      const unit = scene.unit || 'mm';
+      if (scene.mode === '2d') {
+        const view = compute2DView(scene, state, rect.width, rect.height);
+        return { point: view.toWorld(x, y), unit, part: scene.parts[pick2DPartAt(scene, state, view, x, y)]?.name };
+      }
+      if (!lastCam) return null;
+      const hit = pick(x, y, rect.width, rect.height);
+      if (!hit) return null;
+      state.reviewPoint = { point: hit.point, group: hit.group, partIndex: hit.part };
+      schedule();
+      return { point: hit.point, unit, part: scene.parts[hit.part]?.name };
+    };
+    const clearReviewPoint = () => {
+      if (!state.reviewPoint) return;
+      state.reviewPoint = null;
+      schedule();
+    };
     const api = {
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
+      pickReviewPoint, clearReviewPoint,
       setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, setCompact, setHooks, resize: schedule,
       undo: performUndo, redo: performRedo,
       getVisibleBounds, getAutoView,

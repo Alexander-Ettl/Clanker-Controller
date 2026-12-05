@@ -1,4 +1,5 @@
 'use strict';
+const { GROQ_MODELS, localChat, supportsVision } = require('./local-chat');
 const { visionSupported, quotaPoolKey } = require('./model-catalog');
 const { autoCompacts } = require('./providers');
 const { createHash } = require('node:crypto');
@@ -39,12 +40,12 @@ function config(input = {}) {
   if (c.primary === 'openrouter') c.primary = 'cloudflare';
   // Migrate the previously allowed free-tier ceiling without rejecting saved configurations.
   if (Number.isInteger(c.groq_tpm) && c.groq_tpm > 8000 && c.groq_tpm <= 18000) c.groq_tpm = 8000;
-  for (const [key, values] of Object.entries({ router_mode: ['manual','auto'], primary: ['cloudflare','groq','deterministic'], session_mode: ['always_new','continue_when_possible'] })) if (!values.includes(c[key])) throw Error(`Invalid ${key}`);
+  for (const [key, values] of Object.entries({ router_mode: ['manual','auto'], primary: ['cloudflare','local-decision','groq','deterministic'], session_mode: ['always_new','continue_when_possible'] })) if (!values.includes(c[key])) throw Error(`Invalid ${key}`);
   for (const key of ['confidence','context_threshold','summary_start','hysteresis','groq_spill']) if (!Number.isFinite(c[key]) || c[key] < 0 || c[key] > 1 || (['context_threshold','summary_start'].includes(key)&&(c[key]===0||c[key]===1))) throw Error(`Invalid ${key}`);
   if (c.summary_start >= c.context_threshold) throw Error('Summary must start before the context threshold');
   for (const key of ['retry','screenshot','switching','groq_destination','redaction','logging','balance_providers']) if (typeof c[key] !== 'boolean') throw Error(`Invalid ${key}`);
   for (const [key, max] of Object.entries({ image_width: 1024, image_bytes: 190000, timeout_ms: 5000, retention_days: 365, cloudflare_neurons: 10000, groq_rpm: 30, groq_rpd: 1000, groq_tpm: 8000, groq_tpd: 200000 })) if (!Number.isInteger(c[key]) || c[key] < 1 || c[key] > max) throw Error(`Invalid ${key}`);
-  if (!Array.isArray(c.tiers) || c.tiers.some(t => !['cloudflare','groq','deterministic'].includes(t))) throw Error('Invalid tiers');
+  if (!Array.isArray(c.tiers) || c.tiers.some(t => !['cloudflare','local-decision','groq','deterministic'].includes(t))) throw Error('Invalid tiers');
   c.tiers = [...new Set([...c.tiers.filter(t => t !== 'deterministic'), 'deterministic'])];
   if (!Array.isArray(c.never_send) || c.never_send.some(p => typeof p !== 'string')) throw Error('Invalid never_send');
   if (!c.models || typeof c.models !== 'object' || Array.isArray(c.models)) throw Error('Invalid models');
@@ -89,6 +90,7 @@ function redact(text, secrets = []) {
 // Claude and GPT through Antigravity draw only from its "Claude and GPT models" pool: not the Gemini one, and not Claude
 // Code's Opus window that a `brand: 'opus'` would add. Without a reading for that pool it falls back to the agent's, like quotaFor.
 const quotaWindows = (m, q = {}) => {
+  if (m.local === true) return [];
   if (m.brand === 'antigravityArgon' && q.antigravityArgon) return [q.antigravityArgon, q.antigravityArgon?.secondary];
   const poolKey = quotaPoolKey(m, m.agent);
   if (poolKey === 'antigravityClaudeGpt' && q.antigravityClaudeGpt) return [q.antigravityClaudeGpt, q.antigravityClaudeGpt.secondary];
@@ -152,8 +154,9 @@ function modelBrief(m, c, quotas = {}, benchmarks = null, focus = 'general') {
 }
 function failureReason(error) {
   if (error.name==='TimeoutError' || error.name==='AbortError' || /timeout|timed out|operation was aborted/i.test(error.message)) return 'request timed out';
-  const known=/3036|429|local budget exhausted|provider quota exhausted|provider rate limit|connection missing|Screenshot copy unavailable|Invalid (?:retry )?routing decision/i.exec(error.message);
+  const known=/3036|429|local budget exhausted|provider quota exhausted|provider rate limit|connection missing|Screenshot copy unavailable|Invalid (?:retry )?routing decision|not installed|not downloaded/i.exec(error.message);
   if(known)return known[0];
+  if(/Local decision server/i.test(error.message))return 'local decision server error';
   const status=/^([45]\d\d):/.exec(error.message);
   if(status)return `provider HTTP ${status[1]}`;
   if(error instanceof SyntaxError)return 'invalid provider JSON';
@@ -167,8 +170,27 @@ function continuity(s, target, decision, c) {
   const reason = s.new_chat ? 'user requested' : c.session_mode === 'always_new' ? 'always new' : s.previous && s.previous.agent !== target.agent ? 'provider changed' : beyondFallbackThreshold ? 'target context threshold' : decision.continuation === false ? 'unrelated task' : 'session compatible';
   return { action: reason === 'session compatible' ? 'continue' : 'new', reason, context_pct: Math.round(pct * 100), cache_break: Boolean(s.previous && s.previous.id !== target.id) };
 }
+function parseSystemOneDecision(data, payload) {
+  const result = data?.result || data;
+  if (!payload.questions?.pick) return result;
+  const a = result?.answers;
+  if (!a?.pick) throw Error('Invalid routing decision');
+  const probabilities = a.pick.probabilities || a.pick.probs || a.pick;
+  const ranks = Object.entries(probabilities).filter(([,v])=>typeof v === 'number').sort((a,b)=>b[1]-a[1]);
+  return { pick:a.pick.choice || a.pick.value || ranks[0]?.[0], confidence:a.pick.confidence ?? ranks[0]?.[1] ?? 0, probabilities:Object.fromEntries(ranks), ranks:ranks.map(([id])=>id), complexity:typeof a.complexity === 'number' ? a.complexity/3 : (a.complexity?.score || 0)/3, needs_vision:Number(a.needs_vision?.noul ?? a.needs_vision?.probability ?? a.needs_vision) >= .5, needs_long_context:Number(a.needs_long_context?.noul ?? a.needs_long_context?.probability ?? a.needs_long_context)>=.5, continuation:Number(a.continuation?.noul ?? a.continuation?.probability ?? a.continuation)>=.5, ...(payload.questions?.skill && a.skill ? { skill_answer: a.skill } : {}) };
+}
 class Router {
-  constructor({ getConfig = () => ({}), getBenchmarks = () => ({}), secrets = { get: async () => '' }, store = { get: () => ({}), set: () => {} }, fetchImpl = (...a) => fetch(...a), image, log = () => {}, now = () => Date.now() } = {}) { Object.assign(this,{getConfig,getBenchmarks,secrets,store,fetchImpl,image,log,now}); }
+  constructor({ getLocalModel = () => '', getGroqModel = () => 'openai/gpt-oss-120b', getDecisionBackend = () => 'cloudflare', getLocalDecisionModel = () => '', localDecision = null, getConfig = () => ({}), getBenchmarks = () => ({}), secrets = { get: async () => '' }, store = { get: () => ({}), set: () => {} }, fetchImpl = (...a) => fetch(...a), image, log = () => {}, now = () => Date.now() } = {}) { Object.assign(this,{getLocalModel,getGroqModel,getDecisionBackend,getLocalDecisionModel,localDecision,getConfig,getBenchmarks,secrets,store,fetchImpl,image,log,now}); }
+  useLocalDecision() {
+    return this.getDecisionBackend?.() === 'local' && Boolean(this.localDecision);
+  }
+  textDestination() {
+    const localModel = this.getLocalModel();
+    if (localModel) return { ...GROQ_MODEL, local: true, model: localModel, label: `Ollama · ${localModel}`, context: 32768 };
+    const selected = this.getGroqModel();
+    const model = GROQ_MODELS.includes(selected) ? selected : GROQ_MODEL.model;
+    return model === GROQ_MODEL.model ? GROQ_MODEL : { ...GROQ_MODEL, model, label: `Groq · ${model.split('/')[1]}` };
+  }
   usage() {
     const day = new Date(this.now()).toISOString().slice(0,10); let u = this.localUsage || this.store.get() || {};
     if (u.day !== day) u = { day, neurons: 0, groq_requests: 0, groq_tokens: 0, minutes: [], clef_retries: 0, clef_retry_wins: 0 };
@@ -212,15 +234,33 @@ class Router {
     if (!Number.isFinite(tokens) || tokens <= 0) return;
     const u = this.usage(); u.groq_tokens += tokens; u.groq_requests++; u.minutes.push({ at: this.now(), tokens }); this.store.set(u);
   }
-  async call(tier, payload, regular = false) {
-    if (tier !== 'groq') return this.callTier(tier, payload, regular);
+  async call(tier, payload, regular = false, explicitCloud = false) {
+    if (tier === 'local-decision') return this.callTier('local-decision', payload, regular, null, explicitCloud);
+    if ((!explicitCloud && this.getLocalModel()) || tier !== 'groq') return this.callTier(tier, payload, regular, null, explicitCloud);
     let viaCloudflare = false;
-    if (this.groqNearLimit()) { viaCloudflare = true; try { return await this.callTier('cloudflare-chat', payload); } catch { /* Groq is next */ } }
-    try { return await this.callTier('groq', payload); }
-    catch (error) { if (viaCloudflare) throw error; try { return await this.callTier('cloudflare-chat', payload); } catch { throw error; } }
+    if (this.groqNearLimit()) { viaCloudflare = true; try { return await this.callTier('cloudflare-chat', payload, regular, null, explicitCloud); } catch { /* Groq is next */ } }
+    try { return await this.callTier('groq', payload, regular, null, explicitCloud); }
+    catch (error) { if (viaCloudflare) throw error; try { return await this.callTier('cloudflare-chat', payload, regular, null, explicitCloud); } catch { throw error; } }
   }
   /** `guard` ({ cap, lease(reserve) }) lets an optional feature spend less than the shared allowance: `cap` is its lower ceiling for the day's Neurons, `lease` reserves its own budget (and throws when spent) in the same synchronous step as the shared reservation. */
-  async callTier(tier, payload, regular = false, guard = null) {
+  async callTier(tier, payload, regular = false, guard = null, explicitCloud = false) {
+    if (tier === 'local-decision' || (!explicitCloud && tier === 'cloudflare' && this.useLocalDecision())) {
+      if (!this.localDecision) throw Error('Local decision model is unavailable');
+      payload.signal?.throwIfAborted();
+      const timeoutMs = Number.isInteger(payload.timeout_ms) ? payload.timeout_ms : Math.max(config(this.getConfig()).timeout_ms, 20000);
+      const data = await this.localDecision.decide(payload, {
+        modelId: this.getLocalDecisionModel?.() || undefined,
+        signal: payload.signal,
+        timeoutMs,
+      });
+      return parseSystemOneDecision(data, payload);
+    }
+    const model = this.getLocalModel();
+    if (!explicitCloud && model && tier !== 'deterministic') {
+      if (tier === 'local' && payload.model && payload.model !== model) throw Error('The configured Ollama model has changed');
+      return localChat(this.fetchImpl, model, payload, config(this.getConfig()).prompts.groq);
+    }
+    if (tier === 'local') throw Error('Ollama model is no longer configured');
     payload.signal?.throwIfAborted();
     const c = config(this.getConfig()), u = this.usage();
     const estimatedTokens = value => Math.ceil(Buffer.byteLength(JSON.stringify(value),'utf8') / 3);
@@ -253,7 +293,9 @@ class Router {
         url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`; body = { model:CF_CHAT.model, messages, ...json, max_tokens:maxTokens ?? CF_CHAT.maxTokens }; u.neurons += reserve;
       } else {
         key = await this.secrets.get('groqApiKey'); if (!key) throw Error('Groq connection missing');
-        url = 'https://api.groq.com/openai/v1/chat/completions'; body = { model:'openai/gpt-oss-120b', messages, ...json, max_tokens:maxTokens ?? 512 };
+        const selected = payload.model || this.getGroqModel();
+        const model = GROQ_MODELS.includes(selected) ? selected : GROQ_MODELS[0];
+        url = 'https://api.groq.com/openai/v1/chat/completions'; body = { model, messages, ...json, ...(payload.response_format ? { response_format: payload.response_format } : {}), max_tokens:maxTokens ?? 512 };
         reserve = estimatedTokens(body.messages) + body.max_tokens;
         if (u.groq_blocked_until > this.now()) throw Error('Groq provider rate limit');
         if (u.groq_requests >= c.groq_rpd || u.groq_tokens+reserve > c.groq_tpd || u.minutes.length >= c.groq_rpm || u.minutes.reduce((n,x)=>n+x.tokens,0)+reserve > c.groq_tpm) throw Error('Groq local budget exhausted');
@@ -318,11 +360,7 @@ class Router {
     const actual=Number.isFinite(actualNeurons) && actualNeurons>=0 ? actualNeurons
       : Number.isFinite(inputTokens) && inputTokens>=0 ? inputTokens*neuronRate : null;
     if(actual!==null) {u.neurons=Math.max(0,u.neurons+actual-reserve);this.store.set(u);lease?.settle(actual);}
-    const a = (data.result || data).answers;
-    if (!payload.questions?.pick) return data.result || data;
-    const probabilities = a.pick.probabilities || a.pick.probs || a.pick;
-    const ranks = Object.entries(probabilities).filter(([,v])=>typeof v === 'number').sort((a,b)=>b[1]-a[1]);
-    return { pick:a.pick.choice || a.pick.value || ranks[0]?.[0], confidence:a.pick.confidence ?? ranks[0]?.[1] ?? 0, probabilities:Object.fromEntries(ranks), ranks:ranks.map(([id])=>id), complexity:typeof a.complexity === 'number' ? a.complexity/3 : (a.complexity?.score || 0)/3, needs_vision:Number(a.needs_vision?.noul ?? a.needs_vision?.probability ?? a.needs_vision) >= .5, needs_long_context:Number(a.needs_long_context?.noul ?? a.needs_long_context?.probability ?? a.needs_long_context)>=.5, continuation:Number(a.continuation?.noul ?? a.continuation?.probability ?? a.continuation)>=.5 };
+    return parseSystemOneDecision(data, payload);
   }
   async route(state, models, quotas = {}) {
     const start=this.now(), c=config(this.getConfig());
@@ -351,7 +389,12 @@ class Router {
     if(healthy.length) options=healthy;
     const exclusions=Object.fromEntries(configured.filter(m=>!options.includes(m)).map(m=>[m.id,m.enabled===false?'disabled':m.auto_enabled===false?'manual only':(m.avoid_tasks||[]).includes(purpose)?'excluded task profile':state.screenshot && m.vision!==true?'vision unavailable':windowOf(m)<=Math.ceil(String(state.prompt||'').length/4)?'context too small':capped(m,quotas)?'quota exhausted':'low quota; healthy alternatives available']));
     for(const id of Object.keys(c.models)) if(!configured.some(m=>m.id===id))exclusions[id]='not in enabled favorite catalog';
-    if(!options.length && all.length && all.every(m=>capped(m,quotas)) && c.groq_destination && (secrets[2] || (secrets[0] && secrets[1])) && !state.screenshot && !(state.attachments||[]).length && (c.task_profiles[purpose]?.complexity??c.policy.default_complexity)<=c.policy.groq_max_complexity && !privateProject(state,c) && ((secrets[0] && secrets[1]) || this.usage().groq_requests<c.groq_rpd)) options.push(GROQ_MODEL);
+    if (!options.length && all.length && all.every(m => capped(m, quotas)) && c.groq_destination && !state.screenshot && !(state.attachments || []).length
+      && (c.task_profiles[purpose]?.complexity ?? c.policy.default_complexity) <= c.policy.groq_max_complexity && !privateProject(state, c)) {
+      const local = this.getLocalModel();
+      const hosted = (secrets[0] && secrets[1]) || (secrets[2] && this.usage().groq_requests < c.groq_rpd);
+      if (local || hosted) options.push(this.textDestination());
+    }
     const benchmarks = this.getBenchmarks?.() || {};
     // Clef classifies the task itself from all available benchmarks; local fallback and Groq use the keyword focus.
     const focus = benchmarkFocus(taskText(state.prompt), purpose);
@@ -393,18 +436,33 @@ class Router {
     const matches=rank.filter(m=>(m.tasks||[]).includes(purpose)&&!(m.avoid_tasks||[]).includes(purpose));
     const local=c.fallback_order.map(k=>k==='profiles'?matches[0]:k==='capacity'?rank[0]:null).find(Boolean)||rank[0];
     let d={pick:local?.id || null,confidence:1,complexity:difficulty,continuation:true},tier='deterministic',retries=0,semanticPick=null,usedDefault=false;
-    const payload={ state:clefState, questions:{pick:{type:'choice',instructions:c.prompts.choice,criteria:Object.fromEntries(options.map(m=>[m.id,modelBrief(m,c,quotas,benchmarks,null)]))},complexity:{type:'score',instructions:c.prompts.complexity,criteria:['Trivial: typo, rename, brief answer','Routine: local UI or code change','Complex: debugging or multi-file refactor','Expert: architecture, security, hard investigation']},needs_vision:{type:'noul',instructions:c.prompts.vision},needs_long_context:{type:'noul',instructions:c.prompts.long_context.replaceAll('{long_context}',String(c.policy.long_context))},continuation:{type:'noul',instructions:c.prompts.continuation}} };
-    const order=c.tiers.includes(c.primary)?[c.primary,...c.tiers.filter(t=>t!==c.primary)]:['deterministic'];
+    const payload={ state:clefState, questions:{pick:{type:'choice',instructions:c.prompts.choice,criteria:Object.fromEntries(options.map(m=>[m.id,modelBrief(m,c,quotas,benchmarks,null)]))},complexity:{type:'score',instructions:c.prompts.complexity,criteria:['Trivial: typo, rename, brief answer','Routine: local UI or code change','Complex: debugging or multi-file refactor','Expert: architecture, security, hard investigation']},needs_vision:{type:'noul',instructions:c.prompts.vision},needs_long_context:{type:'noul',instructions:c.prompts.long_context.replaceAll('{long_context}',String(c.policy.long_context))},continuation:{type:'noul',instructions:c.prompts.continuation},...(state.skill_question ? { skill: state.skill_question } : {})} };
+    const order=this.useLocalDecision()?['local-decision']:this.getLocalModel()?['local']:c.tiers.includes(c.primary)?[c.primary,...c.tiers.filter(t=>t!==c.primary)]:['deterministic'];
     const attempts=[];
     let initialDecision=null;
     if ((state.benchmark || (!manual && c.router_mode === 'auto')) && options.length && !privateProject(state,c)) for(const t of order) {
       if(t==='deterministic') break;
       try {
-        let request=t==='groq'?{state:safe,candidates:options.map(m=>({id:m.id,description:modelBrief(m,c,quotas,benchmarks,focus),context:windowOf(m),vision:m.vision===true,complexity:strength(m),quota_remaining:quotaRemainingPct(m,quotas)}))}:payload;
-        if(t==='cloudflare' && state.screenshot && c.screenshot) { const image=this.image && await this.image(state,c); if(!image)throw Error('Screenshot copy unavailable'); request={...payload,images:[{content_type:'image/jpeg',base64:image}]}; }
+        let request=t==='groq'||t==='local'?{state:safe,candidates:options.map(m=>({id:m.id,description:modelBrief(m,c,quotas,benchmarks,focus),context:windowOf(m),vision:m.vision===true,complexity:strength(m),quota_remaining:quotaRemainingPct(m,quotas)}))}:payload;
+        if((t==='cloudflare'||t==='local-decision') && state.screenshot && c.screenshot) { const image=this.image && await this.image(state,c); if(!image)throw Error('Screenshot copy unavailable'); request={...payload,images:[{content_type:'image/jpeg',base64:image}]}; }
+        if (t === 'local') {
+          const properties = {
+            pick: { enum: options.map(model => model.id) },
+            confidence: { type: 'number', minimum: 0, maximum: 1 },
+            complexity: { type: 'number', minimum: 0, maximum: 1 },
+            needs_vision: { type: 'boolean' },
+            needs_long_context: { type: 'boolean' },
+            continuation: { type: 'boolean' },
+          };
+          request.response_format = { json_schema: { schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } } };
+          if (state.screenshot && c.screenshot && supportsVision(this.getLocalModel())) {
+            const image = await this.image?.(state, c);
+            if (image) request.images = [{ base64: image }];
+          }
+        }
         let answer=await this.call(t,request);
         if(!validDecision(answer,options)) throw Error('Invalid routing decision');
-        const gate=t==='cloudflare'?this.confidenceGate(c,options.length):c.confidence;
+        const gate=(t==='cloudflare'||t==='local-decision')?this.confidenceGate(c,options.length):c.confidence;
         const alreadyFullClef=t==='cloudflare' && Boolean(request.state?.screenshot || request.images?.length);
         if(t==='cloudflare')initialDecision={pick:answer.pick,confidence:answer.confidence,probabilities:answer.probabilities||{}};
         if(answer.confidence<gate && t==='cloudflare' && c.retry && !alreadyFullClef && this.clefRetryUseful()){
@@ -455,10 +513,11 @@ class Router {
     if(pick && current && !c.switching && eligible(current)) pick=current;
     const used=manual || pick;
     const session=used?continuity(state,used,d,c):{action:'new',reason:'no eligible model',context_pct:0,cache_break:false};
-    const localClassified = tier !== 'cloudflare' || usedDefault;
-    const result={pick:used?.id||null,manual_pick:manual?.id||null,router_pick:pick?.id||null,semantic_pick:semanticPick,initial_decision:initialDecision,used_default:usedDefault,task_hint:localClassified?purpose:null,benchmark_focus:localClassified?focus:null,eligible_models:options.map(m=>m.id),excluded_models:exclusions,provider_usage:c.balance_providers?distribution:undefined,candidate_probabilities:Object.fromEntries(Object.entries(d.probabilities||{}).filter(([id])=>options.some(m=>m.id===id))),confidence:d.confidence,complexity:d.complexity,tier,retries,attempts,...session,latency_ms:this.now()-start,override:!!manual && manual.id!==pick?.id,retry:!!state.retry,mid_task_switch:!!manual && !!state.previous && manual.id!==state.previous.id,exhausted:!used,...(providerHold?{provider_hold:providerHold}:{}),
+    const localClassified = !['cloudflare', 'local-decision'].includes(tier) || usedDefault;
+    const result={pick:used?.id||null,manual_pick:manual?.id||null,router_pick:pick?.id||null,semantic_pick:semanticPick,initial_decision:initialDecision,used_default:usedDefault,task_hint:localClassified?purpose:null,benchmark_focus:localClassified?focus:null,eligible_models:options.map(m=>m.id),excluded_models:exclusions,provider_usage:c.balance_providers?distribution:undefined,candidate_probabilities:Object.fromEntries(Object.entries(d.probabilities||{}).filter(([id])=>options.some(m=>m.id===id))),confidence:d.confidence,complexity:d.complexity,tier,retries,attempts,...session,latency_ms:this.now()-start,override:!!manual && manual.id!==pick?.id,retry:!!state.retry,mid_task_switch:!!manual && !!state.previous && manual.id!==state.previous.id,exhausted:!used,...(providerHold?{provider_hold:providerHold}:{}),...(d.skill_answer?{skill_answer:d.skill_answer}:{}),
       // Only usage stands in the way: when the first of these models gets it back, the turn can be routed again.
-      ...(!used && all.length && all.every(m=>capped(m,quotas)) ? {waiting_on:all.map(m=>m.id),retry_at:nextUsageAt(all,quotas,this.now())} : {})};
+      ...(!used && all.length && all.every(m=>capped(m,quotas)) ? {waiting_on:all.map(m=>m.id),retry_at:nextUsageAt(all,quotas,this.now())} : {}),
+      ...(used?.id === GROQ_MODEL.id ? { text_destination: used } : {})};
     if(c.logging) this.log({...result,at:new Date(this.now()).toISOString(),project:redact(state.project,secrets),screenshot:!!state.screenshot});
     return result;
   }

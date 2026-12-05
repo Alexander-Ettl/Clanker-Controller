@@ -18,8 +18,8 @@ function store(initial = {}) {
   };
 }
 const monday = Date.parse('2026-10-19T06:00:00Z');
-const config = () => ({ enabled: true, revision: 'a', expiresAt: monday + 30 * 24 * HOUR, schedule: { ...defaults(), timezone: 'UTC' }, providers: { claude: { model: 'haiku' } } });
-const token = 'sk-ant-oat01-test_subscription_token';
+const config = () => ({ enabled: true, revision: 'a', expiresAt: monday + 30 * 24 * HOUR, schedule: { ...defaults(), timezone: 'UTC' }, providers: { codex: { model: 'gpt-mini' } } });
+const token = { auth_mode: 'chatgpt', tokens: { access_token: 'test-access', refresh_token: 'test-refresh' } };
 
 test('cloud object reads return an atomic generation and writes carry CAS preconditions', async () => {
   const calls = [];
@@ -64,31 +64,31 @@ test('invalid calendars and API-billed credentials fail closed', () => {
   assert.throws(() => plan(p), /Overnight/);
   assert.throws(() => credential('codex', { auth_mode: 'apikey', OPENAI_API_KEY: 'secret' }), /subscription/);
   assert.throws(() => credential('claude', 'sk-ant-api03-secret'), /subscription/);
-  assert.equal(credential('claude', token), token);
+  assert.throws(() => credential('claude', 'sk-ant-oat01-test'), /subscription/);
 });
 
 test('cloud sends one prompt and duplicate executions never send it again', async () => {
-  const s = store({ 'config.json': config(), 'auth/claude.json': token }); let calls = 0;
+  const s = store({ 'config.json': config(), 'auth/codex.json': token }); let calls = 0;
   const invokeCli = async () => { calls++; return { status: 'done' }; };
   await execute({ store: s, now: () => monday, invokeCli });
   await execute({ store: s, now: () => monday + 1000, invokeCli });
   assert.equal(calls, 1);
-  assert.equal((await s.get('state/claude.json')).value.status, 'done');
-  assert.equal((await s.get('state/claude.json')).value.next, monday + 5 * HOUR);
+  assert.equal((await s.get('state/codex.json')).value.status, 'done');
+  assert.equal((await s.get('state/codex.json')).value.next, monday + 5 * HOUR);
   assert.equal((await s.get('lease.json')).value.until, 0);
 });
 
 test('a reservation survives a lost response and prevents automatic request retries', async () => {
-  const s = store({ 'config.json': config(), 'auth/claude.json': token }); let calls = 0;
+  const s = store({ 'config.json': config(), 'auth/codex.json': token }); let calls = 0;
   const invokeCli = async () => { calls++; throw Error('lost response'); };
   await execute({ store: s, now: () => monday, invokeCli });
   await execute({ store: s, now: () => monday + 1000, invokeCli });
   assert.equal(calls, 1);
-  assert.equal((await s.get('state/claude.json')).value.status, 'failed');
+  assert.equal((await s.get('state/codex.json')).value.status, 'failed');
 });
 
 test('concurrent duplicate deliveries are serialized by the generation lease', async () => {
-  const s = store({ 'config.json': config(), 'auth/claude.json': token }); let calls = 0;
+  const s = store({ 'config.json': config(), 'auth/codex.json': token }); let calls = 0;
   const invokeCli = async () => { calls++; return { status: 'done' }; };
   await Promise.all([execute({ store: s, now: () => monday, invokeCli }), execute({ store: s, now: () => monday, invokeCli })]);
   assert.equal(calls, 1);
@@ -99,18 +99,18 @@ test('paused, expired, quiet-hour, and known active windows send no prompt', asy
     await execute({ store: store({ 'config.json': { ...config(), ...patch } }), now: () => monday, invokeCli: () => assert.fail('no prompt') });
   }
   await execute({ store: store({ 'config.json': config() }), now: () => monday + HOUR, invokeCli: () => assert.fail('no prompt') });
-  await execute({ store: store({ 'config.json': config(), 'state/claude.json': { next: monday + HOUR } }), now: () => monday, invokeCli: () => assert.fail('active window') });
+  await execute({ store: store({ 'config.json': config(), 'state/codex.json': { next: monday + HOUR } }), now: () => monday, invokeCli: () => assert.fail('active window') });
 });
 
 test('missing credentials require reconnect and do not keep retrying', async () => {
   const s = store({ 'config.json': config() });
   await execute({ store: s, now: () => monday, invokeCli: () => assert.fail('no credentials') });
-  assert.equal((await s.get('state/claude.json')).value.status, 'reconnect');
+  assert.equal((await s.get('state/codex.json')).value.status, 'reconnect');
   await execute({ store: s, now: () => monday + 5 * HOUR, invokeCli: () => assert.fail('reconnect blocks subsequent slots') });
 });
 
 test('the kill switch is checked after obtaining the lease', async () => {
-  const s = store({ 'config.json': config(), 'auth/claude.json': token });
+  const s = store({ 'config.json': config(), 'auth/codex.json': token });
   const get = s.get.bind(s); let reads = 0;
   s.get = async name => {
     const record = await get(name);
@@ -154,15 +154,15 @@ test('opt-in defaults off and unprovisioned opt-in creates no cloud resources', 
 });
 
 test('pausing writes the cloud kill switch before stopping the timer', async () => {
-  const { h } = host({ enabled: true, deployed: true, provisioned: true, project: 'test-project', expiresAt: Date.now() + HOUR, providers: { claude: {} } });
+  const { h } = host({ enabled: true, deployed: true, provisioned: true, project: 'test-project', expiresAt: Date.now() + HOUR, providers: { codex: {} } });
   const steps = [];
   h.config = async enabled => steps.push(['config', enabled]);
   h.gcloud = async args => steps.push(['gcloud', ...args.slice(0, 3)]);
-  assert.equal(h.owns('claude'), true);
+  assert.equal(h.owns('codex'), true);
   await h.handle({ action: 'enable', enabled: false });
   assert.deepEqual(steps[0], ['config', false]);
   assert.deepEqual(steps[1], ['gcloud', 'scheduler', 'jobs', 'pause']);
-  assert.equal(h.owns('claude'), false);
+  assert.equal(h.owns('codex'), false);
 });
 
 test('a failed pause does not falsely report cloud disabled', async () => {
@@ -223,7 +223,7 @@ test('deployment builds only the runner sources and never runs a model prompt', 
   };
   await h.handle({ action: 'deploy' });
   assert.equal(h.saved.deployed, true);
-  assert.deepEqual(Object.keys(h.saved.providers).sort(), ['claude', 'codex']);
+  assert.deepEqual(Object.keys(h.saved.providers).sort(), ['codex']);
   assert.equal((await s.get('config.json')).value.enabled, true);
   assert.equal(commands.some(a => a.includes('--execute-now') || a.includes('execute')), false);
   const run = commands.find(a => a[0] === 'run' && a.includes('deploy'));
@@ -234,7 +234,7 @@ test('deployment builds only the runner sources and never runs a model prompt', 
 
 test('declining deployment creates no resources and a failed deployment keeps cleanup information', async () => {
   const { h } = host({ enabled: true, project: 'test-project' });
-  h.models = () => [{ agent: 'claude', model: 'haiku' }]; h.enabledAgents = () => ['claude']; h.subscription = () => true;
+  h.models = () => [{ agent: 'codex', model: 'gpt-mini' }]; h.enabledAgents = () => ['codex']; h.subscription = () => true;
   h.vscode.window.showWarningMessage = async () => undefined;
   h.gcloud = () => assert.fail('declined deploy cannot create resources');
   await h.handle({ action: 'deploy' });
@@ -298,8 +298,6 @@ test('cloud invocation isolates its environment and requires a completed answer'
   }));
   assert.equal(result.status, 'done');
   assert.equal((await invoke('codex', { model: 'gpt-mini' }, 'tmp', {}, fakeSpawn([{ type: 'turn.completed' }]))).status, 'failed');
-  assert.equal((await invoke('claude', { model: 'haiku' }, 'tmp', token, fakeSpawn([{ type: 'result', is_error: true, result: 'Authentication required' }], 1))).status, 'reconnect');
-  assert.equal((await invoke('claude', { model: 'haiku' }, 'tmp', token, fakeSpawn([{ type: 'result', result: '1' }]))).status, 'done');
 });
 
 test('Google connection uses official sign-in, selects a billing-enabled project, and saves the account', async () => {
@@ -317,4 +315,15 @@ test('Google connection uses official sign-in, selects a billing-enabled project
   assert.deepEqual(commands[0], ['auth', 'login', '--quiet']);
   assert.equal(h.saved.project, 'test-project'); assert.equal(h.saved.account, 'person@example.com');
   assert.equal(h.saved.provisioned, undefined); assert.equal(h.connecting, false);
+});
+
+test('legacy Claude deployments remain removable and cannot reconnect or renew', async () => {
+  const { h } = host({ enabled: false, deployed: true, provisioned: true, project: 'test-project', providers: { claude: {} } });
+  h.store = () => assert.fail('must not write or read credentials');
+  assert.equal(h.owns('claude'), false);
+  await assert.rejects(h.authenticate('claude'), /supported subscription/);
+  await h.handle({ action: 'renew' });
+  assert.match(h.status, /Remove the legacy Claude/);
+  const legacy = store({ 'config.json': { ...config(), providers: { claude: { model: 'haiku' } } } });
+  await execute({ store: legacy, now: () => monday, invokeCli: () => assert.fail('legacy Claude must not run') });
 });

@@ -253,7 +253,7 @@ configured in
 (`ffmpeg`, same as the voice-router daemon), then runs it through
 `voice-router/lib/groq-client.mjs`'s transcription and cleanup functions
 (dynamically imported — this extension is CommonJS, that library is ESM).
-Whisper Large v3 Turbo transcribes; GPT-OSS 120B cleans the text without
+By default, Groq Whisper Large v3 Turbo transcribes and GPT-OSS 120B cleans the text without
 classifying intent. The cleaned prompt waits in the composer for review. It
 lands on a new line after what you already wrote, which stays on screen the whole
 time: a row opens under it for the meter, then for two ghost lines (no placeholder
@@ -269,19 +269,33 @@ requirements) and replaces the draft in place, so Ctrl+Z brings your original
 back. Drafts over 12,000 characters are refused, and a failure keeps your text.
 No clipboard, no window-title guessing, no real terminal involved.
 
-Needs `voice-router/.env` with `GROQ_API_KEY` set (loaded the same
-way `router.mjs` loads it), or a Groq key saved through Chat Settings. When Groq is nearly used up
-(80% of any limit by default, `groq_spill`) or answers 429, cleanup, titles and Auto go to GPT OSS 120B on
-Cloudflare Workers AI instead, using the Cloudflare connection under Settings → Routing (or `CLOUDFLARE_ACCOUNT_ID` and
-`CLOUDFLARE_API_TOKEN`). Dictation cleanup and titles share the router's budget checks and counters.
-Chat names (Settings → General → Chat names, `aiChatPanel.chatNames`): by default a chat takes the title its agent wrote itself,
-read from `~/.gemini/antigravity-cli/annotations/<conversation id>.pbtxt` when its first Antigravity turn ends (`lib/agent-titles.js`).
-Claude Code (headless `-p`) and Codex (app-server) write no title for the chats Clanker runs, so Groq names those at once, and Groq
-also names an Antigravity chat that has no title file yet. Set it to `groq` to always use Groq.
-Completion sound (Settings → General → Completion sound, `aiChatPanel.completionSound`, on by default): turns off the chime
+**Text and speech providers.** After connecting a CLI, open the optional settings in the setup guide or go to
+**Settings → Accounts → Text & speech models**. Connect Groq for cloud transcription and text processing, or connect
+Cloudflare Workers AI for cloud routing and text processing. Ordinary hosted text calls can switch to Cloudflare
+when Groq is close to its configured budget or unavailable. Groq-specific calls, such as a hosted chat title fallback,
+require a Groq key. You can pick GPT-OSS 120B, GPT-OSS 20B or Qwen 3.8 27B (Groq preview) as the Groq text model.
+
+To run speech and text locally:
+
+1. Install Ollama on the machine running the extension. Keep its default loopback address and
+   [disable Ollama cloud features](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+2. Download a model with `ollama pull qwen3.5:9b` (about 6.6 GB) or `ollama pull qwen3.8:27b` (about 18 GB).
+   GPT-OSS 20B and 120B are also supported (14 GB and 65 GB). Allow additional memory for context and runtime.
+3. Select the downloaded model, choose **Use local text and voice**, then choose **Install Whisper** if prompted.
+   **Use for text** gives you the option to leave transcription on Groq.
+
+The local text choice covers dictation cleanup, Format, generated titles, Auto-Routing, handoff summaries, queue decisions,
+work-context icons and generated skill icons. The optional short text answer when CLI quotas run out also uses Ollama.
+If Ollama is unavailable, individual features keep the original input
+or use their existing built-in rules. Clanker does not retry local work on a hosted model. The CLI you choose still
+runs the chat and follows its own account and provider configuration. The standalone voice-router command retains its
+own configuration.
+
+**Chat names.** In **Settings → Chats & Sound**, Model fallback takes the agent's title first, then uses the local model
+or connected Groq when the agent supplies no title. First words uses the opening words without a model call.
+Completion sound (Settings → Chats & Sound → Completion sound, `aiChatPanel.completionSound`, on by default): turns off the chime
 played when a reply finishes. The Windows toast shown while the IDE is in the background is unaffected.
 Cloudflare [does not train on prompts or share them with other customers](https://developers.cloudflare.com/workers-ai/platform/data-usage/).
-Whisper transcription stays on Groq.
 
 **Long recordings and the 7-day archive.** There is no length limit. The microphone writes WAV files of 5 minutes each
 straight into `<session storage>/voice/<start time>/`. **Work happens while you speak:** as soon as a 5-minute part is

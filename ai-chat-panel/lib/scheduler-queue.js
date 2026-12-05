@@ -150,6 +150,7 @@ class SchedulerQueue {
         ...(task.workspaceDir ? { workspaceDir: String(task.workspaceDir) } : {}),
         ...(isAuto ? { modelId: 'auto' } : task.modelId ? { modelId: String(task.modelId) } : {}), // P17-X: exact tier for badges
         prompt: String(task.prompt),
+        ...(typeof task.promptTitle === 'string' && task.promptTitle.trim() ? { promptTitle: task.promptTitle.trim().slice(0, 80) } : {}),
         ...(task.chatId ? { chatId: String(task.chatId) } : {}), // resumes in that chat when it fires
         attachments,
         dispatchTrigger: task.dispatchTrigger,
@@ -199,8 +200,35 @@ class SchedulerQueue {
     const text = String(prompt || '').trim();
     if (!text) throw new Error('Scheduled task prompt is required.');
     let edited = false;
-    await this.update(taskIdValue, (task) => { if (task.status === 'pending') { task.prompt = text; edited = true; } });
+    await this.update(taskIdValue, (task) => { if (task.status === 'pending') { if (task.prompt !== text) delete task.promptTitle; task.prompt = text; edited = true; } });
     return edited;
+  }
+
+  /** Gives a pending task another model without touching its text, files or time; a quota-reset wait for the old model is dropped. */
+  async setModel(taskIdValue, modelId) { return (await this.setModels([{ id: taskIdValue, modelId }])) > 0; }
+  /** Many tasks, one disk write. */
+  async setModels(changes) {
+    await this.load();
+    return this.withWrite(async () => {
+      let applied = 0;
+      for (const change of Array.isArray(changes) ? changes : []) {
+        const id = String(change?.modelId || '');
+        const option = id === 'auto' ? null : require('./model-catalog').modelOption(id);
+        const task = this.tasks.find((item) => item.id === change?.id);
+        if (!task || (id !== 'auto' && !option) || task.status !== 'pending' || task.editing) continue;
+        const before = { model: task.model, modelId: task.modelId };
+        task.modelId = id;
+        task.model = id === 'auto' ? 'auto' : (MODELS.has(option.agent) ? option.agent : task.model);
+        delete task.resetAgent;
+        if (task.dispatchTrigger === 'quota-reset' && !task.manual && (task.model !== before.model || before.modelId !== id)) {
+          task.dispatchTrigger = 'fixed-time'; task.dispatchTime = new Date().toISOString();
+          delete task.notBefore; delete task.resetWindow; delete task.retryAfter; delete task.fromLimit;
+        }
+        applied++;
+      }
+      if (applied) await this.persist();
+      return applied;
+    });
   }
 
   /** Reorders the given tasks among the slots they already occupy; everything else stays put. */
@@ -377,7 +405,10 @@ class SchedulerQueue {
       const attachments = this.draftFiles.get(id) === signature ? task.attachments
         : await this.stageAttachments(files, path.join(this.stagingDir, id, crypto.randomUUID(), 'attachments'));
       this.draftFiles.set(id, signature);
-      task.prompt = String(turn?.text || '');
+      const prompt = String(turn?.text || '');
+      if (typeof turn?.promptTitle === 'string' && turn.promptTitle.trim()) task.promptTitle = turn.promptTitle.trim().slice(0, 80);
+      else if (task.prompt !== prompt) delete task.promptTitle;
+      task.prompt = prompt;
       task.attachments = attachments;
       const previousModelId = task.modelId;
       const previousModel = task.model;

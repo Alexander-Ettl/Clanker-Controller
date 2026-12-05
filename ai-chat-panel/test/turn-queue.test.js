@@ -11,6 +11,8 @@ const { ChatStore } = require('../lib/chat-store');
 const { ProjectRegistry } = require('../lib/projects');
 const { SchedulerQueue, isDue, resetObserved } = require('../lib/scheduler-queue');
 require('./model-fixture').seedModels();
+// The naming default may run on fake turn completion. Only the title tests install a fake Groq transport.
+process.env.GROQ_API_KEY = '';
 
 // Run the real chat/queue lifecycle and persistence without spawning a model or an IDE.
 class Engine extends EventEmitter {
@@ -21,13 +23,13 @@ class Engine extends EventEmitter {
   complete(interrupted = false) { this.running = false; this.emit('event', { type: 'turn_complete', interrupted }); }
   dispose() { this.disposed = true; }
 }
-let quotaHook, antigravityLimitHook, chatNames, railChats;
+let quotaHook, antigravityLimitHook, chatNames, railChats, continueAfterCrash;
 const agentTitles = {}; // what Antigravity "wrote" per conversation id
 const quotas ={ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } };
 const load = Module._load;
 const vscodeStub = {
   env: { language: 'en' },
-  workspace: { getConfiguration: () => ({ get: (key, fallback) => ({ verifyCommand: 'npm run check', chatNames, railChats })[key] ?? fallback }) },
+  workspace: { getConfiguration: () => ({ get: (key, fallback) => ({ verifyCommand: 'npm run check', chatNames, railChats, continueAfterCrash })[key] ?? fallback }) },
   Uri: { file: file => ({ scheme: 'file', fsPath: file, toString: () => file }), joinPath: (base, ...parts) => ({ scheme: 'file', fsPath: path.join(String(base), ...parts), toString: () => path.join(String(base), ...parts) }) },
 };
 Module._load = function (request, parent, isMain) {
@@ -39,6 +41,48 @@ Module._load = function (request, parent, isMain) {
 };
 const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider } = require('../extension');
 Module._load = load;
+
+test('the skill review copies a pinned share link without consuming the install approval', async t => {
+  const { readSharedSkill } = require('../lib/skill-import');
+  let copied = '';
+  const originalEnv = vscodeStub.env;
+  vscodeStub.env = { ...originalEnv, uriScheme: 'vscode', clipboard: { writeText: async text => { copied = text; } } };
+  t.after(() => { vscodeStub.env = originalEnv; });
+  const posted = [];
+  const view = { postMessage: (message) => posted.push(message) };
+  const host = Object.assign(Object.create(LauncherViewProvider.prototype), { view: { webview: view } });
+  const source = `https://github.com/sample/skills/blob/${'a'.repeat(40)}/demo/SKILL.md`;
+  host.skillImportPlan = { token: 'valid', view, expires: Date.now() + 10000, review: { name: 'demo', source } };
+  await host.handleSkillImport({ type: 'copyReviewedSkillLink', token: 'invalid' });
+  assert.equal(copied, '');
+  await host.handleSkillImport({ type: 'copyReviewedSkillLink', token: 'valid' });
+  const uri = new URL(copied.split('\n')[1]);
+  assert.equal(uri.host, 'local.ai-chat-panel');
+  assert.equal(readSharedSkill({ path: uri.pathname, query: uri.search.slice(1) }), source);
+  assert.equal(host.skillImportPlan.token, 'valid');
+  assert.equal(posted.at(-1).copied, true);
+});
+
+test('work context startup only opens recent chats that still need classification', () => {
+  const classify = [];
+  const opened = [];
+  const manager = {
+    deps: {
+      routing: { workContext: { enabled: () => true } },
+      chatStore: { list: () => [
+        { id: 'empty', empty: true },
+        { id: 'classified', workContext: { categoryId: 'coding' } },
+        { id: 'live', workContext: { categoryId: 'coding' } },
+        { id: 'unclassified' },
+      ] },
+    },
+    runs: new Map([['live', { chat: {}, considerWorkContext: (options) => classify.push(options) }]]),
+    runFor: (id) => opened.push(id),
+  };
+  ChatWindowManager.prototype.refreshWorkContexts.call(manager);
+  assert.deepEqual(opened, ['unclassified']);
+  assert.deepEqual(classify, [{ initial: true }]);
+});
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = async () => { await tick(); await tick(); };
@@ -858,14 +902,16 @@ test('scheduled follow-up stays visible and survives restart while continue runs
   const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
   const restored = restarted.runFor(run.chat.id);
   t.after(() => restored.streamEngine.dispose());
-  assert.equal(restored.queue[0].text, followup.prompt);
-  assert.equal(restored.queue[0].scheduled, true);
-  assert.equal(restored.queuePaused, true, 'an interrupted continuation leaves its follow-up paused');
-  restored.pauseQueue(false); await settle();
-  assert.equal(restored.chat.messages.findLast(message => message.role === 'user').text, followup.prompt);
-  assert.equal(restored.streamEngine.runs.length, 1);
+  assert.deepEqual(restored.queue.map(item => item.text), ['continue', followup.prompt]);
+  assert.equal(restored.queue[1].scheduled, true);
+  assert.equal(restored.queuePaused, false);
+  await restored.drain();
+  assert.equal(restored.chat.messages.findLast(message => message.role === 'user').text, 'continue');
   restored.streamEngine.complete(); await settle();
-  assert.equal(restored.streamEngine.runs.length, 1, 'the follow-up runs once');
+  assert.equal(restored.chat.messages.findLast(message => message.role === 'user').text, followup.prompt);
+  assert.equal(restored.streamEngine.runs.length, 2);
+  restored.streamEngine.complete(); await settle();
+  assert.equal(restored.streamEngine.runs.length, 2, 'the follow-up runs once');
 });
 
 test('scheduled work restores its pinned project and images after changing the workspace', async t => {
@@ -2082,22 +2128,70 @@ test('streaming without a window saves text, tool steps and session IDs before t
   assert.equal(saved().messages.at(-2).inProgress, undefined);
 });
 
-test('restoring a killed host keeps partial replies and pauses its remaining queue', async t => {
+test('startup continues a crashed background chat before its queued and scheduled prompts', async t => {
   const f = fixture(t), run = f.chat();
-  await run.startTurn({ text: 'Long task', modelId: 'gpt-6.1-sol-high' });
+  const queue = f.deps.schedulerQueue = new SchedulerQueue({ sessionDir: f.deps.sessionDir, workspaceDir: f.deps.workspaceDir });
+  const scheduled = await queue.enqueue({ chatId: run.chat.id, prompt: 'Scheduled first', model: 'codex',
+    dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  await run.startTurn({ text: 'Long task', modelId: 'gpt-6.1-sol-high', planMode: true });
+  run.handleStreamEvent({ type: 'session', agent: 'codex', sessionId: 'crashed-session' });
   run.handleStreamEvent({ type: 'delta', agent: 'codex', text: 'Partial answer' });
   run.enqueue(turn('pending'));
-  const restarted = new ChatWindowManager('/panel', f.deps);
-  const restored = restarted.runFor(run.chat.id);
+  run.setQueueOrder([`scheduled:${scheduled.id}`, 'turn:pending']);
+  const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
+  t.after(() => restarted.dispose());
+  quotaHook = () => ({ ...quotas, codex: { remaining: 0 } });
+  assert.equal(restarted.isChatBusy(run.chat.id, scheduled), true, 'the watchdog cannot overtake recovery');
+  restarted.recoverCrashedChats();
+  const restored = restarted.runs.get(run.chat.id);
   assert.equal(restored.chat.messages.at(-1).text, 'Partial answer');
   assert.equal(restored.chat.messages.at(-1).interruptionReason, 'host_shutdown');
   assert.equal(restored.chat.messages.at(-1).inProgress, undefined);
-  assert.equal(restored.queuePaused, true);
-  assert.equal(restored.queue[0].id, 'pending');
-  assert.equal(restored.state, null);
+  assert.equal(restored.queuePaused, false);
+  assert.equal(restored.queue[0].text, 'continue');
+  restarted.recoverCrashedChats();
   await settle();
-  assert.equal(restored.streamEngine.runs.length, 0, 'opening history must not re-run interrupted work');
-  restarted.dispose();
+  assert.equal(restored.streamEngine.runs.length, 0, 'a capped model holds recovery and its follow-ups');
+  quotaHook = null;
+  restored.usageChanged(quotas);
+  await settle();
+  assert.deepEqual(restored.chat.messages.filter(message => message.role === 'user').map(message => message.text), ['Long task', 'continue']);
+  assert.equal(restored.streamEngine.runs.length, 1);
+  assert.equal(restored.streamEngine.runs[0].resume, 'crashed-session');
+  assert.equal(restored.streamEngine.runs[0].planMode, true);
+  restored.streamEngine.complete();
+  await settle();
+  assert.equal(restored.streamEngine.runs.length, 1, 'scheduled prompt still holds the row below it');
+  assert.equal(restarted.isChatBusy(run.chat.id, scheduled), false);
+  assert.deepEqual(restored.queueState().order, [`scheduled:${scheduled.id}`, 'turn:pending']);
+});
+
+test('crash recovery can be turned off and a deliberate queue pause survives a crash', async t => {
+  const f = fixture(t);
+  t.after(() => { continueAfterCrash = undefined; });
+  const active = f.chat(), paused = f.chat();
+  for (const run of [active, paused]) {
+    await run.startTurn({ text: 'Interrupted', modelId: 'gpt-6.1-sol-high' });
+    run.enqueue(turn('next'));
+  }
+  paused.pauseQueue(true);
+  const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
+  t.after(() => restarted.dispose());
+  const waiting = restarted.runFor(paused.chat.id);
+  await waiting.drain();
+  assert.equal(waiting.queue[0].text, 'continue');
+  assert.equal(waiting.streamEngine.runs.length, 0);
+  assert.equal(restarted.deps.chatStore.load(paused.chat.id).turnQueue.turns[0].id, waiting.queue[0].id);
+
+  continueAfterCrash = false;
+  restarted.recoverCrashedChats();
+  waiting.pauseQueue(false);
+  await settle();
+  for (const id of [active.chat.id, paused.chat.id]) {
+    const restored = restarted.runs.get(id);
+    assert.deepEqual(restored.chat.messages.filter(message => message.role === 'user').map(message => message.text), ['Interrupted', 'Task next']);
+    assert.equal(restored.streamEngine.runs.length, 1);
+  }
 });
 
 test('graceful host disposal flushes the final text and invalidates planned queued work', async t => {
@@ -2285,11 +2379,11 @@ test('chatLoading and chatLoaded report pending scheduled/queued counts while sc
   assert.equal(loaded.chat.scheduledPending, 1);
 });
 
-// Chat names: the agent's own title where it writes one (Antigravity), Groq otherwise or when asked.
+// Chat names: prefer the native title and send to Groq only in fallback mode.
 async function nameTurn(t, { modelId, agent, setting, annotation }) {
   const { setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
   const asked = [];
-  setChatSpill({ callChat: async body => { asked.push(body.messages[1].content); return 'Groq name'; } });
+  setChatSpill({ callChat: async (body, options) => { assert.equal(options.groqOnly, true); asked.push(body.messages[1].content); return 'Groq name'; } });
   chatNames = setting;
   t.after(() => { chatNames = undefined; setChatSpill({ callChat: null }); for (const key of Object.keys(agentTitles)) delete agentTitles[key]; });
   const f = fixture(t);
@@ -2307,29 +2401,42 @@ async function nameTurn(t, { modelId, agent, setting, annotation }) {
 }
 
 test('an Antigravity chat takes the name Antigravity wrote and never asks Groq', async t => {
-  const result = await nameTurn(t, { modelId: 'gemini-3.8-flash-high', agent: 'gemini', setting: 'agent', annotation: 'Fix Dock Hover Animation' });
+  const result = await nameTurn(t, { modelId: 'gemini-3.8-flash-high', agent: 'gemini', annotation: 'Fix Dock Hover Animation' });
   assert.deepEqual(result.duringTurn, { title: undefined, asked: 0 }, 'nothing is guessed while the turn runs');
   assert.equal(result.title, 'Fix Dock Hover Animation');
   assert.deepEqual(result.asked, []);
 });
 
-test('an Antigravity chat with no title written falls back to Groq', async t => {
+test('an Antigravity chat with no title written never asks Groq in Agent mode', async t => {
   const result = await nameTurn(t, { modelId: 'gemini-3.8-flash-high', agent: 'gemini', setting: 'agent' });
+  assert.equal(result.title, undefined);
+  assert.deepEqual(result.asked, []);
+});
+
+test('Claude chats can keep the first prompt local in Agent mode', async t => {
+  const result = await nameTurn(t, { modelId: 'claude-sonnet-5-5-high', agent: 'claude', setting: 'agent' });
+  assert.deepEqual(result.duringTurn, { title: undefined, asked: 0 });
+  assert.deepEqual(result.asked, []);
+});
+
+test('Groq fallback preserves an Antigravity title when available', async t => {
+  const result = await nameTurn(t, { modelId: 'gemini-3.8-flash-high', agent: 'gemini', setting: 'groq', annotation: 'Fix Dock Hover Animation' });
+  assert.deepEqual(result.duringTurn, { title: undefined, asked: 0 });
+  assert.equal(result.title, 'Fix Dock Hover Animation');
+  assert.deepEqual(result.asked, []);
+});
+
+test('The default Groq fallback names a chat only after an agent without a title finishes', async t => {
+  const result = await nameTurn(t, { modelId: 'claude-sonnet-5-5-high', agent: 'claude' });
+  assert.deepEqual(result.duringTurn, { title: undefined, asked: 0 });
   assert.equal(result.title, 'Groq name');
   assert.deepEqual(result.asked, ['Fix the dock hover']);
 });
 
-test('Claude chats are named by Groq at once, since headless Claude writes no title', async t => {
-  const result = await nameTurn(t, { modelId: 'claude-sonnet-5-5-high', agent: 'claude', setting: 'agent', annotation: 'Ignored' });
-  assert.deepEqual(result.duringTurn, { title: 'Groq name', asked: 1 });
-  assert.equal(result.title, 'Groq name');
-});
-
-test('with chat names set to Groq an Antigravity chat is named by Groq at once, ignoring its own title', async t => {
-  const result = await nameTurn(t, { modelId: 'gemini-3.8-flash-high', agent: 'gemini', setting: 'groq', annotation: 'Fix Dock Hover Animation' });
-  assert.deepEqual(result.duringTurn, { title: 'Groq name', asked: 1 });
-  assert.equal(result.title, 'Groq name');
-  assert.equal(result.asked.length, 1);
+test('First words skips both native and Groq naming', async t => {
+  const result = await nameTurn(t, { modelId: 'gemini-3.8-flash-high', agent: 'gemini', setting: 'local', annotation: 'Native title' });
+  assert.equal(result.title, undefined);
+  assert.deepEqual(result.asked, []);
 });
 
 test('a name you typed is never replaced by the agent title', async t => {
@@ -2567,6 +2674,31 @@ test('a start that waits on a CLI update tells the page what for, then withdraws
   quiet.pauseQueue(false);
   await until(() => quiet.streamEngine.runs.length, count => count === 1);
   assert.equal(quietHost.messages.filter(message => message.type === 'startWaiting').length, 0, 'a quick wait is not announced');
+});
+
+test('resuming a scheduled-only queue reports slow usage checks before an agent starts', async t => {
+  const f = fixture(t), run = f.chat();
+  const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  await queue.enqueue({ model: 'claude', chatId: run.chat.id, prompt: 'Scheduled work', dispatchTrigger: 'fixed-time', dispatchTime: new Date(0).toISOString() });
+  const waits = [];
+  let finish;
+  quotaHook = () => new Promise(resolve => { finish = resolve; });
+  const watcher = new SchedulerWatchdog({
+    queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), onQueueWait: (message) => waits.push(message),
+  });
+  t.after(() => watcher.engine.dispose());
+  let checking;
+  run.queuePaused = true;
+  run.deps.onQueueResumed = (chatId) => { checking = watcher.tick(chatId); };
+  run.pauseQueue(false);
+  await until(() => waits, list => list.some(message => message.stage === 'usage'));
+  try {
+    assert.deepEqual(waits.map(({ chatId, stage, source }) => ({ chatId, stage, source })),
+      [{ chatId: run.chat.id, stage: 'usage', source: 'scheduler' }]);
+  } finally { finish?.({ claude: { remaining: 0 } }); }
+  await checking;
+  assert.equal(waits.at(-1).stage, null, 'a completed quota check clears even when no prompt can start');
+  assert.equal((await queue.getQueue())[0].status, 'pending');
 });
 
 test('a queued prompt for another model waits behind auto-scheduled Continue until Continue runs (or is retargeted)', async t => {
@@ -3131,4 +3263,24 @@ test('scheduled Auto prompts keep Auto until send time and route using current u
   assert.equal(run.streamEngine.runs[0].agent, 'codex', 'Auto routes using send-time usage (Codex), not enqueue-time usage (Claude)');
   assert.equal(run.chat.messages.filter(m => m.role === 'user').at(-1).modelId, 'auto');
   run.streamEngine.complete();
+});
+
+test('renaming a queued prompt only changes metadata for the matching text', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  run.queuePaused = true;
+  const text = 'Inspect the original dimensions in panel.step.';
+  const id = 'prompt-title-test';
+  run.enqueue({ id, text, queued: true, modelId: 'auto', attachments: [] });
+  vscodeStub.window = { showInputBox: async () => 'Inspect panel dimensions' };
+  t.after(() => { delete vscodeStub.window; });
+  const action = { type: 'nameQueuedPrompt', chatId: run.chat.id, id, action: 'rename', text };
+  await host.handleMessage(action);
+  assert.equal(run.queue[0].promptTitle, 'Inspect panel dimensions');
+  assert.equal(run.queue[0].text, text);
+  f.deps.chatStore.flush();
+  assert.equal(f.deps.chatStore.load(run.chat.id).turnQueue.turns[0].promptTitle, 'Inspect panel dimensions');
+  run.editQueuedTurn({ turn: { id, text: text + ' Include the flange.', modelId: 'auto', attachments: [] } });
+  await host.handleMessage(action);
+  assert.equal(run.queue[0].promptTitle, undefined);
+  assert.equal(run.queue[0].text, text + ' Include the flange.');
 });

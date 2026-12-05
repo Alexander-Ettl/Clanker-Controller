@@ -262,9 +262,10 @@ try {
       'Screenshot turns ran full clef + image twice (routing.js:218, routing.js:373): retrying with regular = true sent the exact same full clef + image request twice.',
       'Timed-out / failed calls do not refund reserve (routing.js:228, routing.js:256).',
       'Want me to fix these in routing.js? That alone would cut Auto-routing’s Neuron usage by ~80–90%.',
+      '```js\nconst budget = 100;\n```',
     ];
     const longOriginal = { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', text: longQuotedLines.join('\n\n') };
-    const longQuotedMsg = { role: 'user', text: `> [Gemini 4 Neon High](#reply-0-1)\n${longQuotedLines.map(line => `> ${line}`).join('\n')}\n\nfix these issues` };
+    const longQuotedMsg = { role: 'user', text: `use skill web-frontend-design\n\n> [Gemini 4 Neon High](#reply-0-1)\n${longQuotedLines.join('\n\n').split('\n').map(line => `> ${line}`).join('\n')}\n\n**Fix** these issues.` };
     await send({ type: 'chatLoaded', chat: { id: `long-quote-${theme}`, messages: [prompt, longOriginal, longQuotedMsg] } });
     const longBubble = page.locator('.msg-group-user').last().locator('.msg-user');
     const longCard = longBubble.locator('.msg-quotes .quote-card.is-reply').first();
@@ -274,6 +275,8 @@ try {
     assert.equal(await quoteToggle.textContent(), 'Show more');
     assert.equal(await quoteToggle.getAttribute('aria-expanded'), 'false');
     const quoteBody = longCard.locator('.quote-card-body');
+    assert.match(await longCard.locator('.quote-card-excerpt').textContent(), /^Why 46 Auto-routing/);
+    assert.equal(await longBubble.locator('.msg-user-text strong').textContent(), 'Fix');
     const collapsedBox = await quoteBody.boundingBox();
     const collapsedScroll = await quoteBody.evaluate(el => ({ scroll: el.scrollHeight, client: el.clientHeight }));
     assert.ok(collapsedScroll.scroll > collapsedScroll.client + 20, `${theme}: long quoted answer must be clamped by default`);
@@ -286,6 +289,7 @@ try {
     await page.waitForTimeout(180);
     assert.equal(await quoteToggle.textContent(), 'Show less');
     assert.equal(await quoteToggle.getAttribute('aria-expanded'), 'true');
+    assert.match(await quoteBody.locator('pre').textContent(), /const budget = 100/);
     assert.equal(await page.locator('.msg-assistant.quote-jump-target').count(), 0, 'Show more must not jump to the original answer');
     const expandedBox = await quoteBody.boundingBox();
     const expandedScroll = await quoteBody.evaluate(el => ({ scroll: el.scrollHeight, client: el.clientHeight }));

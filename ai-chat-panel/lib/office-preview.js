@@ -97,10 +97,10 @@ async function packIworkBundle(dir, limit) {
   return packStoredZip(entries);
 }
 
-async function convert(file, limit) {
+async function convert(file, limit, asText) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'clanker-office-'));
   try {
-    const input = path.join(dir, 'document' + path.extname(file).toLowerCase());
+    const input = path.join(dir, 'document' + (asText ? '.txt' : path.extname(file).toLowerCase()));
     await fs.copyFile(file, input);
     if ((await fs.stat(input)).size > limit) throw new Error('Office file exceeds the preview size limit.');
     const profile = path.join(dir, 'profile');
@@ -114,7 +114,7 @@ async function convert(file, limit) {
     let installed = false;
     for (const bin of bins) {
       try {
-        await run(bin, ['-env:UserInstallation=' + pathToFileURL(profile).href, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', dir, input],
+        await run(bin, ['-env:UserInstallation=' + pathToFileURL(profile).href, '--headless', '--norestore', ...(asText ? ['--infilter=Text (encoded):UTF8'] : []), '--convert-to', 'pdf', '--outdir', dir, input],
           { cwd: dir, windowsHide: true, timeout: 40000, killSignal: 'SIGKILL' });
         installed = true;
         break;
@@ -133,14 +133,14 @@ async function convert(file, limit) {
   }
 }
 
-async function officePdf(file, limit) {
-  if (!formats.has(path.extname(file).toLowerCase())) throw new Error('Unsupported Office file.');
+async function officePdf(file, limit, asText = false) {
+  if (!asText && !formats.has(path.extname(file).toLowerCase())) throw new Error('Unsupported Office file.');
   const stat = await fs.stat(file);
   if (!stat.isFile() || stat.size > limit) throw new Error('Office file exceeds the preview size limit.');
-  const key = JSON.stringify([file, stat.size, stat.mtimeMs, stat.ctimeMs, limit]);
+  const key = JSON.stringify([file, stat.size, stat.mtimeMs, stat.ctimeMs, limit, asText]);
   if (pending.has(key)) return pending.get(key);
   if (pending.size >= 2) throw new Error('Two Office previews are loading. Try again when one finishes.');
-  const job = convert(file, limit).finally(() => pending.delete(key));
+  const job = convert(file, limit, asText).finally(() => pending.delete(key));
   pending.set(key, job);
   return job;
 }

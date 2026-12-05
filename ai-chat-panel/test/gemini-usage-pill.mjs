@@ -144,6 +144,37 @@ try {
         height: Math.min(cfg.height - clipY, Math.ceil(check.pr.height + 28)),
       },
     });
+    if (cfg.name === 'two-pool-dark' || cfg.name === 'narrow-two-pool-light') {
+      const card = page.locator('.model-card-gemini');
+      const send = (data) => page.evaluate((message) => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
+      const setWeekly = (remaining) => send({ type: 'quotas', quotas: {
+        gemini: { ...q(100, 300, 7200), secondary: q(remaining, 10080, 352800) },
+        antigravityArgon: q(80, 10080, 352800),
+      } });
+      await page.mouse.move(10, 10);
+      await setWeekly(0);
+      const gemini = card.locator('[data-pool="gemini"]');
+      assert.equal(await gemini.locator('.split-pct').textContent(), '0');
+      assert.equal(await gemini.locator('.split-eta').textContent(), '4d2h');
+      assert.equal(await card.locator('.seg-fill').first().evaluate((el) => el.style.visibility), 'hidden');
+      assert.equal(await card.locator('[data-pool="argon"] .split-pct').textContent(), '80');
+      await send({ type: 'antigravityRing', value: 'gemini' });
+      assert.equal(await card.locator('.model-card-5h').textContent(), '0%');
+      assert.equal(await card.locator('.model-card-reset').textContent(), '4d 2h');
+      assert.equal(await card.locator('.ring-fill').first().evaluate((el) => el.style.visibility), 'hidden');
+      assert.match(await card.getAttribute('title'), /100% of the 5h window left.*7d 0% left/);
+      assert.equal(await card.locator('.ring-row-pct').first().textContent(), '100%');
+      assert.equal(await card.locator('.ring-burn-val').textContent(), 'Usage is spent');
+      await page.waitForTimeout(200);
+      await card.screenshot({ path: path.join(outDir, `gemini-weekly-exhausted-${cfg.theme}.png`) });
+      await setWeekly(1);
+      assert.equal(await card.locator('.model-card-5h').textContent(), '100%');
+      assert.equal(await card.locator('.model-card-reset').textContent(), '2h 0m');
+      await send({ type: 'quotas', quotas: { gemini: q(42, 10080, 352800) } });
+      assert.match(await card.getAttribute('title'), /42% of the week left/);
+      assert.equal(await card.locator('.ring-row').first().getAttribute('hidden'), '');
+      assert.equal(await card.locator('.ring-row-pct').nth(1).textContent(), '42%');
+    }
     assert.deepEqual(errors, [], `${cfg.name}: zero page errors`);
     await page.close();
   }

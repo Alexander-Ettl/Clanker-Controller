@@ -71,7 +71,7 @@ test('stageFiles keeps real files, drops oversized or empty ones and unsafe name
   assert.ok(!fs.existsSync(path.join(root, '..', 'evil.png')));
 });
 
-function service({ gh = true, issues = {}, search = null } = {}) {
+function service({ gh = true, issues = {}, search = null, comments = {} } = {}) {
   const calls = { exec: [], opened: [], copied: [], revealed: [], fetched: [] };
   const execImpl = (file, args, options, callback) => {
     calls.exec.push({ file, args });
@@ -89,6 +89,8 @@ function service({ gh = true, issues = {}, search = null } = {}) {
   const fetchImpl = async (url) => {
     calls.fetched.push(url);
     if (url.includes('/search/issues')) return { ok: true, status: 200, json: async () => ({ items: search ? [search] : [] }) };
+    const commentIssue = new URL(url).pathname.match(/\/issues\/(\d+)\/comments$/);
+    if (commentIssue) return { ok: true, status: 200, json: async () => comments[commentIssue[1]] || [] };
     const number = Number(url.split('/').pop());
     return issues[number] ? { ok: true, status: 200, json: async () => issues[number] } : { ok: false, status: 404, json: async () => ({}) };
   };
@@ -101,6 +103,31 @@ function service({ gh = true, issues = {}, search = null } = {}) {
 }
 
 const input = { type: 'bug', title: 'Chat freezes', description: 'It freezes when I attach a PDF.', diagnostics: true };
+
+test('only replies from other people announce unread feedback, and opening marks them seen', async t => {
+  const updated = '2026-12-04T15:00:00Z';
+  const { svc, calls } = service({
+    issues: { 77: { number: 77, state: 'open', comments: 3, updated_at: updated, user: { login: 'author' } } },
+    comments: { 77: [
+      { id: 21, user: { login: 'author', type: 'User' } },
+      { id: 22, user: { login: 'maintainer', type: 'User' } },
+      { id: 23, user: { login: 'ci', type: 'Bot' } },
+    ] },
+  });
+  t.after(() => fs.rmSync(svc.dir, { recursive: true, force: true }));
+  svc.store.put({ id: 'my-report', number: 77 });
+  const [report] = await svc.refresh();
+  assert.equal(report.lastReplyId, 22);
+  assert.equal(report.repliesCheckedAt, updated);
+  assert.equal(calls.changed, true);
+  calls.changed = false;
+  await svc.refresh();
+  assert.equal(calls.changed, false);
+  assert.equal(calls.fetched.filter(url => url.includes('/comments?')).length, 1);
+  svc.markRepliesSeen(report.id);
+  assert.equal(svc.store.list()[0].seenReplyId, 22);
+  assert.equal(calls.changed, true);
+});
 
 test('with the GitHub CLI signed in and no files, the issue is created directly and tracked', async () => {
   const { svc, calls } = service();

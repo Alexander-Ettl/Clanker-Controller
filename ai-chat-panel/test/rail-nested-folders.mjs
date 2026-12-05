@@ -89,7 +89,7 @@ try {
       fire(source, 'dragstart'); fire(target, 'dragenter'); fire(target, 'dragover'); fire(target, 'drop'); fire(source, 'dragend');
     }, [sourceSel, targetSel]);
     const sent = type => page.evaluate(t => window.sent.filter(m => m.type === t), type);
-    if (wide) assert.equal(await page.evaluate(() => document.querySelector('.rail').classList.contains('is-wide')), true, 'wide rail for the Explorer-style view');
+    if (wide) assert.ok(await page.locator('.project-wide-info').first().isVisible(), 'the extended rail reveals names');
 
     // 1. Only the top level shows; nothing below is rendered until its folder opens.
     assert.equal(await page.locator('.project-folder-group[data-depth="0"]').count(), 2, 'two top-level folders');

@@ -31,7 +31,7 @@ function compactSource(chat) {
   return `Goal: ${goal.slice(0,1000)}\nDecisions and open problems: ${decisions}\nFiles: ${files.join(', ')}\nConstraints and latest requests: ${constraints}`.slice(0,7500);
 }
 // `refreshFeeds` fetches the public benchmark feeds; tests pass a stub or null so they never reach the network.
-function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFeeds } = {}) {
+function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFeeds, getLocalModel, getGroqModel, localDecision = null, getDecisionBackend = () => 'cloudflare', getLocalDecisionModel = () => '' } = {}) {
   let savedConfig=context.globalState.get('routingConfig',{});
   // Adopt the calibrated default once. Preserve custom thresholds and later edits.
   if(!context.globalState.get('routingConfidenceCalibrated',false)) {
@@ -59,7 +59,7 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
   const editorLanguage = () => { try { return require('vscode').env.language || ''; } catch { return ''; } };
   const refreshLiveBenchmarks = () => {
     const models = getModels() || [];
-    if (!fetchFeeds || refreshing || !models.length) return;
+    if (getLocalModel?.() || getDecisionBackend?.() === 'local' || !fetchFeeds || refreshing || !models.length) return;
     const families = catalogFamilies(models);
     const stale = !liveBenchmarks?.fetchedAt || Date.now() - liveBenchmarks.fetchedAt >= FEED_MAX_AGE_MS;
     const known = new Set(liveBenchmarks?.families || []);
@@ -84,14 +84,26 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
     const file = loadOverrideFile(benchmarksFile);
     return mergeFeeds(feedModels(liveBenchmarks), file);
   };
-  const router=new Router({getConfig,getBenchmarks,secrets,store:{get:()=>context.globalState.get('routingUsage',{}),set:u=>void context.globalState.update('routingUsage',u)},image:imageCopy,log});
+  const router=new Router({getLocalModel,getGroqModel,getDecisionBackend,getLocalDecisionModel,localDecision,getConfig,getBenchmarks,secrets,store:{get:()=>context.globalState.get('routingUsage',{}),set:u=>void context.globalState.update('routingUsage',u)},image:imageCopy,log});
   // Off until the extension confirms the free-plan setting (extension.js wires enabled/isLive/onChange).
   const workContext=new WorkContextClassifier({router,ledger:new NeuronLedger(path.join(dir,'work-context-usage.json')),enabled:()=>false});
+  const skillMatchLedger=new NeuronLedger(path.join(dir,'skill-match-usage.json'));
   const summaryPending=new WeakSet();
   const listeners=new Set();
   const changed=()=>{for(const listener of listeners)listener();};
   let groqAccountRef = null;
-  const connected=async()=>({cloudflare:!!await secrets.get('routingCloudflareToken')&&!!await secrets.get('routingCloudflareAccount'),groq:!!(groqAccountRef ? await groqAccountRef.getKey() : await secrets.get('groqApiKey'))});
+  const connected=async()=>{
+    const decisionBackend = getDecisionBackend?.() === 'local' ? 'local' : 'cloudflare';
+    const localDecisionReady = Boolean(localDecision?.isReady?.(getLocalDecisionModel?.()));
+    return {
+      local:!!router.getLocalModel(),
+      localDecision: decisionBackend === 'local' && localDecisionReady,
+      localDecisionReady,
+      decisionBackend,
+      cloudflare:!!await secrets.get('routingCloudflareToken')&&!!await secrets.get('routingCloudflareAccount'),
+      groq:!!(groqAccountRef ? await groqAccountRef.getKey() : await secrets.get('groqApiKey')),
+    };
+  };
   // The voice router's chat calls (dictation cleanup, titles) read these to move to Cloudflare when Groq is nearly spent.
   const exportCloudflare=async()=>{const [account,token]=await Promise.all([context.secrets.get('routingCloudflareAccount'),context.secrets.get('routingCloudflareToken')]);if(account&&token){process.env.CLOUDFLARE_ACCOUNT_ID=account;process.env.CLOUDFLARE_API_TOKEN=token;}};
   void exportCloudflare();
@@ -111,15 +123,20 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
     } catch { /* local compact handoff remains available */ }
     finally { chat.routingSummaryAt=chat.messages?.length; summaryPending.delete(chat); }
   }
-  return {router,workContext,getConfig,attachGroqAccount(account){groqAccountRef=account;},notifyChange:changed,attachVoice(client){
+  return {router,workContext,skillMatchLedger,getConfig,connected,attachGroqAccount(account){groqAccountRef=account;},notifyChange:changed,attachVoice(client){
     router.onGroqResponse=response=>client.reportRateLimit?.({kind:'chat',status:response.status,headers:response.headers});
-    client.setChatSpill({callChat:(body,{timeoutMs,signal}={})=>router.call('groq',{messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,timeout_ms:timeoutMs,signal})});
+    client.setChatSpill({callChat:(body,{timeoutMs,signal,groqOnly}={})=>{
+      const payload = { messages:body.messages, max_tokens:body.max_tokens, temperature:body.temperature, timeout_ms:timeoutMs, signal };
+      if (body.response_format) return router.callTier('groq', { ...payload, response_format: body.response_format });
+      if (groqOnly) return router.callTier('groq', payload);
+      return router.call('groq', payload);
+    }});
   },configFile:settings.file,prepareSummary,
     /** The composer's switch (and Visor's): the mode, and whether a service is connected to act on it. */
     async mode(){return {mode:getConfig().router_mode,connected:await connected()};},
     async setMode(mode){settings.save({...getConfig(),router_mode:mode});changed();return this.mode();},
     onDidChange(listener){listeners.add(listener);return {dispose:()=>listeners.delete(listener)};},
-    async snapshot(){return {config:getConfig(),configFile:settings.file,configError:settings.error,benchmarks:{verified:BENCHMARKS_VERIFIED,sources:[...BENCHMARK_SOURCES],file:benchmarksFile,liveAt:liveBenchmarks?.fetchedAt?new Date(liveBenchmarks.fetchedAt).toISOString():null,feeds:Object.fromEntries(Object.entries(liveBenchmarks?.sources||{}).map(([k,v])=>[k,{at:v?.at?new Date(v.at).toISOString():null,models:Object.keys(v?.models||{}).length,stale:Boolean(v?.stale),error:v?.error||null}]))},usage:router.usage(),models:getModels(),connected:await connected(),reset:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()};},
+    async snapshot(){return {config:getConfig(),configFile:settings.file,configError:settings.error,benchmarks:{verified:BENCHMARKS_VERIFIED,sources:[...BENCHMARK_SOURCES],file:benchmarksFile,liveAt:liveBenchmarks?.fetchedAt?new Date(liveBenchmarks.fetchedAt).toISOString():null,feeds:Object.fromEntries(Object.entries(liveBenchmarks?.sources||{}).map(([k,v])=>[k,{at:v?.at?new Date(v.at).toISOString():null,models:Object.keys(v?.models||{}).length,stale:Boolean(v?.stale),error:v?.error||null}]))},usage:router.usage(),models:getModels(),connected:await connected(),decisionBackend:getDecisionBackend?.()==='local'?'local':'cloudflare',localDecision:localDecision?localDecision.snapshot(getLocalDecisionModel?.()):null,reset:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()};},
     async handle(message){
       if(message.type==='routingSave'){settings.save(message.config);changed();return {ok:true};}
       if(message.type==='routingReset'){settings.save(config({}));changed();return {ok:true};}
@@ -143,7 +160,11 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
         return {ok:true};
       }
       if(message.type==='routingTest') {
-        await router.callTier(message.provider,message.provider==='cloudflare'?{state:'Connection test',questions:{ok:{type:'noul',instructions:'Is the connection working?'}}}:{task:'Connection test: return JSON {"ok":true}'});
+        if (message.provider === 'local-decision') {
+          await router.callTier('local-decision', { state: 'Connection test', questions: { ok: { type: 'noul', instructions: 'Is the connection working?' } } }, false, null, false);
+          return { ok: true };
+        }
+        await router.callTier(message.provider,message.provider==='cloudflare'?{state:'Connection test',questions:{ok:{type:'noul',instructions:'Is the connection working?'}}}:{task:'Connection test: return JSON {"ok":true}'}, false, null, true);
         return {ok:true};
       }
       return {ok:true};

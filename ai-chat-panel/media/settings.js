@@ -35,6 +35,7 @@
     note: svg('<path d="M3 4.5h10M3 8h10M3 11.5h6"/>'),
     heart: svg('<path d="M8 13.6S2.2 10.2 2.2 6.3A3.1 3.1 0 0 1 8 4.8a3.1 3.1 0 0 1 5.8 1.5c0 3.9-5.8 7.3-5.8 7.3z"/>'),
     search: svg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
+    star: svg('<path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3 4.3 13.3l.8-4.1L2 6.3l4.2-.5z"/>'),
     close: svg('<path d="m4.5 4.5 7 7m0-7-7 7"/>'),
     mic: svg('<rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2"/>'),
     key: svg('<circle cx="5.5" cy="10.5" r="2.5"/><path d="m7.3 8.7 6.2-6.2M11 5l1.8 1.8M9.5 6.5l1.5 1.5"/>'),
@@ -180,12 +181,12 @@
   const SETUP_MODES = {
     recommended: {
       title: 'Recommended settings are on', lead: 'Turn off anything you don’t want. Every option stays in Settings.',
-      list: 'What Recommended turns on', next: 'Continue with Recommended',
+      next: 'Continue with Recommended',
       note: '<strong>This changes VS Code and your system.</strong> Recommended edits your Explorer workspace, keybindings and startup layout, updates CLIs on its own, and on Linux writes systemd memory limits. Turning an option off later stops it, but folders it added and limits it wrote stay until you remove them.',
     },
     custom: {
       title: 'Choose what runs automatically', lead: 'Everything starts off. Turn on only what you want.',
-      list: 'You choose each of these in step 4', next: 'Continue with Custom',
+      next: 'Continue with Custom',
       note: '<strong>Nothing outside Clanker changes.</strong> Your VS Code settings, keybindings and system stay as they are until you switch an option on.',
     },
   };
@@ -199,34 +200,64 @@
     });
   }
 
-  window.initCliSetup = function ({ vscode, body, onClose, onOpenSettings, onStartOnboardingChat, onModelsStep }) {
+  window.initCliSetup = function ({ vscode, body, onClose, onOpenSettings, onStartOnboardingChat, onModelsStep, onServicesStep, renderMessage, renderExampleEdit }) {
     body.classList.add('cs', 'cs-setup');
-    body.innerHTML = `<div class="cs-setup-step cs-setup-style" data-role="setupStyle" data-mode="recommended"><p class="cs-note">Step 1 of 4 · Setup style</p>
-        <div class="cs-setup-hero"><span class="cs-setup-mark"><img src="${window.CLANKER_MARK || ''}" alt="" /></span><div><h2>How should Clanker set up?</h2><p>Recommended turns on the editor and CLI integrations we use every day. Custom leaves everything off for you to choose.</p></div></div>
+    body.innerHTML = `<section class="cs-setup-step cs-guide" data-role="setupWelcome">
+        <div class="cs-guide-intro">
+          <div class="cs-guide-mascot" aria-hidden="true"><div class="empty-mark"><img src="${window.CLANKER_MARK || ''}" alt="" /></div></div>
+          <div>
+            <h2>Hey, I’m Clanker.</h2>
+            <p>Here’s a local example of how we’ll work together.</p>
+          </div>
+        </div>
+        <div class="cs-guide-user"><span>You</span><p>Make the welcome message a little friendlier.</p></div>
+        <div class="cs-guide-message">
+          <div class="cs-guide-message-content">
+            <div class="cs-guide-byline">Clanker Controller</div>
+            <h2>Here’s what I changed.</h2>
+            <div class="cs-guide-copy" data-role="setupDemoCopy"></div>
+            <div class="cs-guide-tool" data-role="setupExampleEdit"></div>
+            <div class="cs-guide-demo-actions">
+              <button class="cs-btn" data-role="setupUndoDemo" type="button">Undo example edit</button>
+              <p role="status" data-role="setupDemoStatus"></p>
+            </div>
+          </div>
+        </div>
+        <div class="cs-setup-footer">
+          <button class="cs-btn is-quiet" data-role="setupWelcomeLater" type="button">Set up later</button>
+          <button class="cs-btn is-primary" data-role="setupDemoNext" type="button">Go to setup <span aria-hidden="true">→</span></button>
+        </div>
+      </section>
+      <div class="cs-setup-step cs-setup-style" data-role="setupStyle" data-mode="recommended" hidden>
+        <p class="cs-note">1 of 4 · Preferences</p>
+        <div class="cs-setup-hero"><h2>How would you like to start?</h2><p>Choose which optional integrations Clanker turns on.</p></div>
         <div class="cs-setup-mode pill-track" role="radiogroup" aria-label="Setup style" data-role="setupMode">
           <button type="button" role="radio" aria-checked="true" tabindex="0" data-mode="recommended"><span class="cs-mode-icon">${ICON.spark}</span><span class="cs-mode-copy"><span class="cs-mode-name">Recommended</span><span class="cs-mode-desc">On by default, opt out</span></span></button>
           <button type="button" role="radio" aria-checked="false" tabindex="-1" data-mode="custom"><span class="cs-mode-icon">${ICON.sliders}</span><span class="cs-mode-copy"><span class="cs-mode-name">Custom</span><span class="cs-mode-desc">Off by default, opt in</span></span></button>
         </div>
-        <section class="cs-card cs-setup-impact" aria-labelledby="cs-impact-title">
-          <div class="cs-impact-head"><span class="cs-grp-title" id="cs-impact-title" data-role="setupImpactTitle">${SETUP_MODES.recommended.list}</span><span class="cs-tag" data-role="setupImpactCount">${SETUP_OPTIONS.length} on</span></div>
-          ${SETUP_OPTIONS.map(impactRow).join('')}
-        </section>
+        <details class="cs-guide-details">
+          <summary>Review the six integrations</summary>
+          <section class="cs-setup-impact">${SETUP_OPTIONS.map(impactRow).join('')}</section>
+        </details>
         <div class="cs-setup-disclaimer" role="note" data-role="setupDisclaimer"><span class="cs-disclaimer-icon">${ICON.shield}</span><p data-role="setupDisclaimerText">${SETUP_MODES.recommended.note}</p></div>
-        <div class="cs-setup-footer"><button class="cs-btn is-quiet" data-role="setupStyleLater" type="button">Set up later</button><button class="cs-btn is-primary" data-role="setupStyleNext" type="button">${SETUP_MODES.recommended.next}</button></div>
+        <div class="cs-setup-footer"><button class="cs-btn is-quiet" data-role="setupStyleBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupStyleNext" type="button">${SETUP_MODES.recommended.next}</button></div>
       </div>
-      <div class="cs-setup-step" data-role="setupConnections" hidden><p class="cs-note">Step 2 of 4 · Connections</p><div class="cs-setup-hero"><span class="cs-setup-mark"><img src="${window.CLANKER_MARK || ''}" alt="" /></span><div><h2>Connect your coding agents</h2><p>Bring your existing CLI sign-ins into one chat. You only need one to start.</p></div></div>
-      <div class="cs-setup-tools"><button class="cs-btn is-primary" data-role="connectAll" type="button">Set up all</button><button class="cs-btn" data-role="checkConnections" type="button">${ICON.refresh}<span>Check connections</span></button></div>
+      <div class="cs-setup-step" data-role="setupConnections" hidden>
+      <p class="cs-note">2 of 4 · Accounts</p>
+      <div class="cs-setup-hero"><h2>Which assistant do you use?</h2><p>Connect an account you already use. One is enough to start.</p></div>
       <div class="cs-setup-providers" data-role="setupProviders"></div>
-      <p class="cs-note cs-setup-note" role="status" data-role="setupProgress">Choose a provider to get started.</p>
-      <section class="cs-card cs-setup-extras" data-role="setupExtras">
+      <div class="cs-setup-tools"><p class="cs-note cs-setup-note" role="status" data-role="setupProgress">Choose a provider to get started.</p><button class="cs-btn is-quiet" data-role="checkConnections" type="button">${ICON.refresh}<span>Check connections</span></button></div>
+      <details class="cs-guide-details" data-role="setupExtras">
+        <summary>More setup options</summary>
+        <div class="cs-setup-tools"><button class="cs-btn" data-role="connectAll" type="button">Set up all</button></div>
         <div class="cs-row">
           <span class="cs-icon">${ICON.mic}</span>
-          <div class="cs-info"><span class="cs-title">Voice dictation (Groq)</span><span class="cs-desc">Set up transcription and your personal dictionary.</span></div>
+          <div class="cs-info"><span class="cs-title">Voice dictation</span><span class="cs-desc">Set up transcription and your personal dictionary.</span></div>
           <button class="cs-btn is-small" data-role="setupOpenVoice" type="button">Voice</button>
         </div>
         <div class="cs-row">
           <span class="cs-icon cs-icon-auto">${autoGlyph()}</span>
-          <div class="cs-info"><span class="cs-title">Auto-Routing (Cloudflare + Groq)</span><span class="cs-desc">Only used when you pick Auto. It then chooses from your favorite models.</span></div>
+          <div class="cs-info"><span class="cs-title">Auto-Routing</span><span class="cs-desc">Only used when you pick Auto. It then chooses from your favorite models.</span></div>
           <button class="cs-btn is-small" data-role="setupOpenRouting" type="button">Auto-Routing</button>
         </div>
         <div class="cs-row">
@@ -234,17 +265,18 @@
           <div class="cs-info"><span class="cs-title">Guided setup</span><span class="cs-desc">Open a draft that asks your agent to walk through setup with you.</span></div>
           <button class="cs-btn is-small is-primary" data-role="setupWithAi" type="button">Set up with AI</button>
         </div>
-      </section>
+      </details>
       <div class="cs-setup-footer"><button class="cs-btn" data-role="setupConnectionsBack" type="button">Back</button><span class="cs-setup-footer-end"><button class="cs-btn is-quiet" data-role="setupLater" type="button">Set up later</button><button class="cs-btn is-primary" data-role="setupContinue" type="button" disabled>Next: favorite models</button></span></div></div>
       <div class="cs-setup-step cs-setup-models" data-role="setupModels" hidden>
-        <p class="cs-note">Step 3 of 4 · Favorite models</p><h2>Choose your favorite models</h2>
+        <p class="cs-note">3 of 4 · Favorite models</p><h2>Choose your favorite models</h2>
         <p class="cs-note">Use the hearts to choose the models you want in your chat picker. You can change them later in Settings.</p>
         <div data-role="setupModelPicker"></div>
         <div class="cs-setup-footer"><button class="cs-btn" data-role="setupBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupNext" type="button">Next: optional settings</button></div>
       </div>
       <div class="cs-setup-step" data-role="setupOptions" hidden>
-        <p class="cs-note">Step 4 of 4 · Optional settings</p>
-        <div class="cs-setup-hero"><span class="cs-setup-mark cs-setup-options-mark">${ICON.layers}</span><div><h2 data-role="setupOptionsTitle">${SETUP_MODES.recommended.title}</h2><p data-role="setupOptionsLead">${SETUP_MODES.recommended.lead}</p></div></div>
+        <p class="cs-note">4 of 4 · Optional settings</p>
+        <div class="cs-setup-hero"><h2 data-role="setupOptionsTitle">${SETUP_MODES.recommended.title}</h2><p data-role="setupOptionsLead">${SETUP_MODES.recommended.lead}</p></div>
+        <div data-role="setupAuxiliaryModels"></div>
         <section class="cs-card cs-setup-options">${SETUP_OPTIONS.map(option => optionRow(option).replace('<span class="cs-title">', `<span class="cs-title"><span class="cs-impact-scope" data-scope="${SETUP_IMPACT[option[0]][0].toLowerCase().replace(/\W/g, '')}">${SETUP_IMPACT[option[0]][0]}</span>`)).join('')}</section>
         <p class="cs-note cs-setup-tip"><strong>First chat.</strong> Pick a project, queue follow-ups or schedule them for later, and check remaining usage in the sidebar.</p>
         <div class="cs-setup-footer"><button class="cs-btn" data-role="setupOptionsBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupFinish" type="button">Start chatting</button></div>
@@ -265,7 +297,25 @@
       else vscode.postMessage({ type: 'startOnboardingChat' });
     });
     $('setupLater').addEventListener('click', onClose);
-    $('setupStyleLater').addEventListener('click', onClose);
+    $('setupWelcomeLater').addEventListener('click', onClose);
+    window.createClankerMascot?.({ root: body.querySelector('.cs-guide-mascot') });
+    function resetExample(undone) {
+      $('setupExampleEdit').hidden = undone;
+      $('setupDemoCopy').replaceChildren(renderMessage(undone
+        ? 'The original line is back: **Your project starts here.**'
+        : 'I changed **one line** in the sample document. You can see the before and after below.'));
+      $('setupUndoDemo').textContent = undone ? 'Show edit again' : 'Undo example edit';
+      $('setupDemoStatus').textContent = undone ? 'Example edit undone.' : '';
+    }
+    function showExample() {
+      if (!$('setupExampleEdit').hasChildNodes()) renderExampleEdit($('setupExampleEdit'));
+      $('setupExampleEdit').querySelector('details').open = true;
+      resetExample(false);
+      showStep('setupWelcome');
+    }
+    $('setupUndoDemo').addEventListener('click', () => resetExample(!$('setupExampleEdit').hidden));
+    $('setupDemoNext').addEventListener('click', () => showStep('setupStyle'));
+    $('setupStyleBack').addEventListener('click', showExample);
 
     // Step 1: Recommended switches the options on (opt out in step 4); Custom leaves them as they are (opt in).
     // Only what this onboarding switched on is switched back off when someone returns and picks Custom.
@@ -283,15 +333,11 @@
         radio.setAttribute('aria-checked', String(on));
         radio.tabIndex = on ? 0 : -1;
       }
-      const onCount = mode === 'recommended' ? SETUP_OPTIONS.length : SETUP_OPTIONS.filter(([key]) => $(key).getAttribute('aria-checked') === 'true').length;
       for (const row of body.querySelectorAll('.cs-impact-row')) {
         const on = mode === 'recommended' || $(row.dataset.impact).getAttribute('aria-checked') === 'true';
         row.classList.toggle('is-on', on);
         row.querySelector('.cs-impact-state span').textContent = on ? 'On' : 'Off';
       }
-      $('setupImpactTitle').textContent = copy.list;
-      $('setupImpactCount').textContent = `${onCount} on`;
-      $('setupImpactCount').classList.toggle('is-ok', onCount > 0);
       $('setupDisclaimerText').innerHTML = copy.note;
       $('setupStyleNext').textContent = copy.next;
       $('setupOptionsTitle').textContent = copy.title;
@@ -317,10 +363,11 @@
       }
       showStep('setupConnections');
     });
-    const steps = ['setupStyle', 'setupConnections', 'setupModels', 'setupOptions'];
+    const steps = ['setupWelcome', 'setupStyle', 'setupConnections', 'setupModels', 'setupOptions'];
     function showStep(step) {
       for (const role of steps) $(role).hidden = role !== step;
       onModelsStep?.(step === 'setupModels' ? $('setupModelPicker') : null);
+      onServicesStep?.(step === 'setupOptions' ? $('setupAuxiliaryModels') : null);
       body.scrollTop = 0;
       const heading = $(step).querySelector('h2');
       heading.tabIndex = -1;
@@ -340,7 +387,7 @@
     }
     renderMode();
     return {
-      show: () => showStep('setupStyle'),
+      show: showExample,
       preferences(services) {
         for (const [key] of SETUP_OPTIONS) {
           const enabled = key === 'sessionWarmup' ? services?.sessionWarmup?.enabled : services?.[key];
@@ -356,19 +403,19 @@
         $('connectAll').disabled = ready === total || snapshot.checking;
         $('checkConnections').disabled = snapshot.checking;
         $('checkConnections').querySelector('span').textContent = snapshot.checking ? 'Checking…' : 'Check connections';
-        $('setupProgress').textContent = snapshot.checking ? 'Checking your CLI connections…' : ready ? `${ready} of ${total} CLIs ready. You can add or fine-tune the others in Settings whenever you like.` : 'Finish sign-in, then check connections. One CLI is enough to start.';
+        $('setupProgress').textContent = snapshot.checking ? 'Checking your connections…' : ready ? `${ready} of ${total} assistants ready` : 'After signing in, check your connection.';
         $('setupProviders').replaceChildren(...PROVIDERS.map(agent => {
           const connection = providers[agent] || {};
           const details = connectionDetails(connection);
           const card = document.createElement('section');
-          card.className = 'cs-card cs-provider'; card.dataset.agent = agent;
+          card.className = 'cs-provider'; card.dataset.agent = agent;
           card.innerHTML = `<div class="cs-row"><span class="cs-icon">${window.AGENT_ICONS?.[agent] || ICON.terminal}</span><div class="cs-info"><span class="cs-title">${CLI_LABELS[agent]}</span><span class="cs-desc">${COMPANIES[agent]}</span></div><span class="cs-tag"></span></div><p class="cs-connection-note"></p>`;
           const tag = card.querySelector('.cs-tag');
           tag.textContent = details.tag;
-          tag.classList.toggle('is-ok', connection.enabled && details.ready);
+          tag.classList.toggle('is-ok', connection.enabled === true && details.ready);
           card.querySelector('.cs-connection-note').textContent = details.description;
           card.querySelector('.cs-connection-note').hidden = !details.description;
-          card.append(connectionActions(agent, connection, vscode));
+          card.querySelector('.cs-row').append(connectionActions(agent, connection, vscode));
           const login = loginPanel(agent, connection, vscode);
           if (login) card.append(login);
           return card;
@@ -423,16 +470,13 @@
     </div>
 
     <div class="cs-pane" data-pane="look" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Appearance</h3><p class="cs-pane-sub">Interface style, detail level, and project icons.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Appearance</h3><p class="cs-pane-sub">Detail level and project icons.</p></div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Interface</span></div>
         <section class="cs-card">
-          <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Look</span><span class="cs-desc">Clanker shows every control. Halo is the minimal look, with fewer buttons and folded steps.</span></div>
-            <div class="time-format-picker look-picker pill-track" role="radiogroup" aria-label="Look">
-              <button class="look-pill" data-look="clanker" type="button" role="radio" aria-checked="true" title="Every control in view">Clanker</button>
-              <button class="look-pill" data-look="halo" type="button" role="radio" aria-checked="false" title="The minimal look">Halo</button>
-            </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Reduce visual effects</span><span class="cs-desc">Use solid surfaces and less motion in all chats. Helps on slower graphics hardware.</span></div>
+            <button type="button" class="cs-switch" data-role="reducedEffects" role="switch" aria-label="Reduce visual effects" aria-checked="false"></button>
           </div>
           <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Content detail level</span><span class="cs-desc" data-role="detailLevelDesc">Level 3 (Balanced) — answers, media, thoughts, and the current tool steps. Also draggable live on the right sidebar.</span></div>
@@ -478,10 +522,10 @@
     <div class="cs-pane" data-pane="sidebar" role="tabpanel" hidden>
       <div class="cs-pane-head cs-sidebar-heading">
         <span class="cs-sidebar-symbol">${ICON.sidebar}</span>
-        <div><h3 class="cs-pane-title">Sidebar</h3><p class="cs-pane-sub">${document.body.classList.contains('has-rail') ? 'Choose what you see on the right. Changes appear in the sidebar as you make them.' : 'Choose the controls shown in sidebar chat windows.'}</p></div>
+        <div><h3 class="cs-pane-title">Sidebar</h3><p class="cs-pane-sub">Pin everyday actions. Other actions stay in More, and status shortcuts appear when needed.</p></div>
       </div>
       <div class="cs-grp">
-        <div class="cs-grp-head"><span class="cs-grp-title">Navigation &amp; actions</span></div>
+        <div class="cs-grp-head"><span class="cs-grp-title">Pinned actions</span></div>
         <section class="cs-card" data-role="sidebarActions"></section>
       </div>
       <div class="cs-grp">
@@ -513,15 +557,24 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Chat Behavior</span></div>
         <section class="cs-card">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Chat names</span><span class="cs-desc">Agent: use the name the agent writes itself. Antigravity does; Claude Code and Codex don't for chats run here, so Groq names those. Groq: always name chats with Groq.</span></div>
-            <div class="chat-names-picker pill-track" role="radiogroup" aria-label="Chat names">
-              <button class="names-pill" data-names="agent" type="button" title="The agent's own title where it writes one, Groq otherwise">Agent</button>
-              <button class="names-pill" data-names="groq" type="button" title="Always name chats with Groq">Groq</button>
+            <div class="cs-info"><span class="cs-title">Keyboard shortcuts</span><span class="cs-desc">Navigate chats, queues, and menus with the keyboard. Press Alt+Shift+/ from chat to open the shortcut list.</span></div>
+            <button type="button" class="cs-btn" data-role="openShortcuts">View shortcuts</button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Chat names</span><span class="cs-desc">If the agent has no title, the fallback uses Ollama when configured, or Groq when connected.</span></div>
+            <div class="chat-names-picker pill-track" role="group" aria-label="Chat names">
+              <button class="names-pill" data-names="agent" type="button" aria-pressed="false" title="Use the agent’s title or the first words">Agent</button>
+              <button class="names-pill active" data-names="groq" type="button" aria-pressed="true" title="Use the configured text model if the agent has no title">Model fallback</button>
+              <button class="names-pill" data-names="local" type="button" aria-pressed="false" title="Name chats locally from their first words">First words</button>
             </div>
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Open failed steps</span><span class="cs-desc">Unfold a tool step by itself when it fails, so its error is on screen. Off: a failed step stays folded, red and marked Failed, and opens when you click it.</span></div>
             <button class="cs-switch" data-role="openFailedToolCards" role="switch" aria-checked="false" aria-label="Open failed steps" type="button"></button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Suggest open file</span><span class="cs-desc">Recommend attaching the file currently open in VS Code above the composer. Click the chip to attach it.</span></div>
+            <button class="cs-switch" data-role="suggestActiveFile" role="switch" aria-checked="true" aria-label="Suggest open file" type="button"></button>
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats. Turn off to hide chat folder controls and list chats flat.</span></div>
@@ -618,7 +671,7 @@
               <button class="cs-btn" data-role="cloudWarmupRenew" type="button">Renew for 30 days</button>
             </div>
             <div class="cs-cloud-providers" data-role="cloudWarmupProviders"></div>
-            <p class="cs-desc">Antigravity is unavailable here: its desktop sign-in cannot currently be connected to this runner. The same calendar applies to supported cloud providers.</p>
+            <p class="cs-desc">Cloud warm-up supports Codex only. If you deployed a Claude runner previously, remove its cloud resources and revoke its token.</p>
             <p class="cs-note" role="status" aria-live="polite" data-role="cloudWarmupStatus">Off. No Google resources have been created.</p>
             <p class="cs-desc">Stops prompts after 30 days unless renewed. Login warnings appear when Clanker is open; phone or email alerts while the PC is off are not configured. Pausing retains cloud resources and credentials.</p>
             <div class="cs-actions cs-cloud-actions"><button class="cs-btn is-quiet" data-role="cloudWarmupConsole" type="button">Open Google console</button><button class="cs-btn is-quiet" data-role="cloudWarmupRemove" type="button">Remove cloud runner &amp; credentials</button></div>
@@ -726,6 +779,11 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Configuration &amp; Recovery</span></div>
         <section class="cs-card">
           <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can sync Explorer folders, enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
+            <button class="cs-btn is-small" data-role="applyRecommendedSettings" type="button">Apply recommendations</button>
+          </div>
+          <p class="cs-status cs-status-flush" data-role="recommendedSettingsStatus" role="status" aria-live="polite"></p>
+          <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Settings file</span><span class="cs-desc">All Clanker settings as one JSON file. Saving it applies the change at once, and agents can edit it to fix a setting for you.</span></div>
             <div class="cs-ractions">
               <button class="cs-btn is-small" data-role="settingsFileExport" type="button">Export</button>
@@ -815,7 +873,7 @@
               <span class="cs-progress-line" data-role="voiceLocalProgressLine"></span>
             </div>
             <p class="cs-status" data-role="voiceLocalStatus" role="status"></p>
-            <p class="cs-provider-note" data-role="voiceLocalNote">Downloads whisper.cpp and weights outside this workspace. Cloud text cleanup runs only if a Groq or Cloudflare key is connected.</p>
+            <p class="cs-provider-note" data-role="voiceLocalNote">Downloads whisper.cpp and weights outside this workspace. Configure Ollama in Accounts to format dictation locally too.</p>
           </div>
         </section>
       </div>
@@ -912,19 +970,67 @@
     </div>
 
     <div class="cs-pane" data-pane="skills" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Skills</h3><p class="cs-pane-sub">Search installed skills, pin them to the composer, and copy how to call each one.</p></div>
-      <section class="cs-card cs-skills" data-role="skillsCard">
-        <div class="cs-row cs-row-wrap">
-          <div class="cs-info"><span class="cs-title">Installed skills</span><span class="cs-desc" data-role="skillsDesc">Global and provider-specific skills with how to call each one.</span></div>
-          <button class="cs-btn" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Skills Browser</h3></div>
+      <div class="cs-skill-nav" role="group" aria-label="Skills Browser view">
+        <button class="cs-skill-chip" type="button" data-role="skillsInstalledTab" aria-pressed="true">Installed</button>
+        <button class="cs-skill-chip" type="button" data-role="skillsDiscoverTab" aria-pressed="false">Discover</button>
+        <button class="cs-btn is-small" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
+      </div>
+      <section class="cs-skill-import" aria-labelledby="skill-import-title">
+        <h4 id="skill-import-title">Import a skill</h4>
+        <form data-role="skillImportForm">
+          <input class="cs-field" data-role="skillImportInput" aria-label="Skill link or install command" placeholder="GitHub link, skills.sh link, or install command" maxlength="1200" required>
+          <button class="cs-btn is-primary" data-role="skillReviewButton" type="submit">Review</button>
+        </form>
+        <p class="cs-note" role="status" data-role="skillImportStatus" hidden></p>
+        <div data-role="skillImportReview" hidden></div>
+      </section>
+      <section class="cs-skill-discover" aria-label="Discover skills" data-role="skillsDiscover" hidden>
+        <form data-role="skillDiscoverForm">
+          <label class="cs-model-search">${ICON.search}<input data-role="skillDiscoverQuery" type="search" placeholder="Search skills.sh…" aria-label="Search skills.sh" maxlength="100" required></label>
+          <button class="cs-btn" type="submit">Search</button>
+        </form>
+        <div class="cs-skill-toolbar" data-role="skillDiscoverTools">
+          <div class="cs-company-filters" role="group" aria-label="Browse skills.sh rankings" data-role="skillRankings">
+            <button class="cs-skill-chip" type="button" data-list="all-time" aria-pressed="true">All time</button>
+            <button class="cs-skill-chip" type="button" data-list="trending" aria-pressed="false">Trending today</button>
+          </div>
+          <label class="cs-skill-pick">Sort<select class="cs-select" data-role="skillSort" aria-label="Sort skills">
+            <option value="installs">Most installs</option>
+            <option value="stars">Most GitHub stars</option>
+            <option value="rising">Rising this week</option>
+            <option value="updated">Recently updated</option>
+            <option value="match">Best match</option>
+            <option value="name">Name A–Z</option>
+          </select></label>
+          <label class="cs-skill-pick">At least<select class="cs-select" data-role="skillMinInstalls" aria-label="Minimum installs">
+            <option value="0" selected>any installs</option>
+            <option value="1000">1K installs</option>
+            <option value="10000">10K installs</option>
+            <option value="100000">100K installs</option>
+            <option value="1000000">1M installs</option>
+          </select></label>
+          <button class="cs-skill-chip" type="button" data-role="skillOfficialOnly" aria-pressed="false">${ICON.check}<span>Official only</span></button>
         </div>
+        <p class="cs-note" role="status" data-role="skillDiscoverStatus"></p>
+        <div class="cs-skill-list" data-role="skillDiscoverResults"></div>
+        <button class="cs-btn" type="button" data-role="skillDiscoverMore" hidden>Show more</button>
+      </section>
+      <section class="cs-skills" data-role="skillsCard">
         <div class="cs-model-tools cs-skill-tools">
           <label class="cs-model-search">${ICON.search}<input data-role="skillSearch" type="search" placeholder="Search skills…" aria-label="Search available skills" autocomplete="off" spellcheck="false"></label>
           <div class="cs-company-filters" role="group" aria-label="Filter skills by scope" data-role="skillFilters"></div>
           <span class="cs-model-count" data-role="skillCount" role="status"></span>
         </div>
         <div class="cs-row">
-          <div class="cs-info"><span class="cs-title">Show skill names in composer</span><span class="cs-desc">Pinned skills show their icon only, like a taskbar, or their icon and name. Pin skills here or from the + menu.</span></div>
+          <div class="cs-info">
+            <span class="cs-title">Auto Skill Matcher</span>
+            <span class="cs-desc" data-role="autoSkillMatchDesc">Attach at most one matching skill on send using your decision model.</span>
+          </div>
+          <button class="cs-switch" data-role="autoSkillMatch" role="switch" aria-checked="false" aria-label="Auto Skill Matcher" type="button"></button>
+        </div>
+        <div class="cs-row">
+          <div class="cs-info"><span class="cs-title">Show skill names in composer</span></div>
           <button class="cs-switch" data-role="showSkillNames" role="switch" aria-checked="false" aria-label="Show skill names in composer" type="button"></button>
         </div>
         <div class="cs-skill-list" data-role="skillList"></div>
@@ -989,9 +1095,10 @@
       </div>
     </div>`;
 
-  window.initChatSettings = function initChatSettings({ vscode, body, onOpenSetupGuide, onOpenLogs, onSidebarTab, onSidebarControl }) {
+  window.initChatSettings = function initChatSettings({ vscode, body, onOpenSetupGuide, onOpenLogs, onOpenShortcuts, onSidebarTab, onSidebarControl }) {
     body.classList.add('cs');
     body.innerHTML = MARKUP;
+    body.querySelector('[data-role="openShortcuts"]').addEventListener('click', () => onOpenShortcuts?.());
     const routingPane = document.createElement('div');
     routingPane.className = 'cs-pane'; routingPane.dataset.pane = 'routing'; routingPane.hidden = true; routingPane.setAttribute('role', 'tabpanel');
     body.append(routingPane);
@@ -1033,13 +1140,174 @@
         note: 'Free-tier limits differ by account. Check yours on the limits page and match them under Free-tier limits below.',
         steps: [],
       },
+      'local-decision': {
+        name: 'Local decision model', icon: ICON.cube, tint: 'var(--accent)', badge: 'Local',
+        summaryConnected: 'Offline decision model · llama.cpp',
+        summaryDisconnected: 'Offline decision model — install on demand',
+        blurb: 'Runs a System-One decision model locally via llama.cpp.',
+        note: '',
+        steps: [],
+      },
     };
+    const FALLBACK_DECISION_MODELS = [
+      { id: 'h2o-lightning-4b', label: 'H2O-Lightning 4B · Recommended', sizeMb: 3380, ramGb: 4.5, vision: true, description: 'Best local alternative to Cloudflare Clef: beats Clef-Flash on JevBench and reads screenshots.' },
+      { id: 'h2o-lightning-4b-q8', label: 'H2O-Lightning 4B · Q8 Accurate', sizeMb: 5150, ramGb: 6.5, vision: true, description: '8-bit H2O-Lightning 4B (99.9% parity with full precision) with screenshot support.' },
+      { id: 'd1-2b', label: 'Liquid d1-2B · Fast & Light', sizeMb: 1300, ramGb: 2.2, vision: true, description: 'Compact 2B decision model (~1.3 GB total); fastest on laptops and CPU-only machines.' },
+      { id: 'clef-flash', label: 'Clef-Flash 9B · Local Clef', sizeMb: 7350, ramGb: 9, vision: true, description: 'Cloudflare’s open-weight Clef-Flash 9B running locally; needs ~9 GB free RAM or VRAM.' },
+    ];
+    const DECISION_BACKEND_TEXT = {
+      cloudflare: 'Cloudflare Clef runs on Workers AI (free tier, 10k Neurons/day). Switch to Local to run 100% offline.',
+      local: 'Runs a System-One decision model locally via llama.cpp for Auto-Routing and chat icons. Zero cloud calls.',
+    };
+    let decisionState = { decisionBackend: 'cloudflare', localDecision: null };
+    const decisionCard = el('section', 'cs-card cs-decision-engine', `
+      <div class="cs-row cs-row-wrap">
+        <div class="cs-info"><span class="cs-title">Decision model</span><span class="cs-desc" data-role="decisionBackendDesc"></span></div>
+        <div class="decision-backend-picker pill-track" role="radiogroup" aria-label="Decision model backend">
+          <button class="provider-pill active" data-backend="cloudflare" type="button">Cloudflare Clef</button>
+          <button class="provider-pill" data-backend="local" type="button">Local</button>
+        </div>
+      </div>
+      <div class="cs-voice-local" data-role="decisionLocalPanel" hidden>
+        <div class="cs-row">
+          <div class="cs-info">
+            <div class="cs-title-line"><span class="cs-title">Local model</span><span class="cs-tag" data-role="decisionLocalTag">Not installed</span></div>
+            <span class="cs-desc" data-role="decisionLocalDesc"></span>
+          </div>
+        </div>
+        <div class="cs-actions cs-voice-local-controls">
+          <select class="cs-select cs-decision-select" data-role="decisionLocalModel" aria-label="Local decision model"></select>
+          <button class="cs-btn is-primary" data-role="decisionLocalInstall" type="button">Install &amp; download</button>
+          <button class="cs-btn" data-role="decisionLocalTest" type="button" hidden>Test</button>
+          <button class="cs-btn is-quiet" data-role="decisionLocalStop" type="button" hidden>Unload</button>
+          <button class="cs-btn is-quiet" data-role="decisionLocalRemove" type="button" hidden>Remove</button>
+        </div>
+        <div class="cs-progress cs-decision-progress" data-role="decisionLocalProgress" hidden>
+          <div class="cs-progress-track"><i class="cs-progress-bar" data-role="decisionLocalBar"></i></div>
+          <span class="cs-progress-line" data-role="decisionLocalProgressLine"></span>
+        </div>
+        <p class="cs-status cs-status-flush" data-role="decisionLocalStatus" role="status"></p>
+        <p class="cs-auxiliary-note">Downloads llama.cpp and GGUF weights outside this workspace. Pair with Ollama (Accounts) and local Whisper (Voice) for a 100% offline setup.</p>
+      </div>`);
+    const decisionEl = (role) => decisionCard.querySelector(`[data-role="${role}"]`);
+    const decisionPills = [...decisionCard.querySelectorAll('.decision-backend-picker .provider-pill')];
+    const formatSizeGb = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
+    function renderDecisionEngine(state = decisionState) {
+      decisionState = { ...decisionState, ...state };
+      const backend = decisionState.decisionBackend === 'local' ? 'local' : 'cloudflare';
+      for (const pill of decisionPills) pill.classList.toggle('active', pill.dataset.backend === backend);
+      decisionEl('decisionBackendDesc').textContent = DECISION_BACKEND_TEXT[backend];
+      decisionEl('decisionLocalPanel').hidden = backend !== 'local';
+
+      const local = decisionState.localDecision || {};
+      const models = Array.isArray(local.models) && local.models.length ? local.models : FALLBACK_DECISION_MODELS;
+      const selectedId = local.selectedModel || 'h2o-lightning-4b';
+      const select = decisionEl('decisionLocalModel');
+      const sig = JSON.stringify(models.map((m) => [m.id, Boolean(m.installed)]));
+      if (select.dataset.sig !== sig) {
+        select.dataset.sig = sig;
+        select.replaceChildren(...models.map((entry) => {
+          const option = document.createElement('option');
+          option.value = entry.id;
+          option.textContent = `${entry.label} (${formatSizeGb(entry.sizeMb)})${entry.installed ? ' · Installed' : ''}`;
+          return option;
+        }));
+      }
+      select.value = selectedId;
+      select.disabled = Boolean(local.busy);
+
+      const chosen = models.find((entry) => entry.id === selectedId) || models[0];
+      const runtimeReady = Boolean(local.runtime?.installed);
+      const externalUrl = String(local.externalUrl || '');
+      const modelReady = Boolean(chosen?.installed);
+      const ready = Boolean(externalUrl || (runtimeReady && modelReady));
+      const running = Boolean(local.running);
+      const busy = Boolean(local.busy);
+
+      setTag(decisionEl('decisionLocalTag'), busy ? '' : ready ? 'ok' : '', busy ? 'Installing…' : running ? 'Running' : ready ? 'Ready' : runtimeReady ? 'Model needed' : 'Not installed');
+      decisionEl('decisionLocalDesc').textContent = chosen
+        ? `${chosen.description} (~${formatSizeGb(chosen.sizeMb)} disk, ~${chosen.ramGb} GB RAM).`
+        : 'Pick a local System-One decision model and install on demand.';
+
+      const installBtn = decisionEl('decisionLocalInstall');
+      installBtn.hidden = ready && !busy;
+      installBtn.disabled = busy;
+      installBtn.textContent = busy ? 'Installing…' : runtimeReady ? 'Download model' : 'Install & download';
+
+      const testBtn = decisionEl('decisionLocalTest');
+      testBtn.hidden = !ready || busy;
+      testBtn.disabled = busy;
+
+      const stopBtn = decisionEl('decisionLocalStop');
+      stopBtn.hidden = !running || busy;
+      stopBtn.disabled = busy;
+
+      const removeBtn = decisionEl('decisionLocalRemove');
+      removeBtn.hidden = !modelReady || busy;
+      removeBtn.disabled = busy;
+
+      const progressWrap = decisionEl('decisionLocalProgress');
+      progressWrap.hidden = !busy || !local.progress;
+      if (busy && local.progress) {
+        const pct = typeof local.progress.percent === 'number' ? Math.max(4, Math.min(100, local.progress.percent)) : 35;
+        decisionEl('decisionLocalBar').style.width = `${pct}%`;
+        decisionEl('decisionLocalProgressLine').textContent = local.progress.message || 'Installing…';
+      }
+
+      const status = decisionEl('decisionLocalStatus');
+      if (local.error) {
+        setStatus(status, local.error, 'error');
+      } else if (externalUrl && !busy) {
+        setStatus(status, `Using local server at ${externalUrl}.`, 'ok');
+      } else if (ready && !busy) {
+        const src = local.runtime?.source === 'path' ? 'system llama-server' : local.runtime?.source === 'env' ? 'custom llama-server' : 'managed llama-server';
+        setStatus(status, `Ready on this computer (${src}${running ? ' · loaded' : ' · starts on demand'}).`, 'ok');
+      } else if (!status.dataset.transient) {
+        setStatus(status, '');
+      }
+    }
+    for (const pill of decisionPills) {
+      pill.addEventListener('click', () => {
+        const backend = pill.dataset.backend === 'local' ? 'local' : 'cloudflare';
+        renderDecisionEngine({ decisionBackend: backend });
+        vscode.postMessage({ type: 'setDecisionBackend', backend });
+      });
+    }
+    decisionEl('decisionLocalModel').addEventListener('change', (event) => {
+      const model = event.target.value;
+      if (decisionState.localDecision) decisionState.localDecision = { ...decisionState.localDecision, selectedModel: model };
+      renderDecisionEngine();
+      vscode.postMessage({ type: 'setLocalDecisionModel', model });
+    });
+    decisionEl('decisionLocalInstall').addEventListener('click', () => {
+      vscode.postMessage({ type: 'installLocalDecision', model: decisionEl('decisionLocalModel').value });
+    });
+    decisionEl('decisionLocalTest').addEventListener('click', () => {
+      const status = decisionEl('decisionLocalStatus');
+      status.dataset.transient = '1';
+      setStatus(status, 'Loading model and testing /v1/systemone…');
+      routingAction = { kind: 'test', provider: 'local-decision' };
+      vscode.postMessage({ type: 'routingTest', provider: 'local-decision' });
+    });
+    decisionEl('decisionLocalStop').addEventListener('click', () => {
+      vscode.postMessage({ type: 'stopLocalDecision' });
+    });
+    decisionEl('decisionLocalRemove').addEventListener('click', () => {
+      vscode.postMessage({ type: 'removeLocalDecisionModel', model: decisionEl('decisionLocalModel').value });
+    });
+    renderDecisionEngine();
     const TIERS = ['cloudflare', 'groq'];
     const TIER_CAPS = { image_width: 1024, image_bytes: 190000, timeout_ms: 5000, retention_days: 365, cloudflare_neurons: 10000, groq_rpm: 30, groq_rpd: 1000, groq_tpm: 8000, groq_tpd: 200000 };
 
     function routing(snapshot) {
       if (!snapshot) return;
-      const sig = JSON.stringify(snapshot);
+      if (snapshot.decisionBackend !== undefined || snapshot.localDecision !== undefined) {
+        renderDecisionEngine({
+          ...(snapshot.decisionBackend !== undefined ? { decisionBackend: snapshot.decisionBackend } : {}),
+          ...(snapshot.localDecision !== undefined ? { localDecision: snapshot.localDecision } : {}),
+        });
+      }
+      const sig = JSON.stringify({ ...snapshot, localDecision: undefined });
       if (sig === routingSig) return;
       // Re-rendering under someone's cursor would drop the field they are typing in; wait until they leave it.
       if ((routingPane.contains(document.activeElement) || cloudflareSlot.contains(document.activeElement)) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { routingPending = snapshot; return; }
@@ -1167,10 +1435,14 @@
         row.append(head, inner);
         return row;
       };
-      const anyConnected = TIERS.some((name) => connected[name]);
+      const anyConnected = connected.local || connected.localDecision || TIERS.some((name) => connected[name]);
       const routeCard = el('details', 'cs-card cs-route-hero'); routeCard.dataset.key = 'route'; routeCard.open = before.get('route') ?? !anyConnected;
       const routeHead = el('summary', 'cs-row', `<span class="cs-icon cs-icon-auto">${autoGlyph()}</span><div class="cs-info"><span class="cs-title">Auto-Routing</span><span class="cs-desc"></span></div><span class="cs-dots">${TIERS.map((name) => `<i class="${connected[name] ? 'is-ok' : ''}" title="${SERVICES[name].name} ${connected[name] ? 'connected' : 'not connected'}"></i>`).join('')}</span>${ICON.chevron}`);
-      routeHead.querySelector('.cs-desc').textContent = `Applies only when you choose Auto in the model picker: a free AI then picks the model for each message. Mode: ${MODE_NAMES[cfg.router_mode]}.`;
+      routeHead.querySelector('.cs-desc').textContent = connected.localDecision
+        ? 'Auto uses your local decision model (llama.cpp). If unavailable, Clanker falls back to built-in rules.'
+        : connected.local
+          ? 'Auto uses Ollama to choose an assistant. If Ollama is unavailable, Clanker uses its built-in rules.'
+          : `Applies only when you choose Auto in the model picker: a free AI then picks the model for each message. Mode: ${MODE_NAMES[cfg.router_mode]}.`;
       const serviceList = el('div', 'cs-svc-list'); serviceList.append(serviceRow('cloudflare'), serviceRow('groq'));
       routeCard.append(routeHead, serviceList);
       const cloudflareCard = cloudflareSlot.firstElementChild;
@@ -1181,7 +1453,7 @@
         card.dataset.role = 'cloudflareAccount';
         card.dataset.connected = cloudflareConnected;
         card.dataset.sig = cloudflareSig;
-        card.open = cloudflareCard && cloudflareCard.dataset.connected === cloudflareConnected ? cloudflareCard.open : !connected.cloudflare;
+        card.open = cloudflareCard && cloudflareCard.dataset.connected === cloudflareConnected ? cloudflareCard.open : !inModelSetup() && !connected.cloudflare;
         cloudflareSlot.replaceChildren(card);
       }
 
@@ -1244,7 +1516,7 @@
           setting('Groq tokens a minute', `Up to ${TIER_CAPS.groq_tpm.toLocaleString()}. Match your account's limit.`, num(cfg.groq_tpm, 'groq_tpm', (v) => save((c) => { c.groq_tpm = v; }))),
           setting('Groq tokens a day', `Up to ${TIER_CAPS.groq_tpd.toLocaleString()}.`, num(cfg.groq_tpd, 'groq_tpd', (v) => save((c) => { c.groq_tpd = v; }))),
           setting('Move Groq work to Cloudflare at', 'Past this share of any Groq limit, text work (cleanup, titles, summaries, routing) goes to Cloudflare GPT OSS 120B, which also takes over whenever Groq refuses. It draws on the Neurons above.', percent(cfg.groq_spill, (v) => save((c) => { c.groq_spill = v; }))),
-          setting('Answer simple tasks with Groq', 'When every CLI model is out of usage, Groq can answer short text-only tasks.', sw(cfg.groq_destination, (v) => save((c) => { c.groq_destination = v; }), 'Groq as destination')),
+          setting('Answer simple tasks with the text model', 'When every CLI model is out of usage, the configured text model can answer short text-only tasks.', sw(cfg.groq_destination, (v) => save((c) => { c.groq_destination = v; }), 'Text model as destination')),
           setting('Give up after', `Milliseconds, up to ${TIER_CAPS.timeout_ms.toLocaleString()}.`, num(cfg.timeout_ms, 'timeout_ms', (v) => save((c) => { c.timeout_ms = v; }))),
         ]),
       ];
@@ -1314,17 +1586,22 @@
       const routingHead = el('div', 'cs-pane-head', '<h3 class="cs-pane-title">Auto-Routing</h3><p class="cs-pane-sub">Used only when you choose Auto in the model picker. Other models run exactly as picked.</p>');
       const routingBody = el('div', 'cs-pane-body');
       routingBody.append(
-        routingStatus, usageCard, routeCard,
+        routingStatus, decisionCard, usageCard, routeCard,
         labelled('Order', 'Who is asked first'), orderCard,
         labelled('Fine-tune', 'The defaults are fine'), ...groups, modelGroup, footer,
       );
       routingPane.replaceChildren(routingHead, routingBody);
-      setTabMeta('tabMetaRouting', MODE_NAMES[cfg.router_mode] || 'Manual');
+      setTabMeta('tabMetaRouting', connected.localDecision ? 'Local' : (MODE_NAMES[cfg.router_mode] || 'Manual'));
     }
     function routingResult(result) {
       const action = routingAction || {};
       routingAction = null;
-      const setResultStatus = action.provider === 'cloudflare' ? setCloudflareStatus : setRoutingStatus;
+      const localDecisionStatus = decisionEl('decisionLocalStatus');
+      const setResultStatus = action.provider === 'cloudflare'
+        ? setCloudflareStatus
+        : action.provider === 'local-decision'
+          ? (text, state) => { delete localDecisionStatus.dataset.transient; setStatus(localDecisionStatus, text, state); }
+          : setRoutingStatus;
       if (!result.ok) { setResultStatus(result.error, 'error'); routingSig = ''; vscode.postMessage({ type: 'requestFleet' }); return; }
       if (action.kind === 'connect') {
         creds.cloudflareAccount.value = ''; creds.cloudflareKey.value = '';
@@ -1344,7 +1621,8 @@
       }
       select.value = String(value);
     };
-    const $ = (role) => body.querySelector(`[data-role="${role}"]`) || modelPickerCard.querySelector(`[data-role="${role}"]`);
+    let setupApiGroup;
+    const $ = (role) => body.querySelector(`[data-role="${role}"]`) || modelPickerCard.querySelector(`[data-role="${role}"]`) || setupApiGroup?.querySelector(`[data-role="${role}"]`);
     const setTabMeta = (role, text) => { const node = $(role); if (node) node.textContent = text || ''; };
     const sidebarSwitches = new Map();
     for (const { id, label, description } of window.SIDEBAR_CONTROLS || []) {
@@ -1377,9 +1655,69 @@
     accountsPane.querySelector('.cs-pane-head').append(cliHeading);
     const apiProviders = el('div', 'cs-providers cs-api-providers');
     apiProviders.append($('groqAccount'), cloudflareSlot);
-    const apiGroup = el('div', 'cs-grp', '<div class="cs-grp-head"><span class="cs-grp-title">API Services</span></div>');
-    apiGroup.append(apiProviders);
+    const apiGroup = el('div', 'cs-grp cs-auxiliary', '<div class="cs-grp-head"><span class="cs-grp-title">Text &amp; speech models</span></div>');
+    setupApiGroup = apiGroup;
+    const localCard = el('details', 'cs-provider cs-api', `
+      <summary class="cs-row"><span class="cs-icon">${ICON.cube}</span><div class="cs-info"><span class="cs-title">Local models</span><span class="cs-desc" data-role="localModelsLabel">Use Ollama for text and Whisper for dictation</span></div>${ICON.chevron}</summary>
+      <div class="cs-row cs-row-wrap">
+        <label class="cs-info" for="cs-local-text-model"><span class="cs-title">Ollama model</span><span class="cs-desc">Used for formatting, chat titles and routing. CLI chats use their own accounts.</span></label>
+        <select id="cs-local-text-model" class="cs-select" data-role="localTextModel">
+          <option value="">Use connected cloud services</option>
+          <option value="qwen3.5:9b">Qwen 3.5 9B · 6.6 GB</option>
+          <option value="gpt-oss:20b">GPT-OSS 20B · 14 GB</option>
+          <option value="qwen3.8:27b">Qwen 3.8 27B · 18 GB</option>
+          <option value="gpt-oss:120b">GPT-OSS 120B · 65 GB</option>
+        </select>
+      </div>
+      <p class="cs-auxiliary-note">Install Ollama with cloud access disabled, then run <code data-role="localModelCommand"></code>. Allow extra RAM or VRAM beyond the download size. For offline Auto-Routing without Ollama, install a local decision model under Auto-Routing.</p>
+      <div class="cs-actions cs-auxiliary-actions">
+        <button class="cs-btn is-small" type="button" data-role="applyLocalText">Apply</button>
+        <button class="cs-btn is-small is-primary" type="button" data-role="applyLocalAll">Use local text and voice</button>
+        <button class="cs-btn is-small" type="button" data-role="setupWhisper" hidden>Install Whisper</button>
+      </div>
+      <p class="cs-status cs-status-flush" role="status" data-role="localTextStatus"></p>`);
+    const hostedModel = el('div', 'cs-row cs-row-wrap', `
+      <label class="cs-info" for="cs-groq-text-model"><span class="cs-title">Groq text model</span><span class="cs-desc">Used when connected and local text is off.</span></label>
+      <select id="cs-groq-text-model" class="cs-select" data-role="groqTextModel">
+        <option value="openai/gpt-oss-120b">GPT-OSS 120B</option>
+        <option value="qwen/qwen3.8-27b">Qwen 3.8 27B · Preview</option>
+        <option value="openai/gpt-oss-20b">GPT-OSS 20B</option>
+      </select>`);
+    apiGroup.append(localCard, apiProviders, hostedModel);
     accountsSlot.append($('providers'), apiGroup, $('accountsUpdatesGrp'), body.querySelector('.cs-footer'));
+    const apiHome = document.createComment('text and speech models');
+    apiGroup.before(apiHome);
+    const inModelSetup = () => apiGroup.parentElement?.dataset.role === 'setupAuxiliaryModels';
+    const localSelect = $('localTextModel');
+    const hostedSelect = $('groqTextModel');
+    const applyLocalText = $('applyLocalText');
+    const applyLocalAll = $('applyLocalAll');
+    const whisperInstall = $('setupWhisper');
+    const localStatus = $('localTextStatus');
+    const localCommand = $('localModelCommand');
+    let activeLocalModel = '', localModelPending = false, localVoiceActive = false;
+    function renderLocalActions() {
+      const model = localSelect.value;
+      applyLocalText.disabled = localModelPending || model === activeLocalModel;
+      applyLocalText.textContent = model ? 'Use for text' : 'Use hosted text';
+      applyLocalAll.disabled = localModelPending || !model || (model === activeLocalModel && localVoiceActive);
+      localSelect.disabled = localModelPending;
+      hostedSelect.disabled = Boolean(activeLocalModel);
+      const command = `ollama pull ${model || 'qwen3.5:9b'}`;
+      if (localCommand.textContent !== command) localCommand.textContent = command;
+    }
+    function applyLocal(localVoice) {
+      localModelPending = true;
+      renderLocalActions();
+      setStatus(localStatus, localSelect.value ? 'Checking Ollama…' : 'Saving…');
+      vscode.postMessage({ type: 'setLocalTextModel', model: localSelect.value, localVoice });
+    }
+    localSelect.addEventListener('change', renderLocalActions);
+    applyLocalText.addEventListener('click', () => applyLocal(false));
+    applyLocalAll.addEventListener('click', () => applyLocal(true));
+    hostedSelect.addEventListener('change', () => vscode.postMessage({ type: 'setGroqTextModel', model: hostedSelect.value }));
+    whisperInstall.addEventListener('click', () => vscode.postMessage({ type: 'installLocalStt', model: voiceState?.localModel }));
+    renderLocalActions();
     const updateAll = document.createElement('button');
     updateAll.type = 'button';
     updateAll.className = 'cs-btn is-small is-primary';
@@ -1411,14 +1749,8 @@
       }
     };
     showCadUpAxis(window.CAD_UP_AXIS);
-    const lookPills = body.querySelectorAll('.look-pill');
-    let currentLook = 'clanker', currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
-    const updateLookMeta = () => setTabMeta('tabMetaLook', `${currentLook === 'halo' ? 'Halo' : 'Clanker'} · L${currentDetail}`);
-    const showLook = look => {
-      currentLook = look === 'halo' ? 'halo' : 'clanker';
-      for (const pill of lookPills) { const on = pill.dataset.look === currentLook; pill.classList.toggle('active', on); pill.setAttribute('aria-checked', String(on)); }
-      updateLookMeta();
-    };
+    let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
+    const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
     const permissionPills = body.querySelectorAll('.permission-pill');
     const PERM_LABELS = { ask: 'Ask', auto: 'Auto', fullAccess: 'Full Access' };
 
@@ -1547,7 +1879,7 @@
       const focus = control || match.target;
       if (!control) focus.setAttribute('tabindex', '-1');
       focus.focus({ preventScroll: true });
-      match.target.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      match.target.scrollIntoView({ block: 'center', behavior: (window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches ? 'instant' : 'smooth' });
     }
     function activateSearchResult(index) {
       searchActive = index;
@@ -1662,7 +1994,8 @@
       el.setAttribute('aria-label', `Usage for ${account.label}`);
       el.innerHTML = `<div class="cs-acct-usage-head"><div><b></b><span></span></div><button class="cs-icon-btn" type="button" aria-label="Close">${ICON.close}</button></div><div class="cs-acct-usage-body" aria-live="polite"><p class="cs-state is-busy">Reading usage…</p><p class="cs-acct-usage-hint"></p></div>`;
       el.querySelector('b').textContent = account.label;
-      el.querySelector('.cs-acct-usage-head span').textContent = [account.signedInAs, isActive ? 'In use' : ''].filter(Boolean).join(' · ') || names[agent] || agent;
+      const identity = account.identityVerified === false ? '' : account.signedInAs;
+      el.querySelector('.cs-acct-usage-head span').textContent = [identity, isActive ? 'In use' : ''].filter(Boolean).join(' · ') || names[agent] || agent;
       el.querySelector('.cs-acct-usage-hint').textContent = isActive ? '' : 'Checked under this account on its own; the account in use stays selected.';
       document.body.append(el);
       const opened = anchor.getBoundingClientRect(); // the strip may redraw while it loads; the pill it came from is then gone
@@ -1745,12 +2078,9 @@
       const ui = uiFor(agent);
       if (ui.shown !== active) { ui.removeArmed = null; ui.renaming = null; ui.shown = active; }
       const signedIn = ['connected', 'ready'].includes(connection.auth);
+      const signedOutId = connection.auth === 'signin' ? active : null;
       const signingIn = Boolean(connection.login) || Boolean(connection.settingUp);
       const removable = accounts.length > 1;
-      // Two accounts signed in to the same one show it on hover and in the pill (a duplicate is no second quota).
-      const owners = new Map();
-      for (const account of accounts) if (account.signedInAs) owners.set(account.signedInAs.toLowerCase(), [...(owners.get(account.signedInAs.toLowerCase()) || []), account.label]);
-      const twinsOf = (account) => (account.signedInAs ? owners.get(account.signedInAs.toLowerCase()).filter((label) => label !== account.label) : []);
       const providerName = names[agent] || agent;
       const strip = document.createElement('div');
       strip.className = 'cs-accounts';
@@ -1797,15 +2127,20 @@
       };
       const draw = () => {
         strip.replaceChildren();
+        const shownIdentity = account => account.id === signedOutId ? '' : account.signedInAs;
+        const verifiedIdentity = account => account.identityVerified === false ? '' : shownIdentity(account)?.toLowerCase();
         for (const account of accounts) {
           if (ui.renaming === account.id) { strip.append(nameForm('Save', (label) => send({ op: 'rename', id: account.id, label }))); continue; }
           const button = pill(account.label);
           button.setAttribute('aria-pressed', String(account.id === active));
           button.title = `${account.id === 'default' ? `The ${providerName} sign-in already on this computer` : `Use ${account.label}`}. Double-click to rename.`;
-          const shownAs = account.id === active && connection.auth === 'signin' ? '' : account.signedInAs;
-          const twins = shownAs ? twinsOf(account) : [];
-          button.title = [shownAs ? `Signed in as ${shownAs}` : 'Not signed in, or the account is not known yet',
-            twins.length ? `Same account as ${twins.join(', ')}` : '', button.title, 'Right-click for more.'].filter(Boolean).join('\n');
+          const shownAs = shownIdentity(account);
+          const identity = verifiedIdentity(account);
+          const twins = identity ? accounts.filter(peer => peer.id !== account.id && verifiedIdentity(peer) === identity) : [];
+          const who = shownAs ? (identity ? `Signed in as ${shownAs}` : `Last recorded sign-in: ${shownAs}\nCurrent identity could not be verified.`)
+            : 'Not signed in, or the account is not known yet';
+          button.title = [who, twins.length ? `Same account as ${twins.map(peer => peer.label).join(', ')}` : '',
+            button.title, 'Right-click for more.'].filter(Boolean).join('\n');
           if (twins.length) button.classList.add('is-duplicate');
           button.addEventListener('click', () => { ui.removeArmed = null; if (account.id !== active) { active = account.id; ui.shown = active; draw(); send({ op: 'use', id: account.id }); } });
           button.addEventListener('dblclick', () => rename(account));
@@ -2311,6 +2646,13 @@
 
     function fleet({ models = [], clis = {}, services = {}, pinged = false }) {
       routing(services.routing);
+      if (services.localTextModel !== undefined && services.localTextModel !== activeLocalModel) {
+        activeLocalModel = services.localTextModel;
+        if (!localModelPending) localSelect.value = activeLocalModel;
+        $('localModelsLabel').textContent = activeLocalModel ? `${activeLocalModel} · Local text active` : 'Use Ollama for text and Whisper for dictation';
+      }
+      if (services.groqTextModel) hostedSelect.value = services.groqTextModel;
+      localSpeech(voiceState);
       const currentPermMode = services.permissionMode || 'fullAccess';
       lastFleet = { models, clis, pinged, permission: currentPermMode };
       renderProviders();
@@ -2358,17 +2700,21 @@
       $('workContextIcons').setAttribute('aria-checked', String(services.workContextIcons === true));
       $('chatFolders').setAttribute('aria-checked', String(services.chatFolders !== false));
       $('openFailedToolCards').setAttribute('aria-checked', String(services.openFailedToolCards === true));
+      $('suggestActiveFile').setAttribute('aria-checked', String(services.suggestActiveFile !== false));
       $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
       renderSystemPrompt(services.systemPrompt);
       syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
-      showLook(services.appearance === 'halo' || (!services.appearance && document.body.classList.contains('ui-halo')) ? 'halo' : 'clanker');
       if (services.rail) for (const [key, value] of [['railProjects', services.rail.projects], ['railChats', services.rail.chats]]) setRailSelect($(key), value);
       renderWarmup(services.sessionWarmup);
       renderCloudWarmup(services.cloudWarmup);
       renderLoops(services.compliance);
       const currentFormat = services.timeFormat || '24h';
       for (const pill of formatPills) pill.classList.toggle('active', pill.dataset.format === currentFormat);
-      for (const pill of namesPills) pill.classList.toggle('active', pill.dataset.names === (services.chatNames || 'agent'));
+      for (const pill of namesPills) {
+        const selected = pill.dataset.names === (services.chatNames || 'groq');
+        pill.classList.toggle('active', selected);
+        pill.setAttribute('aria-pressed', String(selected));
+      }
       showCadUpAxis(services.cadUpAxis || window.CAD_UP_AXIS || 'z');
       for (const pill of ringPills) pill.classList.toggle('active', pill.dataset.ring === (services.antigravityRing || 'split'));
       for (const pill of permissionPills) pill.classList.toggle('active', pill.dataset.mode === currentPermMode);
@@ -2394,12 +2740,13 @@
     $('testTelegram').addEventListener('click', () => vscode.postMessage({ type: 'testTelegram' }));
     $('disconnectTelegram').addEventListener('click', () => vscode.postMessage({ type: 'disconnectTelegram' }));
     $('toggleTunnel').addEventListener('click', () => vscode.postMessage({ type: $('toggleTunnel').textContent.startsWith('Stop') ? 'stopTunnel' : 'startTunnel' }));
-    for (const pill of lookPills) {
-      pill.addEventListener('click', () => {
-        showLook(pill.dataset.look);
-        vscode.postMessage({ type: 'setAppearance', appearance: pill.dataset.look });
-      });
-    }
+    const effectsSwitch = $('reducedEffects');
+    const syncEffects = () => effectsSwitch.setAttribute('aria-checked', String((window.ClankerEffects?.enabled() ?? false)));
+    syncEffects();
+    document.addEventListener('clanker-effects', syncEffects);
+    effectsSwitch.addEventListener('click', () => {
+      vscode.postMessage({ type: 'setReducedEffects', enabled: !(window.ClankerEffects?.enabled() ?? false) });
+    });
     for (const pill of formatPills) {
       pill.addEventListener('click', () => {
         for (const p of formatPills) p.classList.remove('active');
@@ -2409,8 +2756,10 @@
     }
     for (const pill of namesPills) {
       pill.addEventListener('click', () => {
-        for (const p of namesPills) p.classList.remove('active');
-        pill.classList.add('active');
+        for (const p of namesPills) {
+          p.classList.toggle('active', p === pill);
+          p.setAttribute('aria-pressed', String(p === pill));
+        }
         vscode.postMessage({ type: 'setChatNames', value: pill.dataset.names });
       });
     }
@@ -2443,6 +2792,12 @@
       const on = $('statusBar').getAttribute('aria-checked') !== 'true';
       $('statusBar').setAttribute('aria-checked', String(on));
       vscode.postMessage({ type: 'setStatusBar', enabled: on });
+    });
+    $('autoSkillMatch').addEventListener('click', () => {
+      const enabled = $('autoSkillMatch').getAttribute('aria-checked') !== 'true';
+      $('autoSkillMatch').setAttribute('aria-checked', String(enabled));
+      if (skillsData) skillsData.autoSkillMatch = enabled;
+      vscode.postMessage({ type: 'setAutoSkillMatch', enabled });
     });
     $('showSkillNames').addEventListener('click', () => {
       const enabled = $('showSkillNames').getAttribute('aria-checked') !== 'true';
@@ -2591,6 +2946,11 @@
       const enabled = $('openFailedToolCards').getAttribute('aria-checked') !== 'true';
       $('openFailedToolCards').setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type: 'setOpenFailedToolCards', enabled });
+    });
+    $('suggestActiveFile').addEventListener('click', () => {
+      const enabled = $('suggestActiveFile').getAttribute('aria-checked') !== 'true';
+      $('suggestActiveFile').setAttribute('aria-checked', String(enabled));
+      vscode.postMessage({ type: 'setSuggestActiveFile', enabled });
     });
     $('flagUnrenderedEvents').addEventListener('click', () => {
       const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
@@ -2767,7 +3127,7 @@
           : 'Dictation · Titles · Fallback — add free API key';
       }
       // Open until a key is connected, then folded away; only a change of state moves it, so a manual toggle sticks.
-      if (groqConnected !== ok) { groqConnected = ok; $('groqAccount').open = !groqConnected; }
+      if (groqConnected !== ok) { groqConnected = ok; $('groqAccount').open = !inModelSetup() && !groqConnected; }
       $('groqDesc').textContent = !ok ? GROQ_INTRO
         : groq.source === 'env' ? `Connected with ${groq.masked}, from voice-router/.env. Paste a key below to use your own account instead.`
           : `Connected with ${groq.masked}.`;
@@ -3029,6 +3389,17 @@
     });
     // The settings file's outcome, in the status line under its row: what changed, what was held back, or what is wrong.
     function settingsFileResult({ action, ok, applied = [], skipped = [], errors = [], path }) {
+      if (action === 'recommend') {
+        const button = $('applyRecommendedSettings');
+        button.disabled = false;
+        const status = $('recommendedSettingsStatus');
+        const text = applied.length ? `Applied ${applied.length} ${applied.length === 1 ? 'recommendation' : 'recommendations'}.`
+          : ok ? 'Recommended settings are up to date.' : 'Could not apply recommendations.';
+        status.textContent = [text, skipped.length ? 'Your configured settings were kept.' : '', ...errors].filter(Boolean).join(' ');
+        status.classList.toggle('is-error', !ok);
+        status.classList.toggle('is-ok', ok);
+        return;
+      }
       const el = $('settingsFileStatus');
       const name = (key) => key.replace('aiChatPanel.', '');
       const base = (path || '').split(/[\\/]/).pop();
@@ -3044,6 +3415,11 @@
       el.classList.toggle('is-ok', ok && !skipped.length);
       el.classList.toggle('is-error', !ok);
     }
+    $('applyRecommendedSettings').addEventListener('click', () => {
+      $('applyRecommendedSettings').disabled = true;
+      $('recommendedSettingsStatus').textContent = 'Applying recommendations…';
+      vscode.postMessage({ type: 'applyRecommendedSettings' });
+    });
     // Reset & repair: Repair runs at once (it only fixes); Reset asks first, in place, and says where the old settings went.
     const repairBusy = (busy) => {
       $('repairClanker').disabled = busy; $('resetClanker').disabled = busy;
@@ -3093,8 +3469,19 @@
         groqStatus(ok ? '' : `Could not check: ${error}`, ok ? '' : 'error');
       }
     }
+    function localSpeech(state) {
+      const stt = state?.localStt;
+      localVoiceActive = state?.provider === 'local';
+      whisperInstall.hidden = !localVoiceActive || stt?.ready === true;
+      whisperInstall.disabled = Boolean(stt?.busy);
+      whisperInstall.classList.toggle('is-primary', activeLocalModel !== '');
+      whisperInstall.textContent = stt?.busy ? 'Installing Whisper…' : stt?.error ? 'Retry Whisper install' : 'Install Whisper';
+      whisperInstall.title = stt?.error || '';
+      renderLocalActions();
+    }
     function voice(state) {
       voiceState = state;
+      localSpeech(state);
       const prov = state?.provider === 'local' ? 'Local' : 'Groq';
       setTabMeta('tabMetaVoice', state?.hotkey ? `${prov} · ${state.hotkey}` : prov);
       renderVoice();
@@ -3498,10 +3885,329 @@
       vscode.postMessage({ type: 'setSystemPrompt', text: '' });
     });
 
+    const skillElement = (tag, text, className) => {
+      const element = document.createElement(tag);
+      if (text) element.textContent = text;
+      if (className) element.className = className;
+      return element;
+    };
+    let skillImportRequest = 0;
+    let skillDiscoverRequest = 0;
+    let skillInstallToken = '';
+    let skillInstalling = false;
+    const setImportStatus = text => {
+      $('skillImportStatus').textContent = text;
+      $('skillImportStatus').hidden = !text;
+    };
+    function skillBrowserView(discover) {
+      $('skillsInstalledTab').setAttribute('aria-pressed', String(!discover));
+      $('skillsDiscoverTab').setAttribute('aria-pressed', String(discover));
+      $('skillsCard').hidden = discover;
+      $('refreshSkills').hidden = discover;
+      $('skillsDiscover').hidden = !discover;
+    }
+    $('skillsInstalledTab').addEventListener('click', () => skillBrowserView(false));
+    $('skillsDiscoverTab').addEventListener('click', () => {
+      skillBrowserView(true);
+      if (!discover.loaded) loadDiscover({ list: discover.list });
+      $('skillDiscoverQuery').focus();
+    });
+    function clearSkillReview() {
+      skillInstallToken = '';
+      $('skillImportReview').hidden = true;
+      $('skillImportReview').replaceChildren();
+    }
+    function reviewSkill(input) {
+      if (skillInstalling || !input.trim()) return;
+      $('skillImportInput').value = input;
+      clearSkillReview();
+      $('skillReviewButton').disabled = true;
+      setImportStatus('Reading the source…');
+      vscode.postMessage({ type: 'previewSkillImport', input, requestId: ++skillImportRequest });
+    }
+    function prefillSharedSkill(input) {
+      if (skillInstalling || typeof input !== 'string') return;
+      skillImportRequest++;
+      clearSkillReview();
+      $('skillReviewButton').disabled = false;
+      $('skillImportInput').value = input;
+      setImportStatus('Shared skill. Select Review to inspect the pinned source.');
+      $('skillReviewButton').focus();
+    }
+    $('skillImportInput').addEventListener('input', () => {
+      skillImportRequest++;
+      clearSkillReview();
+      setImportStatus('');
+      $('skillReviewButton').disabled = false;
+    });
+    $('skillImportForm').addEventListener('submit', event => { event.preventDefault(); reviewSkill($('skillImportInput').value); });
+    // Discover keeps every result it has loaded and sorts, filters and pages them in the panel, so changing the sort
+    // or a filter answers at once. Only the GitHub stars arrive late, in a second message.
+    const discover = { list: 'all-time', query: '', items: [], stats: {}, requested: new Set(), hasMore: false, page: 0, shown: 24, loaded: false, loading: false, error: '', limited: false };
+    const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+    const exactNumber = new Intl.NumberFormat('en');
+    const sinceLabel = iso => {
+      const days = Math.floor((Date.now() - Date.parse(iso)) / 86400000);
+      if (Number.isNaN(days)) return '';
+      if (days < 1) return 'today';
+      if (days < 31) return `${days}d ago`;
+      return days < 365 ? `${Math.floor(days / 30)}mo ago` : `${Math.floor(days / 365)}y ago`;
+    };
+    const weeklyChange = item => {
+      const weekly = item.weekly;
+      if (!weekly || weekly.length < 3 || !(weekly.at(-2) > 0)) return null;
+      return weekly.at(-1) / weekly.at(-2) - 1;
+    };
+    function loadDiscover({ list = discover.list, query = '', page = 0 } = {}) {
+      if (page === 0) Object.assign(discover, { items: [], stats: {}, requested: new Set(), shown: 24, hasMore: false, page: 0, error: '', limited: false });
+      Object.assign(discover, { list, query, loading: true, loaded: true });
+      renderDiscover();
+      vscode.postMessage({ type: 'discoverSkills', query, list, page, requestId: ++skillDiscoverRequest });
+    }
+    function discoverView() {
+      const minimum = Number($('skillMinInstalls').value) || 0;
+      const official = $('skillOfficialOnly').getAttribute('aria-pressed') === 'true';
+      const sort = $('skillSort').value;
+      const stat = item => discover.stats[item.repo];
+      const shown = discover.items.map((item, index) => ({ item, index })).filter(({ item }) =>
+        (item.installs ?? 0) >= minimum && (!official || item.official));
+      const keys = {
+        installs: ({ item }) => -(item.installs ?? -1),
+        stars: ({ item }) => -(stat(item)?.stars ?? -1),
+        rising: ({ item }) => -(weeklyChange(item) ?? -Infinity),
+        updated: ({ item }) => -(Date.parse(stat(item)?.pushed) || 0),
+        match: ({ index }) => index,
+      };
+      if (sort === 'name') shown.sort((a, b) => a.item.name.localeCompare(b.item.name));
+      else shown.sort((a, b) => (keys[sort](a) - keys[sort](b)) || a.index - b.index);
+      return shown.map(entry => entry.item);
+    }
+    function sparkline(weekly) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const graph = document.createElementNS(ns, 'svg');
+      graph.setAttribute('viewBox', '0 0 48 14');
+      graph.setAttribute('class', 'cs-skill-spark');
+      graph.setAttribute('aria-hidden', 'true');
+      const low = Math.min(...weekly), span = Math.max(...weekly) - low || 1;
+      const line = document.createElementNS(ns, 'polyline');
+      line.setAttribute('points', weekly.map((v, i) => `${(i * 48 / (weekly.length - 1)).toFixed(1)},${(12.5 - (v - low) / span * 11).toFixed(1)}`).join(' '));
+      graph.append(line);
+      return graph;
+    }
+    function statChip(icon, text, title, className = '') {
+      const chip = skillElement('span', '', `cs-skill-stat ${className}`.trim());
+      if (icon) { const holder = skillElement('span', '', 'cs-skill-stat-icon'); holder.innerHTML = icon; chip.append(holder); }
+      chip.append(skillElement('span', text));
+      if (title) chip.title = title;
+      return chip;
+    }
+    function discoverCard(item, top, installed) {
+      const card = skillElement('article', '', 'cs-skill-row cs-skill-find');
+      card.dataset.skill = item.name;
+      const head = skillElement('div', '', 'cs-skill-top');
+      const ident = skillElement('div', '', 'cs-skill-ident');
+      ident.append(skillElement('strong', item.name, 'cs-skill-name'));
+      if (item.official) {
+        const badge = skillElement('span', '', 'cs-skill-badge');
+        badge.innerHTML = `${ICON.check}<span>Official</span>`;
+        badge.title = 'Published by the tool’s maintainers, as marked by skills.sh';
+        ident.append(badge);
+      }
+      head.append(ident);
+      if (installed) head.append(skillElement('span', 'Installed', 'cs-skill-badge is-installed'));
+      else {
+        const review = skillElement('button', 'Review', 'cs-btn is-small');
+        review.type = 'button';
+        review.setAttribute('aria-label', `Review ${item.name}`);
+        review.addEventListener('click', () => { reviewSkill(item.source); $('skillImportInput').focus(); });
+        head.append(review);
+      }
+      const repo = skillElement('button', item.repo, 'cs-skill-author is-link');
+      repo.type = 'button';
+      repo.title = `Open github.com/${item.repo}`;
+      repo.setAttribute('aria-label', `Open ${item.repo} on GitHub`);
+      repo.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: `https://github.com/${item.repo}` }));
+      const stats = skillElement('div', '', 'cs-skill-stats');
+      if (item.installs !== undefined) {
+        const label = discover.list === 'trending' && !discover.query ? 'installs / 24h' : 'installs';
+        stats.append(statChip(ICON.down, `${compactNumber.format(item.installs)} ${label}`, `${exactNumber.format(item.installs)} installs`, 'is-installs'));
+      }
+      const info = discover.stats[item.repo];
+      if (info?.stars !== undefined) stats.append(statChip(ICON.star, compactNumber.format(info.stars), `${exactNumber.format(info.stars)} stars on the whole ${item.repo} repository`, 'is-stars'));
+      else stats.append(statChip(ICON.star, discover.limited || (discover.requested.has(item.repo) && info === null) ? '–' : '…', discover.limited ? 'GitHub stars are unavailable right now (rate limit).' : 'Loading GitHub stars', 'is-stars is-pending'));
+      const change = weeklyChange(item);
+      if (item.weekly && change !== null) {
+        const pct = Math.round(Math.abs(change) * 100);
+        const trend = statChip('', `${change >= 0 ? '▲' : '▼'} ${pct}%`, `Installs per week over the last ${item.weekly.length} weeks; ${exactNumber.format(item.weekly.at(-1))} in the latest week`, pct < 5 ? '' : change > 0 ? 'is-up' : 'is-down');
+        trend.prepend(sparkline(item.weekly));
+        stats.append(trend);
+      } else if (item.today) stats.append(statChip('', `+${compactNumber.format(item.today)} today`, '', 'is-up'));
+      if (info?.pushed && sinceLabel(info.pushed)) stats.append(statChip(ICON.clock, `Updated ${sinceLabel(info.pushed)}`, `Last push to ${item.repo}: ${info.pushed.slice(0, 10)}${info.license ? ` · ${info.license}` : ''}`));
+      if (info?.archived) stats.append(statChip('', 'Archived', 'The repository is archived and no longer maintained.', 'is-down'));
+      card.append(head, repo, stats);
+      if (item.installs !== undefined && top > 0) {
+        const bar = skillElement('span', '', 'cs-skill-bar');
+        bar.setAttribute('aria-hidden', 'true');
+        bar.style.setProperty('--fill', `${Math.max(2, Math.sqrt(item.installs / top) * 100).toFixed(1)}%`);
+        card.append(bar);
+      }
+      return card;
+    }
+    function renderDiscover() {
+      const holder = $('skillDiscoverResults');
+      for (const button of $('skillRankings').children) button.setAttribute('aria-pressed', String(!discover.query && button.dataset.list === discover.list));
+      const items = discoverView();
+      const visible = items.slice(0, discover.shown);
+      const installed = new Set((skillsData?.skills || []).map(skill => skill.name));
+      const top = Math.max(0, ...items.map(item => item.installs ?? 0));
+      holder.replaceChildren(...visible.map(item => discoverCard(item, top, installed.has(item.name))));
+      const hidden = discover.items.length - items.length;
+      const moreHere = items.length > visible.length;
+      $('skillDiscoverMore').hidden = !(moreHere || (discover.hasMore && !discover.loading));
+      $('skillDiscoverMore').textContent = moreHere ? `Show ${Math.min(24, items.length - visible.length)} more` : 'Load more from skills.sh';
+      const where = discover.query ? `“${discover.query}”` : discover.list === 'trending' ? 'trending today' : 'all-time ranking';
+      $('skillDiscoverStatus').textContent = discover.loading && !discover.items.length ? 'Loading skills.sh…'
+        : discover.error || (!discover.items.length ? 'No skills found. Try a different search or paste a link.'
+          : `${items.length} of ${discover.items.length} skills · ${where}${hidden ? ` · ${hidden} hidden by filters` : ''}${discover.limited ? ' · GitHub stars unavailable (rate limit)' : ''}`);
+      // Stars decide the order only for repositories GitHub has answered for, so ask for the ones about to be shown.
+      const missing = [...new Set(visible.map(item => item.repo))].filter(repo => !(repo in discover.stats) && !discover.requested.has(repo));
+      if (missing.length && !discover.limited) {
+        for (const repo of missing) discover.requested.add(repo);
+        vscode.postMessage({ type: 'skillRepoStats', repos: missing, requestId: skillDiscoverRequest });
+      }
+    }
+    for (const control of ['skillSort', 'skillMinInstalls']) $(control).addEventListener('change', () => { discover.shown = 24; renderDiscover(); });
+    $('skillOfficialOnly').addEventListener('click', event => {
+      event.currentTarget.setAttribute('aria-pressed', String(event.currentTarget.getAttribute('aria-pressed') !== 'true'));
+      discover.shown = 24;
+      renderDiscover();
+    });
+    $('skillRankings').addEventListener('click', event => {
+      const button = event.target.closest('button[data-list]');
+      if (!button) return;
+      $('skillDiscoverQuery').value = '';
+      loadDiscover({ list: button.dataset.list });
+    });
+    $('skillDiscoverMore').addEventListener('click', () => {
+      if (discoverView().length > discover.shown) { discover.shown += 24; renderDiscover(); }
+      else if (discover.hasMore) loadDiscover({ list: discover.list, query: discover.query, page: discover.page + 1 });
+    });
+    $('skillDiscoverForm').addEventListener('submit', event => {
+      event.preventDefault();
+      const query = $('skillDiscoverQuery').value.trim();
+      if (query) loadDiscover({ query });
+    });
+    function reviewDetails(label, entries) {
+      const details = skillElement('details');
+      details.append(skillElement('summary', label));
+      const list = skillElement('ul');
+      for (const entry of entries) list.append(skillElement('li', entry));
+      details.append(list);
+      return details;
+    }
+    function skillImportResult(message) {
+      if (message.request === 'discoverSkills') {
+        if (message.requestId !== skillDiscoverRequest) return;
+        discover.loading = false;
+        discover.error = message.error || '';
+        discover.hasMore = message.hasMore === true;
+        discover.page = Number.isSafeInteger(message.page) ? message.page : 0;
+        const known = new Set(discover.items.map(item => item.source));
+        discover.items.push(...(message.results || []).filter(item => !known.has(item.source)));
+        renderDiscover();
+        return;
+      }
+      if (message.request === 'skillRepoStats') {
+        if (message.requestId !== skillDiscoverRequest) return;
+        Object.assign(discover.stats, message.stats || {});
+        for (const repo of message.asked || []) if (!(repo in discover.stats)) discover.stats[repo] = null;
+        discover.limited = message.limited === true;
+        renderDiscover();
+        return;
+      }
+      if (message.requestId !== skillImportRequest) return;
+      if (message.request === 'copyReviewedSkillLink') {
+        const status = $('skillImportReview').querySelector('.cs-skill-share-status');
+        if (status) status.textContent = message.error || 'Copied the Clanker link and GitHub source.';
+        return;
+      }
+      $('skillReviewButton').disabled = false;
+      $('skillImportInput').disabled = false;
+      skillInstalling = false;
+      if (message.installed) {
+        clearSkillReview();
+        $('skillImportInput').value = '';
+        skillBrowserView(false);
+        setImportStatus(`Installed ${message.installed} and linked it to the agent folders.`);
+        $('skillImportInput').focus();
+        return;
+      }
+      if (message.error) {
+        clearSkillReview();
+        setImportStatus(message.error);
+        return;
+      }
+      setImportStatus('');
+      const panel = $('skillImportReview');
+      panel.hidden = false;
+      if (message.choices) {
+        panel.append(skillElement('strong', 'Choose a skill in this repository'));
+        for (const choice of message.choices) {
+          const button = skillElement('button', choice.name, 'cs-btn is-small');
+          button.type = 'button';
+          button.addEventListener('click', () => reviewSkill(choice.input));
+          panel.append(button);
+        }
+        panel.querySelector('button')?.focus();
+        return;
+      }
+      const review = message.review;
+      if (!review) return;
+      skillInstallToken = message.token;
+      const title = skillElement('h4', review.name);
+      title.tabIndex = -1;
+      const source = skillElement('button', 'View pinned source', 'cs-btn is-small');
+      source.type = 'button';
+      source.title = review.source;
+      source.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: review.source }));
+      const share = skillElement('button', 'Copy share link', 'cs-btn is-small');
+      share.type = 'button';
+      share.addEventListener('click', () => {
+        if (skillInstallToken) vscode.postMessage({ type: 'copyReviewedSkillLink', token: skillInstallToken, requestId: skillImportRequest });
+      });
+      const actions = skillElement('div', '', 'cs-skill-share-actions');
+      actions.append(source, share);
+      const shareStatus = skillElement('span', '', 'cs-note cs-skill-share-status');
+      shareStatus.setAttribute('role', 'status');
+      const instructions = skillElement('details');
+      instructions.append(skillElement('summary', 'Read SKILL.md'), skillElement('pre', review.instructions));
+      const install = skillElement('button', 'Install for all agents', 'cs-btn is-primary');
+      install.type = 'button';
+      install.addEventListener('click', () => {
+        if (!skillInstallToken) return;
+        const token = skillInstallToken;
+        clearSkillReview();
+        skillInstalling = true;
+        $('skillReviewButton').disabled = true;
+        $('skillImportInput').disabled = true;
+        setImportStatus('Installing skill…');
+        vscode.postMessage({ type: 'installReviewedSkill', token, requestId: ++skillImportRequest });
+      });
+      const destinations = reviewDetails('Install locations', [
+        `Shared copy · ${review.canonical}`,
+        ...review.destinations.map(item => `${names[item.agent] || item.agent} · ${item.path}`),
+      ]);
+      destinations.open = true;
+      panel.append(title, skillElement('p', review.description, 'cs-note'), actions, shareStatus, destinations,
+        reviewDetails(`${review.files.length} files`, review.files), instructions,
+        skillElement('p', 'Agents can follow these instructions when the skill is used. Review skills from sources you trust.', 'cs-note'), install);
+      title.focus();
+    }
+
     let skillsData = null;
     let skillScope = 'all';
     let skillQuery = '';
-    const ORIGIN_LABELS = { workspace: 'Workspace', builtin: 'Built-in', bundled: 'Bundled' };
+    const ORIGIN_LABELS = { workspace: 'Workspace', user: 'Personal', builtin: 'Built-in', bundled: 'Bundled' };
     function skillGroupHead(iconHtml, title, count, agent = '') {
       const head = document.createElement('div');
       head.className = 'cs-model-head';
@@ -3568,7 +4274,7 @@
       const metaParts = [];
       if (ORIGIN_LABELS[skill.origin]) metaParts.push(ORIGIN_LABELS[skill.origin]);
       if (skill.scope === 'model' && skill.models?.length) metaParts.push(skill.models.join(', '));
-      else if (skill.scope === 'provider' && skill.providers?.length > 1) metaParts.push(skill.providers.map((id) => names[id] || id).join(' · '));
+
       if (metaParts.length) {
         const meta = document.createElement('span');
         meta.className = 'cs-skill-meta';
@@ -3577,6 +4283,23 @@
       }
       const acts = document.createElement('div');
       acts.className = 'cs-skill-acts';
+      const autoOn = skill.autoMatch !== false;
+      const autoBtn = document.createElement('button');
+      autoBtn.type = 'button';
+      autoBtn.className = 'cs-btn is-small cs-skill-auto' + (autoOn ? ' is-auto-on' : '');
+      autoBtn.innerHTML = '<span class="cs-skill-auto-dot" aria-hidden="true"></span><span>Auto</span>';
+      autoBtn.setAttribute('aria-pressed', String(autoOn));
+      autoBtn.title = autoOn
+        ? `Auto Skill Matcher can pick ${skill.name} — click to exclude`
+        : skill.autoDefaultExcluded
+          ? `${skill.name} is excluded from Auto Skill Matcher by default (system/multi-agent skill) — click to allow`
+          : `${skill.name} is excluded from Auto Skill Matcher — click to allow`;
+      autoBtn.setAttribute('aria-label', autoOn ? `Exclude ${skill.name} from Auto Skill Matcher` : `Allow ${skill.name} in Auto Skill Matcher`);
+      autoBtn.addEventListener('click', () => {
+        skill.autoMatch = !autoOn;
+        renderSkills();
+        vscode.postMessage({ type: 'setSkillAutoMatch', name: skill.name, enabled: skill.autoMatch });
+      });
       const favBtn = document.createElement('button');
       favBtn.type = 'button';
       favBtn.className = 'cs-icon-btn cs-skill-fav' + (skill.favorite ? ' is-fav' : '');
@@ -3607,7 +4330,7 @@
         copyBtn.innerHTML = ICON.check;
         setTimeout(() => { copyBtn.innerHTML = ICON.copy; }, 1200);
       }));
-      acts.append(favBtn, useBtn, copyBtn);
+      acts.append(autoBtn, favBtn, useBtn, copyBtn);
       if (skill.file) {
         const openBtn = document.createElement('button');
         openBtn.type = 'button';
@@ -3618,7 +4341,7 @@
         openBtn.addEventListener('click', () => vscode.postMessage({ type: 'openSkillFile', file: skill.file }));
         acts.append(openBtn);
       }
-      top.append(ident, acts);
+      top.append(ident);
       row.append(top);
       if (iconPickerSkill === skill.name) {
         const tray = document.createElement('div');
@@ -3695,6 +4418,15 @@
         desc.title = skill.description;
         row.append(desc);
       }
+      const cardFooter = document.createElement('div');
+      cardFooter.className = 'cs-skill-footer';
+      const agents = document.createElement('span');
+      agents.className = 'cs-skill-meta';
+      const providerLabels = (skill.providers || []).map(id => names[id] || id).join(' · ');
+      agents.textContent = PROVIDERS.every(id => skill.providers?.includes(id)) ? 'All agents' : providerLabels;
+      agents.title = providerLabels;
+      cardFooter.append(agents, acts);
+      row.append(cardFooter);
       if (skill.calls?.length) {
         const calls = document.createElement('div');
         calls.className = 'cs-skill-calls';
@@ -3738,17 +4470,12 @@
       }
       const all = skillsData.skills || [];
       const summary = skillsData.summary || {};
-      const descParts = [];
-      if (summary.global) descParts.push(`${summary.global} global`);
-      if (summary.model) descParts.push(`${summary.model} model-specific`);
-      if (summary.provider) descParts.push(`${summary.provider} provider-specific`);
-      $('skillsDesc').textContent = descParts.length
-        ? `${descParts.join(' · ')}. Click a command to copy, or Use to insert.`
-        : 'Global and provider-specific skills with how to call each one.';
 
       const favCount = all.filter((s) => s.favorite).length;
+      const autoCount = all.filter((s) => s.autoMatch !== false).length;
       const filterDefs = [{ id: 'all', label: `All (${all.length})` }];
       if (favCount) filterDefs.push({ id: 'favorites', label: `Pinned (${favCount})` });
+      if (all.length) filterDefs.push({ id: 'auto', label: `Auto (${autoCount})` });
       if (summary.global) filterDefs.push({ id: 'global', label: `Global (${summary.global})` });
       if (summary.model) filterDefs.push({ id: 'model', label: `Model-specific (${summary.model})` });
       for (const agent of PROVIDERS) {
@@ -3775,6 +4502,7 @@
       const terms = skillQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const filtered = all.filter((skill) => {
         if (skillScope === 'favorites' && !skill.favorite) return false;
+        if (skillScope === 'auto' && skill.autoMatch === false) return false;
         if (skillScope === 'global' && skill.scope !== 'global') return false;
         if (skillScope === 'model' && skill.scope !== 'model') return false;
         if (PROVIDERS.includes(skillScope) && !(skill.scope === 'provider' && skill.providers.includes(skillScope))) return false;
@@ -3810,9 +4538,19 @@
       }
       listEl.replaceChildren(...nodes);
     }
+    const AUTO_SKILL_BACKEND_DESC = {
+      local: 'Attach at most one matching skill on send using your local decision model.',
+      'local-uninstalled': 'Local decision model is selected but not installed yet — install it in Auto-Routing.',
+      ollama: 'Attach at most one matching skill on send using your Ollama text model.',
+      cloudflare: 'Attach at most one matching skill on send using Cloudflare Clef.',
+      none: 'Connect Cloudflare Clef or install a local decision model in Auto-Routing to match skills.',
+    };
     function skills(payload) {
       skillsData = payload && Array.isArray(payload.skills) ? payload : { skills: [], summary: {} };
+      if (discover.loaded) renderDiscover();
       for (const s of skillsData.skills) if (s.iconSource === 'custom') generatingIcons.delete(s.name);
+      $('autoSkillMatch').setAttribute('aria-checked', String(Boolean(skillsData.autoSkillMatch)));
+      $('autoSkillMatchDesc').textContent = AUTO_SKILL_BACKEND_DESC[skillsData.autoSkillBackend] || 'Attach at most one matching skill on send using your decision model.';
       $('showSkillNames').setAttribute('aria-checked', String(skillsData.showSkillNames !== false));
       setTabMeta('tabMetaSkills', skillsData.skills.length ? `${skillsData.skills.length} installed` : '');
       renderSkills();
@@ -3837,6 +4575,7 @@
     }
     function focusSkills() {
       showTab('skills');
+      skillBrowserView(false);
       const el = $('skillSearch');
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el?.focus({ preventScroll: true });
@@ -3983,7 +4722,31 @@
     body.addEventListener('scroll', () => closeSelectMenu(false), true);
 
     showTab('accounts');
-    return { fleet, resets, cliStatus, cliConnections, showTab, syncSidebarControls, voice, micDevices, projectIcons, skills, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,
+    return { fleet, resets, cliStatus, cliConnections, showTab, syncSidebarControls, voice, micDevices, projectIcons, skills, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,
+      localDecision(payload) {
+        if (!payload) return;
+        renderDecisionEngine({
+          ...(payload.decisionBackend !== undefined ? { decisionBackend: payload.decisionBackend } : {}),
+          ...(payload.localDecision !== undefined ? { localDecision: payload.localDecision } : {}),
+        });
+      },
+      localTextModelResult({ model, error }) {
+        localModelPending = false;
+        if (!error) {
+          activeLocalModel = model || '';
+          localSelect.value = activeLocalModel;
+          $('localModelsLabel').textContent = activeLocalModel ? `${activeLocalModel} · Local text active` : 'Use Ollama for text and Whisper for dictation';
+        }
+        renderLocalActions();
+        setStatus(localStatus, error || (model ? 'Ollama model ready for text.' : 'Hosted text enabled.'), error ? 'error' : 'ok');
+      },
+      mountAuxiliaryModels(container) {
+        if (container) {
+          container.append(apiGroup);
+          for (const card of apiProviders.querySelectorAll('details')) card.open = false;
+        }
+        else apiHome.after(apiGroup);
+      },
       mountModelPicker(container) {
         if (container) {
           container.append(modelPickerCard);

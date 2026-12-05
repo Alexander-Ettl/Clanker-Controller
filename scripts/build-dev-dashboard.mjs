@@ -14,6 +14,10 @@ const outArg = process.argv.find((a) => a.startsWith('--out='));
 const targetDir = path.resolve(outArg ? outArg.slice('--out='.length) : (process.env.CLANKER_DASHBOARD_DIR || path.resolve(root, '..', 'clanker-dev-dashboard')));
 const shouldDeploy = process.argv.includes('--deploy');
 const shouldPush = process.argv.includes('--push');
+const includeStrategy = process.argv.includes('--include-strategy');
+if (includeStrategy && (!outArg?.slice('--out='.length) || shouldDeploy || shouldPush)) {
+  throw new Error('--include-strategy requires a local --out directory and cannot be pushed or deployed.');
+}
 
 function sourceCommit() {
   try {
@@ -48,6 +52,11 @@ const publicDir = path.join(targetDir, 'public');
 fs.rmSync(publicDir, { recursive: true, force: true });
 fs.mkdirSync(publicDir, { recursive: true });
 
+if (includeStrategy) {
+  fs.mkdirSync(path.join(publicDir, 'strategy'));
+  fs.copyFileSync(path.join(root, 'docs', 'plans', 'funding-and-business-model.html'), path.join(publicDir, 'strategy', 'index.html'));
+}
+
 // Presentation sub-site and shared static assets
 fs.mkdirSync(path.join(publicDir, 'presentation'), { recursive: true });
 fs.copyFileSync(path.join(deckPublic, 'index.html'), path.join(publicDir, 'presentation', 'index.html'));
@@ -58,12 +67,12 @@ for (const file of ['favicon.svg', 'scenario.json', 'v1-ui.html', 'v1-visuals.ht
 copyDir(path.join(deckPublic, 'img'), path.join(publicDir, 'img'));
 execFileSync(process.execPath, [path.join(root, 'scripts', 'build-deck-ui.mjs'), `--out=${path.join(publicDir, 'real-ui')}`], { stdio: 'inherit' });
 
-// Inject the Atlas v0.2 bridge into /real-ui/index.html (no-ops unless ?state= is present)
+// Inject the Atlas bridge into /real-ui/index.html (no-ops unless ?state= is present)
 const realUiIndex = path.join(publicDir, 'real-ui', 'index.html');
 if (fs.existsSync(realUiIndex)) {
   const html = fs.readFileSync(realUiIndex, 'utf8');
-  if (!html.includes('/atlas-v02-bridge.js')) {
-    fs.writeFileSync(realUiIndex, html.replace('</head>', '<script src="/atlas-v02-bridge.js"></script>\n</head>'), 'utf8');
+  if (!html.includes('/atlas-bridge.js')) {
+    fs.writeFileSync(realUiIndex, html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>'), 'utf8');
   }
 }
 
@@ -72,7 +81,7 @@ for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/w
 // Atlas sub-site and its standalone assets
 fs.mkdirSync(path.join(publicDir, 'atlas'), { recursive: true });
 fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas', 'index.html'));
-for (const file of ['atlas-data.js', 'atlas-v02-bridge.js', 'compare-composer.js', 'v02-components.html', 'v03-views.html', 'alarm-clock.html']) {
+for (const file of ['atlas-data.js', 'atlas-bridge.js', 'compare-composer.js', 'components.html', 'alarm-clock.html']) {
   fs.copyFileSync(path.join(atlasDir, file), path.join(publicDir, file));
 }
 fs.copyFileSync(path.join(root, 'docs', 'model-selector-flow.html'), path.join(publicDir, 'model-selector-flow.html'));
@@ -83,7 +92,7 @@ if (fs.existsSync(path.join(atlasDir, 'assets'))) {
   copyDir(path.join(atlasDir, 'assets'), path.join(publicDir, 'assets'));
 }
 
-// Real v0.2 styles, CAD engine, markup editor, icons, and logos referenced under /media/
+// Real chat styles, CAD engine, markup editor, icons, and logos referenced under /media/
 fs.mkdirSync(path.join(publicDir, 'media'), { recursive: true });
 for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
   const src = path.join(panelMedia, file);
@@ -183,13 +192,13 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
       <div class="card">
         <div class="card-kicker"><span>/atlas/</span><span>UI &amp; Design System</span></div>
         <h2><a href="/atlas/">Clanker Atlas</a></h2>
-        <p>Compare shipped v0.2 Liquid Glass screens against target v0.3 Ink &amp; Paper designs, inspect host integrations, walk through Takt 01, and review the v0.2 vs v0.3 style guide.</p>
+        <p>Browse every Clanker Controller 0.3 screen, inspect host integrations, walk through Takt 01, compare providers and read the style guide.</p>
         <div class="links">
           <a class="chip" href="/atlas/">Screens</a>
           <a class="chip" href="/atlas/#compare">Competitor Compare</a>
           <a class="chip" href="/atlas/#auto">How Auto picks a model</a>
           <a class="chip" href="/real-ui/?state=auth-hold">Try the sign-in warning fix</a>
-          <a class="chip" href="/atlas/#style">v0.2 vs v0.3 Style guide</a>
+          <a class="chip" href="/atlas/#style">Style guide</a>
           <a class="chip" href="/atlas/#screens/radio">Build a radio (10 turns)</a>
           <a class="chip" href="/atlas/#screens/consultant">Consultant brief</a>
           <a class="chip" href="/atlas/#hosts/blender">In other apps</a>
@@ -202,9 +211,15 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
         <p>The full interactive Clanker Controller v1.0 presentation with embedded live UI mockups and synchronized presenter view.</p>
         <div class="links">
           <a class="chip" href="/presentation/">Open presentation</a>
-          <a class="chip" href="/v1-ui.html">Standalone v0.3 mockup</a>
         </div>
       </div>
+      ${includeStrategy ? `
+      <div class="card">
+        <div class="card-kicker"><span>/strategy/</span><span>Local founder brief</span></div>
+        <h2><a href="/strategy/">Funding &amp; business strategy</a></h2>
+        <p>Funding plan, business model canvas and workspace break-even calculator.</p>
+        <div class="links"><a class="chip" href="/strategy/#economics">Open calculator</a></div>
+      </div>` : ''}
     </section>
 
     <div class="blank">
@@ -356,7 +371,7 @@ writeText(path.join(targetDir, 'README.md'), `# Clanker Controller - Dev Dashboa
 Cloudflare Worker hosting the Clanker Controller development dashboard and shareable sub-sites:
 
 - \`/\` — Minimal Dev Dashboard
-- \`/atlas/\` — Clanker Atlas (v0.2 vs v0.3 screens, hosts, Takt 01 walkthrough, v0.2 vs v0.3 style guide)
+- \`/atlas/\` — Clanker Atlas (screens, hosts, Takt 01 walkthrough, provider comparison, style guide)
 - \`/presentation/\` — Clanker Controller v1.0 Proposal Presentation (with live \`/sync\` room)
 
 ## Updating

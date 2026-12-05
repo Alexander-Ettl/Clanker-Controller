@@ -29,7 +29,7 @@ try {
   await page.waitForTimeout(450);
   const heads = await page.locator('#plusMenu .model-group-head > span:first-child').allTextContents();
   assert.deepEqual(heads, ['Composer', 'Attach & CLI tools', 'Skills']);
-  assert.equal(await page.locator('#plusMenu .plus-row').count(), 7 + 6 + 3, 'controls, actions and skills are all listed');
+  assert.equal(await page.locator('#plusMenu .plus-row').count(), 7 + 7 + 3, 'controls, actions and skills are all listed');
   assert.equal(await page.locator('#plusMenu .plus-row .plus-pin').count(), 16, 'every row has a pin');
   assert.equal(await page.locator('#plusMenu .plus-option-hint').count(), 0, 'the pins replace the old hints');
   const permPin = page.locator('#plusMenu .plus-pin[data-pin="perm"]');
@@ -175,6 +175,54 @@ try {
   await page.waitForTimeout(200);
   const narrow = await page.evaluate(() => ({ collapsed: document.querySelector('.composer').classList.contains('strip-collapsed'), plus: document.getElementById('attachBtn').getBoundingClientRect().width > 0, send: document.querySelector('.composer-actions').getBoundingClientRect().width > 0 }));
   assert.deepEqual(narrow, { collapsed: true, plus: true, send: true });
+
+  // Deleted/unknown pinned skills vanish from the composer bar immediately when the skill catalog updates,
+  // and renamed skills replace the old pin in-place (plus keep + menu counts in sync).
+  await page.setViewportSize({ width: 560, height: 720 });
+  const frontendSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/><path d="M13 8.5h5"/><rect x="13" y="13" width="5.5" height="3.5" rx="1.4"/></svg>';
+  const shieldSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>';
+  const councilSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="2.5"/><path d="M7.5 18v-1a4.5 4.5 0 0 1 9 0v1"/><circle cx="5.5" cy="10" r="1.8"/><circle cx="18.5" cy="10" r="1.8"/></svg>';
+  await send({ type: 'composerLayout', layout: { pins: ['model', 'skill:ship-check', 'skill:web-frontend-design', 'skill:council', 'skill:2d-visual-design'], pinsRight: ['mic'], showSkillNames: false } });
+  await send({
+    type: 'skills',
+    skills: [
+      skill('ship-check', { iconSvg: shieldSvg, iconSource: 'default' }),
+      skill('council', { iconSvg: councilSvg, iconSource: 'default' }),
+      skill('2d-visual-design', { iconSvg: frontendSvg, iconSource: 'default' }),
+    ],
+    favorites: [],
+    extensions: { mcps: [], plugins: [] },
+  });
+  assert.deepEqual(await shown(), ['model', 'skill:ship-check', 'skill:council', 'skill:2d-visual-design', 'mic'], 'unknown/deleted web-frontend-design pin disappears immediately');
+  assert.equal(await page.locator('.composer-skill[data-pin="skill:web-frontend-design"]').count(), 0, 'no ghost WF button remains in DOM');
+  const reqCountBefore = await page.evaluate(() => window.sent.filter(m => m.type === 'requestSkills').length);
+  await page.locator('#attachBtn').click();
+  await page.locator('#plusMenu.is-open').waitFor();
+  const reqCountAfter = await page.evaluate(() => window.sent.filter(m => m.type === 'requestSkills').length);
+  assert.equal(reqCountAfter, reqCountBefore + 1, 'opening + menu refreshes skills in the background');
+  const skillCountMeta = await page.locator('#plusMenu .model-group').nth(2).locator('.model-group-quota').textContent();
+  assert.equal(skillCountMeta, '3 pinned', '+ menu pinned count matches the 3 skill pins on the bar');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  await page.locator('.composer-bar').screenshot({ path: path.join(outDir, 'deleted-skill-cleaned.png') });
+
+  // Renaming an attached & pinned skill updates both the bar slot and the attached chip cleanly.
+  await page.locator('.composer-skill[data-pin="skill:council"]').click();
+  assert.equal(await page.locator('.compose-row .skill-chip .attachment-name').last().textContent(), 'council');
+  await send({ type: 'composerLayout', layout: { pins: ['model', 'skill:ship-check', 'skill:review-council', 'skill:2d-visual-design'], pinsRight: ['mic'], showSkillNames: false } });
+  await send({
+    type: 'skills',
+    skills: [
+      skill('ship-check', { iconSvg: shieldSvg, iconSource: 'default' }),
+      skill('review-council', { iconSvg: councilSvg, iconSource: 'default' }),
+      skill('2d-visual-design', { iconSvg: frontendSvg, iconSource: 'default' }),
+    ],
+    renamedSkills: { council: 'review-council' },
+    favorites: [],
+    extensions: { mcps: [], plugins: [] },
+  });
+  assert.deepEqual(await shown(), ['model', 'skill:ship-check', 'skill:review-council', 'skill:2d-visual-design', 'mic'], 'renamed skill takes the exact slot');
+  assert.equal(await page.locator('.compose-row .skill-chip .attachment-name').last().textContent(), 'review-council', 'attached draft chip follows rename');
 
   assert.deepEqual(problems, [], 'no page errors');
   console.log(`composer-pins ok (${outDir})`);

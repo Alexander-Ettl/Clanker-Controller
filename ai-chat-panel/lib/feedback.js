@@ -118,7 +118,7 @@ async function getJson(url, fetchImpl = globalThis.fetch) {
   return response.json();
 }
 
-const summarize = issue => ({ number: issue.number, url: issue.html_url, state: issue.state, reason: issue.state_reason || '', comments: issue.comments || 0, updated: issue.updated_at, labels: (issue.labels || []).map(label => label.name) });
+const summarize = issue => ({ number: issue.number, url: issue.html_url, state: issue.state, reason: issue.state_reason || '', comments: issue.comments || 0, updated: issue.updated_at, author: issue.user?.login || '', labels: (issue.labels || []).map(label => label.name) });
 
 /** The public issue as it is now, or null when it is gone. */
 async function fetchIssue(number, fetchImpl) {
@@ -177,6 +177,7 @@ class FeedbackService {
     this.dir = dir; this.host = host; this.context = context; this.log = log; this.execImpl = execImpl; this.fetchImpl = fetchImpl;
     this.store = new ReportStore(path.join(dir, 'reports.json'));
     this.polls = new Map();
+    this.replyCursor = 0;
   }
 
   diagnostics(errors) { return diagnosticsText({ ...this.context(), errors }); }
@@ -225,19 +226,68 @@ class FeedbackService {
   }
 
   /** Brings every tracked report up to date with GitHub. */
-  async refresh() {
-    for (const report of this.store.list()) {
+  async refresh(reports = this.store.list()) {
+    let newReplies = false;
+    for (const report of reports) {
       try {
         if (report.number) {
           const issue = await fetchIssue(report.number, this.fetchImpl);
-          this.store.put({ id: report.id, ...(issue || { state: 'gone' }) });
+          const replies = {};
+          if (issue?.author && issue.comments && issue.updated !== report.repliesCheckedAt) {
+            try {
+              const params = new URLSearchParams({ per_page: '100' });
+              if (report.repliesCheckedAt) params.set('since', report.repliesCheckedAt);
+              const comments = await getJson(`${API}/repos/${REPO}/issues/${report.number}/comments?${params}`, this.fetchImpl);
+              if (Array.isArray(comments)) {
+                replies.lastReplyId = comments.reduce((last, comment) =>
+                  comment.user?.type === 'User' && comment.user.login !== issue.author && Number.isSafeInteger(comment.id) ? Math.max(last, comment.id) : last,
+                report.lastReplyId || 0);
+                replies.repliesCheckedAt = comments.length < 100 ? issue.updated : comments.at(-1)?.updated_at;
+              }
+            } catch { /* Leave the cursor alone and retry on the next check. */ }
+          }
+          const latest = this.store.list().find(item => item.id === report.id && item.number === report.number);
+          if (latest) {
+            if (replies.lastReplyId) {
+              newReplies ||= replies.lastReplyId > (latest.lastReplyId || 0);
+              replies.lastReplyId = Math.max(latest.lastReplyId || 0, replies.lastReplyId);
+            }
+            this.store.put({ id: report.id, ...(issue || { state: 'gone' }), ...replies });
+          }
         } else if (report.via === 'browser' && Date.now() - report.created < 24 * 3600 * 1000) {
           const found = await findByMarker(report.id, this.fetchImpl);
           if (found) this.store.put({ id: report.id, ...found });
         }
       } catch { /* offline or rate limited: keep what we have */ }
     }
+    if (newReplies) this.host.changed();
     return this.store.list();
+  }
+
+  watchReplies() {
+    if (this.replyTimer) return;
+    const check = async () => {
+      if (this.checkingReplies) return;
+      const reports = this.store.list().filter(report => report.number && report.state !== 'gone');
+      if (!reports.length) return;
+      const count = Math.min(3, reports.length);
+      const batch = Array.from({ length: count }, (_, index) => reports[(this.replyCursor + index) % reports.length]);
+      this.replyCursor = (this.replyCursor + count) % reports.length;
+      this.checkingReplies = true;
+      try { await this.refresh(batch); } finally { this.checkingReplies = false; }
+    };
+    this.replyTimer = setInterval(() => void check().catch(() => {}), 5 * 60 * 1000);
+    this.replyTimer.unref?.();
+    this.firstReplyCheck = setTimeout(() => void check().catch(() => {}), 15000);
+    this.firstReplyCheck.unref?.();
+  }
+
+  markRepliesSeen(id) {
+    const report = this.find(id);
+    if (report.lastReplyId > (report.seenReplyId || 0)) {
+      this.store.put({ id, seenReplyId: report.lastReplyId });
+      this.host.changed();
+    }
   }
 
   find(id) {
@@ -277,8 +327,13 @@ class FeedbackService {
     return this.store.put({ id, ...issue });
   }
 
-  forget(id) { clearTimeout(this.polls.get(id)); this.polls.delete(id); this.store.remove(id); }
-  dispose() { for (const timer of this.polls.values()) clearTimeout(timer); this.polls.clear(); }
+  forget(id) { clearTimeout(this.polls.get(id)); this.polls.delete(id); this.store.remove(id); this.host.changed(); }
+  dispose() {
+    for (const timer of this.polls.values()) clearTimeout(timer);
+    this.polls.clear();
+    clearInterval(this.replyTimer);
+    clearTimeout(this.firstReplyCheck);
+  }
 }
 
 module.exports = { FeedbackService, ReportStore, REPO, TYPES, LIMITS, MARKER, IMAGE, scrub, cleanReport, buildBody, newIssueUrl, parseIssueNumber, diagnosticsText, stageFiles, ghStatus, ghCreate, fetchIssue, findByMarker };

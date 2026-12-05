@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ICONS_DIR = path.resolve(__dirname, '..', 'media', 'context-icons');
-const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 const PRESET_LIST = [
   ['frontend', 'Frontend'],
@@ -110,6 +109,41 @@ function sanitizeSkillSvg(raw) {
   return `<svg viewBox="${vb}" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${parts.join('')}</svg>`;
 }
 
+// Skills that spawn multi-agent workflows, alter global environment config, or manage meta-tooling.
+// Excluded from Auto Skill Matcher by default unless the user explicitly opts them in under Settings > Skills.
+const DEFAULT_AUTO_EXCLUDED_SKILLS = new Set([
+  'council',
+  'claude-config-sync',
+  'clanker-load-agent',
+  'find-skills',
+  'swarm',
+  'swarm_monitor',
+  'swarm_pane',
+  'run-workflow',
+  'conversations',
+  'agy-customizations',
+  'antigravity-guide',
+  'automation',
+  'permissioned-github',
+]);
+
+function isSkillAutoExcludedByDefault(skill) {
+  if (!skill || typeof skill !== 'object') return false;
+  if (skill.disableModelInvocation === true) return true;
+  const name = String(skill.name || '').trim().toLowerCase();
+  if (!name) return true;
+  return DEFAULT_AUTO_EXCLUDED_SKILLS.has(name);
+}
+
+function isSkillAutoEnabled(skill, autoMatch = {}) {
+  const name = typeof skill === 'string' ? skill.trim() : String(skill?.name || '').trim();
+  if (!name) return false;
+  if (autoMatch && typeof autoMatch === 'object' && Object.hasOwn(autoMatch, name) && typeof autoMatch[name] === 'boolean') {
+    return autoMatch[name];
+  }
+  return !isSkillAutoExcludedByDefault(typeof skill === 'string' ? { name } : skill);
+}
+
 function normalizeSkillPrefs(raw) {
   const favorites = Array.isArray(raw?.favorites)
     ? [...new Set(raw.favorites.map((s) => String(s || '').trim()).filter(Boolean))]
@@ -127,7 +161,14 @@ function normalizeSkillPrefs(raw) {
       }
     }
   }
-  return { favorites, icons };
+  const autoMatch = {};
+  if (raw?.autoMatch && typeof raw.autoMatch === 'object' && !Array.isArray(raw.autoMatch)) {
+    for (const [name, value] of Object.entries(raw.autoMatch)) {
+      const key = String(name || '').trim();
+      if (key && typeof value === 'boolean') autoMatch[key] = value;
+    }
+  }
+  return { favorites, icons, autoMatch };
 }
 
 function resolveSkillIconSvg(entry, presets = presetIcons()) {
@@ -267,8 +308,7 @@ function synthesizeFallbackSvg(skill, { previousSvg = '', avoidSvgs = [], random
 
 async function generateSkillIcon({
   skill,
-  groqKey = '',
-  fetchImpl = globalThis.fetch,
+  complete,
   previousSvg = '',
   avoidSvgs = [],
   random = Math.random,
@@ -277,7 +317,7 @@ async function generateSkillIcon({
   const desc = String(skill?.description || '').trim().slice(0, 260);
   const cleanPrev = sanitizeSkillSvg(previousSvg);
   const avoidList = [...new Set([cleanPrev, ...(Array.isArray(avoidSvgs) ? avoidSvgs : []).map((s) => sanitizeSkillSvg(s))].filter(Boolean))].slice(-4);
-  if (groqKey && typeof fetchImpl === 'function') {
+  if (complete) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = Number(random()) || 0;
       const angle = AI_CREATIVE_ANGLES[Math.floor(Math.max(0, Math.min(0.999999, r)) * AI_CREATIVE_ANGLES.length)];
@@ -286,36 +326,23 @@ async function generateSkillIcon({
         ? `\nIMPORTANT: The user asked for a NEW variation (seed #${variantSeed}). You MUST create a noticeably different visual metaphor and shape composition from these previous icon(s): ${avoidList.join(' | ')}`
         : `\nCreative variation seed #${variantSeed}.`;
       try {
-        const response = await fetchImpl(GROQ_CHAT_URL, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${groqKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            temperature: attempt === 0 ? 0.92 : 1.05,
-            top_p: 0.95,
-            max_tokens: 340,
-            messages: [
-              {
-                role: 'system',
-                content: 'Output ONLY a single clean minimalist 16x16 Lucide-style <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">...</svg> icon using 2-7 simple geometric elements (path, circle, rect, line, polygon). Convey the real-world meaning of the skill vividly (e.g. for a council or debate show multiple people/agents or speech exchange, never a generic box with a plus sign). No text, no fills, no explanation, no markdown fences.',
-              },
-              {
-                role: 'user',
-                content: `Create a recognizable 16x16 monochrome icon for the AI skill "${name}".\nDescription: ${desc || name}\nVisual angle for this variation: ${angle}.${avoidNote}`,
-              },
-            ],
-          }),
-          signal: AbortSignal.timeout(12000),
+        const content = await complete({
+          timeout_ms: 12000,
+          temperature: attempt === 0 ? 0.92 : 1.05,
+          max_tokens: 340,
+          messages: [
+            {
+              role: 'system',
+              content: 'Output ONLY a single clean minimalist 16x16 Lucide-style <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">...</svg> icon using 2-7 simple geometric elements (path, circle, rect, line, polygon). Convey the real-world meaning of the skill vividly (e.g. for a council or debate show multiple people/agents or speech exchange, never a generic box with a plus sign). No text, no fills, no explanation, no markdown fences.',
+            },
+            {
+              role: 'user',
+              content: `Create a recognizable 16x16 monochrome icon for the AI skill "${name}".\nDescription: ${desc || name}\nVisual angle for this variation: ${angle}.${avoidNote}`,
+            },
+          ],
         });
-        if (response.ok) {
-          const data = await response.json();
-          const content = data?.choices?.[0]?.message?.content || '';
-          const clean = sanitizeSkillSvg(content);
-          if (clean && (!cleanPrev || clean !== cleanPrev)) return { svg: clean, source: 'ai' };
-        }
+        const clean = sanitizeSkillSvg(content);
+        if (clean && (!cleanPrev || clean !== cleanPrev)) return { svg: clean, source: 'ai' };
       } catch {}
     }
   }
@@ -324,6 +351,7 @@ async function generateSkillIcon({
 
 // Icons for skills whose job a preset already draws; any other skill shows its abbreviation until the user picks one.
 const DEFAULT_SKILL_ICONS = {
+  '2d-visual-design': 'frontend',
   'web-frontend-design': 'frontend',
   'liquid-glass-ui': 'design',
   'clanker-ui': 'design',
@@ -372,6 +400,9 @@ function skillIcon(name, entry, presets = presetIcons()) {
 
 module.exports = {
   DEFAULT_SKILL_ICONS,
+  DEFAULT_AUTO_EXCLUDED_SKILLS,
+  isSkillAutoExcludedByDefault,
+  isSkillAutoEnabled,
   skillIcon,
   PRESET_LIST,
   presetIcons,

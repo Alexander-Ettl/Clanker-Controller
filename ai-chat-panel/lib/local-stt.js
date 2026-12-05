@@ -17,6 +17,8 @@ const { pipeline } = require('node:stream/promises');
 const HF_MODEL_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main';
 const WHISPER_RELEASE_API = 'https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest';
 const WHISPER_REPO_URL = 'https://github.com/ggml-org/whisper.cpp.git';
+const VAD_MODEL = 'ggml-silero-v6.2.0.bin';
+const VAD_MODEL_URL = `https://huggingface.co/ggml-org/whisper-vad/resolve/main/${VAD_MODEL}`;
 const DEFAULT_LOCAL_MODEL = 'small.en';
 const TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -234,6 +236,30 @@ class LocalSttManager {
     return null;
   }
 
+  findVadRuntime() {
+    const suffix = this.platform === 'win32' ? '.exe' : '';
+    const names = ['whisper-vad-speech-segments', 'vad-speech-segments'].map(name => name + suffix);
+    const runtime = this.findRuntime();
+    const dirs = runtime ? [this.binDir, path.dirname(runtime.path)] : [this.binDir];
+    return dirs.flatMap(dir => names.map(name => path.join(dir, name))).find(file => fs.existsSync(file))
+      || findInPath(names, { env: this.env, platform: this.platform });
+  }
+
+  /** null means unavailable or unrecognized output. Zero means the detector found no speech. */
+  async speechEnd(wav, signal) {
+    const tool = this.findVadRuntime();
+    const model = path.join(this.modelsDir, VAD_MODEL);
+    if (!tool || !fs.existsSync(model)) return null;
+    const { stdout } = await runProcess(tool, [
+      '-f', wav, '-vm', model, '-t', '2', '-vt', '0.40', '-vspd', '100', '-vsd', '220', '-vp', '0', '-np',
+    ], { env: this.env, spawnImpl: this.spawnImpl, timeoutMs: 12000, signal });
+    const count = /^Detected (\d+) speech segments:/m.exec(stdout);
+    if (!count) return null;
+    const ends = [...stdout.matchAll(/^Speech segment \d+: start = [\d.]+, end = ([\d.]+)\s*$/gm)].map(match => Number(match[1]) / 100);
+    if (ends.length !== Number(count[1]) || ends.some(end => !Number.isFinite(end) || end <= 0)) return null;
+    return ends.length ? ends.reduce((last, end) => Math.max(last, end), 0) : 0;
+  }
+
   isModelInstalled(modelId) {
     const file = this.modelPath(modelId);
     try {
@@ -351,7 +377,17 @@ class LocalSttManager {
     });
     if (!releaseRes.ok) throw new Error(`Could not query whisper.cpp releases (HTTP ${releaseRes.status}).`);
     const release = await releaseRes.json();
-    const asset = pickWindowsReleaseAsset(release?.assets, this.arch);
+    let asset = pickWindowsReleaseAsset(release?.assets, this.arch);
+    if (!asset) {
+      // Version tags may have no binaries; whisper.cpp publishes Windows builds under separate build tags.
+      const builds = await this.fetchImpl(WHISPER_RELEASE_API.replace('/latest', '?per_page=12'), {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clanker-Controller-Local-STT' },
+      });
+      if (builds.ok) {
+        const releases = await builds.json();
+        if (Array.isArray(releases)) asset = releases.map(item => pickWindowsReleaseAsset(item.assets, this.arch)).find(Boolean);
+      }
+    }
     if (!asset) throw new Error('No Windows whisper.cpp binary zip found in the latest release.');
 
     const zipPath = path.join(this.rootDir, 'whisper-runtime.zip');
@@ -387,7 +423,7 @@ class LocalSttManager {
     }
   }
 
-  async installRuntimeUnix() {
+  async installRuntimeUnix(vadOnly = false) {
     const hasTool = (names) => Boolean(findInPath(names, { env: this.env, platform: this.platform }));
     const missing = [];
     if (!hasTool(['git'])) missing.push('git');
@@ -426,15 +462,16 @@ class LocalSttManager {
         '-DWHISPER_BUILD_SERVER=OFF',
       ], { env: cleanEnv, spawnImpl: this.spawnImpl });
       const jobs = String(Math.max(1, Math.min(4, (os.cpus()?.length || 2))));
-      this.emitProgress({ stage: 'runtime', percent: null, message: 'Building whisper-cli locally…' });
-      await runProcess('cmake', ['--build', outDir, '--config', 'Release', '--target', 'whisper-cli', '-j', jobs], {
+      const target = vadOnly ? 'whisper-vad-speech-segments' : 'whisper-cli';
+      this.emitProgress({ stage: 'runtime', percent: null, message: `Building ${target} locally…` });
+      await runProcess('cmake', ['--build', outDir, '--config', 'Release', '--target', target, '-j', jobs], {
         env: cleanEnv,
         spawnImpl: this.spawnImpl,
       });
-      const built = walkFiles(outDir).find((file) => path.basename(file) === 'whisper-cli');
-      if (!built) throw new Error('whisper-cli finished building but the binary could not be located.');
+      const built = walkFiles(outDir).find((file) => path.basename(file) === target);
+      if (!built) throw new Error(`${target} finished building but the binary could not be located.`);
       fs.mkdirSync(this.binDir, { recursive: true });
-      const dest = path.join(this.binDir, 'whisper-cli');
+      const dest = path.join(this.binDir, target);
       fs.copyFileSync(built, dest);
       fs.chmodSync(dest, 0o755);
     } finally {
@@ -442,23 +479,29 @@ class LocalSttManager {
     }
   }
 
-  async install(modelId = DEFAULT_LOCAL_MODEL) {
-    if (this.activeInstall) return this.activeInstall;
+  async install(modelId = DEFAULT_LOCAL_MODEL, { vadOnly = false } = {}) {
+    if (this.activeInstall) {
+      if (!vadOnly && !this.installingVad) return this.activeInstall;
+      await this.activeInstall;
+      return this.install(modelId, { vadOnly });
+    }
+    this.installingVad = vadOnly;
     const model = modelById(modelId);
     this.busy = true;
     this.lastError = '';
-    this.emitProgress({ stage: 'starting', percent: null, message: `Preparing ${model.label}…` });
+    this.emitProgress({ stage: 'starting', percent: null, message: vadOnly ? 'Preparing local speech detection…' : `Preparing ${model.label}…` });
 
     const job = (async () => {
       try {
-        if (!this.findRuntime()) {
+        if (vadOnly ? !this.findVadRuntime() : !this.findRuntime()) {
           if (this.platform === 'win32') await this.installRuntimeWindows();
-          else await this.installRuntimeUnix();
+          else await this.installRuntimeUnix(vadOnly);
         }
-        const dest = this.modelPath(model.id);
-        if (!this.isModelInstalled(model.id)) {
-          await this.downloadFile(modelDownloadUrl(model), dest, {
-            label: model.file,
+        if (vadOnly && !this.findVadRuntime()) throw new Error('Speech detection binary is unavailable. Put whisper-vad-speech-segments on PATH and retry.');
+        const dest = vadOnly ? path.join(this.modelsDir, VAD_MODEL) : this.modelPath(model.id);
+        if (vadOnly ? !fs.existsSync(dest) : !this.isModelInstalled(model.id)) {
+          await this.downloadFile(vadOnly ? VAD_MODEL_URL : modelDownloadUrl(model), dest, {
+            label: vadOnly ? VAD_MODEL : model.file,
             onProgress: ({ percent, downloadedMb, totalMb }) => {
               const detail = totalMb ? `${downloadedMb} / ${totalMb} MB` : `${downloadedMb} MB`;
               this.emitProgress({ stage: 'model', percent, message: `Downloading ${model.label} (${detail})…` });

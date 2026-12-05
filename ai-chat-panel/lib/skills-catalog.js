@@ -75,6 +75,13 @@ function parseNestedScalarField(frontmatter, section, keyPattern) {
   return '';
 }
 
+function parseNestedListField(frontmatter, section, keyPattern) {
+  const raw = parseNestedScalarField(frontmatter, section, keyPattern);
+  if (!raw) return [];
+  const inner = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  return inner.split(',').map(unquote).filter(Boolean);
+}
+
 function readJsonSafe(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -255,36 +262,42 @@ function safeHttpUrl(value) {
 }
 
 function parseSkillFrontmatter(file) {
-  try {
-    const head = fs.readFileSync(file, 'utf8').slice(0, 6000);
-    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(head);
-    if (!fm) return {};
-    const body = fm[1];
-    const providers = parseListField(body, 'providers|agents')
-      .map((item) => item.toLowerCase())
-      .map((item) => (item === 'antigravity' ? 'gemini' : item === 'github-copilot' ? 'copilot' : item === 'xai' ? 'grok' : item))
-      .filter((item) => ALL_PROVIDERS.includes(item));
-    const models = parseListField(body, 'models|model');
-    const author = parseScalarField(body, 'author|creator|credit')
-      || parseNestedScalarField(body, 'metadata', 'author|creator|credit');
-    const authorUrl = safeHttpUrl(
-      parseScalarField(body, 'author-url|source|origin|homepage|repository|url')
-      || parseNestedScalarField(body, 'metadata', 'author-url|source|origin|homepage|repository|url'),
-    );
-    return {
-      name: parseScalarField(body, 'name'),
-      description: parseScalarField(body, 'description'),
-      author,
-      authorUrl,
-      argumentHint: parseScalarField(body, 'argument-hint'),
-      disableSlashCommand: /^true$/i.test(parseScalarField(body, 'disable-slash-command')),
-      disableModelInvocation: /^true$/i.test(parseScalarField(body, 'disable-model-invocation')),
-      providers: [...new Set(providers)],
-      models: [...new Set(models)],
-    };
-  } catch {
-    return {};
-  }
+  try { return parseSkillText(fs.readFileSync(file, 'utf8')); }
+  catch { return {}; }
+}
+
+function parseSkillText(source) {
+  const head = source.slice(0, 6000);
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(head);
+  if (!fm) return {};
+  const body = fm[1];
+  const providers = parseListField(body, 'providers|agents')
+    .map((item) => item.toLowerCase())
+    .map((item) => (item === 'antigravity' ? 'gemini' : item === 'github-copilot' ? 'copilot' : item === 'xai' ? 'grok' : item))
+    .filter((item) => ALL_PROVIDERS.includes(item));
+  const models = parseListField(body, 'models|model');
+  const replaces = [
+    ...parseListField(body, 'replaces|aliases|formerly|previous-names'),
+    ...parseNestedListField(body, 'metadata', 'replaces|aliases|formerly|previous-names'),
+  ];
+  const author = parseScalarField(body, 'author|creator|credit')
+    || parseNestedScalarField(body, 'metadata', 'author|creator|credit');
+  const authorUrl = safeHttpUrl(
+    parseScalarField(body, 'author-url|source|origin|homepage|repository|url')
+    || parseNestedScalarField(body, 'metadata', 'author-url|source|origin|homepage|repository|url'),
+  );
+  return {
+    name: parseScalarField(body, 'name'),
+    description: parseScalarField(body, 'description'),
+    author,
+    authorUrl,
+    argumentHint: parseScalarField(body, 'argument-hint'),
+    disableSlashCommand: /^true$/i.test(parseScalarField(body, 'disable-slash-command')),
+    disableModelInvocation: /^true$/i.test(parseScalarField(body, 'disable-model-invocation')),
+    providers: [...new Set(providers)],
+    models: [...new Set(models)],
+    replaces: [...new Set(replaces)],
+  };
 }
 
 function scanSkillDir(dir) {
@@ -352,19 +365,24 @@ function buildSkillCalls(skill) {
   };
 }
 
-function discoverSkills({
+function skillHomes(home, env) {
+  return {
+    claude: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
+    codex: env.CODEX_HOME || path.join(home, '.codex'),
+    gemini: path.join(home, '.gemini', 'config'),
+    copilot: env.COPILOT_HOME || path.join(home, '.copilot'),
+    grok: env.GROK_HOME || path.join(home, '.grok'),
+  };
+}
+
+function skillRoots({
   workspaceDir = '',
   home = os.homedir(),
   env = process.env,
   bundledDir = path.resolve(__dirname, '..', 'skills'),
 } = {}) {
-  const claudeHome = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
-  const codexHome = env.CODEX_HOME || path.join(home, '.codex');
-  const geminiHome = path.join(home, '.gemini', 'config');
-  const copilotHome = env.COPILOT_HOME || path.join(home, '.copilot');
-  const grokHome = env.GROK_HOME || path.join(home, '.grok');
-
-  const roots = [
+  const { claude: claudeHome, codex: codexHome, gemini: geminiHome, copilot: copilotHome, grok: grokHome } = skillHomes(home, env);
+  return [
     { dir: workspaceDir && path.join(workspaceDir, '.agents', 'skills'), origin: 'workspace', shared: true },
     { dir: workspaceDir && path.join(workspaceDir, '.agent', 'skills'), origin: 'workspace', shared: true },
     { dir: path.join(home, '.agents', 'skills'), origin: 'user', shared: true },
@@ -383,6 +401,44 @@ function discoverSkills({
     { dir: path.join(grokHome, 'skills'), origin: 'user', provider: 'grok' },
     ...discoverPluginSkillRoots({ workspaceDir, home, claudeHome, codexHome, geminiHome, copilotHome, grokHome }),
   ];
+}
+
+/** Existing skill directories (plus real directories of pinned skills) worth watching for live add/rename/delete updates. */
+function skillWatchDirs({ workspaceDir = '', home = os.homedir(), env = process.env, bundledDir = path.resolve(__dirname, '..', 'skills'), pinnedFiles = [] } = {}) {
+  const dirs = new Set();
+  const addDir = (dir) => {
+    if (!dir) return;
+    try {
+      if (!fs.statSync(dir).isDirectory()) return;
+      dirs.add(path.resolve(dir));
+      const real = fs.realpathSync(dir);
+      if (real && fs.statSync(real).isDirectory()) dirs.add(real);
+    } catch { /* missing or unreadable */ }
+  };
+  for (const root of skillRoots({ workspaceDir, home, env, bundledDir })) {
+    if (root.origin === 'builtin' || root.origin === 'bundled') continue;
+    addDir(root.dir);
+  }
+  for (const file of pinnedFiles || []) {
+    if (!file) continue;
+    addDir(path.dirname(file));
+    try {
+      const realFile = fs.realpathSync(file);
+      const realSkillDir = path.dirname(realFile);
+      addDir(realSkillDir);
+      addDir(path.dirname(realSkillDir));
+    } catch { /* ignore */ }
+  }
+  return [...dirs];
+}
+
+function discoverSkills({
+  workspaceDir = '',
+  home = os.homedir(),
+  env = process.env,
+  bundledDir = path.resolve(__dirname, '..', 'skills'),
+} = {}) {
+  const roots = skillRoots({ workspaceDir, home, env, bundledDir });
 
   const byKey = new Map();
   for (const root of roots) {
@@ -408,6 +464,7 @@ function discoverSkills({
           providers: new Set(),
           explicitProviders: new Set(),
           models: new Set(),
+          replaces: new Set(),
         };
         byKey.set(key, record);
       } else {
@@ -430,6 +487,7 @@ function discoverSkills({
       if (root.provider) record.providers.add(root.provider);
       for (const p of meta.providers || []) record.explicitProviders.add(p);
       for (const m of meta.models || []) record.models.add(m);
+      for (const r of meta.replaces || []) record.replaces.add(r);
     }
   }
 
@@ -462,6 +520,7 @@ function discoverSkills({
     if (!author) author = parseLicenseAuthor(record.file, [record.pluginRoot]);
     if (!author && record.origin === 'bundled') author = 'Clanker Controller';
 
+    const replaces = [...record.replaces];
     const base = {
       name: record.name,
       description: record.description,
@@ -473,6 +532,7 @@ function discoverSkills({
       file: record.file,
       origin: record.origin,
       ...(record.plugin ? { plugin: record.plugin } : {}),
+      ...(replaces.length ? { replaces } : {}),
       scope,
       providers,
       models,
@@ -542,6 +602,9 @@ module.exports = {
   ALL_PROVIDERS,
   PROVIDER_LABELS,
   parseSkillFrontmatter,
+  parseSkillText,
+  skillHomes,
+  skillWatchDirs,
   buildSkillCalls,
   discoverSkills,
   extractAttachedSkillNames,

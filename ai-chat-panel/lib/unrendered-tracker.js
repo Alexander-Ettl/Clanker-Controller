@@ -44,7 +44,7 @@ const WIKI_END = '<!-- AUTO-FLAGGED-END -->';
 
 function renderWikiSection(list) {
   if (!list.length) {
-    return '_No unrendered provider events recorded yet. Enable **Settings → General → Flag unrendered provider events** (or switch Detail Level to **5 · Everything**) to surface newly discovered harness schemas live in chat._';
+    return '_No unrendered provider events recorded yet. Enable **Settings → Developer → Flag unrendered provider events** (or switch Detail Level to **5 · Everything**) to surface newly discovered harness schemas live in chat._';
   }
   const rows = list.map((item) => {
     const keys = item.shape && typeof item.shape === 'object' && !Array.isArray(item.shape) ? Object.keys(item.shape).slice(0, 6).join(', ') : '';

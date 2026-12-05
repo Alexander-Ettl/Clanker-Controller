@@ -3,7 +3,7 @@
 const COMPOSER_FEATURES = [
   ['model', 'Model & routing', 'Choose a provider, model or automatic route.'],
   ['perm', 'Permissions', 'Choose the access mode for the selected provider.'],
-  ['plan', 'Plan mode', 'Toggle read-only planning with Shift+Tab or /plan before edits start.'],
+  ['plan', 'Plan mode', 'Toggle read-only planning with Alt+Shift+P or /plan before edits start.'],
   ['agents', 'Agents', 'Inspect active agents and their progress.'],
   ['schedule', 'Schedule send', 'Set a time or wait for a usage reset.'],
   ['polish', 'Format with LLM', 'Restructure a draft before sending.'],

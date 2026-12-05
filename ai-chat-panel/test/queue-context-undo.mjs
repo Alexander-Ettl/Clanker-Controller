@@ -79,12 +79,12 @@ try {
   await send({ type: 'turnQueue', chatId: 'q-chat', turns: structuredClone(turns), paused: true });
   await page.waitForTimeout(260);
 
-  // 1. Hover middle row: Send Now is the only control on the row (no up, down, delete or edit buttons).
+  // 1. Hover middle row: Prompt actions and Send Now are the only controls on the row (no up, down, delete or edit buttons).
   const row2 = page.locator('.turn-queue-item[data-id="q2"]');
   await row2.hover();
   await page.waitForTimeout(240);
   const actionLabels = await row2.locator('.turn-queue-actions button').evaluateAll(btns => btns.map(b => b.getAttribute('aria-label')));
-  assert.deepEqual(actionLabels, ['Send Now']);
+  assert.deepEqual(actionLabels, ['Prompt actions', 'Send Now']);
   assert.equal(await row2.locator('.turn-queue-actions button[aria-label="Move back into the composer"]').count(), 0, 'inline edit button is removed');
 
   // Capture hovered row screenshot
@@ -94,13 +94,13 @@ try {
     clip: { x: Math.max(0, Math.floor(rowBox.x - 6)), y: Math.max(0, Math.floor(rowBox.y - 6)), width: Math.ceil(rowBox.width + 12), height: Math.ceil(rowBox.height + 12) },
   });
 
-  // 2. Right-click middle row -> shows all 7 exact options in order.
+  // 2. Right-click the middle row and check the queue and title actions.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(160);
   const menu = page.locator('.image-context-menu');
   assert.equal(await menu.isVisible(), true);
   const menuTexts = await menu.locator('.image-context-item span').allTextContents();
-  assert.deepEqual(menuTexts, ['Move up', 'Move down', 'Edit', 'Delete', 'Send', 'Copy', 'Change model']);
+  assert.deepEqual(menuTexts, ['Move up', 'Move down', 'Edit', 'Delete', 'Send', 'Copy', 'Change model', 'Rename prompt…', 'Generate title with AI', 'Select prompt']);
 
   const menuBox = await menu.boundingBox();
   const stripBox = await page.locator('.turn-queue-strip').boundingBox();
@@ -142,15 +142,15 @@ try {
   assert.equal(restoreMsg.index, 1);
   assert.deepEqual(restoreMsg.turn.attachments, ['/tmp/shot.png']);
 
-  // 6. Test Change model from right-click menu opens model menu.
+  // 6. Test Change model from right-click menu opens the floating queue model picker and updates the row.
   await page.locator('.turn-queue-item[data-id="q2"] .turn-queue-text').click({ button: 'right' });
   await page.locator('.image-context-menu [data-action="changeModel"]').click();
   await page.waitForTimeout(160);
-  assert.equal(await page.locator('#modelMenu').isVisible(), true, 'Change model opens the model picker');
-  await page.locator('#modelMenu .model-option').first().click();
+  const picker = page.locator('.image-context-menu.is-model-picker');
+  assert.equal(await picker.isVisible(), true, 'Change model opens the queue model picker');
+  await picker.locator('[data-action="queueModel"]').first().click();
   await page.waitForTimeout(160);
-  await page.locator('#sendBtn').click();
-  await page.waitForTimeout(120);
+  assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'setQueuedTurnModels' || m.type === 'setQueuedModels')), true, 'picking a model updates the queued turn');
 
   // 7. Test Delete via right-click menu on a scheduled prompt -> Ctrl+Z sends restoreScheduledTask!
   const sched = { id: 's1', chatId: 'q-chat', model: 'claude', prompt: 'Scheduled nightly check', status: 'pending', dispatchTrigger: 'quota-reset', attachments: [] };

@@ -5,10 +5,24 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { schemaFrom, validate, jsonSchema, createSettingsFile, FILE } = require('../lib/settings-file.js');
+const { schemaFrom, validate, jsonSchema, createSettingsFile, applyRecommendedSettings, FILE } = require('../lib/settings-file.js');
 
 const pkg = require('../package.json');
 const schema = schemaFrom(pkg);
+test('recommendations preserve explicit choices and apply only missing settings', async () => {
+  const overrides = { oomGuard: { globalValue: false }, chatNames: { workspaceValue: 'local' }, syncWorkspaceFolders: { workspaceFolderValue: false } };
+  const writes = {};
+  const config = {
+    inspect: key => overrides[key] || {},
+    get: key => writes[key] ?? schema[`aiChatPanel.${key}`].default,
+    update: async (key, value, target) => { assert.equal(target, 'global'); writes[key] = value; },
+  };
+  assert.equal(schema['aiChatPanel.chatNames'].default, 'groq');
+  const result = await applyRecommendedSettings(config, 'global');
+  assert.deepEqual(result.skipped, ['syncWorkspaceFolders', 'oomGuard', 'chatNames']);
+  assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true });
+  assert.deepEqual((await applyRecommendedSettings(config, 'global')).applied, []);
+});
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fixture() {
@@ -49,7 +63,8 @@ test('sidebar controls accept an empty selection and reject unknown or repeated 
   const check = value => validate(JSON.stringify({ 'aiChatPanel.sidebarControls': value }), schema);
   assert.equal(check([]).ok, true);
   assert.equal(check(['tree', 'popout']).ok, true);
-  assert.match(check(['settings']).errors[0], /item 1 must be one of/);
+  assert.equal(check(['settings']).ok, true);
+  assert.match(check(['unknown']).errors[0], /item 1 must be one of/);
   assert.match(check(['tree', 'tree']).errors[0], /unique items/);
   assert.ok(jsonSchema(schema).properties['aiChatPanel.sidebarControls'].items.enum.includes('search'));
 });

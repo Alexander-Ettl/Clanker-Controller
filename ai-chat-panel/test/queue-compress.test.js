@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const qc = require('../lib/queue-compress.js');
 
-function loadChatRun() {
+function loadExtension() {
   const uri = (file) => ({ fsPath: file, toString: () => `file://${file}` });
   const originalLoad = Module._load;
   Module._load = function (request, parent, isMain) {
@@ -22,7 +22,7 @@ function loadChatRun() {
     return originalLoad.call(this, request, parent, isMain);
   };
   try {
-    return require('../extension').ChatRun;
+    return require('../extension');
   } finally {
     Module._load = originalLoad;
   }
@@ -105,7 +105,7 @@ test('manual Combine keeps three Auto to-dos paired with their own quoted replie
   });
   assert.equal(qc.checkCombineCompatibility(turns).ok, true);
   assert.equal(qc.checkCombineCompatibility([turns[0], makeTurn('fixed', 'Add a to-do')]).ok, false);
-  assert.deepEqual(qc.suggestGroupsDeterministic(turns).groups, []);
+  assert.deepEqual(qc.suggestGroupsDeterministic(turns).groups.map(group => group.sourceIds), [['1','2','3']]);
 
   const { text, sources } = qc.buildCombinedPrompt(turns);
   assert.match(text, /^Add these 3 to-dos, one for each quoted reply below\./);
@@ -114,7 +114,7 @@ test('manual Combine keeps three Auto to-dos paired with their own quoted replie
   }
   assert.deepEqual(sources.map(({ modelId, text }) => [modelId, text]), turns.map(({ modelId, text }) => [modelId, text]));
 
-  const run = Object.assign(Object.create(loadChatRun().prototype), {
+  const run = Object.assign(Object.create(loadExtension().ChatRun.prototype), {
     queue: turns.slice(), queueOrder: [], deps: { attachmentsDir: __dirname }, queueChanged() {}, drain() {},
   });
   const sourceIds = turns.map(({ id }) => id);
@@ -154,7 +154,7 @@ test('validateProposedGroups rejects cross-bucket, non-adjacent (by default), an
   const nonAdjAllowed = qc.validateProposedGroups([{ title: 'Non-adj', indices: [0, 2], superseded: ['#3 clarifies #1'] }], turns, { allowCrossOrder: true });
   assert.equal(nonAdjAllowed.length, 1);
   assert.ok(nonAdjAllowed[0].warnings.some((w) => /intervening/i.test(w)));
-  assert.deepEqual(nonAdjAllowed[0].supersededNotes, ['#3 clarifies #1']);
+  assert.doesNotMatch(nonAdjAllowed[0].text, /clarifies/);
 });
 
 test('suggestGroups respects privateProject and calls mocked router with redacted text otherwise', async () => {
@@ -199,6 +199,20 @@ test('suggestGroups respects privateProject and calls mocked router with redacte
   assert.equal(pub.provider, 'groq');
   assert.equal(pub.groups.length, 1);
   assert.equal(pub.groups[0].title, 'Login header fixes');
+});
+
+test('local groups fill gaps when the model finds no matches, without crossing scheduled items', async () => {
+  const turns = [
+    makeTurn('a', 'Adjust spacing in media/settings.css', { modelId: 'auto' }),
+    makeTurn('b', 'Fix hover contrast in media/settings.css', { modelId: 'auto' }),
+    { id: 'later', scheduled: true },
+    makeTurn('c', 'Adjust padding in media/settings.css', { modelId: 'auto' }),
+  ];
+  const router = { async call() { return { text: '{"groups":[]}' }; } };
+  const result = await qc.suggestGroups(turns, { router });
+  assert.deepEqual(result.groups.map(group => group.sourceIds), [['a', 'b']]);
+  assert.deepEqual(qc.validateProposedGroups([{ indices: [1, 3] }], turns, { allowCrossOrder: true }), []);
+  assert.deepEqual(qc.suggestGroupsDeterministic([turns[0], makeTurn('other', 'Update the README badge'), turns[1]], { allowCrossOrder: true }).groups.map(group => group.sourceIds), [['a', 'b']]);
 });
 
 test('tightenCombinedPrompt accepts valid numbered rewrite and rejects broken/private calls', async () => {
@@ -267,7 +281,7 @@ test('parseCombinedOutcome extracts per-item status table and unfinished items',
 });
 
 test('ChatRun atomic replaceQueuedTurns, splitCombinedTurn, restoreQueuedBatch, and planMode + queueOrder persistence', () => {
-  const ChatRun = loadChatRun();
+  const { ChatRun } = loadExtension();
   const posted = [];
   const run = Object.assign(Object.create(ChatRun.prototype), {
     chat: { id: 'chat-1', messages: [], queueOrder: [] },
@@ -315,6 +329,22 @@ test('ChatRun atomic replaceQueuedTurns, splitCombinedTurn, restoreQueuedBatch, 
   assert.deepEqual(run.queue.map((t) => t.id), ['q1', 'q2', 'q3']);
   assert.equal(run.queue[0].planMode, true);
 
+  // Combining a bundle with another prompt nests it: each Split peels off exactly the last combine, newest first.
+  assert.equal(run.replaceQueuedTurns({ groups: [{ sourceIds: ['q1', 'q2'] }] }).ok, true);
+  const inner = run.queue[0];
+  assert.equal(run.replaceQueuedTurns({ groups: [{ sourceIds: [inner.id, 'q3'] }] }).ok, false); // different models
+  run.enqueue({ id: 'q4', text: 'Fix bug C', modelId: 'claude-sonnet-4-6', planMode: true, attachments: [], queued: true });
+  assert.equal(run.replaceQueuedTurns({ groups: [{ sourceIds: [inner.id, 'q4'] }] }).ok, true);
+  const outer = run.queue[0];
+  assert.deepEqual(outer.combined.sources.map((s) => s.id), [inner.id, 'q4']);
+  assert.equal(run.splitCombinedTurn(outer.id).ok, true);
+  assert.deepEqual(run.queue.map((t) => t.id).filter((id) => id !== 'q3'), [inner.id, 'q4']);
+  assert.deepEqual(run.queue[0].combined.sources.map((s) => s.id), ['q1', 'q2']);
+  assert.equal(run.splitCombinedTurn(inner.id).ok, true);
+  assert.deepEqual(run.queue.map((t) => t.id), ['q1', 'q2', 'q4', 'q3']);
+  assert.equal(run.queue.some((t) => t.combined), false);
+  run.removeQueuedTurn('q4');
+
   // Re-combine and test atomic batch undo (restoreQueuedBatch)
   const res2 = run.replaceQueuedTurns({
     by: 'auto',
@@ -322,10 +352,15 @@ test('ChatRun atomic replaceQueuedTurns, splitCombinedTurn, restoreQueuedBatch, 
   });
   assert.equal(res2.ok, true);
   assert.equal(run.queue.length, 2);
+  run.queue[1].text = 'Changed while grouped';
+  assert.equal(run.restoreQueuedBatch(res2).ok, false);
+  assert.equal(run.queue[1].text, 'Changed while grouped');
+  run.queue[1].text = 'Unrelated task';
   const undone = run.restoreQueuedBatch({
     beforeTurns: res2.beforeTurns,
     beforeOrder: res2.beforeOrder,
     afterIds: res2.afterIds,
+    afterRevision: res2.afterRevision,
   });
   assert.equal(undone.ok, true);
   assert.deepEqual(run.queue.map((t) => t.id), ['q1', 'q2', 'q3']);
@@ -349,4 +384,57 @@ test('ChatRun atomic replaceQueuedTurns, splitCombinedTurn, restoreQueuedBatch, 
   assert.equal(run.queue[run.queue.length - 1].text, 'Retry item #2');
   assert.equal(run.queue[run.queue.length - 1].planMode, true);
   assert.equal(run.queue[run.queue.length - 1].verify, true);
+});
+
+test('Group similar previews before applying and rejects a changed queue', async () => {
+  const { ChatRun, ChatWindowHost } = loadExtension();
+  const turns = [
+    makeTurn('a', 'Adjust spacing in media/settings.css', { modelId: 'auto' }),
+    makeTurn('b', 'Fix hover contrast in media/settings.css', { modelId: 'auto' }),
+    makeTurn('c', 'Update the README badge'),
+  ];
+  const run = Object.assign(Object.create(ChatRun.prototype), {
+    chat: { id: 'group-auto' }, queue: turns.slice(), queueOrder: [], queuePaused: true,
+    deps: { attachmentsDir: process.cwd() }, queueChanged() {}, drain() {},
+  });
+  const posted = [];
+  const host = Object.assign(Object.create(ChatWindowHost.prototype), {
+    run, deps: { chatWindowManager: { runFor: () => run } },
+    panel: { webview: { postMessage: message => posted.push(message) } },
+  });
+  await host.suggestQueueGroups({ chatId: run.chat.id, requestId: 'group' });
+  assert.equal(posted[0].type, 'queueCompressPreview');
+  assert.deepEqual(run.queue.map(turn => turn.id), ['a', 'b', 'c']);
+  const apply = preview => host.applyQueueCombine({ chatId: run.chat.id, requestId: preview.requestId, groups: preview.groups, by: 'auto' });
+  apply(posted[0]);
+  assert.equal(posted[1].type, 'queueCombineApplied');
+  assert.equal(run.queuePaused, true);
+  assert.deepEqual(run.queue[0].combined.sources.map(source => source.id), ['a', 'b']);
+  assert.equal(run.restoreQueuedBatch(posted[1]).ok, true);
+  assert.deepEqual(run.queue.map(turn => turn.id), ['a', 'b', 'c']);
+  assert.equal(run.queuePaused, true);
+
+  await host.suggestQueueGroups({ chatId: run.chat.id, requestId: 'stale-preview' });
+  run.queue[2].text += ' and check links';
+  apply(posted.at(-1));
+  assert.match(posted.at(-1).error, /queue changed/i);
+
+  host.deps.routing = { router: { async call() {
+    run.queue[0].text = 'Changed during grouping';
+    return { text: '{"groups":[{"indices":[0,1]}]}' };
+  } } };
+  await host.suggestQueueGroups({ chatId: run.chat.id, requestId: 'stale' });
+  assert.match(posted.at(-1).error, /queue changed/i);
+  assert.deepEqual(run.queue.map(turn => turn.id), ['a', 'b', 'c']);
+  assert.equal(run.queue[0].text, 'Changed during grouping');
+});
+
+test('adjacent grouping compares overlapping suggestions to find the better complete plan', async () => {
+  const turns = [
+    'Adjust spacing in settings.css', 'Fix hover in settings.css', 'Check settings.css overflow',
+    'Update labels in footer.js', 'Add shortcuts in footer.js', 'Check focus in footer.js',
+  ].map((text, index) => makeTurn(String(index), text));
+  const router = { call: async () => JSON.stringify({ groups: [{ indices: [1, 2, 3, 4], title: 'UI fixes' }] }) };
+  const result = await qc.suggestGroups(turns, { router });
+  assert.deepEqual(result.groups.map(group => group.indices), [[0, 1, 2], [3, 4, 5]]);
 });

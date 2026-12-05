@@ -19,12 +19,6 @@ const loopsState = state => async page => {
   await page.locator('.inv .inv-overview').waitFor();
 };
 const MODAL = '.fs-modal:not([hidden]) .fs-modal-sheet';
-// The host's message when aiChatPanel.appearance changes; a frame later the measuring code has seen the new shapes.
-const toHalo = async page => {
-  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'appearance', appearance: 'halo' } })));
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-};
-
 const IDE_PALETTES = {
   dark: { kind: 'vscode-dark', background: '#172437', panel: '#213149', foreground: '#e4edf7', accent: '#8acbff' },
   light: { kind: 'vscode-light', background: '#fff4df', panel: '#fffaf0', foreground: '#382d24', accent: '#854020' },
@@ -121,6 +115,49 @@ async function copilotToolCards(page, agents) {
 }
 
 export const scenarios = [
+  { id: 'hidden-running-command', focus: '.msg-pending.is-tool', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await send({ type: 'detailLevel', level: 3 });
+    await send({ type: 'userMessage', text: 'Run the speech benchmark.' });
+    await send({ type: 'routing', agentId: 'codex', modelLabel: 'Codex' });
+    const startedAt = await page.evaluate(() => Date.now() - (27 * 60 + 46) * 1000);
+    const command = 'node scripts/compare-dictation.mjs';
+    await send({ type: 'tool_start', name: 'shell', toolId: 'benchmark', command, startedAt });
+    await send({ type: 'delta', text: 'The model comparison is still running.' });
+    const status = page.locator('.msg-pending.is-tool');
+    await status.waitFor();
+    assert.equal(await page.locator('[data-tool-id="benchmark"]').isVisible(), false, 'level 3 folds the command once reply text appears');
+    await send({ type: 'detailLevel', level: 1 });
+    assert.equal(await status.isVisible(), true);
+    await send({ type: 'tool_start', name: 'shell', toolId: 'quick', command: 'git status --short' });
+    assert.equal(await status.locator('.pending-detail').innerText(), command, 'a newer command cannot hide ongoing work');
+    await send({ type: 'tool_end', toolId: 'quick' });
+    await send({ type: 'tool_end', toolId: 'benchmark' });
+    assert.equal(await status.count(), 0, 'tool completion immediately clears the running status');
+    await send({ type: 'detailLevel', level: 3 });
+    await send({ type: 'tool_start', name: 'shell', toolId: 'benchmark-2', command, startedAt });
+    await send({ type: 'delta', text: 'I’ll report the results when the script finishes.' });
+    await status.waitFor();
+    assert.equal(await status.locator('.pending-label').innerText(), 'Running command');
+    assert.match(await status.locator('.pending-time').innerText(), /^27m/);
+    assert.equal(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+  } },
+  { id: 'transcript-notices', focus: '.turn:has(.chat-notice.is-memory)', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    await send({ type: 'userMessage', text: 'Run the comparison again.' });
+    await send({ type: 'routing', agentId: 'codex', modelLabel: 'Codex' });
+    await send({ type: 'delta', text: 'The comparison is still running.' });
+    await send({ type: 'notice', kind: 'memory', text: 'Clanker stopped code to keep the editor responsive.', detail: 'RAM use reached 96% (limit 95%). The process was using 1569 MB.' });
+    await send({ type: 'notice', text: 'Reconnecting... 2/5' });
+    await send({ type: 'notice', text: 'Reconnecting... 3/5' });
+    const memory = page.locator('.chat-notice.is-memory');
+    const retry = page.locator('.chat-notice.is-reconnecting');
+    assert.match(await memory.innerText(), /^Memory limit reached\. Clanker stopped code/);
+    assert.equal(await memory.locator('svg').count(), 1);
+    assert.equal(await retry.count(), 1);
+    assert.equal(await retry.innerText(), 'Reconnecting · Attempt 3 of 5');
+    assert.equal(await retry.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+  } },
   ...['dark', 'light'].map(theme => ({ id: `sidebar-settings-${theme}`, sidebar: true, height: 900, scope: '#settingsModal, .rail', setup: async page => {
     if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -369,6 +406,62 @@ export const scenarios = [
       assert.ok(material.raised.split(' ').map(Number).every((v, i) => v >= [217, 219, 229][i]));
     } else assert.equal(material.composer, 'none', 'the Dynamic Island composer carries no drop-shadow filter (UI-04)');
   } })),
+  ...['dark', 'light'].map(theme => ({ id: `reduced-dictation-${theme}`, reducedEffects: true, focus: '.composer', setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const status = page.locator('#composerVoiceOverlay .voice-status');
+    const bar = page.locator('.waveform-bar').first();
+    await post({ type: 'micState', state: 'starting' });
+    assert.equal(await status.innerText(), 'Opening microphone…');
+    await post({ type: 'micState', state: 'recording' });
+    assert.equal(await status.innerText(), 'Listening…');
+    assert.equal(await bar.isVisible(), false);
+    await post({ type: 'micVolume', level: 0.02 });
+    assert.equal(await status.getAttribute('data-signal'), null);
+    await post({ type: 'micVolume', level: 0.65 });
+    assert.equal(await status.getAttribute('data-signal'), '');
+    await page.clock.runFor(750);
+    assert.equal(await status.getAttribute('data-signal'), null);
+    await post({ type: 'micState', state: 'processing' });
+    assert.equal(await status.innerText(), 'Transcribing…');
+    await post({ type: 'micState', state: 'idle' });
+    assert.equal(await status.isVisible(), false);
+    await post({ type: 'micState', state: 'recording' });
+    await post({ type: 'reducedEffects', enabled: false });
+    assert.equal(await status.isVisible(), false);
+    assert.equal(await bar.isVisible(), true);
+    await post({ type: 'reducedEffects', enabled: true });
+    await post({ type: 'micVolume', level: 0.65 });
+  } })),
+  { id: 'reduced-effects', sidebar: true, reducedEffects: true, focus: MODAL, setup: async page => {
+    const post = enabled => page.evaluate(enabled => window.dispatchEvent(new MessageEvent('message', { data: { type: 'reducedEffects', enabled } })), enabled);
+    const glass = page.locator('.island-glass');
+    assert.equal(await glass.count(), 0, 'saved mode skips glass startup');
+    await openSettings('look')(page);
+    const toggle = page.getByRole('switch', { name: 'Reduce visual effects' });
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    await toggle.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setReducedEffects')), { type: 'setReducedEffects', enabled: false });
+    await post(false);
+    await page.waitForFunction(() => document.body.classList.contains('lg-island'));
+    assert.equal(await glass.count(), 2);
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    await toggle.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setReducedEffects')), { type: 'setReducedEffects', enabled: true });
+    assert.equal(await page.evaluate(() => {
+      const animation = document.querySelector('.composer').animate({ opacity: [1, .5] }, { duration: 10000 });
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'reducedEffects', enabled: true } }));
+      return animation.playState;
+    }), 'idle', 'an active programmatic animation is canceled');
+    assert.equal(await glass.count(), 0, 'turning on removes both effect layers');
+    assert.equal(await page.locator('.rail-glass, #ig-silhouette').count(), 0);
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    const material = await page.locator('#settingsModal .fs-modal-sheet').evaluate(el => {
+      const css = getComputedStyle(el);
+      return { blur: css.backdropFilter, filter: css.filter, motion: css.animationDuration };
+    });
+    assert.deepEqual(material, { blur: 'none', filter: 'none', motion: '0.001s' });
+  } },
   { id: 'lightweight-glass', sidebar: true, glassRendering: 'lightweight', focus: '.compose-row', scope: '.island-glass', setup: async page => {
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     const project = { id: 'glass-fixture', name: 'Interface', root: '/fixture' };
@@ -376,7 +469,6 @@ export const scenarios = [
     await post({ type: 'project', projects: [project], project });
     await post({ type: 'history', sessions: ['running', 'waiting'].map(state => ({ id: state, projectId: project.id, state, title: state, updatedAt: new Date().toISOString() })) });
     await post({ type: 'chatLoaded', chat });
-    await page.locator('.project-live').waitFor({ state: 'attached' });
     const perpetual = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity).map(a => a.animationName));
     assert.deepEqual(await perpetual(), []);
     assert.equal(await page.locator('.ig-rim, defs filter[id^="lg-"]').count(), 0);
@@ -408,7 +500,7 @@ export const scenarios = [
       post({ type: 'fleet', models: [], clis: {}, services: {} });
     });
     const setup = page.locator('#cliSetupModal');
-    await setup.getByRole('radiogroup', { name: 'Setup style' }).waitFor();
+    await setup.getByRole('button', { name: 'Go to setup' }).click();
     if (variant.startsWith('custom')) await setup.getByRole('radio', { name: /Custom/ }).click();
     assert.equal(await setup.locator('.cs-impact-row.is-on').count(), variant.startsWith('custom') ? 0 : 6);
     assert.equal(await page.evaluate(() => window.sent.some(message => /^set(WorkspaceSync|EditorShortcuts|OpenChatOnStartup|OomGuard|AutoUpdateClis|SessionWarmup)$/.test(message.type))), false);
@@ -437,6 +529,7 @@ export const scenarios = [
       post({ type: 'fleet', models: [], clis: {}, services: {} });
     });
     const setup = page.locator('#cliSetupModal');
+    await setup.getByRole('button', { name: 'Go to setup' }).click();
     await setup.getByRole('radio', { name: /Custom/ }).click();
     await setup.getByRole('button', { name: 'Continue with Custom' }).click();
     await setup.getByRole('button', { name: 'Next: favorite models' }).click();
@@ -455,6 +548,7 @@ export const scenarios = [
     await page.evaluate(() => { window.setupModelList = document.querySelector('#settingsModal [data-role="modelList"]'); });
     await post({ type: 'cliConnections', setupNeeded: true, checking: false, providers: { codex: { enabled: true, installed: true, auth: 'connected' } } });
     const setup = page.locator('#cliSetupModal');
+    await setup.getByRole('button', { name: 'Go to setup' }).click();
     await setup.getByRole('button', { name: 'Continue with Recommended', exact: true }).click();
     await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
     assert.equal(await page.evaluate(() => window.setupModelList === document.querySelector('#cliSetupModal [data-role="modelList"]')), true, 'onboarding uses the Settings list itself');
@@ -491,7 +585,8 @@ export const scenarios = [
       assert.equal(await page.evaluate(() => window.setupModelList === document.querySelector('#settingsModal [data-role="modelList"]')), true);
       assert.equal(await page.locator('#settingsModal .cs-heart[data-model-id="setup-codex"]').getAttribute('aria-pressed'), 'true');
       await page.locator('#settingsModal .cs-btn[data-role="openSetupGuide"]').click();
-      await setup.getByRole('heading', { name: 'How should Clanker set up?' }).waitFor(); // the guide starts at step 1 again
+      await setup.getByRole('heading', { name: 'Hey, I’m Clanker.' }).waitFor();
+      await setup.getByRole('button', { name: 'Go to setup' }).click();
       await setup.getByRole('button', { name: 'Continue with Recommended', exact: true }).click();
       await setup.getByRole('button', { name: 'Next: favorite models', exact: true }).click();
       await setup.locator('.cs-company[data-company="all"]').click();
@@ -766,7 +861,7 @@ export const scenarios = [
       await input.fill(text); await input.press('Enter');
       const latest = await page.evaluate(() => window.sent.findLast(m => m.type === 'editQueuedTurn'));
       await post({ type: 'turnQueue', chatId: 'edit-tail', paused: false, turns: [{ ...previous, queued: true, editing: false }] });
-      assert.equal(await page.locator(`[data-id="${initial.id}"] .turn-queue-text`).textContent(), text, 'a delayed shorter snapshot cannot replace the saved edit');
+      assert.equal(await page.locator(`[data-id="${initial.id}"]`).evaluate(row => row.queueEntry.text), text, 'a delayed shorter snapshot cannot replace the saved edit');
       previous = latest.turn;
     }
     await post({ type: 'turnQueue', chatId: 'edit-tail', paused: true, turns: [{ ...previous, queued: true, editing: false }] });
@@ -811,6 +906,39 @@ export const scenarios = [
     assert.deepEqual(await page.locator('.turn-queue-item').evaluateAll(rows => rows.map(row => row.dataset.taskId)), ['ready-two', 'ready-one', 'future']);
     assert.equal(await page.locator('[data-task-id="future"] .turn-queue-clock').count(), 1);
     await page.waitForTimeout(450);
+  } },
+  { id: 'queue-group-undo', focus: '.turn-queue-strip', scope: '.turn-queue-strip', setup: async page => {
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const chatId = 'group-undo';
+    const turns = [
+      { id: 'q1', text: 'Adjust the search field spacing in settings.css', modelId: 'auto' },
+      { id: 'q2', text: 'Fix hover contrast in settings.css', modelId: 'auto' },
+      { id: 'q3', text: 'Update the README badge', modelId: 'auto' },
+    ];
+    const grouped = { id: 'bundle', text: '1. Adjust search field spacing\n2. Fix hover contrast', modelId: 'auto', combined: { title: 'Settings styling', sources: turns.slice(0, 2) } };
+    const latest = type => page.evaluate(type => window.sent.findLast(message => message.type === type), type);
+    const undo = page.getByRole('button', { name: 'Undo prompt grouping' });
+    await post({ type: 'chatLoaded', chat: { id: chatId, modelId: 'auto', messages: [{ role: 'user', text: 'Work through the interface improvements.' }], turnQueue: { turns, paused: false } }, running: { agentId: 'codex', startedAt: Date.now() } });
+    async function group() {
+      await page.getByRole('button', { name: 'Group similar prompts', exact: true }).click();
+      const request = await latest('suggestQueueGroups');
+      assert.ok(request?.requestId);
+      assert.equal(await page.getByRole('status').filter({ hasText: 'Reading 3 queued prompts' }).isVisible(), true);
+      await post({ type: 'turnQueue', chatId, turns: [grouped, turns[2]], paused: true });
+      await post({ type: 'queueCombineApplied', requestId: request.requestId, ok: true, beforeCount: 3, afterCount: 2, beforeTurns: turns, afterIds: [grouped.id], afterRevision: request.requestId });
+      await undo.waitFor();
+      assert.equal((await latest('pauseTurnQueue')).paused, true);
+      return request.requestId;
+    }
+    const first = await group();
+    await undo.click();
+    assert.equal((await latest('restoreQueuedBatch')).afterRevision, first);
+    await post({ type: 'turnQueue', chatId, turns, paused: true });
+    const second = await group();
+    await page.keyboard.press('Control+z');
+    assert.equal((await latest('restoreQueuedBatch')).afterRevision, second);
+    await post({ type: 'turnQueue', chatId, turns, paused: true });
+    await group();
   } },
   { id: 'queue-combine-auto', focus: '.turn-queue-strip', setup: async page => {
     const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -1116,6 +1244,28 @@ export const scenarios = [
     assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'queueTurn')?.turn?.text), 'Run after removing schedule');
     await page.mouse.move(5, 5); // the send click leaves the pointer on the mic flyout, which would then cover the last queue row
   } },
+  ...['dark', 'light'].map(theme => ({ id: `agent-launch-groups-${theme}`, focus: '.agents-tabs', setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
+    await page.evaluate(() => {
+      const current = Date.now();
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      for (const [id, agent, launch, finish] of [
+        ['council-claude', 'claude', 15, 3], ['council-codex', 'codex', 15, 8],
+        ['council-neon', 'gemini', 15, 14], ['check-release', 'codex', 90, 85],
+      ]) {
+        const base = { id, agent, description: id, external: true, subagentType: 'Cross-vendor task' };
+        const launchedAt = current - launch * 60000;
+        post({ ...base, type: 'subagent_start', launchedAt, at: launchedAt, prompt: 'Review the migration plan.' });
+        post({ ...base, type: 'subagent_end', at: current - finish * 60000, output: 'Review complete.' });
+      }
+    });
+    await page.locator('#agentsBtn').click();
+    assert.equal(await page.locator('.agents-launch-label').textContent(), 'Council · 3');
+    assert.deepEqual(await page.locator('.agents-tab-ago').allTextContents(), [' · 3m ago', ' · 8m ago', ' · 14m ago', ' · 1h ago']);
+    await page.locator('.agents-tab').first().focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('.agents-title').textContent(), 'council-codex');
+  } })),
   { id: 'bridge-agents', focus: MODAL, setup: async page => {
     await page.evaluate(() => {
       const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
@@ -1571,7 +1721,57 @@ export const scenarios = [
     assert.ok(state.sendRight <= state.composerRight, 'the stop/send slot stays inside the composer');
   } },
   { id: 'queue-edit-stability', focus: '.compose-row', setup: queueStability },
-  { id: 'queue-reset-wait', focus: '.compose-row', setup: queueReset },
+  { id: 'queue-reset-wait', focus: '.turn-queue-strip', setup: queueReset },
+  { id: 'transcript-selection-scroll', height: 720, focus: '.transcript', scope: '.turn-queue-strip', setup: async page => {
+    await page.evaluate(() => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      const chatId = 'selection-scroll';
+      const messages = Array.from({ length: 14 }, (_, i) => ({
+        role: 'assistant', agent: 'codex',
+        text: `### Section ${i + 1}\n\nKeep selecting text as the conversation scrolls. The scheduled prompts stay visible below the transcript.\n\nEach section has a few more lines to make the scroll easy to check.`,
+      }));
+      post({ type: 'chatLoaded', chat: { id: chatId, messages } });
+      post({ type: 'schedulerQueue', queue: Array.from({ length: 6 }, (_, i) => ({
+        id: `task-${i}`, chatId, model: 'auto', modelId: 'auto', status: 'pending', prompt: `Scheduled prompt ${i + 1}`,
+        dispatchTrigger: 'fixed-time', dispatchTime: new Date(Date.now() + 1800000).toISOString(),
+      })) });
+    });
+    const transcript = page.locator('#transcript');
+    const strip = page.locator('.turn-queue-strip');
+    await strip.waitFor();
+    await page.waitForTimeout(600);
+    const start = () => transcript.evaluate(element => element.scrollTop);
+    await transcript.evaluate(element => {
+      const heading = element.querySelector('h3');
+      element.scrollTop += heading.getBoundingClientRect().top - element.getBoundingClientRect().top - 95;
+    });
+    await page.waitForTimeout(80);
+    const before = await start();
+    const first = await transcript.getByRole('heading', { name: 'Section 1', exact: true }).boundingBox();
+    const queue = await strip.boundingBox();
+    const area = await transcript.boundingBox();
+    const edge = Math.min(queue.y, area.y + area.height);
+    const x = first.x + 14;
+    await page.mouse.move(x, first.y + first.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + 70, edge - 12, { steps: 10 });
+    const reached = await start();
+    await page.waitForFunction(top => document.getElementById('transcript').scrollTop > top + 85, reached, { timeout: 2200 });
+    const state = await page.evaluate(() => {
+      const selected = getSelection();
+      return { text: selected.toString(), anchor: selected.anchorNode?.parentElement?.textContent,
+        focusInside: document.getElementById('transcript').contains(selected.focusNode) };
+    });
+    assert.equal(state.anchor, 'Section 1');
+    assert.equal(state.focusInside, true);
+    assert.match(state.text, /Section 2/);
+    await page.mouse.up();
+    const stoppedAt = await start();
+    await page.waitForTimeout(180);
+    assert.equal(await start(), stoppedAt, 'releasing the mouse stops scrolling');
+    assert.ok(stoppedAt > before);
+    assert.equal(await strip.isVisible(), true);
+  } },
   { id: 'queue-resize', height: 900, focus: '.compose-row', setup: async page => {
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     const turns = Array.from({ length: 12 }, (_, i) => ({ id: `q${i}`, modelId: 'claude-sonnet-5-5-high', text: `Queued prompt number ${i + 1}, long enough to be a real request`, attachments: [] }));
@@ -1605,8 +1805,50 @@ export const scenarios = [
     assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'setQueueHeight').height), null);
     await drag(-2000);
   } },
-  { id: 'queue-strip-dense', sidebar: true, focus: '.compose-row', setup: async page => {
-    await applyIdePalette(page, IDE_PALETTES.light);
+  ...['dark', 'light'].map(theme => ({ id: `queue-prompt-title-${theme}`, height: 640, focus: '#queued-prompt-preview', setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
+    const reply = '> [GPT 6.2 Sol Medium](#reply-0-1)\n' + Array.from({ length: 28 }, () => '> Preserve natural pauses and compare the final words on both clips.').join('\n');
+    const text = 'use skill web-frontend-design\n\n' + reply + '\n\n## Improve voice dictation\n\nKeep **quiet final words** when trimming silence.\n\n- Compare the original with the trimmed clip.\n- Include the rare term microphone-array.';
+    await page.evaluate(text => {
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      post({ type: 'chatLoaded', chat: { id: 'queue-titles', messages: [] } });
+      post({ type: 'turnQueue', chatId: 'queue-titles', paused: true, turns: [
+        { id: 'title', text, promptTitle: 'Protect quiet speech', modelId: 'auto' },
+        { id: 'local', text: 'Write the release checklist and verify the build artifacts before shipping.', modelId: 'auto' },
+        { id: 'file-only', text: '', modelId: 'auto', files: [{ name: 'notes.pdf', mime: 'application/pdf' }] },
+      ] });
+    }, text);
+    const label = page.locator('[data-id="title"] .turn-queue-text');
+    assert.equal(await label.textContent(), 'Protect quiet speech');
+    assert.equal(await page.locator('[data-id="local"] .turn-queue-text').textContent(), 'Write the release checklist and verify the build artifacts before shipping.');
+    const search = page.locator('.queue-search-btn');
+    await search.click();
+    await page.getByRole('textbox', { name: 'Search queued prompts' }).fill('microphone-array');
+    assert.match(await label.locator('mark').textContent(), /microphone-array/);
+    await page.getByRole('button', { name: /Close search/ }).click();
+    await label.focus();
+    const preview = page.locator('#queued-prompt-preview');
+    await preview.locator('strong').waitFor();
+    assert.equal(await preview.locator('strong').textContent(), 'quiet final words');
+    assert.equal(await preview.locator('.skill-chip .attachment-name').textContent(), 'web-frontend-design');
+    assert.equal(await preview.locator('.reply-quote-from').textContent(), 'GPT 6.2 Sol Medium');
+    assert.equal(await preview.locator('blockquote, button').count(), 0);
+    assert.ok(await preview.locator('strong').evaluate(el => el.getBoundingClientRect().bottom <= el.closest('.queue-prompt-preview').getBoundingClientRect().bottom));
+    await page.keyboard.press('Escape');
+    await page.locator('#queued-prompt-preview').waitFor({ state: 'hidden' });
+    await label.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename prompt…' }).click();
+    const rename = await page.evaluate(() => window.sent.findLast(m => m.type === 'nameQueuedPrompt'));
+    assert.equal(rename.text, text);
+    assert.equal(rename.action, 'rename');
+    await page.locator('[data-id="file-only"] .turn-queue-text').focus();
+    assert.equal(await preview.locator('.attachment-name').textContent(), 'notes.pdf');
+    assert.equal(await preview.locator('.queue-preview-body').count(), 0);
+    await label.focus();
+    await page.locator('#queued-prompt-preview').waitFor({ state: 'visible' });
+  } })),
+  ...['light', 'dark'].map(theme => ({ id: theme === 'light' ? 'queue-strip-dense' : 'queue-strip-dense-dark', sidebar: true, focus: '.turn-queue-strip', setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
     const svg = color => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="${color}"/></svg>`)}`;
     const files = [{ name: 'shot.png', path: '/staged/shot.png', mime: 'image/png', uri: svg('#cbd5e1') }];
     await page.evaluate(({ files }) => {
@@ -1624,10 +1866,11 @@ export const scenarios = [
         'make it so you can see the full Model name when hovering of the name',
       ];
       const queue = prompts.map((prompt, i) => ({
-        id: `s${i}`, chatId: 'dense-queue', model: 'gemini', modelId: hyd, prompt, status: 'pending',
+        id: `s${i}`, chatId: 'dense-queue', model: 'gemini', modelId: hyd,
+        prompt: i === 3 ? `use skill ui-review\n\n> Review the last draft.\n\n${prompt}` : prompt, status: 'pending',
         dispatchTrigger: 'fixed-time',
         dispatchTime: new Date(i === 3 ? now + 3600000 : now - 600000 * (i + 1)).toISOString(),
-        files, attachments: [{ name: 'shot.png', mimeType: 'image/png', absolutePath: '/staged/shot.png' }],
+        files: i === 0 ? [] : files,
       }));
       post({ type: 'schedulerQueue', queue });
       post({ type: 'turnQueue', chatId: 'dense-queue', paused: false, turns: [{ id: 'q1', text: 'i changes the model of the automatically queued turn', modelId: hyd, files, attachments: [] }] });
@@ -1638,7 +1881,19 @@ export const scenarios = [
     assert.equal(overflow, 0, 'queue rows must never crush vertically or overflow horizontally');
     const pills = await page.locator('.turn-queue-item .model-pill').evaluateAll(els => els.map(el => ({ text: el.textContent.trim(), title: el.getAttribute('title') })));
     assert.ok(pills.length === 7 && pills.every(p => p.text === 'Hydrogen' && p.title === 'Gemini 4 Hydrogen XHigh'), 'queue model pills display short label with full model name in hover tooltip');
-  } },
+    const sizes = await page.locator('.turn-queue-item').evaluateAll(rows => Object.fromEntries(rows.filter(row => row.dataset.taskId).map(row => {
+      const text = row.querySelector('.turn-queue-text');
+      const model = row.querySelector('.model-pill');
+      const rect = text.getBoundingClientRect();
+      return [row.dataset.taskId, { text: text.textContent, width: rect.width, right: rect.right,
+        modelLeft: model.getBoundingClientRect().left, ellipsis: getComputedStyle(text).textOverflow }];
+    })));
+    assert.match(sizes.s0.text, /make sure it stays clean$/);
+    assert.match(sizes.s3.text, /recent chats too\. Remove extra borders$/);
+    assert.equal(sizes.s0.ellipsis, 'ellipsis');
+    assert.ok(sizes.s0.width > sizes.s3.width && sizes.s3.right <= sizes.s3.modelLeft,
+      'a timer, photo, reply and skill only take space on the row that has them');
+  } })),
   { id: 'queue-usage-warning', setup: async page => {
     await page.evaluate(() => {
       const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
@@ -2042,6 +2297,95 @@ export const scenarios = [
     if (view === 'add') await strip.getByText('+ Add account').click();
     if (view === 'rename') await strip.getByText('Work').dispatchEvent('dblclick');
   } })),
+  ...['installed', 'review'].map(state => ({ id: `skills-browser-${state}`, height: 900,
+    focus: '#settingsModal [data-pane="skills"]', setup: async page => {
+      if (state === 'review') await applyIdePalette(page, IDE_PALETTES.light);
+      await openSettings('skills')(page);
+      const post = data => page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
+      const entries = [
+        ['clanker-ui', 'Build and verify Clanker’s interface with the real webview harness.', 'workspace'],
+        ['release-notes', 'Turn commit history into concise notes people can scan.', 'user'],
+        ['review-changes', 'Review a patch for regressions and missing edge cases.', 'user'],
+      ];
+      await post({ type: 'skills', summary: { global: 3 }, skills: entries.map(([name, description, origin]) => ({
+        name, description, origin, providers: ['claude', 'codex', 'gemini', 'copilot', 'grok'], scope: 'global',
+        file: `/home/user/.agents/skills/${name}/SKILL.md`, calls: [{ command: `/${name}` }],
+      })) });
+      const pane = page.locator('#settingsModal [data-pane="skills"]');
+      const search = pane.getByRole('searchbox', { name: 'Search available skills' });
+      await search.fill('regressions');
+      assert.equal(await pane.locator('.cs-skill-row').count(), 1);
+      await search.clear();
+      assert.equal(await pane.locator('.cs-skill-row').count(), 3);
+      if (state === 'installed') return;
+      await pane.getByRole('button', { name: 'Discover', exact: true }).click();
+      await pane.getByRole('searchbox', { name: 'Search skills.sh' }).fill('web');
+      await pane.getByRole('button', { name: 'Search', exact: true }).click();
+      const discovery = await page.evaluate(() => window.sent.findLast(m => m.type === 'discoverSkills'));
+      const source = 'https://skills.sh/sample/skills/design-review';
+      const found = (name, repo, installs, extra = {}) => ({ name, repo, source: `https://skills.sh/${repo}/${name}`, installs, ...extra });
+      await post({ type: 'skillImportResult', request: discovery.type, requestId: discovery.requestId, hasMore: false, page: 0, results: [
+        found('tiny-helper', 'solo/tiny', 2),
+        found('design-review', 'sample/skills', 184200, { weekly: [9800, 11200, 12100, 13900, 15200, 16800, 18100, 21300] }),
+        found('frontend-design', 'anthropics/skills', 1208102, { official: true, weekly: [96000, 99000, 101000, 103000, 99000, 104000, 105500, 101900] }),
+        found('web-quality-audit', 'acme/web-quality', 48700, { weekly: [5200, 5100, 4800, 4300, 4100, 3900, 3500, 3100] }),
+        found('clanker-ui', 'sample/ui', 9100),
+      ] });
+      await post({ type: 'skillImportResult', request: 'skillRepoStats', requestId: discovery.requestId, asked: ['solo/tiny', 'sample/skills', 'anthropics/skills', 'acme/web-quality', 'sample/ui'], stats: {
+        'solo/tiny': { stars: 2, pushed: '2026-01-10T00:00:00Z' },
+        'sample/skills': { stars: 6120, pushed: '2026-11-30T00:00:00Z', license: 'MIT' },
+        'anthropics/skills': { stars: 204331, pushed: '2026-12-04T10:00:00Z' },
+        'acme/web-quality': { stars: 1840, pushed: '2026-08-02T00:00:00Z', archived: true },
+      } });
+      const order = () => pane.locator('.cs-skill-find .cs-skill-name').allInnerTexts();
+      { const got = await order(); assert.deepEqual(got, ['frontend-design', 'design-review', 'web-quality-audit', 'clanker-ui', 'tiny-helper'], 'sorted by installs by default: ' + got); }
+      await pane.getByRole('combobox', { name: 'Sort skills' }).selectOption('stars');
+      assert.equal((await order())[0], 'frontend-design');
+      await pane.getByRole('combobox', { name: 'Sort skills' }).selectOption('rising');
+      assert.equal((await order())[0], 'design-review', 'fastest weekly growth first');
+      await pane.getByRole('combobox', { name: 'Sort skills' }).selectOption('installs');
+      await pane.getByRole('combobox', { name: 'Minimum installs' }).selectOption('10000');
+      assert.equal((await order()).includes('tiny-helper'), false, 'low-install skills are filtered out');
+      assert.match(await pane.locator('[data-role="skillDiscoverStatus"]').innerText(), /2 hidden by filters/);
+      await pane.getByRole('button', { name: 'Official only' }).click();
+      { const got = await order(); assert.deepEqual(got, ['frontend-design'], 'official: ' + got); }
+      await pane.getByRole('button', { name: 'Official only' }).click();
+      assert.match(await pane.locator('.cs-skill-find[data-skill="design-review"] .cs-skill-stats').innerText(), /184.2K installs[\s\S]*6\.1K[\s\S]*18%[\s\S]*Updated/);
+      await pane.getByRole('button', { name: 'Review design-review' }).click();
+      const preview = await page.evaluate(() => window.sent.findLast(m => m.type === 'previewSkillImport'));
+      assert.equal(preview.input, source);
+      const review = { type: 'skillImportResult', request: preview.type, requestId: preview.requestId, token: 'test-token', review: {
+        name: 'design-review', description: 'Check spacing, contrast, keyboard focus and layout across viewport sizes.',
+        source: 'https://github.com/sample/skills/tree/abcdef/skills/design-review',
+        canonical: '~/.agents/skills/design-review', files: ['SKILL.md', 'checklist.md'], instructions: '# Design review',
+        destinations: [{ agent: 'claude', path: '~/.claude/skills/design-review' }, { agent: 'codex', path: '~/.codex/skills/design-review' }],
+      } };
+      await post(review);
+      const install = pane.getByRole('button', { name: 'Install for all agents' });
+      assert.equal(await install.isVisible(), true);
+      assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'installReviewedSkill')), false);
+      await pane.getByRole('button', { name: 'Copy share link' }).click();
+      const copy = await page.evaluate(() => window.sent.findLast(m => m.type === 'copyReviewedSkillLink'));
+      assert.equal(copy.token, 'test-token');
+      await post({ type: 'skillImportResult', request: copy.type, requestId: copy.requestId, copied: true });
+      await pane.getByText('Copied the Clanker link and GitHub source.').waitFor();
+      await install.click();
+      const sent = await page.evaluate(() => window.sent.findLast(m => m.type === 'installReviewedSkill'));
+      assert.equal(sent.token, 'test-token');
+      await post({ type: 'skillImportResult', request: sent.type, requestId: sent.requestId, installed: 'design-review' });
+      await pane.getByText('Installed design-review and linked it to the agent folders.').waitFor();
+      const pinned = `https://github.com/sample/skills/blob/${'a'.repeat(40)}/skills/design-review/SKILL.md`;
+      const count = await page.evaluate(() => window.sent.filter(m => m.type === 'previewSkillImport').length);
+      await post({ type: 'openSharedSkill', input: pinned });
+      assert.equal(await pane.getByRole('textbox', { name: 'Skill link or install command' }).inputValue(), pinned);
+      assert.equal(await page.evaluate(() => window.sent.filter(m => m.type === 'previewSkillImport').length), count);
+      await pane.getByRole('button', { name: 'Review', exact: true }).click();
+      const latest = await page.evaluate(() => window.sent.findLast(m => m.type === 'previewSkillImport'));
+      assert.equal(latest.input, pinned);
+      await post({ ...review, requestId: latest.requestId });
+      await install.waitFor();
+    },
+  })),
   ...['general', 'voice', 'remote', 'models'].map(tab => ({ id: `settings-${tab}`, height: 1400, focus: MODAL, setup: openSettings(tab) })),
   { id: 'settings-voice-local', height: 1400, focus: MODAL, scope: '[data-role=voiceEngine]', setup: async page => {
     await openSettings('voice')(page);
@@ -2126,8 +2470,8 @@ export const scenarios = [
     assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'openAgyConfig')), { type: 'openAgyConfig' });
     await toggle.evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
   } },
-  { id: 'settings-chat-names', height: 1400, scope: '.chat-names-picker', focus: MODAL, setup: async page => {
-    await openSettings('look')(page);
+  { id: 'settings-chat-names', height: 1400, scope: '.chat-names-picker', focus: '.cs-row:has(.chat-names-picker)', setup: async page => {
+    await openSettings('chats')(page);
     const pill = name => page.locator(`.names-pill[data-names="${name}"]`);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: {} } })));
     await pill('agent').scrollIntoViewIfNeeded();
@@ -2137,6 +2481,10 @@ export const scenarios = [
     assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setChatNames')), { type: 'setChatNames', value: 'groq' });
     assert.equal(await pill('groq').evaluate(el => el.classList.contains('active')), true);
     assert.equal(await pill('agent').evaluate(el => el.classList.contains('active')), false);
+    await pill('local').click();
+    assert.equal(await pill('local').getAttribute('aria-pressed'), 'true');
+    assert.equal(await pill('groq').getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setChatNames')), { type: 'setChatNames', value: 'local' });
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: { chatNames: 'agent' } } })));
     assert.equal(await pill('agent').evaluate(el => el.classList.contains('active')), true, 'the saved choice is shown when the window opens');
     await pill('agent').evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
@@ -2163,7 +2511,7 @@ export const scenarios = [
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: { cloudWarmup: {
       enabled: true, deployed: true, connected: true, project: 'clanker-personal-experiment', region: 'us-central1', busy: false,
       status: 'Cloud runner checked. Planned times cannot move an existing usage window.',
-      providers: [{ agent: 'claude', label: 'Claude Code', selected: true, connected: false }, { agent: 'codex', label: 'Codex', selected: true, connected: true }],
+      providers: [{ agent: 'codex', label: 'Codex', selected: true, connected: true }],
       states: { codex: { status: 'reconnect' } }, estimate: { callsPerWeek: 30, cpuSeconds: 81000 },
     } } } })));
     const panel = page.locator('[data-role=cloudWarmupPanel]');
@@ -2171,7 +2519,9 @@ export const scenarios = [
     assert.equal(await panel.isVisible(), true);
     assert.match(await panel.innerText(), /Google Cloud could charge you/);
     assert.match(await page.locator('[data-day="1"] .cs-cloud-preview').innerText(), /06:00.*11:00.*16:00/);
-    assert.match(await page.locator('[data-role=cloudWarmupProviders]').innerText(), /Reconnect required/);
+    assert.match(await panel.innerText(), /supports Codex only/);
+    assert.match(await page.locator('[data-role=cloudWarmupProviders]').innerText(), /Codex.*Reconnect required/s);
+    assert.equal(await page.locator('[data-role=cloudWarmupRemove]').isVisible(), true);
     await page.getByRole('combobox', { name: 'Monday work start', exact: true }).selectOption('10');
     assert.match(await page.locator('[data-day="1"] .cs-cloud-preview').innerText(), /07:00.*12:00.*17:00/);
     await page.locator('[data-role=cloudWarmupSave]').click();
@@ -2524,107 +2874,5 @@ export const scenarios = [
     assert.equal(await page.locator('.tool-card:not(.tool-todo)').last().isVisible(), false, 'L1 hides ordinary tool calls');
     assert.equal(await page.locator('.work-summary').first().isVisible(), false, 'L1 hides folded step bundles');
     await send({ type: 'detailLevel', level: 3 });
-  } },
-  // Halo, the minimal look (aiChatPanel.appearance = 'halo', media/halo.css and halo.js). Each one switches live, the way the
-  // host does when the setting changes, so the switch itself is covered too. The whole matrix also runs in Halo with
-  // CLANKER_UI_APPEARANCE=halo (see docs/ui-tester.md).
-  ...['dark', 'light', 'contrast-dark'].map(theme => ({ id: `halo-empty-${theme}`, sidebar: true, setup: async page => {
-    await applyIdePalette(page, IDE_PALETTES[theme]);
-    await toHalo(page);
-    assert.equal(await page.locator('.rail').isVisible(), false, 'the rail gives way to the header');
-    assert.equal(await page.locator('.halo-top').isVisible(), true);
-    assert.match(await page.locator('.halo-hello h2').textContent(), /^(Hi \S+|Hello)$/);
-    assert.equal(await page.locator('.empty-mark').isVisible(), false, 'no mascot in Halo');
-    assert.equal(await page.locator('#scheduleBtn').isVisible(), false, 'the clock waits until a send time is armed');
-  } })),
-  { id: 'halo-more-menu', sidebar: true, focus: '#haloMenu', setup: async page => {
-    await toHalo(page);
-    await page.locator('.halo-top [data-halo="more"]').click();
-    await page.locator('#haloMenu').waitFor();
-    const shown = await page.locator('#haloMenu .halo-item:visible').allTextContents();
-    assert.deepEqual(shown.map(text => text.trim()), ['Open in editor', 'Schedule next message', 'Loops', 'Settings'], 'only what applies: no queue and no update without one');
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Open in editor', 'the menu takes the keyboard');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Schedule next message');
-  } },
-  { id: 'halo-header-actions', sidebar: true, focus: MODAL, setup: async page => {
-    await toHalo(page);
-    const more = page.locator('.halo-top [data-halo="more"]');
-    await more.click();
-    await page.keyboard.press('Escape');
-    assert.equal(await page.locator('#haloMenu').isVisible(), false);
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'More', 'Esc hands focus back');
-    await more.click();
-    await page.locator('#haloMenu [data-halo="popOut"]').click();
-    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'newChatWindow')), 'Open in editor is the rail\'s pop-out');
-    await more.click();
-    await page.locator('#haloMenu [data-halo="schedule"]').click();
-    assert.equal(await page.locator('#scheduleBtn').isVisible(), true, 'arming a send time brings the clock back');
-    await page.locator('.halo-top [data-halo="chats"]').click();
-    await page.locator('#historyModal:not([hidden])').waitFor();
-    await page.keyboard.press('Escape');
-    await page.locator('#historyModal').waitFor({ state: 'hidden' });
-    await more.click();
-    await page.locator('#haloMenu [data-halo="settings"]').click();
-    await page.locator('#settingsModal:not([hidden])').waitFor();
-    await page.waitForTimeout(300);
-  } },
-  ...['dark', 'light'].map(theme => ({ id: `halo-steps-${theme}`, height: 850, setup: async page => {
-    await applyIdePalette(page, IDE_PALETTES[theme]);
-    await toHalo(page);
-    await copilotToolCards(page, false);
-    const card = await page.locator('.work-steps .tool-shell').evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, shadow: getComputedStyle(el).boxShadow }));
-    assert.deepEqual(card, { bg: 'rgba(0, 0, 0, 0)', shadow: 'none' }, 'a step is a row in the panel, not a card inside it');
-    assert.equal(await page.locator('.turn').evaluate(el => getComputedStyle(el, '::before').content), 'none', 'no timeline rail');
-    assert.notEqual(await page.locator('.turn > .msg-role').evaluate(el => getComputedStyle(el, '::before').content), 'none', 'the spark leads the reply');
-  } })),
-  { id: 'halo-running', height: 780, focus: '.compose-row', setup: async page => {
-    await toHalo(page);
-    const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
-    await send({ type: 'userMessage', text: 'Investigate the slow startup and fix it.' });
-    await send({ type: 'routing', agentId: 'gemini', modelLabel: 'Gemini 4 Neon' });
-    await send({ type: 'tool_start', toolId: 'r1', name: 'read_file', command: 'src/boot.js', agent: 'gemini' });
-    await send({ type: 'tool_end', toolId: 'r1', output: 'ok', agent: 'gemini' });
-    const ring = () => page.locator('.composer').evaluate(el => getComputedStyle(el, '::before').content);
-    assert.ok(await page.evaluate(() => document.body.classList.contains('is-turn-busy')));
-    assert.notEqual(await ring(), 'none', 'the halo turns round the composer while the reply is written');
-    assert.equal(await page.locator('.msg-pending').evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'working is a spark and a word, not a pill');
-    await send({ type: 'turn_complete' });
-    assert.equal(await ring(), 'none', 'and stops when it is done');
-    await send({ type: 'userMessage', text: 'Now the shutdown path.' });
-    await send({ type: 'routing', agentId: 'gemini', modelLabel: 'Gemini 4 Neon' });
-    await page.waitForTimeout(300);
-  } },
-  { id: 'halo-cli-update', sidebar: true, focus: '#haloMenu', setup: async page => {
-    await toHalo(page);
-    const status = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data: {
-      checking: false, notes: {}, catalog: [], prompts: {}, modelSettings: {}, fetched: [], favorites: [], modelsBusy: false, ...data } })), data);
-    await status({ type: 'cliStatus', versions: { claude: { version: '2.1.306', latest: '2.1.308', outdated: true }, codex: { version: '0.9.1', latest: '0.9.2', outdated: true } },
-      updates: ['claude', 'codex'], updating: { claude: { startedAt: Date.now() - 8000, estimateMs: 20000 }, codex: { startedAt: Date.now() - 4000, estimateMs: 20000 } } });
-    await page.waitForTimeout(300);
-    assert.equal(await page.locator('.halo-top .halo-dot').isVisible(), true, 'the rail is hidden: More carries the signal');
-    await page.locator('.halo-top [data-halo="more"]').click();
-    const item = page.locator('#haloMenu [data-halo="update"]');
-    assert.match(await item.textContent(), /Updating 2 CLIs/, 'progress shows in the menu');
-    assert.equal(await item.isDisabled(), true, 'no second update while one runs');
-  } },
-  { id: 'halo-model-menu', scope: '#modelMenu', focus: '.model-menu-stage', setup: async page => {
-    await toHalo(page);
-    await page.locator('#modelPill').click();
-    await page.waitForTimeout(700);
-  } },
-  { id: 'halo-settings-look', sidebar: true, focus: MODAL, setup: async page => {
-    await toHalo(page);
-    await openSettings('look')(page);
-    await page.locator('#settingsModal:not([hidden]) .look-pill').first().waitFor();
-    await page.locator('.look-pill[data-look="clanker"]').click();
-    assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'setAppearance').at(-1)), { type: 'setAppearance', appearance: 'clanker' });
-    assert.equal(await page.locator('.look-pill[data-look="clanker"]').getAttribute('aria-checked'), 'true');
-    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'appearance', appearance: 'clanker' } })));
-    assert.equal(await page.evaluate(() => document.body.classList.contains('ui-halo')), false, 'the host\'s broadcast switches back live');
-    assert.equal(await page.locator('.halo-top').isVisible(), false);
-    await page.locator('.look-pill[data-look="halo"]').click();
-    await toHalo(page);
-    await page.waitForTimeout(300);
   } },
 ];

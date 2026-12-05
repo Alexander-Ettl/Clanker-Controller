@@ -600,13 +600,13 @@
     // Interactive waveform + drag-to-select time range (click to seek, drag to pick a range → Answer).
     const row = el('div', 'media-scrub-row is-waveform');
     const waveWrap = el('div', 'media-wave-wrap');
-    waveWrap.title = 'Click to seek · Drag to select a range and Answer';
+    waveWrap.title = 'Click to seek · Drag or use Shift+Left/Right to select a range';
     const waveCanvas = document.createElement('canvas');
     waveCanvas.className = 'media-wave-canvas';
     waveCanvas.setAttribute('aria-hidden', 'true');
     const seek = document.createElement('input');
     seek.type = 'range'; seek.className = 'media-seek media-seek-sr'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
-    seek.setAttribute('aria-label', `Seek ${name}`);
+    seek.setAttribute('aria-label', `Seek ${name}. Use Shift+Left or Right to select a range.`);
     waveWrap.append(waveCanvas, seek);
     const timeEl = el('span', 'media-time', '0:00');
     row.append(waveWrap, timeEl);
@@ -745,6 +745,26 @@
       onAnswerRange({ path: filePath, name, start, end, duration: dur, startPct: sel[0], endPct: sel[1] });
     };
 
+    seek.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && getSelection()) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearSelection();
+        return;
+      }
+      if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+          !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      const duration = getDuration();
+      if (!duration) return;
+      event.preventDefault();
+      playingRange = false;
+      const current = audio.currentTime / duration;
+      selA ??= current;
+      selB = Math.max(0, Math.min(1, (selB ?? current) + (event.key === 'ArrowLeft' ? -0.05 : 0.05)));
+      audio.currentTime = selB * duration;
+      syncRangeUi();
+    });
+
     const fracFromEvent = (event) => {
       const rect = waveWrap.getBoundingClientRect();
       if (!rect.width) return 0;
@@ -798,7 +818,10 @@
       }
     };
     waveWrap.addEventListener('pointerup', endDrag);
-    waveWrap.addEventListener('pointercancel', endDrag);
+    waveWrap.addEventListener('pointercancel', () => {
+      if (dragging && dragMoved) clearSelection();
+      dragging = false;
+    });
 
     rangePlayBtn.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -947,7 +970,9 @@
     });
     video.addEventListener('error', () => {
       card.classList.add('is-error');
-      timeEl.textContent = 'Unavailable';
+      // WebM, MKV and most non-H.264 clips need ffmpeg to be converted for the editor's player.
+      timeEl.textContent = reply.needsFfmpeg ? 'Needs ffmpeg' : 'Unavailable';
+      if (reply.needsFfmpeg) timeEl.title = 'Install ffmpeg so Clanker can convert this video into a format VS Code can play.';
     });
   }
 

@@ -25,7 +25,9 @@ Module._load = originalLoad;
 const settings = Object.create(LauncherViewProvider.prototype);
 const toggleSidebar = (id, enabled) => settings.handleMessage({ type: 'setSidebarControl', id, enabled });
 await Promise.all([toggleSidebar('tree', true), toggleSidebar('popout', true), toggleSidebar('search', false), toggleSidebar('newChat', false)]);
-assert.deepEqual(new Set(configuration.get('sidebarControls')), new Set(['history', 'scheduled', 'loops', 'updates', 'detail', 'usage', 'feedback', 'tree', 'popout']));
+assert.deepEqual(configuration.get('sidebarControls'), ['new', 'history', 'settings', 'detail', 'usage', 'tree', 'popout']);
+await settings.handleMessage({ type: 'setSidebarControl', id: 'popout', enabled: true, before: 'history' });
+assert.deepEqual(configuration.get('sidebarControls'), ['new', 'popout', 'history', 'settings', 'detail', 'usage', 'tree']);
 configuration.clear();
 
 // 1. Host check: ChatWindowHost.refreshSidebar() replays every open host, refreshes history, quotas, routing, scheduler, theme & CLI state.
@@ -67,9 +69,95 @@ fs.mkdirSync(outDir, { recursive: true });
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
   for (const theme of ['dark', 'light']) {
-    const { page, problems } = await openChat(browser, { sidebar: true, width: 460, height: 640, scale: 2 });
+    const { page, problems } = await openChat(browser, { sidebar: true, width: theme === 'dark' ? 460 : 300, height: 640, scale: 2, reducedEffects: theme === 'light', hasTouch: theme === 'light' });
     if (theme === 'light') await page.evaluate(() => { document.body.classList.remove('vscode-dark'); document.body.classList.add('vscode-light'); });
     await page.clock.resume();
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const more = page.getByRole('button', { name: 'More sidebar actions' });
+    const rail = page.locator('.launcher-actions');
+    assert.deepEqual(await rail.locator('[data-rail-action]:visible').evaluateAll(nodes => nodes.map(node => node.dataset.railAction)), ['new', 'history', 'search', 'settings']);
+    assert.deepEqual(await page.locator('#historyBtn').evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.backgroundImage, style.boxShadow, style.backdropFilter];
+    }), ['none', 'none', 'none'], 'rail actions are flat even in the glass theme');
+    await more.click();
+    const flyout = page.locator('.rail-actions-menu:popover-open');
+    const loops = flyout.getByRole('button', { name: 'Loops', exact: true });
+    const source = await loops.boundingBox(), target = await page.locator('#historyBtn').boundingBox();
+    await page.mouse.move(source.x + 14, source.y + 12);
+    await page.mouse.down();
+    await page.waitForTimeout(330);
+    await page.mouse.move(target.x + 14, target.y + 12);
+    await page.mouse.up();
+    assert.equal(await rail.locator('[data-rail-action]:visible').nth(1).getAttribute('data-rail-action'), 'loops');
+    const pin = await page.evaluate(() => window.sent.findLast(m => m.type === 'setSidebarControl'));
+    assert.deepEqual(pin, { type: 'setSidebarControl', id: 'loops', enabled: true, before: 'history' });
+    await flyout.getByRole('button', { name: 'Unpin Loops' }).click();
+    const historyAction = flyout.getByRole('button', { name: 'Manage chats', exact: true });
+    await historyAction.focus();
+    await page.keyboard.press('Alt+ArrowUp');
+    assert.equal(await rail.locator('[data-rail-action]:visible').first().getAttribute('data-rail-action'), 'history');
+    await page.keyboard.press('Alt+ArrowDown');
+    assert.equal(await rail.locator('[data-rail-action]:visible').first().getAttribute('data-rail-action'), 'new');
+    if (theme === 'light') {
+      const handle = flyout.getByRole('button', { name: 'Pin Pop out chat' });
+      await handle.scrollIntoViewIfNeeded();
+      const from = await handle.boundingBox(), to = await historyAction.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x + from.width / 2, y: from.y + from.height / 2 }] });
+      await page.waitForTimeout(330);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: to.x + to.width / 2, y: to.y + 8 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.equal(await rail.locator('[data-rail-action]:visible').nth(1).getAttribute('data-rail-action'), 'popout');
+      await flyout.getByRole('button', { name: 'Unpin Pop out chat' }).click();
+      await cdp.detach();
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await flyout.count(), 0);
+    await send({ type: 'openSettings', tab: 'sidebar' });
+    const sidebarSettings = page.locator('[data-pane="sidebar"]');
+    const scheduledSwitch = sidebarSettings.getByRole('switch', { name: 'Scheduled prompts' });
+    await scheduledSwitch.click();
+    assert.equal(await scheduledSwitch.getAttribute('aria-checked'), 'true');
+    await page.locator('#queueBtn').waitFor({ state: 'visible' });
+    await scheduledSwitch.click();
+    await page.locator('#queueBtn').waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await send({ type: 'chatLoaded', chat: { id: 'rail-chat', branchCount: 2, messages: [] } });
+    assert.equal(await page.locator('#treeBadge').textContent(), '2');
+    await page.locator('#treeBtn').waitFor({ state: 'visible' });
+    await send({ type: 'history', sessions: [{ id: 'rail-chat', branchCount: 3 }] });
+    assert.equal(await page.locator('#treeBadge').textContent(), '3');
+    await page.locator('#treeBtn').click();
+    const requests = await page.evaluate(() => window.sent.filter(m => m.type === 'requestGitTree').length);
+    await send({ type: 'history', sessions: [{ id: 'rail-chat', branchCount: 4 }] });
+    assert.equal(await page.locator('#treeBadge').textContent(), '4');
+    assert.equal(await page.evaluate(() => window.sent.filter(m => m.type === 'requestGitTree').length), requests + 1);
+    await page.keyboard.press('Escape');
+    await send({ type: 'cliStatus', notes: {}, updating: {}, fetched: [], modelErrors: {}, favorites: [], catalog: [], prompts: {}, updates: ['codex'], versions: { codex: { outdated: true, version: '1', latest: '2' } } });
+    await page.locator('#updatesBtn').waitFor({ state: 'visible' });
+    const report = { id: 'sample-reply', title: 'Preview placement', number: 12, state: 'open', lastReplyId: 25, seenReplyId: 0 };
+    await send({ type: 'feedbackInbox', reports: [report] });
+    await page.getByRole('button', { name: 'Feedback · 1 report has a new reply' }).waitFor();
+    await page.locator('#feedbackBtn').click();
+    await page.getByRole('tab', { name: /Your reports/, selected: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await send({ type: 'feedbackInbox', reports: [{ ...report, seenReplyId: 25 }] });
+    await page.locator('#feedbackBtn').waitFor({ state: 'hidden' });
+    await page.evaluate(() => window.dispatchEvent(new ErrorEvent('error', { message: 'Simulated rendering error' })));
+    await page.locator('#refreshBtn').waitFor({ state: 'visible' });
+    await send({ type: 'sidebarRefreshed' });
+    await page.locator('#refreshBtn').waitFor({ state: 'hidden' });
+    await page.mouse.move(8, 8);
+    await page.evaluate(() => document.activeElement.blur());
+    await rail.screenshot({ path: path.join(outDir, `contextual-rail-icons-${theme}.png`) });
+    await more.click();
+    const a = await rail.boundingBox(), b = await flyout.boundingBox();
+    await flyout.screenshot({ path: path.join(outDir, `contextual-rail-menu-${theme}.png`) });
+    await page.screenshot({ path: path.join(outDir, `contextual-rail-${theme}.png`), clip: {
+      x: b.x, y: a.y, width: a.x + a.width - b.x, height: b.y + b.height - a.y,
+    } });
+    await page.keyboard.press('Escape');
     await page.evaluate(() => {
       window.dispatchEvent(new MessageEvent('message', {
         data: {

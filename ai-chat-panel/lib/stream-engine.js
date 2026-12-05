@@ -21,8 +21,10 @@ const agyStepOutput = require('./agy-step-output.js');
 const { isLimitNotice } = require('../media/limit-notice.js');
 const providers = require('./providers');
 const { silentTurnMessage } = require('./provider-health.js');
+const { LOCAL_MODELS } = require('./local-chat');
 const { NETWORK_RE } = require('./provider-access.js');
 const unrenderedTracker = require('./unrendered-tracker.js');
+const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.js');
 
 // P17-D: how an older claude CLI / API rejects the Opus 5.5 model id or the
 // --effort flag. Only checked before a turn has produced any output.
@@ -505,6 +507,10 @@ function vendorEvent(raw, agent) {
           if (prev?.type === 'delta') prev.text += text;
           else out.push({ type: 'delta', text, block: true, model: agent, agent });
         }
+      } else if (block.type === 'tool_use' && REACTION_TOOL_RE.test(String(block.name || ''))) {
+        // An emoji on the user's prompt (Clanker's own `react` tool, or a channel server's): a tapback, not a tool row.
+        const emoji = cleanEmoji(block.input?.emoji ?? block.input?.reaction ?? block.input?.name);
+        out.push({ type: 'reaction', toolId: at(block.id), emoji, agent });
       } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
         const input = block.input || {};
         const name = at(block.name) || 'tool';
@@ -826,13 +832,15 @@ class StreamEngine extends EventEmitter {
    * question cards to be answered. The scheduler's unattended engine keeps
    * it off (auto mode, never blocks on a click).
    */
-  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyHome = undefined } = {}) {
+  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyHome = undefined } = {}) {
     super();
     this.agyLimit = null; // the quota failure this process reported on stderr
     this.limitShown = false; // ... and whether the reply already says so
     this.cwd = cwd || process.cwd();
     this.attachmentsDir = attachmentsDir || null;
     this.keepAgyWarm = keepAgyWarm !== false;
+    // Gives Claude the built-in `react` tool (lib/reaction-mcp.js); a function so a settings change applies to the next turn.
+    this.promptReactions = typeof promptReactions === 'function' ? promptReactions : () => promptReactions === true;
     this.agyIdleMs = Number.isFinite(agyIdleMs) ? agyIdleMs : AGY_IDLE_MS;
     this.codexIdleMs = Number.isFinite(codexIdleMs) ? codexIdleMs : CODEX_IDLE_MS;
     this.wrapSpawn = wrapSpawn;
@@ -981,7 +989,9 @@ class StreamEngine extends EventEmitter {
       const permMode = this.effectivePermissionMode('claude', choice.permissionMode);
       // --name is what `claude --resume` shows for the session; without it a headless session is listed by its first prompt.
       const name = String(this.sessionName || '').replace(/[\r\n"%^&|<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-      const modelArgs = [...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
+      // Both flags take several values: they come before --model so they never swallow another argument.
+      const reactionArgs = this.promptReactions() ? ['--mcp-config', reactionMcpConfigFile(), '--allowedTools', QUALIFIED_REACTION_TOOL] : [];
+      const modelArgs = [...reactionArgs, ...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
       if (permMode === 'fullAccess' && !choice.planMode) {
         if (this.interactive) {
           return {
@@ -1395,12 +1405,17 @@ class StreamEngine extends EventEmitter {
       this.cancel();
       const marker = {}; this.groqTurn = marker;
       this.turn = { agent, prompt, model };
+      const local = LOCAL_MODELS.includes(model);
       void (async () => {
         try {
-          if (attachments.length || !groqRouter) throw new Error('Groq only supports text here');
-          const text = await groqRouter.call('groq', { messages: [{role:'user', content:prompt}] });
+          if (attachments.length || !groqRouter) throw new Error('This fallback only supports text');
+          const text = await groqRouter.call(local ? 'local' : 'groq', { messages: [{role:'user', content:prompt}], model }, false, !local);
           if(this.groqTurn === marker) this.emit('event',{type:'delta',text,agent});
-        } catch { if(this.groqTurn === marker) this.emit('event',{type:'delta',text:'Groq and Cloudflare could not answer within the free budget or timeout. Choose an available CLI model or wait for the quota reset.',agent}); }
+        } catch {
+          if (this.groqTurn === marker) this.emit('event', { type: 'delta', agent, text: local
+            ? 'The local model could not answer. Check Ollama in Settings or choose an available CLI.'
+            : 'Groq and Cloudflare could not answer within the free budget or timeout. Choose an available CLI model or wait for the quota reset.' });
+        }
         finally { if(this.groqTurn === marker) { this.groqTurn=null;this.turn=null;this.emit('event',{type:'turn_complete',agent}); } }
       })();
       return;
@@ -1951,6 +1966,12 @@ class StreamEngine extends EventEmitter {
 
   dispatchNormalizedEvent(event, raw, agent) {
     if (!event) return;
+    if (event.type === 'reaction') {
+      if (event.toolId) (this.reactionToolIds ||= new Set()).add(event.toolId);
+      if (event.emoji) this.emit('event', event);
+      return;
+    }
+    if (event.type === 'tool_end' && event.toolId && this.reactionToolIds?.delete(event.toolId)) return;
     if (event.type === 'tool_end' && event.fallbackStart) {
       const fallback = event.fallbackStart;
       delete event.fallbackStart;

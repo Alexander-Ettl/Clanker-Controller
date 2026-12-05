@@ -183,7 +183,7 @@ try {
     await send({
       type: 'queueCompressPreview',
       requestId: previewReq.requestId,
-      mode: 'auto',
+      mode: 'manual',
       provider: 'groq',
       beforeCount: 4,
       afterCount: 2,
@@ -196,7 +196,6 @@ try {
         attachments: built.attachments,
         sources: built.sources,
         reason: 'All three edit Liquid Glass sidebar card CSS',
-        supersededNotes: [],
         warnings: [],
       }],
       skipped: [{ index: 3, id: 'q-4', reason: 'Different model (Gemini 3 Pro)' }],
@@ -207,8 +206,8 @@ try {
     await modalSheet.waitFor({ state: 'visible' });
     assert.match(await page.locator('#queueCompressModal .fs-modal-count').innerText(), /4 → 2 prompts/);
 
-    // Expand Original prompts (3) and capture clean modal screenshot
-    await modalSheet.locator('.qc-sources > summary').click();
+    // Both sides are visible immediately, with full originals and an editable result.
+    assert.equal(await modalSheet.locator('.qc-sources').getAttribute('open'), '');
     assert.equal(await modalSheet.locator('.qc-source-list li').count(), 3);
     await modalSheet.screenshot({ path: path.join(outDir, `queue-compress-modal-${theme}${process.env.QC_WIDTH ? `-${process.env.QC_WIDTH}` : ''}.png`) });
 
@@ -274,6 +273,13 @@ try {
       await page.locator('.turn-queue-strip').screenshot({ path: path.join(outDir, 'queue-compress-combined-dark.png') });
     }
 
+    // The tag is a button: a click opens the same menu with Split back first
+    await badge.click();
+    const firstItem = page.locator('.image-context-item').first();
+    await firstItem.waitFor({ state: 'visible' });
+    assert.equal(await firstItem.getAttribute('data-action'), 'splitCombined');
+    await page.keyboard.press('Escape');
+
     // Right-click combined row shows Split back into 3 prompts
     await page.locator('.turn-queue-item').first().click({ button: 'right' });
     const splitMenuBtn = page.locator('.image-context-item[data-action="splitCombined"]');
@@ -293,6 +299,14 @@ try {
     await compactBtn.click();
     const suggestReq = await page.evaluate(() => window.sent.find((m) => m.type === 'suggestQueueGroups'));
     assert.ok(suggestReq, 'Header Group similar button must post suggestQueueGroups');
+    await send({
+      type: 'queueCompressPreview', requestId: suggestReq.requestId, mode: 'auto', beforeCount: 4,
+      queue: initialTurns.map((turn, index) => ({ ...turn, index })), groups: qc.suggestGroupsDeterministic(initialTurns).groups,
+    });
+    assert.match(await modalSheet.locator('.qc-skipped-hint summary').innerText(), /Unchanged in both views · 1 prompt$/);
+    await modalSheet.locator('.qc-skipped-hint summary').click();
+    assert.match(await modalSheet.locator('.qc-skipped-hint li').innerText(), /Audit the model picker icons/);
+    assert.equal(await page.evaluate(() => window.sent.filter(m => m.type === 'applyQueueCombine').length), 1, 'automatic grouping waits for confirmation');
     await page.keyboard.press('Escape');
 
     assert.deepEqual(errors, [], `No runtime page errors in ${theme} theme`);

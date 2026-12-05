@@ -32,7 +32,7 @@ try {
     await page.evaluate(() => window.scrollTo(0, 0));
     const group = await directory.locator('.group').first().boundingBox();
     await page.screenshot({ path: out + '/atlas-wiki-overview.png', clip: { x: 49, y: 76, width: 1102, height: Math.ceil(group.y + group.height) - 62 } });
-    await page.locator('#baseline-and-coverage').evaluate(heading => window.scrollBy(0, heading.getBoundingClientRect().top - 105));
+    await page.locator('#version-and-coverage').evaluate(heading => window.scrollBy(0, heading.getBoundingClientRect().top - 105));
     await page.screenshot({ path: out + '/atlas-wiki-ledger.png', clip: { x: 49, y: 94, width: 1102, height: 720 } });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: 'light' });
@@ -70,7 +70,7 @@ try {
   const evidence = await page.getByRole('link', { name: 'Read the regression test' }).getAttribute('href');
   const excerpt = await page.request.get(origin + evidence);
   assert.ok(excerpt.ok());
-  assert.match(await excerpt.text(), /^ai-chat-panel\/test\/turn-queue\.test\.js#L96-L150\n\n96  test\('reopening the editor mid-turn/);
+  assert.match(await excerpt.text(), /^ai-chat-panel\/test\/turn-queue\.test\.js#L\d+-L\d+\n\n\d+  test\('reopening the editor mid-turn/);
   const raw = await page.getByRole('link', { name: 'Markdown' }).getAttribute('href');
   assert.match(await (await page.request.get(origin + raw)).text(), /^# Scheduled turn handoff/);
   await search.fill('no-such-wiki-entry-xyz');
@@ -86,6 +86,18 @@ try {
   await page.locator('#results a').first().waitFor();
   await search.press('Enter');
   assert.match(page.url(), /#when-the-editor-reopens-mid-turn$/);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto(origin + '/atlas/#screens/voice-reduced');
+  const currentUi = page.frameLocator('#chatFrame');
+  const listening = currentUi.getByText('Listening…', { exact: true });
+  await listening.waitFor();
+  await currentUi.locator('.voice-status[data-signal]').waitFor();
+  if (!packagedOrigin) await currentUi.locator('.composer').screenshot({ path: out + '/atlas-dictation-reduced.png' });
+  await currentUi.locator('#micBtn').click();
+  await currentUi.getByText('Transcribing…', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Workflow guide' }).click();
+  await page.getByRole('heading', { name: 'Recording feedback' }).waitFor();
+  assert.match(page.url(), /#recording-feedback$/);
   console.log('Atlas wiki passed search, navigation, evidence, raw Markdown and narrow-screen checks.');
 } finally {
   await browser?.close();

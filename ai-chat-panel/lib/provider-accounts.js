@@ -67,6 +67,7 @@ class ProviderAccounts {
     const mine = this.identity(this.active, { fresh: true });
     if (!mine) return null;
     this.pending.delete(this.active);
+    if (!mine.key) return null;
     const twin = this.list().find((a) => a.id !== this.active && this.identity(a.id, { fresh: true })?.key === mine.key);
     return twin ? { id: this.active, text: mine.text, existing: twin.label, ...pending } : null;
   }
@@ -80,7 +81,10 @@ class ProviderAccounts {
 
   snapshot() {
     return { active: this.active, switching: Boolean(this.switching), notice: this.notice,
-      accounts: this.list().map((a) => ({ ...a, signedInAs: this.identity(a.id)?.text || '' })) };
+      accounts: this.list().map((a) => {
+        const identity = this.identity(a.id);
+        return { ...a, signedInAs: identity?.text || '', ...(identity?.verified === false ? { identityVerified: false } : {}) };
+      }) };
   }
 
   labelOf(id = this.active) { return this.snapshot().accounts.find((a) => a.id === id)?.label || ''; }

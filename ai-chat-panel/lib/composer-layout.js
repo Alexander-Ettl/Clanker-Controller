@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 // The composer is a taskbar: the + menu lists everything, and the pins say what sits in the bar and in which order.
 // Like a desktop taskbar it has two ends: `pins` run from + rightwards, `pinsRight` sit against send (dictate by default).
 // Built-in ids name a composer control or a + menu action; a skill is `skill:<name>`. Plus and Send are always there.
@@ -38,4 +41,191 @@ function togglePin(layout, id, pinned = !isPinned(layout, id)) {
 
 const pinnedSkills = (layout) => [...layout.pins, ...(layout.pinsRight || [])].filter((id) => id.startsWith('skill:')).map((id) => id.slice(6));
 
-module.exports = { BUILTIN_IDS, DEFAULT_PINS, DEFAULT_PINS_RIGHT, isPinId, isPinned, normalizeComposerLayout, togglePin, pinnedSkills };
+/** Compact on-disk identity for a pinned skill so future renames (folder move, frontmatter rename, or same origin) can follow it. */
+function readSkillIdentity(skill, { workspaceDir = '' } = {}) {
+  const file = String(skill?.file || '').trim();
+  let realFile = '';
+  let realDir = '';
+  let dirId = '';
+  let fileId = '';
+  if (file) {
+    try { realFile = fs.realpathSync(file); } catch { realFile = file; }
+    realDir = path.dirname(realFile);
+    try {
+      const ds = fs.statSync(realDir);
+      if (ds.ino) dirId = `${ds.dev}:${ds.ino}`;
+    } catch { /* unreadable */ }
+    try {
+      const fsStat = fs.statSync(realFile);
+      if (fsStat.ino) fileId = `${fsStat.dev}:${fsStat.ino}`;
+    } catch { /* unreadable */ }
+  }
+  return {
+    file,
+    realFile,
+    realDir,
+    dirId,
+    fileId,
+    authorUrl: String(skill?.authorUrl || '').trim(),
+    origin: String(skill?.origin || '').trim(),
+    workspaceDir: skill?.origin === 'workspace' ? String(workspaceDir || '').trim() : '',
+  };
+}
+
+/**
+ * Reconciles pinned skills in `layout` against the live discovered `skills` catalog:
+ * - Renamed skills (case change, explicit frontmatter `replaces`/`aliases`, same path/folder, same inode, or unique matching `authorUrl`)
+ *   are replaced in-place with the new name (and carry over any custom icon in `skillPrefs`).
+ * - Deleted or unknown skills are removed from the layout, except workspace-scoped skills that still exist in a different workspace.
+ */
+function reconcileSkillPins({
+  layout,
+  skills = [],
+  pinMeta = {},
+  skillPrefs = null,
+  workspaceDir = '',
+  fileExists = fs.existsSync,
+  readIdentity = readSkillIdentity,
+} = {}) {
+  const current = normalizeComposerLayout(layout);
+  const prevMeta = pinMeta && typeof pinMeta === 'object' ? pinMeta : {};
+  const list = Array.isArray(skills) ? skills.filter((s) => s?.name) : [];
+  const byExact = new Map(list.map((s) => [s.name, s]));
+  const byLower = new Map(list.map((s) => [s.name.toLowerCase(), s]));
+  const currentPinned = pinnedSkills(current);
+  const survivingExact = new Set(currentPinned.filter((name) => byExact.has(name)));
+  const hasMissing = currentPinned.some((name) => !byExact.has(name));
+
+  // Only stat every discovered skill when at least one pinned skill is missing.
+  const identityByName = new Map();
+  const identityOf = (skill) => {
+    if (!skill?.name) return null;
+    if (!identityByName.has(skill.name)) identityByName.set(skill.name, readIdentity(skill, { workspaceDir }));
+    return identityByName.get(skill.name);
+  };
+  if (hasMissing) {
+    for (const skill of list) identityOf(skill);
+  }
+
+  const findRenameTarget = (oldName, prev) => {
+    const lower = oldName.toLowerCase();
+    // 1. Case-only rename.
+    const byCase = byLower.get(lower);
+    if (byCase) return byCase;
+    // 2. Explicit frontmatter replaces / aliases.
+    const byAlias = list.find((s) => Array.isArray(s.replaces) && s.replaces.some((alias) => String(alias).toLowerCase() === lower));
+    if (byAlias) return byAlias;
+    if (!prev || typeof prev !== 'object') return null;
+    // 3. Same SKILL.md path or real directory (frontmatter `name:` edited in place).
+    if (prev.file || prev.realFile || prev.realDir) {
+      const byPath = list.find((s) => {
+        const id = identityOf(s);
+        return (prev.file && id.file === prev.file)
+          || (prev.realFile && id.realFile === prev.realFile)
+          || (prev.realDir && id.realDir === prev.realDir);
+      });
+      if (byPath) return byPath;
+    }
+    // 4. Same filesystem inode (`mv` / folder rename on disk).
+    if (prev.dirId || prev.fileId) {
+      const byInode = list.find((s) => {
+        const id = identityOf(s);
+        return (prev.dirId && id.dirId === prev.dirId) || (prev.fileId && id.fileId === prev.fileId);
+      });
+      if (byInode) return byInode;
+    }
+    // 5. Same unique upstream origin URL (rebuilt skill from the same source).
+    if (prev.authorUrl) {
+      const urlMatches = list.filter((s) => identityOf(s).authorUrl === prev.authorUrl);
+      if (urlMatches.length === 1) return urlMatches[0];
+      const nonSurviving = urlMatches.filter((s) => !survivingExact.has(s.name));
+      if (nonSurviving.length === 1) return nonSurviving[0];
+    }
+    return null;
+  };
+
+  const nextPinMeta = {};
+  const renames = {};
+  let nextSkillPrefs = skillPrefs;
+  let skillPrefsChanged = false;
+
+  const isOtherWorkspaceSkillAlive = (prev) => {
+    if (prev?.origin !== 'workspace' || !prev.workspaceDir || !prev.file) return false;
+    if (workspaceDir && path.resolve(prev.workspaceDir) === path.resolve(workspaceDir)) return false;
+    try { return Boolean(fileExists(prev.file)); } catch { return false; }
+  };
+
+  const mapList = (ids) => {
+    const out = [];
+    for (const id of ids) {
+      if (!id.startsWith('skill:')) { out.push(id); continue; }
+      const oldName = id.slice(6);
+      const exact = byExact.get(oldName);
+      if (exact) {
+        out.push(id);
+        nextPinMeta[oldName] = identityOf(exact);
+        continue;
+      }
+      const prev = prevMeta[oldName];
+      if (isOtherWorkspaceSkillAlive(prev)) {
+        out.push(id);
+        nextPinMeta[oldName] = prev;
+        continue;
+      }
+      const target = findRenameTarget(oldName, prev);
+      if (target) {
+        renames[oldName] = target.name;
+        if (nextSkillPrefs?.icons?.[oldName]) {
+          const icons = { ...nextSkillPrefs.icons };
+          if (!icons[target.name]) icons[target.name] = icons[oldName];
+          delete icons[oldName];
+          nextSkillPrefs = { ...nextSkillPrefs, icons };
+          skillPrefsChanged = true;
+        }
+        if (nextSkillPrefs?.autoMatch && Object.hasOwn(nextSkillPrefs.autoMatch, oldName)) {
+          const autoMatch = { ...nextSkillPrefs.autoMatch };
+          if (!Object.hasOwn(autoMatch, target.name)) autoMatch[target.name] = autoMatch[oldName];
+          delete autoMatch[oldName];
+          nextSkillPrefs = { ...nextSkillPrefs, autoMatch };
+          skillPrefsChanged = true;
+        }
+        nextPinMeta[target.name] = identityOf(target);
+        // If the user already manually pinned the new skill, drop the stale pin and keep their new pin's slot.
+        if (!survivingExact.has(target.name)) out.push(`skill:${target.name}`);
+      }
+      // Otherwise: deleted or unknown skill -> drop from the layout.
+    }
+    return out;
+  };
+
+  const nextLayout = normalizeComposerLayout({
+    pins: mapList(current.pins),
+    pinsRight: mapList(current.pinsRight),
+    showSkillNames: current.showSkillNames,
+  });
+
+  const layoutChanged = JSON.stringify(current) !== JSON.stringify(nextLayout);
+  const pinMetaChanged = JSON.stringify(prevMeta) !== JSON.stringify(nextPinMeta);
+  return {
+    layout: nextLayout,
+    layoutChanged,
+    pinMeta: nextPinMeta,
+    pinMetaChanged,
+    skillPrefs: nextSkillPrefs,
+    skillPrefsChanged,
+    renames,
+  };
+}
+
+module.exports = {
+  BUILTIN_IDS,
+  DEFAULT_PINS,
+  DEFAULT_PINS_RIGHT,
+  isPinId,
+  isPinned,
+  normalizeComposerLayout,
+  togglePin,
+  pinnedSkills,
+  readSkillIdentity,
+  reconcileSkillPins,
+};

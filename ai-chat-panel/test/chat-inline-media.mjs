@@ -89,6 +89,15 @@ try {
         ctx.fillText(`Photo ${i + 1}`, 64, 212);
         return canvas.toDataURL();
       });
+      canvas.width = 380;
+      canvas.height = 760;
+      ctx.fillStyle = '#29434e';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff';
+      ctx.font = '32px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('Portrait preview', 190, 385);
+      const portraitUri = canvas.toDataURL();
       if (light) {
         document.addEventListener('DOMContentLoaded', () => { document.body.classList.add('vscode-light'); });
       }
@@ -111,7 +120,7 @@ try {
               }
               const photo = /photo-([1-6])\.png$/.exec(p);
               if (photo) {
-                window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId: message.requestId, path: p, uri: images[Number(photo[1]) - 1], mime: 'image/png', kind: 'image', name: p.split('/').pop() } }));
+                window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId: message.requestId, path: p, uri: p.startsWith('other/') ? portraitUri : images[Number(photo[1]) - 1], mime: 'image/png', kind: 'image', name: p.split('/').pop() } }));
               } else if (/\.wav$|\.mp3$/i.test(p)) {
                 window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId: message.requestId, path: p, uri: wavUri, mime: 'audio/wav', kind: 'audio', name: p.split('/').pop(), size: 32044 } }));
               } else if (/\.mp4$|\.webm$/i.test(p)) {
@@ -174,10 +183,19 @@ try {
     })));
     assert.equal(skelBox.length, 4, '4 media cards should render visible skeletons while loading');
     assert.ok(skelBox.every((entry) => entry.height >= 60), `media skeletons must reserve realistic card height: ${JSON.stringify(skelBox)}`);
+    const previewFrames = () => page.locator('.chat-image-card:not([hidden]), .chat-media-card:not([hidden])')
+      .evaluateAll(cards => cards.map(card => [card.offsetWidth, card.offsetHeight]));
+    const loadingFrames = await previewFrames();
+    // Clip to one row of visible loading cards for the review artifact.
+    const loadingCard = page.locator('.chat-media-card.is-video');
+    await loadingCard.screenshot({ path: path.join(outDir, `preview-loading-${theme}.png`) });
     await page.evaluate(() => window.__releasePreviews());
 
     await page.locator('.chat-media-card.is-ready').nth(3).waitFor({ timeout: 5000 });
     await page.waitForTimeout(250);
+
+    await page.locator('.chat-image-card.is-ready').nth(3).waitFor();
+    assert.deepEqual(await previewFrames(), loadingFrames, 'visible preview tiles keep their dimensions after loading');
 
     const firstPhoto = page.getByRole('button', { name: 'Preview photo-1.png', exact: true });
     await page.getByRole('button', { name: 'Show 2 more images', exact: true }).waitFor();
@@ -303,6 +321,13 @@ try {
     await audioCard.locator('.media-range-clear').click();
     assert.equal(await audioCard.locator('.media-range-bar').isHidden(), true);
 
+    const seek = audioCard.locator('.media-seek');
+    await seek.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await audioCard.locator('.media-range-bar:not([hidden])').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await audioCard.locator('.media-range-bar').isHidden(), true);
+
     // PDF card: Mark up opens the drawing editor on a rendered page.
     const pdfCard = page.locator('.chat-media-card.is-pdf').first();
     await pdfCard.locator('.chat-media-markup').click();
@@ -341,6 +366,42 @@ try {
 
     await pdfCard.screenshot({ path: path.join(outDir, `pdf-card-${theme}.png`) });
     await page.screenshot({ path: path.join(outDir, `chat-inline-media-${theme}.png`) });
+    if (theme === 'dark') {
+      // Hold pixels while a portrait image's header arrives in the lookahead range.
+      const spacer = await page.addStyleTag({ content: '#transcript > .turn:last-child { min-height: 3400px; }' });
+      await page.evaluate(() => { window.__holdPreviews = true; });
+      const portrait = 'other/photo-2.png';
+      await send({ type: 'chatLoaded', chat: { id: 'preview-lookahead', messages: [
+        { role: 'user', text: 'Show a preview' },
+        { role: 'assistant', text: `![Portrait](${portrait})` },
+        { role: 'user', text: 'Continue' },
+        { role: 'assistant', text: 'Another turn follows the preview.' },
+      ] } });
+      const card = page.locator('.chat-image-card[data-path="other/photo-2.png"]');
+      await card.waitFor({ state: 'attached' });
+      await card.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const view = el.closest('#transcript');
+        view.scrollTop += el.getBoundingClientRect().bottom - view.getBoundingClientRect().top + 1050;
+      });
+      const distance = await card.evaluate(el => el.closest('#transcript').getBoundingClientRect().top - el.getBoundingClientRect().bottom);
+      assert.ok(distance > 600 && distance < 1800, `preview prefetches outside the previous range (${distance}px)`);
+      await page.waitForFunction(path => window.sent.some(m => m.type === 'previewFile' && m.path === path && m.imageSize), portrait, { timeout: 5000 });
+      const request = await page.evaluate(path => window.sent.find(m => m.type === 'previewFile' && m.path === path), portrait);
+      await send({ type: 'filePreviewSize', requestId: request.requestId, width: 380, height: 760 });
+      assert.equal(await card.getAttribute('data-preview-ratio'), '0.5');
+      await card.scrollIntoViewIfNeeded();
+      const stage = card.locator('.chat-image-stage');
+      await page.mouse.move(0, 0);
+      const frameSize = () => stage.evaluate(el => [el.offsetWidth, el.offsetHeight]);
+      const before = await frameSize();
+      await card.screenshot({ path: path.join(outDir, 'preview-portrait-loading.png') });
+      await page.evaluate(() => window.__releasePreviews());
+      await card.locator('img').waitFor();
+      assert.deepEqual(await frameSize(), before, 'the portrait keeps its reserved frame after decode');
+      await card.screenshot({ path: path.join(outDir, 'preview-portrait-ready.png'), animations: 'disabled' });
+      await spacer.evaluate(el => el.remove());
+    }
     assert.deepEqual(errors, [], `zero page errors in ${theme} theme`);
     await page.close();
   }

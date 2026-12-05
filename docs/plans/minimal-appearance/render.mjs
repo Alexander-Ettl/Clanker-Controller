@@ -1,6 +1,6 @@
 // Renders the minimal-appearance mockups to PNGs and contact sheets, and measures what a script can measure:
 // sideways overflow and text contrast against the composited background, in every theme.
-// Usage: node docs/plans/minimal-appearance/render.mjs [--out=<dir>] [--variants=quiet,halo,ledger] [--sheets-only]
+// Usage: node docs/plans/minimal-appearance/render.mjs [--out=<dir>] [--variants=quiet,ledger] [--sheets-only]
 // Pictures go outside the repo (default ~/dev/scratch/minimal-ui/render). No network, no model calls.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const flag = (name, fallback) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
 const out = path.resolve(flag('out', path.join(os.homedir(), 'dev', 'scratch', 'minimal-ui', 'render')));
-const VARIANTS = flag('variants', 'quiet,halo,ledger').split(',').filter(v => fs.existsSync(path.join(here, `${v}.html`)));
+const VARIANTS = flag('variants', 'quiet,ledger').split(',').filter(v => fs.existsSync(path.join(here, `${v}.html`)));
 const THEMES = ['clanker-ink', 'dark-modern', 'navy', 'light-modern', 'solarized-light', 'hc-dark', 'hc-light'];
 const STATES = ['empty', 'chat', 'steps', 'running', 'model', 'more', 'settings'];
 const HEIGHT = 860;
@@ -101,14 +101,14 @@ const sheet = async (name, title, rows) => {
   await page.close();
 };
 const shot = (v, s, t, w = 420) => path.join(out, 'shots', `${v}-${s}-${t}-${w}.png`);
-const NAMES = { quiet: 'A · Quiet', halo: 'B · Halo', ledger: 'C · Ledger' };
+const NAMES = { quiet: 'A · Quiet', ledger: 'B · Ledger' };
 for (const v of VARIANTS) {
   await sheet(`${v}-states`, `${NAMES[v]}: every state (Clanker Ink, 420 px)`, [STATES.slice(0, 4).map(s => ({ label: s, file: shot(v, s, 'clanker-ink') })), STATES.slice(4).map(s => ({ label: s, file: shot(v, s, 'clanker-ink') }))]);
   await sheet(`${v}-themes`, `${NAMES[v]}: themes (chat, steps open, model menu, settings)`, ['chat', 'steps', 'model', 'settings'].map(s => THEMES.map(t => ({ label: `${t} · ${s}`, file: shot(v, s, t), w: 300 }))));
   await sheet(`${v}-widths`, `${NAMES[v]}: 320 px and 900 px`, [[{ label: 'chat 320', file: shot(v, 'chat', 'clanker-ink', 320), w: 320 }, { label: 'chat 900', file: shot(v, 'chat', 'clanker-ink', 900), w: 900 }], [{ label: 'steps 320 light', file: shot(v, 'steps', 'light-modern', 320), w: 320 }, { label: 'steps 900 light', file: shot(v, 'steps', 'light-modern', 900), w: 900 }]]);
 }
-await sheet('overview', 'Minimal appearance: three directions (Clanker Ink, 420 px)', VARIANTS.map(v => ['empty', 'chat', 'steps', 'running'].map(s => ({ label: `${NAMES[v]} · ${s}`, file: shot(v, s, 'clanker-ink'), w: 340 }))));
-await sheet('overview-light', 'Minimal appearance: three directions (Light Modern, 420 px)', VARIANTS.map(v => ['chat', 'steps', 'model', 'settings'].map(s => ({ label: `${NAMES[v]} · ${s}`, file: shot(v, s, 'light-modern'), w: 340 }))));
+await sheet('overview', 'Minimal appearance: two directions (Clanker Ink, 420 px)', VARIANTS.map(v => ['empty', 'chat', 'steps', 'running'].map(s => ({ label: `${NAMES[v]} · ${s}`, file: shot(v, s, 'clanker-ink'), w: 340 }))));
+await sheet('overview-light', 'Minimal appearance: two directions (Light Modern, 420 px)', VARIANTS.map(v => ['chat', 'steps', 'model', 'settings'].map(s => ({ label: `${NAMES[v]} · ${s}`, file: shot(v, s, 'light-modern'), w: 340 }))));
 await browser.close();
 
 if (results.length) {

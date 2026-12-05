@@ -17,8 +17,8 @@ export function historyFixture(turns = 100) {
   ]).flat();
 }
 
-// Mirrors historyLookahead() in media/main.js: older pages are fetched about one screen before the top.
-const lookahead = (page) => page.locator('#transcript').evaluate(element => Math.min(1600, Math.max(640, Math.round(element.clientHeight * 1.25))));
+// Mirrors historyLookahead() in media/main.js.
+const lookahead = (page) => page.locator('#transcript').evaluate(element => Math.min(2400, Math.max(900, element.clientHeight * 2)));
 const send = (page, data) => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
 
 export async function pagedHistory(page) {
@@ -113,6 +113,47 @@ export async function pagedHistory(page) {
   await page.locator('#transcript').evaluate(element => { element.scrollTop = 0; });
 }
 
+export async function scrollContinuity(page) {
+  const messages = Array.from({ length: 36 }, (_, i) => [
+    { role: 'user', text: `Review change ${i}.` },
+    { role: 'assistant', agent: 'codex', text: ('A paragraph about the implementation and its verification.\n\n').repeat(i % 3 === 0 ? 36 : 2) },
+  ]).flat();
+  await send(page, { type: 'chatLoaded', chat: { id: 'scroll-continuity', ...historyPage(messages) } });
+  const transcript = page.locator('#transcript');
+  await page.waitForFunction(() => document.querySelector('#transcript').scrollTop > 2000);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const visit = () => transcript.evaluate(async element => {
+    const height = element.scrollHeight;
+    const step = Math.ceil((height - element.clientHeight) / 18);
+    let min = height, max = height;
+    for (let frame = 0; frame < 36; frame++) {
+      element.scrollTop += frame < 18 ? -step : step;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      min = Math.min(min, element.scrollHeight);
+      max = Math.max(max, element.scrollHeight);
+    }
+    return max - min;
+  });
+  const firstRange = await visit();
+  const request = await page.evaluate(() => window.sent.findLast(message => message.type === 'requestChatHistory' && message.chatId === 'scroll-continuity'));
+  assert.ok(request, 'fast upward scrolling requests the next page');
+  await transcript.evaluate(element => { element.scrollTop = 320; });
+  const anchor = page.locator(`[data-user-index="${historyPage(messages).historyUserStart}"]`);
+  const position = () => anchor.evaluate(element => element.getBoundingClientRect().top);
+  const before = await position();
+  await send(page, { type: 'chatHistory', chatId: request.chatId, requestId: request.requestId, ...historyPage(messages, request.before) });
+  await page.waitForTimeout(100);
+  const after = await position();
+  const olderRange = await visit();
+  const drift = Math.abs(after - before);
+  console.log(`Scroll height change while revisiting turns: initial ${firstRange}px, older page ${olderRange}px. Prepend anchor drift: ${drift}px.`);
+  assert.ok(drift <= 2, 'older page keeps the existing content in place after paint');
+  assert.ok(firstRange <= 2 && olderRange <= 2, 'scrolling alone should not change the height of settled turns');
+}
+
 async function benchmark() {
   const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, headless: true });
   const results = [];
@@ -121,6 +162,11 @@ async function benchmark() {
     page.setDefaultTimeout(10000);
     await pagedHistory(page);
     console.log('Paging, live updates, Revert and navigation checks passed.');
+    await scrollContinuity(page);
+    const narrow = await openChat(browser, { width: 320, height: 900, sidebar: true, reducedEffects: true, realTime: true });
+    await scrollContinuity(narrow.page);
+    assert.deepEqual(narrow.problems, []);
+    await narrow.page.close();
     for (const turns of [100, 500]) {
       const messages = historyFixture(turns);
       for (const mode of ['full', 'paged']) {

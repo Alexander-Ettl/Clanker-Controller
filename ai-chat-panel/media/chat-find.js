@@ -38,6 +38,13 @@
       <button class="chat-find-btn" type="button" data-find="next" title="Next match (Enter)" aria-label="Next match"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       <button class="chat-find-btn" type="button" data-find="close" title="Close (Esc)" aria-label="Close find"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>`;
     document.body.appendChild(bar);
+    const pulse = document.createElement('div');
+    pulse.className = 'chat-find-pulse';
+    pulse.hidden = true;
+    pulse.setAttribute('aria-hidden', 'true');
+    pulse.addEventListener('animationend', () => { pulse.hidden = true; });
+    document.body.appendChild(pulse);
+    let revealTicket = 0;
     const input = bar.querySelector('.chat-find-input');
     const filterBtn = bar.querySelector('[data-find="replies"]');
     const counter = bar.querySelector('.chat-find-count');
@@ -275,28 +282,71 @@
       revealed = [];
     }
 
-    /** Scrolls the match to just above the middle. Turns far away have estimated heights (content-visibility), so look again next frame. */
+    /** The part of the transcript a reader can actually see: it can run under the top buttons and under the composer dock. */
+    function viewport() {
+      const box = transcript.getBoundingClientRect();
+      let top = box.top;
+      let bottom = box.bottom;
+      const topbar = document.querySelector('.topbar')?.getBoundingClientRect();
+      if (topbar && topbar.height > 0 && topbar.bottom > top && topbar.bottom < bottom) top = topbar.bottom;
+      const dock = document.querySelector('.compose-row')?.getBoundingClientRect();
+      if (dock && dock.height > 0 && dock.top > top && dock.top < bottom) bottom = dock.top;
+      return { top, bottom, mid: (top + bottom) / 2 };
+    }
+
+    /** Scrolls the match to the exact middle of the visible chat. Turns far away have estimated heights (content-visibility),
+     *  so it looks again for a few frames until the position holds, then draws a short ring around the match. */
     function reveal(range, turnEl) {
       api.releaseStick();
+      pulse.hidden = true;
+      const ticket = ++revealTicket;
+      let frames = 0;
       const place = () => {
         let target = range ? range.getBoundingClientRect() : turnEl.getBoundingClientRect();
-        let revealed = false;
         if (!target.height && !target.width) {
           // content-visibility: auto skips layout for off-screen turns; scroll the turn in first so the range has real geometry.
           jumpUntil = performance.now() + 180;
           turnEl.scrollIntoView({ block: 'center' });
           target = range ? range.getBoundingClientRect() : turnEl.getBoundingClientRect();
-          revealed = true;
+          if (!target.height && !target.width) return Infinity;
         }
-        const box = transcript.getBoundingClientRect();
-        const delta = target.top + target.height / 2 - (box.top + box.height * 0.42);
-        if (Math.abs(delta) > 2) {
+        const view = viewport();
+        const delta = target.top + target.height / 2 - view.mid;
+        if (Math.abs(delta) > 1) {
           jumpUntil = performance.now() + 180;
+          const before = transcript.scrollTop;
           transcript.scrollTop += delta;
+          // At the very start or end of the chat the middle cannot be reached; the match is then as close as it gets.
+          if (transcript.scrollTop === before) return 0;
         }
-        return revealed ? Infinity : delta;
+        return delta;
       };
-      if (Math.abs(place()) > 2) requestAnimationFrame(() => { place(); paint(); });
+      let steady = 0;
+      const settle = () => {
+        if (ticket !== revealTicket) return;
+        const off = place();
+        paint();
+        steady = Math.abs(off) <= 1 ? steady + 1 : 0;
+        if (steady < 4 && ++frames < 45) requestAnimationFrame(settle); // late layout (lazy turns, opened details) may still move it
+        else showPulse(range);
+      };
+      settle();
+    }
+
+    /** A ring that grows out of the match and fades, so the eye finds it at once. */
+    function showPulse(range) {
+      if (!range || !range.startContainer.isConnected) return;
+      const rect = range.getBoundingClientRect();
+      const view = viewport();
+      if (!rect.height || rect.bottom < view.top || rect.top > view.bottom) return;
+      pulse.hidden = false;
+      pulse.style.left = `${Math.round(rect.left - 6)}px`;
+      pulse.style.top = `${Math.round(rect.top - 4)}px`;
+      pulse.style.width = `${Math.round(rect.width + 12)}px`;
+      pulse.style.height = `${Math.round(rect.height + 8)}px`;
+      pulse.style.animation = 'none';
+      void pulse.offsetWidth;
+      pulse.style.animation = '';
     }
 
     let paintFrame = 0;
@@ -387,6 +437,8 @@
     function close() {
       if (bar.hidden) return;
       bar.hidden = true;
+      pulse.hidden = true;
+      revealTicket++;
       generation++;
       observer.disconnect();
       clearTimeout(recountTimer);

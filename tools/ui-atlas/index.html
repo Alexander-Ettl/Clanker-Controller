@@ -13,7 +13,7 @@
   <script defer src="/media/composer-features.js"></script>
   <script defer src="/compare-composer.js"></script>
   <style>
-    /* Clanker Ink and Clanker Paper, the same tokens as ai-chat-panel/media/style.css. */
+    /* Atlas chrome: a dark and a light theme. The product screens inside the frames use their own stylesheet. */
     :root {
       --bg: #0f1014; --surface: #13151c; --surface-hover: #191c26; --surface-sunk: #0b0c0f;
       --ink: #ecebe7; --ink-body: #d9d8d2; --ink-soft: #a3a29b; --mute: #7c7b75;
@@ -77,10 +77,9 @@
     .next button { border: 0; background: none; padding: 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; cursor: pointer; }
     .next button:hover { color: var(--ink); text-decoration-color: currentColor; }
 
-    /* Screens: today and target side by side, each in a panel-sized frame. */
-    .panes { display: flex; gap: 20px; padding: 0 28px 24px; min-height: 0; justify-content: center; }
-    .pane { flex: 1 1 0; max-width: 620px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-    .pane[hidden] { display: none; }
+    /* Screens: one panel-sized frame showing the real chat UI. */
+    .panes { display: flex; padding: 0 28px 24px; min-height: 0; justify-content: center; }
+    .pane { flex: 1 1 0; max-width: 720px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
     .pane-label { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-s); color: var(--ink-soft); }
     .pane-label b { color: var(--ink); font-weight: 600; }
     .pane-label a { margin-left: auto; color: var(--mute); text-decoration: none; }
@@ -113,9 +112,6 @@
     .doc section { max-width: 1180px; margin: 0 0 52px; scroll-margin-top: 16px; }
     .doc h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
     .doc section > p { margin: 0 0 16px; color: var(--ink-soft); max-width: 68ch; }
-    .cmp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-    .doc[data-style-ver="v02"] .cmp-grid, .doc[data-style-ver="v03"] .cmp-grid { grid-template-columns: minmax(0, 1fr); }
-    .doc[data-style-ver="v02"] [data-ver="v03"], .doc[data-style-ver="v03"] [data-ver="v02"] { display: none !important; }
     .cmp-col { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; min-width: 0; }
     .table-wrap { overflow-x: auto; }
     .tok-role { font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.35; }
@@ -127,23 +123,10 @@
     .spec-card-head { padding: 12px 16px; border-bottom: 1px solid var(--hairline); display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .spec-card-head b { font-size: var(--text-l); font-weight: 600; color: var(--ink); }
     .spec-card-head span { font-size: var(--text-s); color: var(--ink-soft); }
-    .spec-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .doc[data-style-ver="v02"] .spec-pair, .doc[data-style-ver="v03"] .spec-pair { grid-template-columns: minmax(0, 1fr); }
-    .spec-side { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-    .spec-side[data-ver="v02"] { border-right: 1px solid var(--hairline); background: #111216; color: #f5f5f7; }
-    html.paper .spec-side[data-ver="v02"] { background: #eef0f3; color: #1d1d1f; }
-    .spec-side[data-ver="v03"] { background: var(--bg); color: var(--ink); }
+    .spec-side { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; background: #111216; color: #f5f5f7; }
+    html.paper .spec-side { background: #eef0f3; color: #1d1d1f; }
     .spec-tag { font: 600 11px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); display: flex; justify-content: space-between; gap: 8px; }
-    .v02-spec-frame { width: 100%; height: 150px; border: 0; border-radius: 10px; display: block; background: transparent; overflow: hidden; }
-    .v2-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    .v3-box { border-radius: 12px; border: 1px solid var(--hairline-strong); background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-    .v3-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 7px; font: 500 12px var(--sans); border: 1px solid var(--hairline-strong); background: var(--surface-hover); color: var(--ink); }
-    .v3-pill.is-accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
-    .v3-bubble { align-self: flex-end; max-width: 86%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: rgba(255,255,255,0.048); border: 1px solid var(--hairline); font-size: 13.5px; }
-    html.paper .v3-bubble { background: rgba(11,11,12,0.055); }
-    .v3-step { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--surface); font: 400 11.5px var(--mono); color: var(--ink-soft); }
-    .v3-rule { display: flex; align-items: center; gap: 10px; font: 500 11.5px var(--sans); color: var(--mute); }
-    .v3-rule::before, .v3-rule::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+    .spec-frame { width: 100%; height: 150px; border: 0; border-radius: 10px; display: block; background: transparent; overflow: hidden; }
     table { width: 100%; border-collapse: collapse; }
     th { text-align: left; font-size: var(--text-s); font-weight: 600; color: var(--mute); padding: 8px 10px; border-bottom: 1px solid var(--hairline-strong); }
     td { padding: 9px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
@@ -161,11 +144,6 @@
     .agents { display: flex; flex-wrap: wrap; gap: 18px 28px; }
     .agent { display: flex; align-items: center; gap: 10px; font-weight: 500; }
     .agent svg { width: 26px; height: 26px; }
-    @media (max-width: 980px) {
-      .cmp-grid, .spec-pair { grid-template-columns: minmax(0, 1fr); }
-      .spec-side[data-ver="v02"] { border-right: 0; border-bottom: 1px solid var(--hairline); }
-    }
-
     /* Competitor matrix. */
     .cmp-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; max-width: 1180px; margin: 0 0 18px; }
     .cmp-kpi { text-align: left; border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface); padding: 12px 14px; cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
@@ -224,7 +202,7 @@
       .list h2, .item span { display: none; }
       .item { white-space: nowrap; width: auto; }
       .cmp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .top .hint, [data-compare="both"] { display: none; }
+      .top .hint { display: none; }
       #page-screens .stage-head { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
       #page-screens .stage-head .text { flex: 1 1 440px; }
     }
@@ -279,8 +257,8 @@
       <span class="spacer"></span>
       <span class="hint"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>T</kbd> for theme</span>
       <div class="seg" role="radiogroup" aria-label="Theme">
-        <button role="radio" data-theme="ink" aria-selected="true">Ink</button>
-        <button role="radio" data-theme="paper" aria-selected="false">Paper</button>
+        <button role="radio" data-theme="ink" aria-selected="true">Dark</button>
+        <button role="radio" data-theme="paper" aria-selected="false">Light</button>
       </div>
     </header>
 
@@ -293,20 +271,11 @@
             <p class="lede" id="screenLede"></p>
             <p class="next" id="screenNext"></p>
           </div>
-          <div class="seg" role="radiogroup" aria-label="Compare">
-            <button role="radio" data-compare="both" aria-checked="true">Side by side</button>
-            <button role="radio" data-compare="today" aria-checked="false">Today</button>
-            <button role="radio" data-compare="target" aria-checked="false">Target</button>
-          </div>
         </div>
         <div class="panes">
-          <div class="pane" id="paneToday">
-            <div class="pane-label"><b>Today</b>v0.2, the real extension UI<a id="todayOpen" target="_blank" rel="noopener">Open alone</a></div>
-            <div class="frame"><iframe id="todayFrame" title="Clanker v0.2"></iframe></div>
-          </div>
-          <div class="pane" id="paneTarget">
-            <div class="pane-label"><b>Target</b>v0.3 design<a id="targetOpen" target="_blank" rel="noopener">Open alone</a></div>
-            <div class="frame"><iframe id="targetFrame" title="Clanker v0.3"></iframe></div>
+          <div class="pane">
+            <div class="pane-label"><b>Clanker Controller</b>0.3<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.3"></iframe></div>
           </div>
         </div>
       </section>
@@ -336,67 +305,50 @@
 
     <main class="page" id="page-style" hidden>
       <nav class="list" aria-label="Style guide sections">
-        <button class="item" data-jump="components"><b>Components</b><span>v0.2 Liquid Glass vs v0.3</span></button>
-        <button class="item" data-jump="colors"><b>Colors</b><span>v0.2 &amp; v0.3 dark/light tokens</span></button>
-        <button class="item" data-jump="type"><b>Type</b><span>System SF Pro vs Inter</span></button>
+        <button class="item" data-jump="components"><b>Components</b><span>Live specimens from the real CSS</span></button>
+        <button class="item" data-jump="colors"><b>Colors</b><span>Dark and light tokens</span></button>
+        <button class="item" data-jump="type"><b>Type</b><span>System font stack</span></button>
         <button class="item" data-jump="system"><b>Radii &amp; motion</b><span>Surfaces, corners, easing</span></button>
         <button class="item" data-jump="icons"><b>Icons</b><span>One stroke set, 16px grid</span></button>
-        <button class="item" data-jump="marks"><b>Agent &amp; project marks</b><span>v0.2 vs v0.3 accents</span></button>
+        <button class="item" data-jump="marks"><b>Agent &amp; project marks</b><span>Provider accents</span></button>
       </nav>
-      <div class="doc" id="styleDoc" data-style-ver="both">
+      <div class="doc" id="styleDoc">
         <div class="doc-head">
           <div>
-            <h1>Style guide: v0.2 vs v0.3</h1>
-            <p>Compare the shipped v0.2 Liquid Glass system (<code>ai-chat-panel/media/style.css</code>) side by side with the target v0.3 Ink &amp; Paper tokens and components.</p>
-          </div>
-          <div class="seg" role="radiogroup" aria-label="Style guide version">
-            <button role="radio" data-style-ver="both" aria-selected="true">Side by side</button>
-            <button role="radio" data-style-ver="v02" aria-selected="false">Today (v0.2)</button>
-            <button role="radio" data-style-ver="v03" aria-selected="false">Target (v0.3)</button>
+            <h1>Style guide</h1>
+            <p>The Liquid Glass system of Clanker Controller 0.3: tokens and components from <code>ai-chat-panel/media/style.css</code>, shown in the active theme.</p>
           </div>
         </div>
 
         <section id="components">
           <h2>Components</h2>
-          <p>Live specimens rendered in the active theme (toggle <strong>Ink</strong> / <strong>Paper</strong> above). Click interactive toggles to feel the difference in surfaces, radii, and accents.</p>
+          <p>Live specimens rendered from the real stylesheet in the active theme (toggle <strong>Dark</strong> / <strong>Light</strong> above). Click interactive toggles to feel the surfaces, radii and accents.</p>
           <div class="spec-grid" id="componentSpecs"></div>
         </section>
 
         <section id="colors">
           <h2>Colors</h2>
-          <p>Real CSS custom properties from both versions. Click any row to copy its token.</p>
-          <div class="cmp-grid">
-            <div class="cmp-col" data-ver="v02">
-              <div class="cmp-col-head"><b>Today (v0.2 · Liquid Glass)</b><span>ai-chat-panel/media/style.css</span></div>
-              <div class="table-wrap"><table><thead><tr><th>Token</th><th>Dark</th><th>Light</th></tr></thead><tbody id="v02ColorRows"></tbody></table></div>
-            </div>
-            <div class="cmp-col" data-ver="v03">
-              <div class="cmp-col-head"><b>Target (v0.3 · Ink &amp; Paper)</b><span>v0.3 design tokens</span></div>
-              <div class="table-wrap"><table><thead><tr><th>Token</th><th>Ink</th><th>Paper</th></tr></thead><tbody id="colorRows"></tbody></table></div>
-            </div>
+          <p>Real CSS custom properties. Click any row to copy its token.</p>
+          <div class="cmp-col">
+            <div class="cmp-col-head"><b>Liquid Glass</b><span>ai-chat-panel/media/style.css</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Token</th><th>Dark</th><th>Light</th></tr></thead><tbody id="colorRows"></tbody></table></div>
           </div>
         </section>
 
         <section id="type">
           <h2>Type</h2>
-          <p>v0.2 leans on native system SF Pro + SF Mono / Cascadia; v0.3 standardizes on Inter + JetBrains Mono across platforms.</p>
-          <div class="cmp-grid">
-            <div class="cmp-col" data-ver="v02">
-              <div class="cmp-col-head"><b>Today (v0.2)</b><span>SF Pro Text · SF Mono</span></div>
-              <div class="table-wrap"><table><thead><tr><th>Style</th><th>Sample</th><th>Spec</th></tr></thead><tbody id="v02TypeRows"></tbody></table></div>
-            </div>
-            <div class="cmp-col" data-ver="v03">
-              <div class="cmp-col-head"><b>Target (v0.3)</b><span>Inter · JetBrains Mono</span></div>
-              <div class="table-wrap"><table><thead><tr><th>Style</th><th>Sample</th><th>Spec</th></tr></thead><tbody id="typeRows"></tbody></table></div>
-            </div>
+          <p>Clanker uses the system font (SF Pro Text, then Inter and the platform sans) with SF Mono or Cascadia Code for commands.</p>
+          <div class="cmp-col">
+            <div class="cmp-col-head"><b>Type scale</b><span>SF Pro Text · SF Mono / Cascadia</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Style</th><th>Sample</th><th>Spec</th></tr></thead><tbody id="typeRows"></tbody></table></div>
           </div>
         </section>
 
         <section id="system">
           <h2>Radii, surfaces &amp; motion</h2>
-          <p>Key architectural shifts between the current extension UI and the target language.</p>
+          <p>The surface, corner and motion rules every component follows.</p>
           <div class="cmp-col">
-            <table><thead><tr><th>Dimension</th><th data-ver="v02">Today (v0.2)</th><th data-ver="v03">Target (v0.3)</th></tr></thead><tbody id="systemRows"></tbody></table>
+            <table><thead><tr><th>Dimension</th><th>Rule</th></tr></thead><tbody id="systemRows"></tbody></table>
           </div>
         </section>
 
@@ -408,16 +360,10 @@
 
         <section id="marks">
           <h2>Agent and project marks</h2>
-          <p>Provider marks shift from saturated v0.2 accents to calmer v0.3 tones while preserving provider identity.</p>
-          <div class="cmp-grid" style="margin-bottom:20px">
-            <div class="cmp-col" data-ver="v02" style="padding:16px">
-              <div class="spec-tag" style="margin-bottom:12px"><span>Today (v0.2 accents)</span><span>#f97316 · #8b5cf6 · #0ea5e9</span></div>
-              <div class="agents" id="v02AgentMarks"></div>
-            </div>
-            <div class="cmp-col" data-ver="v03" style="padding:16px">
-              <div class="spec-tag" style="margin-bottom:12px"><span>Target (v0.3 accents)</span><span>#ffa66b · #8f84ff · #3ea8ec</span></div>
-              <div class="agents" id="agentMarks"></div>
-            </div>
+          <p>Each provider keeps one accent color across the rail, model menu and transcript.</p>
+          <div class="cmp-col" style="padding:16px;margin-bottom:20px">
+            <div class="spec-tag" style="margin-bottom:12px"><span>Provider accents</span><span>#ffa66b · #8b5cf6 · #0ea5e9</span></div>
+            <div class="agents" id="agentMarks"></div>
           </div>
           <div class="icons" id="projectGrid"></div>
         </section>
@@ -490,31 +436,33 @@
 
   <script>
     const SCREENS = [
-      { id: 'empty', guide: 'chat/composer-and-editor-input/', group: 'Start', title: 'Start a chat', sub: 'Project, starters and composer', v02: 'empty', v03: '/v1-ui.html?embed=1&view=empty',
-        lede: 'A calm start: the project you are in, four starters that fit it, and the composer. The old launcher cards are gone.', next: ['active'] },
-      { id: 'active', guide: 'chat/history-and-recovery/#read-thoughts-and-steps', group: 'Working in a chat', title: 'Active chat', sub: 'Progress checklists and thought visibility', v02: 'active', v03: '/v1-ui.html?embed=1&detail=2',
+      { id: 'empty', guide: 'chat/composer-and-editor-input/', group: 'Start', title: 'Start a chat', sub: 'Project, starters and composer', state: 'empty',
+        lede: 'A calm start: the project you are in, starters that fit it, and the composer.', next: ['active'] },
+      { id: 'active', guide: 'chat/history-and-recovery/#read-thoughts-and-steps', group: 'Working in a chat', title: 'Active chat', sub: 'Progress checklists and thought visibility', state: 'active',
         lede: 'At detail level 2, follow the latest checklist in each turn. Open a step count to inspect the work. A thought posted after the checklist stays visible until the next update or reply.', next: ['composer', 'media', 'find'] },
-      { id: 'composer', guide: 'chat/composer-and-editor-input/#compose-send-and-steer', group: 'Working in a chat', title: 'Composer, quotes and markup', sub: 'Jump to a quoted answer and pin tools', v02: 'composer', v03: '/v1-ui.html?embed=1&view=composer',
+      { id: 'composer', guide: 'chat/composer-and-editor-input/#compose-send-and-steer', group: 'Working in a chat', title: 'Composer, quotes and markup', sub: 'Jump to a quoted answer and pin tools', state: 'composer',
         lede: 'Click a sent reply quote to return to its source. Use the composer’s + menu to attach a skill or pin a control beside the draft.', next: ['agents', 'voice'] },
-      { id: 'media', guide: 'chat/composer-and-editor-input/#attach-mark-up-and-open-files', group: 'Working in a chat', title: 'Media and files', sub: 'Audio, CAD, documents and tables', v02: 'media', v03: '/v1-ui.html?embed=1&view=media',
+      { id: 'media', guide: 'chat/composer-and-editor-input/#attach-mark-up-and-open-files', group: 'Working in a chat', title: 'Media and files', sub: 'Audio, CAD, documents and tables', state: 'media',
         lede: 'Inspect media and documents in the reply. Markdown files open formatted, with a Source toggle. The radio walkthrough includes PCB drawings and 3D enclosure previews.', next: ['find'] },
-      { id: 'find', guide: 'chat/history-and-recovery/#restore-search-and-fork', group: 'Working in a chat', title: 'Find in chat', sub: 'Search the transcript or just replies', v02: 'find', v03: '/v1-ui.html?embed=1&view=find',
+      { id: 'find', guide: 'chat/history-and-recovery/#restore-search-and-fork', group: 'Working in a chat', title: 'Find in chat', sub: 'Search the transcript or just replies', state: 'find',
         lede: 'Open Find with Ctrl+F. Choose Replies to skip prompts, tool output and thoughts, then press Enter to move to the next match.', next: ['radio'] },
-      { id: 'radio', guide: 'atlas/screens-and-walkthroughs/#build-a-radio', group: 'Walkthroughs', title: 'Build a radio', sub: '10-turn chat: Figma, PCB, CAD, code & audio', v02: 'radio', v03: '/v1-ui.html?embed=1&scenario=radio',
+      { id: 'radio', guide: 'atlas/screens-and-walkthroughs/#build-a-radio', group: 'Walkthroughs', title: 'Build a radio', sub: '10-turn chat: Figma, PCB, CAD, code & audio', state: 'radio',
         lede: 'One continuous 10-turn chat from Figma concept to a working FM/AM bedside radio: KiCad 4-layer PCB ready for JLCPCB, 3D-printable STL enclosure, ESP32-S3 firmware, and trimmed WAV wake-up chime.', next: ['consultant'] },
-      { id: 'consultant', guide: 'atlas/screens-and-walkthroughs/#consultant-brief', group: 'Walkthroughs', title: 'Consultant brief', sub: '6-turn chat: pricing, Excel, redline & deck', v02: 'consultant', v03: '/v1-ui.html?embed=1&scenario=consultant',
+      { id: 'consultant', guide: 'atlas/screens-and-walkthroughs/#consultant-brief', group: 'Walkthroughs', title: 'Consultant brief', sub: '6-turn chat: pricing, Excel, redline & deck', state: 'consultant',
         lede: 'One chat for strategy and advisory work: EU competitor CSV, 3-year Excel unit economics, marked-up supplier MSA redline, quoted interview audio, and a board-ready PDF deck.', next: ['agents'] },
-      { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#cross-vendor-job-lifecycle', group: 'Agents', title: 'Managing agents', sub: 'Live helpers and their transcripts', v02: 'agents', v03: '/v1-ui.html?embed=1&view=agents',
+      { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#cross-vendor-job-lifecycle', group: 'Agents', title: 'Managing agents', sub: 'Live helpers and their transcripts', state: 'agents',
         lede: 'See every helper agent the model started, what it is doing right now, and open any of their transcripts.', next: ['loops'] },
-      { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', v02: 'loops', v03: '/v1-ui.html?embed=1&view=loops',
+      { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', state: 'loops',
         lede: 'Long review and fix cycles show the current round, what was verified, and how much quota they keep in reserve.', next: [] },
-      { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Microphone, transcription and dictionary', v02: 'voice', v03: '/v1-ui.html?embed=1&view=voice',
+      { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Microphone, transcription and dictionary', state: 'voice',
         lede: 'Choose a microphone and transcription provider. Add project terms to the voice dictionary and review the transcript in the composer.', next: ['settings'] },
-      { id: 'manage', guide: 'chat/projects-and-worktrees/', group: 'Organize', title: 'Chats and folders', sub: 'History, folders and worktrees', v02: 'manage', v03: '/v1-ui.html?embed=1&view=manage',
+      { id: 'voice-reduced', guide: 'voice/dictation-and-recovery/#recording-feedback', group: 'Input', title: 'Dictation with reduced effects', sub: 'Listening and input feedback', state: 'voice-reduced',
+        lede: 'With Reduce visual effects on, dictation shows a steady Listening label and an input-level indicator, then Transcribing. The input here is simulated.', next: ['voice'] },
+      { id: 'manage', guide: 'chat/projects-and-worktrees/', group: 'Organize', title: 'Chats and folders', sub: 'History, folders and worktrees', state: 'manage',
         lede: 'Recent chats sit one click away on the right. The full organizer groups them by folder and worktree.', next: ['settings'] },
-      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Provider accounts, Groq and routing', v02: 'settings', v03: '/v1-ui.html?embed=1&view=settings',
-        lede: 'Manage CLI accounts and the shared Groq key in General. Open Routing to inspect Auto model selection and Voice to choose a transcription provider.', next: [] },
-      { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', v02: 'settings-developer', v03: '/v1-ui.html?embed=1&view=settings&tab=developer',
+      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Provider accounts, Groq and routing', state: 'settings',
+        lede: 'Manage CLI accounts and the shared Groq and Cloudflare keys in Accounts. Open Auto-Routing to inspect Auto model selection and Voice to choose a transcription provider.', next: [] },
+      { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', state: 'settings-developer',
         lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
     ];
 
@@ -539,7 +487,7 @@
     const STORY_IDS = new Set(['radio', 'consultant']);
 
     const $ = (id) => document.getElementById(id);
-    const state = { page: 'screens', screen: 'active', host: 'blender', compare: 'both', paper: false,
+    const state = { page: 'screens', screen: 'active', host: 'blender', paper: false,
       highlight: false, original: false, spaceHeld: false,
       cmpStatus: 'all', cmpCategory: 'all', cmpProvider: 'all', cmpQuery: '' };
     const theme = () => (state.paper ? 'light' : 'dark');
@@ -587,10 +535,8 @@
         $('screenNext').append(' · ', stages);
       }
       $('screenNext').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.go)));
-      const today = `/real-ui/?state=${encodeURIComponent(s.v02)}&theme=${theme()}&embed=1`;
-      const target = `${s.v03}${s.v03.includes('?') ? '&' : '?'}theme=${theme()}`;
-      $('todayFrame').src = today; $('todayOpen').href = today;
-      $('targetFrame').src = target; $('targetOpen').href = target;
+      const url = `/real-ui/?state=${encodeURIComponent(s.state)}&theme=${theme()}&embed=1`;
+      $('chatFrame').src = url; $('chatOpen').href = url;
       select('page', 'data-page', STORY_IDS.has(s.id) ? 'walkthrough' : 'screens');
       history.replaceState(null, '', `#screens/${s.id}`);
     }
@@ -676,27 +622,9 @@
       select('theme', 'data-theme', paper ? 'paper' : 'ink');
       if ($('radioStages')) $('radioStages').href = '/alarm-clock.html?theme=' + theme();
       const msg = { deckTheme: theme() };
-      for (const f of [$('todayFrame'), $('targetFrame'), $('autoFrame'), ...document.querySelectorAll('.v02-spec-frame')]) {
+      for (const f of [$('chatFrame'), $('autoFrame'), ...document.querySelectorAll('.spec-frame')]) {
         try { f.contentWindow?.postMessage(msg, location.origin); } catch {}
       }
-    }
-
-    const narrowStage = matchMedia('(max-width: 980px)');
-    function setCompare(requested) {
-      state.compare = requested;
-      const mode = narrowStage.matches && requested === 'both' ? 'today' : requested;
-      for (const button of document.querySelectorAll('[data-compare]')) {
-        button.setAttribute('aria-checked', String(button.dataset.compare === mode));
-      }
-      $('paneToday').hidden = mode === 'target';
-      $('paneTarget').hidden = mode === 'today';
-    }
-
-    function setStyleVer(ver) {
-      $('styleDoc').dataset.styleVer = ver;
-      document.querySelectorAll('[data-style-ver]').forEach((b) => {
-        if (b.tagName === 'BUTTON') b.setAttribute('aria-selected', String(b.dataset.styleVer === ver));
-      });
     }
 
     function renderStyleGuide() {
@@ -707,88 +635,32 @@
       const renderTypeRows = (rows) => rows.map((t) => `
         <tr class="copy" data-copy="${t.css}"><td><b style="font-weight:500">${t.name}</b><br><span style="color:var(--ink-soft);font-size:12px">${t.role}</span></td>
           <td class="sample" style="${t.style}">${t.sample}</td><td><code>${t.css}</code></td></tr>`).join('');
-      $('v02ColorRows').innerHTML = renderColorRows(V02_COLOR_TOKENS);
       $('colorRows').innerHTML = renderColorRows(COLOR_TOKENS);
-      $('v02TypeRows').innerHTML = renderTypeRows(V02_TYPE_SCALE);
       $('typeRows').innerHTML = renderTypeRows(TYPE_SCALE);
-      $('systemRows').innerHTML = STYLE_SYSTEM_DIFF.map(([dim, v2, v3]) => `
-        <tr><td><b>${dim}</b></td><td data-ver="v02" style="color:var(--ink-body)">${v2}</td><td data-ver="v03" style="color:var(--ink-body)">${v3}</td></tr>`).join('');
+      $('systemRows').innerHTML = STYLE_SYSTEM.map(([dim, rule]) => `
+        <tr><td><b>${dim}</b></td><td style="color:var(--ink-body)">${rule}</td></tr>`).join('');
 
-      const ag = (id, color) => `<span style="color:${color};display:inline-flex;align-items:center;width:14px;height:14px">${(window.AGENT_ICONS && window.AGENT_ICONS[id]) || ''}</span>`;
       const specs = [
-        {
-          part: 'composer', height: 138,
-          title: 'Composer & Dynamic Island',
-          note: 'Real v0.2 .composer.glass (style.css) vs target v0.3 flat box',
-          v03: `
-            <div class="v3-box">
-              <div style="font-size:14px;color:var(--mute)">Ask anything, @ to mention, / for actions</div>
-              <div class="v2-row">
-                <span class="v3-pill">${ag('claude', '#ffa66b')} Claude Sonnet High</span>
-                <span class="v3-pill">Full Access</span>
-                <span class="v3-pill is-accent" style="margin-left:auto">Send</span>
-              </div>
-            </div>`,
-        },
-        {
-          part: 'messages', height: 185,
-          title: 'Messages & Reply Hierarchy',
-          note: 'Real v0.2 .msg-user & .msg-assistant (style.css) vs target v0.3 prose',
-          v03: `
-            <div class="v3-bubble">Verify the retry cap and keep queue order intact on Wi-Fi drop.</div>
-            <div style="display:flex;align-items:center;gap:6px;font:500 12px var(--sans);color:var(--ink-soft)">${ag('codex', '#8f84ff')}<span>GPT 6.1 Sol High</span></div>
-            <div style="font:400 14px/1.6 var(--sans);color:var(--ink-body)">Backoff is capped at <code>30s</code> and network failures now pause the queue unchanged so follow-up prompts wait for your confirmation.</div>`,
-        },
-        {
-          part: 'tools', height: 175,
-          title: 'Tool Steps & Command Cards',
-          note: 'Real v0.2 .tool-card (passed, edit, standalone failed card) vs target v0.3',
-          v03: `
-            <div class="v3-step"><span style="color:var(--ok)">✓</span><span style="flex:1;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">npm test -- turn-queue.test.js</span><span>1.4s</span></div>
-            <div class="v3-step" style="border-color:rgba(255,122,96,0.38)"><span style="color:var(--bad)">×</span><span style="flex:1;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">git push origin main</span><span style="color:var(--bad)">exit 1</span></div>`,
-        },
-        {
-          part: 'controls', height: 196,
-          title: 'Buttons, Switches & Detail Slider',
-          note: 'Real v0.2 .cs-btn, .cs-switch & concentric .detail-slider (settings.css + style.css)',
-          v03: `
-            <div class="v2-row">
-              <button class="v3-pill is-accent" type="button">Primary</button>
-              <button class="v3-pill" type="button">Secondary</button>
-              <button class="v3-pill" type="button" style="background:transparent">Quiet</button>
-              <span class="v3-pill" style="font-family:var(--mono);font-size:11px">L3 · Balanced</span>
-            </div>`,
-        },
-        {
-          part: 'notices', height: 136,
-          title: 'Transient Notices & Context Handoff',
-          note: 'Real v0.2 .chat-notice.is-schedule & .model-handoff-divider (style.css)',
-          v03: `
-            <div class="v3-rule">Continue scheduled for usage reset</div>
-            <div class="v3-rule">Handoff · Claude Sonnet → GPT 6.1 Sol</div>`,
-        },
+        { part: 'composer', height: 138, title: 'Composer & Dynamic Island', note: '.composer.glass in style.css' },
+        { part: 'messages', height: 185, title: 'Messages & reply hierarchy', note: '.msg-user and .msg-assistant in style.css' },
+        { part: 'tools', height: 175, title: 'Tool steps & command cards', note: '.tool-card: passed, edit and failed' },
+        { part: 'controls', height: 196, title: 'Buttons, switches & detail slider', note: '.cs-btn, .cs-switch and .detail-slider (settings.css, style.css)' },
+        { part: 'notices', height: 136, title: 'Transient notices & context handoff', note: '.chat-notice.is-schedule and .model-handoff-divider' },
       ];
 
       $('componentSpecs').innerHTML = specs.map((s) => `
         <article class="spec-card">
           <div class="spec-card-head"><b>${s.title}</b><span>${s.note}</span></div>
-          <div class="spec-pair">
-            <div class="spec-side" data-ver="v02"><div class="spec-tag"><span>Today · v0.2 (real CSS)</span><span>ai-chat-panel/media</span></div><iframe class="v02-spec-frame" data-v02-part="${s.part}" style="height:${s.height}px" src="/v02-components.html?part=${s.part}&theme=${theme()}" title="${s.title} (real v0.2 component)"></iframe></div>
-            <div class="spec-side" data-ver="v03"><div class="spec-tag"><span>Target · v0.3</span><span>Ink &amp; Paper</span></div>${s.v03}</div>
-          </div>
+          <div class="spec-side"><div class="spec-tag"><span>Real CSS</span><span>ai-chat-panel/media</span></div><iframe class="spec-frame" data-part="${s.part}" style="height:${s.height}px" src="/components.html?part=${s.part}&theme=${theme()}" title="${s.title}"></iframe></div>
         </article>`).join('');
 
       $('iconGrid').innerHTML = UI_ICONS.map(([name, svg]) => `<button class="icon" data-icon="${name}">${svg}<span>${name}</span></button>`).join('');
       $('projectGrid').innerHTML = PROJECT_ICONS.map(([name, src]) => `<button class="icon" data-copy="${src}"><img src="${src}" alt=""><span>${name}</span></button>`).join('');
-      const v02Marks = [['claude', 'Claude', '#f97316'], ['codex', 'Codex', '#8b5cf6'], ['gemini', 'Antigravity', '#0ea5e9']];
-      const marks = [['claude', 'Claude', '#ffa66b'], ['codex', 'Codex', '#8f84ff'], ['gemini', 'Antigravity', '#3ea8ec']];
+      const marks = [['claude', 'Claude', '#ffa66b'], ['codex', 'Codex', '#8b5cf6'], ['gemini', 'Antigravity', '#0ea5e9']];
       const renderMarks = (list) => list.map(([id, label, color]) => `<span class="agent" style="color:${color}">${(window.AGENT_ICONS && window.AGENT_ICONS[id]) || ''}<span style="color:var(--ink)">${label}</span></span>`).join('');
-      $('v02AgentMarks').innerHTML = renderMarks(v02Marks);
       $('agentMarks').innerHTML = renderMarks(marks);
       const icons = Object.fromEntries(UI_ICONS);
       $('styleDoc').addEventListener('click', (e) => {
-        const verBtn = e.target.closest('button[data-style-ver]');
-        if (verBtn) { setStyleVer(verBtn.dataset.styleVer); return; }
         const icon = e.target.closest('[data-icon]');
         if (icon) return copy(icons[icon.dataset.icon], `${icon.dataset.icon} icon`);
         const row = e.target.closest('[data-copy]');
@@ -895,8 +767,7 @@
 
     document.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
     document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme === 'paper')));
-    document.querySelectorAll('[data-compare]').forEach((b) => b.addEventListener('click', () => setCompare(b.dataset.compare)));
-    $('hostHighlight').addEventListener('click', () => {
+        $('hostHighlight').addEventListener('click', () => {
       state.highlight = state.original || !state.highlight;
       state.original = false;
       updateHostView();
@@ -946,17 +817,15 @@
     // Arrow keys pressed inside an embedded screen come back as deckKey messages.
     window.addEventListener('message', (e) => {
       if (e.origin !== location.origin) return;
-      if (e.data?.v02Height && e.data?.part) {
-        const frame = document.querySelector(`.v02-spec-frame[data-v02-part="${e.data.part}"]`);
-        if (frame) frame.style.height = `${Math.max(88, Math.ceil(e.data.v02Height))}px`;
+      if (e.data?.componentHeight && e.data?.part) {
+        const frame = document.querySelector(`.spec-frame[data-part="${e.data.part}"]`);
+        if (frame) frame.style.height = `${Math.max(88, Math.ceil(e.data.componentHeight))}px`;
         return;
       }
       if (e.data?.deckKey === 'ArrowDown' || e.data?.deckKey === 'ArrowRight') step(1);
       if (e.data?.deckKey === 'ArrowUp' || e.data?.deckKey === 'ArrowLeft') step(-1);
     });
 
-    narrowStage.addEventListener('change', () => setCompare(state.compare));
-    setCompare(state.compare);
     renderStyleGuide();
     function applyHash() {
       const [page, item] = location.hash.slice(1).split('/');

@@ -100,7 +100,7 @@ test('chat calls share Groq with Cloudflare: spill when nearly spent, back up on
 });
 
 test('hosted dictation and titles share router budgets and saved credentials without duplicate calls', async () => {
-  const { cleanDictation, setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
+  const { cleanDictation, generateTopicTitle, setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
   const { runtime } = require('../lib/routing-runtime');
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'routing-voice-budget-'));
@@ -151,6 +151,9 @@ test('hosted dictation and titles share router budgets and saved credentials wit
     rt.router.usage().groq_tokens = 200000;
     await assert.rejects(cleanDictation('um cleaned'), /budget exhausted/);
     assert.equal(calls.length, 5);
+    rt.router.usage().neurons = 0;
+    await assert.rejects(generateTopicTitle('Private title prompt', { groqOnly: true }), /Groq local budget exhausted/);
+    assert.equal(calls.length, 5, 'Groq-only title prompts never spill to Cloudflare');
   } finally {
     setChatSpill({ callChat: null });
     global.fetch = previousFetch;
@@ -402,4 +405,25 @@ test('dictation cleanup gives Cloudflare failover a fresh AbortSignal after Groq
     if (prevCfTok === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = prevCfTok;
     if (prevProvider === undefined) delete process.env.CHAT_PROVIDER; else process.env.CHAT_PROVIDER = prevProvider;
   }
+});
+
+test('the cleanup title pilot keeps text and title separate and falls back on a malformed result', async () => {
+  const { cleanDictationWithTitle, setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
+  const draft = 'Bitte ändere queue_row.js auf 2.5 mm. Keep the final sentence.';
+  const requests = [];
+  let output = JSON.stringify({ cleanedText: draft, title: 'Queue-Zeile anpassen' });
+  setChatSpill({ callChat: async body => {
+    requests.push(body);
+    return body.response_format ? output : draft;
+  } });
+  try {
+    assert.deepEqual(await cleanDictationWithTitle(draft, { written: true }), { cleanedText: draft, title: 'Queue-Zeile anpassen' });
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].response_format.json_schema.schema.required, ['cleanedText', 'title']);
+    assert.equal(requests[0].response_format.json_schema.strict, true);
+    output = JSON.stringify({ title: 'No prompt text' });
+    assert.deepEqual(await cleanDictationWithTitle(draft, { written: true }), { cleanedText: draft, title: '' });
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].response_format, undefined);
+  } finally { setChatSpill({ callChat: null }); }
 });

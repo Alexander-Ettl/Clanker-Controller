@@ -29,10 +29,6 @@ const CLAUDE_CONFIG_PATH =
   path.join(os.homedir(), 'Nextcloud', 'ClaudeConfig');
 const CLAUDE_CACHE_PATH = path.join(CLAUDE_CONFIG_PATH, 'usage-cache.json');
 const CLAUDE_STATE_PATH = path.join(CLAUDE_CONFIG_PATH, '.claude.json');
-const CLAUDE_CREDENTIALS_PATH = path.join(CLAUDE_CONFIG_PATH, '.credentials.json');
-const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-const CLAUDE_FETCH_MS = 60_000;
-const CLAUDE_BACKOFF_MS = 5 * 60_000;
 // Same default as ai-chat-panel's lib/quota-bridge.js cacheFile().
 const PANEL_QUOTA_CACHE_PATH = process.env.AI_CHAT_PANEL_QUOTA_CACHE || path.join(os.tmpdir(), 'ai-chat-panel-quota-resets.json');
 const CODEX_SESSIONS_PATH =path.join(os.homedir(), '.codex', 'sessions');
@@ -65,36 +61,7 @@ async function readGeminiUsage() {
   }
 }
 
-// Claude Code only refreshes `cachedUsageUtilization` in .claude.json when its
-// own usage view opens, so the bars went stale in between. This asks the same
-// endpoint directly, at most once a minute, with the access token Claude Code
-// already stores. It never refreshes that token: refresh tokens rotate, so
-// doing it here could sign Claude Code out. With an expired token it just
-// waits for Claude Code's next refresh and shows the cached figures meanwhile.
-let liveClaudeUsage = null;
-let nextClaudeFetch = 0;
-async function fetchLiveClaudeUsage(now = Date.now()) {
-  if (now < nextClaudeFetch) return liveClaudeUsage;
-  nextClaudeFetch = now + CLAUDE_FETCH_MS;
-  try {
-    const content = await fs.promises.readFile(CLAUDE_CREDENTIALS_PATH, 'utf8');
-    const oauth = JSON.parse(content.replace(/^\uFEFF/, '')).claudeAiOauth;
-    // Expired: check the file again on every poll, so the first fetch follows Claude Code's own refresh.
-    if (!oauth?.accessToken || !(oauth.expiresAt > now + 30_000)) { nextClaudeFetch = 0; return liveClaudeUsage; }
-    const response = await fetch(CLAUDE_USAGE_URL, {
-      headers: { Authorization: `Bearer ${oauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status === 429) nextClaudeFetch = now + CLAUDE_BACKOFF_MS;
-    if (response.ok) liveClaudeUsage = { fetchedAtMs: now, utilization: await response.json() };
-  } catch {
-    // Offline or unreadable credentials: keep the last figures.
-  }
-  return liveClaudeUsage;
-}
-
-// The usage endpoint throttles hard (429s), so the AI chat panel's readings are the
-// fresher source: it records every turn's exact rate-limit event to this file.
+// The chat panel records Claude Code's rate-limit events on disk.
 async function readPanelClaudeUsage(now = Date.now()) {
   try {
     const live = JSON.parse(await fs.promises.readFile(PANEL_QUOTA_CACHE_PATH, 'utf8')).claudeLive;
@@ -108,16 +75,15 @@ async function readPanelClaudeUsage(now = Date.now()) {
 }
 
 async function readClaudeState() {
-  const [state, live, panel] = await Promise.all([
+  const [state, panel] = await Promise.all([
     fs.promises.readFile(CLAUDE_STATE_PATH, 'utf8')
       .then((content) => JSON.parse(content.replace(/^\uFEFF/, '')))
       .catch(() => null),
-    fetchLiveClaudeUsage(),
     readPanelClaudeUsage(),
   ]);
-  // Newest reading wins per window: our fetch, Claude Code's own, or the panel's. Older
+  // Newest reading wins per window: Claude Code's cache or the panel's. Older
   // readings still fill windows the newer one lacks (the panel never reports Opus).
-  const readings = [state?.cachedUsageUtilization, live, panel]
+  const readings = [state?.cachedUsageUtilization, panel]
     .filter((r) => r?.utilization && Number.isFinite(r.fetchedAtMs))
     .sort((a, b) => a.fetchedAtMs - b.fetchedAtMs);
   if (!readings.length) return state;

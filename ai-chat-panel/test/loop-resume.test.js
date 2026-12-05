@@ -19,8 +19,17 @@ function fixture(t, options = {}) {
     readQuota: async () => ({ remaining: 90, observedAt: clock.now }), availableModels: () => [], ...options, ...extra });
   const managers = [];
   const open = extra => { const manager = make(extra); managers.push(manager); return manager; };
-  t.after(() => { for (const manager of managers) manager.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
-  return { dir, root, clock, open };
+  t.after(async () => {
+    for (const manager of managers) manager.dispose();
+    // Closing a manager can still checkpoint its run before releasing its lock.
+    await until(() => managers.every(manager => !manager.admitting && !manager.pending.size && !fs.existsSync(manager.lock)));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const crash = manager => {
+    managers.splice(managers.indexOf(manager), 1);
+    fs.unlinkSync(manager.lock);
+  };
+  return { dir, root, clock, open, crash };
 }
 const until = async (check, ms = 2000) => { for (let n = 0; !check() && n < ms / 5; n++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(check(), 'condition reached in time'); };
 
@@ -51,7 +60,7 @@ test('a crash (no dispose) resumes the same way, and Stop all is the only thing 
   const first = f.open({ runner: () => new Promise(() => {}) });
   const job = first.create({ projectId: 'p', recipe: 'full' }); first.start(job.id); await until(() => first.active);
   const runId = first.active.run.id;
-  fs.unlinkSync(first.lock); // the process died without cleaning up
+  f.crash(first); // a dead manager never runs its shutdown callback
   const second = f.open({ runner: async () => ({ tokens: 1, findings: [] }) });
   assert.equal(second.job(job.id).enabled, true); assert.equal(second.job(job.id).resumeRunId, runId);
   second.stopAll();

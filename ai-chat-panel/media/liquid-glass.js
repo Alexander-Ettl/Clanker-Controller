@@ -194,7 +194,7 @@
      brightness = the glass body. Sized to the element, not the viewport: strong on small buttons, gentle on menus,
      almost none on big panels. */
   const KINDS = [
-    { sel: '.round-btn', bezel: 22, depth: 20, chroma: 0.15, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
+    { sel: '.round-btn:not(.launcher-actions > .round-btn)', bezel: 22, depth: 20, chroma: 0.15, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
     { sel: '.project-pill, .api-value-figure', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     { sel: '.image-context-menu', bezel: 20, depth: 12, chroma: 0, spec: 0.6, blur: 2, saturate: 1.6, brightness: 1.06 },
     // "Show more" on a long prompt: a small clear pill over the faded text, so the lines under it bend through its rim.
@@ -333,12 +333,15 @@
 
   const visible = doc => !doc.hidden && !doc.documentElement.hasAttribute('data-webview-hidden');
 
-  function start() {
+  function start(signal) {
     const doc = root.document;
     if (!doc || root.matchMedia('(prefers-reduced-transparency: reduce)').matches) return;
     const mode = root.CLANKER_GLASS_RENDERING;
     const lightweight = mode === 'lightweight' || (mode !== 'refractive' && /^Linux/i.test(root.navigator.platform));
     if (!(lightweight ? root.CSS?.supports('backdrop-filter', 'blur(1px)') : support())) return;
+    const cleanup = callback => signal.addEventListener('abort', callback, { once: true });
+    const listen = (target, type, listener, capture = false) => target.addEventListener(type, listener, { signal, capture });
+    const observe = observer => { cleanup(() => observer.disconnect()); return observer; };
     const NS = 'http://www.w3.org/2000/svg';
     const svg = doc.createElementNS(NS, 'svg');
     svg.setAttribute('aria-hidden', 'true');
@@ -347,6 +350,10 @@
     const defs = doc.createElementNS(NS, 'defs');
     svg.appendChild(defs);
     doc.body.appendChild(svg);
+    cleanup(() => {
+      svg.remove();
+      doc.body.classList.remove('lg-on', 'lg-lightweight', 'lg-island', 'lg-menu-open');
+    });
 
     const filters = new Map(); // key -> { id, count }
     const tracked = new Map(); // element -> { kind, key }
@@ -435,21 +442,22 @@
     const pending = new Set();
     const afterReveal = callback => {
       const idle = () => root.requestIdleCallback ? root.requestIdleCallback(callback, { timeout: 800 }) : setTimeout(callback, 0);
-      if (doc.documentElement.hasAttribute('data-ui-loading')) doc.addEventListener('clanker-ui-ready', idle, { once: true });
+      if (doc.documentElement.hasAttribute('data-ui-loading')) doc.addEventListener('clanker-ui-ready', idle, { once: true, signal });
       else idle();
     };
     let frame = 0;
     let firstFlush = true;
     const flush = () => {
+      if (signal.aborted) return;
       if (firstFlush) { firstFlush = false; afterReveal(flush); return; }
       frame = 0;
       for (const el of pending) { const t = tracked.get(el); if (el.isConnected && t) apply(el, t.kind); }
       pending.clear();
     };
-    const resizer = new ResizeObserver((entries) => {
+    const resizer = observe(new ResizeObserver((entries) => {
       for (const e of entries) pending.add(e.target);
       if (!frame) frame = requestAnimationFrame(flush);
-    });
+    }));
 
     function scan() {
       for (const kind of KINDS) {
@@ -471,20 +479,28 @@
     const quiet = (node) => node === defs || (!!node.closest && !!node.closest('#transcript, .island-glass'));
     // A "Show more" toggle is added inside the transcript once a prompt has been measured, so it is the one node that may wake it.
     const isToggle = (node) => !!node.classList && node.classList.contains('msg-clamp-toggle');
-    const mutations = new MutationObserver((list) => {
+    cleanup(() => {
+      clearTimeout(scanTimer);
+      cancelAnimationFrame(frame);
+      for (const el of tracked.keys()) el.style.removeProperty('--lg-bd');
+      tracked.clear();
+      filters.clear();
+      pending.clear();
+    });
+    const mutations = observe(new MutationObserver((list) => {
       if (scanTimer || !list.some((m) => (m.addedNodes.length || m.removedNodes.length) && (!quiet(m.target) || [...m.addedNodes].some(isToggle)))) return;
       scanTimer = setTimeout(() => { scanTimer = 0; scan(); }, 200);
-    });
+    }));
     if (!lightweight) {
       mutations.observe(doc.body, { childList: true, subtree: true });
       scan();
       let wasLight = doc.body.classList.contains('vscode-light');
-      new MutationObserver(() => {
+      observe(new MutationObserver(() => {
         const light = doc.body.classList.contains('vscode-light');
         if (light === wasLight) return;
         wasLight = light;
         for (const [el, t] of tracked) if (el.isConnected) apply(el, t.kind);
-      }).observe(doc.body, { attributes: true, attributeFilter: ['class'] });
+      })).observe(doc.body, { attributes: true, attributeFilter: ['class'] });
     }
     doc.body.classList.toggle('lg-lightweight', lightweight);
     doc.body.classList.add('lg-on');
@@ -498,6 +514,12 @@
       if (!lightweight) tracked.set(surface, { kind, key: '' });
       const selector = '.ring:is(:hover, :focus-visible) .ring-pill, .round-btn-update:is(:hover, :focus-visible, .is-peek) .upd-pill, .round-btn-queue.is-sched-open .sched-pill, .project-item:is(:hover, .is-editing) .project-peek, .history-item:is(:hover, :focus-within) .history-peek';
       let active = null, signature = '', outline = '', lastOpacity = '', until = 0, raf = 0, settle = 0, syncingRail = false;
+      cleanup(() => {
+        cancelAnimationFrame(raf);
+        clearTimeout(settle);
+        active?.classList.remove('is-glass-hover');
+        surface.remove();
+      });
       const materialOpacity = el => parseFloat(getComputedStyle(el, el.matches('.project-peek, .history-peek') ? null : '::before').opacity) || 0;
       const hasRailMotion = el => {
         const running = node => node?.getAnimations?.({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming?.().iterations !== Infinity);
@@ -559,19 +581,19 @@
         until = performance.now() + 400;
         if (!raf) raf = requestAnimationFrame(drawRail);
       };
-      doc.addEventListener('clanker-webview-visibility', () => {
+      listen(doc, 'clanker-webview-visibility', () => {
         if (visible(doc)) { if (active || rail.querySelector(selector)) kickRail(); }
         else { cancelAnimationFrame(raf); raf = 0; clearTimeout(settle); signature = ''; }
       });
-      for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout', 'transitionrun', 'transitionend']) rail.addEventListener(type, kickRail);
-      rail.addEventListener('scroll', kickRail, true);
-      root.addEventListener('resize', () => { if (active || rail.querySelector(selector)) kickRail(); });
-      new MutationObserver(() => {
+      for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout', 'transitionrun', 'transitionend']) listen(rail, type, kickRail);
+      listen(rail, 'scroll', kickRail, true);
+      listen(root, 'resize', () => { if (active || rail.querySelector(selector)) kickRail(); });
+      observe(new MutationObserver(() => {
         if (syncingRail || (!active && !rail.querySelector(selector))) return;
         kickRail();
-      }).observe(rail, { attributes: true, attributeFilter: ['class'], subtree: true });
+      })).observe(rail, { attributes: true, attributeFilter: ['class'], subtree: true });
     }
-    const dock = { defs, NS, uriOf, afterReveal, lightweight, tiles: new Map(), px: () => Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1))) };
+    const dock = { defs, NS, uriOf, afterReveal, lightweight, signal, cleanup, observe, listen, tiles: new Map(), px: () => Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1))) };
     island(doc, dock);
     island(doc, dock, true);
   }
@@ -622,18 +644,18 @@
     // The variable lives on the transcript, its only reader. On <body> every write woke the theme palette's style observer, which
     // reads about forty computed properties: while the dock animates that is once per frame, and it cost more than the animation.
     const setDockH = (value) => { lastDockH = value; (doc.querySelector('.transcript') || doc.body).style.setProperty('--dock-h', value); };
-    if (!upper && typeof ResizeObserver === 'function') new ResizeObserver(() => {
+    if (!upper && typeof ResizeObserver === 'function') gl.observe(new ResizeObserver(() => {
       const dockH = `${Math.ceil(row.getBoundingClientRect().height)}px`;
       if (dockH !== lastDockH) setDockH(dockH);
-    }).observe(row);
+    })).observe(row);
 
     // The textarea rewrites its own height on every keystroke; if that changes the dock's size the ResizeObserver says so.
-    const watch = new MutationObserver((list) => { if (list.some((m) => !(m.type === 'attributes' && m.target.tagName === 'TEXTAREA'))) kick(); });
+    const watch = gl.observe(new MutationObserver((list) => { if (list.some((m) => !(m.type === 'attributes' && m.target.tagName === 'TEXTAREA'))) kick(); }));
     // Every .model-menu (model picker, permissions, the @ and / lists) rests on the composer and shares the upper slab; only an open one
     // has any opacity, so the silhouette is the composer plus whichever is showing.
     const menusOf = () => [...doc.querySelectorAll('.model-menu')];
     const watchedMenus = new WeakSet();
-    const menuResize = new ResizeObserver(() => kick()); // a list's height follows what is typed, with no class change to say so
+    const menuResize = gl.observe(new ResizeObserver(() => kick())); // a list's height follows what is typed, with no class change to say so
     function draw() {
       const rr = row.getBoundingClientRect();
       const rects = [];
@@ -777,7 +799,7 @@
       return encode(canvas);
     };
     async function refract(shapes, w, h, token) {
-      if (token !== last || !row.isConnected) return;
+      if (gl.signal.aborted || token !== last || !row.isConnected) return;
       // Strip masks need an image with CSS positioning; SVG mask references use local user coordinates.
       silhouette = `url("data:image/svg+xml,${encodeURIComponent(islandMask(w, h, shapes))}")`;
       const px = gl.px();
@@ -790,23 +812,23 @@
         const boxes = painted.flatMap(rimBoxes);
         const pieces = [], rings = [];
         for (const box of boxes) {
-          if (token !== last) return;
+          if (gl.signal.aborted || token !== last) return;
           const { w: bw, h: bh, map, solid } = composeBox(painted, (q) => tileFor(q, px), px, box);
           const [mapUri, solidUri] = await Promise.all([png(map, bw, bh), png(solid, bw, bh)]); // yields between boxes: a long dock never blocks input
           pieces.push({ map: mapUri, solid: solidUri });
         }
         // The frost's ring: the same pixels, in pieces that do not overlap (see disjointBoxes).
         for (const rect of disjointBoxes(boxes)) {
-          if (token !== last) return;
+          if (gl.signal.aborted || token !== last) return;
           const { w: rw, h: rh, ring } = composeBox(painted, (q) => tileFor(q, px), px, rect);
           rings.push({ rect, uri: await png(ring, rw, rh) });
         }
-        if (token !== last) return; // a later geometry owns the masks, even if encoding finishes out of order
+        if (gl.signal.aborted || token !== last) return; // a later geometry owns the masks, even if encoding finishes out of order
         encoded = { boxes, pieces, rings };
         if (refractions.size >= 8) refractions.delete(refractions.keys().next().value);
         refractions.set(cacheKey, encoded);
       }
-      if (token !== last) return;
+      if (gl.signal.aborted || token !== last) return;
       clearRim();
       // The frost shows the silhouette minus the soft ring: layer 0 is taken away from the union of the ring pieces beneath it.
       // Each strip shows its own solid piece, inside the silhouette.
@@ -835,6 +857,13 @@
       glass.classList.add('is-refracted');
     }
     let settle = 0;
+    gl.cleanup(() => {
+      cancelAnimationFrame(frame);
+      clearTimeout(settle);
+      clearRim();
+      glass.remove();
+      if (!upper) (doc.querySelector('.transcript') || doc.body).style.removeProperty('--dock-h');
+    });
     function onDrawn(shapes, w, h, token) {
       clearTimeout(settle);
       glass.classList.remove('is-refracted'); // plain frost while it moves
@@ -861,7 +890,7 @@
       else { ticks = 0; moving = true; }
     }
     const kick = () => { if (!frame && visible(doc)) frame = requestAnimationFrame(follow); };
-    doc.addEventListener('clanker-webview-visibility', () => {
+    gl.listen(doc, 'clanker-webview-visibility', () => {
       if (visible(doc)) kick();
       else {
         cancelAnimationFrame(frame); frame = ticks = 0; moving = true;
@@ -869,14 +898,14 @@
         if (!gl.lightweight && !glass.classList.contains('is-refracted')) last = '';
       }
     });
-    new ResizeObserver(kick).observe(row);
+    gl.observe(new ResizeObserver(kick)).observe(row);
     watch.observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
     watch.observe(doc.body, { attributes: true, attributeFilter: ['class'] }); // theme changes
     watch.observe(doc.body, { childList: true }); // the model menu's stage is built after this script runs
     for (const type of ['animationstart', 'transitionrun', 'transitionend', 'animationend']) {
-      doc.addEventListener(type, (e) => { if (e.target.closest?.('.compose-row, .model-menu-stage')) kick(); }, true);
+      gl.listen(doc, type, (e) => { if (e.target.closest?.('.compose-row, .model-menu-stage')) kick(); }, true);
     }
-    root.addEventListener('resize', kick);
+    gl.listen(root, 'resize', kick);
     kick();
   }
 
@@ -885,7 +914,17 @@
   else {
     root.LiquidGlass = api;
     if (root.document) {
-      const go = () => start();
+      let rendering;
+      const go = () => {
+        if (root.ClankerEffects?.enabled()) {
+          rendering?.abort();
+          rendering = null;
+        } else if (!rendering) {
+          rendering = new AbortController();
+          start(rendering.signal);
+        }
+      };
+      root.document.addEventListener('clanker-effects', go);
       root.document.readyState === 'complete' ? go() : root.document.addEventListener('DOMContentLoaded', go, { once: true });
     }
   }

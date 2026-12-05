@@ -1,7 +1,7 @@
 'use strict';
 
 // Where the quota numbers come from: Antigravity's language server (Gemini and Claude/GPT), Claude Code's own files and
-// usage endpoint (Claude), and Codex's session logs (Codex). Ported from the retired usage status-bar
+// local usage cache (Claude), and Codex's session logs (Codex). Ported from the retired usage status-bar
 // extension, so the panel no longer needs a second extension for its gauges. lib/quota-bridge.js shapes
 // what this returns; nothing here touches `vscode`.
 
@@ -16,17 +16,13 @@ const { accountEnv } = require('./provider-accounts.js');
 
 const POLL_INTERVAL_MS = 5_000;
 const CODEX_TAIL_BYTES = 512 * 1024;
-const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-const CLAUDE_FETCH_MS = 60_000;
-const CLAUDE_BACKOFF_MS = 5 * 60_000;
-
 // Claude Code keeps `.claude.json` beside its config folder (`~/.claude.json`) unless CLAUDE_CONFIG_DIR moves everything
 // into one folder. The synced Nextcloud folder is only the fallback for machines that have no home-folder install.
 function claudeFiles(home = os.homedir(), configDir = process.env.CLAUDE_CONFIG_DIR) {
-  const inDir = (dir) => ({ dir, state: path.join(dir, '.claude.json'), credentials: path.join(dir, '.credentials.json') });
+  const inDir = (dir) => ({ dir, state: path.join(dir, '.claude.json') });
   if (configDir) return inDir(configDir);
   const dir = path.join(home, '.claude');
-  if (fs.existsSync(path.join(home, '.claude.json'))) return { dir, state: path.join(home, '.claude.json'), credentials: path.join(dir, '.credentials.json') };
+  if (fs.existsSync(path.join(home, '.claude.json'))) return { dir, state: path.join(home, '.claude.json') };
   return inDir(path.join(home, 'Nextcloud', 'ClaudeConfig'));
 }
 const claudeConfigPath = () => claudeFiles().dir;
@@ -159,10 +155,12 @@ function normalizeAntigravityBucket(bucket) {
     remainingFraction = 0;
   }
   if (remainingFraction === null) return null;
-  const remaining = percent(remainingFraction * 100);
-  if (remaining === null) return null;
   const bucketId = String(bucket.bucketId ?? bucket.bucket_id ?? '');
   const weekly = bucket.window === 'weekly' || /weekly|7d/i.test(bucketId);
+  const rounded = percent(remainingFraction * 100);
+  if (rounded === null) return null;
+  // Keep 0% for exhausted weekly buckets so a positive fraction cannot block the 5h display.
+  const remaining = weekly && remainingFraction > 0 ? Math.max(1, rounded) : rounded;
   // An untouched bucket has remainingFraction 1 and no "You have used..." description (and may omit resetTime altogether).
   return {
     used: 100 - remaining,
@@ -242,47 +240,10 @@ async function readAntigravityUsage() {
   }
 }
 
-// Claude Code only refreshes `cachedUsageUtilization` in .claude.json when its own usage view opens, so the
-// figures went stale in between. This asks the same endpoint directly, at most once a minute, with the access
-// token Claude Code already stores. It never refreshes that token: refresh tokens rotate, so doing it here
-// could sign Claude Code out. With an expired token it waits for Claude Code's next refresh.
-let liveClaudeUsage = null;
-let nextClaudeFetch = 0;
-async function fetchLiveClaudeUsage(now = Date.now()) {
-  if (now < nextClaudeFetch) return liveClaudeUsage;
-  nextClaudeFetch = now + CLAUDE_FETCH_MS;
-  try {
-    const content = await fs.promises.readFile(claudeFiles().credentials, 'utf8');
-    const oauth = JSON.parse(stripBom(content)).claudeAiOauth;
-    // Expired: check the file again on every poll, so the first fetch follows Claude Code's own refresh.
-    if (!oauth?.accessToken || !(oauth.expiresAt > now + 30_000)) { nextClaudeFetch = 0; return liveClaudeUsage; }
-    const response = await fetch(CLAUDE_USAGE_URL, {
-      headers: { Authorization: `Bearer ${oauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status === 429) nextClaudeFetch = now + CLAUDE_BACKOFF_MS;
-    if (response.ok) liveClaudeUsage = { fetchedAtMs: now, utilization: await response.json() };
-  } catch {
-    // Offline or unreadable credentials: keep the last figures.
-  }
-  return liveClaudeUsage;
-}
-
-async function readClaudeState() {
-  const [state, live] = await Promise.all([
-    fs.promises.readFile(claudeFiles().state, 'utf8')
-      .then((content) => JSON.parse(stripBom(content)))
-      .catch(() => null),
-    fetchLiveClaudeUsage(),
-  ]);
-  // The newer reading wins per window; the older one still fills windows the newer lacks.
-  const readings = [state?.cachedUsageUtilization, live]
-    .filter((r) => r?.utilization && Number.isFinite(r.fetchedAtMs))
-    .sort((a, b) => a.fetchedAtMs - b.fetchedAtMs);
-  if (!readings.length) return state;
-  const utilization = {};
-  for (const r of readings) for (const [key, w] of Object.entries(r.utilization)) if (w) utilization[key] = w;
-  return { ...state, cachedUsageUtilization: { fetchedAtMs: readings.at(-1).fetchedAtMs, utilization } };
+function readClaudeState() {
+  return fs.promises.readFile(claudeFiles().state, 'utf8')
+    .then((content) => JSON.parse(stripBom(content)))
+    .catch(() => null);
 }
 
 async function readClaudeUsage(claudeState) {
@@ -371,7 +332,7 @@ function refilled(window, nowMs = Date.now()) {
   return { ...window, used: 0, remaining: 100, resetsAt: null };
 }
 
-// Claude's snapshots only come from Claude Code (or our fetch with its token). One taken before the window
+// Claude's snapshots only come from Claude Code. One taken before the window
 // reset says nothing about use since, so it is "waiting for data" rather than a made-up 100% left.
 function claudeWindow(window, nowMs) {
   if (!window || window.resetsAt == null || !(window.resetsAt * 1000 <= nowMs)) return window;

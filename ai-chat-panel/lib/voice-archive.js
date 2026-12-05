@@ -13,13 +13,13 @@
 // Transcription resumes: a segment that already has a .txt is not sent again, so re-running only fetches what is missing.
 //
 // DictationPipeline does the work WHILE you speak: a finished 5-minute part is transcribed, and the text cleaned, in the
-// background, so pressing the hotkey only has the last part left. Pauses longer than ~1 s are cut from the audio that is
-// uploaded (the archived WAV is untouched).
+// background, so pressing the hotkey only has the last part left. The upload can end before the archived WAV ends.
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const { SEGMENT_SECONDS } = require('./voice-capture.js');
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -73,6 +73,13 @@ function newRecordingDir(root, now = new Date()) {
 const segmentFiles = (dir) => {
   try { return fs.readdirSync(dir).filter((name) => /^seg-\d{3,}\.wav$/.test(name)).sort().map((name) => path.join(dir, name)); } catch { return []; }
 };
+
+function clearSilentSegments(dir) {
+  for (const wav of segmentFiles(dir)) {
+    const txt = wav.replace(/\.wav$/, '.txt');
+    try { if (fs.statSync(txt).size === 0) fs.rmSync(txt); } catch { /* no cached transcript */ }
+  }
+}
 
 const { setTimeout: sleep } = require('node:timers/promises');
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
@@ -130,6 +137,9 @@ function joinSegments(files, segmentSeconds, dir) {
 // speech and above a quiet room (on a real 30-minute recording -45 and -38 dB cut the same pauses).
 const SILENCE_FILTER = 'silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.3:stop_periods=-1:stop_duration=1.2:stop_threshold=-45dB:stop_silence=0.4';
 const TRIM_MIN_BYTES = 45 * 32000; // a short prompt is sent as it is: nothing to gain, and no risk of clipping a quiet word
+// Reverse the buffer so the fallback can trim its trailing quiet without touching a pause in the middle.
+const TAIL_FILTER = 'areverse,silenceremove=start_periods=1:start_duration=0.08:start_threshold=-48dB:start_silence=0.45,areverse';
+const SPEECH_TAIL_PAD_SECONDS = 0.55;
 const SILENT_SECONDS = 0.4; // less than this is left of a part that was only silence (a FLAC header alone is 8 KB, so the length is read from ffmpeg's own report)
 
 /**
@@ -137,18 +147,21 @@ const SILENT_SECONDS = 0.4; // less than this is left of a part that was only si
  * Resolves `{ file, temp }` (send `file`, then delete it if `temp`), `{ silent: true }` when nothing
  * but silence is left, or the original WAV if ffmpeg can't do it: sending more is safe.
  */
-function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRIM_MIN_BYTES, format = 'flac', signal } = {}) {
+function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRIM_MIN_BYTES, format = 'flac', signal, tailOnly = false, speechEnd } = {}) {
   const original = { file: wav, temp: false };
   try { if (fs.statSync(wav).size < minBytes) return Promise.resolve(original); } catch { return Promise.resolve(original); }
   const isWav = format === 'wav';
   const ext = isWav ? '.wav' : '.flac';
   const codecArgs = isWav ? ['-c:a', 'pcm_s16le'] : ['-c:a', 'flac'];
   return new Promise((resolve) => {
-    const out = path.join(os.tmpdir(), `clanker-${process.pid}-${Date.now()}-${path.basename(wav, '.wav')}${ext}`);
+    const out = path.join(os.tmpdir(), `clanker-${process.pid}-${randomUUID()}${ext}`);
     const fail = () => { fs.rm(out, { force: true }, () => {}); resolve(original); };
     let child;
     try {
-      child = spawnImpl(ffmpeg, ['-y', '-loglevel', 'error', '-stats', '-i', wav, '-af', SILENCE_FILTER, '-ar', '16000', '-ac', '1', ...codecArgs, out], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
+      const trimArgs = Number.isFinite(speechEnd)
+        ? ['-t', (speechEnd + SPEECH_TAIL_PAD_SECONDS).toFixed(3)]
+        : ['-af', tailOnly ? TAIL_FILTER : SILENCE_FILTER];
+      child = spawnImpl(ffmpeg, ['-y', '-loglevel', 'error', '-stats', '-i', wav, ...trimArgs, '-ar', '16000', '-ac', '1', ...codecArgs, out], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
     } catch { return fail(); }
     let report = '';
     child.stderr?.on('data', (chunk) => { report = (report + chunk.toString('utf8')).slice(-1000); });
@@ -161,7 +174,7 @@ function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRI
       if (code !== 0 || !size) return fail();
       const times = [...report.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
       const last = times[times.length - 1]; // the report's last line is the length that came out; no report means "unknown", which is sent as audio
-      if (last && Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]) < SILENT_SECONDS) { fs.rm(out, { force: true }, () => {}); resolve({ silent: true }); return; }
+      if (!Number.isFinite(speechEnd) && last && Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]) < (tailOnly ? 0.02 : SILENT_SECONDS)) { fs.rm(out, { force: true }, () => {}); resolve({ silent: true }); return; }
       resolve({ file: out, temp: true });
     });
   });
@@ -170,9 +183,16 @@ function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRI
 /** Wraps a `transcribe(file)` so each part is silence-trimmed first; a part that is only silence costs no request. */
 function withSilenceTrim(transcribe, options = {}) {
   return async (wav, signal) => {
-    const trimmed = await trimSilence(wav, { ...options, signal });
+    signal?.throwIfAborted();
+    let end = null;
+    if (options.detectSpeechEnd) {
+      try { end = await options.detectSpeechEnd(wav, signal); }
+      catch { signal?.throwIfAborted(); /* Use the quiet-tail fallback when the detector fails. */ }
+    }
+    if (end === 0) return '';
+    const trimmed = await trimSilence(wav, { ...options, signal, ...(Number.isFinite(end) ? { speechEnd: end } : {}) });
     if (trimmed.silent) return '';
-    try { signal?.throwIfAborted(); return await transcribe(trimmed.file, signal); } finally { if (trimmed.temp) fs.rm(trimmed.file, { force: true }, () => {}); }
+    try { signal?.throwIfAborted(); return await transcribe(trimmed.file, signal); } finally { if (trimmed.temp) await fs.promises.rm(trimmed.file, { force: true }).catch(() => {}); }
   };
 }
 
@@ -189,12 +209,13 @@ const CLEAN_CONCURRENCY = 2;
  * kept as its raw text. The audio and each part's raw text are on disk the whole time.
  * @param {object} options
  * @param {(file: string) => Promise<string>} options.transcribe speech to text for one audio file
- * @param {(text: string, info: { number: number, multi: boolean }) => Promise<string>} options.clean cleans one chunk of text (`multi`: it is one of several)
+ * @param {(text: string, info: { number: number, multi: boolean }) => Promise<string | { cleanedText: string, title: string }>} options.clean cleans one chunk of text (`multi`: it is one of several)
  * @param {(text: string) => string[]} options.split cuts text into chunks; all but the last never change as text is added
  */
 class DictationPipeline {
   constructor(dir, { transcribe, clean, split, delays = DEFAULT_RETRY_DELAYS_MS, cleanDelays = CLEAN_DELAYS_MS, segmentSeconds = SEGMENT_SECONDS, pollMs = 3000, now = Date.now } = {}) {
     Object.assign(this, { dir, transcribe, clean, split, delays, cleanDelays, segmentSeconds, pollMs, now });
+    this.title = null; // Only a single, complete chunk can supply the recording title.
     this.cleaned = new Map(); // chunk text -> cleaned text; only successes, so a failure is tried again at the end
     this.queue = Promise.resolve();
     this.timer = null;
@@ -255,7 +276,12 @@ class DictationPipeline {
     for (let attempt = 0; ; attempt++) {
       const { signal } = this.controller;
       signal.throwIfAborted();
-      try { return String(await this.clean(chunk, info, signal)).trim() || chunk; } catch (error) {
+      try {
+        const cleaned = await this.clean(chunk, info, signal);
+        if (typeof cleaned === 'string') return cleaned.trim() || chunk;
+        if (!info.multi && cleaned.title) this.title = { chunk, text: cleaned.title };
+        return cleaned.cleanedText.trim() || chunk;
+      } catch (error) {
         signal.throwIfAborted();
         this.lastCleanError = error?.message || String(error);
         if (attempt >= delays.length || (!budgetError(this.lastCleanError) && attempt >= 1)) break; // a real outage is not waited out minute after minute
@@ -278,7 +304,7 @@ class DictationPipeline {
     const failedChunks = chunks.filter((chunk) => !this.cleaned.has(chunk)).length;
     const cleaned = chunks.map((chunk) => this.cleaned.get(chunk) ?? chunk).join('\n\n');
     updateMeta(this.dir, { finishMs: this.now() - startedAt, chunks: chunks.length, cleanFailedChunks: failedChunks, lastCleanError: failedChunks ? this.lastCleanError : '' });
-    return { ...result, cleaned, chunks: chunks.length, cleanFailed: failedChunks, lastCleanError: this.lastCleanError };
+    return { ...result, cleaned, ...(chunks.length === 1 && this.title?.chunk === chunks[0] ? { title: this.title.text } : {}), chunks: chunks.length, cleanFailed: failedChunks, lastCleanError: this.lastCleanError };
   }
 
   /** Esc: the recording is thrown away, so stop working on it. */
@@ -336,4 +362,5 @@ function sweepVoiceArchive(root, { now = Date.now(), retentionMs = RETENTION_MS 
   return removed;
 }
 
-module.exports = { RETENTION_MS, DictationPipeline, trimSilence, withSilenceTrim, newRecordingDir, readMeta, updateMeta, segmentFiles, transcribeRecording, finishRecording, listRecordings, sweepVoiceArchive };
+module.exports = {
+  clearSilentSegments, RETENTION_MS, DictationPipeline, trimSilence, withSilenceTrim, newRecordingDir, readMeta, updateMeta, segmentFiles, transcribeRecording, finishRecording, listRecordings, sweepVoiceArchive };

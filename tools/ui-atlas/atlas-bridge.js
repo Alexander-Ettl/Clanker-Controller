@@ -1,11 +1,12 @@
-// Local-only bridge injected by scripts/ui-atlas.mjs into /real-ui/ so the real v0.2
-// extension UI can jump directly into any screen/overlay state for side-by-side comparison.
+// Local-only bridge injected by scripts/ui-atlas.mjs into /real-ui/ so the real
+// extension UI can jump directly into any screen or overlay state.
 // Never bundled into the public proposal deck.
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
   if (!params.has('state')) return;
   let activeState = params.get('state') || 'active';
+  let dictationSampleTimer;
 
   const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
   const connected = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };
@@ -58,6 +59,20 @@
     const origPost = api.postMessage.bind(api);
     api.postMessage = (m) => {
       if (!m || typeof m !== 'object') return origPost(m);
+      if (activeState === 'voice-reduced' && ['micToggle', 'micCancel'].includes(m.type)) {
+        const recording = Boolean(dictationSampleTimer);
+        clearInterval(dictationSampleTimer);
+        dictationSampleTimer = null;
+        if (m.type === 'micCancel') post({ type: 'micState', state: 'idle' });
+        else if (recording) {
+          post({ type: 'micState', state: 'processing' });
+          dictationSampleTimer = setTimeout(() => {
+            dictationSampleTimer = null;
+            post({ type: 'micState', state: 'idle' });
+          }, 1500);
+        } else applyState('voice-reduced');
+        return;
+      }
       if (m.type === 'previewFile') {
         const p = String(m.path || '');
         const base = p.split(/[\\/]/).pop() || p;
@@ -268,6 +283,8 @@
   }
 
   function applyState(stateName) {
+    clearInterval(dictationSampleTimer);
+    dictationSampleTimer = null;
     activeState = stateName || 'active';
     closeOverlays();
 
@@ -554,6 +571,15 @@
     if (activeState === 'settings-models') {
       sendConnections();
       post({ type: 'openSettings', tab: 'models' });
+      return;
+    }
+
+    if (activeState === 'voice-reduced') {
+      post({ type: 'reducedEffects', enabled: true });
+      post({ type: 'micState', state: 'recording' });
+      const sample = () => post({ type: 'micVolume', level: 0.65 });
+      sample();
+      dictationSampleTimer = setInterval(sample, 400);
       return;
     }
 

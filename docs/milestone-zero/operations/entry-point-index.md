@@ -6,40 +6,40 @@ Use this index to find the workflow behind an extension command or setting. The 
 
 | Owning workflow | Editor command IDs |
 | --- | --- |
-| [Composer and editor input](../chat/composer-and-editor-input.md) | `aiChatPanel.open`, `aiChatPanel.newChatWindow`, `aiChatPanel.addToChat`, `aiChatPanel.addSelectionToChat`, `aiChatPanel.fixDiagnostic`, `aiChatPanel.sendTerminalToChat`, `aiChatPanel.reviewGitDiff` |
-| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects` |
+| [Composer and editor input](../chat/composer-and-editor-input.md) | `aiChatPanel.open`, `aiChatPanel.newChatWindow`, `aiChatPanel.addToChat`, `aiChatPanel.addSelectionToChat`, `aiChatPanel.fixDiagnostic`, `aiChatPanel.sendTerminalToChat`, `aiChatPanel.reviewGitDiff`, `aiChatPanel.sendFeedback` |
+| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects` |
 | [Atlas Compare pairing](../integrations/remote-and-editor-bridges.md#live-atlas-pairing) | `aiChatPanel.connectCompare` |
 | [CLI connections](../providers/connections-and-usage.md) | `aiChatPanel.switchGeminiAccount`, `aiChatPanel.switchProviderAccount` |
 | [Native provider sessions](../providers/turns-and-handoffs.md) | `aiChatPanel.focusClaude`, `aiChatPanel.focusCodex`, `aiChatPanel.focusGemini`, `aiChatPanel.focusOpus` |
 | [Scheduled prompts](../scheduling/queued-and-repeating-prompts.md) | `aiChatPanel.headlessRunner` |
-| [Dictation](../voice/dictation-and-recovery.md) | `aiChatPanel.toggleMic`, `aiChatPanel.dictateToggle`, `aiChatPanel.recoverVoiceRecording`, `aiChatPanel.openVoiceRecordings` |
+| [Dictation](../voice/dictation-and-recovery.md) | `aiChatPanel.toggleMic`, `aiChatPanel.dictateToggle`, `aiChatPanel.recoverVoiceRecording`, `aiChatPanel.openVoiceRecordings`, `aiChatPanel.installVoiceSpeechDetection` |
 | [Investigations](investigations.md) | `aiChatPanel.investigationsManage`, `aiChatPanel.investigationsOvernight`, `aiChatPanel.investigationsStop`, `aiChatPanel.investigationsResults` |
 | [Logs and diagnostics](../safety/permissions-and-turn-undo.md) | `aiChatPanel.showLogs`, `aiChatPanel.showLogOutput` |
 | [Remote and editor bridges](../integrations/remote-and-editor-bridges.md) | `aiChatPanel.configureTelegram`, `aiChatPanel.startTunnel`, `aiChatPanel.stopTunnel`, `aiChatPanel.injectPrompt`, `aiChatPanel.routePrompt`, `aiChatPanel.summarize`, `aiChatPanel.runNextBatchInCleanSession` |
 
-[Manifest commands](../../../ai-chat-panel/package.json#L60-L204) · [Menus and keybindings](../../../ai-chat-panel/package.json#L205-L272)
+[Manifest commands](../../../ai-chat-panel/package.json#L61-L209) · [Menus and keybindings](../../../ai-chat-panel/package.json#L210-L277)
 
 ## Contributed settings
 
 ### Chat, rail and history settings
 
-- [Composer and navigation](../chat/composer-and-editor-input.md) owns `aiChatPanel.appearance`, `aiChatPanel.timeFormat`, `aiChatPanel.detailLevel`, `aiChatPanel.openFailedToolCards`, `aiChatPanel.railProjects`, `aiChatPanel.railChats` and `aiChatPanel.confirmExternalLinks`.
-- [History](../chat/history-and-recovery.md) owns `aiChatPanel.chatNames`, `aiChatPanel.chatFolders` and `aiChatPanel.workContextIcons`.
+- [Composer and navigation](../chat/composer-and-editor-input.md) owns `aiChatPanel.reducedEffects`, `aiChatPanel.glassRendering`, `aiChatPanel.timeFormat`, `aiChatPanel.detailLevel`, `aiChatPanel.openFailedToolCards`, `aiChatPanel.suggestActiveFile`, `aiChatPanel.sidebarControls`, `aiChatPanel.railProjects`, `aiChatPanel.railChats`, `aiChatPanel.cadUpAxis`, `aiChatPanel.openChatOnStartup`, `aiChatPanel.enableEditorShortcuts` and `aiChatPanel.confirmExternalLinks`.
+- [History](../chat/history-and-recovery.md) owns `aiChatPanel.chatNames`, `aiChatPanel.chatFolders`, `aiChatPanel.workContextIcons`, `aiChatPanel.promptReactions` and `aiChatPanel.continueAfterCrash`.
 
 ### Models, permissions and usage settings
 
-- [Provider turns](../providers/turns-and-handoffs.md) owns `aiChatPanel.models`, `aiChatPanel.systemPromptEnabled` and `aiChatPanel.systemPrompt`.
+- [Provider turns](../providers/turns-and-handoffs.md) owns `aiChatPanel.models`, `aiChatPanel.systemPromptEnabled`, `aiChatPanel.systemPrompt`, `aiChatPanel.decisionBackend`, `aiChatPanel.localDecisionModel`, `aiChatPanel.localTextModel`, `aiChatPanel.groqTextModel` and `aiChatPanel.autoSkillMatch`.
 - [Permissions and verification](../safety/permissions-and-turn-undo.md) owns `aiChatPanel.permissionMode`, `aiChatPanel.verifyCommand`, `aiChatPanel.architectModel` and `aiChatPanel.editorModel`.
 - [CLI connections and usage](../providers/connections-and-usage.md) owns `aiChatPanel.antigravityRing`, `aiChatPanel.resetNotifications`, `aiChatPanel.livePrices`, `aiChatPanel.showStatusBar` and `aiChatPanel.sessionWarmup`.
-- [Scheduled prompts](../scheduling/queued-and-repeating-prompts.md) owns `aiChatPanel.autoContinueOnLimit`.
-- [Host services](host-and-background-services.md) owns `aiChatPanel.oomGuard`, `aiChatPanel.cliTelemetry`, `aiChatPanel.flagUnrenderedEvents`, `aiChatPanel.autoUpdateClis`, `aiChatPanel.autoUpdateApps`, `aiChatPanel.completionSound` and `aiChatPanel.droidSounds`.
+- [Scheduled prompts](../scheduling/queued-and-repeating-prompts.md) owns `aiChatPanel.autoContinueOnLimit` and `aiChatPanel.promptTitlePilot`.
+- [Host services](host-and-background-services.md) owns `aiChatPanel.oomGuard`, `aiChatPanel.maxRamPercent`, `aiChatPanel.mediaVolume`, `aiChatPanel.syncWorkspaceFolders`, `aiChatPanel.cliTelemetry`, `aiChatPanel.flagUnrenderedEvents`, `aiChatPanel.autoUpdateClis`, `aiChatPanel.autoUpdateApps`, `aiChatPanel.completionSound` and `aiChatPanel.droidSounds`.
 
 ### Voice and investigation settings
 
 - [Dictation](../voice/dictation-and-recovery.md) owns `aiChatPanel.voiceAutoStopSeconds`, `aiChatPanel.voiceHotkey`, `aiChatPanel.voiceHotkeyMode`, `aiChatPanel.voiceSounds`, `aiChatPanel.voicePauseMedia`, `aiChatPanel.voiceMicDevice`, `aiChatPanel.voiceProvider`, `aiChatPanel.voiceGroqModel`, `aiChatPanel.voiceLocalModel` and `aiChatPanel.voiceDictionaryAutoScan`.
 - [Investigations](investigations.md) owns `aiChatPanel.investigationsMaxParallel`, `aiChatPanel.investigationsMaxAgents`, `aiChatPanel.investigationsModels`, `aiChatPanel.investigationsVisualAgent`, `aiChatPanel.investigationsBackendAgent`, `aiChatPanel.complianceScout` and `aiChatPanel.complianceRedact`.
 
-[Chat, scheduling and maintenance settings](../../../ai-chat-panel/package.json#L273-L435) · [Loops, voice and model settings](../../../ai-chat-panel/package.json#L436-L548)
+[Chat, scheduling and maintenance settings](../../../ai-chat-panel/package.json#L278-L452) · [Loops, voice and model settings](../../../ai-chat-panel/package.json#L453-L565)
 
 ## Runtime entry points
 
@@ -55,6 +55,6 @@ Use this index to find the workflow behind an extension command or setting. The 
 | Visor capability commands, raw terminal focus and batch reset, Telegram, optional tunnel, detached jobs, standalone voice and usage status bar | [Bridges](../integrations/remote-and-editor-bridges.md), [provider sessions](../providers/turns-and-handoffs.md), [dictation](../voice/dictation-and-recovery.md), [connections](../providers/connections-and-usage.md). |
 | Registry and chat store, worktree binding, scheduler state, archives, reports and restart | [Projects](../chat/projects-and-worktrees.md), [chat recovery](../chat/history-and-recovery.md), [scheduler](../scheduling/queued-and-repeating-prompts.md), [dictation](../voice/dictation-and-recovery.md), [investigations](investigations.md). |
 
-[Webview registration](../../../ai-chat-panel/extension.js#L6350-L6374) · [Send, stop and answer dispatch](../../../ai-chat-panel/extension.js#L2003-L2047) · [Launcher entry points](../../../ai-chat-panel/extension.js#L4888-L4911) · [Background settings publication](../../../ai-chat-panel/extension.js#L6155-L6168)
+[Webview registration](../../../ai-chat-panel/extension.js#L6672-L6696) · [Send, stop and answer dispatch](../../../ai-chat-panel/extension.js#L2129-L2184) · [Launcher entry points](../../../ai-chat-panel/extension.js#L5130-L5153) · [Background settings publication](../../../ai-chat-panel/extension.js#L6477-L6490)
 
-The runtime entries include unreleased working-tree features. [Clanker slash command catalog](../../../ai-chat-panel/lib/slash-commands.js#L278-L296) · [Host-only registrations](../../../ai-chat-panel/extension.js#L6464-L6466) · [Bridge registrations](../../../ai-chat-panel/extension.js#L6555-L6581) · [Atlas and dashboard scripts](../../../package.json#L23-L24)
+The runtime entries cover every registered command, setting and slash command. [Clanker slash command catalog](../../../ai-chat-panel/lib/slash-commands.js#L278-L295) · [Host-only registrations](../../../ai-chat-panel/extension.js#L6786-L6788) · [Bridge registrations](../../../ai-chat-panel/extension.js#L6877-L6903) · [Atlas and dashboard scripts](../../../package.json#L23-L24)

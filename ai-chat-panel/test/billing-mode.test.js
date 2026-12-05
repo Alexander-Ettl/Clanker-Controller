@@ -10,9 +10,9 @@ const files = (map) => (file) => map[path.relative(home, file).split(path.sep).j
 const opts = (map, env = {}) => ({ env, home, readFile: files(map) });
 
 test('Claude counts as a subscription only when it is signed in with an account and no API key is configured', () => {
-  const signedIn = { '.claude/.credentials.json': { claudeAiOauth: { accessToken: 'x' } } };
+  const signedIn = { '.claude.json': { oauthAccount: {} } };
   assert.equal(subscriptionBilled('claude', opts(signedIn)), true);
-  assert.equal(subscriptionBilled('claude', opts({ '.claude/.claude.json': { oauthAccount: {} } })), true);
+  assert.equal(subscriptionBilled('claude', opts({ '.claude/.credentials.json': { claudeAiOauth: {} } })), false, 'does not use stored credentials to detect billing');
   assert.equal(subscriptionBilled('claude', opts({})), false, 'no sign-in seen: not assumed');
   assert.equal(subscriptionBilled('claude', opts(signedIn, { ANTHROPIC_API_KEY: 'sk-x' })), false);
   assert.equal(subscriptionBilled('claude', opts(signedIn, { CLAUDE_CODE_USE_BEDROCK: '1' })), false);

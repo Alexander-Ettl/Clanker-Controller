@@ -196,7 +196,7 @@
     const handHour = root.querySelector('.clanker-hand-hour');
     const abort = new AbortController();
     const timers = new Set();
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const reduced = window.ClankerEffects?.motion ?? matchMedia('(prefers-reduced-motion: reduce)');
     const pose = { ...REST }, vel = {}, layers = new Map(), look = { x: 0, y: 0, active: false };
     let alive = true, visible = true, frame = 0, keys = 0, listening = false, hover = false, armed = false;
     let mode = 'idle', nudge = 0, lastTick = 0, reacting = false, handSteps = 0, blinkAt = -1, clock = 0, last = 0, raf = 0;
@@ -208,7 +208,7 @@
       return timer;
     };
     const cancel = timer => { clearTimeout(timer); timers.delete(timer); };
-    const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: abort.signal });
+    const listen = (el, type, fn) => el?.addEventListener(type, fn, { signal: abort.signal });
 
     // Blink and shutter: rows drop out from the outside in; the last step squashes what is left into a thin line.
     function blinkPixels(eye, level) {
@@ -465,7 +465,7 @@
     });
     listen(reduced, 'change', kick);
     const detached = new MutationObserver(() => { if (!root.isConnected) dispose(); });
-    detached.observe(transcript, { childList: true });
+    if (transcript) detached.observe(transcript, { childList: true });
     function dispose() {
       alive = false;
       abort.abort();
@@ -481,6 +481,7 @@
     later(blink, 4200 + Math.random() * 1600);
     return {
       dispose,
+      react,
       launch() {
         if (!alive || !root.isConnected) { dispose(); root.remove(); return; }
         // The send-message sound and launch leap only play in a completely new chat where the Clanker controller is visible.

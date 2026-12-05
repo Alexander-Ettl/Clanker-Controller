@@ -4,6 +4,13 @@
 Single source of open work for Clanker Controller. Reviewed 2026-10-22 against the working tree and project docs. Status here distinguishes user requests from older research; it doesn't certify unfinished code as complete.
 
 - [x] Prepared the v0.2.3 release with provider account controls, settings backup and repair, composer updates, and richer attachment previews.
+- [x] Ship the contextual sidebar rail. Everyday actions are pinned, updates and other relevant shortcuts appear automatically, and users can customize the rail in Settings or More. [Webview verification](ai-chat-panel/test/sidebar-refresh.mjs)
+- [x] Keep the compact project tree when widening the sidebar. Reveal project and chat names continuously beside the right-aligned spine. [Resize verification](ai-chat-panel/test/rail-resize.mjs)
+- [x] Show memory alerts, reconnect progress, and other passive transcript notices inline with distinct icons. [Transcript notice fixture](ai-chat-panel/test/ui-tester/scenarios.mjs)
+- [x] Show the active tool and its elapsed time while its step is folded, including at Detail 3 and below. [Running command fixture](ai-chat-panel/test/ui-tester/scenarios.mjs)
+- [x] Keep quota-blocked prompts on a countdown when the saved reset expires and the provider reports a later reset. [Queue reset verification](ai-chat-panel/test/queue-reset.mjs)
+- [x] Review PDFs, Word documents, and plain text as annotated PDF copies. Pin comments to document content, image pixels, and CAD model coordinates for chat handoff. [Preview verification](ai-chat-panel/test/preview-review-ui.mjs)
+- [x] Suggest attaching the file currently open in VS Code as a click-to-attach ghost chip above the composer, hidden when no file is open or already attached, with a **Suggest open file** (`aiChatPanel.suggestActiveFile`) setting in Settings > Chats & Sound. [Open-file suggestion verification](ai-chat-panel/test/suggest-active-file-ui.mjs)
 
 ## How to answer "What's left?"
 
@@ -11,8 +18,17 @@ Read this file after the root [README](README.md). Summarize **Interrupted**, **
 
 ## Ready
 
+### LEGAL-01 · Provider terms and German/EU V1 release review
+
+- [x] Remove direct Claude OAuth quota polling from both extensions and remove Claude subscription-token support from new Google Cloud warm-up deployments. Document cleanup for previously deployed jobs.
+- [x] Limit Groq chat naming to the explicit Groq setting and describe the transfer in Settings.
+- [ ] Resolve the provider and privacy release gates in the [December 3 review](docs/legal-launch-review.md), starting with private quota interfaces, community accounts, and the Codex cloud experiment.
+- [x] Verify MPL license and repository metadata in all three v0.2.6 release archives and confirm that the website legal pages resolve. Add the self-hosted font licenses to the site source.
+- [ ] Finish the third-party asset inventory, confirm publisher/controller and contact details, and review the app privacy notice and checkout against the deployment as shipped.
+
 ### M0-01 · Milestone Zero behavior wiki
 
+- [x] 2026-12-05: Brought the wiki and the Atlas to 0.3. The Atlas shows one frame (the chat renderer, rebuilt from `ai-chat-panel/media` on every start) and one style guide; the Today/Target split, the v0.3 mockup views and `v03-views.html` are gone, and the bridge and component page lost their `v02` names. The wiki drops the dated change tables and "unreleased" wording, uses the current Settings tabs (Accounts, Auto-Routing, Usage & Limits, Safety & Privacy and so on), and gains chapters for the step hover card, open-file suggestion, document review, Send feedback, video playback and prompt reactions. Evidence links were moved to the current source lines; `atlas-stories.mjs` and `atlas-wiki.mjs` were rewritten for the single frame, and the Compare matrix has 36 rows. [Field guide](docs/milestone-zero/README.md) · [Atlas chapter](docs/milestone-zero/atlas/screens-and-walkthroughs.md)
 - [x] Markdown-to-Atlas framework and [first verified workflow](docs/milestone-zero/scheduling/editor-handoff.md).
 - [x] 2026-11-28: Verified the local [0.2.1 working-tree capability baseline and Atlas overview](docs/milestone-zero/README.md), including the [entry-point inventory](docs/milestone-zero/operations/entry-point-index.md), headless interaction coverage and a temporary dashboard build.
 - [x] 2026-11-28: Added [offline evidence](docs/milestone-zero/README.md#evidence-limits) for account switches and missing sessions, late drops after navigation, and editor handoff acknowledgement failure. Fixed Codex thread rollover and late mention delivery.
@@ -23,7 +39,7 @@ Read this file after the root [README](README.md). Summarize **Interrupted**, **
 - [x] 2026-11-28: [URI drop and clipboard batches](docs/milestone-zero/chat/composer-and-editor-input.md#sending-while-files-are-being-dropped) now block send and queue until staging finishes. Verified mixed items, failure, timeout and chat switching.
 - [x] 2026-11-29: Updated the [Atlas field guide](docs/milestone-zero/README.md#november-29-local-changes) for current working-tree behavior, including chat detail, attachments, shared Groq sign-in and Auto benchmark refresh.
 - [x] Refreshed the [interactive Atlas](docs/milestone-zero/atlas/screens-and-walkthroughs.md) with current chat examples, workflow links and a Today/Target switch for narrow screens.
-- [ ] Reconcile at the accepted v0.3 daily-driver revision and collect the [live evidence](docs/milestone-zero/README.md#live-evidence), including the four-provider recordings and Android Studio JCEF gate.
+- [ ] Reconcile at the accepted daily-driver revision and collect the [live evidence](docs/milestone-zero/README.md#live-evidence), including the four-provider recordings and Android Studio JCEF gate.
 
 
 ### CONTEXT-01 Â· Recent chat work-context icons (free only)
@@ -55,6 +71,7 @@ An outside reviewer sent a six-pillar roadmap (cross-platform, ACP adapters, wor
 
 The review called Clanker Windows-only, said rolling back a turn "needs manual Git" and called provider handling "stdout scraping". All three are wrong today, so our own pages undersell the product. `site/public/index.html` still lists "Linux and macOS are untested" (Linux is verified on Ubuntu 24.04, see the README Platform paragraph, which sits below the fold). The README never mentions undo turn, auto-verify, `/architect`, per-turn reply cost, the Agents sheet or the cross-vendor `clanker-load-agent` bridge.
 
+- [x] 2026-12-05: hover card on steps. A second on a closed step floats its opened view (code, terminal, diff, pictures, players) instead of the plain tooltip; the next row switches after ~180 ms (`test/tool-hover-ui.mjs`). Not yet on thought folds or the step strip.
 - [x] 2026-11-25: inventory written as [docs/capabilities.md](docs/capabilities.md) from the command list, settings, slash commands and `lib/` (the single source the README and site copy from).
 - [x] 2026-11-25: site platform line, README platform paragraph and four Windows-only setting descriptions in `ai-chat-panel/package.json` fixed (Windows, Ubuntu 24.04 and Kubuntu verified; macOS untested; only the system-wide hotkey is Windows-only). The Marketplace page text comes from the README at the next release. Not deployed: the site change goes live with `site/deploy.sh`.
 - [x] 2026-11-25: "What it already does" added to the README, grouped as listed, linking to docs/capabilities.md.
@@ -106,13 +123,17 @@ Gemini's headless stream says a tool step started and ended, nothing more, so it
 
 ### THOUGHT-01 · Thought process cards (2026-11-25)
 
-- [x] Thoughts open from the first word and render as gray text under a brain icon in Clanker and Halo. Live text aligns with the reply. Tool calls leave the current thought open, and `update_steps` checklists stay open until a newer checklist arrives. Completed tools between thoughts and checklists bundle into `N steps` rows. When a reply arrives or the turn finishes, thoughts and tool steps collapse into summaries while the latest checklist stays visible. Covered by `test/thought-cards.mjs` and the `gemini-thought-bundling` and `gemini-update-steps` UI scenarios.
+- [x] Thoughts open from the first word and render as gray text under a brain icon in Clanker. Live text aligns with the reply. Tool calls leave the current thought open, and `update_steps` checklists stay open until a newer checklist arrives. Completed tools between thoughts and checklists bundle into `N steps` rows. When a reply arrives or the turn finishes, thoughts and tool steps collapse into summaries while the latest checklist stays visible. Covered by `test/thought-cards.mjs` and the `gemini-thought-bundling` and `gemini-update-steps` UI scenarios.
 - [ ] Thoughts are shown live only: they are not saved with the chat, so after a reload they are gone. Saving them means a new message role that every consumer of the history (briefings, undo indices, paging, export) has to skip or show; not started.
 
 ### TOOLS-01 · Failed tool steps stay folded (2026-11-25)
 
 - [x] Codex web cards show queries and page URLs supplied at completion, retain them in chat history, and list batched queries when expanded.
 - [x] A failed tool step no longer opens by itself; its row still turns red and says Failed, and one click shows the error. Setting `aiChatPanel.openFailedToolCards` (default off), switch "Open failed steps" in Chat Settings > General, applied live to open windows. `test/failed-tool-cards.mjs`.
+
+### REACT-01 · Agent emoji reactions on prompts (2026-12-04)
+
+- [x] Claude can react to a prompt with one emoji, shown as a tapback on the user bubble and saved on the message (`user.reaction`). Clanker gives interactive Claude runs a built-in one-tool MCP server (`lib/reaction-mcp.js`, `--mcp-config` plus `--allowedTools mcp__clanker__react`), and any tool ending in `__react`/`__add_reaction` becomes a `reaction` event instead of a tool row (`lib/stream-engine.js`). Setting `aiChatPanel.promptReactions` (on by default). Covered by `reaction-mcp.test.js` and `prompt-reaction-ui.mjs`. Open: not yet run against the live Claude CLI (how often Claude chooses to react is up to the model); Codex, Antigravity and Copilot have no reaction tool yet.
 
 ### MODELS-01 · Shared system prompt toggle & skills overview (2026-11-27)
 
@@ -125,10 +146,10 @@ Gemini's headless stream says a tool step started and ended, nothing more, so it
 
 ### FIND-01 · Search within a chat (2026-11-26)
 
-- [x] PDF-style Find in chat (`Ctrl+F` / `F3`, or the Search button in Clanker's sidebar rail, Clanker's editor topbar, and Halo's header): `lib/chat-find.js`, `media/chat-find.js`, `lib/chat-history.js`, `extension.js`, `media/main.js`, `media/style.css`, `media/halo.css`, `media/halo.js`.
+- [x] PDF-style Find in chat (`Ctrl+F` / `F3`, or the Search button in Clanker's sidebar rail, and Clanker's editor topbar): `lib/chat-find.js`, `media/chat-find.js`, `lib/chat-history.js`, `extension.js`, `media/main.js`, `media/style.css`.
 - [x] Typing matches loaded turns immediately while the host scans the full stored chat (cached normalised plain text per message, skipping hidden compaction turns). Matches paint via the CSS Custom Highlight API only within one viewport of the visible area so no messages re-render.
 - [x] Jumping to a match in unloaded history fetches only a small turn window around the target (`historyWindow`) instead of loading the entire stretch, leaving any skipped range as a lazy `.history-gap` divider that loads a page on click or scroll (forward or backward via `historyPageForward`/`historyPage`). Measured on the 2,918-record (88-turn) chat: jumping to turn 0 dropped from 8,485 KB / 88 rendered turns / 43 MB heap to 219 KB / 8 rendered turns / 13 MB heap, with 0.6 ms median synchronous stepping.
-- [x] Verified with `test/chat-find.test.js` (5/5), `test/chat-find.mjs` (both Clanker and Halo, including header-clearance and gap-splitting checks), `test/popout-header.mjs`, `npm run check`, `npm test` (994/997 pass, 2 skipped, 1 pre-existing `auto-router` failure), and visual inspection in Clanker (sidebar dark, editor light) and Halo (dark, light). Not yet seen in the live IDE: reload the window to load the extension-host handler.
+- [x] Verified with `test/chat-find.test.js` (5/5), `test/chat-find.mjs` (including header-clearance and gap-splitting checks), `test/popout-header.mjs`, `npm run check`, `npm test` (994/997 pass, 2 skipped, 1 pre-existing `auto-router` failure), and visual inspection in Clanker (sidebar dark, editor light). Not yet seen in the live IDE: reload the window to load the extension-host handler.
 
 ### MEM-01 · Keep VS Code alive when memory runs out (2026-11-26)
 
@@ -136,15 +157,12 @@ On 2026-11-26 at 01:08 RAM and the 512 MB swap ran out; the kernel OOM-killed VS
 
 - [x] `lib/oom-guard.js`, on by default (`aiChatPanel.oomGuard`), Linux only, no root: writes `OOMPolicy=continue` drop-ins for `app-code-*.scope` and `app-code@*.service` (plus the editor's own unit when it was started another way, under `$XDG_RUNTIME_DIR`); puts VS Code and the CLIs at the lowest `oom_score_adj` the user may set (100 here) and language servers at 500 so they go first inside VS Code; while prompts run, wait or are scheduled, raises launched desktop apps (`app.slice/app-*`: ChatGPT, Bitwarden, browsers; never Plasma, terminals, editors or user services) to 1000 and restores them afterwards. Idle warm agy sessions close when memory is short (`StreamEngine.releaseIdleWarm`), and a queued or scheduled prompt waits up to 10 minutes while less than max(700 MB, 5% of RAM) is available. Verified: a matching test scope whose allocator the kernel OOM-killed kept its other process running; under the default policy the scope failed with `oom-kill`. The drop-ins are live on this machine and the running VS Code scope reports `OOMPolicy=continue`. `test/oom-guard.test.js`, `agy-wrapper.test.js`.
 - [ ] Not root-free, so not done: more swap or zram (the 512 MB swapfile filled), and earlyoom with `--avoid` for VS Code, which would act before the kernel does. The kernel can still pick VS Code when nothing else is left to free.
-- [ ] Pylance takes about 3.5 GB: the workspace has 27 folders (17 on the Nextcloud rclone mount) and Pylance runs one analysis per folder. Suggested user settings, not applied: `python.analysis.languageServerMode: "light"`, `python.analysis.indexing: false`, or Python features only in the folders that need them.
+- [ ] Pylance remains a large resident process in the 28-folder workspace. Disabled workspace indexing on 2026-12-04. Measure a fresh editor session to establish the savings.
+- [x] Work-context startup skips opening recent chats with a saved icon. Use their summary metadata so a closed chat does not retain its full history for an icon it already has.
 
 ### UI-MIN-01 · Minimal appearance mode (2026-11-25)
 
-- [x] Three static directions for a second, minimal appearance: Quiet (ChatGPT-like), Halo (Gemini-like) and Ledger (typographic). Each has 7 states and is rendered in 7 VS Code themes including both high-contrast ones, at 320, 420 and 900 px: [proposal](docs/plans/minimal-appearance/README.md), [gallery](docs/plans/minimal-appearance/index.html). `render.mjs` measured no sideways overflow, no page errors and a minimum text contrast of 4.57:1. Static only; nothing is wired to the extension.
-- [x] 2026-11-25: you picked **Halo**, now built as a second look: `aiChatPanel.appearance` (`clanker` default, `halo`), Settings > General > Look, applied live to open chats. `media/halo.css` (every rule under `body.ui-halo`, colours only from the theme-palette tokens) and `media/halo.js` (a header with Chats, New chat and a More menu that drives the existing hidden buttons: Open in editor, Scheduled prompts, Schedule next message, Loops, Update CLIs, Settings; a dot on More when one of them needs a look). Main.js gained two hooks only: `body.is-turn-busy` and the greeting markup (hidden in Clanker). The liquid-glass island is kept and follows the rounder composer. Covered by the `halo-*` UI scenarios (live switch both ways, menu contents and keyboard, header actions, flat steps, the working halo, the Look picker); the whole matrix can run in Halo with `CLANKER_UI_APPEARANCE=halo` (docs/ui-tester.md).
-- [x] 2026-11-26 verification. Clanker look: every UI scenario compared with a baseline recorded from the code before Halo; the only change is the new Look row in Settings > General (which also moves the rows under it). Every other difference also varied run to run on the old code (countdowns, animation timing) or failed there too (`chat-paged-history`, `message-expanded@900`, `queue-reset-wait`, the editor-tab `loops-*`, which click a Loops button the top bar keeps hidden, and `settings-search-jump`, which hangs the probe). Halo look: the whole matrix rendered with `CLANKER_UI_APPEARANCE=halo`; besides the scenarios that drive hidden rail controls (listed in docs/ui-tester.md), fixed: the editor tab slid the transcript 52px under the header, and the message dock overlapped the tailless bubble. `message-dock.mjs` now expects no fused outline in Halo and runs its other checks there. The More menu shows CLI update progress ("Updating 2 CLIs…", disabled while running). All 11 `halo-*` scenarios pass at 900/420/320 px. Harness: `openChat` now waits for the page to be interactive, which removed a lost-draft race in both looks.
-- [ ] In Halo the rail's usage rings, Project switcher and Recent list are not on screen: usage is in the model menu's per-provider groups, chats in Chats (Manage Chats). Watch whether a low-usage chip on the composer is wanted.
-- [ ] Not yet seen in the live IDE: reload the window, then Settings > General > Look > Halo.
+- [x] 2026-12-05: Halo, the second look built from the minimal-appearance mockups, is removed: `aiChatPanel.appearance`, the Settings > Appearance > Look row, `media/halo.css` and `halo.js`, the `halo-*` UI scenarios, the Halo mockup and its docs. Clanker is the only look. Quiet and Ledger stay static mockups in `docs/plans/minimal-appearance`.
 
 ### UI-05 · Overlap sweep, 2026-11-25
 
@@ -156,6 +174,7 @@ On 2026-11-26 at 01:08 RAM and the 512 MB swap ran out; the kernel OOM-killed VS
 
 - [x] Local Atlas Compare pairs with a chat to show its Composer catalog and stream. Fixed the empty worktree picker and added native Claude plugin/MCP inventory and management. [Usage and capability guide](docs/milestone-zero/providers/composer-capabilities.md).
 - [x] Chat attachment previews tile by aspect ratio alongside audio and CAD controls. Adjacent Markdown photos share a row across blank lines.
+- [x] Prefetch inline previews farther ahead in the transcript. Read image header dimensions before decoding and keep the visible loading frame stable when content arrives.
 - [x] Inline file references use muted blue text with their existing icons and keyboard support. Composer attachment and mention controls keep their distinct styling.
 
 - [x] Copilot's usage ring: the "Month" label ran into its bar and a stray "7d" row showed, because `.ring-row { display: grid }` beat the `hidden` attribute. Fixed (`.ring-row[hidden]`, a wider name column for Copilot); `test/rail-copilot.mjs` fails without the fix.
@@ -172,6 +191,7 @@ On 2026-11-26 at 01:08 RAM and the 512 MB swap ran out; the kernel OOM-killed VS
 
 ### RAIL-01 · Every usage ring "Not available" after a starved check (2026-11-25)
 
+- [x] A spent weekly allowance empties its own pool’s 5h sidebar ring and shows the weekly reset. Hover still shows the provider’s 5h reading. Weekly-only Antigravity pools appear as 7d.
 - [x] Antigravity keeps its last known sign-in when `agy models` fails without an explicit login error. Clanker retries the check.
 
 All four rings showed "Not available" at once on a machine with 412 MB free, a full 512 MB swap and a load of 31 (the kernel's OOM killer had already ended VS Code once, at 12:48, 3.5 GB). The CLI status checks (`claude auth status`, `agy models`, ...) have an 8 s timeout; when a starved machine could not answer in time the check read as "not signed in", and the next check was up to 30 minutes away.
@@ -238,6 +258,11 @@ Scheduled prompts and quota-reset continuations used to fire only while the IDE 
 **Done when:** with the IDE closed, a prompt scheduled for a quota reset runs on time, appears in the chat after reopening, and never runs twice. Test with fake CLIs, not real prompts. The first half is covered by the tests above; the live run is the open item.
 
 ### VOICE-01 · Dictation per chat, a working and configurable hotkey
+- [x] Keep local media paused until the microphone recorder closes so resumed playback cannot enter the dictation tail.
+- [x] Trim the tail of short and long dictations with local Silero or the quiet-audio fallback. Keep the recovered WAV and provide a raw transcription comparison script.
+- [x] Add an offline comparison of the existing tail trim, target-speaker verification, and VoxLock extraction. Keep the original audio as a baseline for recovery.
+- [ ] Compare Turbo and Large v3 on the same consented room recordings. Evaluate speaker filters on those recordings for background leakage, lost final words, missed speech, and latency before adding an opt-in F9 mode.
+
 
 Plan: [dictation focus, hotkey and desktop apps](docs/plans/dictation-focus-hotkey-and-desktop-apps.md). Researched 2026-11-25; the animation part is built, the hotkey part is not.
 
@@ -275,6 +300,7 @@ Built 2026-11-11 (see [agent-bridge](docs/agent-bridge.md)): `lib/clanker-agent.
 - [ ] Start a task from inside a Codex chat and check that its sandbox allows the background worker and the other CLIs' sign-in files; if not, decide between `run`-only for Codex and a broker in the extension.
 - [x] Running tasks already show in the chat's Agents sheet (`lib/bridge-agents.js` polls the job folders and keeps the turn open while one works). [ ] Still open: queue a "task finished: <path>" turn into the chat that started it when its turn has already ended.
 - [x] 2026-11-25: a signed-out or unusable CLI fails at once with the sidebar's text. The extension publishes each CLI's `CliAccounts.fault` into `~/.clanker/agent-bridge.json` (on every connection change and every 10 minutes); `start` reads it, ignores it when older than an hour, and ends the task as `failed` with the sign-in hint and no worker. Unit-tested; not yet seen live (reload the editor).
+- [x] Agents use recorded launch and completion times for bridge jobs and group launches that happened together, including Council reviews.
 - [x] Copilot is selectable through the Agents bridge in read and edit modes. Clanker's Copilot chats load the bundled skill across projects. Fixture tests cover terminal output, edits, MCP results, skills, usage and native subagents in the chat and Agents viewer. Live Copilot prompts remain untested.
 
 **Done when:** a Claude chat starts a Codex and an Antigravity task, sees both finish with tagged sources, and a deliberately signed-out CLI ends as `failed` with a hint, with no manual file hunting.
@@ -290,13 +316,33 @@ Done 2026-11-19 (uncommitted): `ai-chat-panel/media/icon.png` is now white on bl
 
 ### SHIP-01 · Open items from the ship-check before the public push (2026-11-29)
 
-- [ ] **Privacy blocker.** Local `main` commits `aa784cc..a6be46a` (ahead of `origin/main`) put `site-v1-proposal/` with a collaborator's personal e-mail (`eb678bb`) and private pitch-deck captures into history, plus the untracked `Clanker-Controller-v1-Proposal.pdf`. Keep them off any public remote, or clean the history, which needs separate authorization.
+- [ ] **Privacy blocker.** The commits containing a personal contact link and private proposal captures are reachable from public `origin/main`. The current proposal page’s contact link has been removed locally. Historical cleanup requires separate authorization. Review proposal assets before republishing.
 - [ ] **Secret scanner.** Two `sk-ant-a...` matches sit in the now-ignored `_work/` agent logs. Confirm whether they are fixtures or live keys, and rotate if live. `gitleaks` is not installed here; a custom redacted regex scan was used.
 - [ ] **Partial `ui-tester`.** The 80-scenario run was stopped after a timeout in `chat-paged-history` and an overlap/fade finding in `message-dock-hover`. Re-run after committing and stabilizing.
 - [ ] **Not exercised:** live VS Code / Antigravity extension-host reload, `npm run verify:bridge` (Visor), Windows CI.
 - [ ] **Optional, deck demos:** `real-ui/` differs from `media/` in 8 files (`chat-find.js`, `composer-features.js`, `launcher.js`, `main.js`, `settings.js`, `launcher.css`, `settings.css`, `style.css`).
 
+### GEMINI-API-01 · Spend the monthly Google API credit on Gemini 4 Neon (v1 candidate, 2026-12-04)
+
+Decision: build it for V1 as an opt-in, off by default, per Google account; nothing is built yet. Findings: the installed `agy` supports `modelProvider: "gemini"` plus `GEMINI_API_KEY` and then lists Gemini 4 Neon (Low to XHigh), and `agy --settings '<json>'` is per session, so no global file change is needed. Sources say the credit ($10/month) comes with Google AI Pro/Ultra (standalone Developer Program Premium is reported as retired), must be claimed in AI Studio against a billing account, and each grant is valid 12 months, so unused credit does not vanish monthly. Neon API price is $3 in / $0.15 cached / $15 out per million tokens (secondary sources, no free tier). Measured on 782 of your Neon turns at those prices: median $0.78, mean $1.14, p90 $2.50, so $10 buys about 13 median, 9 average or 4 heavy agentic prompts per account.
+
+- [ ] Confirm on one account that the credit is claimable and a prepaid or credit-backed billing account stops calls at zero (Cloud budgets only alert, they do not cap).
+- [ ] One live probe with a real key (user approves; under $0.50): does `agy` report usage and a key-mode turn at all, and what does a short Neon High turn cost against the ledger?
+- [ ] Settings: one key per Gemini account (secret storage, never in `settings.json`), a monthly cap per key (default $8 of the $10), a separate model entry "Gemini 4 Neon (API credit)". The key goes only into that turn's spawn env; never process-wide, so `billing-mode.js` keeps warm-up pings off.
+- [ ] Guards: a per-key month ledger priced by `api-cost.js`; warn at 70%; refuse new turns at the cap; stop the running turn when its own tokens push the key over the cap (a heavy turn costs up to ~$2.50, hence the reserve); Auto routing, schedules and queued prompts never use API-credit models unless the user allows it; on exhaustion fall back to the subscription model only after asking.
+- [ ] UI: remaining credit per account chip, and an "API value" row that separates credit spend from subscription value.
+
 ## Deferred
+
+### SKILLS-01 · Skills Browser redesign
+
+- [x] Build a [static Settings prototype](docs/prototypes/skills-browser.html) with the installed grid, Discover view, and import review.
+- [x] Ship the live Installed grid, skills.sh discovery and confirmed GitHub import with one shared copy linked to the five agent folders.
+- [x] Copy a public skill’s pinned share link from its review. Opening the link prefills the recipient’s Skills Browser and leaves review and installation to them.
+- [x] 2026-12-04: Discover shows installs, GitHub stars, a weekly trend line, last push, the Official mark and an Installed state on every card. It browses the all-time and trending rankings, and sorts by installs, stars, weekly growth, freshness, best match or name. It can also filter by minimum installs and official-only. Stars come from the GitHub API after the cards (cached 6 h; `GITHUB_TOKEN` lifts the 60/hour anonymous limit).
+- [ ] Add GitHub-backed project membership and an authenticated inbox with offline delivery. Add recipient-authorized private sources and revocable private file shares.
+- [ ] Verify when already-running provider sessions refresh newly installed skills, and expose import in the authenticated phone interface.
+- [ ] Keep skills current: versions are tracked by hand in `../dev-sync/skills/VERSIONS.md` (first pass 2026-12-05; `gflow` guide is 30 releases behind, `council` and `anti-ai-slop-writing` have diverged from upstream). Re-check monthly, and consider showing the installed vs. latest version on Skills Browser cards.
 
 ### Rough ideas from 2026-12-03
 
@@ -304,7 +350,8 @@ Done 2026-11-19 (uncommitted): `ai-chat-panel/media/icon.png` is now white on bl
 - [ ] Explore real-time collaboration beyond CliHub. Show collaborators such as Jonas in the sidebar with their avatars. Click an avatar to see what they're working on. Try dragging a skill or file onto their view to send it over Wi-Fi, with a prompt such as “Alex wants to send you a skill” and an option to accept or decline.
 - [ ] Review Jonas's new GitHub issue and record the next steps toward resolving it.
 - [ ] Restore a compact, static sidebar that stays visible without crowding or covering the main view. Keep one project-management button and decide whether it belongs at the top or on the right.
-- [ ] Make Clanker usable without a mouse. Explore a Shortcuts section in Settings where users can discover and rebind actions, and identify gaps in keyboard-only navigation.
+- [x] Add a searchable Keyboard shortcuts entry in Settings, keyboard navigation and actions for projects, chats and queued prompts, modal focus containment, touch queue actions and scrolling, and keyboard and pinch camera controls for CAD. Move Plan Mode to Alt+Shift+P so Shift+Tab can navigate backward.
+- [ ] Verify keyboard and touch on a physical hybrid device in the IDE. Audit the remaining precision workflows for keyboard alternatives, especially freehand markup and picking exact CAD points.
 
 Decided on 2026-11-24 after the outside review (see "2026-11-24 outside review" under Ready). These are not forgotten, just not now; don't re-propose them without new information.
 
@@ -352,14 +399,21 @@ Per-loop caps for wall-clock time, files touched and "stop on test regression", 
 
 ### SERVER-01 · Your own server: personal cloud & lid-closed continuity (v1 target, updated 2026-12-02)
 
-Design exploration only — not being built yet. Like the vendors' cloud agents (Claude Code on the web, Codex cloud), but running on a machine the user owns (e.g., an Unraid home server, NAS, or rented box with more RAM and a real GPU like a GTX 1070). **We never host servers**: the user runs a Docker container/image on their own always-on machine and pairs it with Clanker Controller. Two operating models to weigh for v1:
+Design exploration. Prioritize an open-source runner on a machine the user controls, such as a home server or rented VPS. A paid managed workspace is a separate pilot hypothesis, subject to funding sequencing, provider terms, security and demand. Two operating models to weigh for v1:
 
 1. **Server-first ("your own cloud" thin client):** Agents, builds, tests, headless browsers, and heavy 2D/3D CAD preview rendering run directly on the user's home server (using its RAM and GPU), while the laptop runs Clanker Controller as a lightweight live UI over Tailscale/WireGuard/tunnel. Closing the laptop lid requires zero handoff and zero file sync; reopening the lid simply reconnects the live stream. Keeps thin/low-RAM/weak-iGPU laptops quiet and cool.
 2. **Local-first with fast lid-close handoff:** Work runs on the laptop while open, hands off to the home server when the lid closes, and auto-syncs back when the laptop wakes. Supports offline laptop work, at the cost of dirty-tree/conflict sync and handoff latency.
 
-- [ ] Architecture pass after v0.3: compare server-first thin-client (similar to VS Code Remote-SSH / `clankerd` over Tailscale) vs. bidirectional handoff sync; decide whether to support server-first first and add offline sync later.
+**Recommended V1 direction (2026-12-04):** Start with option 1. Give each project an explicit execution location, **This laptop** or **My server**, and show it beside the project. Consider **Clanker Cloud** after validating demand for managed hosting. T3 Code and Codex Remote are references for reconnecting to a fixed host. Claude Code and Cursor are references for explicit session transfer. The competitor review found no documented example of automatic lid-close migration followed by bidirectional workspace reconciliation.
+
+- [ ] Prototype the open-source runner on Unraid with Docker, persistent storage, and Tailscale. For a server project, keep the checkout, provider session, queue, and transcript on the server. Reuse the disk-backed scheduler and chat worktrees where practical.
+- [ ] On reconnect, catch the client up on missed events and surface pending approvals. Give queue submissions stable IDs so retrying after a network drop cannot enqueue the same prompt twice.
+- [ ] Let phone users approve a step, inspect a diff, and open server-rendered screenshots and CAD previews.
+- [ ] Evaluate **Continue on another machine** as an explicit action between turns for offline work. Preview the branch, uncommitted changes, and selected files before transferring. Defer automatic lid-close migration and bidirectional sync beyond V1.
+- [ ] Acceptance test: start a build from the laptop, close the lid, approve the next step from a phone, then reopen the laptop to the same chat, queue, and diff. Test server reboot separately, since it interrupts running processes.
 - [ ] Core design questions: what runs in the container (`clankerd` + CLIs + optional GPU passthrough for headless Playwright/CAD previews), pairing/tunneling (Tailscale/WireGuard/Cloudflare Tunnel), how the server signs in to Claude Code, Codex, Antigravity and Copilot (and keeps OAuth tokens alive), how it accesses git remotes, conflict handling if local-first sync is included, security, limits, and container updates.
 - [ ] Decide whether it needs the Rust core (v0.4) first or can start from the current Node code.
+- [ ] Validate the [managed workspace proposal](docs/plans/funding-and-business-model.html) with SCE and early users. Verify the proposed Copilot setup and measure infrastructure and support costs before charging.
 
 Shown in the proposal deck as slide 12 ("Close the lid. The agents keep working"), marked "not designed yet".
 
@@ -389,13 +443,13 @@ Parked for the v1 build, not being implemented yet. A switch that lets Clanker C
 
 ### TELEMETRY-01 · Opt-out harmless product telemetry (v1 feature request, 2026-12-02)
 
-Parked for the v1 build, not being implemented yet. Collect lightweight, non-sensitive usage telemetry for Clanker Controller to guide future improvements, with full transparency into what is collected and a single, prominent opt-out switch in Settings.
+Parked for the v1 build. The requested opt-out design needs review under [LEGAL-01](#legal-01--provider-terms-and-germaneu-v1-release-review). Use opt-in for optional collection involving terminal storage or access unless a documented legal exception applies. Keep the payload public and let users stop collection in Settings.
 
 - [ ] **Reference schema first:** Before designing or implementing this feature, **ask the user for the telemetry file** that Theo (T3 Code) / the Codex lead released on Twitter/X during the T3 Code telemetry controversy, and use it as the concrete reference for which harmless fields to collect.
 - [ ] **Strict non-sensitive scope:** Collect only harmless product-usage signals (no prompts, chat transcripts, code, file paths, project names, emails, or secrets). Document the exact payload schema publicly so users can inspect everything sent.
-- [ ] **One-click opt-out in Settings:** Add a clear toggle in Chat Settings (separate from the existing CLI provider telemetry switch) to disable Clanker Controller's own telemetry immediately.
+- [ ] **One-click disable in Settings:** Add a clear toggle in Chat Settings (separate from the existing CLI provider telemetry switch) to disable Clanker Controller's own telemetry immediately.
 
-**Done when:** harmless telemetry is defined against the user-provided reference file, publicly documented, ships with a verified one-click opt-out switch in Settings, and never transmits sensitive user or project data.
+**Done when:** harmless telemetry is defined against the user-provided reference file, publicly documented, ships with a verified one-click disable switch in Settings, and never transmits sensitive user or project data.
 
 ### BENCH-01 · v1 head-to-head workflow benchmark & auto-parallel orchestration (v1 target, 2026-12-02)
 
@@ -410,6 +464,8 @@ Parked for the v1 build, not being implemented yet. Measure—rather than assume
 **Done when:** a repeatable benchmark script and report show exact numbers (quality, speed, token/USD cost, and overhead) for Clanker Controller vs. plain Claude Code and Codex across independent, coupled, and small workloads.
 
 ### CONTEXT-03 · Optional early compaction
+
+Benchmark prototype ready in [scripts/benchmark-compaction.mjs](scripts/benchmark-compaction.mjs). It uses the same synthetic evidence for Codex defaults, native compaction at the same boundary, and a fresh thread with a structured brief. Offline fixture, scoring, and simulated protocol checks pass. The provider comparison is pending and the production default stays provider-managed.
 
 - [ ] Compare native harness compaction with opt-in compaction at an estimated 40K–80K tokens or a one-click `/compact` at a natural task boundary. Test both on multi-step tasks and measure task success, fresh and cached input tokens, summary output tokens, and latency. Trigger only between turns so active tool loops can keep using the same prompt prefix.
 - [ ] Try a structured brief that quotes the user's goal and constraints verbatim, records current state, decisions, and next steps, and points to exact file paths and transcript lines. Reuse the cross-vendor handoff's transcript pointers so an agent can reopen details as needed.
@@ -426,6 +482,7 @@ macOS is untested and WSL, SSH and Dev Containers are unsupported; the extension
 
 Use Agent Client Protocol (ACP) to add harnesses through one shared transport. Keep the native Claude Code, Codex, Antigravity, Copilot, and Grok drivers and their existing quota, warm-up, and session integrations where supported.
 
+- [ ] After the first Rust runner slice proves streaming, cancellation, and transcript restore through the existing webview, add ACP v1 as the next provider adapter. Keep the runner boundary provider-neutral so ACP session and permission messages can map to the same commands and events as native providers. Exercise one ACP harness end to end before expanding the preset list.
 - [ ] Build a generic ACP client over stdio JSON-RPC 2.0 and a lightweight preset registry. Let users add ACP-compatible commands in Settings.
 - [ ] Verify and add presets for OpenCode, Gemini CLI, Cursor Agent, Cline CLI, Goose, Qwen Code, and Kiro CLI. Check each harness's launch command, sign-in or subscription flow, streaming, approvals, cancellation, and session resume where available.
 - [ ] Evaluate thin adapters for non-ACP harnesses. Start with Pi's native JSON-RPC and consider Amp's `--stream-json` if it makes the v1 cut.
@@ -469,12 +526,30 @@ User request recorded 2026-10-22; design before implementation.
 
 - [ ] Define a repository configuration file covering Clanker settings, including filename, format and relationship to existing settings and user storage.
 - [x] First opening Clanker offers CLI connections, favorite models, and optional editor and CLI integrations. Startup focus, Explorer sync, built-in editor shortcuts, memory protection, automatic CLI updates, and usage-window warm-ups default off. Existing explicit values still apply.
+- [x] Show the local practice chat on the welcome screen with the sample edit open, an Undo action, and a single path into setup.
 - [ ] Give that model the feature list, documentation links and configuration format so it can ask about preferences and generate the configuration.
 - [ ] Provide a feature help section/wiki accessible from Settings or another suitable location, and include it in onboarding context.
 
 **Next:** map existing settings and decide precedence, secret handling and what stays in per-user storage.
 
 **Done when:** first-install onboarding produces a valid configuration, existing installations retain their settings, and help documents supported features.
+
+### ONBOARD-02 · Optional first-run walkthrough (V1)
+
+- [ ] After the [existing setup guide](ai-chat-panel/media/settings.js#L268) finishes and Clanker confirms at least one usable CLI connection, show a small invitation with **Start walkthrough** and **Maybe later**. If the user deferred connecting a CLI, offer the walkthrough when setup is complete and the first connection is ready.
+- [ ] Use a local practice chat to demonstrate what Clanker adds to a regular Claude Code workflow. Cover the composer (attach a file or skill, quote a reply, switch models), the sidebar (show, hide, and reorder actions), and the prompt queue (edit, reorder, and schedule a follow-up). Show how to inspect a tool step and undo a turn. Keep the examples separate from the user's chats, files, and provider usage.
+- [ ] Offer **Skip** and **Close** throughout. Remember the first-run invitation state so it does not keep reopening. Keep **Start walkthrough** in Settings and show a small reminder there after dismissal so the user can return on their own time.
+
+**Done when:** a first-time user with one connected CLI sees the invitation after setup, can dismiss it at any point, and can restart from Settings after reloading the editor.
+
+### HOST-UI-01 · Decide how Clanker should look across apps (V1)
+
+The [Atlas host mockups](tools/ui-atlas/index.html) show Clanker styled for Onshape, Blender, and Ableton Live. Matching the host can help someone who already knows Onshape and uses Clanker only there. Someone who switches hosts may have to relearn where Clanker's controls live, and a separate interface for each app adds design and maintenance work.
+
+- [ ] Ask both single-app users and people who switch between apps to try the same short workflow in two Atlas examples. See whether they can find the composer, attachments, and queue on the second try without guidance.
+- [ ] Compare the host-specific designs with a shared Clanker interface and a middle option that keeps controls and behavior consistent while borrowing the host's colors, typography, and panel placement.
+
+**Decision open.** Use the conversations to agree on which parts of Clanker should carry across apps and where each host can differ.
 
 ### SEARCH-01 Â· Search full conversation messages
 
@@ -549,11 +624,38 @@ These come from recent performance reviews, not new confirmed defects. Reproduce
 | PACKAGE-01 | Review an extension packaging allowlist or `.vscodeignore`. **2026-11-25 static audit** (no `vsce` here, so no real `.vsix` listed): the `require` closure from `extension.js` is 112 files, none in `test/`, `types/` or `out/`, all present; `voice-router/lib` is bundled by `package-marketplace.mjs` and covers what the extension reads from it. Found and fixed: the Linux dictation shortcut script lived outside the package (now `lib/clanker-dictate`, published to `~/.clanker/`). Still open: `lib/usage.js` is not required by anything (dead code?), `lib/loop-visual.js` needs `test/ui-tester/site.mjs` and reports "not installed" in a packaged build (intended), and the real `.vsix` file list should be read once with `vsce ls` on a machine with npm. | Verify the packaged file list includes runtime modules, vendor assets and licenses while excluding tests and generated output. [Audit priority 7](docs/performance-opportunities.md). |
 | COST-01 | API value follow-ups after the 2026-11-15 price audit: Codex turns saved without token detail still assume 95/4/1 (your logs show 98.4/1.3/0.3, about $25 too high); Gemini 4 Argon doubles on 2026-12-01 per secondary sources only (confirm on Google's page); check whether Antigravity counts cached input as fresh; 342 turns on unlisted models are uncounted. | Each point confirmed or fixed against logs or the provider page; the Â±20% band stays only if the recomputed total still holds it. |
 
+### RUST-01 · Gather evidence for the Rust rewrite
+
+**2026-12-04 · Discovery in progress.** For the next four days, keep improving Clanker in small steps. Ship useful features, fix bugs that affect daily use, and check that the changes work. As v0.2 and v0.3 evolve, use them as a reference for the rewrite. Capture or extend fake-provider fixtures for queue order, quota resets, provider handoff, cancellation, and crash recovery.
+
+- [x] [Recover a crashed IDE turn](docs/milestone-zero/chat/history-and-recovery.md#invalid-snapshots-and-interrupted-replies) with Continue ahead of the queue. Cover saved session reuse, scheduled order, opt-out, and an intentional pause with fake-provider fixtures.
+- [ ] After the Gemini usage reset, use the Claude skill and other agents to map how the current app works, compare migration boundaries, and propose a mostly hands-off workflow. Use their findings to choose a first slice and a release target.
+- [ ] **Candidate: start with [ChatRun](ai-chat-panel/extension.js#L945).** Keep the compact v0.2 webview and IDE integrations. Put the turn lifecycle behind typed commands and events, then use an existing provider fixture to prove that a prompt can send and stream, stop or finish, and reopen its transcript. Use [the queue tests](ai-chat-panel/test/turn-queue.test.js) as a starting point. Keep v0.2 available as a fallback and leave storage migration, the remote daemon, and broader provider expansion outside this slice.
+
+The earlier estimate for the candidate slice was 320k–900k tokens. Use that as a planning range. If the slice goes ahead, record actual token use and Gemini quota movement separately, then re-estimate the rest. The release target is open, including whether the Rust work starts in v0.3 or follows the tentative v0.4 timing in SERVER-01.
+
 ## Planning rules
+
+- [ ] Measure local text quality and latency on Clanker tasks before changing the hosted default. Compare Qwen 3.8 27B on Groq and Ollama with hosted GPT-OSS 120B, then try local GPT-OSS 20B and Qwen 3.5 9B. Use the same English, German and mixed-language dictations, typed prompts, queue examples and routing choices. Track preservation of filenames and measurements, decision accuracy, schema failures, cold and warm timings, and peak memory. [Provider setup](ai-chat-panel/README.md#voice-input)
 
 Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq** distinct from **Grok** and check billing, quota scope and reset rules per service; don't apply one universal five-hour or 24-hour timer. This is a design constraint, not a task to mark complete.
 
 ## Recently closed / reconciled
+
+- [x] Antigravity account chips show OAuth log emails as historical. Only identities read from account storage can trigger a duplicate warning or reject a sign-in.
+
+- [x] Updated the [Clanker UI skill](.agents/skills/clanker-ui/SKILL.md) for the compact Clanker direction. The Atlas shows the same renderer, so it checks workflow coverage rather than a separate design.
+
+
+- [x] Give queued and scheduled prompts width-aware prompt excerpts, Markdown previews and separate rename metadata. Offer explicit, budgeted cloud title generation and an opt-in single-call Polish/dictation pilot.
+- [ ] Before enabling the title pilot by default, compare cleanup fidelity and latency against plain cleanup on bilingual prompts, filenames, measurements and long recordings.
+- [x] Extend transcript drag-selection at the visible edge above the resizable prompt queue.
+- [x] Allow multi-select and batch reorder for scheduled and mixed queue rows independently of Combine eligibility.
+- [x] Reworked **Group similar prompts** to include Auto and quoted to-dos, apply compatible bundles in one click, and keep the queue paused for visible Undo and Ctrl+Z. Added tests for local fallback, scheduled boundaries, stale queues and restore. [Queue behavior](docs/milestone-zero/scheduling/queued-and-repeating-prompts.md#group-similar-prompts).
+
+
+- 2026-12-03 · **Reduce visual effects** in Settings > Appearance applies to open chats immediately. It uses solid surfaces and suppresses visual motion, and stops Liquid Glass drawing and observers. Dictation shows a steady Listening label and an input-level indicator, then a Transcribing label. Browser coverage checks persisted startup and toggling in both directions. [Shared policy](docs/dynamic-island-composer-spec.md#reduce-visual-effects).
+
 
 - 2026-12-03 · Send feedback: rail button and command open a bug/feature form (text, files, diagnostics preview) that files a GitHub issue as the user, tracks it in Your reports with status, and can edit or close it. Issues carry a hidden marker that `.github/workflows/feedback-triage.yml` turns into `bug`/`enhancement` + `from-app` labels, and that the app uses to find a browser-submitted issue again. [Library](ai-chat-panel/lib/feedback.js) · [Form](ai-chat-panel/media/feedback.js) · [Tests](ai-chat-panel/test/feedback.test.js), [UI](ai-chat-panel/test/feedback-ui.mjs).
 
@@ -664,6 +766,7 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 - 2026-12-01 · Upgraded the Auto router's benchmark pipeline (`lib/benchmark-feeds.js`, `lib/model-benchmarks.js`, `lib/routing.js`, `lib/routing-runtime.js`) to a two-tier daily + weekly schedule: daily BenchLeader (300+ benchmarks per reasoning effort + live blended API pricing and output speed), expanded Epoch AI (+FrontierSWE, FrontierCode, SciCode, APEX-Agents), LMArena (parallelized with `llm.ing` CC-BY-4.0 fallback) and Artificial Analysis; weekly BenchCAD 2.1, EEBench, PCBBench (complete 120/120 runs only), Spline Arena and Design Arena (`llm.ing` 3D/GameDev/UI/DataViz). Preserved per-effort variant scores (`efforts`), switched `Cost` to live blended pricing when available, added 4 engineering/3D/gamedev focuses (20 total), added per-feed `stale` retention, and updated the Milestone Zero wiki (`docs/milestone-zero/providers/turns-and-handoffs.md`), `docs/routing-config.md`, and `docs/model-selector-flow.html`. Requires an editor reload.
 - 2026-12-01 · Auto routing reads attachments and quotes correctly. Scheduled and queued Auto tasks with an image now require a vision model and send Clef the image, like live chats. GIF and WebP count as images, and the routing copy converts them with ffmpeg (Windows keeps System.Drawing for PNG, JPEG and GIF). A quoted answer (`>` lines) no longer drives the keyword hint or `latest_request`: Clef gets it as `quoted_reply` context, and the offline fallback ignores it. Claude and GPT through Antigravity are judged by Antigravity's Claude and GPT pool only, not the Gemini pool or Claude Code's Opus window (`lib/routing.js`, `lib/routing-runtime.js`, `lib/auto-router.js`).
 - 2026-11-30 · Auto's model choice uses many more benchmarks, and only for models you can select. The router detects the kind of work (16 focuses: visual, backend, devops, security, research, planning, writing, language, math, studying, legal, medicine, finance, data, builds, general) and gives Clef only the 3–5 benchmarks that matter for it, for eligible candidates only. New free daily feeds (`lib/benchmark-feeds.js`): LMArena categories (CC-BY, no key), Epoch AI (GPQA Diamond, FrontierMath, SimpleQA Verified, CursorBench, ARC-AGI-2; CC-BY, no key) and the Artificial Analysis free tier (now `/models/free`; the old endpoint needed Pro). Data is kept only for model families in the catalog, and each feed keeps its previous values if a refresh fails. Saved former default classifier prompts now upgrade to the current default, and `routing-config.json` stores only customized prompts. Gemini 4 Hydrogen is added to the bundled table. Security has no current free benchmark (AA's cyber index needs Pro). See the [flowchart](docs/model-selector-flow.html). Requires an editor reload.
+- 2026-12-04 · Resuming a scheduled-only queue shows its usage and sign-in checks in the transcript at every detail level. Slow queue loads, Codex sync and network checks also use the existing preparation status.
 - 2026-11-26 · A prompt waiting after a cold start now says so. A queued (or sent) prompt could wait a minute on the model list, the usage numbers, a CLI updating itself, free memory or a sign-in check, with no sign in the chat. `ChatRun.gate` (extension.js) announces any wait longer than 400 ms (`startWaiting`: stage, label, since) and withdraws it; the page shows a "Getting ready" bud between the queue and the composer with what it waits for, "your prompt sends as soon as this finishes", a moving bar (determinate when the host sends `progress`) and the elapsed seconds. Quick waits stay silent. Tests: `test/turn-queue.test.js` (last test) and `node ai-chat-panel/test/start-waiting.mjs`. Not seen in the live editor: reload the window and start VS Code with a queued prompt. The waits are not measured individually yet; the bud's label says which one it is.
 - 2026-11-26 · Sending a prompt no longer jumps. Rendered at a fixed 60 fps, the conversation moved 130px in one frame to a new message (idle chat), 94px when the first prompt was queued and 48px for the next, because the queue strip took its full height at once and `--dock-h` caught up a frame later. Now the strip tweens its height, `--dock-h` follows in the same frame (on `.transcript`, so it no longer wakes the theme palette observer every frame), a new message is reached with a damped-spring scroll, and the sent text's box settles. Peak is about 15px per frame over 215 to 335ms. Regression: `node ai-chat-panel/test/send-motion.mjs` (fails with the old numbers on the old code); see [Sending a prompt](docs/dynamic-island-composer-spec.md). Not yet seen in the live editor: reload the window; headless frames show geometry, not GPU cost.
 - 2026-11-25 | Chat links use a single opener and open directly by default. Chat Settings > General has an optional confirmation.
@@ -697,3 +800,5 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 Give each new task a stable ID, status section, concrete next action and completion criterion. Record the request date when known; don't invent dates or priorities. Keep detailed designs in `docs/plans/` and link them here. Deferred means wait until selected; needs investigation means no confirmed fix yet.
 
 When work finishes, remove its open checkbox and leave a short dated evidence link in Recently closed. Keep that section short; Git retains older history. Move superseded plans to `docs/archive/`, update incoming links and label them historical. Never silently drop an unresolved user request because it is old.
+- [x] **Prompt combiner:** the preview now staggers originals into the combined prompt, uses a new stacked-prompts-into-one-card icon, and the local fallback chains related neighbours (synthetic 20-prompt queue: 20 → 10). Combined text opens with "Combined from N queued prompts" and a one-line status-table instruction.
+- [ ] **Combiner benchmark:** measure one combined prompt against 2–3 sequential prompts on real tasks (tokens, time, completion quality). Only the prompt text was measured so far; the saving comes from skipping repeated per-turn context, which needs live CLI runs.

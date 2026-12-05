@@ -347,7 +347,7 @@ test('identities come from each CLI\'s own files, never a token', () => {
   fs.mkdirSync(path.join(dir, '.gemini/antigravity-cli/log'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/log/cli-1.log'), 'I1 server_oauth.go:226] OAuth: authenticated successfully as old@gmail.com\n');
   fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/log/cli-2.log'), 'I1 server_oauth.go:226] OAuth: authenticated successfully as new@gmail.com\n');
-  assert.equal(identityOf('gemini', dir, { keyring: true }).text, 'new@gmail.com', 'the keyring sign-in: newest log');
+  assert.deepEqual(identityOf('gemini', dir, { keyring: true }), { text: 'new@gmail.com', verified: false });
   assert.equal(identityOf('gemini', dir), null, 'an added profile only trusts its token file');
   fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/antigravity-oauth-token'), JSON.stringify({ token: { access_token: 'secret' }, id_token_email: 'file@gmail.com' }));
   assert.deepEqual(identityOf('gemini', dir), { key: 'file@gmail.com', text: 'file@gmail.com' });
@@ -356,4 +356,26 @@ test('identities come from each CLI\'s own files, never a token', () => {
   fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ 'https://auth.x.ai::id': { key: 'secret', email: 'g@x.ai' } }));
   assert.equal(identityOf('grok', dir).text, 'g@x.ai');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Antigravity does not reject a profile based on the default account’s OAuth history', async (t) => {
+  const { GeminiAccounts } = require('../lib/gemini-accounts');
+  const { base, home } = tmpFixture();
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const log = path.join(home, '.gemini/antigravity-cli/log');
+  fs.mkdirSync(log, { recursive: true });
+  fs.writeFileSync(path.join(log, 'cli.log'), 'OAuth: authenticated successfully as me@example.com\n');
+  const accounts = new GeminiAccounts({ home, root: path.join(base, 'gemini'), store: { get: () => null, set: async () => {} } });
+  assert.deepEqual(accounts.snapshot().accounts[0], {
+    id: DEFAULT, label: 'Default', signedInAs: 'me@example.com', identityVerified: false,
+  });
+  const add = async (label) => {
+    await accounts.act({ op: 'add', label });
+    const cli = path.join(accounts.homeOf(accounts.active), '.gemini/antigravity-cli');
+    fs.writeFileSync(path.join(cli, 'antigravity-oauth-token'), '{"id_token_email":"Me@example.com"}');
+  };
+  await add('Work');
+  assert.equal(accounts.duplicateSignIn(), null);
+  await add('Studio');
+  assert.equal(accounts.duplicateSignIn()?.existing, 'Work', 'two stored sign-ins with the same identity still match');
 });

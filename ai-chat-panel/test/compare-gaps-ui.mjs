@@ -16,10 +16,14 @@ try {
   await send({ type: 'chatLoaded', chat: { id: 'gaps-demo', messages: [] } });
   await send({ type: 'composerLayout', layout: { pins: ['model', 'plan'], pinsRight: ['mic'], showSkillNames: false } });
 
-  // 1. Shift+Tab toggles Plan Mode on the composer.
+  // 1. Shift+Tab navigates backward. The Plan Mode shortcut leaves focus in the composer.
   await page.locator('#promptInput').focus();
   await page.keyboard.press('Shift+Tab');
-  assert.equal(await page.locator('#planBtn').getAttribute('aria-pressed'), 'true', 'Shift+Tab turns Plan Mode on');
+  assert.equal(await page.locator('#promptInput').evaluate(el => el === document.activeElement), false);
+  assert.equal(await page.locator('#planBtn').getAttribute('aria-pressed'), 'false');
+  await page.locator('#promptInput').focus();
+  await page.keyboard.press('Alt+Shift+p');
+  assert.equal(await page.locator('#planBtn').getAttribute('aria-pressed'), 'true', 'Alt+Shift+P turns Plan Mode on');
   assert.equal(await page.locator('.composer').evaluate(el => el.classList.contains('is-plan')), true);
 
   // 2. Render a realistic turn with: running shell, sandboxed MCP App UI, Plan review bar, and per-hunk diff drawer.

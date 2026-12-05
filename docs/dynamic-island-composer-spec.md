@@ -26,11 +26,24 @@ Put the filter on the **container** that holds the control and its buds, never o
 
 Under glass, the lower slab no longer goo-fuses its pieces. The composer and everything stacked on it (queued prompts, attachments, @-mentions, the scheduled note, the voice dictionary bud) form **one** squircle: the bounding box of all of them with the composer's corner radius, so the sides run straight through without necks or fillets. Each gap carries a seam: a dark hairline with a lit hairline beneath it, fading out before the rounded sides. The glass reads as stacked layers: the composer is the thickest step, and every bud further from it sits one step lower, a shade darker (`stackShapes` and `seamMarkup` in `media/liquid-glass.js`). A bud still sinking out of the composer during its entrance widens the contour but gets no seam until it clears. The opaque charcoal fallback (high contrast, no backdrop filter) keeps the goo.
 
+Files, skills, replies and file mentions share one composer surface. Their chips use their natural widths, preserve reading order, and wrap together when space runs out. The surface and its chip corners use the squircle treatment.
+
 ### Menu emergence (2026-11-28)
 
 A menu grows by scaling from the composer's top edge (`scale(0.94, 0.1)` to 1, 340ms `cubic-bezier(0.22, 1, 0.36, 1)`). There is no overshoot: a spring that grows past full size pokes the silhouette beyond the composer's edges and draws a harsh rim there. Under glass the menu has no backing of its own while it moves; the upper slab is always active on the composer, and the lower slab always retains the composer beneath stacked buds so no gap opens between buds and composer when a menu emerges. Lower and upper slab opacities are coupled through the target composer opacity (`1 - (1 - α_lower)(1 - α_upper) = α_composer`), keeping menus softly translucent over queued prompts while the composer's own opacity never shifts. The silhouette keeps circular corners clamped to the size shown (`liquid-glass.js`, `draw`) and is solid from the first visible frame; the menu's own opacity fade never feeds the goo threshold.
 
 ## Motion
+
+### Reduce visual effects
+
+Settings > Appearance can apply one visual-effects policy to every chat. The rule in `media/style.css` gives CSS animations
+and transitions one near-instant cycle, so controls that settle on end events still settle. It also removes CSS filters
+and backdrop filters. `media/liquid-glass.js` starts the decorative renderer only when the policy allows it and disconnects
+its observers, frames and listeners when the mode changes.
+
+New CSS effects inherit this policy automatically. For a JavaScript-only visual effect, use
+`window.ClankerEffects.motion` for the shared motion preference. Subscribe to its change event if the effect runs continuously.
+Keep functional input, layout and status updates independent of motion.
 
 ### Optical layers across the chat and sidebar (2026-11-17)
 

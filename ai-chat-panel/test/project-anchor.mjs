@@ -67,7 +67,8 @@ try {
     }, theme);
     const send = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
     await send({ type: 'chatLoaded', chat: { id: 'c1', projectId: 'clanker', messages: [], turnQueue: { turns: [], paused: false } } });
-    await send({ type: 'project', project: projects[0], projects, projectFolders: [], pinnedProjectIds: ['visor'], chatId: 'c1', required: false });
+    const { iconUri, ...activeProject } = projects[0];
+    await send({ type: 'project', project: activeProject, projects, projectFolders: [], pinnedProjectIds: ['visor'], chatId: 'c1', required: false });
     await send({ type: 'history', sessions });
     await page.waitForTimeout(220);
 
@@ -75,6 +76,8 @@ try {
     const pill = page.locator('#projectAnchorBtn');
     assert.equal(await pill.isVisible(), true);
     assert.equal(await pill.locator('.project-anchor-name').textContent(), 'Clanker Controller');
+    assert.equal(await pill.locator('.project-icon').getAttribute('src'), iconUri);
+    await pill.screenshot({ path: path.join(outDir, `favicon-pill-${theme}.png`) });
     assert.equal(await page.locator('#promptInput').getAttribute('placeholder'), 'Ask anything in Clanker Controller, @ to mention, / for actions');
 
     // Capture full chat panel showing top-left pill + dynamic composer placeholder (light only for overview)

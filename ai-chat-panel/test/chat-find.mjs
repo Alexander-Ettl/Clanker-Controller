@@ -19,7 +19,7 @@ messages.push({ role: 'assistant', agent: 'claude', text: 'Played [fingerprint-s
 messages.push({ role: 'tool', event: { name: 'shell', command: 'ls sounds', toolId: 'ls-sounds', output: 'beep.wav\nnotes.txt' }, offset: 0, done: true });
 const finder = new ChatFind();
 
-export async function chatFindCheck(page, { quiet = false, appearance = 'clanker' } = {}) {
+export async function chatFindCheck(page, { quiet = false } = {}) {
   const chat = { id: 'find-chat', modelId: 'claude-sonnet-5-5-high', ...historyPage(messages), messages: historyPage(messages).messages };
   await page.exposeFunction('__findHost', async (message) => {
     let reply = null;
@@ -70,13 +70,13 @@ export async function chatFindCheck(page, { quiet = false, appearance = 'clanker
   }, expectedTurn);
 
   // Clicking the Search button opens the bar with focus in the input, clear of the header; Esc closes it.
-  const searchBtn = appearance === 'halo' ? page.locator('.halo-top [data-halo="find"]') : page.locator('#findBtn');
+  const searchBtn = page.locator('#findBtn');
   await searchBtn.click();
   assert.equal(await page.locator('.chat-find').isVisible(), true, 'search button opens find bar');
   assert.equal(await page.evaluate(() => document.activeElement?.className), 'chat-find-input');
   const clearOfHeader = await page.evaluate(() => {
     const bar = document.querySelector('.chat-find').getBoundingClientRect();
-    const header = document.querySelector('.topbar, .halo-top');
+    const header = document.querySelector('.topbar');
     const h = header?.getBoundingClientRect();
     return !h || h.height === 0 || bar.top >= h.bottom;
   });
@@ -120,6 +120,28 @@ export async function chatFindCheck(page, { quiet = false, appearance = 'clanker
   assert.ok(now.gaps >= 1, 'skipped middle turns stay in a lazy gap instead of bloating the DOM');
   const renderedAfterTurn0 = await loadedTurns();
   assert.ok(renderedAfterTurn0 < 30, `only a small window loaded around turn 0 (${renderedAfterTurn0} turns)`);
+
+  // Every match is brought to the middle of the visible chat (or as close as the chat's start/end allows) and is never clipped.
+  const middles = [];
+  for (let i = 1; i < total; i++) {
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent && !document.querySelector('.chat-find-count').textContent.includes('…'));
+    await page.waitForTimeout(260);
+    const m = await page.evaluate(() => {
+      const c = CSS.highlights.get('chat-find-current'); const r = c ? [...c][0]?.getBoundingClientRect() : null;
+      const t = document.getElementById('transcript'); const box = t.getBoundingClientRect();
+      const dock = document.querySelector('.compose-row')?.getBoundingClientRect();
+      const bottom = dock && dock.top > box.top && dock.top < box.bottom ? dock.top : box.bottom;
+      const tb = document.querySelector('.topbar')?.getBoundingClientRect();
+      const top = tb && tb.height > 0 && tb.bottom > box.top && tb.bottom < box.bottom ? tb.bottom : box.top;
+      return r ? { off: Math.abs(r.top + r.height / 2 - (top + bottom) / 2), clipped: r.top < top || r.bottom > bottom, edge: t.scrollTop <= 1 || t.scrollTop + t.clientHeight >= t.scrollHeight - 1 } : null;
+    });
+    assert.ok(m && !m.clipped, `match ${i + 1} is fully on screen`);
+    assert.ok(m.off <= 3 || m.edge, `match ${i + 1} is centered (off by ${m?.off}px)`);
+    middles.push(m.off);
+  }
+  await page.keyboard.press('Enter'); // back to the first match for the steps below
+  await waitVisibleTurn(0);
 
   // Stepping forward into turn 7 (inside the gap!) loads a small window around turn 7 and splits/shrinks the gap.
   const turn0Count = hostTurns[0][1];
@@ -170,8 +192,8 @@ export async function chatFindCheck(page, { quiet = false, appearance = 'clanker
   await page.locator('.chat-find-input').fill('.wav');
   await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent === '1 of 2');
   if (process.env.CHAT_FIND_SHOT) {
-    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}-all.png` });
-    await page.locator('.turn').last().screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}.png` });
+    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-all.png` });
+    await page.locator('.turn').last().screenshot({ path: `${process.env.CHAT_FIND_SHOT}.png` });
   }
   const wavHits = await page.evaluate(() => [...CSS.highlights.get('chat-find'), ...CSS.highlights.get('chat-find-current')]
     .map((r) => r.startContainer.parentElement.closest('.file-badge, .tool-card') ? 'found' : 'other'));
@@ -184,10 +206,10 @@ export async function chatFindCheck(page, { quiet = false, appearance = 'clanker
   assert.equal(await page.evaluate(() => document.activeElement?.className), 'chat-find-input', 'toggling filter keeps focus in input');
   await page.waitForFunction(() => document.querySelector('.chat-find-count').textContent === '1 of 1');
   if (process.env.CHAT_FIND_SHOT) {
-    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}-replies.png` });
+    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-replies.png` });
     await page.evaluate(() => document.body.classList.add('vscode-light'));
     await page.waitForTimeout(80);
-    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-${appearance}-replies-light.png` });
+    await page.locator('.chat-find').screenshot({ path: `${process.env.CHAT_FIND_SHOT}-replies-light.png` });
     await page.evaluate(() => document.body.classList.remove('vscode-light'));
   }
   // A phrase only in a user prompt ("zebra") has no matches when Replies filter is on, then reappears when toggled off.
@@ -203,7 +225,7 @@ export async function chatFindCheck(page, { quiet = false, appearance = 'clanker
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.chat-find').isVisible(), false);
   assert.equal(await page.evaluate(() => (CSS.highlights.get('chat-find')?.size ?? 0) + (CSS.highlights.get('chat-find-current')?.size ?? 0)), 0);
-  if (!quiet) console.log(`Find in chat (${appearance}): button + Ctrl+F, ${total} matches across loaded and gapped turns, stepping/wrap/gap-split, far match in 1 window request, Esc clears. First highlight ${firstPaintMs} ms.`);
+  if (!quiet) console.log(`Find in chat: button + Ctrl+F, ${total} matches across loaded and gapped turns, stepping/wrap/gap-split, far match in 1 window request, Esc clears. First highlight ${firstPaintMs} ms.`);
   return { firstPaintMs };
 }
 
@@ -211,12 +233,9 @@ const direct = import.meta.url === `file://${process.argv[1]}`;
 if (direct) {
   const browser = await chromium.launch();
   try {
-    for (const appearance of ['clanker', 'halo']) {
-      process.env.CLANKER_UI_APPEARANCE = appearance;
-      const { page, problems } = await openChat(browser, { width: 420, height: 860, sidebar: appearance === 'halo' });
-      await chatFindCheck(page, { appearance });
-      assert.deepEqual(problems, []);
-      await page.close();
-    }
+    const { page, problems } = await openChat(browser, { width: 420, height: 860 });
+    await chatFindCheck(page);
+    assert.deepEqual(problems, []);
+    await page.close();
   } finally { await browser.close(); }
 }

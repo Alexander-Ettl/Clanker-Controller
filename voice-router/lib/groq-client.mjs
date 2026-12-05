@@ -59,12 +59,13 @@ async function cloudflareFetch(init) {
 // Chat calls (dictation cleanup, titles, Auto) use Groq. Cloudflare answers instead when Groq is nearly used up (as the
 // host reports), was out of its allowance a moment ago, or has no key here; and it is the backup when Groq answers 429
 // (daily allowance), 413, 5xx or is unreachable. Set CHAT_PROVIDER=cloudflare to prefer it. Transcription stays on Groq.
-async function chatFetch(url, init, { timeoutMs } = {}) {
+async function chatFetch(url, init, { timeoutMs, groqOnly = false } = {}) {
   if (chatSpill.callChat) {
-    const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(init.signal && { signal: init.signal }) });
+    const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(groqOnly && { groqOnly }), ...(init.signal && { signal: init.signal }) });
     return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
   }
   const attemptInit = () => (timeoutMs ? { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) } : init);
+  if (groqOnly) return groqFetch(url, attemptInit());
   if (!process.env.GROQ_API_KEY) return cloudflareFetch(attemptInit());
   if (!cloudflareReady()) return groqFetch(url, attemptInit());
   const first = process.env.CHAT_PROVIDER === 'cloudflare' || Date.now() < groqPausedUntil || chatSpill.shouldSpill();
@@ -239,7 +240,34 @@ export async function cleanDictationPart(rawTranscript, context = {}) {
   return cleanPart(rawTranscript, context.number ? { ...context, part: { number: context.number, total: context.total } } : context);
 }
 
-async function cleanPart(rawTranscript, context) {
+const CLEANUP_WITH_TITLE_FORMAT = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'prompt_cleanup', strict: true,
+    schema: {
+      type: 'object', additionalProperties: false, required: ['cleanedText', 'title'],
+      properties: { cleanedText: { type: 'string' }, title: { type: 'string' } },
+    },
+  },
+};
+
+export async function cleanDictationWithTitle(rawTranscript, context = {}) {
+  if (rawTranscript.length <= DICTATION_CHUNK_CHARS && chatSpill.callChat) {
+    try {
+      const result = JSON.parse(await cleanPart(rawTranscript, context, CLEANUP_WITH_TITLE_FORMAT));
+      if (typeof result?.cleanedText !== 'string' || !result.cleanedText.trim()) throw new Error('Empty structured cleanup');
+      const title = typeof result.title === 'string' && !/[\r\n]/.test(result.title) && result.title.trim().length <= 80
+        ? result.title.trim() : '';
+      return { cleanedText: result.cleanedText.trim(), title };
+    } catch {
+      context.signal?.throwIfAborted();
+      // Keep the existing plain-text cleanup and its provider fallback available if the pilot fails.
+    }
+  }
+  return { cleanedText: await cleanDictation(rawTranscript, context), title: '' };
+}
+
+async function cleanPart(rawTranscript, context, responseFormat) {
   const apiKey = requireChatKey();
   const timeoutMs = Math.min(90000, 20000 + rawTranscript.length * 10); // fresh timeout per provider attempt in chatFetch
 
@@ -252,11 +280,13 @@ async function cleanPart(rawTranscript, context) {
     body: JSON.stringify({
       model: process.env.GROQ_MODEL || DEFAULT_CHAT_MODEL,
       temperature: 0,
+      ...(responseFormat ? { response_format: responseFormat } : {}),
       // Leave room for the entire transcript, formatting and model reasoning.
       // The host otherwise defaults to 512 tokens, cutting off long dictations.
       max_tokens: Math.min(16384, Math.max(2048, Math.ceil(Buffer.byteLength(rawTranscript, 'utf8') / 2) + 1024)),
       messages: [
-        { role: 'system', content: context.written ? DICTATION_SYSTEM_PROMPT + WRITTEN_ADDENDUM : DICTATION_SYSTEM_PROMPT },
+        { role: 'system', content: (context.written ? DICTATION_SYSTEM_PROMPT + WRITTEN_ADDENDUM : DICTATION_SYSTEM_PROMPT)
+          + (responseFormat ? '\nOutput format override: return the complete cleaned prompt in cleanedText, following all editing rules above. Separately return a 2–5 word task title in the language of the prompt. Leave title empty if uncertain.' : '') },
         { role: 'user', content: buildDictationUserPrompt(rawTranscript, context) },
       ],
     }),
@@ -306,7 +336,7 @@ export async function transcribeAudio(filePath, options = {}) {
   const form = new FormData();
   form.append('file', new Blob([buffer]), path.basename(filePath));
   form.append('model', options.model || process.env.GROQ_WHISPER_MODEL || DEFAULT_TRANSCRIPTION_MODEL);
-  form.append('response_format', 'text');
+  form.append('response_format', options.verbose ? 'verbose_json' : 'text');
   form.append('temperature', '0');
   if (options.language) form.append('language', options.language);
   if (options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
@@ -324,7 +354,7 @@ export async function transcribeAudio(filePath, options = {}) {
     throw new Error(`Groq transcription error ${response.status}: ${body}`);
   }
 
-  return (await response.text()).trim();
+  return options.verbose ? response.json() : (await response.text()).trim();
 }
 
 /** Stage 2/3: single-pass cleaner + intent classifier via Groq chat completions. */
@@ -486,8 +516,8 @@ export async function selectFavoriteModel(task, candidates, quotas = {}, context
 }
 
 /** Turn an initial prompt into a concise topic title (at most 5 words). */
-export async function generateTopicTitle(promptText) {
-  const apiKey = requireChatKey();
+export async function generateTopicTitle(promptText, { groqOnly = false } = {}) {
+  const apiKey = groqOnly && !chatSpill.callChat ? requireApiKey() : requireChatKey();
   const text = String(promptText || '').trim().slice(0, 1500);
   if (!text) return '';
 
@@ -506,7 +536,7 @@ export async function generateTopicTitle(promptText) {
         { role: 'user', content: text },
       ],
     }),
-  });
+  }, groqOnly ? { groqOnly, timeoutMs: 10000 } : undefined);
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');

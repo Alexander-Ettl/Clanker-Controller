@@ -77,8 +77,11 @@ test('Linux: the setup terminal installs through sh for the CLIs that have an of
   assert.match(terminalSpec('gemini', null, 'linux').shellArgs[1], /(^|; )curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash/, "Antigravity's official script");
   // A non-interactive `bash -c` skips ~/.bashrc, so the line carries the folders nvm and friends keep npm in.
   const line = terminalSpec('copilot', null, 'linux').shellArgs[1];
-  const nodeDir = require('node:path').dirname(process.execPath);
-  if (/\.nvm\//.test(nodeDir)) assert.ok(line.startsWith('export PATH="') && line.includes(nodeDir), 'the nvm bin folder is on the setup line\'s PATH');
+  const fs = require('node:fs');
+  const nodeDir = fs.realpathSync(require('node:path').dirname(process.execPath));
+  const exported = (line.match(/^export PATH="([^"]*):\$PATH";/)?.[1] || '').split(':').filter(Boolean);
+  const hasNodeDir = exported.some((dir) => { try { return fs.realpathSync(dir) === nodeDir; } catch { return dir === nodeDir; } });
+  if (/\.nvm\//.test(nodeDir)) assert.ok(line.startsWith('export PATH="') && hasNodeDir, 'the nvm bin folder is on the setup line\'s PATH');
   assert.deepEqual(terminalSpec('claude', '/home/a/.local/bin/claude', 'linux'), { shellPath: '/home/a/.local/bin/claude', shellArgs: ['auth', 'login'] });
 });
 

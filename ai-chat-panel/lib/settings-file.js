@@ -22,6 +22,33 @@ const PROTECTED = new Set(['aiChatPanel.permissionMode', 'aiChatPanel.verifyComm
 const HELP = 'Edit a value and save: Clanker applies it at once. Set a value to null to reset it to its default. '
   + 'Allowed values are listed in clanker-settings.schema.json. permissionMode and verifyCommand are only applied from Settings > Developer > Import.';
 
+const RECOMMENDED_SETTINGS = Object.freeze({
+  syncWorkspaceFolders: true,
+  enableEditorShortcuts: true,
+  openChatOnStartup: true,
+  oomGuard: true,
+  autoUpdateClis: true,
+  sessionWarmup: true,
+  chatNames: 'groq',
+});
+
+async function applyRecommendedSettings(config, target) {
+  const applied = [], skipped = [], errors = [];
+  for (const [key, value] of Object.entries(RECOMMENDED_SETTINGS)) {
+    const inspected = config.inspect(key);
+    if (!inspected) { errors.push(`${key} is unavailable.`); continue; }
+    if (['globalValue', 'workspaceValue', 'workspaceFolderValue', 'globalLanguageValue', 'workspaceLanguageValue', 'workspaceFolderLanguageValue']
+      .some(scope => inspected[scope] !== undefined)) {
+      skipped.push(key);
+      continue;
+    }
+    if (config.get(key) === value) continue;
+    try { await config.update(key, value, target); applied.push(key); }
+    catch (error) { errors.push(`${key}: ${error.message}`); }
+  }
+  return { ok: !errors.length, applied, skipped, errors };
+}
+
 /** The setting definitions from the extension's package.json, in file order. */
 function schemaFrom(pkg) {
   const cfg = pkg?.contributes?.configuration;
@@ -213,4 +240,4 @@ function createSettingsFile({ dir, schema, get, set, onResult = () => {}, log = 
   return { file, schemaFile, start, dispose, sync, repair, resetAll, applyText, text: () => { sync(); return read() ?? render(); }, values };
 }
 
-module.exports = { FILE, SCHEMA_FILE, PREFIX, PROTECTED, HELP, schemaFrom, validate, jsonSchema, createSettingsFile };
+module.exports = { FILE, SCHEMA_FILE, PREFIX, PROTECTED, HELP, schemaFrom, validate, jsonSchema, createSettingsFile, applyRecommendedSettings };

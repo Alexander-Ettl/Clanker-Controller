@@ -187,6 +187,41 @@ try {
       });
     }
 
+    // 9. Visiting many projects in sequence never accumulates past the railProjects limit (3).
+    await page.keyboard.press('Escape');
+    const manyProjects = [
+      { id: 'p1', name: 'Clanker Controller', root: '/dev/clanker', iconUri: projects[0].iconUri },
+      { id: 'p2', name: 'MP', root: '/dev/mp' },
+      { id: 'p3', name: 'Visor', root: '/dev/visor', iconUri: projects[1].iconUri },
+      { id: 'p4', name: 'Website', root: '/dev/web' },
+      { id: 'p5', name: 'Billing', root: '/dev/billing' },
+      { id: 'p6', name: 'Local Sync', root: '/dev/local-sync' },
+    ];
+    const manySessions = manyProjects.map((p, i) => ({
+      id: `s-${p.id}`,
+      projectId: p.id,
+      title: `${p.name} chat`,
+      models: [i % 2 ? 'claude' : 'codex'],
+      latestAgent: i % 2 ? 'claude' : 'codex',
+      updatedAt: new Date(now - (i + 1) * 60000).toISOString(),
+    }));
+    await send({ type: 'railLimits', value: { projects: 3, chats: 3 } });
+    await send({ type: 'history', sessions: manySessions });
+    // Visit older projects one by one (which auto-expands each project) and then return to p1.
+    for (const active of [manyProjects[5], manyProjects[4], manyProjects[3], manyProjects[2], manyProjects[1], manyProjects[0]]) {
+      await send({ type: 'project', project: active, projects: manyProjects, projectFolders: [], pinnedProjectIds: [], chatId: `s-${active.id}`, required: false });
+    }
+    await page.waitForTimeout(180);
+    const topIds = await page.locator('.project-pill > .project-branch').evaluateAll((els) => els.map((el) => el.dataset.id));
+    assert.deepEqual(topIds, ['p1', 'p2', 'p3'], 'visiting 6 projects still caps the sidebar strictly to the 3 most recent');
+    if (theme === 'dark') {
+      const capBox = await page.locator('.project-pill').boundingBox();
+      await page.screenshot({
+        path: path.join(outDir, 'rail-capped-3-dark.png'),
+        clip: { x: Math.max(0, Math.floor(capBox.x - 10)), y: Math.max(0, Math.floor(capBox.y - 10)), width: Math.ceil(capBox.width + 20), height: Math.min(900 - Math.max(0, Math.floor(capBox.y - 10)), Math.ceil(capBox.height + 20)) },
+      });
+    }
+
     assert.deepEqual(errors, [], `zero page errors in ${theme} theme`);
     await page.close();
   }

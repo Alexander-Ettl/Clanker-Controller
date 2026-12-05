@@ -23,6 +23,21 @@ try {
   const status = page.locator('[data-role=settingsFileStatus]');
   const sent = () => page.evaluate(() => window.sent.map((m) => m.type));
   const result = (r) => page.evaluate((x) => window.api.settingsFileResult(x), r);
+  const recommend = page.getByRole('button', { name: 'Apply recommendations' });
+  await recommend.click();
+  assert.ok(await recommend.isDisabled());
+  assert.equal((await sent()).at(-1), 'applyRecommendedSettings');
+  await result({ action: 'recommend', ok: true, applied: ['enableEditorShortcuts'], skipped: ['chatNames'] });
+  assert.ok(await recommend.isEnabled());
+  const recommendationStatus = page.locator('[data-role=recommendedSettingsStatus]');
+  assert.equal(await recommendationStatus.innerText(), 'Applied 1 recommendation. Your configured settings were kept.');
+  fs.mkdirSync(shots, { recursive: true });
+  const recommendationRow = await recommend.locator('xpath=..').boundingBox();
+  const recommendationMessage = await recommendationStatus.boundingBox();
+  await page.screenshot({ path: path.join(shots, 'recommended-settings.png'), clip: {
+    x: recommendationRow.x, y: recommendationRow.y, width: recommendationRow.width,
+    height: recommendationMessage.y + recommendationMessage.height - recommendationRow.y + 4,
+  } });
 
   assert.equal(await status.isVisible(), false, 'no message until something happens');
   for (const name of ['Export', 'Edit', 'Import']) await page.locator(`[data-role=settingsFile${name}]`).click();

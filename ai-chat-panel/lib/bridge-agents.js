@@ -150,11 +150,16 @@ class BridgeAgents {
         const previous = this.seen.get(id);
         const working = status.state === 'queued' || status.state === 'running';
         this.active ||= working;
+        const launchedAt = Date.parse(request.createdAt || status.createdAt || status.startedAt) || null;
+        const activityAt = Date.parse(status.updatedAt || status.startedAt) || launchedAt;
+        const finishedAt = Date.parse(status.finishedAt) || activityAt;
         const base = { id, agent: request.agent, model: request.model, effort: request.effort, external: true };
         if (!previous) {
           this.emit({
             ...base,
             type: 'subagent_start',
+            at: launchedAt,
+            launchedAt,
             description: request.id,
             subagentType: 'Cross-vendor task',
             prompt: readFullPrompt(dir, request),
@@ -164,11 +169,11 @@ class BridgeAgents {
         this.seen.set(id, cursor);
         const jobCwd = request.cwd || cwd;
         const drained = (!working && cursor.state === status.state)
-          || readJobLog(dir, request.agent, jobCwd, cursor, !working, (event) => this.emit({ ...base, type: 'subagent_event', event }));
+          || readJobLog(dir, request.agent, jobCwd, cursor, !working, (event) => this.emit({ ...base, type: 'subagent_event', at: working ? activityAt : finishedAt, event }));
         if (!drained) this.active = true;
         if (!working && !drained) continue;
         if (cursor.state !== status.state) {
-          this.emit({ ...base, type: 'subagent_status', status: working ? 'background' : status.state === 'done' ? 'completed' : status.state === 'cancelled' ? 'stopped' : 'failed' });
+          this.emit({ ...base, type: 'subagent_status', at: working ? activityAt : finishedAt, status: working ? 'background' : status.state === 'done' ? 'completed' : status.state === 'cancelled' ? 'stopped' : 'failed' });
           if (!working) {
             const content = readResultFile(dir, status);
             const fallback = status.error ? `${status.state}: ${status.error}` : '';
@@ -179,6 +184,7 @@ class BridgeAgents {
             this.emit({
               ...base,
               type: 'subagent_end',
+              at: finishedAt,
               output,
               error: status.state !== 'done',
               launched: false,

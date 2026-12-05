@@ -37,7 +37,7 @@ function attachmentPrompt(prompt, attachments = []) {
   }
   const hasImages = attachments.some(file => IMAGE.test(file));
   const hasNonImages = attachments.some(file => !IMAGE.test(file));
-  const markup = attachments.map(file => (IMAGE.test(file) ? markupPrompt(file) : '')).filter(Boolean);
+  const markup = attachments.map(file => (/\.pdf$/i.test(file) || IMAGE.test(file) ? markupPrompt(file) : '')).filter(Boolean);
   return [prompt,
     hasImages ? 'Open and inspect the attached original image files when answering this request.' : '',
     ...markup,

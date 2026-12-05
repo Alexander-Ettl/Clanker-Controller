@@ -53,6 +53,8 @@ test('Gemini 4 Argon is a weekly-only pool of its own, found by name', () => {
   assert.equal(argon.remaining, 30);
   assert.equal(argon.windowMinutes, 10080);
   assert.equal(parseAntigravityQuota(data).remaining, 90, 'the Gemini pool is not mistaken for Argon');
+  data.groups[0].buckets[1].remainingFraction = 0.001;
+  assert.equal(parseAntigravityQuota(data).secondary.remaining, 1, 'positive weekly quota never looks exhausted');
   assert.equal(shapeQuotas({ antigravityArgon: argon }).antigravityArgon.windowLabel, '7d');
   assert.equal(parseAntigravityQuota({ groups: [data.groups[0]] }, 'Gemini 4 Argon'), null);
   const idle = parseAntigravityQuota({ groups: [{ displayName: 'Gemini 4 Argon', buckets: [{ bucketId: 'gemini-argon-wtu-weekly', window: 'weekly', remainingFraction: 1, resetTime }] }] }, 'Gemini 4 Argon');

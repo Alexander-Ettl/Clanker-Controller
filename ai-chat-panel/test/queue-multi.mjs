@@ -83,6 +83,19 @@ try {
     const texts = () => page.evaluate(() => [...document.querySelectorAll('.turn-queue-item .turn-queue-text')].map((el) => el.textContent.replace(/\.$/, '')));
     const lastMsg = (type) => page.evaluate((t) => [...window.sent].reverse().find((m) => m.type === t), type);
 
+    // A plain click only highlights one row, and clicking another moves the highlight; nothing else happens.
+    const selectedRows = () => page.locator('.turn-queue-item.is-selected');
+    await rows.nth(2).click();
+    assert.equal(await selectedRows().count(), 1);
+    assert.ok(await rows.nth(2).evaluate((el) => el.classList.contains('is-selected')));
+    await rows.nth(4).click();
+    assert.equal(await selectedRows().count(), 1);
+    assert.ok(await rows.nth(4).evaluate((el) => el.classList.contains('is-selected')));
+    assert.equal(await page.locator('#promptInput').evaluate((el) => el.value || ''), '');
+    await rows.nth(4).screenshot({ path: path.join(outDir, `queue-row-highlight-${theme}.png`) });
+    await page.keyboard.press('Escape');
+    assert.equal(await selectedRows().count(), 0);
+
     // Select the bottom three with click + Shift+click, then drag the middle one to the top: all three travel together.
     await rows.nth(5).click({ modifiers: ['Control'] });
     await rows.nth(7).click({ modifiers: ['Shift'] });
@@ -139,17 +152,16 @@ try {
     const changeItem = page.locator('.image-context-item[data-action="changeModelSelected"]');
     assert.match(await changeItem.innerText(), /Change model for 3 prompts/);
     await changeItem.click();
-    const menu = page.locator('#modelMenu, .model-menu.is-open').first();
-    await page.locator('.model-bulk-head').waitFor({ state: 'visible' });
-    assert.match(await page.locator('.model-bulk-head').innerText(), /3 queued prompts/);
-    await page.waitForTimeout(700);
-    if (theme === 'dark') await page.screenshot({ path: path.join(outDir, `queue-multi-model-${theme}.png`), clip: { x: 0, y: 190, width: 820, height: 630 } });
-    const target = page.locator('.model-option', { hasText: 'Opus' }).first();
-    const targetId = await target.getAttribute('data-model-id');
-    await target.click();
+    const picker = page.locator('.image-context-menu.is-model-picker');
+    await picker.waitFor({ state: 'visible' });
+    assert.match(await picker.locator('.image-context-heading').innerText(), /3 queued prompts/);
+    assert.equal(await page.locator('.model-menu.is-open').count(), 0, 'the composer menu stays closed');
+    await page.waitForTimeout(300);
+    if (theme === 'dark') await picker.screenshot({ path: path.join(outDir, `queue-multi-model-${theme}.png`) });
+    await picker.locator('.image-context-item', { hasText: 'Opus' }).first().click();
     const sentModels = await lastMsg('setQueuedModels');
     assert.equal(sentModels.changes.length, 3);
-    assert.ok(sentModels.changes.every((c) => c.modelId === targetId));
+    assert.ok(sentModels.changes.every((c) => /opus/i.test(c.modelId)));
     const labels = await page.evaluate(() => [...document.querySelectorAll('.turn-queue-item .model-pill-label')].map((el) => el.textContent));
     assert.equal(labels.filter((l) => /Opus/i.test(l)).length, 3, `three rows now show Opus: ${labels.join(', ')}`);
     await page.keyboard.press('Control+z');
@@ -160,6 +172,102 @@ try {
       await page.keyboard.press('Control+z'); // nothing else to undo; harmless
     }
 
+    // Clicking a model pill opens the same small menu in place (no composer edit); with a selection it covers every selected prompt.
+    await page.keyboard.press('Escape');
+    await rows.nth(0).locator('.model-pill').click();
+    const pillPicker = page.locator('.image-context-menu.is-model-picker');
+    await pillPicker.waitFor({ state: 'visible' });
+    assert.match(await pillPicker.locator('.image-context-heading').innerText(), /this prompt/);
+    assert.equal(await page.locator('.turn-queue-item.is-editing').count(), 0, 'the pill does not open the composer editor');
+    await pillPicker.locator('.image-context-item', { hasText: 'Opus' }).first().click();
+    assert.equal((await lastMsg('setQueuedModels')).changes.length, 1);
+    await rows.nth(1).click({ modifiers: ['Control'] });
+    await rows.nth(2).click({ modifiers: ['Control'] });
+    await rows.nth(2).locator('.model-pill').click();
+    assert.match(await page.locator('.image-context-heading').innerText(), /2 queued prompts/);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // Scheduled rows remain selectable and reorderable even when there are zero queued prompts.
+    const tasks = ['Review the release notes', 'Check the attached screenshot', 'Verify the setup guide', 'Update the changelog']
+      .map((prompt, i) => ({
+        id: `s-${i}`, chatId, prompt, model: 'claude', modelId: initialTurns[0].modelId,
+        status: 'pending', dispatchTrigger: 'fixed-time', dispatchTime: new Date(Date.now() + 1800000).toISOString(),
+      }));
+    await page.keyboard.press('Escape');
+    await send({ type: 'turnQueue', chatId, turns: [], order: tasks.map(task => `scheduled:${task.id}`), paused: true });
+    await send({ type: 'schedulerQueue', queue: tasks });
+    const scheduledRow = id => page.locator(`[data-queue-key="scheduled:${id}"]`);
+    await scheduledRow('s-1').click({ modifiers: ['Control'] });
+    await scheduledRow('s-3').click({ modifiers: ['Shift'] });
+    assert.equal(await page.locator('.turn-queue-item.is-selected').count(), 3);
+    assert.equal(await page.locator('.qc-combine-btn').isVisible(), false);
+    assert.equal(await page.getByText('Scheduled prompts cannot be combined with queued prompts.').count(), 0);
+    await page.getByRole('button', { name: 'Move 3 to top' }).click();
+    assert.deepEqual((await lastMsg('reorderScheduledTasks')).ids, ['s-1', 's-2', 's-3', 's-0']);
+    assert.deepEqual((await lastMsg('setQueueOrder')).order, ['scheduled:s-1', 'scheduled:s-2', 'scheduled:s-3', 'scheduled:s-0']);
+    assert.equal(await page.locator('.turn-queue-item.is-selected').count(), 3);
+    if (theme === 'dark') await page.locator('.turn-queue-strip').screenshot({ path: path.join(outDir, 'scheduled-multi-selection.png'), animations: 'disabled' });
+
+    await page.keyboard.press('Escape');
+    const mixedOrder = ['scheduled:s-1', 'turn:s-1', 'scheduled:s-2', 'scheduled:s-3', 'scheduled:s-0'];
+    await send({ type: 'turnQueue', chatId, turns: [{ ...initialTurns[0], id: 's-1' }], order: mixedOrder, paused: true });
+    await scheduledRow('s-1').click({ modifiers: ['Control'] });
+    await scheduledRow('s-2').click({ modifiers: ['Shift'] });
+    assert.deepEqual(await page.locator('.turn-queue-item.is-selected').evaluateAll(items => items.map(item => item.dataset.queueKey)), mixedOrder.slice(0, 3));
+    assert.equal(await page.locator('.qc-combine-btn').isVisible(), false, 'a mixed range keeps its scheduled and queued identities');
+    // Change model on a mixed selection: queued and scheduled rows all get the pick, even ones already on it, and nothing opens the composer.
+    for (const pass of [1, 2]) {
+      await scheduledRow('s-2').click({ button: 'right' });
+      await page.locator('.image-context-item[data-action="changeModelSelected"]').click();
+      await page.locator('.image-context-menu.is-model-picker').waitFor({ state: 'visible' });
+      await page.locator('.image-context-menu.is-model-picker .image-context-item').first().click();
+      const q = await lastMsg('setQueuedModels'); const sc = await lastMsg('setScheduledModels');
+      assert.equal(q.changes.length, 1, `pass ${pass}: queued prompt`); assert.equal(sc.changes.length, 2, `pass ${pass}: scheduled prompts`);
+      assert.ok([...q.changes, ...sc.changes].every((c) => c.modelId === 'auto'), `pass ${pass}: everyone is Auto`);
+      assert.equal(await page.locator('.turn-queue-item.is-editing').count(), 0, 'the composer stays closed');
+    }
+    const mixedGrab = await scheduledRow('s-2').boundingBox();
+    const mixedBottom = await scheduledRow('s-0').boundingBox();
+    await page.mouse.move(mixedGrab.x + 120, mixedGrab.y + mixedGrab.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(mixedGrab.x + 120, mixedBottom.y + mixedBottom.height - 2, { steps: 12 });
+    assert.equal(await page.locator('.turn-queue-drag-count').innerText(), '3');
+    await page.mouse.up();
+    assert.deepEqual((await lastMsg('setQueueOrder')).order, [...mixedOrder.slice(3), ...mixedOrder.slice(0, 3)]);
+    // Speed and truth: 25 queued + 25 scheduled prompts change model in under 100 ms on screen, and a stale host snapshot cannot undo the pick.
+    await page.keyboard.press('Escape');
+    const bigTurns = Array.from({ length: 25 }, (_, i) => ({ id: `b-${i}`, modelId: 'claude-sonnet-5-5:high', text: `Prompt ${i}.`, files: [] }));
+    const bigTasks = Array.from({ length: 25 }, (_, i) => ({ id: `bs-${i}`, chatId, prompt: `Sched ${i}`, model: 'claude', modelId: 'claude-sonnet-5-5:high', status: 'pending', dispatchTrigger: 'fixed-time', dispatchTime: new Date(Date.now() + 1800000).toISOString() }));
+    const bigOrder = [...bigTurns.map((t) => `turn:${t.id}`), ...bigTasks.map((t) => `scheduled:${t.id}`)];
+    await send({ type: 'turnQueue', chatId, turns: bigTurns, order: bigOrder, paused: true });
+    await send({ type: 'schedulerQueue', queue: bigTasks });
+    const bigRows = page.locator('.turn-queue-item');
+    await bigRows.first().click();
+    await bigRows.last().click({ modifiers: ['Shift'] });
+    assert.equal(await page.locator('.turn-queue-item.is-selected').count(), 50);
+    await bigRows.nth(3).click({ button: 'right' });
+    await page.locator('.image-context-item[data-action="changeModelSelected"]').click();
+    await page.locator('.image-context-menu.is-model-picker').waitFor({ state: 'visible' });
+    const ms = await page.evaluate(() => new Promise((resolve) => {
+      const item = document.querySelector('.image-context-menu.is-model-picker .image-context-item');
+      const t0 = performance.now();
+      item.click();
+      const done = () => {
+        const labels = [...document.querySelectorAll('.turn-queue-item .model-pill-label')].map((el) => el.textContent);
+        return labels.length === 50 && labels.every((l) => /Auto/i.test(l));
+      };
+      if (done()) return resolve(performance.now() - t0);
+      const timer = setInterval(() => { if (done()) { clearInterval(timer); resolve(performance.now() - t0); } }, 4);
+      setTimeout(() => { clearInterval(timer); resolve(9999); }, 3000);
+    }));
+    assert.ok(ms < 100, `50 prompts changed on screen in ${ms.toFixed(0)} ms`);
+    await send({ type: 'schedulerQueue', queue: bigTasks }); // the host has not applied the change yet: old model comes back
+    await send({ type: 'turnQueue', chatId, turns: bigTurns, order: bigOrder, paused: true });
+    await page.waitForTimeout(150);
+    const bigAfter = await page.evaluate(() => [...document.querySelectorAll(".turn-queue-item .model-pill-label")].map((el) => el.textContent));
+    assert.ok(bigAfter.length === 50 && bigAfter.every((l) => /Auto/i.test(l)), 'a stale host snapshot does not undo the pick');
+    console.log(`queue-multi: 50 prompts changed in ${ms.toFixed(0)} ms (${theme})`);
     assert.deepEqual(errors, [], `No runtime page errors in ${theme} theme`);
     await page.close();
   }

@@ -2,7 +2,7 @@
 
 // Shared by the extension and the disposable cloud runner. All wall-clock decisions use the saved IANA timezone.
 const HOUR = 3600000;
-const SUPPORTED = ['claude', 'codex'];
+const SUPPORTED = ['codex'];
 const defaults = () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', leadHours: 3,
   days: Array.from({ length: 7 }, (_, day) => ({ enabled: day > 0 && day < 6, start: 9, end: 18 })) });
 
@@ -47,7 +47,6 @@ function estimate(schedule, count) {
 }
 
 function credential(agent, data) {
-  if (agent === 'claude' && typeof data === 'string' && /^sk-ant-oat\d+-[A-Za-z0-9_-]+$/.test(data.trim())) return data.trim();
   if (agent === 'codex' && data && /^chatgpt/.test(data.auth_mode || '') && !data.OPENAI_API_KEY && data.tokens?.refresh_token && data.tokens?.access_token) return { auth_mode: data.auth_mode, tokens: data.tokens };
   throw Error('Only subscription credentials are accepted. API keys are never used for cloud warmups.');
 }

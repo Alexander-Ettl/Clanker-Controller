@@ -1,16 +1,16 @@
 # Google Cloud usage windows (experimental)
 
-Settings > General > **Start windows in Google Cloud** is off by default. It runs a personal Cloud Run Job in your Google Cloud project while the PC and IDE are off. Google operates the infrastructure; there is no shared Clanker backend. The existing local **Start usage windows early** switch remains independent.
+Settings > Usage & Limits > **Start windows in Google Cloud** is off by default. It runs a personal Cloud Run Job in your Google Cloud project while the PC and IDE are off. Google operates the infrastructure; there is no shared Clanker backend. The existing local **Start usage windows early** switch remains independent.
+
+**Existing Claude deployments:** open Settings > Usage & Limits and choose **Remove cloud runner & credentials** for the old deployment, then revoke the token issued for that runner. An existing Cloud Run image can keep running after an extension update. If the editor cannot reach Google Cloud, pause the Scheduler job and remove the resources in the Google Cloud console.
 
 ## Setup
 
 1. Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install). Create or select a personal Google Cloud project with billing enabled and permission to enable APIs, create service accounts, assign resource IAM policies, submit builds, and deploy Cloud Run and Scheduler jobs. A project Owner can do this; organization policies can still prevent it.
 2. Enable the cloud switch, click **Connect Google Cloud**, complete Google's browser login, and select the project. Clanker uses the official `gcloud` login rather than collecting your Google password or operating an OAuth backend.
 3. Set your weekly work calendar and IANA timezone, then **Save calendar**. This is Clanker's own work calendar, not an integration with Google Calendar events. Shifts must start/end on the hour within the same day. The early-start offset must fit before the work start on that date; overnight shifts are not supported.
-4. Choose **Review & deploy** and review the cost and credential notice. Deployment builds an image containing official Claude Code and Codex releases pinned at build time, installs one hourly Scheduler job and one Cloud Run Job, and creates dedicated runtime/build buckets, an Artifact Registry repository, and three service accounts. No model request is made by deployment.
-5. Connect each deployed subscription separately. For Claude, run `claude setup-token` yourself, then paste that token into the password input. For Codex, **Connect** opens an official, separate browser login in a temporary `CODEX_HOME`; its resulting subscription auth cache is uploaded and the temporary local directory is removed. Desktop credentials are not automatically copied. API-key accounts are skipped.
-
-The initial adapters support Claude Code and Codex. Antigravity (`agy`, registered as `gemini`) has no supported cloud authentication adapter here. Gemini CLI has different authentication/quota behavior and is not a substitute. Providers added to the local registry are not silently uploaded or enabled in the cloud.
+4. Choose **Review & deploy** and review the cost and credential notice. Deployment builds an image containing the official Codex release pinned at build time, installs one hourly Scheduler job and one Cloud Run Job, and creates dedicated runtime/build buckets, an Artifact Registry repository, and three service accounts. No model request is made by deployment.
+5. **Connect** opens a separate Codex browser login in a temporary `CODEX_HOME`. Clanker uploads that login's auth cache to your private Google Cloud bucket and removes the temporary local directory. This is a Codex-only experiment for personal use. Review OpenAI's terms and the credential trust boundary before enabling it.
 
 ## Calendar and dispatch
 
@@ -28,7 +28,7 @@ Subscription credentials are stored in the private runtime bucket, encrypted at 
 
 Codex refreshes its separate cloud credentials through the official CLI; the updated cache is conditionally written back so an explicit reconnect is not overwritten by an older execution. Authentication failures pause that provider until reconnected. Quota failures and unknown failures wait for a later calendar slot; partial output is not treated as success. CLI output and credential values are not printed to cloud logs.
 
-Cloud Run does not supply the kernel sandbox Codex normally uses. This runner therefore executes Codex in its disposable Google container with command execution and web search disabled, a fixed prompt, and no mounted projects. Claude runs with its built-in tools disabled. These are dedicated warmup invocations, not remote access to your desktop or projects.
+Cloud Run does not supply the kernel sandbox Codex normally uses. This runner therefore executes Codex in its disposable Google container with command execution and web search disabled, a fixed prompt, and no mounted projects. These are dedicated warmup invocations, not remote access to your desktop or projects.
 
 Clanker shows reconnect warnings while the IDE is open, including after reopening and refreshing. Phone/email alerts while the PC is off are not configured. Check **Refresh status** or **Open Google console** for infrastructure failures. No live cloud deployment or real model call is part of the repository checks.
 

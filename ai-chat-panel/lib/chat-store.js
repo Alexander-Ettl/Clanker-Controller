@@ -48,6 +48,11 @@ function ownedByAnotherHost(chat) {
   });
 }
 
+/** @param {ChatMessage} message */
+function unfinishedReply(message) {
+  return message.role === 'assistant' && (message.inProgress || (!message.at && !message.interrupted));
+}
+
 // Only called when a run is restored from disk, never against a live run.
 /** @param {Chat} chat */
 function recoverInterruptedChat(chat) {
@@ -58,7 +63,7 @@ function recoverInterruptedChat(chat) {
     if (message.role === 'user') interruptedTurn = false;
     if (message.role === 'tool' && interruptedTurn && message.done === false) message.interrupted = true;
     if (message.role === 'assistant') interruptedTurn = message.interruptionReason === 'host_shutdown';
-    if (message.role !== 'assistant' || !(message.inProgress || (!message.at && !message.interrupted))) continue;
+    if (!unfinishedReply(message)) continue;
     delete message.inProgress;
     delete message.hostPid;
     message.interrupted = true;
@@ -67,7 +72,6 @@ function recoverInterruptedChat(chat) {
     recovered = true;
     interruptedTurn = true;
   }
-  if (recovered && chat.turnQueue?.turns?.length) chat.turnQueue.paused = true;
   return recovered;
 }
 
@@ -107,7 +111,7 @@ const CHECKPOINT_MS = 250;
 const HEAD_MAX_AGE_MS = 60000; // the cached history is rebuilt at least this often, a bound on any staleness
 const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-chat usage never hoards RAM
 const HEAD_MAX_BYTES = 24 * 1024 * 1024;
-const SUMMARY_SCHEMA = 2; // bump when the shape of a cached summary changes, so an older index is ignored
+const SUMMARY_SCHEMA = 3; // bump when the shape of a cached summary changes, so an older index is ignored
 const INDEX_WRITE_DELAY_MS = 2000;
 const MESSAGES_TOKEN = `__clanker_messages_${crypto.randomUUID()}__`;
 /** @param {string} file @param {string} temporary @param {CommitOptions} [options] */
@@ -583,6 +587,8 @@ class ChatStore {
       messageCount: messages.filter(message => message.role === 'user' || message.role === 'assistant').length,
       hasTypedMessage: Boolean(chat.textEntered || chat.draft?.length || chat.draftAttachments?.length),
       empty: messages.length === 0 && !chat.turnQueue?.turns?.length,
+      recoveryPending: messages.some(message => message.role === 'assistant' && message.inProgress === true)
+        || chat.turnQueue?.turns?.some(turn => turn.restartRecovery === true) || false,
       ...(chat.forkedFrom ? { forkedFrom: chat.forkedFrom } : {}),
       ...(Number.isInteger(chat.forkedAtIndex) ? { forkedAtIndex: chat.forkedAtIndex } : {}),
       ...(chat.forkedAtCommit ? { forkedAtCommit: chat.forkedAtCommit } : {}),
@@ -929,7 +935,8 @@ function markActive(sessions, live = new Map(), now = Date.now()) {
 
 /** @param {Chat | null} chat */
 function scheduledChatHeld(chat) {
-  return !chat || chat.turnQueue?.paused || ownedByAnotherHost(chat) || chat.messages.some(entry => entry.event?.deferred && entry.event.type === 'question_required' && !entry.event.settled);
+  return !chat || chat.turnQueue?.paused || chat.messages.some(entry => (entry.role === 'assistant' && entry.inProgress === true)
+    || (entry.event?.deferred && entry.event.type === 'question_required' && !entry.event.settled));
 }
 
 module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost };

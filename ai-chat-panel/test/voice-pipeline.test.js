@@ -192,3 +192,34 @@ test('new and legacy cleanup-only failures remain recoverable until cleanup succ
   archive.finishRecording(dir, { cleaned: 'Draft.' });
   assert.equal(archive.listRecordings(root)[0].needsAttention, false);
 });
+
+test('speech tail trimming keeps the pause and original WAV, and skips clips without speech', { skip: !hasFfmpeg }, async t => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const wav = path.join(root, 'seg-000.wav');
+  const made = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=1:r=16000',
+    '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-filter_complex',
+    '[1]atrim=0:2[p];[1]atrim=0:5[t];[0][p][0][t]concat=n=4:v=0:a=1', '-ar', '16000', '-ac', '1', wav]);
+  assert.equal(made.status, 0, String(made.stderr));
+  const original = fs.readFileSync(wav);
+  const seen = [];
+  const transcribe = async file => {
+    const duration = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+    seen.push({ file, seconds: Number(duration.stdout.toString()) });
+    return 'kept';
+  };
+  const options = { tailOnly: true, minBytes: 12000 };
+  assert.equal(await archive.withSilenceTrim(transcribe, { ...options, detectSpeechEnd: async () => 4 })(wav), 'kept');
+  assert.ok(Math.abs(seen[0].seconds - 4.55) < 0.02);
+  assert.notEqual(seen[0].file, wav);
+  assert.equal(fs.existsSync(seen[0].file), false);
+  assert.equal(await archive.withSilenceTrim(transcribe, { ...options, detectSpeechEnd: async () => 0 })(wav), '');
+  assert.equal(seen.length, 1);
+  assert.equal(await archive.withSilenceTrim(transcribe, { ...options, detectSpeechEnd: async () => { throw new Error('test detector unavailable'); } })(wav), 'kept');
+  assert.ok(seen[1].seconds > 4 && seen[1].seconds < 4.7, `fallback retained ${seen[1].seconds} s`);
+  assert.deepEqual(fs.readFileSync(wav), original);
+  fs.writeFileSync(path.join(root, 'seg-000.txt'), '');
+  archive.clearSilentSegments(root);
+  assert.equal(fs.existsSync(path.join(root, 'seg-000.txt')), false);
+  assert.deepEqual(fs.readFileSync(wav), original);
+});

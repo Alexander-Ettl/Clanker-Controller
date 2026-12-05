@@ -204,7 +204,7 @@
       return;
     }
     updatesBtn.classList.add('is-collapsing');
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = (window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches;
     updateHold = setTimeout(() => {
       if (!updateDue.size) updatesBtn.classList.add('is-exiting');
       updateHold = setTimeout(() => {
@@ -296,6 +296,9 @@
   // Beside it: % left (5h, then the week) and when the 5h window resets; the names live in the tooltip.
   const ringCircles = (r) => `<circle class="ring-track" cx="18" cy="18" r="${r}"/><circle class="ring-fill" cx="18" cy="18" r="${r}" pathLength="100"/>`;
   const pctOf = (window) => (typeof window?.remaining === 'number' ? Math.max(0, Math.min(100, Math.round(window.remaining))) : null);
+  const isWeekly = (win) => win?.windowMinutes === 10080;
+  const blockingWeek = (first, second) => first && !isWeekly(first)
+    && isWeekly(second) && second.remaining === 0 && !second.stale && !second.assumedReset ? second : null;
 
   // Split mode: the Gemini circle is cut into one arc per quota pool, each with its own percentage and reset underneath.
   // To add a pool (say the Claude and GPT models), add its id here and a getter in `splitPools`; the arcs, gaps and labels
@@ -375,7 +378,7 @@
         if (track.getAttribute('d') !== d) { track.setAttribute('d', d); fill.setAttribute('d', d); }
         track.classList.toggle('is-thick', spec === RINGS.thick);
         fill.classList.toggle('is-thick', spec === RINGS.thick);
-        const pct = pctOf(windows[i]);
+        const pct = i === 0 && blockingWeek(...windows) ? 0 : pctOf(windows[i]);
         fill.style.setProperty('--pct', pct ?? 0);
         fill.style.visibility = pct > 0 ? 'visible' : 'hidden';
         fill.classList.toggle('is-low', pct !== null && pct <= 20);
@@ -394,10 +397,11 @@
     }
     segments.forEach((pool, i) => {
       const col = labels.children[i];
-      const pct = pctOf(pool.win);
+      const blocked = blockingWeek(...pool.windows);
+      const pct = blocked ? 0 : pctOf(pool.win);
       col.classList.toggle('is-low', pct !== null && pct <= 20);
       col.querySelector('.split-pct').textContent = pct === null ? '—' : String(pct);
-      col.querySelector('.split-eta').textContent = resetTight(pool.win?.resetsAt);
+      col.querySelector('.split-eta').textContent = resetTight((blocked || pool.win)?.resetsAt);
       col.title = `${pool.label}: ${pool.windows.length ? pool.windows.map(windowSummary).join('; ') : 'no live quota'}`;
     });
   }
@@ -409,15 +413,14 @@
     const gemini = card.dataset.agent === 'gemini';
     // The circle is the quota's two windows (5h outside, week inside). Antigravity has three pools, so Settings picks which one
     // the circle draws; a pool with only a weekly window is one circle, as wide as the outer ring.
-    let first = quota, second = quota?.secondary, single = false;
+    let first = quota, second = quota?.secondary, single = isWeekly(quota);
     let fiveHour, weekly, argonWeek, segments = null;
     if (gemini) {
       // A weekly-only pool (the language server sometimes reports just that bucket) shows no 5h row.
-      const weeklyOnly = (pool) => pool?.windowMinutes === 10080;
       const { claudeGpt, argon } = extras || {};
-      fiveHour = weeklyOnly(claudeGpt) ? null : claudeGpt;
-      weekly = weeklyOnly(claudeGpt) ? claudeGpt : claudeGpt?.secondary;
-      argonWeek = weeklyOnly(argon) ? argon : argon?.secondary;
+      fiveHour = isWeekly(claudeGpt) ? null : claudeGpt;
+      weekly = isWeekly(claudeGpt) ? claudeGpt : claudeGpt?.secondary;
+      argonWeek = isWeekly(argon) ? argon : argon?.secondary;
       const week7d = (win) => win && { windowMinutes: 10080, ...win };
       // Ultra shares Argon with the Gemini pool, so the language server may not list it: then the circle falls back to Gemini's.
       if (ringSource === 'split') {
@@ -426,14 +429,21 @@
         const pools = splitPools(quota, { fiveHour, weekly, argonWeek });
         segments = pools.filter((pool) => pool.win);
         if (!segments.length) segments = pools.slice(0, 1);
-        first = window.ringSegments.binding(...segments.flatMap((pool) => pool.windows)) || quota;
+        first = window.ringSegments.binding(...segments.map(({ windows }) =>
+          blockingWeek(...windows) || window.ringSegments.binding(...windows))) || quota;
         second = null;
+        single = false;
       } else if (ringSource === 'argon' && argonWeek) { first = week7d(argonWeek); second = null; single = true; }
       else if (ringSource === 'claude-gpt' && (fiveHour || weekly)) {
-        if (fiveHour) { first = fiveHour; second = weekly; } else { first = week7d(weekly); second = null; single = true; }
+        single = !fiveHour;
+        first = fiveHour || week7d(weekly);
+        second = fiveHour ? weekly : null;
       }
     }
-    const five = pctOf(first);
+    const blocked = blockingWeek(first, second);
+    const reported = pctOf(first);
+    const five = blocked ? 0 : reported;
+    const wait = blocked || first;
     const week = pctOf(second);
     const circles = card.querySelectorAll('.ring-fill');
     card.classList.toggle('ring-single', single);
@@ -449,16 +459,21 @@
     });
     card.classList.toggle('is-split', Boolean(segments));
     if (segments) drawSegments(card, segments);
-    const windows = [[pctOf(quota), quota], [pctOf(quota?.secondary), quota?.secondary]];
+    const short = isWeekly(quota) ? null : quota;
+    const long = isWeekly(quota) ? quota : quota?.secondary;
+    const windows = [[pctOf(short), short], [pctOf(long), long]];
+    const rows = card.querySelectorAll('.ring-row');
     if (gemini) {
       windows.push([pctOf(fiveHour), fiveHour], [pctOf(weekly), weekly], [pctOf(argonWeek), argonWeek]);
+      rows[0].hidden = isWeekly(quota);
+      rows[2].hidden = isWeekly(extras?.claudeGpt);
       const { argon } = extras || {};
       // Ultra shares Argon with the Gemini pool, so the language server may not list it: then there is nothing to show.
       card.querySelector('.ring-rows-argon').hidden = !argon;
       card.classList.toggle('has-argon', Boolean(argon));
     }
     windows.forEach(([pct, win], i) => {
-      const row = card.querySelectorAll('.ring-row')[i];
+      const row = rows[i];
       row.style.setProperty('--pct', pct ?? 0);
       row.classList.toggle('is-low', pct !== null && pct <= 20);
       row.querySelector('.ring-row-pct').textContent = pct === null ? '—' : `${pct}%`;
@@ -466,11 +481,11 @@
     });
     card.querySelector('.model-card-5h').textContent = five === null ? '—' : `${five}%`;
     card.querySelector('.model-card-7d').textContent = week === null ? (card.dataset.agent === 'copilot' ? '' : '—') : `${week}%`;
-    card.querySelector('.model-card-reset').textContent = resetShort(first?.resetsAt);
+    card.querySelector('.model-card-reset').textContent = resetShort(wait?.resetsAt);
     card.classList.toggle('is-empty', five === null);
     const agent = card.dataset.agent;
-    const spent = first && !first.stale && !first.assumedReset && Number.isFinite(first.remaining)
-      && first.remaining <= 0 && first.resetsAt * 1000 > Date.now();
+    const spent = Boolean(blocked) || (wait && !wait.stale && !wait.assumedReset && Number.isFinite(wait.remaining)
+      && wait.remaining <= 0 && wait.resetsAt * 1000 > Date.now());
     const burn = spent ? 'Usage is spent' : window.burnRate.describe(first);
     const pace = spent ? null : window.burnRate.estimate(first);
     const burnLabel = card.querySelector('.ring-burn');
@@ -482,7 +497,8 @@
     burnLabel.classList.toggle('is-low', spent || pace?.resetsFirst === false);
     card.title = segments
       ? `${ringName(agent)}: ${segments.map((pool) => `${pool.label} ${pool.windows.length ? pool.windows.map(windowSummary).join(', ') : 'no live quota'}`).join(' · ')}`
-      : `${ringName(agent)}: ${five === null ? 'no live quota' : `${five}% of the ${first?.windowMinutes > 10080 ? `month's ${first.detail?.what || 'allowance'}` : single ? 'week' : '5h window'} left`}${week === null ? '' : `, ${week}% of the week`}${first?.resetsAt ? `, ${resetsIn(first.resetsAt)}` : ''}`;
+      : `${ringName(agent)}: ${reported === null ? 'no live quota' : `${reported}% of the ${first?.windowMinutes > 10080 ? `month's ${first.detail?.what || 'allowance'}` : single ? 'week' : '5h window'} left`}${first?.resetsAt ? `, ${resetsIn(first.resetsAt)}` : ''}${second ? `; ${windowSummary(second)}` : ''}`;
+    if (blocked) card.title += '\nThe 5h window is blocked until the 7d allowance resets.';
     if (first?.detail && first.windowMinutes > 10080) {
       const { plan, used, entitlement, what } = first.detail;
       const count = Number(used).toLocaleString(undefined, { maximumFractionDigits: what === 'AI credits' ? 3 : 0 });
@@ -1347,7 +1363,7 @@
   // The one travelling furthest up (the chat just opened) passes over the others. Skipped for reduced motion.
   const HISTORY_GLIDE_MS = 260;
   function glideHistory(before, container = historyList) {
-    if (!container || !before.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!container || !before.size || (window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches) return;
     let rising = null;
     for (const item of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
       const key = item.dataset.folderId ? `f:${item.dataset.folderId}` : item.classList.contains('project-item') ? `p:${item.dataset.id}` : `c:${item.dataset.id}`;

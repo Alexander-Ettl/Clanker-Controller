@@ -77,11 +77,11 @@ try {
 
   const composerBox = await page.locator('.composer').boundingBox();
   const dockBox = await page.locator('.compose-row').boundingBox();
-  const attBox = await page.locator('.compose-row > .attachment-grid').boundingBox();
+  const attBox = await page.locator('.compose-row > .composer-context-strip').boundingBox();
   assert.ok(composerBox && dockBox && attBox, 'composer, dock and attachments visible');
   assert.ok(Math.abs(attBox.x - composerBox.x) <= 0.5, `attachments left (${attBox.x}) collinear with composer (${composerBox.x})`);
   assert.ok(Math.abs((attBox.x + attBox.width) - (composerBox.x + composerBox.width)) <= 0.5, 'attachments right collinear with composer');
-  assert.equal(await page.locator('.compose-row > .attachment-grid').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '20px');
+  assert.equal(await page.locator('.compose-row > .composer-context-strip').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '20px');
   const readGlass = () => page.evaluate(() => {
     const lower = document.querySelector('.island-glass:not(.island-glass-upper)');
     const upper = document.querySelector('.island-glass-upper');

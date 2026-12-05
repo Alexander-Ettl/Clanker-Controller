@@ -2,8 +2,7 @@
 
 // A chat's name as the agent itself wrote it. Antigravity (agy) saves one per conversation in
 // ~/.gemini/antigravity-cli/annotations/<conversation id>.pbtxt (protobuf text: `title:"..."`).
-// Claude Code names only interactive sessions and Codex names only its own app's threads, so for
-// the chats Clanker runs through them nothing is on disk and Groq (voice-router) names the chat.
+// Clanker reads this native metadata. Other provider sessions use the local label or optional Groq fallback.
 
 const fs = require('fs');
 const os = require('os');

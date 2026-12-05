@@ -27,16 +27,16 @@ class CloudWarmup {
     Object.assign(this, { context, vscode, models, locate, enabledAgents, subscription, readQuotas, onChange, execute, fetchImpl });
     this.saved = context.globalState.get('cloudWarmup', {});
     try { this.schedule = plan(this.saved.schedule || defaults()); } catch { this.schedule = defaults(); }
-    this.status = this.saved.deployed ? 'Saved cloud deployment; refresh to check status.' : 'Off. No Google resources have been created.';
+    this.status = this.saved.deployed ? (this.saved.providers?.claude ? 'Legacy Claude deployment. Pause or remove it before deploying again.' : 'Saved cloud deployment; refresh to check status.') : 'Off. No Google resources have been created.';
     this.states = this.saved.states || {}; this.busy = false; this.token = null;
   }
   snapshot() {
     return { enabled: this.saved.enabled === true, deployed: Boolean(this.saved.deployed), connected: Boolean(this.saved.project), project: this.saved.project || '',
       region: REGION, schedule: this.schedule, expiresAt: this.saved.expiresAt, status: this.status, busy: this.busy, states: this.states,
-      providers: SUPPORTED.map(agent => ({ agent, label: agent === 'claude' ? 'Claude Code' : 'Codex', selected: Boolean(this.saved.providers?.[agent]), connected: Boolean(this.saved.auth?.[agent]), model: this.saved.providers?.[agent]?.model || '' })),
+      providers: SUPPORTED.map(agent => ({ agent, label: 'Codex', selected: Boolean(this.saved.providers?.[agent]), connected: Boolean(this.saved.auth?.[agent]), model: this.saved.providers?.[agent]?.model || '' })),
       estimate: estimate(plan(this.schedule), Object.keys(this.saved.providers || {}).length), risk: RISK };
   }
-  owns(agent) { return Boolean(this.saved.deployed && this.saved.enabled && this.saved.providers?.[agent] && Date.now() < this.saved.expiresAt); }
+  owns(agent) { return Boolean(this.saved.deployed && this.saved.enabled && SUPPORTED.includes(agent) && this.saved.providers?.[agent] && Date.now() < this.saved.expiresAt); }
   coolingDown(agent) { return this.states[agent]?.next > Date.now(); }
   async save(patch) { this.saved = { ...this.saved, ...patch }; await this.context.globalState.update('cloudWarmup', this.saved); this.onChange(); }
   start() {
@@ -76,6 +76,7 @@ class CloudWarmup {
     return bucketStore(this.saved.bucket, () => this.accessToken(), this.fetchImpl);
   }
   async config(enabled = this.saved.enabled) {
+    if (enabled && this.saved.providers?.claude) throw Error('Remove the legacy Claude cloud deployment before starting a new one.');
     await this.store().put('config.json', { enabled: Boolean(enabled), schedule: plan(this.schedule), providers: this.saved.providers || {},
       expiresAt: this.saved.expiresAt, revision: crypto.randomUUID() });
   }
@@ -96,6 +97,7 @@ class CloudWarmup {
     await this.save({ project: pick.description, account }); this.status = 'Google Cloud connected. Review your calendar, then deploy.';
   }
   async deploy() {
+    if (this.saved.providers?.claude) throw Error('Remove the legacy Claude cloud deployment before starting a new one.');
     if (!this.saved.enabled || !this.saved.project) throw Error('Enable the option and connect Google Cloud first.');
     const schedule = plan(this.schedule);
     if (!schedule.days.some(d => d.enabled)) throw Error('Select at least one work day.');
@@ -103,7 +105,7 @@ class CloudWarmup {
       const entry = cheapestModel(this.models(), agent);
       return entry ? [[agent, { model: entry.model, effort: entry.effort || null }]] : [];
     }));
-    if (!Object.keys(providers).length) throw Error('Connect at least one supported subscription CLI locally: Claude Code or Codex. API-key accounts are skipped.');
+    if (!Object.keys(providers).length) throw Error('Connect a Codex subscription locally. API-key accounts are skipped.');
     if (await this.vscode.window.showWarningMessage(RISK, { modal: true, detail: 'Creates one Cloud Run Job, one hourly Scheduler job, private runtime/build buckets, a container repository and three dedicated service accounts in your selected project. Automatically stops prompts after 30 days unless renewed. No prompt is sent during deployment.' }, 'Deploy to my Google Cloud project') !== 'Deploy to my Google Cloud project') return;
     const project = this.saved.project;
     const cmd = (args, options) => this.gcloud([...args, `--project=${project}`, '--quiet'], options);
@@ -131,18 +133,15 @@ class CloudWarmup {
     await cmd(['artifacts', 'repositories', 'add-iam-policy-binding', ID, `--location=${REGION}`, `--member=serviceAccount:${builder}`, '--role=roles/artifactregistry.writer']);
     // Pin provider versions in the image. Never copy a workspace, local CLI config, .env or credentials into build sources.
     this.status = 'Building the isolated CLI image. This can take several minutes…'; this.onChange();
-    const versions = await Promise.all(['@anthropic-ai/claude-code', '@openai/codex'].map(async name => {
-      const r = await this.fetchImpl(`https://registry.npmjs.org/${name}/latest`, { signal: AbortSignal.timeout(15000) });
-      if (!r.ok) throw Error('Cannot resolve the official CLI release.');
-      const v = (await r.json()).version;
-      if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(v)) throw Error('Invalid CLI release version.');
-      return v;
-    }));
+    const release = await this.fetchImpl('https://registry.npmjs.org/@openai/codex/latest', { signal: AbortSignal.timeout(15000) });
+    if (!release.ok) throw Error('Cannot resolve the official Codex release.');
+    const version = (await release.json()).version;
+    if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version)) throw Error('Invalid CLI release version.');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-build-'));
     const image = `${REGION}-docker.pkg.dev/${project}/${ID}/runner:${crypto.randomBytes(6).toString('hex')}`;
     try {
       let docker = fs.readFileSync(path.join(__dirname, '../cloud-warmup/Dockerfile'), 'utf8');
-      docker = docker.replace('ARG CLAUDE_VERSION', `ARG CLAUDE_VERSION=${versions[0]}`).replace('ARG CODEX_VERSION', `ARG CODEX_VERSION=${versions[1]}`);
+      docker = docker.replace('ARG CODEX_VERSION', `ARG CODEX_VERSION=${version}`);
       fs.writeFileSync(path.join(dir, 'Dockerfile'), docker);
       for (const [source, target] of [[path.join(__dirname, 'cloud-warmup-plan.js'), 'cloud-warmup-plan.js'], [path.join(__dirname, '../cloud-warmup/runner.js'), 'runner.js']]) fs.copyFileSync(source, path.join(dir, target));
       fs.writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ steps: [{ name: 'gcr.io/cloud-builders/docker', args: ['build', '-t', image, '.'] }], images: [image], options: { logging: 'GCS_ONLY' }, timeout: '900s' }));
@@ -162,27 +161,22 @@ class CloudWarmup {
   }
   async authenticate(agent) {
     if (!SUPPORTED.includes(agent) || !this.saved.deployed || !this.saved.providers?.[agent]) throw Error('Deploy a supported subscription provider first.');
+    if (this.saved.providers?.claude) throw Error('Remove the legacy Claude cloud deployment before reconnecting.');
     let auth;
-    if (agent === 'claude') {
-      const token = await this.vscode.window.showInputBox({ title: 'Connect Claude Code in Google Cloud', prompt: 'Run claude setup-token in your terminal, then paste its subscription token. It will be stored in your private cloud bucket.', password: true, ignoreFocusOut: true });
-      if (!token) return;
-      auth = credential(agent, token);
-    } else {
-      const binary = this.locate('codex'); if (!binary) throw Error('Install Codex locally to authorize a separate cloud login.');
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-cloud-login-'));
-      this.status = 'Complete the separate Codex browser sign-in…'; this.onChange();
-      try {
-        const spec = shimmed(binary, ['login', '-c', 'cli_auth_credentials_store="file"']);
-        const result = await this.execute(spec.command, spec.args, { cwd: dir, env: { ...spec.env, CODEX_HOME: dir, OPENAI_API_KEY: '', CODEX_API_KEY: '' }, timeoutMs: 300000 });
-        if (result.code !== 0) throw Error('Codex cloud sign-in did not complete. Try again after closing other login attempts.');
-        auth = credential(agent, JSON.parse(fs.readFileSync(path.join(dir, 'auth.json'), 'utf8')));
-      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-    }
+    const binary = this.locate('codex'); if (!binary) throw Error('Install Codex locally to authorize a separate cloud login.');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-cloud-login-'));
+    this.status = 'Complete the separate Codex browser sign-in…'; this.onChange();
+    try {
+      const spec = shimmed(binary, ['login', '-c', 'cli_auth_credentials_store="file"']);
+      const result = await this.execute(spec.command, spec.args, { cwd: dir, env: { ...spec.env, CODEX_HOME: dir, OPENAI_API_KEY: '', CODEX_API_KEY: '' }, timeoutMs: 300000 });
+      if (result.code !== 0) throw Error('Codex cloud sign-in did not complete. Try again after closing other login attempts.');
+      auth = credential(agent, JSON.parse(fs.readFileSync(path.join(dir, 'auth.json'), 'utf8')));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     await this.store().put(`auth/${agent}.json`, auth);
     // Reset reconnect state only after a successful credential upload.
     await this.store().put(`state/${agent}.json`, { status: 'ready', at: Date.now() });
     await this.save({ auth: { ...this.saved.auth, [agent]: true } });
-    this.status = `${agent === 'claude' ? 'Claude Code' : 'Codex'} cloud login saved. The next calendar slot will send the first prompt.`;
+    this.status = 'Codex cloud login saved. The next calendar slot will send the first prompt.';
   }
   async refresh() {
     if (!this.saved.deployed) return;
@@ -191,6 +185,10 @@ class CloudWarmup {
     // Cloud state is authoritative across IDE restarts and other computers. Do not silently renew its expiry.
     this.schedule = plan(cfg.schedule);
     await this.save({ enabled: Boolean(cfg.enabled), expiresAt: cfg.expiresAt, providers: cfg.providers, schedule: this.schedule });
+    if (cfg.providers?.claude) {
+      this.status = 'Legacy Claude cloud deployment. Pause it or remove the runner and credentials.';
+      return;
+    }
     const quotas = await this.readQuotas().catch(() => ({}));
     for (const agent of Object.keys(cfg.providers || {})) {
       const record = await this.store().get(`state/${agent}.json`);
@@ -201,7 +199,7 @@ class CloudWarmup {
       }
       if (record.value?.status === 'reconnect' && this.notified?.[agent] !== record.value.at) {
         this.notified ||= {}; this.notified[agent] = record.value.at;
-        void this.vscode.window.showWarningMessage(`Clanker cloud warmup: ${agent} needs a new cloud login. Reconnect it in Settings > General.`);
+        void this.vscode.window.showWarningMessage(`Clanker cloud warmup: ${agent} needs a new cloud login. Reconnect it in Settings > Usage & Limits.`);
       }
     }
     await this.save({ states: this.states });
@@ -246,6 +244,9 @@ class CloudWarmup {
     if (this.busy) return;
     this.busy = true; this.onChange();
     try {
+      if (this.saved.providers?.claude && (message.action === 'renew' || message.action === 'enable' && message.enabled === true)) {
+        throw Error('Remove the legacy Claude cloud deployment before starting a new one.');
+      }
       switch (message.action) {
         case 'enable':
           if (message.enabled === true) {

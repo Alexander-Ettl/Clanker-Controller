@@ -88,7 +88,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     -webkit-backdrop-filter: none;
     box-shadow: var(--shadow-modal), inset 0 0 0 1px var(--eo-border), inset 0 1px 0 rgb(var(--sheen) / 0.15);
   }
-  &.vscode-light .fs-modal:not(#settingsModal, #agentsModal) .fs-modal-sheet {
+  &.vscode-light .fs-modal:not(#settingsModal, #agentsModal, #cliSetupModal) .fs-modal-sheet {
     background: var(--gc-wash), var(--gc-sheet-fill);
   }
   & .fs-modal-head {
@@ -187,12 +187,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
   /* ----- Cards and rows ----- */
-  & :is(.cs-card, .queue-card, .msg-pending, .setup-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
+  & :is(.cs-card, .queue-card, .msg-pending:where(:not(.is-waiting, .is-tool)), .setup-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
   }
-  &.vscode-light :is(.queue-card, .msg-pending) {
+  &.vscode-light :is(.queue-card, .msg-pending:where(:not(.is-waiting, .is-tool))) {
     background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
   }
@@ -241,7 +241,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
 
   /* ----- Tiles that hold a logo ----- */
-  & :is(.cs-icon, .cs-project-tile, .cs-setup-mark) {
+  & :is(.cs-icon, .cs-project-tile) {
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.055);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }

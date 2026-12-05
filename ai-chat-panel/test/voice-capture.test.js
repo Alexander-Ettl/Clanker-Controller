@@ -138,7 +138,15 @@ test('dictation pauses media only when enabled and restores on stop, disposal an
         assert.equal(paused, false, 'a crashed recorder restores without another hotkey press');
       }
       if (mode === 'dispose') await capture.dispose();
-      else { await capture.stop(); fs.rmSync(capture.dir, { recursive: true, force: true }); }
+      else {
+        let pausedAtExit;
+        if (mode === 'stop') capture.process.once('exit', () => { pausedAtExit = paused; });
+        const stopping = capture.stop();
+        if (mode === 'stop') assert.equal(paused, true, 'playback stays paused while FFmpeg finishes recording');
+        await stopping;
+        if (mode === 'stop') assert.equal(pausedAtExit, true, 'playback waits for the recorder’s close event');
+        fs.rmSync(capture.dir, { recursive: true, force: true });
+      }
     }
     assert.equal(paused, false, mode);
   }

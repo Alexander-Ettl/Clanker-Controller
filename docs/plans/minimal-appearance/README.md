@@ -1,10 +1,7 @@
 # Minimal appearance (UI-MIN-01): proposal and static mockups
 
-**Status 2026-11-25:** Halo (B) was picked and is built: `aiChatPanel.appearance = "halo"`, Settings > General > Look,
-`ai-chat-panel/media/halo.css` and `halo.js`. Clanker stays the default. Quiet (A) and Ledger (C) remain mockups. Where the
-build differs from the mockup: the reply header keeps the agent's name beside the spark; the composer keeps its existing
-placeholder; the clock and polish buttons stay hidden until they apply (an armed send time, typed text); usage lives in the
-model menu rather than a low-usage chip (not built yet).
+**Status 2026-12-05:** a third direction, Halo, was built as `aiChatPanel.appearance` and removed again; it was only ever inspiration and
+is gone from the extension and from these mockups. Quiet (A) and Ledger (B) remain static mockups; nothing here is wired to the extension.
 
 Open the mockups with `index.html` in a browser, which shows any variant, theme, state and width side by side.
 To regenerate the pictures and measurements, run `node docs/plans/minimal-appearance/render.mjs` from the repo root.
@@ -34,27 +31,25 @@ tool call is a card, and diffs and errors are cards inside those cards. Here's w
 The model picker and history stay in view on purpose. Clanker's job is to switch between subscriptions, so the
 active model is the one setting a non-technical user still needs to see.
 
-## Three directions
+## Two directions
 
-All three use the same conversation, the same states, the same tokens (`shared/base.css`) and the same theme
+Both use the same conversation, the same states, the same tokens (`shared/base.css`) and the same theme
 harness (`shared/mock.js`). They differ in character, not in which controls exist.
 
-| | A · Quiet (`quiet.html`) | B · Halo (`halo.html`) | C · Ledger (`ledger.html`) |
-|---|---|---|---|
-| Closest to | ChatGPT | Gemini | An editorial or terminal log |
-| Prompt | Tinted bubble, right | Tinted bubble with a tail corner, right | No bubble: bold text after an accent `›` |
-| Reply | Plain text, model credit under it | Plain text beside a gradient spark | Plain text, indented under the prompt |
-| Work steps | Grey "Worked for 48s ›" line opens a thin-railed list | "7 steps · 48s ⌄" pill opens one soft panel | Mono line "sonnet-5.5 · 48s · 7 steps · steps ›" opens a log |
-| Model picker | Header, left ("Auto ⌄") | Chip in the composer with the spark | Text button in the composer row |
-| Composer | Floating glass card: + · mic · send | Larger glass pill; gradient halo while working | Docked to the edge, text labels, "Send ⏎" and "Stop Esc" |
-| Empty chat | Centered "What can I help with?" and 3 chips | Gradient "Hi Alex" greeting and chips above the composer | Project path, one sentence, 3 "→" prompts |
-| Settings | Two picture cards and select rows | Rounded cards with segmented pills | A plain document with radio buttons and mono values |
-| Risk | Can feel generic, not "Clanker" | Gradient may clash with some themes' accent | Least friendly to non-technical users |
+| | A · Quiet (`quiet.html`) | B · Ledger (`ledger.html`) |
+|---|---|---|
+| Closest to | ChatGPT | An editorial or terminal log |
+| Prompt | Tinted bubble, right | No bubble: bold text after an accent `›` |
+| Reply | Plain text, model credit under it | Plain text, indented under the prompt |
+| Work steps | Grey "Worked for 48s ›" line opens a thin-railed list | Mono line "sonnet-5.5 · 48s · 7 steps · steps ›" opens a log |
+| Model picker | Header, left ("Auto ⌄") | Text button in the composer row |
+| Composer | Floating glass card: + · mic · send | Docked to the edge, text labels, "Send ⏎" and "Stop Esc" |
+| Empty chat | Centered "What can I help with?" and 3 chips | Project path, one sentence, 3 "→" prompts |
+| Settings | Two picture cards and select rows | A plain document with radio buttons and mono values |
+| Risk | Can feel generic, not "Clanker" | Least friendly to non-technical users |
 
-**My recommendation:** A as the base, plus two pieces of B: the working halo on the composer (a clear "busy" signal
-that costs no space) and the segmented controls in menus and Settings. C's single-line meta (`model · time · steps`)
-is the best folded-steps summary for developers. It could be the label of A's "Worked for" line once a user has opened
-steps a few times.
+**My recommendation:** A as the base. B's single-line meta (`model · time · steps`) is the best folded-steps summary for
+developers. It could be the label of A's "Worked for" line once a user has opened steps a few times.
 
 ## Settings toggle
 
@@ -88,7 +83,7 @@ text is skipped by the contrast probe. In high contrast it falls back to plain f
 
 ## Not covered yet
 
-- Motion is only sketched (the shimmer, the halo spin, the step chevron). The opening of steps and menus would use the
+- Motion is only sketched (the shimmer, the step chevron). The opening of steps and menus would use the
   existing spring and Dynamic Island rules in `docs/dynamic-island-composer-spec.md`.
 - Several cases aren't drawn: queue, attachments, image previews, errors, the history list, and the rate-limit notice.
 - The real webview fonts and the `backdrop-filter` cost on large transcripts are untested. The headless browser only

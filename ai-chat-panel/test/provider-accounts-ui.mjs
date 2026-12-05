@@ -24,7 +24,7 @@ try {
       copilot: { path: '/usr/local/bin/copilot', version: '0.0.420' },
     },
   });
-  await send({
+  const connections = {
     type: 'cliConnections',
     setupNeeded: false,
     checking: false,
@@ -40,7 +40,8 @@ try {
       gemini: { enabled: true, installed: true, auth: 'ready', note: '' },
       copilot: { enabled: true, installed: true, auth: 'ready', note: '' },
     },
-  });
+  };
+  await send(connections);
 
   assert.equal(await page.locator('.cs-provider[data-agent="claude"] .cs-accounts').count(), 0, 'Claude stays single-account');
   assert.equal(await page.locator('.cs-provider[data-agent="codex"] .cs-accounts').count(), 1);
@@ -69,6 +70,20 @@ try {
   assert.equal(await gemini.locator('.cs-company.is-duplicate').count(), 2);
   assert.match(await gemini.locator('.cs-account-notice').textContent(), /Account already exists/);
   await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).screenshot({ path: path.join(outDir, 'gemini-duplicates.png') });
+  const geminiProfiles = connections.profiles.gemini;
+  const defaultPill = gemini.getByRole('button', { name: 'Default', exact: true });
+  const studioPill = gemini.getByRole('button', { name: 'Studio', exact: true });
+  await send({ ...connections, profiles: { ...connections.profiles, gemini: { ...geminiProfiles, notice: '', accounts: [
+    { ...geminiProfiles.accounts[0], identityVerified: false },
+    ...geminiProfiles.accounts.slice(1),
+  ] } } });
+  assert.equal(await gemini.locator('.is-duplicate').count(), 0, 'a historical sign-in cannot mark another account as a duplicate');
+  assert.match(await defaultPill.getAttribute('title'), /^Last recorded sign-in: me@gmail\.com\nCurrent identity could not be verified\./);
+  assert.match(await studioPill.getAttribute('title'), /^Signed in as Me@gmail\.com\n/);
+  await gemini.screenshot({ path: path.join(outDir, 'gemini-account-identities.png'), animations: 'disabled' });
+  await send({ ...connections, providers: { ...connections.providers, gemini: { ...connections.providers.gemini, auth: 'signin' } } });
+  assert.equal(await gemini.locator('.is-duplicate').count(), 0, 'a signed-out profile cannot mark its peer as a duplicate');
+  await send(connections);
   await gemini.locator('button', { hasText: 'Sign out' }).click();
   assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'signOut', id: 'default' });
   await gemini.locator('button', { hasText: 'Remove' }).click();

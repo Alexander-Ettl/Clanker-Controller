@@ -35,15 +35,13 @@ function bucketStore(bucket, getToken, fetchImpl = fetch) {
 }
 
 function invoke(agent, entry, home, auth, spawnChild = spawn) {
-  const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
-  if (agent === 'claude') env.CLAUDE_CODE_OAUTH_TOKEN = auth;
-  const args = agent === 'claude'
-    ? ['-p', '--model', entry.model, '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence', '--system-prompt', 'Reply with only 1.', '--max-turns', '1']
-    // Cloud Run cannot offer Codex's kernel sandbox. Disable command execution/search in the disposable, project-free container.
-    : ['exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"', '-c', `model_reasoning_effort="${entry.effort || 'low'}"`, '-c', 'cli_auth_credentials_store="file"', '--model', entry.model, '-'];
+  if (agent !== 'codex') throw Error('Cloud warm-up supports Codex only.');
+  const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', CODEX_HOME: path.join(home, '.codex') };
+  // Cloud Run lacks Codex's kernel sandbox. Disable command execution and search in the disposable, project-free container.
+  const args = ['exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"', '-c', `model_reasoning_effort="${entry.effort || 'low'}"`, '-c', 'cli_auth_credentials_store="file"', '--model', entry.model, '-'];
   return new Promise(resolve => {
     let output = '', overflow = false;
-    const child = spawnChild(agent === 'claude' ? 'claude' : 'codex', args, { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawnChild('codex', args, { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
     const timer = setTimeout(() => child.kill('SIGKILL'), 90000);
     child.stdin.on('error', () => {}); child.stdin.end('respond with 1\n');
     const collect = chunk => { if (output.length + chunk.length > 262144) { overflow = true; child.kill('SIGKILL'); } else output += chunk; };
@@ -52,9 +50,7 @@ function invoke(agent, entry, home, auth, spawnChild = spawn) {
     child.on('close', code => {
       clearTimeout(timer);
       const events = output.split('\n').flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
-      const complete = agent === 'claude'
-        ? events.some(e => e.type === 'result' && !e.is_error && typeof e.result === 'string' && e.result.trim())
-        : events.some(e => e.type === 'turn.completed') && events.some(e => e.type === 'item.completed' && e.item?.type === 'agent_message' && String(e.item.text || '').trim());
+      const complete = events.some(e => e.type === 'turn.completed') && events.some(e => e.type === 'item.completed' && e.item?.type === 'agent_message' && String(e.item.text || '').trim());
       const failed = events.some(e => e.is_error || ['turn.failed', 'error'].includes(e.type));
       const authError = /unauthorized|invalid_grant|refresh.token|token.{0,20}expired|not.logged.in|authentication.{0,20}(?:failed|required)|login.required|please.{0,20}(?:log.?in|sign.?in)|credentials.{0,20}(?:invalid|expired)|401/i.test(output);
       const limited = /rate.limit|usage.limit|429|limit.reached/i.test(output);

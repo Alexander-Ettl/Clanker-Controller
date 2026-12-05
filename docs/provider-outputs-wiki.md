@@ -125,36 +125,36 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 <!-- AUTO-FLAGGED-START -->
 | Provider | Kind | Signature | Count | Last Seen | Schema Keys |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| `claude` | `unmapped_event` | `system:thinking_tokens` | 11815 | 2026-12-03 | `type, subtype, estimated_tokens, estimated_tokens_delta, session_id, uuid` |
+| `claude` | `unmapped_event` | `system:thinking_tokens` | 11835 | 2026-12-03 | `type, subtype, estimated_tokens, estimated_tokens_delta, session_id, uuid` |
 | `codex` | `unmapped_event` | `turn/moderationMetadata` | 2926 | 2026-12-03 | `threadId, turnId, metadata` |
-| `claude` | `unmapped_event` | `tool_progress` | 508 | 2026-12-03 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
+| `claude` | `unmapped_event` | `tool_progress` | 559 | 2026-12-05 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
+| `codex` | `unmapped_event` | `item/started:fileChange` | 524 | 2026-12-05 | `type, id, changes, status, startedAtMs, completedAtMs` |
 | `codex` | `unmapped_event` | `mcpServer/startupStatus/updated` | 472 | 2026-12-03 | `threadId, name, environmentId, status, error, failureReason` |
-| `codex` | `unmapped_event` | `item/started:fileChange` | 311 | 2026-12-03 | `type, id, changes, status, startedAtMs, completedAtMs` |
 | `codex` | `unmapped_event` | `item/commandExecution/outputDelta` | 265 | 2026-11-27 | `threadId, turnId, itemId, delta` |
 | `gemini` | `unmapped_event` | `step_update:agent_response` | 199 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds, usage` |
-| `claude` | `unmapped_event` | `system:session_title_changed` | 150 | 2026-12-03 | `type, subtype, title, uuid, session_id` |
+| `claude` | `unmapped_event` | `system:session_title_changed` | 198 | 2026-12-05 | `type, subtype, title, uuid, session_id` |
+| `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 149 | 2026-12-05 | `threadId, turnId, itemId, processId, stdin` |
+| `claude` | `unmapped_event` | `system:notification` | 130 | 2026-12-05 | `type, subtype, key, text, priority, session_id` |
 | `codex` | `unmapped_event` | `thread/readState/changed` | 129 | 2026-12-03 | `threadId, readState` |
-| `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 92 | 2026-12-03 | `threadId, turnId, itemId, processId, stdin` |
-| `claude` | `unmapped_event` | `system:notification` | 79 | 2026-12-03 | `type, subtype, key, text, priority, session_id` |
+| `codex` | `unmapped_event` | `remoteControl/status/changed` | 97 | 2026-12-05 | `status, serverName, installationId, environmentId` |
+| `codex` | `unmapped_event` | `thread/settings/updated` | 95 | 2026-12-05 | `threadId, threadSettings` |
+| `claude` | `unmapped_event` | `system:commands_changed` | 94 | 2026-12-05 | `type, subtype, commands, uuid, session_id` |
+| `codex` | `unmapped_event` | `deprecationNotice` | 73 | 2026-12-04 | `summary, details` |
+| `codex` | `unmapped_event` | `thread/goal/cleared` | 73 | 2026-12-04 | `threadId` |
+| `claude` | `unmapped_event` | `system:background_tasks_changed` | 62 | 2026-12-04 | `type, subtype, tasks, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:system_message` | 60 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds` |
-| `codex` | `unmapped_event` | `remoteControl/status/changed` | 54 | 2026-12-03 | `status, serverName, installationId, environmentId` |
-| `codex` | `unmapped_event` | `thread/settings/updated` | 52 | 2026-12-03 | `threadId, threadSettings` |
-| `claude` | `unmapped_event` | `system:commands_changed` | 46 | 2026-12-03 | `type, subtype, commands, uuid, session_id` |
-| `claude` | `unmapped_event` | `system:background_tasks_changed` | 45 | 2026-12-02 | `type, subtype, tasks, uuid, session_id` |
+| `gemini` | `unmapped_event` | `step_update:error_message` | 37 | 2026-12-04 | `conversation_id, step_index, state, step_type` |
 | `claude` | `dropped_block` | `tool_result:image` | 36 | 2026-11-27 | `contentTypes` |
-| `gemini` | `unmapped_event` | `step_update:error_message` | 34 | 2026-12-02 | `conversation_id, step_index, state, step_type` |
-| `codex` | `unmapped_event` | `deprecationNotice` | 33 | 2026-12-03 | `summary, details` |
-| `codex` | `unmapped_event` | `thread/goal/cleared` | 33 | 2026-12-03 | `threadId` |
+| `claude` | `unmapped_event` | `system:vcs_state_changed` | 22 | 2026-12-04 | `type, subtype, kind, cwd, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:user_input` | 17 | 2026-11-27 | `conversation_id, step_index, state, step_type` |
+| `codex` | `unmapped_event` | `skills/changed` | 13 | 2026-12-04 | — |
 | `claude` | `unmapped_event` | `system:api_retry` | 11 | 2026-11-30 | `type, subtype, attempt, max_retries, retry_delay_ms, error_status` |
 | `codex` | `unmapped_event` | `item/completed:webSearch` | 10 | 2026-11-27 | `type, id, query, action, results, startedAtMs` |
 | `codex` | `unmapped_event` | `item/started:webSearch` | 10 | 2026-11-27 | `type, id, query, action, results, startedAtMs` |
-| `codex` | `unmapped_event` | `skills/changed` | 7 | 2026-12-03 | — |
-| `claude` | `unmapped_event` | `system:vcs_state_changed` | 5 | 2026-11-30 | `type, subtype, kind, cwd, uuid, session_id` |
 | `codex` | `unmapped_event` | `item/completed:userMessage` | 4 | 2026-11-27 | `type, id, clientId, content, startedAtMs, completedAtMs` |
 | `codex` | `unmapped_event` | `item/started:userMessage` | 4 | 2026-11-27 | `type, id, clientId, content, startedAtMs, completedAtMs` |
+| `codex` | `unmapped_event` | `warning` | 4 | 2026-12-04 | `threadId, message` |
 | `claude` | `unmapped_event` | `system:code_change_published` | 3 | 2026-11-30 | `type, subtype, provider, url, repo, identifier` |
-| `codex` | `unmapped_event` | `warning` | 3 | 2026-12-01 | `threadId, message` |
 | `gemini` | `unmapped_event` | `step_update:checkpoint` | 3 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds, usage` |
 | `gemini` | `unmapped_event` | `step_update:subagent` | 2 | 2026-11-29 | `conversation_id, step_index, state, step_type, tool_name, subagent_info` |
 | `claude` | `dropped_block` | `tool_result:tool_reference` | 1 | 2026-11-27 | `contentTypes` |

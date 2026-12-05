@@ -8,6 +8,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 |---|---|
 | [Agent instructions](../AGENTS.md) | Before edits or commands |
 | [Development guide](development.md) | Repository map, install, checks, usage windows and CLI maintenance |
+| [Legal launch review](legal-launch-review.md) | Provider terms, data flows and German/EU release decisions |
 | [Publishing](publishing.md) | Marketplace and Open VSX packages, publisher setup and release steps |
 | [Chat extension](../ai-chat-panel/README.md) | Architecture, installation, voice input and local checks |
 | [Projects and storage](../ai-chat-panel/PROJECTS.md) | Project selection, chat ownership and repository boundaries |
@@ -17,7 +18,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [UI tester](ui-tester.md) | Browser fixtures, reports and visual verification |
 | [Extension discovery](antigravity-extension-discovery.md) | Antigravity installation troubleshooting; check old example paths before use |
 
-The [Milestone Zero wiki](milestone-zero/README.md) records the working-product baseline and renders in Clanker Atlas.
+The [Clanker Controller 0.3 field guide](milestone-zero/README.md) describes the product workflow by workflow and renders in Clanker Atlas.
 
 ## Current guides and contracts
 
@@ -43,7 +44,7 @@ The [21 October performance audit](performance-opportunities.md) records an earl
 | LOOP-01 | [Loop redesign](plans/loop-redesign.md) | Interrupted integration; reconcile against existing changes |
 | SEARCH-01 | [Manage Chats message search](plans/manage-chats-search-plan.md) | Deferred research; benchmark before choosing a dependency |
 | VOICE-01, DESKTOP-01, DESKTOP-02 | [Dictation focus, hotkey, apps vs CLIs, app updates](plans/dictation-focus-hotkey-and-desktop-apps.md) | Dictation focus built 2026-11-25; the rest researched, not built |
-| UI-MIN-01 | [Minimal appearance](plans/minimal-appearance/README.md), [mockup gallery](plans/minimal-appearance/index.html) | Halo picked and built 2026-11-25 (`aiChatPanel.appearance`); Quiet and Ledger stay mockups |
+| UI-MIN-01 | [Minimal appearance](plans/minimal-appearance/README.md), [mockup gallery](plans/minimal-appearance/index.html) | Halo was built 2026-11-25 and removed 2026-12-05; Quiet and Ledger stay mockups |
 
 [Batch synthesis workflow](batch-synthesis-workflow.md) is design context spanning Clanker and Visor. The [voice-router guide](../voice-router/README.md) describes the existing batch CLI; proposed editor workflows aren't automatically open Clanker tasks.
 

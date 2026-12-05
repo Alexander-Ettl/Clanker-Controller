@@ -183,7 +183,12 @@ class WorkContextClassifier {
       const payload = buildPayload(run.chat, { redaction: config.redaction, secrets, initial: state.initial });
       if (!payload) return;
       const guard = { cap: LIMITS.sharedNeurons, lease: (reserve) => this.ledger.lease(reserve, LIMITS.featureNeurons) };
-      const choice = readChoice(await this.router.callTier('cloudflare', payload, false, guard));
+      const useLocalDecision = Boolean(this.router.useLocalDecision?.());
+      const local = !useLocalDecision && this.router.getLocalModel?.();
+      const result = await this.router.callTier('cloudflare', local ? {
+        ...payload, task: 'Choose a category from questions.context.criteria. Return JSON shaped as {"answers":{"context":{"choice":"category id","probabilities":{"category id":0.95}}}}. Use the exact category id.',
+      } : payload, false, guard);
+      const choice = readChoice(result);
       const chat = run.chat;
       if (chat.id !== id || !this.isLive(run) || chat.workContext?.manual) return;
       if (revisionOf(chat) !== revision) return; // a newer prompt was sent meanwhile: this answer is about the old one, the new prompt asks for itself

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Clanker v0.2 real components</title>
+  <title>Clanker components</title>
   <link rel="stylesheet" href="/media/style.css" />
   <link rel="stylesheet" href="/media/settings.css" />
   <link rel="stylesheet" href="/media/attachment-docs.css" />
@@ -185,7 +185,7 @@
 
     const sendHeight = () => {
       const h = Math.ceil(root.getBoundingClientRect().height);
-      try { parent.postMessage({ v02Height: h, part }, location.origin); } catch {}
+      try { parent.postMessage({ componentHeight: h, part }, location.origin); } catch {}
     };
     if (typeof ResizeObserver === 'function') new ResizeObserver(sendHeight).observe(root);
     window.addEventListener('load', sendHeight);

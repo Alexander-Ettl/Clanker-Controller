@@ -234,7 +234,7 @@ function publishedFault(agent, home = homeDir()) {
 }
 
 const HINTS = [
-  [/not installed/i, (agent) => `Install the ${agent} CLI from Clanker Controller (Settings > General).`],
+  [/not installed/i, (agent) => `Install the ${agent} CLI from Clanker Controller (Settings > Accounts).`],
   [/\b401\b|unauthori|not logged in|log ?in|sign ?in|credential|auth/i, (agent) => `Not signed in? Sign in to ${agent} (the Clanker sidebar ring shows it), then start the task again.`],
   [/rate.?limit|\b429\b|quota|usage limit|limit reached|resource.?exhausted/i, () => 'Usage limit reached. Try again after it resets, or use another model.'],
   [/No activity for|time limit/i, () => 'It went quiet or ran past the time limit. result.md keeps what it had said by then.'],

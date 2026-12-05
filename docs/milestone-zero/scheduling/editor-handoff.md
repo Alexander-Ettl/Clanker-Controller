@@ -4,15 +4,15 @@ When the editor reopens during a scheduled turn, the background runner finishes 
 
 ## When the editor reopens mid-turn
 
-The background runner checks for an editor before taking another task. While the runner owns the queue, the editor’s `SchedulerWatchdog` waits. When the runner exits, the watchdog reloads the queue before deciding what to dispatch. [Runner ownership check](../../../ai-chat-panel/lib/headless-runner.js#L124-L133) · [SchedulerWatchdog reload](../../../ai-chat-panel/extension.js#L242-L250)
+The background runner checks for an editor before taking another task. While the runner owns the queue, the editor’s `SchedulerWatchdog` waits. When the runner exits, the watchdog reloads the queue before deciding what to dispatch. [Runner ownership check](../../../ai-chat-panel/lib/headless-runner.js#L124-L133) · [SchedulerWatchdog reload](../../../ai-chat-panel/extension.js#L250-L258)
 
 ## What the offline test proves
 
-Two scheduled prompts share a chat, project, worktree and provider session. The editor reopens while the first reply is pending. Both prompts run once, their replies appear in order, and another scheduler tick makes no third dispatch. Removing the queue reload caused the editor to send the first prompt twice. [Read the regression test](../../../ai-chat-panel/test/turn-queue.test.js#L96-L150)
+Two scheduled prompts share a chat, project, worktree and provider session. The editor reopens while the first reply is pending. Both prompts run once, their replies appear in order, and another scheduler tick makes no third dispatch. Removing the queue reload caused the editor to send the first prompt twice. [Read the regression test](../../../ai-chat-panel/test/turn-queue.test.js#L140-L194)
 
 ## Queue read failure and late editor startup
 
-If the first reload fails, the watchdog retains the pending handoff. On the next successful reload it publishes the runner's completed row to the UI without starting a provider turn. [Transient queue-read assertion](../../../ai-chat-panel/test/turn-queue.test.js#L2790-L2817)
+If the first reload fails, the watchdog retains the pending handoff. On the next successful reload it publishes the runner's completed row to the UI without starting a provider turn. [Transient queue-read assertion](../../../ai-chat-panel/test/turn-queue.test.js#L2922-L2949)
 
 If the editor opens during a quota read, the runner yields both the current candidate and later tasks before starting a provider. A turn already underway can finish. [Late editor startup assertions](../../../ai-chat-panel/test/headless-runner.test.js#L358-L373)
 

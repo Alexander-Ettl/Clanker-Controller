@@ -94,7 +94,6 @@ You can see your own number under **Chat Settings > General > API value**.
 - **Telegram and a Cloudflare tunnel** to check on a long task from your phone.
 - **Loops.** Unattended review and fix runs with their own token budgets.
 - **Liquid Glass UI.** Movable chat windows, a launcher rail, and a composer that behaves like a Dynamic Island.
-- **Two looks.** Clanker shows every control; **Halo** (Settings > General > Look) is a minimal look: a slim header instead of the rail, each turn's steps folded into one pill, and a glow round the message box while a reply is written.
 
 ## Install
 
@@ -130,7 +129,10 @@ Working on the code? Start with the [development guide](docs/development.md), [A
 
 ## Not affiliated
 
-Clanker Controller is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or GitHub. Claude, Claude Code, Codex, ChatGPT, Gemini, Antigravity and GitHub Copilot are trademarks of their respective owners. The names only say which CLI a feature talks to. The extension runs the CLIs you installed and signed in to yourself.
+Clanker Controller is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google, GitHub or xAI. Claude, Claude Code, Codex, ChatGPT, Gemini, Antigravity and GitHub Copilot are trademarks of their respective owners. The names only say which CLI a feature talks to. The extension runs the CLIs you installed and signed in to yourself.
+
+Provider terms apply to the accounts you connect. See [what leaves your device](docs/compliance-eu.md#what-leaves-your-computer)
+before connecting an optional cloud service or switching providers in a sensitive project.
 
 ## License
 

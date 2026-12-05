@@ -40,7 +40,12 @@ function identityOf(agent, dir, { keyring = false } = {}) {
   let text = null;
   if (agent === 'gemini') {
     const cli = path.join(dir, '.gemini', 'antigravity-cli');
-    text = email(readJson(path.join(cli, 'antigravity-oauth-token'))?.id_token_email) || (keyring ? geminiLogEmail(path.join(cli, 'log')) : null);
+    text = email(readJson(path.join(cli, 'antigravity-oauth-token'))?.id_token_email);
+    if (!text && keyring) {
+      const lastSignIn = geminiLogEmail(path.join(cli, 'log'));
+      // The OAuth log records who signed in at the time, not who the keyring is using now.
+      if (lastSignIn) return { text: lastSignIn, verified: false };
+    }
   } else if (agent === 'codex') {
     const auth = readJson(path.join(dir, 'auth.json'));
     text = email(jwtClaims(auth?.tokens?.id_token)?.email);

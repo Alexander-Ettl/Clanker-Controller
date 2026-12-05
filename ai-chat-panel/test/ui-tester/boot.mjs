@@ -13,14 +13,14 @@ export const origin = 'http://127.0.0.1';
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 const cachedHtml = new Map();
-function chatHtml(sidebar, glassRendering) {
-  const key = `${sidebar}:${glassRendering}`;
+function chatHtml(sidebar, glassRendering, reducedEffects) {
+  const key = `${sidebar}:${glassRendering}:${reducedEffects}`;
   if (cachedHtml.has(key)) return cachedHtml.get(key);
   require(path.join(here, '..', 'model-fixture')).seedModels();
   const uri = file => ({ fsPath: file, toString: () => file });
   const originalLoad = Module._load;
   Module._load = function (request, parent, isMain) {
-    if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (name, fallback) => ({ appearance: process.env.CLANKER_UI_APPEARANCE, glassRendering })[name] || fallback }) } };
+    if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (name, fallback) => ({ glassRendering, reducedEffects })[name] || fallback }) } };
     return originalLoad.call(this, request, parent, isMain);
   };
   try {
@@ -32,15 +32,15 @@ function chatHtml(sidebar, glassRendering) {
 }
 
 /** A page showing the chat window. `problems` collects page errors, console errors and failed requests as they happen. */
-export async function openChat(browser, { width, height, sidebar = false, scale = 1, queueLoading, realTime = false, glassRendering = 'auto' }) {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
+export async function openChat(browser, { width, height, sidebar = false, scale = 1, queueLoading, realTime = false, glassRendering = 'auto', reducedEffects = false, hasTouch = false }) {
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch });
   const problems = [];
   page.on('pageerror', error => problems.push({ kind: 'page-error', detail: error.message.slice(0, 300) }));
   page.on('console', message => { if (message.type() === 'error') problems.push({ kind: 'console-error', detail: message.text().slice(0, 300) }); });
   await page.route(`${origin}/**`, route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/') {
-      const html = chatHtml(sidebar, glassRendering);
+      const html = chatHtml(sidebar, glassRendering, reducedEffects);
       return route.fulfill({ contentType: 'text/html', body: queueLoading === undefined ? html : html.replace(/window\.INITIAL_QUEUE_LOADING = [^;]*;/, `window.INITIAL_QUEUE_LOADING = ${JSON.stringify(queueLoading)};`) });
     }
     const file = path.resolve(media, '.' + pathname);

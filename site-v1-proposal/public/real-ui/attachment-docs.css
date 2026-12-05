@@ -227,6 +227,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .chat-media-card.is-cad .chat-media-head { padding: 8px 10px 7px; border-bottom: 1px solid rgb(var(--ink) / 0.08); }
 .cad-format-badge { flex-shrink: 0; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font: 700 10px/1.5 var(--font-mono); letter-spacing: 0.04em; }
 .cad-viewport { display: flex; flex-direction: column; width: 100%; min-width: 0; }
+.cad-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cad-stage { position: relative; width: 100%; height: 480px; max-height: calc(100vh - 250px); min-height: 220px; overflow: hidden; user-select: none; touch-action: none; }
 .cad-viewport.is-compact .cad-stage { height: 268px; min-height: 220px; }
 .cad-stage.is-region-tool .cad-canvas,

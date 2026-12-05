@@ -416,10 +416,15 @@ class VoiceCapture {
         done(reject, failure(`no audio received within ${this.startupTimeoutMs}ms`));
       }, this.startupTimeoutMs);
       onFirstAudio = () => done(resolve);
-      proc.once('error', (error) => { this.media.resume(); done(reject, failure(error.message)); });
+      proc.once('error', (error) => {
+        if (this.process === proc) this.media.resume();
+        done(reject, failure(error.message));
+      });
       proc.once('exit', (code) => {
-        this.media.resume();
-        this.exit = { code, stderr: stderr.trim() };
+        if (this.process === proc) {
+          this.media.resume();
+          this.exit = { code, stderr: stderr.trim() };
+        }
         done(reject, failure(stderr.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}`));
       });
     }).catch((error) => {
@@ -456,7 +461,6 @@ class VoiceCapture {
 
   /** Stops ffmpeg gracefully (writes 'q' to its stdin) and resolves with the segment files, in order. */
   stop() {
-    this.media.resume();
     return new Promise((resolve, reject) => {
       const proc = this.process;
       const dir = this.dir;
@@ -465,8 +469,13 @@ class VoiceCapture {
         return;
       }
       this.process = null;
+      // FFmpeg can still capture audio while handling 'q'. Keep playback paused until it closes.
+      const restoreMedia = () => {
+        if (!this.process && !this.starting) this.media.resume();
+      };
 
       const settle = () => {
+        restoreMedia();
         const files = listSegments(dir);
         if (files.length) resolve(files);
         else reject(new AudioCaptureError(`Recording from "${this.device}" produced no audio.`, { device: this.device, devices: this.devices || [], stderr: this.exit?.stderr || '' }));
@@ -483,7 +492,7 @@ class VoiceCapture {
       }, this.stopGraceMs);
       let hardKill = null;
       proc.once('close', () => { clearTimeout(killTimer); clearTimeout(hardKill); settle(); });
-      proc.once('error', (error) => { clearTimeout(killTimer); clearTimeout(hardKill); reject(error); });
+      proc.once('error', (error) => { clearTimeout(killTimer); clearTimeout(hardKill); restoreMedia(); reject(error); });
       try {
         proc.stdin.write('q');
         proc.stdin.end();

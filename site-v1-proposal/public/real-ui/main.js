@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  const REDUCED_MOTION = window.ClankerEffects?.motion ?? matchMedia('(prefers-reduced-motion: reduce)');
 
   const vscode = acquireVsCodeApi();
   let atlasConnected = false;
@@ -22,7 +23,7 @@
   // Auto's mark: the Prism, one glass crystal split into the three providers' colours, rotated 90° clockwise
   // to point right like a play button. Each read gets its own ids, as with AGENT_ICONS, so a copy inside a
   // closed menu never leaves another one without its gradients.
-  const AUTO_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2.8 2.8 18.4 18.4" class="agent-logo" aria-hidden="true" focusable="false"><defs><clipPath id="auto-prism-clip"><path d="M10.83 5.34 Q12.00 3.30 13.17 5.34 L20.18 17.46 Q21.35 19.50 19.00 19.50 L5.00 19.50 Q2.65 19.50 3.82 17.46 Z"/></clipPath><linearGradient id="auto-prism-left" x1="20%" y1="5%" x2="65%" y2="95%"><stop offset="0%" stop-color="#FFA552"/><stop offset="55%" stop-color="#F25A29"/><stop offset="100%" stop-color="#DE3768"/></linearGradient><linearGradient id="auto-prism-right" x1="25%" y1="5%" x2="88%" y2="92%"><stop offset="0%" stop-color="#B492FF"/><stop offset="52%" stop-color="#7652FA"/><stop offset="100%" stop-color="#453CE0"/></linearGradient><linearGradient id="auto-prism-bot" x1="8%" y1="50%" x2="94%" y2="50%"><stop offset="0%" stop-color="#1FD0E8"/><stop offset="52%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#2563EB"/></linearGradient><radialGradient id="auto-prism-gleam" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.18"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs><g transform="rotate(90 12 12)"><g clip-path="url(#auto-prism-clip)"><path d="M12 2.2L12 14.3L1.5 20.5L1.5 2.2Z" fill="url(#auto-prism-left)"/><path d="M12 2.2L22.5 2.2L22.5 20.5L12 14.3Z" fill="url(#auto-prism-right)"/><path d="M1.5 20.5L12 14.3L22.5 20.5L22.5 22L1.5 22Z" fill="url(#auto-prism-bot)"/><path d="M12 3.3V14.3M12 14.3L2.65 19.5M12 14.3L21.35 19.5" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="0.68" fill="none"/><circle cx="12" cy="14.3" r="3.2" fill="url(#auto-prism-gleam)"/></g></g></svg>';
+  const AUTO_ICON_SVG = window.AUTO_ICON_SVG; // the Auto triangle, defined once in agent-icons.js
   let autoIconCopy = 0;
   const autoIcon = () => { const n = ++autoIconCopy; return AUTO_ICON_SVG.replace(/\bid="([^"]+)"/g, `id="$1-${n}"`).replace(/url\(#([^)]+)\)/g, `url(#$1-${n})`); };
   // Composer model picker: 'auto' plus lib/model-catalog.js (injected by the host).
@@ -767,12 +768,15 @@
           railUserCollapsedProjects.delete(project.id);
           if (inFolder) expandFolderChain(inFolder.id);
         }
+        const hadFocus = document.activeElement === tile;
         saveRailTreeState();
         renderProjectList();
+        if (hadFocus) projectList.querySelector(`.project-item[data-id="${CSS.escape(project.id)}"] > .project-tile`)?.focus();
       };
       tile.addEventListener('click', toggleProject);
       tile.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && expanded) {
+        if (e.key === 'ArrowRight' && !expanded) { e.preventDefault(); toggleProject(); return; }
+        if ((e.key === 'Escape' || e.key === 'ArrowLeft') && expanded) {
           e.preventDefault(); e.stopPropagation();
           railExpandedProjectIds.delete(project.id); railUserCollapsedProjects.add(project.id);
           saveRailTreeState(); renderProjectList();
@@ -1181,7 +1185,7 @@
       } else {
         projectFocus.style.transform = `translateY(${Math.round(y)}px)`;
       }
-      if (railWorkingShown && railWorkingShown !== target) focusEl.firstChild?.animate([{ scale: '0.9' }, { scale: '1.06', offset: 0.55 }, { scale: '1' }], { duration: 520, easing: 'cubic-bezier(0.34, 1.36, 0.64, 1)' });
+      if (!REDUCED_MOTION.matches && railWorkingShown && railWorkingShown !== target) focusEl.firstChild?.animate([{ scale: '0.9' }, { scale: '1.06', offset: 0.55 }, { scale: '1' }], { duration: 520, easing: 'cubic-bezier(0.34, 1.36, 0.64, 1)' });
     }
     railWorkingShown = target;
     railWasExpandedProjects = new Set(railExpandedProjectIds);
@@ -1228,6 +1232,7 @@
   window.addEventListener('rail-rename-done', () => renderProjectList());
 
   const topbar = document.querySelector('.topbar');
+  let setSidebarPreview = () => {};
   const railScroll = document.querySelector('.rail-scroll');
   const railEl = railScroll?.closest('.rail') || null;
   let railFocusEl = null;
@@ -1306,7 +1311,6 @@
     const RADIUS = 96;
     const BOW_PX = 13.5;
     const SPRING_SPEED = 20;
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     let items = [];
     let pointerActive = false;
     let pointerClientY = 0;
@@ -1381,7 +1385,7 @@
       const dt = lastTime ? Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000)) : 1 / 60;
       lastTime = now;
 
-      if (reducedMotion?.matches || railEl.classList.contains('is-wide') || document.body.classList.contains('rail-collapsed')) {
+      if (REDUCED_MOTION.matches || railEl.classList.contains('is-wide') || document.body.classList.contains('rail-collapsed')) {
         for (const it of items) { it.cur = 1; clearItemVars(it.el); }
         listEl.classList.remove('is-dock-active');
         syncFocusRing();
@@ -1546,6 +1550,7 @@
       let railWidth = RAIL_DEFAULT;
       let railCollapsed = false;
       let preferredWidth = RAIL_DEFAULT;
+      let sidebarPreview = false;
 
       const saveRailSize = () => {
         try { localStorage.setItem(RAIL_STORE_KEY, JSON.stringify({ width: preferredWidth, collapsed: railCollapsed })); } catch { /* ignore */ }
@@ -1565,15 +1570,15 @@
         const clamped = Math.round(Math.min(maxRailWidth(), Math.max(RAIL_MIN, width)));
         if (persist) preferredWidth = Math.round(Math.max(RAIL_MIN, width));
         railWidth = clamped;
-        const effectiveW = railCollapsed ? 0 : railWidth;
+        const effectiveW = railCollapsed ? (sidebarPreview ? RAIL_DEFAULT : 0) : railWidth;
         document.body.style.setProperty('--rail-w', `${effectiveW}px`);
-        document.body.classList.toggle('rail-collapsed', railCollapsed);
+        document.body.classList.toggle('rail-collapsed', effectiveW === 0);
         railEl.classList.toggle('is-wide', effectiveW >= RAIL_LABELS_PX);
         railEl.inert = railCollapsed;
         resizer.setAttribute('aria-valuenow', String(effectiveW));
         resizer.setAttribute('aria-valuemin', '0');
         resizer.setAttribute('aria-valuemax', String(maxRailWidth()));
-        if (!document.body.classList.contains('rail-resizing')) reopenBtn.hidden = !railCollapsed;
+        if (!document.body.classList.contains('rail-resizing')) reopenBtn.hidden = effectiveW > 0;
         if (persist) saveRailSize();
         railDock?.invalidate();
         syncBranchSpines();
@@ -1583,6 +1588,11 @@
 
       loadRailSize();
       applyRailLayout(preferredWidth, railCollapsed);
+      setSidebarPreview = active => {
+        if (sidebarPreview === active) return;
+        sidebarPreview = active;
+        if (railCollapsed) applyRailLayout(preferredWidth, true);
+      };
 
       const startDrag = (event, { fromReopen = false } = {}) => {
         if (event.button !== 0 || !event.isPrimary) return;
@@ -2234,9 +2244,11 @@
       else el.hidden = true;
     });
     document.getElementById('loopsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'loopsModal'));
+    document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'feedbackModal'));
     document.getElementById('treeBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'treeModal'));
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
     modal.el.hidden = false;
+    setSidebarPreview(modal === settingsModal && modal.el.classList.contains('is-sidebar-settings'));
     if (modal === settingsModal) chatSettings.mountModelPicker();
     if (modal === historyModal) renderHistory(historySessions);
     if (modal === projectModal) renderProjectGallery();
@@ -2252,6 +2264,7 @@
     if (el.hidden) return;
     el.querySelector('.history-card input, .history-folder-card input.title-edit, .project-gallery input')?.blur();
     el.hidden = true;
+    if (el === settingsModal.el) setSidebarPreview(false);
     if (el.id === 'historyModal') {
       closeFolderMenu();
       closeFolderCreator();
@@ -2265,6 +2278,7 @@
     if (el.id === 'agentsModal') { agentPane.replaceChildren(); agentLog = null; }
     if (el.id === 'projectsModal') projectModal.body.querySelector('.project-gallery').replaceChildren();
     if (el.id === 'loopsModal') document.getElementById('loopsBtn')?.setAttribute('aria-expanded', 'false');
+    if (el.id === 'feedbackModal') document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', 'false');
     if (el.id === 'treeModal') {
       document.getElementById('treeBtn')?.setAttribute('aria-expanded', 'false');
       vscode.postMessage({ type: 'closeGitTree' });
@@ -2559,11 +2573,65 @@
     }
     if (focusId) [...projectModal.body.querySelectorAll('.project-gallery-card')].find(card => card.dataset.id === focusId)?.querySelector(focusSelector)?.focus();
   }
+  function visibleControls(root, selector) {
+    return [...root.querySelectorAll(selector)].filter(el => !el.matches(':disabled') && el.checkVisibility({ visibilityProperty: true }));
+  }
+
+  function navigateControls(event, items, { wrap = false } = {}) {
+    const index = items.indexOf(event.target);
+    if (index < 0) return false;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    let next;
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    else if (!step) return false;
+    else next = wrap ? (index + step + items.length) % items.length : Math.max(0, Math.min(items.length - 1, index + step));
+    event.preventDefault();
+    items[next].focus();
+    return true;
+  }
+
+  function contextAtControl(control) {
+    const rect = control.getBoundingClientRect();
+    control.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: rect.left, clientY: rect.bottom,
+    }));
+  }
+
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
+    if (event.defaultPrevented || event.isComposing) return;
+    const target = event.target;
     const open = document.querySelector('.fs-modal:not([hidden])');
-    if (open) { event.preventDefault(); closeModal(open); }
+    if (open && open.contains(target)) {
+      if (event.key === 'Escape') { event.preventDefault(); closeModal(open); return; }
+      if (event.key === 'Tab') {
+        const items = visibleControls(open, 'button, a[href], input, select, textarea, summary, [tabindex], iframe')
+          .filter(el => el.tabIndex >= 0);
+        const first = items[0], last = items.at(-1);
+        if (!first || (event.shiftKey ? target === first || !items.includes(target) : target === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      }
+    }
+    if (target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      if (target.matches?.('.project-tile, .history-item, .turn-queue-text, .file-badge, .chat-image-stage') ||
+          target.closest?.('.history-card, .history-folder-card, .project-gallery-card')) {
+        event.preventDefault();
+        const image = target.matches('.chat-image-stage') ? target.querySelector('img') : null;
+        contextAtControl(image || target);
+      }
+    }
   });
+  const railEntries = '.project-tile, .history-item';
+  for (const list of [projectList, document.getElementById('historyList')]) {
+    list?.addEventListener('keydown', event => {
+      if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && event.target.matches(railEntries)) {
+        navigateControls(event, visibleControls(list, railEntries));
+      }
+    });
+  }
   // P17-X: the exact catalog tier ("Claude Opus 5.5 High") when the task recorded one.
   function modelPill(model, modelId) {
     const isAuto = model === 'auto' || modelId === 'auto';
@@ -2693,7 +2761,7 @@
     mutate();
     for (const item of items) {
       const dy = before.get(item) - item.getBoundingClientRect().top;
-      if (dy) item.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+      if (dy && !REDUCED_MOTION.matches) item.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
     }
   }
 
@@ -2906,24 +2974,115 @@
 
   // Manage Chats: chats with an agent running (or run in the last five minutes) on top, history below.
   const historyModal = createModal('historyModal', 'Manage Chats');
+  for (const [body, selector] of [
+    [historyModal.body, '.history-card[tabindex="0"], .history-folder-head'],
+    [projectModal.body, '.project-gallery-open'],
+  ]) {
+    body.addEventListener('keydown', event => {
+      if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && event.target.matches(selector)) {
+        navigateControls(event, visibleControls(body, selector));
+      }
+    });
+  }
   // Chat Settings: a popup like Manage Chats, opened from the launcher's gear. Its page is settings.js.
   const settingsModal = createModal('settingsModal', 'Settings');
-  const cliSetupModal = createModal('cliSetupModal', 'Welcome to Clanker');
+  const shortcutsModal = createModal('shortcutsModal', 'Keyboard shortcuts');
+  shortcutsModal.count.remove();
+  function openShortcuts() {
+    openModal(shortcutsModal);
+    shortcutsModal.body.querySelector('button')?.focus();
+  }
+  function focusChatArea(area, selector, emptyMessage) {
+    const target = area && visibleControls(area, selector)[0];
+    if (target) target.focus();
+    else showToast(emptyMessage);
+  }
+  const shortcuts = [
+    ['C', 'Focus composer', () => promptInput.focus()],
+    ['T', 'Focus transcript', () => transcriptEl.focus({ preventScroll: true })],
+    ['J', 'Focus project list', () => focusChatArea(projectList, railEntries, 'Open the sidebar to focus projects.')],
+    ['R', 'Focus recent chats', () => focusChatArea(document.getElementById('historyList'), '.history-item', 'No recent chats in the sidebar.')],
+    ['Q', 'Focus prompt queue', () => focusChatArea(queueStrip, '.turn-queue-text', 'No prompts in this queue.')],
+    ['N', 'New chat', () => newChatBtn?.click()],
+    ['H', 'Manage chats', () => historyBtn?.click()],
+    ['M', 'Choose model', () => openModelMenu()],
+    ['A', 'Open tools and skills', () => openPlusMenu()],
+    ['F', 'Find in chat', () => document.getElementById('findBtn')?.click()],
+    ['P', 'Toggle Plan Mode', () => {
+      setPlanMode(!planMode);
+      showToast(planMode ? 'Plan Mode on' : 'Plan Mode off');
+    }],
+    ['S', 'Open Settings', () => window.CLANKER_OPEN_SETTINGS()],
+  ];
+  shortcutsModal.body.classList.add('cs', 'keyboard-shortcuts');
+  const shortcutList = document.createElement('div');
+  shortcutList.className = 'cs-card';
+  for (const [key, name, run] of shortcuts) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'keyboard-shortcut-action';
+    button.innerHTML = `<span>${name}</span><kbd>Alt+Shift+${key}</kbd>`;
+    button.addEventListener('click', () => { closeModal(shortcutsModal.el); run(); });
+    shortcutList.append(button);
+  }
+  shortcutList.addEventListener('keydown', event => {
+    if (!event.altKey && !event.ctrlKey && !event.metaKey) navigateControls(event, [...shortcutList.children]);
+  });
+  const keyboardHints = document.createElement('p');
+  keyboardHints.className = 'cs-desc keyboard-hints';
+  keyboardHints.textContent = 'Tab and Shift+Tab move between controls. Arrow keys move within lists. Shift+F10 opens actions. In the prompt queue, Space selects, Shift+Arrow extends the selection, and Alt+Arrow moves a prompt.';
+  const editorKeys = document.createElement('button');
+  editorKeys.type = 'button';
+  editorKeys.className = 'cs-btn is-quiet';
+  editorKeys.textContent = 'Rebind editor commands';
+  editorKeys.addEventListener('click', () => vscode.postMessage({ type: 'openClankerKeybindings' }));
+  shortcutsModal.body.append(shortcutList, keyboardHints, editorKeys);
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey ||
+        event.getModifierState('AltGraph')) return;
+    if (event.code === 'Slash') {
+      event.preventDefault();
+      if (shortcutsModal.el.hidden) openShortcuts(); else closeModal(shortcutsModal.el);
+      return;
+    }
+    if (document.querySelector('.fs-modal:not([hidden]), .image-lightbox.is-open, .image-context-menu, .island-menu.is-open, .markup-editor.is-open')) return;
+    const command = shortcuts.find(([key]) => event.code === `Key${key}`);
+    if (command) { event.preventDefault(); command[2](); }
+  });
+  const cliSetupModal = createModal('cliSetupModal', 'Clanker guide');
   // Logs: what went wrong (lib/log.js). Opened from Settings > General, or the "Show Logs" command. Its page is log-viewer.js.
   const logsModal = createModal('logsModal', 'Logs');
   var logViewer = window.initLogViewer ? window.initLogViewer({ vscode, modal: logsModal }) : null;
   function openLogs(level) { if (!logViewer) return; openModal(logsModal); logViewer.show(level); }
+  let enabledSidebarControls = new Set(window.SIDEBAR_ENABLED || []);
+  function applySidebarControls(enabled) {
+    enabledSidebarControls = new Set(enabled);
+    const rail = document.querySelector('.rail');
+    for (const { id, target } of window.SIDEBAR_CONTROLS || []) {
+      rail?.querySelector(target)?.toggleAttribute('data-rail-disabled', !enabledSidebarControls.has(id));
+    }
+    chatSettings.syncSidebarControls(enabled);
+    railDock?.invalidate();
+  }
   const chatSettings = window.initChatSettings({
     vscode,
     body: settingsModal.body,
     onOpenSetupGuide: () => {
       closeModal(settingsModal.el);
-      cliSetup.show();
       openModal(cliSetupModal);
+      cliSetup.show();
       vscode.postMessage({ type: 'requestCliConnections' });
     },
     onOpenLogs: () => openLogs(),
+    onOpenShortcuts: openShortcuts,
+    onSidebarTab: setSidebarPreview,
+    onSidebarControl: (id, enabled) => {
+      if (enabled) enabledSidebarControls.add(id); else enabledSidebarControls.delete(id);
+      applySidebarControls([...enabledSidebarControls]);
+      vscode.postMessage({ type: 'setSidebarControl', id, enabled });
+    },
   });
+  applySidebarControls([...enabledSidebarControls]);
   window.CLANKER_OPEN_SETTINGS = (tab = 'look', selector = '') => {
     document.querySelector('.image-lightbox .image-lightbox-close')?.click();
     if (settingsModal.el.hidden) openModal(settingsModal);
@@ -2932,7 +3091,7 @@
     if (selector) {
       const row = settingsModal.body.querySelector(selector)?.closest('.cs-row');
       if (row) {
-        row.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        row.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'instant' : 'smooth' });
         row.classList.remove('cs-search-target');
         void row.offsetWidth;
         row.classList.add('cs-search-target');
@@ -2948,6 +3107,12 @@
     vscode.postMessage({ type: 'setCadUpAxis', axis });
   });
   vscode.postMessage({ type: 'requestApiValue' });
+  // ---------- Send feedback: report a bug or request a feature (media/feedback.js, lib/feedback.js) ----------
+  const feedbackModal = createModal('feedbackModal', 'Send feedback');
+  const feedback = window.initFeedback({ vscode, body: feedbackModal.body });
+  const feedbackBtn = document.getElementById('feedbackBtn');
+  function openFeedback(kind) { openModal(feedbackModal); feedback.show(kind); }
+  feedbackBtn?.addEventListener('click', () => { if (toggleModal(feedbackModal)) feedback.show(); });
   const loopsModal = createModal('loopsModal', 'Loops');
   loopsModal.body.classList.add('cs');
   const loopsBtn = document.getElementById('loopsBtn');
@@ -3029,6 +3194,13 @@
     vscode,
     body: cliSetupModal.body,
     onModelsStep: container => chatSettings.mountModelPicker(container),
+    renderMessage: buildMessageBody,
+    renderExampleEdit(host) {
+      return appendToolCard({
+        host, name: 'Edit', command: 'welcome.md', done: true, previewOnly: true,
+        diff: '-Your project starts here.\n+A little hello from your new workspace.',
+      });
+    },
     onClose: () => closeModal(cliSetupModal.el),
     onOpenSettings: (tab) => {
       closeModal(cliSetupModal.el);
@@ -3038,7 +3210,7 @@
     },
     onStartOnboardingChat: () => {
       closeModal(cliSetupModal.el);
-      const guidePrompt = 'Help me finish setting up Clanker Controller for my machine. Walk me through checking my connected CLIs (including GitHub Copilot in `ai-chat-panel/lib/providers/copilot.js` and `docs/adding-a-provider.md`), favorite models, voice dictation, and smart routing.';
+      const guidePrompt = 'Help me finish setting up Clanker Controller for my machine. Walk me through checking my connected CLIs (including GitHub Copilot in `ai-chat-panel/lib/providers/copilot.js` and `docs/adding-a-provider.md`), favorite models, projects, scheduling, voice dictation, and Auto routing. Explain optional editor integration and CLI background settings, and ask before enabling them.';
       promptInput.value = guidePrompt;
       autoGrow();
       renderComposerState();
@@ -3224,7 +3396,7 @@
   scheduleBtn.addEventListener('click', () => { scheduleChoice = scheduleTimer.advance() !== null; if (editingQueue) editingQueue.scheduleTouched = true; refreshScheduleDefault(); promptInput.focus(); });
   setScheduleArmed(false);
 
-  function schedulePrompt(text, queuedEdit = null) {
+  function schedulePrompt(text, queuedEdit = null, promptTitle = draftQueueTitle(text, queuedEdit?.turn)) {
     const selectedId = pendingModelId || activeModelId;
     const isAuto = activeAgent === 'auto' || selectedId === 'auto';
     const model = isAuto ? 'auto' : scheduleModel();
@@ -3240,7 +3412,7 @@
     scheduleTimer.setPreferred(scheduleTimer.mode);
     vscode.postMessage({ type: 'scheduleMode', mode: scheduleTimer.mode });
     // resumeHere: it fires into this chat, with its context, not a fresh headless one.
-    const task = { model, modelId, prompt: text, ...trigger, resumeHere: true };
+    const task = { model, modelId, prompt: text, promptTitle, ...trigger, resumeHere: true };
     if (queuedEdit) queueAction('scheduleQueuedTurn', { chatId: queuedEdit.chatId, id: queuedEdit.turn.id, task, turn: { ...queuedEdit.turn, text, modelId: selectedId, attachments: attachments.map(file => file.path) } });
     else vscode.postMessage({ type: 'scheduleTask', task, attachments: attachments.map((attachment) => attachment.path) });
   }
@@ -3356,6 +3528,7 @@
   }
 
   let closeImageMenu = null;
+  let queueMenuRow = null;
   function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null) {
     const entries = [];
     if (onAnswer) entries.push({ icon: REPLY_ICON, text: 'Answer', action: 'answer', run: onAnswer });
@@ -3372,8 +3545,9 @@
   }
 
   // One small glass menu for every right-click: entries are { icon, text, action, hint?, run }. The first entry has focus.
-  function showContextMenu(x, y, label, entries) {
+  function showContextMenu(x, y, label, entries, queueRow = null) {
     closeImageMenu?.();
+    queueMenuRow = queueRow;
     const menu = document.createElement('div');
     menu.className = 'image-context-menu';
     menu.setAttribute('role', 'menu');
@@ -3390,7 +3564,8 @@
       btn.addEventListener('click', (event) => { event.stopPropagation(); if (disabled) return; closeImageMenu?.(); run(); });
       return btn;
     });
-    const copyBtn = items.find((item) => !item.disabled) || items[0];
+    const enabled = items.filter(item => !item.disabled);
+    const returnFocus = document.activeElement;
     menu.append(...items);
     document.body.appendChild(menu);
     const rect = menu.getBoundingClientRect();
@@ -3399,17 +3574,14 @@
     const onPointerDown = (event) => { if (!menu.contains(event.target)) closeImageMenu?.(); };
     const onKeyDown = (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeImageMenu?.(); return; }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        const idx = items.indexOf(document.activeElement);
-        const step = event.key === 'ArrowDown' ? 1 : -1;
-        (items[(idx + step + items.length) % items.length] || items[0]).focus({ preventScroll: true });
-      }
+      if (event.key === 'Tab') { closeImageMenu?.(); return; }
+      if (menu.contains(event.target)) navigateControls(event, enabled, { wrap: true });
     };
     let openScrollTop = transcriptEl ? transcriptEl.scrollTop : 0;
     let openClientHeight = transcriptEl ? transcriptEl.clientHeight : 0;
     const dismiss = () => closeImageMenu?.();
     const onScroll = (event) => {
+      if (event.target instanceof Node && menu.contains(event.target)) return;
       if (event.target === transcriptEl) {
         if (transcriptEl.clientHeight !== openClientHeight) {
           openClientHeight = transcriptEl.clientHeight;
@@ -3422,21 +3594,24 @@
     };
     let scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
-      if (closeImageMenu) window.addEventListener('scroll', onScroll, true);
+      if (closeImageMenu && !queueRow) window.addEventListener('scroll', onScroll, true);
     });
     closeImageMenu = () => {
+      const restore = menu.contains(document.activeElement);
       closeImageMenu = null;
+      queueMenuRow = null;
       if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('blur', dismiss);
       menu.remove();
+      if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('blur', dismiss);
-    copyBtn?.focus({ preventScroll: true });
+    enabled[0]?.focus({ preventScroll: true });
   }
   window.showClankerContextMenu = showContextMenu;
 
@@ -4948,7 +5123,7 @@
     if (planBtn) {
       planBtn.setAttribute('aria-pressed', String(planMode));
       planBtn.classList.toggle('is-active', planMode);
-      planBtn.title = planMode ? 'Plan Mode ON (Shift+Tab): read-only planning before edits' : 'Plan Mode (Shift+Tab): read-only planning before edits';
+      planBtn.title = planMode ? 'Plan Mode ON (Alt+Shift+P): read-only planning before edits' : 'Plan Mode (Alt+Shift+P): read-only planning before edits';
     }
     composerEl.classList.toggle('is-plan', planMode);
     if (typeof fitComposerBar === 'function') fitComposerBar();
@@ -5130,7 +5305,7 @@
     return [
       { id: 'model', label: 'Model', sub: () => optionFor(activeModelId)?.label || '', icon: () => modelPickerBtn.querySelector('.model-picker-icon').innerHTML, run: openModelMenu },
       { id: 'perm', label: 'Permissions', sub: () => permEntry?.label || '', icon: () => PERM_SVG[effectivePermission()], run: openPermMenu },
-      { id: 'plan', label: 'Plan mode', sub: () => (planMode ? 'On · Shift+Tab' : 'Shift+Tab'), icon: () => svgOf(planBtn), run: () => { setPlanMode(!planMode); promptInput.focus(); } },
+      { id: 'plan', label: 'Plan mode', sub: () => (planMode ? 'On · Alt+Shift+P' : 'Alt+Shift+P'), icon: () => svgOf(planBtn), run: () => { setPlanMode(!planMode); promptInput.focus(); } },
       { id: 'schedule', label: 'Schedule send', sub: () => (scheduleArmed ? scheduleTimer.describe() || 'On' : ''), icon: () => svgOf(scheduleBtn), run: () => scheduleBtn.click(), title: () => scheduleTitle },
       { id: 'polish', label: 'Format with LLM', sub: () => (polishing ? 'Formatting…' : ''), icon: () => svgOf(polishBtn), run: () => { if (polishing) return; if (!promptInput.value.trim()) { promptInput.focus(); showToast('Type a prompt first.'); return; } polishBtn.click(); }, title: () => polishBtn.title },
       { id: 'mic', label: 'Dictate', sub: () => (micBtn.classList.contains('recording') ? 'Recording' : ''), icon: () => svgOf(micBtn), run: () => micBtn.click(), disabled: () => micBtn.disabled },
@@ -5210,7 +5385,7 @@
     const drop = (list) => list.filter((pin) => pin !== id);
     composerLayout = { ...composerLayout, pins: on ? [...composerLayout.pins, id] : drop(composerLayout.pins), pinsRight: drop(composerLayout.pinsRight) };
     applyComposerLayout();
-    if (on) requestAnimationFrame(() => { composerTools.scrollTo({ left: composerTools.scrollWidth, behavior: 'smooth' }); });
+    if (on) requestAnimationFrame(() => { composerTools.scrollTo({ left: composerTools.scrollWidth, behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' }); });
     saveComposerLayout();
   }
   function receiveComposerLayout(raw) {
@@ -5238,7 +5413,7 @@
     const focused = document.activeElement;
     applyComposerLayout();
     if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (REDUCED_MOTION.matches) return;
     for (const [el, left] of before) {
       const dx = left - el.getBoundingClientRect().left;
       if (Math.abs(dx) > 0.5 && !el.classList.contains('is-dragging')) el.animate([{ translate: `${dx}px 0` }, { translate: '0 0' }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
@@ -5408,6 +5583,12 @@
     if (!taskId) { const at = turnQueue.findIndex(item => item.id === turn.id); if (at >= 0) turnQueue.splice(at, 1); }
     editingQueue = null;
   }
+  let namedDraft = null;
+  function draftQueueTitle(fullText, existing) {
+    if (namedDraft?.composerText === composedPromptText() && namedDraft.chatId === currentChatId) return namedDraft.title;
+    return existing?.text === fullText ? existing.promptTitle : undefined;
+  }
+
   function saveQueueEdit(finish = false, { submit = false, dropId } = {}) {
     if (!editingQueue) return;
     if (dropId) (editingQueue.dropIds ||= []).push(dropId);
@@ -5418,7 +5599,7 @@
       dropQueueEdit();
       return;
     }
-    const turn = { ...editingQueue.turn, text: fullText, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice() };
+    const turn = { ...editingQueue.turn, text: fullText, promptTitle: draftQueueTitle(fullText, editingQueue.turn), modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice() };
     if (!editingQueue.taskId) {
       const original = turnQueue.find(item => item.id === turn.id);
       if (original) Object.assign(original, turn);
@@ -5473,7 +5654,7 @@
       editingQueue = null;
     } else if (submit && editTaskId && editingQueue.scheduleTouched && !scheduleArmed && fullText) {
       flushVoiceDraft();
-      const turn = { id: crypto.randomUUID(), text: fullText, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice(), verify: autoVerify, pipeline: false };
+      const turn = { id: crypto.randomUUID(), text: fullText, promptTitle: draftQueueTitle(fullText, editingQueue?.turn), modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice(), verify: autoVerify, pipeline: false };
       queueAction('cancelScheduledTask', { taskId: editTaskId });
       editingQueue = null;
       if (busy || turnQueue.length || hasScheduledPending(editTaskId)) { turnQueue.push(turn); queueAction('queueTurn', { turn }); }
@@ -5798,7 +5979,7 @@
       return;
     }
     setBusy(true);
-    vscode.postMessage({ type: 'send', chatId: currentChatId, clientTurnId: turn.id, modelId: turn.modelId, text: turn.text, attachments: turn.attachments, submit: true, steer, retry: Boolean(turn.retry), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode) });
+    vscode.postMessage({ type: 'send', chatId: currentChatId, clientTurnId: turn.id, modelId: turn.modelId, text: turn.text, promptTitle: turn.promptTitle, attachments: turn.attachments, submit: true, steer, retry: Boolean(turn.retry), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode) });
   }
 
   function appendInterruptedPill(reason) {
@@ -5918,16 +6099,21 @@
         re.lastIndex = 0;
         const hit = re.exec(line);
         if (hit) {
-          const snippet = line.length > 96 ? extractLocalSnippet(line, query, 96, 28) : line;
+          const snippet = queueSearchLine(line, hit.index);
           return { kind: 'body', snippet };
         }
       }
       // Fallback for multi-line whitespace-spanning queries.
       re.lastIndex = 0;
-      if (re.test(body.replace(/\s+/g, ' '))) {
-        return { kind: 'body', snippet: extractLocalSnippet(body, query, 96, 28) };
+      const flattened = body.replace(/\s+/g, ' ').trim();
+      const hit = re.exec(flattened);
+      if (hit) {
+        return { kind: 'body', snippet: queueSearchLine(flattened, hit.index) };
       }
     }
+
+    re.lastIndex = 0;
+    if (entry.promptTitle && re.test(entry.promptTitle)) return { kind: 'body', snippet: entry.promptTitle };
 
     // 2. Attached files / images (by clean display name or path).
     for (const file of files) {
@@ -6151,6 +6337,7 @@
   // a time label), so the slots come from each row's own measured box, not one shared pitch.
   // The whole row is the handle: anything that is not a control (the prompt text, empty space, the file badge) drags it.
   function startQueueDrag(event, row) {
+    if (event.pointerType === 'touch') return;
     if (event.button !== 0 || event.target.closest('button, a, input, textarea, [role="button"]')) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
       event.preventDefault();
@@ -6163,8 +6350,8 @@
     if (from < 0) return;
     const keyOf = (r) => r.dataset.queueKey;
     // Grabbing a selected row carries the whole selection like one stack; grabbing any other row moves just that row.
-    const isPicked = (r) => !r.classList.contains('is-scheduled') && selectedQueueIds.has(r.dataset.id);
-    const group = isPicked(row) && selectedQueueIds.size >= 2 ? rows.filter(isPicked) : [row];
+    const isPicked = (r) => selectedQueueKeys.has(keyOf(r));
+    const group = isPicked(row) && selectedQueueKeys.size >= 2 ? rows.filter(isPicked) : [row];
     const groupSet = new Set(group);
     const rest = rows.filter((r) => !groupSet.has(r));
     const tops = rows.map((r) => r.offsetTop), heights = rows.map((r) => r.offsetHeight);
@@ -6282,7 +6469,7 @@
         count.className = 'turn-queue-drag-count';
         count.textContent = String(group.length);
         row.append(count);
-      } else if (selectedQueueIds.size) clearQueueSelection();
+      } else if (selectedQueueKeys.size) clearQueueSelection();
       row.classList.add('is-dragging');
     };
 
@@ -6321,7 +6508,7 @@
       window.removeEventListener('wheel', onWheel, { capture: true });
       if (!engaged) {
         if (e?.type === 'pointerup' && Math.hypot(e.clientX - startX, e.clientY - startY) <= 10) {
-          if (selectedQueueIds.size) clearQueueSelection();
+          if (selectedQueueKeys.size) clearQueueSelection();
           const now = performance.now();
           const prev = row._lastTap;
           if (prev && now - prev.at <= 380 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 18) editQueueRow(row);
@@ -6361,7 +6548,7 @@
   }
   // The up / down arrows beside a row's number: the same reorder as dragging, one step at a time. The row slides to its new slot
   // (a FLIP, like a dropped drag), and the arrow keeps keyboard focus even though its row is re-inserted.
-  function moveQueueRow(row, delta) {
+  function moveQueueRow(row, delta, focusSelector = '.turn-queue-text') {
     const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
     const before = rows.map((r) => r.dataset.queueKey);
     const from = before.indexOf(row.dataset.queueKey), to = from + delta;
@@ -6384,7 +6571,7 @@
       setTimeout(() => queueStrip.classList.remove('is-sorting'), 420);
     }
     const settled = moved.find((r) => r.dataset.queueKey === row.dataset.queueKey);
-    settled?.querySelector('.turn-queue-actions .turn-queue-btn:not(:disabled)')?.focus({ preventScroll: true });
+    settled?.querySelector(focusSelector)?.focus();
   }
   // Undo stack for deleted queued/scheduled prompts so Ctrl+Z restores the prompt to its exact previous slot.
   const deletedQueueStack = [];
@@ -6414,10 +6601,10 @@
     }
     showToast('Prompt removed from queue · Ctrl+Z to undo');
   }
-  function undoDeletedQueuePrompt() {
+  function undoDeletedQueuePrompt({ grouping = false } = {}) {
     let idx = -1;
     for (let i = deletedQueueStack.length - 1; i >= 0; i--) {
-      if (deletedQueueStack[i].chatId === currentChatId) { idx = i; break; }
+      if (deletedQueueStack[i].chatId === currentChatId && (!grouping || deletedQueueStack[i].kind === 'combineBatch')) { idx = i; break; }
     }
     if (idx < 0) return false;
     const [saved] = deletedQueueStack.splice(idx, 1);
@@ -6427,8 +6614,9 @@
         beforeTurns: saved.beforeTurns,
         beforeOrder: saved.beforeOrder,
         afterIds: saved.afterIds,
+        afterRevision: saved.afterRevision,
       });
-      showToast('Undid prompt combine');
+      renderTurnQueue();
       return true;
     }
     if (saved.kind === 'modelBatch') {
@@ -6495,8 +6683,8 @@
   }, true);
 
   // ---------- Queue multi-select, Combine Preview modal & Auto "Group similar" ----------
-  const selectedQueueIds = new Set();
-  let lastSelectedQueueId = null;
+  const selectedQueueKeys = new Set();
+  let lastSelectedQueueKey = null;
 
   function clientCombineCheck(ids) {
     const idSet = new Set(ids);
@@ -6511,8 +6699,8 @@
       if (/^\/[a-z][a-z0-9_-]*(\s|$)/i.test(body)) {
         return { ok: false, reason: 'Slash commands cannot be combined.' };
       }
-      if (!t.modelId || t.modelId === 'auto') {
-        return { ok: false, reason: 'Auto-routed prompts cannot be combined — pick a model first.' };
+      if (!t.modelId) {
+        return { ok: false, reason: 'Choose a model or Auto for each prompt first.' };
       }
     }
     const base = chosen[0];
@@ -6528,14 +6716,17 @@
     return { ok: true, reason: '' };
   }
 
+  const selectedQueuedIds = () => [...selectedQueueKeys].filter(key => key.startsWith('turn:')).map(key => key.slice(5));
+
   function syncQueueSelectionUi() {
-    const liveIds = new Set(turnQueue.filter((t) => !t.editing).map((t) => t.id));
-    for (const id of [...selectedQueueIds]) {
-      if (!liveIds.has(id)) selectedQueueIds.delete(id);
-    }
-    if (lastSelectedQueueId && !liveIds.has(lastSelectedQueueId)) lastSelectedQueueId = null;
+    const liveKeys = new Set([
+      ...turnQueue.filter(turn => !turn.editing).map(turn => `turn:${turn.id}`),
+      ...scheduledHere().filter(task => !task.editing).map(task => `scheduled:${task.id}`),
+    ]);
+    for (const key of selectedQueueKeys) if (!liveKeys.has(key)) selectedQueueKeys.delete(key);
+    if (!liveKeys.has(lastSelectedQueueKey)) lastSelectedQueueKey = null;
     for (const row of queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')) {
-      const sel = !row.classList.contains('is-scheduled') && selectedQueueIds.has(row.dataset.id);
+      const sel = selectedQueueKeys.has(row.dataset.queueKey);
       if (row.classList.contains('is-selected') !== sel) row.classList.toggle('is-selected', sel);
       if (sel) {
         if (row.getAttribute('aria-selected') !== 'true') row.setAttribute('aria-selected', 'true');
@@ -6545,51 +6736,56 @@
     }
     const bar = queueStrip.querySelector('.turn-queue-select-bar');
     if (bar) {
-      const count = selectedQueueIds.size;
+      const count = selectedQueueKeys.size;
       const hideBar = count < 2;
       if (bar.hidden !== hideBar) bar.hidden = hideBar;
       if (!hideBar) {
+        const ids = selectedQueuedIds();
         const combineBtn = bar.querySelector('.qc-combine-btn');
-        const check = clientCombineCheck([...selectedQueueIds]);
-        const nextText = `Combine ${count}`;
-        if (combineBtn.textContent !== nextText) combineBtn.textContent = nextText;
-        if (combineBtn.disabled !== !check.ok) combineBtn.disabled = !check.ok;
-        const nextTitle = check.ok ? `Combine ${count} selected prompts` : check.reason;
-        if (combineBtn.title !== nextTitle) combineBtn.title = nextTitle;
+        const moveBtn = bar.querySelector('.qc-move-selection-btn');
+        const combineAvailable = ids.length === count;
+        combineBtn.hidden = !combineAvailable;
+        const check = combineAvailable ? clientCombineCheck(ids) : null;
+        moveBtn.hidden = check?.ok === true;
+        const moveLabel = `Move ${count} to top`;
+        if (moveBtn.textContent !== moveLabel) moveBtn.textContent = moveLabel;
+        if (check) {
+          const label = `Combine ${count}`;
+          if (combineBtn.textContent !== label) combineBtn.textContent = label;
+          if (combineBtn.disabled !== !check.ok) combineBtn.disabled = !check.ok;
+          const title = check.ok ? `Combine ${count} selected prompts` : check.reason;
+          if (combineBtn.title !== title) combineBtn.title = title;
+        }
       }
     }
   }
 
   function clearQueueSelection() {
-    if (!selectedQueueIds.size && !lastSelectedQueueId) return;
-    selectedQueueIds.clear();
-    lastSelectedQueueId = null;
+    if (!selectedQueueKeys.size && !lastSelectedQueueKey) return;
+    selectedQueueKeys.clear();
+    lastSelectedQueueKey = null;
     syncQueueSelectionUi();
   }
 
   function handleQueueModifierClick(event, row) {
-    if (row.classList.contains('is-scheduled')) {
-      showToast('Scheduled prompts cannot be combined with queued prompts.');
-      return;
-    }
-    const id = row.dataset.id;
-    if (!id) return;
-    const immediateRows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton):not(.is-scheduled)')];
+    const key = row.dataset.queueKey;
+    if (!key || row.queueEntry?.editing) return;
+    const selectableRows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')].filter(item => !item.queueEntry?.editing);
     if (event.shiftKey) {
-      const clickedIdx = immediateRows.indexOf(row);
-      const anchorIdx = lastSelectedQueueId ? immediateRows.findIndex((r) => r.dataset.id === lastSelectedQueueId) : clickedIdx;
+      const clickedIdx = selectableRows.indexOf(row);
+      const anchorIdx = lastSelectedQueueKey ? selectableRows.findIndex((r) => r.dataset.queueKey === lastSelectedQueueKey) : clickedIdx;
       const from = Math.min(clickedIdx, anchorIdx < 0 ? clickedIdx : anchorIdx);
       const to = Math.max(clickedIdx, anchorIdx < 0 ? clickedIdx : anchorIdx);
-      if (!event.ctrlKey && !event.metaKey) selectedQueueIds.clear();
+      if (!event.ctrlKey && !event.metaKey) selectedQueueKeys.clear();
       for (let i = from; i <= to; i++) {
-        const rid = immediateRows[i]?.dataset.id;
-        if (rid) selectedQueueIds.add(rid);
+        const rid = selectableRows[i]?.dataset.queueKey;
+        if (rid) selectedQueueKeys.add(rid);
       }
-      if (!lastSelectedQueueId) lastSelectedQueueId = id;
+      if (!lastSelectedQueueKey) lastSelectedQueueKey = key;
     } else if (event.ctrlKey || event.metaKey) {
-      if (selectedQueueIds.has(id)) selectedQueueIds.delete(id);
-      else selectedQueueIds.add(id);
-      lastSelectedQueueId = id;
+      if (selectedQueueKeys.has(key)) selectedQueueKeys.delete(key);
+      else selectedQueueKeys.add(key);
+      lastSelectedQueueKey = key;
     }
     syncQueueSelectionUi();
   }
@@ -6597,7 +6793,7 @@
   // Right-click > Change model for N prompts: the composer's own model menu opens in a bulk mode, and the pick is written
   // to every selected prompt at once. Ctrl+Z puts each prompt's previous model back.
   function changeModelForSelected() {
-    const ids = new Set(selectedQueueIds);
+    const ids = new Set(selectedQueuedIds());
     const chosen = turnQueue.filter((t) => ids.has(t.id) && !t.editing);
     if (!chosen.length) return;
     const models = new Set(chosen.map((t) => t.modelId));
@@ -6626,7 +6822,7 @@
   function moveSelectedToTop() {
     const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
     const before = rows.map((r) => r.dataset.queueKey);
-    const picked = rows.filter((r) => !r.classList.contains('is-scheduled') && selectedQueueIds.has(r.dataset.id)).map((r) => r.dataset.queueKey);
+    const picked = before.filter(key => selectedQueueKeys.has(key));
     if (!picked.length) return;
     const pickedSet = new Set(picked);
     const tops = new Map(rows.map((r) => [r.dataset.queueKey, r.offsetTop]));
@@ -6646,8 +6842,8 @@
   }
 
   function deleteSelectedQueueRows() {
-    const ids = [...selectedQueueIds];
-    if (!ids.length) return;
+    const ids = selectedQueuedIds();
+    if (!ids.length || ids.length !== selectedQueueKeys.size) return;
     const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
     const combinedOrder = rows.map((r) => r.dataset.queueKey).filter(Boolean);
     const items = [];
@@ -6669,7 +6865,7 @@
 
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    if (!selectedQueueIds.size) return;
+    if (!selectedQueueKeys.size) return;
     if (document.querySelector('.fs-modal:not([hidden]), .island-menu.is-open, .image-context-menu')) return;
     event.preventDefault();
     clearQueueSelection();
@@ -6692,8 +6888,10 @@
   }
 
   function onQueueCompressClosed() {
-    vscode.postMessage({ type: 'cancelQueueCompress' });
-    const shouldResume = Boolean(qcState?.autoPaused);
+    const state = qcState;
+    const auto = state?.mode === 'auto';
+    vscode.postMessage({ type: 'cancelQueueCompress', requestId: state?.requestId, chatId: state?.chatId, resumeAuto: auto && state.autoPaused });
+    const shouldResume = !auto && Boolean(state?.autoPaused);
     qcState = null;
     queueCompressModal.body.replaceChildren();
     queueCompressModal.count.textContent = '';
@@ -6752,6 +6950,7 @@
     const autoPaused = qcState?.autoPaused ?? pauseQueueForCompress();
     qcState = {
       requestId,
+      chatId: currentChatId,
       mode: 'auto',
       loading: true,
       applying: false,
@@ -6789,7 +6988,7 @@
       const box = document.createElement('div');
       box.className = 'qc-loading';
       box.setAttribute('role', 'status');
-      box.innerHTML = `<span class="qc-spinner" aria-hidden="true"></span><strong>Reading ${state.beforeCount} queued prompt${state.beforeCount === 1 ? '' : 's'}</strong><span>Looking for prompts that share a model, mode and topic.</span>`;
+      box.innerHTML = `<span class="qc-spinner" aria-hidden="true"></span><strong>Reading ${state.beforeCount} queued prompt${state.beforeCount === 1 ? '' : 's'}</strong><span>Combining related work in the same model and mode. The queue stays paused so you can undo.</span>`;
       box.append(textBtn('Cancel', closeSheet));
       body.append(box);
       return;
@@ -6816,7 +7015,7 @@
     const ledeText = document.createElement('p');
     ledeText.textContent = state.mode === 'manual'
       ? 'Review the combined prompt before it replaces the originals.'
-      : `Grouped by ${qcProviderLabel(state.provider)}.${state.autoPaused ? ' Queue paused while you review.' : ''}`;
+      : `Checked by ${qcProviderLabel(state.provider)}.${state.autoPaused ? ' Queue paused while you review.' : ''}`;
     lede.append(ledeText);
     if (state.mode === 'auto') {
       const toggle = document.createElement('label');
@@ -6825,7 +7024,7 @@
       cb.type = 'checkbox';
       cb.checked = state.allowCrossOrder;
       cb.addEventListener('change', () => openQueueCompressAuto({ allowCrossOrder: cb.checked }));
-      toggle.append(cb, document.createTextNode('Include non-adjacent prompts'));
+      toggle.append(cb, document.createTextNode('Try non-adjacent prompts (can reorder the queue)'));
       lede.append(toggle);
     }
     if (state.note) {
@@ -6842,11 +7041,11 @@
       const msg = document.createElement('p');
       msg.textContent = state.allowCrossOrder
         ? 'No compatible similar prompts found to group right now.'
-        : 'No neighbouring prompts fit together. Turn on non-adjacent prompts above, or Ctrl+click rows to pick them yourself.';
+        : 'No neighbouring prompts fit together. Try grouping non-adjacent prompts above, or Ctrl+click rows to pick them yourself.';
       empty.append(msg);
       if (state.skipped.length) {
         const sk = document.createElement('p');
-        sk.textContent = `${state.skipped.length} prompt${state.skipped.length === 1 ? '' : 's'} stay${state.skipped.length === 1 ? 's' : ''} separate: different model or mode, a slash command, or a unique topic.`;
+        sk.textContent = `${state.skipped.length} prompt${state.skipped.length === 1 ? '' : 's'} stay${state.skipped.length === 1 ? 's' : ''} separate because they are ineligible for grouping.`;
         empty.append(sk);
       }
       empty.append(textBtn('Close', closeSheet));
@@ -6898,7 +7097,7 @@
       meta.className = 'qc-meta';
       meta.textContent = [nums.length ? `Prompts ${nums.join(', ')}` : '', group.reason || ''].filter(Boolean).join(' · ');
       if (meta.textContent) main.append(meta);
-      for (const text of [...(group.supersededNotes || []), ...(group.warnings || [])]) {
+      for (const text of group.warnings || []) {
         const flag = document.createElement('p');
         flag.className = 'qc-flag';
         flag.innerHTML = QC_WARN_SVG;
@@ -7112,6 +7311,66 @@
     if (clock && !icon) when.insertAdjacentHTML('afterbegin', CLOCK_SVG.replace('<svg ', '<svg class="turn-queue-clock" '));
     else if (!clock && icon) icon.remove();
   }
+  let queuePreviewAnchor = null;
+  let queuePreviewTimer;
+  const queuePreview = document.createElement('div');
+  queuePreview.id = 'queued-prompt-preview';
+  queuePreview.className = 'queue-prompt-preview';
+  queuePreview.setAttribute('role', 'tooltip');
+  queuePreview.hidden = true;
+  document.body.append(queuePreview);
+  function closeQueuePreview() {
+    clearTimeout(queuePreviewTimer);
+    queuePreviewAnchor?.removeAttribute('aria-describedby');
+    queuePreviewAnchor = null;
+    queuePreview.hidden = true;
+    queuePreview.replaceChildren();
+  }
+  function showQueuePreview(anchor, row, scheduled) {
+    closeQueuePreview();
+    queuePreviewTimer = setTimeout(() => {
+      const full = scheduled ? row.queueEntry.prompt : row.queueEntry.text;
+      if (!full || !anchor.isConnected || queueStrip.classList.contains('is-sorting')) return;
+      const content = buildMessageBody(full);
+      // Keep linked labels and code readable without exposing workspace or external actions from a tooltip.
+      for (const link of content.querySelectorAll('a, [role="link"]')) link.replaceWith(...link.childNodes);
+      for (const file of content.querySelectorAll('button.file-badge')) {
+        const code = document.createElement('code');
+        code.textContent = file.dataset.path + (file.dataset.line ? `:${file.dataset.line}` : '');
+        file.replaceWith(code);
+      }
+      for (const control of content.querySelectorAll('button, input, img, video, audio')) control.remove();
+      queuePreview.append(content);
+      const bounds = anchor.getBoundingClientRect();
+      queuePreview.style.left = `${Math.max(8, Math.min(bounds.left, innerWidth - Math.min(440, innerWidth - 16) - 8))}px`;
+      queuePreview.hidden = false;
+      const above = bounds.top - 8, below = innerHeight - bounds.bottom - 8;
+      const placeAbove = above >= below;
+      queuePreview.style.maxHeight = `${Math.min(280, Math.max(0, (placeAbove ? above : below) - 8))}px`;
+      queuePreview.style.top = `${placeAbove ? above - queuePreview.offsetHeight : bounds.bottom + 8}px`;
+      queuePreviewAnchor = anchor;
+      anchor.setAttribute('aria-describedby', queuePreview.id);
+    }, document.activeElement === anchor ? 0 : 320);
+  }
+  queuePreview.addEventListener('pointerenter', () => clearTimeout(queuePreviewTimer));
+  queuePreview.addEventListener('pointerleave', closeQueuePreview);
+  window.addEventListener('resize', closeQueuePreview);
+  queueStrip.addEventListener('scroll', closeQueuePreview, true);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !queuePreview.hidden) closeQueuePreview();
+  }, true);
+  function queueSearchLine(line, matchIndex) {
+    // Keep a late match near the start. The grid decides how much text fits after it.
+    if (matchIndex <= 28) return line;
+    const wordStart = line.indexOf(' ', matchIndex - 28);
+    const start = wordStart >= 0 && wordStart < matchIndex ? wordStart + 1 : matchIndex;
+    return '…' + line.slice(start);
+  }
+  function queuePromptExcerpt(text) {
+    return String(text).replace(/^\s*```[^\n]*$/gm, '').replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/gm, '')
+      .replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
+  }
+
   function queueRow(entry, scheduled, row) {
     if (!row) {
       row = document.createElement('div');
@@ -7119,7 +7378,7 @@
       row.dataset.queueKey = (scheduled ? 'scheduled:' : 'turn:') + entry.id;
       if (scheduled) row.dataset.taskId = entry.id; else row.dataset.id = entry.id;
       row.addEventListener('animationend', event => { if (event.target === row && event.animationName === 'msg-in') row.classList.remove('is-entering'); });
-      row.addEventListener('pointerdown', event => startQueueDrag(event, row));
+      row.addEventListener('pointerdown', event => { closeQueuePreview(); startQueueDrag(event, row); });
       row.addEventListener('dblclick', event => {
         if (event.button !== 0 || event.target.closest('button, a, input, textarea, [role="button"]')) return;
         event.preventDefault();
@@ -7146,6 +7405,36 @@
       pill.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); changeModel(); } });
       const text = document.createElement('span');
       text.className = 'turn-queue-text';
+      text.tabIndex = 0;
+      text.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') showQueuePreview(text, row, scheduled); });
+      text.addEventListener('click', event => { if (event.pointerType === 'touch') showQueuePreview(text, row, scheduled); });
+      text.addEventListener('pointerleave', () => {
+        if (document.activeElement === text) return;
+        clearTimeout(queuePreviewTimer);
+        queuePreviewTimer = setTimeout(closeQueuePreview, 140);
+      });
+      text.addEventListener('focus', () => showQueuePreview(text, row, scheduled));
+      text.addEventListener('blur', closeQueuePreview);
+      text.addEventListener('keydown', event => {
+        if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+          event.preventDefault();
+          moveQueueRow(row, event.key === 'ArrowDown' ? 1 : -1);
+        } else if (event.key === ' ' && !event.altKey) {
+          event.preventDefault();
+          handleQueueModifierClick({ ctrlKey: true, shiftKey: event.shiftKey }, row);
+        } else if (!event.altKey && !event.ctrlKey && !event.metaKey) {
+          const prompts = visibleControls(queueStrip, '.turn-queue-text');
+          if (navigateControls(event, prompts) && event.shiftKey && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            if (!lastSelectedQueueKey) lastSelectedQueueKey = row.dataset.queueKey;
+            handleQueueModifierClick({ shiftKey: true }, document.activeElement.closest('.turn-queue-item'));
+          }
+        }
+        if (event.key === 'Enter') { event.preventDefault(); closeQueuePreview(); editQueueRow(row); }
+        if (queuePreviewAnchor === text && ['PageDown', 'PageUp'].includes(event.key)) {
+          event.preventDefault();
+          queuePreview.scrollTop += queuePreview.clientHeight * (event.key === 'PageDown' ? 1 : -1);
+        }
+      });
       const button = (icon, label, title, cls, onClick) => {
         const btn = document.createElement('button');
         btn.type = 'button'; btn.className = 'turn-queue-btn ' + cls; btn.innerHTML = icon; btn.title = title;
@@ -7157,8 +7446,9 @@
       const controls = document.createElement('span'); controls.className = 'turn-queue-controls';
       const actions = document.createElement('span'); actions.className = 'turn-queue-actions';
       const sendBtn = button(QUEUE_ICONS.send, '', scheduled ? 'Send this now instead of waiting' : 'Send this now', 'is-primary is-icon', sendNow);
-      // Only Send stays on the row. Moving is a drag; move up/down, delete, edit, copy and the rest live in the right-click menu.
-      actions.append(sendBtn);
+      const more = button('<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="13" cy="8" r="1.25"/></svg>', '', 'Prompt actions', 'is-more is-icon', () => contextAtControl(more));
+      more.setAttribute('aria-haspopup', 'menu');
+      actions.append(more, sendBtn);
       if (scheduled) {
         const when = document.createElement('span'); when.className = 'turn-queue-when'; when.innerHTML = '<span class="turn-queue-when-text"></span>';
         controls.append(when, actions);
@@ -7171,38 +7461,30 @@
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         event.stopPropagation();
+        closeQueuePreview();
         const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
         const idx = rows.indexOf(row);
-        const promptText = String(scheduled ? row.queueEntry.prompt : row.queueEntry.text || '');
+        const titleAction = action => queueAction('nameQueuedPrompt', {
+          id: row.queueEntry.id, scheduled, action,
+          text: scheduled ? row.queueEntry.prompt : row.queueEntry.text,
+          label: row._queueBaseText,
+        });
         const menuItems = [];
-        if (!scheduled && selectedQueueIds.size >= 2 && selectedQueueIds.has(row.queueEntry.id)) {
-          const check = clientCombineCheck([...selectedQueueIds]);
-          menuItems.push({
-            icon: QUEUE_ICONS.combine,
-            text: `Combine ${selectedQueueIds.size} prompts…`,
-            action: 'combine',
-            disabled: !check.ok,
-            title: check.ok ? 'Preview and combine selected prompts into one turn' : check.reason,
-            run: () => openQueueCompressManual([...selectedQueueIds]),
-          });
-          menuItems.push({
-            icon: MODEL_MENU_ICON,
-            text: `Change model for ${selectedQueueIds.size} prompts…`,
-            action: 'changeModelSelected',
-            run: () => changeModelForSelected(),
-          });
-          menuItems.push({
-            icon: QUEUE_ICONS.up,
-            text: `Move ${selectedQueueIds.size} to top`,
-            action: 'moveSelectedTop',
-            run: () => moveSelectedToTop(),
-          });
-          menuItems.push({
-            icon: QUEUE_ICONS.remove,
-            text: `Delete ${selectedQueueIds.size} selected`,
-            action: 'deleteSelected',
-            danger: true,
-            run: () => deleteSelectedQueueRows(),
+        if (selectedQueueKeys.size >= 2 && selectedQueueKeys.has(row.dataset.queueKey)) {
+          const count = selectedQueueKeys.size;
+          const ids = selectedQueuedIds();
+          if (ids.length === count) {
+            const check = clientCombineCheck(ids);
+            menuItems.push({
+              icon: QUEUE_ICONS.combine, text: `Combine ${count} prompts…`, action: 'combine',
+              disabled: !check.ok, title: check.reason, run: () => openQueueCompressManual(ids),
+            }, {
+              icon: MODEL_MENU_ICON, text: `Change model for ${count} prompts…`, action: 'changeModelSelected', run: changeModelForSelected,
+            });
+          }
+          menuItems.push({ icon: QUEUE_ICONS.up, text: `Move ${count} to top`, action: 'moveSelectedTop', run: moveSelectedToTop });
+          if (ids.length === count) menuItems.push({
+            icon: QUEUE_ICONS.remove, text: `Delete ${count} selected`, action: 'deleteSelected', danger: true, run: deleteSelectedQueueRows,
           });
         }
         if (!scheduled && row.queueEntry.combined?.sources?.length >= 2) {
@@ -7219,10 +7501,17 @@
           { icon: QUEUE_ICONS.edit, text: 'Edit', action: 'edit', run: () => editQueueRow(row) },
           { icon: QUEUE_ICONS.remove, text: 'Delete', action: 'delete', danger: true, run: () => deleteQueueRow(row, scheduled) },
           { icon: QUEUE_ICONS.send, text: 'Send', action: 'send', run: sendNow },
-          { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(promptText, 'prompt'); } },
+          { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(String((scheduled ? row.queueEntry.prompt : row.queueEntry.text) || ''), 'prompt'); } },
           { icon: MODEL_MENU_ICON, text: 'Change model', action: 'changeModel', run: changeModel },
         );
-        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', menuItems);
+        menuItems.push(
+          { icon: QUEUE_ICONS.edit, text: 'Rename prompt…', action: 'renameTitle', run: () => titleAction('rename') },
+          { icon: MODEL_MENU_ICON, text: 'Generate title with AI', action: 'generateTitle', title: 'Send up to 1,500 characters to your configured chat provider', run: () => titleAction('generate') },
+        );
+        menuItems.push({ icon: '', text: selectedQueueKeys.has(row.dataset.queueKey) ? 'Deselect prompt' : 'Select prompt',
+          action: 'selectPrompt', run: () => handleQueueModifierClick({ ctrlKey: true }, row) });
+        if (row.queueEntry.promptTitle) menuItems.push({ icon: QUEUE_ICONS.edit, text: 'Reset title', action: 'resetTitle', run: () => titleAction('reset') });
+        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', menuItems, row);
       });
     }
     // Keep controls mounted; their handlers always read the latest host snapshot.
@@ -7244,9 +7533,9 @@
     const parsedPrompt = extractLeadingQuotes(prompt);
     const combinedSources = !scheduled && entry.combined?.sources?.length >= 2 ? entry.combined.sources : null;
     // A combined row shows what it is about (its title, else the first prompt), never the assembled checklist boilerplate.
-    const shownPrompt = combinedSources
-      ? String(entry.combined.title || '').trim() || String(combinedSources[0]?.text || '').replace(/\s+/g, ' ').trim()
-      : parsedPrompt.body.trim() || parsedPrompt.quotes[0]?.text || prompt;
+    const shownPrompt = entry.promptTitle || (combinedSources && entry.combined.title)
+      || queuePromptExcerpt(combinedSources?.[0]?.text || parsedPrompt.body.trim() || parsedPrompt.quotes[0]?.text || prompt)
+      || (entry.files?.length || entry.attachments?.length ? 'Attached files' : 'Queued prompt');
     row._queueBaseText = shownPrompt;
     if (!queueSearchOpen || !queueSearchQuery.trim()) {
       if (text.childElementCount > 0 || text.textContent !== shownPrompt) {
@@ -7254,7 +7543,8 @@
         row.queueTextRenderKey = '';
       }
     }
-    if (text.title !== prompt) text.title = prompt;
+    if (queuePreviewAnchor === text && row.queuePreviewText !== prompt) closeQueuePreview();
+    row.queuePreviewText = prompt;
     const combinedCount = !scheduled && entry.combined?.sources?.length >= 2 ? entry.combined.sources.length : 0;
     const combinedKey = combinedCount ? `${combinedCount}:${entry.combined.title || ''}` : '';
     if (row.queueCombinedKey !== combinedKey) {
@@ -7440,6 +7730,7 @@
   }
 
   function renderTurnQueueNow() {
+    if (queuePreviewAnchor && !queuePreviewAnchor.isConnected) closeQueuePreview();
     if (queueStrip.dataset.chatId === (currentChatId || '') && queueStrip.querySelector('.is-dragging')) return; // reconcile pending snapshots on pointer release
     const scheduled = isChatSwitching ? [] : scheduledHere();
     const queued = isChatSwitching ? [] : turnQueue;
@@ -7448,12 +7739,13 @@
     if (queueStrip.hidden !== hidden) queueStrip.hidden = hidden;
     if (queueGrip.hidden !== hidden) queueGrip.hidden = hidden;
     if (queueStrip.dataset.chatId !== (currentChatId || '') || hidden) {
+      if (queueMenuRow) closeImageMenu?.();
       queueStrip.classList.remove('is-sorting', 'is-searching');
       queueSearchOpen = false;
       queueSearchQuery = '';
       queueSearchCurrentKey = '';
-      selectedQueueIds.clear();
-      lastSelectedQueueId = null;
+      selectedQueueKeys.clear();
+      lastSelectedQueueKey = null;
       if (queueStrip.childElementCount) queueStrip.replaceChildren();
       queueStrip.dataset.chatId = currentChatId || '';
     }
@@ -7473,7 +7765,11 @@
       const combineBtn = document.createElement('button');
       combineBtn.type = 'button';
       combineBtn.className = 'turn-queue-btn is-primary qc-combine-btn';
-      combineBtn.addEventListener('click', () => openQueueCompressManual([...selectedQueueIds]));
+      combineBtn.addEventListener('click', () => openQueueCompressManual(selectedQueuedIds()));
+      const moveBtn = document.createElement('button');
+      moveBtn.type = 'button';
+      moveBtn.className = 'turn-queue-btn qc-move-selection-btn';
+      moveBtn.addEventListener('click', moveSelectedToTop);
       const clearSelBtn = document.createElement('button');
       clearSelBtn.type = 'button';
       clearSelBtn.className = 'turn-queue-btn is-icon qc-clear-sel-btn';
@@ -7481,14 +7777,21 @@
       clearSelBtn.title = 'Clear selection (Esc)';
       clearSelBtn.setAttribute('aria-label', 'Clear selection');
       clearSelBtn.addEventListener('click', () => clearQueueSelection());
-      selectBar.append(combineBtn, clearSelBtn);
+      selectBar.append(moveBtn, combineBtn, clearSelBtn);
       const compactBtn = document.createElement('button');
       compactBtn.type = 'button';
       compactBtn.className = 'turn-queue-btn is-icon queue-compact-btn';
       compactBtn.innerHTML = QUEUE_ICONS.combine;
-      compactBtn.title = 'Group similar prompts';
+      compactBtn.title = 'Group similar prompts · pauses the queue so you can undo';
       compactBtn.setAttribute('aria-label', 'Group similar prompts');
       compactBtn.addEventListener('click', () => openQueueCompressAuto());
+      const undoGrouping = document.createElement('button');
+      undoGrouping.type = 'button';
+      undoGrouping.className = 'turn-queue-btn queue-group-undo';
+      undoGrouping.textContent = 'Undo';
+      undoGrouping.title = 'Restore the original prompts (Ctrl+Z)';
+      undoGrouping.setAttribute('aria-label', 'Undo prompt grouping');
+      undoGrouping.addEventListener('click', () => undoDeletedQueuePrompt({ grouping: true }));
       const searchBtn = document.createElement('button');
       searchBtn.type = 'button';
       searchBtn.className = 'turn-queue-btn is-icon queue-search-btn';
@@ -7547,7 +7850,7 @@
       searchBar.querySelector('[data-qfind="next"]').addEventListener('click', () => stepQueueSearch(1));
       searchBar.querySelector('[data-qfind="close"]').addEventListener('click', () => setQueueSearchOpen(false));
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, undoGrouping, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
@@ -7556,7 +7859,10 @@
     const searchBtn = head.querySelector('.queue-search-btn');
     const transport = head.querySelector('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
-    const showCompact = queued.filter((t) => !t.editing).length >= 2;
+    const lastGrouping = deletedQueueStack.findLast(item => item.kind === 'combineBatch' && item.chatId === currentChatId);
+    const undoVisible = queuePaused && lastGrouping?.afterIds.length > 0 && lastGrouping.afterIds.every(id => queued.some(turn => turn.id === id));
+    head.querySelector('.queue-group-undo').hidden = !undoVisible;
+    const showCompact = !undoVisible && queued.filter(t => !t.editing).length >= 2;
     if (compactBtn && compactBtn.hidden !== !showCompact) compactBtn.hidden = !showCompact;
     if (transport.hidden !== !showTransport) transport.hidden = !showTransport;
     if (searchBtn && searchBtn.hidden !== (!showTransport || queueSearchOpen)) searchBtn.hidden = !showTransport || queueSearchOpen;
@@ -7589,6 +7895,7 @@
       }
     });
     for (const row of existing.values()) row.remove();
+    if (queueMenuRow && !queueMenuRow.isConnected) closeImageMenu?.();
     if (!queueStrip.querySelector('.turn-queue-item.is-dragging')) {
       const placed = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
       placed.forEach((item, i) => {
@@ -7705,15 +8012,16 @@
       return;
     }
     text = withSkillLines(text, selectedSkills);
+    const promptTitle = draftQueueTitle(text);
     selectedSkills = [];
     flushVoiceDraft();
-    const turn = { id: crypto.randomUUID(), text, modelId: pendingModelId || activeModelId, attachments: attachments.map((attachment) => attachment.path), files: attachments.slice(), verify: autoVerify, pipeline, planMode };
+    const turn = { id: crypto.randomUUID(), text, promptTitle, modelId: pendingModelId || activeModelId, attachments: attachments.map((attachment) => attachment.path), files: attachments.slice(), verify: autoVerify, pipeline, planMode };
     if (editingQueue) {
       dropQueueEdit();
       if (!scheduleArmed) { scheduleChoice = null; scheduleTimer.clear(); if (!composerDraft) refreshScheduleDefault(); }
     }
     if (scheduleArmed) {
-      schedulePrompt(text);
+      schedulePrompt(text, null, promptTitle);
       scheduleChoice = null;
       scheduleTimer.clear(); // the pick was for this prompt; the next one starts from the default again
       refreshScheduleDefault(); // stays on while the model is out of usage, so the next prompt queues too
@@ -7728,6 +8036,7 @@
       pendingRevertSendFirst = false;
       steerTurn(turn);
     }
+    namedDraft = null;
     attachments = [];
     renderAttachments();
     mentioned.clear();
@@ -7777,12 +8086,6 @@
   }
 
   promptInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      setPlanMode(!planMode);
-      showToast(planMode ? 'Plan Mode ON' : 'Plan Mode OFF');
-      return;
-    }
     if (event.key === 'Escape' && !promptInput.value && !busy && !document.querySelector('.island-menu.is-open, .fs-modal:not([hidden])')) {
       const now = Date.now();
       if (now - lastEscAt <= 450) {
@@ -7836,6 +8139,7 @@
     if (!on && (micBtn.classList.contains('recording') || micBtn.classList.contains('is-busy'))) return; // a recording took over the composer meanwhile
     composerEl.classList.toggle('is-voice', on);
     composerEl.classList.toggle('is-voice-processing', on);
+    syncVoiceStatus();
     if (!on) setTimeout(parkVoiceOverlay, 280);
     renderComposerState();
   }
@@ -7891,8 +8195,10 @@
     const text = promptInput.value;
     if (polishing || !text.trim()) return;
     setPolishing(true);
+    polishSource = { text: composedPromptText(), chatId: currentChatId, editingQueue };
     vscode.postMessage({ type: 'polishPrompt', text, requestId: ++polishRequest });
   });
+  let polishSource;
   function applyPolished(text) {
     resetVoiceCorrections(); lastVoiceDraft = null;
     const from = promptInput.offsetHeight;
@@ -7923,12 +8229,19 @@
   const WAVE_BARS = 31;
   const voiceOverlay = document.createElement('div');
   voiceOverlay.id = 'composerVoiceOverlay'; voiceOverlay.className = 'voice-overlay'; voiceOverlay.hidden = true;
-  voiceOverlay.setAttribute('aria-hidden', 'true');
-  const waveBars = Array.from({ length: WAVE_BARS }, () => { const bar = document.createElement('span'); bar.className = 'waveform-bar'; return bar; });
-  voiceOverlay.append(...waveBars);
+  const voiceStatus = document.createElement('span');
+  voiceStatus.className = 'voice-status';
+  voiceStatus.setAttribute('role', 'status');
+  const waveBars = Array.from({ length: WAVE_BARS }, () => {
+    const bar = document.createElement('span');
+    bar.className = 'waveform-bar';
+    bar.setAttribute('aria-hidden', 'true');
+    return bar;
+  });
+  voiceOverlay.append(...waveBars, voiceStatus);
   composerEl.appendChild(voiceOverlay);
   const WAVE_MIN = 3; // px: a resting dot
-  const WAVE_MAX = 28; // px: bar canvas height (speech crests softly below ceiling via tanh)
+  const WAVE_MAX = 34; // px: fits inside the 40px voice row
   const WAVE_DASH = 6; // px: a closed-shutter dash while the microphone opens (the bar lying on its side)
   const WAVE_TURN_MS = 180; // one bar's quarter turn, from horizontal to upright
   const WAVE_STAGGER_MS = 90; // the turn travels gently from the centre to the edges
@@ -7937,8 +8250,8 @@
   const VOICE_MIN_SPEECH_MS = 300; // a cough does not arm the auto-stop
   let micLevel = 0; // latest level, 0..1
   let micLevelAt = 0;
-  let waveLevel = 0; // stage-1 viscous level: gentle onset, cushioned decay
-  let waveCalm = 0; // stage-2 critically damped envelope feeding the slow water ripple and composer rim
+  let waveLevel = 0; // fast syllable envelope
+  let waveCalm = 0; // slower envelope for the mic and composer rim
   let waveFrame = 0;
   let waveRunning = false;
   let waveLiveAt = 0; // when the microphone went live; 0 while it is still opening
@@ -8061,25 +8374,55 @@
     }
     voiceDictionaryBud.hidden = !voiceDictionaryBud.childElementCount;
   }
-  const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
   // Driven at native display refresh (60/120/144 Hz) using compositor-only transform/opacity writes (no layout reflow).
   // Real voice energy enters at the centre bar and ripples symmetrically outward; in silence every bar rests flat.
   const WAVE_LEVEL_STEPS = 40; // --mic-level moves in 1/40 steps; a finer change is not visible
   const WAVE_HALF = (WAVE_BARS - 1) / 2;
-  const WAVE_STEP_MS = 48; // fluid, calm ripple propagation per bar (~0.72s centre-to-edge)
-  const WAVE_CALM_TAU = 58; // stage-2 smoothing: liquid S-curve onset without swallowing spoken syllables
+  const WAVE_STEP_MS = 24; // about 0.36 s from centre to edge
+  const WAVE_CALM_TAU = 80;
   const waveHistory = new Float32Array(WAVE_HALF + 3);
   const waveDrawn = new Array(WAVE_BARS).fill(''); // what each bar was last given, so an unchanged bar is not touched
   let waveLastAt = 0;
   let waveShiftAcc = 0;
   let waveLevelDrawn = -1;
+  let voiceSignalTimer;
+  function syncVoiceStatus() {
+    const classes = composerEl.classList;
+    const visible = REDUCED_MOTION.matches && classes.contains('is-voice');
+    voiceOverlay.classList.toggle('has-voice-status', visible);
+    const label = !visible ? ''
+      : classes.contains('is-polishing') ? 'Polishing…'
+        : classes.contains('is-voice-processing') ? 'Transcribing…'
+          : classes.contains('is-voice-starting') ? 'Opening microphone…' : 'Listening…';
+    voiceStatus.textContent = label;
+    if (label !== 'Listening…') {
+      clearTimeout(voiceSignalTimer);
+      voiceStatus.removeAttribute('data-signal');
+    }
+  }
+
+  REDUCED_MOTION.addEventListener('change', () => {
+    syncVoiceStatus();
+    if (REDUCED_MOTION.matches) {
+      cancelAnimationFrame(waveFrame);
+      waveRunning = false;
+      waveBars.forEach(bar => { bar.style.opacity = ''; bar.style.transform = ''; });
+      waveDrawn.fill('');
+      waveLevelDrawn = -1;
+      micBtn.style.removeProperty('--mic-level');
+      composerEl.style.removeProperty('--mic-level');
+    } else if (!waveRunning && !voiceOverlay.hidden && (micBtn.classList.contains('recording') || micBtn.classList.contains('is-starting'))) {
+      waveRunning = true;
+      waveLastAt = 0;
+      waveFrame = requestAnimationFrame(waveStep);
+    }
+  });
   function waveStep(now) {
     waveFrame = requestAnimationFrame(waveStep);
     const dt = waveLastAt ? Math.min(50, Math.max(1, now - waveLastAt)) : 16.67;
     waveLastAt = now;
-    const target = now - micLevelAt < 380 ? micLevel : 0;
-    // Two-stage liquid low-pass filter: crisp enough to catch every syllable, cushioned release so it stays calm.
-    const tau = target > waveLevel ? 52 : 230;
+    const target = now - micLevelAt < 140 ? micLevel : 0;
+    const tau = target > waveLevel ? 22 : 92;
     waveLevel += (target - waveLevel) * (1 - Math.exp(-dt / tau));
     waveCalm += (waveLevel - waveCalm) * (1 - Math.exp(-dt / WAVE_CALM_TAU));
     if (waveLevel < 0.003 && waveCalm < 0.003 && target === 0) { waveLevel = 0; waveCalm = 0; }
@@ -8088,9 +8431,9 @@
     if (steps > 0) {
       waveShiftAcc -= steps;
       for (let k = waveHistory.length - 1; k >= steps; k--) waveHistory[k] = waveHistory[k - steps];
-      for (let k = 0; k < steps; k++) waveHistory[k] = waveCalm;
+      for (let k = 0; k < steps; k++) waveHistory[k] = waveLevel;
     } else {
-      waveHistory[0] = waveCalm;
+      waveHistory[0] = waveLevel;
     }
     const frac = waveShiftAcc;
     const t = now / 1000;
@@ -8101,7 +8444,7 @@
     const live = waveLiveAt ? now - waveLiveAt : -1;
     const glint = ((t * 0.42) % 1.8) - 0.4; // slow, calm shimmer while opening the mic
     const sampleAt = (idx) => {
-      if (idx <= 0) return waveCalm;
+      if (idx <= 0) return waveLevel;
       const clamped = Math.min(waveHistory.length - 1, idx);
       return waveHistory[clamped] * (1 - frac) + waveHistory[clamped - 1] * frac;
     };
@@ -8112,17 +8455,13 @@
       const env = 0.26 + 0.74 * Math.exp(-((x * 1.28) ** 2));
       // Light 3-tap spatial smoothing preserves syllable crests and valleys while keeping the travelling ripple liquid.
       const raw = d === 0
-        ? waveCalm * 0.78 + sampleAt(1) * 0.22
+        ? waveLevel * 0.88 + sampleAt(1) * 0.12
         : sampleAt(d - 1) * 0.14 + sampleAt(d) * 0.72 + sampleAt(d + 1) * 0.14;
       const p = live < 0 ? 0 : Math.min(1, Math.max(0, (live - x * WAVE_STAGGER_MS) / WAVE_TURN_MS));
       const ease = (v) => 1 - (1 - v) ** 3; // ease-out: the shutter glides open, then settles
       const turn = ease(Math.min(1, p / 0.7)); // the turn finishes at full dash length...
       const settle = ease(Math.max(0, (p - 0.55) / 0.45)); // ...then the upright bar relaxes to the meter's height
-      // Whisper-quiet 5.5s idle breathing ripple while silent so the user knows it is attentively listening.
-      const breath = 0.036 * (0.5 + 0.5 * Math.sin(t * 1.15 - d * 0.26)) * env;
-      // Perceptual lift + soft-knee tanh rolloff: normal speech swells generously without flat-topped clipping on peaks.
-      const voice = (raw > 0 ? Math.tanh((raw ** 0.78) * 1.95) : 0) * env * 0.98;
-      const s = Math.min(0.98, voice + breath * (1 - Math.min(1, voice * 2.5)));
+      const s = raw * env;
       const meter = WAVE_MIN + (WAVE_MAX - WAVE_MIN) * s;
       const shut = 0.3 + 0.24 * Math.exp(-((((i / (WAVE_BARS - 1)) - glint) / 0.14) ** 2));
       const scaleY = ((WAVE_DASH + (meter - WAVE_DASH) * settle) / WAVE_MAX).toFixed(4);
@@ -8183,7 +8522,7 @@
       voiceOverlay.hidden = false;
       micLevelAt = 0; micLevel = 0; speechMs = 0; lastSpeechAt = 0; lastVolumeAt = 0; voiceStopSent = false;
       if (starting) { waveLevel = 0; waveCalm = 0; waveLiveAt = 0; waveLastAt = 0; waveShiftAcc = 0; waveHistory.fill(0); waveDrawn.fill(''); waveLevelDrawn = -1; } // the bars may have been cleared since the last recording
-      else if (!waveLiveAt) { waveLiveAt = performance.now(); waveCalm = 0; waveShiftAcc = 0; waveHistory.fill(0); } // the closed dashes open into the live meter from here
+      else if (!waveLiveAt) { waveLiveAt = performance.now(); waveLevel = 0; waveCalm = 0; waveShiftAcc = 0; waveHistory.fill(0); } // the closed dashes open into the live meter from here
       // One loop serves both: opening the microphone and listening are the same animation, one fading into the other.
       if (!REDUCED_MOTION.matches && !waveRunning) { waveRunning = true; waveLastAt = 0; waveFrame = requestAnimationFrame(waveStep); }
     } else {
@@ -8196,10 +8535,11 @@
     }
     if (processing) { waveDrawn.fill(''); waveBars.forEach((bar) => { bar.style.opacity = ''; bar.style.transform = ''; }); } // CSS collapses them to the 4px baseline
     // Written text stays visible: the meter and then the ghost lines take a row under it .
-    if (starting || recording || processing) { clearTimeout(voiceRowTimer); openVoiceRow(); }
+    if (starting || recording || processing) { voiceOverlay.hidden = false; clearTimeout(voiceRowTimer); openVoiceRow(); }
     composerEl.classList.toggle('is-voice', starting || recording || processing);
     composerEl.classList.toggle('is-voice-starting', starting);
     composerEl.classList.toggle('is-voice-processing', processing);
+    syncVoiceStatus();
     if (!starting && !recording && !processing) {
       setScheduleArmed(scheduleArmed); // restores the placeholder
       setTimeout(parkVoiceOverlay, 280);
@@ -9352,17 +9692,17 @@
       return {
         cls: `is-${agent.status}`,
         short: AGENT_SHORT_STATUS[agent.status] || agent.status,
-        ago: compactSince(agent.lastAt),
-        text: `${AGENT_STATUS[agent.status]} · ${sinceText(agent.lastAt)}`,
+        ago: agent.lastAt ? sinceText(agent.lastAt) : '',
+        text: [AGENT_STATUS[agent.status], agent.lastAt && sinceText(agent.lastAt)].filter(Boolean).join(' · '),
       };
     }
-    const quiet = Date.now() - agent.lastAt > AGENT_QUIET_MS;
+    const quiet = agent.lastAt && Date.now() - agent.lastAt > AGENT_QUIET_MS;
     const key = quiet ? 'quiet' : agent.status;
     return {
       cls: quiet ? 'is-quiet' : 'is-running',
       short: AGENT_SHORT_STATUS[key] || 'Running',
-      ago: compactSince(agent.lastAt),
-      text: `${AGENT_STATUS[agent.status]} · last activity ${sinceText(agent.lastAt)}`,
+      ago: agent.lastAt ? compactSince(agent.lastAt) : '',
+      text: [AGENT_STATUS[agent.status], agent.lastAt && ('last activity ' + sinceText(agent.lastAt))].filter(Boolean).join(' · '),
     };
   }
   // Its description, else the first line of its task (agents replayed without a start event).
@@ -9424,16 +9764,17 @@
   }
 
   function applySubagent(message) {
-    if (message.type === 'subagent_settle') { settleAgents(message.interrupted); return; } // a replayed turn end
+    if (message.type === 'subagent_settle') { settleAgents(message.interrupted, message.at); return; } // a replayed turn end
     if (message.type === 'subagent_status' && !subagents.has(message.id)) return; // a status for an id no start event opened is not an agent
-    const at = message.at || Date.now();
+    const at = Number.isFinite(message.at) ? message.at : message.external ? null : Date.now();
     const agent = agentFor(message.id, at);
     if (message.agent) agent.provider = message.agent;
     if (message.model) agent.model = message.model;
     if (message.effort) agent.effort = message.effort;
     if (message.external) agent.external = true;
-    agent.lastAt = at;
     if (message.type === 'subagent_start') {
+      agent.launchedAt = message.launchedAt ?? at;
+      agent.lastAt = at;
       Object.assign(agent, { description: message.description, subagentType: message.subagentType, status: 'running' });
       if (message.prompt && !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, { type: 'task', text: message.prompt });
       if (!restoringHistory && isImageGenSubagent(message.subagentType, message.description)) {
@@ -9446,12 +9787,14 @@
       if (ev.type === 'thought' && ev.text && agent.events.some((e) => e.type === 'thought' && e.text === ev.text)) { refreshAgents(); return; }
       if (ev.type === 'tool_start' && ev.toolId && agent.events.some((e) => e.type === 'tool_start' && e.toolId === ev.toolId)) { refreshAgents(); return; }
       if (ev.type === 'tool_end' && ev.toolId && agent.events.some((e) => e.type === 'tool_end' && e.toolId === ev.toolId)) { refreshAgents(); return; }
+      if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
       pushAgentEvent(agent, ev);
       if (liveImageGens.has(`subagent:${message.id}`)) {
         noteImageGenPath(`subagent:${message.id}`, ev?.output || ev?.text || ev?.file || '');
       }
     } else if (message.type === 'subagent_end') {
       const wasWorking = agentWorking(agent);
+      if (at) agent.lastAt = at;
       agent.status = message.launched ? 'background' : message.error ? 'failed' : 'done';
       if (message.durationMs > 0) agent.durationMs = message.durationMs;
       if (!message.launched) addAgentAnswer(agent, message.output, Boolean(message.error));
@@ -9465,7 +9808,10 @@
     } else if (message.type === 'subagent_status') {
       const wasWorking = agentWorking(agent);
       const settled = { background: 'background', completed: 'done', failed: 'failed', stopped: 'stopped', killed: 'stopped', ended: 'ended' }[message.status];
-      if (settled) agent.status = settled;
+      if (settled) {
+        agent.status = settled;
+        if (at) agent.lastAt = at;
+      }
       if (settled && settled !== 'background' && wasWorking && !agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
       if (settled && settled !== 'background' && liveImageGens.has(`subagent:${message.id}`)) {
         const key = `subagent:${message.id}`;
@@ -9499,8 +9845,12 @@
     }
   }
   // A turn that ends takes its foreground agents with it; background ones keep going.
-  function settleAgents(interrupted) {
-    for (const agent of subagents.values()) if (agent.status === 'running') agent.status = interrupted ? 'stopped' : 'done';
+  function settleAgents(interrupted, at = Date.now()) {
+    for (const agent of subagents.values()) {
+      if (agent.status !== 'running' || agent.external) continue;
+      agent.status = interrupted ? 'stopped' : 'done';
+      if (at) agent.lastAt = at;
+    }
     refreshAgents();
     saveAgents();
   }
@@ -9610,6 +9960,28 @@
   // Tabs run newest activity first (ties: newest agent first), so the latest one is never off-screen.
   const agentsByRecent = () => [...subagents.values()].reverse().sort((a, b) => b.lastAt - a.lastAt);
 
+  function agentLaunchGroups() {
+    const groups = [];
+    const latestByTopic = new Map();
+    // shortcut: infer a launch burst from recorded start times until launchers expose explicit batch IDs.
+    for (const agent of [...subagents.values()].sort((a, b) => (a.launchedAt || 0) - (b.launchedAt || 0))) {
+      const name = agentName(agent);
+      const council = /(?:^|[-_ ])council(?:$|[-_ ])/i.test(name);
+      const topic = council ? name.replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok)(?:-\d+)?$/i, '').toLowerCase() : '';
+      const key = JSON.stringify([Boolean(agent.external), topic]);
+      const match = latestByTopic.get(key);
+      if (agent.launchedAt && match?.at && agent.launchedAt - match.at <= 30_000) {
+        match.agents.push(agent);
+        match.recent = Math.max(match.recent, agent.lastAt || 0);
+      } else {
+        const group = { at: agent.launchedAt, recent: agent.lastAt || 0, council, agents: [agent] };
+        groups.push(group);
+        latestByTopic.set(key, group);
+      }
+    }
+    return groups.reverse().sort((a, b) => b.recent - a.recent);
+  }
+
   agentTabs.addEventListener('wheel', (event) => {
     if (event.deltaX || !event.deltaY || agentTabs.scrollHeight > agentTabs.clientHeight + 2) return;
     agentTabs.scrollLeft += event.deltaY;
@@ -9617,7 +9989,7 @@
   }, { passive: false });
 
   agentTabs.addEventListener('keydown', (event) => {
-    const items = [...agentTabs.children];
+    const items = [...agentTabs.querySelectorAll('.agents-tab')];
     const index = items.indexOf(document.activeElement);
     if (index < 0 || !items.length) return;
     let next;
@@ -9632,32 +10004,62 @@
   });
 
   function renderAgentTabs() {
-    const all = agentsByRecent();
-    while (agentTabs.children.length < all.length) {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'agents-tab';
-      tab.setAttribute('role', 'tab');
-      tab.innerHTML = '<span class="agents-mark"></span><span class="agents-tab-name"></span><span class="agents-tab-meta"><span class="agents-st"></span><span class="agents-tab-ago"></span></span>';
-      tab.addEventListener('click', () => showAgent(tab.dataset.id));
-      agentTabs.appendChild(tab);
+    const groups = agentLaunchGroups();
+    const all = groups.flatMap(group => group.agents);
+    const signature = JSON.stringify(groups.map(group => group.agents.map(agent => agent.id)));
+    if (agentTabs.dataset.launchGroups !== signature) {
+      const previousTabs = new Map([...agentTabs.querySelectorAll('.agents-tab')].map(tab => [tab.dataset.id, tab]));
+      const focused = agentTabs.contains(document.activeElement) ? document.activeElement : null;
+      const scrollTop = agentTabs.scrollTop, scrollLeft = agentTabs.scrollLeft;
+      const nodes = [];
+      for (const [index, group] of groups.entries()) {
+        const grouped = group.agents.length > 1;
+        const labelId = 'agents-launch-label-' + index;
+        if (grouped) {
+          const label = document.createElement('span');
+          label.className = 'agents-launch-label';
+          label.id = labelId;
+          label.textContent = `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`;
+          nodes.push(label);
+        }
+        for (const agent of group.agents) {
+          let tab = previousTabs.get(agent.id);
+          if (!tab) {
+            tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'agents-tab';
+            tab.setAttribute('role', 'tab');
+            tab.dataset.id = agent.id;
+            tab.innerHTML = '<span class="agents-mark"></span><span class="agents-tab-name"></span><span class="agents-tab-meta"><span class="agents-st"></span><span class="agents-tab-ago"></span></span>';
+            tab.addEventListener('click', () => showAgent(tab.dataset.id));
+          }
+          tab.classList.toggle('is-launch-member', grouped);
+          tab.classList.toggle('is-launch-last', grouped && agent === group.agents.at(-1));
+          if (grouped) tab.setAttribute('aria-describedby', labelId); else tab.removeAttribute('aria-describedby');
+          nodes.push(tab);
+        }
+      }
+      agentTabs.replaceChildren(...nodes);
+      agentTabs.dataset.launchGroups = signature;
+      focused?.focus({ preventScroll: true });
+      agentTabs.scrollTop = scrollTop;
+      agentTabs.scrollLeft = scrollLeft;
     }
-    while (agentTabs.children.length > all.length) agentTabs.lastChild.remove();
-    all.forEach((agent, index) => {
-      const tab = agentTabs.children[index];
+    [...agentTabs.querySelectorAll('.agents-tab')].forEach((tab, index) => {
+      const agent = all[index];
       const state = agentState(agent);
       const selected = agent.id === shownAgentId;
       tab.dataset.id = agent.id;
       tab.setAttribute('aria-selected', String(selected));
       tab.tabIndex = selected ? 0 : -1;
       if (selected && agentTabs.dataset.shown !== agent.id) { agentTabs.dataset.shown = agent.id; tab.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
-      tab.title = state.text;
+      tab.title = [agentName(agent), state.text, agent.lastAt && new Date(agent.lastAt).toLocaleString()].filter(Boolean).join('\n');
       paintAgentMark(tab.querySelector('.agents-mark'), agent, state.cls);
       tab.querySelector('.agents-tab-name').textContent = agentName(agent);
       const st = tab.querySelector('.agents-st');
       st.className = `agents-st ${state.cls}`;
       st.textContent = state.short;
-      tab.querySelector('.agents-tab-ago').textContent = ` · ${state.ago}`;
+      tab.querySelector('.agents-tab-ago').textContent = state.ago ? ' · ' + state.ago : '';
     });
     const shown = subagents.get(shownAgentId);
     const head = agentPane.querySelector('.agents-head');
@@ -9688,7 +10090,7 @@
     const switched = Boolean(prevId && prevId !== id && !agentsModal.el.hidden);
     let tabDir = 1;
     if (switched) {
-      const order = agentsByRecent().map((item) => item.id);
+      const order = agentLaunchGroups().flatMap(group => group.agents.map(item => item.id));
       const prevIdx = order.indexOf(prevId);
       const nextIdx = order.indexOf(id);
       if (prevIdx >= 0 && nextIdx >= 0 && nextIdx < prevIdx) tabDir = -1;
@@ -9921,6 +10323,60 @@
   let stickToEnd = true;
   let lastScrollTop = 0;
   let transcriptScrollFrame = 0;
+  // The glass dock covers part of the scrollport, so native drag selection sees an edge below the visible chat.
+  let transcriptSelectionDrag = null;
+  let selectionScrollFrame = 0;
+  function stopTranscriptSelectionDrag() {
+    transcriptSelectionDrag = null;
+    cancelAnimationFrame(selectionScrollFrame);
+    selectionScrollFrame = 0;
+  }
+  function scrollTranscriptSelection(now) {
+    selectionScrollFrame = 0;
+    const drag = transcriptSelectionDrag;
+    const selection = window.getSelection();
+    if (!drag || drag.chatId !== currentChatId || !selection?.rangeCount || !transcriptEl.contains(selection.anchorNode)) return;
+    if (!drag.extending && selection.isCollapsed) return;
+    const rect = transcriptEl.getBoundingClientRect();
+    const top = Math.max(0, rect.top);
+    const bottom = Math.min(innerHeight, rect.bottom, queueStrip.parentElement.getBoundingClientRect().top);
+    if (bottom <= top || drag.x < rect.left || drag.x >= rect.right) return;
+    const zone = Math.min(42, (bottom - top) / 3);
+    const depth = drag.y < top + zone ? drag.y - top - zone
+      : drag.y > bottom - zone ? drag.y - bottom + zone : 0;
+    if (!depth) return;
+    drag.extending = true;
+    stickToEnd = false;
+    const dt = drag.lastFrame ? Math.min(32, now - drag.lastFrame) : 16;
+    drag.lastFrame = now;
+    const strength = Math.min(1, Math.abs(depth) / zone);
+    const previousTop = transcriptEl.scrollTop;
+    transcriptEl.scrollTop += Math.sign(depth) * Math.max(1, (140 + strength * 760) * dt / 1000);
+    const inset = Math.min(7, (bottom - top) / 3); // keep the caret above the queue's resize grip
+    const y = Math.max(top + inset, Math.min(bottom - inset, drag.y));
+    const caret = document.caretRangeFromPoint(drag.x, y);
+    if (caret && transcriptEl.contains(caret.startContainer)) {
+      selection.extend(caret.startContainer, caret.startOffset);
+    }
+    if (transcriptEl.scrollTop !== previousTop) selectionScrollFrame = requestAnimationFrame(scrollTranscriptSelection);
+  }
+  transcriptEl.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 ||
+      event.target.closest('button, input, textarea, select, [role="button"], [contenteditable], [draggable="true"]')) return;
+    stopTranscriptSelectionDrag();
+    transcriptSelectionDrag = { chatId: currentChatId, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  window.addEventListener('pointermove', event => {
+    const drag = transcriptSelectionDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!(event.buttons & 1)) { stopTranscriptSelectionDrag(); return; }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (!selectionScrollFrame) selectionScrollFrame = requestAnimationFrame(scrollTranscriptSelection);
+  }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel', 'blur', 'dragstart']) {
+    window.addEventListener(type, stopTranscriptSelectionDrag, true);
+  }
   function isTranscriptNearBottom(threshold = 80) {
     return transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight <= threshold;
   }
@@ -9937,7 +10393,7 @@
     updateTranscriptFade();
     const top = transcriptEl.scrollTop;
     const scrollingUp = top < lastScrollTop;
-    if (isTranscriptNearBottom()) stickToEnd = true;
+    if (isTranscriptNearBottom() && !transcriptSelectionDrag?.extending) stickToEnd = true;
     else if (scrollingUp) stickToEnd = false;
     lastScrollTop = top;
     if (!chatFind?.isJumping) {
@@ -10035,6 +10491,13 @@
     vscode.postMessage({ type: 'revertToMessage', index });
   }
   const REPLY_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+  transcriptEl.addEventListener('click', event => {
+    if (event.pointerType !== 'touch') return;
+    const group = event.target.closest('.msg-group-user');
+    transcriptEl.querySelector('.is-touch-dock')?.classList.remove('is-touch-dock');
+    group?.classList.add('is-touch-dock');
+  });
+
   transcriptEl.addEventListener('contextmenu', (event) => {
     const img = event.target.closest('img:not(.attachment-pdf)');
     if (!img || img.closest('.attachment-chip')) return;
@@ -10073,7 +10536,7 @@
     return hit ? selection.toString() : '';
   }
   document.addEventListener('contextmenu', (event) => {
-    if (event.defaultPrevented || event.shiftKey || !window.copyTargets) return;
+    if (event.defaultPrevented || event.shiftKey || event.pointerType === 'touch' || !window.copyTargets) return;
     if (event.target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     const targets = window.copyTargets.targetsAt(event.target, { selection: selectionUnderPointer(event) });
     event.preventDefault(); // never the generic Cut/Copy/Paste, which copies nothing unless something is selected
@@ -10783,7 +11246,9 @@
     return Math.max(cut, paragraphCut(text, start, text.length));
   }
   // ---------- Inline chat images (shared lightbox + VS Code pop-out + smart 4-image cap) ----------
-  const chatImagePendingBubbles = new WeakMap(); // bubble -> Set<card> awaiting viewport intersection
+  // Observe the turn so Chromium can still skip the layout of its offscreen contents.
+  const PREVIEW_LOOKAHEAD = '1800px 0px';
+  const chatImagePendingBubbles = new WeakMap();
   const chatImageObserver = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
       if (!isIntersecting) continue;
@@ -10793,7 +11258,7 @@
       chatImagePendingBubbles.delete(target);
       for (const card of cards) hydrateSingleChatImage(card);
     }
-  }, { root: transcriptEl, rootMargin: '600px' });
+  }, { root: transcriptEl, rootMargin: PREVIEW_LOOKAHEAD });
 
   const tileHeights = new ResizeObserver(entries => {
     for (const { target, borderBoxSize } of entries) {
@@ -10820,8 +11285,9 @@
     }
     for (const card of cards.sort((a, b) => getComputedStyle(a).order - getComputedStyle(b).order)) {
       const media = card.querySelector('.chat-image-stage img, video');
-      const ratio = media && ((media.naturalWidth / media.naturalHeight) || (media.videoWidth / media.videoHeight));
       const kind = card.dataset.mediaKind;
+      const ratio = card.dataset.previewRatio || (kind === 'video' ? 16 / 9
+        : card.hasAttribute('data-preview-slot') ? 1.5 : media?.naturalWidth / media?.naturalHeight);
       const visual = !kind || kind === 'video';
       const minimum = !kind ? 128 : kind === 'cad' ? 360 : 320;
       const preferred = Math.min(width, Math.max(minimum, visual
@@ -10924,6 +11390,21 @@
     });
   }
 
+  function setChatImageSize(card, width, height, beforePaint = false) {
+    const ratio = width / height;
+    if (!card.isConnected || !Number.isFinite(ratio) || ratio <= 0 || card.dataset.previewRatio) return;
+    if (!beforePaint) {
+      const viewport = transcriptEl.getBoundingClientRect();
+      const bounds = card.getBoundingClientRect();
+      // Once a reader can see the reserved slot, keep its geometry through decode.
+      if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) return;
+    }
+    card.dataset.previewRatio = ratio;
+    card.style.setProperty('--preview-ratio', ratio);
+    const grid = card.closest('.attachment-tiles');
+    grid?._resizeTiles?.();
+  }
+
   function hydrateSingleChatImage(card) {
     if (!card || !card.isConnected || card.dataset.hydrated) return;
     card.dataset.hydrated = '1';
@@ -10943,7 +11424,10 @@
         syncChatImageMoreButton(gallery);
       }
     };
-    void loadPreview(file, { fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths) }).then(async (reply) => {
+    void loadPreview(file, {
+      fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths),
+      onImageSize: ({ width, height }) => setChatImageSize(card, width, height),
+    }).then(async (reply) => {
       if (!card.isConnected) return;
       if (!reply || reply.error || !reply.uri) {
         card.classList.remove('is-loading');
@@ -10986,6 +11470,11 @@
         img.draggable = false;
         await decodePreviewImage(img);
         if (!card.isConnected) return;
+        setChatImageSize(card, img.naturalWidth, img.naturalHeight);
+        if (img.naturalWidth && !reply.width) {
+          reply.width = img.naturalWidth;
+          reply.height = img.naturalHeight;
+        }
         stage.replaceChildren(img);
       }
       card.classList.remove('is-loading');
@@ -10999,8 +11488,11 @@
   function observeChatImage(card, immediate = false) {
     if (!card || card.dataset.observed) return;
     card.dataset.observed = '1';
+    card.setAttribute('data-preview-slot', '');
+    const cached = previewCache.get(card.dataset.path);
+    if (cached) setChatImageSize(card, cached.width, cached.height, true);
     if (immediate) { hydrateSingleChatImage(card); return; }
-    const anchor = card.closest('.msg-assistant') || card;
+    const anchor = card.closest('.turn') || card;
     let queue = chatImagePendingBubbles.get(anchor);
     if (!queue) {
       queue = new Set();
@@ -11375,7 +11867,7 @@
       chatMediaPendingBubbles.delete(target);
       for (const card of cards) hydrateSingleChatMedia(card);
     }
-  }, { root: transcriptEl, rootMargin: '600px' });
+  }, { root: transcriptEl, rootMargin: PREVIEW_LOOKAHEAD });
 
   function updateChatMediaShelf(shelf) {
     if (!shelf) return;
@@ -11535,7 +12027,7 @@
     if (!card || card.dataset.observed) return;
     card.dataset.observed = '1';
     if (immediate) { hydrateSingleChatMedia(card); return; }
-    const anchor = card.closest('.msg-assistant') || card;
+    const anchor = card.closest('.turn') || card;
     let queue = chatMediaPendingBubbles.get(anchor);
     if (!queue) {
       queue = new Set();
@@ -12189,7 +12681,7 @@
   };
   const PEEK_TITLES = { image: 'Preview picture', audio: 'Play audio', video: 'Play video', file: 'Open in editor', url: 'Open in browser' };
   const previewCache = new Map(); // path -> the host's reply, so a second look is instant
-  const previewWaiting = new Map(); // requestId -> resolve
+  const previewWaiting = new Map(); // requestId -> callbacks
   let previewSeq = 0;
   const baseName = (file) => String(file).split(/[\\/]/).pop();
   function loadPreview(file, opts = false) {
@@ -12199,15 +12691,23 @@
     if (!officeLayout && !transcodeAudio && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
     return new Promise((resolve) => {
       const requestId = `peek-${++previewSeq}`;
-      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : 15000);
-      previewWaiting.set(requestId, (reply) => {
-        clearTimeout(timer);
-        if (!reply.error && !officeLayout) { previewCache.set(file, reply); if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value); }
-        resolve(reply);
+      const onImageSize = opts?.onImageSize;
+      // A video the editor cannot play is converted on the host first (WebM/MKV re-encode): give it time.
+      const isVideo = /\.(?:webm|mkv|avi|wmv|flv|mov|mp4|m4v|ogv|3gp)$/i.test(String(file));
+      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : isVideo ? 300000 : 15000);
+      previewWaiting.set(requestId, {
+        onImageSize,
+        finish(reply) {
+          clearTimeout(timer);
+          if (!reply.error && !officeLayout) { previewCache.set(file, reply); if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value); }
+          resolve(reply);
+        },
       });
-      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
+      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
     });
   }
+  // Composer attachments point at the original file; a clip the editor cannot decode gets the host's playable copy.
+  window.attachmentDocs?.setPlayableResolver?.((file) => loadPreview(file).then((reply) => reply?.uri || null));
   function peek(target, trigger = null) {
     if (!target) return;
     if (target.type === 'url') { vscode.postMessage({ type: 'openUrl', url: target.value }); return; }
@@ -12376,7 +12876,7 @@
     const add = info.diffLines.filter((line) => line[0] === '+').length, del = info.diffLines.filter((line) => line[0] === '-').length;
     const stat = tvEl('span', 'tv-label');
     stat.append(Object.assign(tvEl('span', 'diff-add'), { textContent: `+${add}` }), ' ', Object.assign(tvEl('span', 'diff-del'), { textContent: `−${del}` }));
-    return tvFrame({ left: [...(lang ? [tvChip(langLabel(lang))] : []), stat], content: rows.el, painters: [rows.paint], copy: info.diffLines.join('\n'), expand: big ? null : expand });
+    return tvFrame({ left: [...(lang ? [tvChip(langLabel(lang))] : []), stat], content: rows.el, painters: [rows.paint], copy: info.diffLines.join('\n'), wrap: info.previewOnly, expand: big ? null : expand });
   }
 
   // path:line:text matches, grouped under their file; a file header or a line number opens the editor there.
@@ -12550,7 +13050,7 @@
   function buildToolView(card, big = false) {
     const info = toolInfo.get(card);
     if (!info || !window.toolFormat) return null;
-    const expand = () => openToolViewer(card);
+    const expand = info.previewOnly ? null : () => openToolViewer(card);
     if (info.diffLines) return viewDiff(info, big, expand);
     const text = window.toolFormat.normalize(rawToolOutput(card));
     const running = card.classList.contains('is-running'), failed = card.classList.contains('is-error');
@@ -12781,7 +13281,7 @@
   }
 
   // `host`: where the card goes (the agents viewer passes its own pane); default, the running turn.
-  function appendToolCard({ name, command, intent = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null }) {
+  function appendToolCard({ name, command, intent = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null, previewOnly = false }) {
     if (!host) clearEmptyState();
     // Older Codex page opens saved the URL only in the output.
     if (name === 'web_search' && !command && done) {
@@ -12795,7 +13295,7 @@
     const diffLines = kind === 'edit' && diff ? diff.split('\n') : null;
     if (diffLines) output = { ...output, added: diffLines.filter((l) => l[0] === '+').length, removed: diffLines.filter((l) => l[0] === '-').length };
     const details = document.createElement('details');
-    toolInfo.set(details, { name, kind, command: command || '', diffLines });
+    toolInfo.set(details, { name, kind, command: command || '', diffLines, previewOnly });
     details.className = `tool-card tool-${kind}${done ? '' : ' is-running'}${error ? ' is-error' : ''}${cancelled ? ' is-cancelled' : ''}`;
     if (toolId) details.dataset.toolId = String(toolId);
     if (cancelled) details.title = 'Interrupted before a result was saved';
@@ -12841,7 +13341,7 @@
       label.textContent = skills.length ? skills.join(', ') : name === 'web_search' ? (command || '').replaceAll('\n', ' · ') : command || '';
     }
     // Clicking the name (or the small icon beside it) shows what the agent is looking at; the rest of the row still folds the card.
-    const target = window.toolTargets?.cardTarget(kind, command) || null;
+    const target = previewOnly ? null : window.toolTargets?.cardTarget(kind, command) || null;
     let peekButton = null;
     if (target) {
       details.dataset.peek = target.type;
@@ -13329,7 +13829,7 @@
     }
     card.append(head, paths, note, actions);
     turnHost().appendChild(card);
-    card.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    card.scrollIntoView({ block: 'end', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
   }
 
   const RETRY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3.5h-3.5"/></svg>';
@@ -13399,7 +13899,7 @@
     const replaced = replaceReply && (turnHost().querySelector(':scope > .msg-assistant:last-of-type') || transcriptEl.querySelector('.turn:last-of-type > .msg-assistant:last-of-type'));
     if (replaced) replaced.replaceWith(card);
     else turnHost().appendChild(card);
-    card.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    card.scrollIntoView({ block: 'end', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
   }
 
   window.addEventListener('online', () => {
@@ -13704,16 +14204,31 @@
     scrollTranscriptToEnd();
   }
 
-  function appendNotice(text) {
+  function appendNotice(text, provider = null) {
     clearEmptyState();
     const note = document.createElement('div');
-    const isSchedule = /when usage resets|scheduled/i.test(text);
+    const isSchedule = !provider && /when usage resets|scheduled/i.test(text);
     note.className = isSchedule ? 'chat-notice is-schedule' : 'chat-notice';
     if (isSchedule) note.insertAdjacentHTML('afterbegin', CLOCK_SVG);
     const label = document.createElement('span');
     label.className = 'chat-notice-text';
     label.textContent = text;
     note.append(label);
+    if (provider) {
+      if (provider.detail) note.dataset.providerDetail = String(provider.detail);
+      if (provider.warning) {
+        note.classList.add('is-provider-warning');
+        note.insertAdjacentHTML('afterbegin', WARN_SVG);
+      }
+      if (provider.url) {
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'provider-notice-link';
+        link.textContent = 'Open change';
+        link.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: provider.url }));
+        note.append(link);
+      }
+    }
     turnHost().appendChild(note);
     scrollTranscriptToEnd();
   }
@@ -13868,6 +14383,7 @@
     const flush = () => { if (anchor) { settleTransientMarkers(anchor.closest('.turn')); collapseTurn(anchor, startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : null); } anchor = null; };
     const storedTool = (message, at) => {
       if (message.event?.type === 'question_required' && message.event.deferred) return appendQuestionCard(message.event);
+      if (message.event?.type === 'provider_notice') return appendNotice(message.event.text, message.event);
       const isTodo = toolKind(message.event?.name) === 'todo';
       if (isTodo && currentTurnEl) {
         for (const prev of currentTurnEl.querySelectorAll(':scope > .tool-todo[open]')) prev.open = false;
@@ -15480,6 +15996,10 @@
         break;
       }
       // Settings changed how many projects and chats the rail lists.
+      case 'sidebarControls': if (Array.isArray(message.value)) applySidebarControls(message.value); break;
+      case 'feedbackState': feedback.state(message); break;
+      case 'feedbackDone': feedback.done(message); break;
+      case 'openFeedback': openFeedback(message.kind); break;
       case 'railLimits': window.RAIL_LIMITS = message.value; renderProjectList(); window.dispatchEvent(new Event('rail-limits')); break;
       case 'cadUpAxis':
         window.CAD_UP_AXIS = message.axis;
@@ -15564,10 +16084,13 @@
         break;
       case 'toolOutput': receiveToolOutput(message); break;
       case 'toolQuoteResolved': receiveToolQuoteResolved(message); break;
+      case 'filePreviewSize':
+        previewWaiting.get(message.requestId)?.onImageSize?.(message);
+        break;
       case 'filePreview': {
-        const resolve = previewWaiting.get(message.requestId);
+        const pending = previewWaiting.get(message.requestId);
         previewWaiting.delete(message.requestId);
-        resolve?.(message);
+        pending?.finish(message);
         break;
       }
       case 'startWaiting': {
@@ -15634,8 +16157,13 @@
         const legacyLevel = legacyEnergy <= 0.0035 ? 0 : Math.min(1, ((legacyEnergy - 0.0035) / 0.0915) ** 0.58);
         const level = Math.max(0, Math.min(1, Number.isFinite(Number(message.level)) ? Number(message.level) : legacyLevel));
         const now = performance.now();
-        micLevel = level;
+        micLevel = Number.isFinite(message.displayLevel) ? Math.max(0, Math.min(1, message.displayLevel)) : level;
         micLevelAt = now;
+        if (REDUCED_MOTION.matches && micBtn.classList.contains('recording') && level > VOICE_SPEECH) {
+          voiceStatus.toggleAttribute('data-signal', true);
+          clearTimeout(voiceSignalTimer);
+          voiceSignalTimer = setTimeout(() => voiceStatus.removeAttribute('data-signal'), 700);
+        }
         // Hands-free end: once real speech has been heard, a pause of VOICE_SILENCE_MS stops and transcribes, like a click would.
         if (level > VOICE_SPEECH) { speechMs += lastVolumeAt ? Math.min(now - lastVolumeAt, 100) : 40; lastSpeechAt = now; }
         lastVolumeAt = now;
@@ -15658,6 +16186,7 @@
           const { prefix, suffix } = insertVoiceDraft(text);
           lastVoiceDraft = { original: text, prefix, suffix };
           voiceSource = `${voiceSource}\n${text}`;
+          if (!prefix.trim() && !suffix.trim() && message.output.promptTitle) namedDraft = { title: message.output.promptTitle, composerText: composedPromptText(), chatId: currentChatId };
         }
         break;
       }
@@ -15665,8 +16194,10 @@
         if (message.requestId !== polishRequest) break;
         setPolishing(false);
         if (message.error) { showToast(message.error, { error: true }); break; }
+        if (polishSource?.chatId !== currentChatId || polishSource.text !== composedPromptText() || polishSource.editingQueue !== editingQueue) break;
         if (message.text && message.text !== promptInput.value) { applyPolished(message.text); showToast('Prompt polished. Ctrl+Z restores what you wrote.'); }
         else showToast('Nothing to improve. The prompt is already clear.');
+        if (message.promptTitle) namedDraft = { title: message.promptTitle, composerText: composedPromptText(), chatId: currentChatId };
         break;
       }
       case 'voiceDictionarySuggestions': {
@@ -15758,11 +16289,11 @@
         const files = Array.isArray(message.files) ? message.files : [];
         const text = message.text || '';
         if (message.sendNow) {
-          const turn = { id: `${Date.now()}-now`, text, modelId: message.modelId || 'auto', attachments: files.map((file) => file.path), files };
+          const turn = { id: `${Date.now()}-now`, text, promptTitle: message.promptTitle, modelId: message.modelId || 'auto', attachments: files.map((file) => file.path), files };
           if (busy) { turnQueue.unshift(turn); renderTurnQueue(); } else dispatchTurn(turn);
           break;
         }
-        editQueuePrompt({ text, files, modelId: message.modelId }, message.taskId, { chooseModel: Boolean(message.chooseModel), schedule: message.schedule });
+        editQueuePrompt({ text, files, modelId: message.modelId, promptTitle: message.promptTitle }, message.taskId, { chooseModel: Boolean(message.chooseModel), schedule: message.schedule });
         if (message.chooseModel) openModelMenu();
         break;
       }
@@ -15868,6 +16399,10 @@
       }
       case 'notice': {
         appendNotice(message.text || '');
+        break;
+      }
+      case 'provider_notice': {
+        if (!isCompacting && !message.compacting) appendNotice(message.text, message);
         break;
       }
       case 'toast': {
@@ -16024,7 +16559,7 @@
         }
         break;
       case 'routingMode': setRoutingMode(message.mode, message.connected); break;
-      case 'fleet': chatSettings.fleet(message); receivePermission({ mode: message.services?.permissionMode }); break;
+      case 'fleet': chatSettings.fleet(message); cliSetup.preferences(message.services); receivePermission({ mode: message.services?.permissionMode }); break;
       case 'permission': receivePermission(message); break;
       case 'apiValue': chatSettings.apiValue(message); break;
       case 'voice': chatSettings.voice(message.voice); break;
@@ -16034,6 +16569,7 @@
       case 'resets': chatSettings.resets(message); break;
       case 'micDevices': chatSettings.micDevices(message.devices, message.automatic); break;
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
+      case 'skillImportResult': chatSettings.skillImportResult(message); break;
       case 'skills': {
         plusCatalog = {
           favorites: Array.isArray(message.favorites) ? message.favorites : [],
@@ -16088,26 +16624,40 @@
         break;
       }
       case 'queueCombineApplied': {
-        if (!qcState || (message.requestId && message.requestId !== qcState.requestId)) break;
-        qcState.applying = false;
+        const state = qcState?.requestId === message.requestId ? qcState : null;
+        if (!state && !(message.autoGrouped && message.ok)) break;
+        if (state) state.applying = false;
         if (!message.ok) {
           showToast(message.error || 'Could not combine prompts.', { error: true });
           renderQueueCompressModal();
           break;
         }
+        const chatId = message.chatId || currentChatId;
         deletedQueueStack.push({
           kind: 'combineBatch',
-          chatId: currentChatId,
+          chatId,
           beforeTurns: message.beforeTurns || [],
           beforeOrder: message.beforeOrder || [],
           afterIds: message.afterIds || [],
+          afterRevision: message.afterRevision,
         });
         if (deletedQueueStack.length > MAX_QUEUE_UNDO) deletedQueueStack.shift();
+        if (chatId !== currentChatId) break;
         clearQueueSelection();
-        closeModal(queueCompressModal.el);
-        showToast(`Combined ${message.beforeCount} → ${message.afterCount} prompts · Ctrl+Z to undo`);
+        const auto = message.autoGrouped || state?.mode === 'auto';
+        if (state) {
+          if (auto) state.autoPaused = false;
+          closeModal(queueCompressModal.el);
+        }
+        renderTurnQueue();
+        showToast(auto
+          ? `Grouped ${message.beforeCount} → ${message.afterCount} prompts. Queue paused. Undo or Resume when ready.`
+          : `Combined ${message.beforeCount} → ${message.afterCount} prompts · Ctrl+Z to undo`);
         break;
       }
+      case 'queueBatchRestored':
+        if (message.chatId === currentChatId) showToast(message.ok ? 'Original prompts restored' : (message.error || 'Could not undo grouping.'), { error: !message.ok });
+        break;
       case 'combinedOutcome': {
         const target = lastEndedAssistantBubble || [...transcriptEl.querySelectorAll('.msg.assistant')].pop();
         if (target && message.outcome?.items?.length) appendCombinedOutcomeBar(target, message.outcome);
@@ -16131,7 +16681,7 @@
         const reveal = () => {
           const field = (inSetup ? cliSetupModal.el : settingsModal.el).querySelector('.cs-login .cs-login-code');
           if (!field) { if (++tries < 20) setTimeout(reveal, 100); return; }
-          field.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+          field.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
           field.focus({ preventScroll: true });
         };
         reveal();
@@ -16140,7 +16690,7 @@
       case 'cliConnections':
         chatSettings.cliConnections(message);
         cliSetup.update(message);
-        if (message.setupNeeded && !cliSetupSeen) { cliSetupSeen = true; openModal(cliSetupModal); }
+        if (message.setupNeeded && !cliSetupSeen) { cliSetupSeen = true; openModal(cliSetupModal); cliSetup.show(); vscode.postMessage({ type: 'requestFleet' }); }
         break;
       case 'modelPrompts': modelPromptIds = new Set(message.models || []); break;
       // Settings and the picker share discovered names. A restored chat keeps
