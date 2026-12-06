@@ -127,7 +127,7 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | `claude` | `unmapped_event` | `system:thinking_tokens` | 11835 | 2026-12-03 | `type, subtype, estimated_tokens, estimated_tokens_delta, session_id, uuid` |
 | `codex` | `unmapped_event` | `turn/moderationMetadata` | 2926 | 2026-12-03 | `threadId, turnId, metadata` |
-| `claude` | `unmapped_event` | `tool_progress` | 584 | 2026-12-06 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
+| `claude` | `unmapped_event` | `tool_progress` | 589 | 2026-12-06 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
 | `codex` | `unmapped_event` | `item/started:fileChange` | 548 | 2026-12-06 | `type, id, changes, status, startedAtMs, completedAtMs` |
 | `codex` | `unmapped_event` | `mcpServer/startupStatus/updated` | 472 | 2026-12-03 | `threadId, name, environmentId, status, error, failureReason` |
 | `codex` | `unmapped_event` | `item/commandExecution/outputDelta` | 265 | 2026-11-27 | `threadId, turnId, itemId, delta` |
@@ -145,7 +145,7 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | `claude` | `unmapped_event` | `system:background_tasks_changed` | 62 | 2026-12-04 | `type, subtype, tasks, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:system_message` | 60 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds` |
 | `claude` | `dropped_block` | `tool_result:image` | 36 | 2026-11-27 | `contentTypes` |
-| `claude` | `unmapped_event` | `system:vcs_state_changed` | 22 | 2026-12-04 | `type, subtype, kind, cwd, uuid, session_id` |
+| `claude` | `unmapped_event` | `system:vcs_state_changed` | 23 | 2026-12-06 | `type, subtype, kind, cwd, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:user_input` | 17 | 2026-11-27 | `conversation_id, step_index, state, step_type` |
 | `codex` | `unmapped_event` | `skills/changed` | 13 | 2026-12-04 | — |
 | `claude` | `unmapped_event` | `system:api_retry` | 11 | 2026-11-30 | `type, subtype, attempt, max_retries, retry_delay_ms, error_status` |

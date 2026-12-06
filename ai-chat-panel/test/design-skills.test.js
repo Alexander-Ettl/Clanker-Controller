@@ -32,7 +32,7 @@ test('every file a SKILL.md points at exists', () => {
     assert.ok(refs.size > 0, `${name} references files`);
     for (const ref of refs) assert.ok(fs.existsSync(path.join(SKILLS, name, ref)), `${name}: ${ref} exists`);
   }
-  assert.ok(fs.statSync(path.join(SKILLS, 'cad-design', 'scripts', 'review-shots.sh')).mode & 0o111, 'review-shots.sh is executable');
+  if (process.platform !== 'win32') assert.ok(fs.statSync(path.join(SKILLS, 'cad-design', 'scripts', 'review-shots.sh')).mode & 0o111, 'review-shots.sh is executable');
 });
 
 const GOOD = `FeatureScript 2960;
@@ -125,7 +125,7 @@ test('onshape-fs: init, pull, edit, conflict detection, push and new', async () 
   assert.match(fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8'), /^\.onshape\/$/m);
   assert.match(await run(['list'], ctx), /el1  My Feature/);
 
-  assert.match(await run(['pull', '--all'], ctx), /pull  fs\/My_Feature\.fs/);
+  assert.match(await run(['pull', '--all'], ctx), /pull  fs[\\/]My_Feature\.fs/);
   const file = path.join(cwd, 'fs', 'My_Feature.fs');
   assert.equal(fs.readFileSync(file, 'utf8'), GOOD);
   assert.equal(JSON.parse(fs.readFileSync(path.join(cwd, 'onshape.json'), 'utf8')).stdVersion, '2960');
@@ -159,7 +159,7 @@ test('onshape-fs: init, pull, edit, conflict detection, push and new', async () 
 
   // new studio from the template
   const made = await run(['new', 'Corner Brace'], ctx);
-  assert.match(made, /new   fs\/Corner_Brace\.fs -> Onshape element new1/);
+  assert.match(made, /new   fs[\\/]Corner_Brace\.fs -> Onshape element new1/);
   assert.match(api.studios.get('new1').contents, /Feature Type Name" : "Corner Brace"/);
   assert.match(api.studios.get('new1').contents, /export const cornerBrace = defineFeature/);
   assert.match(await run(['url', 'Corner_Brace'], ctx), new RegExp(`/documents/${DID}/w/${WID}/e/new1$`));
