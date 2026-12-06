@@ -111,10 +111,60 @@ function readContext(conversationId) {
   } finally { db.close(); }
 }
 
+function decodeCallUsage(payload) {
+  const usage = fields(payload).get(1);
+  const message = usage && fields(usage).get(4);
+  if (!message) return null;
+  const ints = new Map();
+  fields(message, ints);
+  const fresh = ints.get(2) || 0;
+  const output = ints.get(3) || 0;
+  const cachedInput = ints.get(5) || 0;
+  const total = fresh + output + cachedInput;
+  if (!total) return null;
+  return { fresh, output, cachedInput, total };
+}
+
+/** Latest `gen_metadata` row index for a conversation, or -1 if none/unreadable. */
+function readLatestCallIdx(conversationId) {
+  const db = openConversation(conversationId);
+  if (!db) return -1;
+  try {
+    const row = db.prepare('SELECT MAX(idx) AS idx FROM gen_metadata WHERE length(data) > 0').get();
+    return Number.isSafeInteger(row?.idx) ? row.idx : -1;
+  } catch { return -1; }
+  finally { db.close(); }
+}
+
+/** Sums per-call usage in `gen_metadata` after `afterIdx`, avoiding cumulative double-counting. */
+function readCallUsage(conversationId, afterIdx = -1) {
+  const db = openConversation(conversationId);
+  if (!db) return null;
+  try {
+    const rows = db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? AND length(data) > 0 ORDER BY idx').all(Number.isSafeInteger(afterIdx) ? afterIdx : -1);
+    let calls = 0, lastIdx = afterIdx, fresh = 0, cachedInput = 0, output = 0, peakPrompt = 0;
+    for (const row of rows) {
+      let decoded = null;
+      try { decoded = decodeCallUsage(Buffer.from(row.data)); } catch { /* skip unknown row */ }
+      if (!decoded) continue;
+      calls += 1;
+      lastIdx = row.idx;
+      fresh += decoded.fresh;
+      cachedInput += decoded.cachedInput;
+      output += decoded.output;
+      const promptTokens = decoded.fresh + decoded.cachedInput;
+      if (promptTokens > peakPrompt) peakPrompt = promptTokens;
+    }
+    if (!calls) return null;
+    return { calls, lastIdx, fresh, cachedInput, output, peakPrompt };
+  } catch { return null; }
+  finally { db.close(); }
+}
+
 function readQuestion(conversationId, stepIndex) {
   if (!/^[a-f0-9-]{36}$/i.test(conversationId || '') || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
   const databasePath = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`);
   return readDatabase(databasePath, stepIndex);
 }
 
-module.exports = { readQuestion, decodeQuestion, readThoughts, decodeThought, readContext, decodeContext };
+module.exports = { readQuestion, decodeQuestion, readThoughts, decodeThought, readContext, decodeContext, decodeCallUsage, readLatestCallIdx, readCallUsage };

@@ -19,12 +19,18 @@ export interface ToolEvent {
 }
 
 export interface ChatMessage {
-  role: 'user' | 'assistant' | 'tool' | (string & {});
+  role: 'user' | 'assistant' | 'tool' | 'thought' | (string & {});
   text?: string;
   agent?: string;
   modelLabel?: string;
   /** ISO time the message was completed; a reply without it is still running (or was cut off). */
   at?: string;
+  /** Reply text length when a tool or thought started, used to restore chronological interleaving. */
+  offset?: number;
+  startedAt?: number;
+  durationMs?: number;
+  /** Original character length if a persisted thought exceeded THOUGHT_MAX_CHARS. */
+  truncated?: number;
   inProgress?: boolean;
   /** The extension host process that is writing an `inProgress` reply, so another IDE window can tell it is alive. */
   hostPid?: number;

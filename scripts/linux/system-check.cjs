@@ -37,7 +37,7 @@ const ok = (name, cond, extra = '') => console.log(cond ? 'PASS' : 'FAIL', name,
   const held = () => (sh('systemd-inhibit --list --no-pager').match(/Clanker Controller/g) || []).length;
   const heldBefore = held();
   let changes = 0;
-  const hold = keepAwake({ onChange: () => changes++ });
+  const hold = keepAwake({ lid: false, onChange: () => changes++ });
   await sleep(1500);
   ok('keep-awake active', hold.active === true, 'changes=' + changes);
   ok('inhibitor registered with systemd-logind', held() === heldBefore + 1, sh('systemd-inhibit --list --no-pager').split('\n').find((l) => /Clanker/.test(l)) || '');

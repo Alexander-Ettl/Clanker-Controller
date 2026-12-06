@@ -40,8 +40,15 @@ class DictateSocket {
         while ((at = pending.indexOf('\n')) >= 0) {
           const line = pending.slice(0, at).trim();
           pending = pending.slice(at + 1);
-          const ok = line === 'toggle' && typeof this.commands.toggle === 'function';
-          if (ok) { try { Promise.resolve(this.commands.toggle()).catch((error) => this.onError(error.message)); } catch (error) { this.onError(error.message); } }
+          let ok = false;
+          const runCmd = (fn) => {
+            if (typeof fn !== 'function') return false;
+            try { Promise.resolve(fn()).catch((error) => this.onError(error.message)); } catch (error) { this.onError(error.message); }
+            return true;
+          };
+          if (line === 'toggle') ok = runCmd(this.commands.toggle);
+          else if (line === 'down portal') ok = runCmd(this.commands.portalDown || this.commands.toggle);
+          else if (line === 'up portal') ok = runCmd(this.commands.portalUp);
           client.end(ok ? 'ok\n' : 'unknown\n');
         }
       });

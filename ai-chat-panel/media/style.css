@@ -785,6 +785,7 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
   background: var(--text-tertiary);
 }
 .agents-st.is-running::before { background: var(--fg-orange); }
+.agents-st.is-reconnecting::before { background: var(--fg-cyan); }
 .agents-st.is-done::before { background: var(--fg-green); }
 .agents-st.is-failed::before { background: var(--fg-red-strong); }
 
@@ -2613,7 +2614,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-attachments .skill-chip-mark svg { width: 22px; height: 22px; }
 .msg-attachments .skill-chip-mark.is-monogram { font-size: 14px; }
 .msg-attachments .attachment-chip img { width: 40px; height: 40px; border-radius: calc(var(--bubble-radius) - var(--bubble-pad-y) - var(--chip-pad)); }
-.msg-attachments .attachment-chip > span { padding-right: 4px; }
+.msg-attachments .attachment-chip > span:not(.skill-chip-mark) { padding-right: 4px; }
 .msg-user.is-clamped .msg-user-text {
   max-height: 4.5em;
   overflow: hidden;
@@ -2807,7 +2808,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 }
 /* The row's drop-shadow replaces each shape's own: an outer shadow inside the goo would smear into a halo. */
 .compose-row > .composer { box-shadow: inset 0 1px 0 var(--glass-edge); }
-.compose-row > .attachment-strip { padding: 6px; border-radius: 20px; }
+.compose-row > .attachment-strip { padding: 7px 10px; border-radius: 20px; }
 .voice-dictionary-bud { padding: 8px 12px; border-radius: 20px; }
 .voice-dictionary-bud[hidden] { display: none; }
 .voice-dictionary-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 12px var(--font-text); color: var(--text-secondary); }
@@ -3279,6 +3280,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 }
 .pending-detail::before { content: '·'; margin-right: 8px; opacity: 0.6; }
 .pending-detail:empty { display: none; }
+.msg-pending.is-reconnecting .pending-tool-icon { color: var(--fg-cyan); }
 .msg-pending:is(.is-waiting, .is-tool) {
   padding: 2px 6px;
   border: 0;
@@ -4704,7 +4706,7 @@ body.vscode-high-contrast-light .image-lightbox {
 .composer-context-strip .attachment-rename { box-sizing: border-box; max-width: 100%; }
 .composer-context-strip:has(.composer-attachments > *, .mention-strip > *, .suggested-file-strip > *, .reply-strip > :nth-child(2)) .reply-quote-chip {
   /* The excerpt can yield space to adjacent chips, then use any spare width up to its usual cap. */
-  flex: 1 1 min(100%, 120px);
+  flex: 1 1 min(100%, 112px);
 }
 /* Active VS Code file suggestion: dashed ghost chip with a + prefix and italic label so it clearly reads as not attached yet. */
 .suggested-file-chip {
@@ -5134,13 +5136,179 @@ body.vscode-light .turn-diff { --diff-add: #1a7f3c; --diff-del: #c8352d; } /* re
 .turn-hunk-btn:hover:not(:disabled) { background: rgb(var(--ink) / 0.12); }
 .turn-hunk-btn:disabled { opacity: 0.55; cursor: default; }
 .turn-hunk-code {
-  font: 11px/1.45 var(--font-mono);
+  font: 11px/1.48 var(--font-mono);
   overflow-x: auto;
-  padding: 4px 0;
+  padding: 3px 0;
 }
-.turn-hunk-line { padding: 0 8px; white-space: pre; color: var(--text-secondary); }
-.turn-hunk-line.is-add { background: color-mix(in srgb, var(--diff-add) 14%, transparent); color: var(--diff-add); }
-.turn-hunk-line.is-del { background: color-mix(in srgb, var(--diff-del) 14%, transparent); color: var(--diff-del); }
+.turn-hunk-line {
+  display: grid;
+  grid-template-columns: 44px 14px minmax(0, 1fr);
+  align-items: stretch;
+  min-width: max-content;
+  color: var(--text-secondary);
+  border-left: 2px solid transparent;
+  transition: background-color 0.12s var(--eo-ease), border-color 0.12s var(--eo-ease);
+}
+.turn-hunk-line.is-add { background: color-mix(in srgb, var(--diff-add) 13%, transparent); color: var(--diff-add); }
+.turn-hunk-line.is-del { background: color-mix(in srgb, var(--diff-del) 13%, transparent); color: var(--diff-del); }
+.turn-hunk-line.is-selected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-left-color: var(--accent);
+}
+.turn-hunk-line.has-review-comment { border-left-color: color-mix(in srgb, var(--accent) 72%, transparent); }
+.turn-hunk-gutter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-right: 1px solid rgb(var(--ink) / 0.08);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: 500 10px/1.48 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  text-align: right;
+}
+.turn-hunk-gutter:hover, .turn-hunk-gutter:focus-visible {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: none;
+}
+.turn-hunk-gutter:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.turn-hunk-plus {
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  font: 700 11px/1 var(--font-text);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  opacity: 0;
+  transition: opacity 0.12s var(--eo-ease);
+}
+.turn-hunk-line:hover .turn-hunk-plus,
+.turn-hunk-gutter:focus-visible .turn-hunk-plus,
+.turn-hunk-line.is-selected .turn-hunk-plus { opacity: 1; }
+.turn-hunk-line.has-review-comment .turn-hunk-gutter::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translateY(-50%);
+}
+.turn-hunk-line.has-review-comment:hover .turn-hunk-gutter::after,
+.turn-hunk-line.has-review-comment.is-selected .turn-hunk-gutter::after { opacity: 0; }
+.turn-hunk-sign {
+  display: inline-grid;
+  place-items: center;
+  user-select: none;
+  opacity: 0.78;
+}
+.turn-hunk-text {
+  padding: 0 8px 0 2px;
+  white-space: pre;
+  user-select: text;
+}
+.turn-hunk-more {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-top: 1px solid rgb(var(--ink) / 0.08);
+  background: rgb(var(--ink) / 0.03);
+  color: var(--text-secondary);
+  font: 500 11px var(--font-text);
+  text-align: center;
+  cursor: pointer;
+}
+.turn-hunk-more:hover { background: rgb(var(--ink) / 0.08); color: var(--text-primary); }
+.turn-hunk-comment-box {
+  margin: 4px 8px 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, rgb(var(--ink) / 0.14));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 6%, rgb(var(--panel-raised)));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-text);
+  white-space: normal;
+}
+body.vscode-light .turn-hunk-comment-box {
+  background: color-mix(in srgb, var(--accent) 4%, #ffffff);
+  border-color: color-mix(in srgb, var(--accent) 36%, rgba(15, 23, 42, 0.12));
+}
+.turn-hunk-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.turn-hunk-comment-loc {
+  font: 600 11px/1.3 var(--font-mono);
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn-hunk-comment-hint {
+  flex: none;
+  font: 500 10.5px/1.2 var(--font-text);
+  color: var(--text-tertiary);
+}
+.turn-hunk-comment-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  max-height: 140px;
+  padding: 6px 8px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  border-radius: 7px;
+  background: rgb(var(--panel-surface, var(--panel-raised)));
+  color: var(--text-primary);
+  font: 400 12px/1.4 var(--font-text);
+  resize: vertical;
+}
+body.vscode-light .turn-hunk-comment-input { background: #ffffff; border-color: rgba(15, 23, 42, 0.16); }
+.turn-hunk-comment-input:focus { outline: 1.5px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.turn-hunk-comment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.turn-hunk-comment-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  border-radius: var(--pill);
+  background: rgb(var(--ink) / 0.05);
+  color: var(--text-primary);
+  font: 600 11px var(--font-text);
+  cursor: pointer;
+}
+.turn-hunk-comment-btn:hover { background: rgb(var(--ink) / 0.12); }
+.turn-hunk-comment-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.turn-hunk-comment-btn.is-primary:hover { filter: brightness(1.08); }
+.turn-hunk-comment-btn:disabled { opacity: 0.5; cursor: default; }
 
 .plan-review-bar {
   display: flex;
@@ -5519,6 +5687,7 @@ body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3'
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .model-handoff-divider { display: none; }
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) [data-provider-detail],
 body[data-detail-level='4'] [data-provider-detail='5'] { display: none; }
+body .turn:not(.is-done) .chat-notice.is-reconnecting { display: flex; }
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .compact-divider.is-auto { display: none !important; }
 body:is([data-detail-level='1'], [data-detail-level='2']) .compact-divider.is-manual { display: none !important; }
 
@@ -6393,6 +6562,11 @@ body.vscode-light .reply-quote-chip {
   font: 600 11px/1.2 var(--font-text);
   color: var(--quote-tint);
   min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.reply-quote-source {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6411,10 +6585,24 @@ body.vscode-light .reply-quote-chip {
 .reply-quote-chip.is-cad { --quote-tint: #38bdf8; }
 .reply-quote-chip.is-thought { --quote-tint: #818cf8; }
 .reply-quote-chip.is-edit { --quote-tint: #34d399; }
+.reply-quote-chip.is-diff-review { --quote-tint: #38bdf8; cursor: pointer; }
+.reply-quote-chip.is-stale { --quote-tint: #f59e0b; }
 body.vscode-light .reply-quote-chip.is-audio { --quote-tint: #8b3bc4; }
 body.vscode-light .reply-quote-chip.is-cad { --quote-tint: #0284c7; }
 body.vscode-light .reply-quote-chip.is-thought { --quote-tint: #4f46e5; }
 body.vscode-light .reply-quote-chip.is-edit { --quote-tint: #059669; }
+body.vscode-light .reply-quote-chip.is-diff-review { --quote-tint: #0284c7; }
+body.vscode-light .reply-quote-chip.is-stale { --quote-tint: #d97706; }
+.reply-quote-stale {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #f59e0b;
+  font: 600 9.5px/1.3 var(--font-text);
+  letter-spacing: 0.02em;
+}
+body.vscode-light .reply-quote-stale { color: #b45309; background: color-mix(in srgb, #d97706 16%, transparent); }
 .reply-quote-text {
   font: 400 11.5px/1.3 var(--font-text);
   color: var(--text-secondary);
@@ -8279,20 +8467,50 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
   max-width: 100%;
   animation: msg-in 0.28s var(--eo-ease);
 }
+.thought-fold.is-restored { animation: none; }
 .thought-fold > summary {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  padding-block: 4px;
+  padding: 4px 6px;
+  margin-inline: -6px;
+  border-radius: 8px;
   font: 500 12px var(--font-text);
   color: var(--text-tertiary);
   cursor: pointer;
   list-style: none;
-  transition: color 0.15s var(--eo-ease);
+  transition: color 0.15s var(--eo-ease), background-color 0.15s var(--eo-ease);
 }
 .thought-fold > summary::-webkit-details-marker { display: none; }
-.thought-fold > summary:hover { color: var(--text-primary); }
+.thought-fold > summary:hover { color: var(--text-primary); background: rgb(var(--ink) / 0.045); }
+.thought-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.thought-copy {
+  order: 3;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.14s var(--eo-ease), color 0.14s var(--eo-ease), background-color 0.14s var(--eo-ease);
+}
+.thought-copy svg { width: 12px; height: 12px; }
+.thought-fold > summary:hover .thought-copy,
+.thought-fold > summary:focus-within .thought-copy,
+.thought-fold[open] > summary .thought-copy { opacity: 0.72; }
+.thought-copy:hover { opacity: 1 !important; color: var(--text-primary); background: rgb(var(--ink) / 0.08); }
+.thought-copy.is-copied { opacity: 1 !important; color: var(--fg-mint, #30d158); }
+.thought-time { flex: none; order: 4; margin-left: auto; font-variant-numeric: tabular-nums; font-size: 11.5px; opacity: 0.8; }
+.thought-fold > summary:has(.thought-copy) .thought-copy { margin-left: auto; }
+.thought-fold > summary:has(.thought-copy) .thought-time { margin-left: 4px; }
 .thought-icon { display: inline-flex; flex: none; order: 0; width: 18px; height: 18px; color: var(--text-secondary); }
 .thought-icon svg { width: 100%; height: 100%; }
 /* Never flash "Thinking" / "Thought process" text next to the thinking icon; summary keeps aria-label="Thought process". */
@@ -8309,7 +8527,6 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
   color: var(--text-secondary);
 }
 .thought-fold[open] > summary > .thought-preview { display: none; }
-.thought-time { flex: none; order: 3; margin-left: auto; font-variant-numeric: tabular-nums; font-size: 11.5px; opacity: 0.8; }
 .thought-time:empty { display: none; }
 /* Chevron sits right beside the thinking icon on the left so it stays easy to spot and toggle. */
 .thought-fold > summary::after {
@@ -8333,8 +8550,9 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
 @keyframes thought-breathe { 0%, 100% { transform: scale(0.9); opacity: 0.55; } 50% { transform: scale(1.08); opacity: 1; } }
 
 .thought-body {
-  margin: 0;
-  padding-block: 2px 4px;
+  margin: 0 0 0 8px;
+  padding: 2px 0 4px 12px;
+  border-left: 1px solid rgb(var(--ink) / 0.08);
   max-height: 240px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -8342,6 +8560,11 @@ body.vscode-high-contrast-light :is(.msg:not(.msg-user), .tv-md) blockquote:not(
   font: 400 12.5px/1.6 var(--font-text);
   color: var(--text-secondary);
   transition: max-height 0.26s var(--eo-ease), padding 0.26s var(--eo-ease), opacity 0.2s var(--eo-ease);
+}
+.thought-truncated {
+  margin-top: 6px;
+  font: 400 11px var(--font-text);
+  color: var(--text-tertiary);
 }
 /* Only fade an edge when the thought actually overflows/scrolls past that edge — never wash out the first line. */
 .thought-body[data-fade-top='1']:not([data-fade-bottom='1']) {
@@ -9151,6 +9374,9 @@ body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-
   filter: none;
 }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .island-bud { position: relative; z-index: 2; }
+/* Under glass, the composer's top rim sits 6px below the context strip while the top edge is either the outer dock rim or a seam 3px above; compensate so chips sit visually centred and aligned with the 10px queue gutter. */
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .attachment-strip { padding: 9px 10px 4px; }
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .turn-queue-strip:not([hidden]) ~ .attachment-strip { padding: 7px 10px 5px; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .composer { position: relative; z-index: 4; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > :is(.composer:not(.is-scheduled), .island-bud) {
   background: transparent;
@@ -9890,17 +10116,30 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
   flex: none;
 }
 .qc-modal .qc-head .model-pill .agent-logo { width: 14px; height: 14px; }
-.qc-meta { margin: 0; font: 400 13px/1.5 var(--font-text); color: var(--text-secondary); }
+.qc-meta { margin: 0; font: 400 13px/1.5 var(--font-text); color: var(--text-secondary); overflow-wrap: anywhere; }
 .qc-compare {
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) 24px minmax(0, 1.2fr);
+  grid-template-columns: minmax(0, 0.85fr) 24px minmax(0, 1.15fr);
   gap: 12px;
   align-items: start;
   margin-top: 8px;
 }
-.qc-column-label { margin: 0; color: var(--text-secondary); font: 600 12px/1.4 var(--font-text); }
-.qc-merge-icon { display: grid; place-items: center; margin-top: 28px; color: var(--accent); }
-.qc-merge-icon svg { width: 22px; height: 22px; }
+.qc-column-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  margin: 0;
+  color: var(--text-secondary);
+  font: 600 12px/18px var(--font-text);
+}
+.qc-merge-icon {
+  display: grid;
+  place-items: center;
+  margin-top: 44px;
+  color: var(--accent);
+  opacity: 0.9;
+}
+.qc-merge-icon svg { width: 20px; height: 20px; }
 .qc-result { min-width: 0; }
 .qc-reveal .qc-source-list li { animation: qc-source-in 260ms calc(var(--qc-i, 0) * 55ms) var(--eo-ease) both; }
 .qc-reveal .qc-merge-icon { animation: qc-merge-in 520ms 240ms var(--eo-ease) both; }
@@ -9925,8 +10164,7 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
 }
 @media (max-width: 540px) {
   .qc-compare { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .qc-merge-icon { justify-self: start; margin-top: 0; }
-  .qc-merge-icon svg { transform: rotate(90deg); }
+  .qc-merge-icon { justify-self: center; margin: 2px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .qc-reveal :is(.qc-source-list li, .qc-merge-icon, .qc-result, .qc-textarea) { animation: none; }
@@ -9938,22 +10176,24 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
   margin: 0;
   font: 400 13px/1.5 var(--font-text);
   color: var(--warning);
+  overflow-wrap: anywhere;
 }
 .qc-flag svg { flex: none; width: 14px; height: 14px; margin-top: 3px; }
 .qc-textarea {
   display: block;
   width: 100%;
   min-height: 120px;
-  max-height: 300px;
+  max-height: 320px;
   margin-top: 8px;
   resize: vertical;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border: 0;
   border-radius: 12px;
   background: rgb(var(--ink) / 0.05);
   color: var(--text-primary);
-  font: 400 13px/1.6 var(--font-text);
+  font: 400 13px/1.55 var(--font-text);
   box-sizing: border-box;
+  overflow-wrap: anywhere;
   transition: background-color 0.15s var(--eo-ease), box-shadow 0.15s var(--eo-ease);
 }
 .qc-textarea:focus {
@@ -9983,14 +10223,16 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
 .qc-link-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .qc-link-btn:disabled { opacity: 0.5; cursor: default; }
 .qc-link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.qc-sources { min-width: 0; overflow: hidden; }
 .qc-sources > summary {
   display: inline-flex;
   align-items: center;
+  min-height: 18px;
   gap: 5px;
   margin-left: -2px;
   cursor: pointer;
   list-style: none;
-  font: 600 12px/1.3 var(--font-text);
+  font: 600 12px/18px var(--font-text);
   color: var(--text-secondary);
   user-select: none;
   transition: color 0.15s var(--eo-ease);
@@ -10019,8 +10261,36 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
   color: var(--text-primary);
 }
 .qc-source-num { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.qc-source-text { white-space: pre-wrap; word-break: break-word; }
-.qc-source-files { grid-column: 2; margin-top: 2px; font: 400 12px/1.4 var(--font-text); color: var(--text-secondary); }
+.qc-source-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.qc-source-files {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 5px;
+}
+.qc-source-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgb(var(--ink) / 0.07);
+  color: var(--text-secondary);
+  font: 500 11.5px/1.35 var(--font-text);
+  box-sizing: border-box;
+}
+.qc-source-file-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qc-source-file-pill svg { flex: none; width: 11px; height: 11px; opacity: 0.75; }
 .qc-skipped-hint { margin: 0; padding: 14px 24px 18px; border-top: 1px solid rgb(var(--ink) / 0.09); font: 400 13px/1.5 var(--font-text); color: var(--text-secondary); }
 .qc-footer {
   position: sticky;
@@ -10328,6 +10598,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .tool-hover .th-panel { --cod
 .tool-hover .tv-scroll, .tool-hover .tv-groups, .tool-hover .tv-list, .tool-hover .tv-md, .tool-hover .tv-out, .tool-hover .tv-cmd, .tool-hover .tv-status-list { max-height: none; }
 .tool-hover .tv-scroll { overflow-y: hidden; }
 .tool-hover .tv-cmd { max-height: 180px; overflow-y: auto; }
+.tool-hover.is-pending-preview .tv-cmd { max-height: none; overflow-y: hidden; }
+.tool-hover.is-pending-preview .tv-shell > .tv-bar:has(.tv-label.is-running) { display: none; }
 .tool-hover .tv-actions, .tool-hover .tv-more { display: none; } /* the card is for reading; the step itself has the buttons */
 .tool-hover .tv-bar { padding-right: 10px; }
 .tool-hover .todo-steps { padding: 8px 12px; }
@@ -10343,3 +10615,68 @@ body.vscode-light:not(.vscode-high-contrast-light) .tool-hover .th-panel { --cod
 .tool-hover .tool-media-wrap { border-radius: 10px; corner-shape: squircle; }
 .tool-hover .mcp-app-card { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .tool-hover.is-in, .th-top .tv-chip.is-running, .th-note.is-running { animation: none; } }
+
+/* The mirror shares the textarea's grid cell, wrapping, and scroll position. */
+.composer > .typing-mirror {
+  grid-area: text;
+  align-self: stretch;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  padding: 2px 6px;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font: 400 13.5px/1.45 var(--font-text);
+}
+.typing-mirror-ink { min-width: 0; }
+.typing-spell, .typing-grammar { text-decoration: underline wavy; text-underline-offset: 3px; }
+.typing-spell { text-decoration-color: var(--fg-red, #ff6a78); }
+.typing-grammar { text-decoration-color: var(--accent); }
+.typing-ghost {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+.composer:has(> .typing-pills:not([hidden])) { grid-template-areas: 'text' 'typing' 'bar'; }
+.typing-pills { grid-area: typing; display: flex; gap: 5px; padding: 0 4px; min-width: 0; overflow-x: auto; }
+.typing-pills[hidden] { display: none; }
+.typing-pill, .typing-correction-action {
+  flex: 0 0 auto;
+  border: 1px solid var(--eo-border);
+  background: var(--eo-surface);
+  color: var(--text-primary);
+  border-radius: 9px;
+  padding: 3px 8px;
+  min-height: 26px;
+  font: 12px var(--font-text);
+  cursor: pointer;
+}
+.typing-pill:hover, .typing-correction-action:hover { background: rgb(var(--ink) / .12); }
+.typing-pill:focus-visible, .typing-correction-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.typing-pill kbd { color: var(--text-secondary); font: 10px var(--font-mono); margin-inline-start: 7px; }
+.typing-correction {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(244px, calc(100vw - 16px));
+  border: 1px solid var(--eo-border);
+  border-radius: 12px;
+  padding: 8px;
+  color: var(--text-primary);
+  background: var(--charcoal, #242428);
+  box-shadow: 0 6px 26px #0005;
+  font: 12px var(--font-text);
+}
+.typing-correction-heading { padding: 4px 5px 8px; overflow-wrap: anywhere; }
+.typing-correction-heading small { display: block; color: var(--text-secondary); margin-top: 3px; }
+.typing-correction-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.typing-correction-action { max-width: 100%; overflow-wrap: anywhere; }
+.cs-typing input[type="checkbox"] { accent-color: var(--accent); }
+.cs-typing [hidden] { display: none; }
+.cs-typing .cs-select { min-width: 0; max-width: 50%; text-overflow: ellipsis; }
+
+/* A skill chip's name opens the skill's files in Settings. */
+.skill-chip .attachment-label.is-viewable { cursor: pointer; border-radius: 6px; }
+.skill-chip .attachment-label.is-viewable:hover .attachment-name { text-decoration: underline; text-underline-offset: 3px; }
+.skill-chip .attachment-label.is-viewable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

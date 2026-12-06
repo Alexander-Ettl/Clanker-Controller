@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { openChat } from './ui-tester/boot.mjs';
+
+const out = path.resolve(process.argv[2] || 'out/ui-review/typing-assist');
+await fs.mkdir(out, { recursive: true });
+const browser = await chromium.launch();
+try {
+  for (const [width, light] of [[680, false], [350, true]]) {
+    const { page, problems } = await openChat(browser, { width, height: 640 });
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    if (light) {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate(() => {
+        document.body.classList.remove('vscode-dark');
+        document.body.classList.add('vscode-light');
+        document.documentElement.style.setProperty('--vscode-editor-background', '#f7f7f7');
+        document.documentElement.style.setProperty('--vscode-editor-foreground', '#202020');
+      });
+    }
+    await send({ type: 'chatLoaded', chat: { id: 'typing-test', modelId: 'auto', messages: [] } });
+    await send({ type: 'project', chatId: 'typing-test', project: { id: 'clanker', name: 'Clanker' }, projects: [{ id: 'clanker', name: 'Clanker' }] });
+    await send({ type: 'typingPrefs', prefs: { spelling: true, prediction: 'both', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' } });
+    const input = page.locator('#promptInput');
+    const text = 'Fix the grammer in the comp';
+    await input.fill(text);
+    const request = await page.waitForFunction(text => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text), text).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: request.id, target: { start: text.length - 4, prefix: 'comp' },
+      completions: ['composer', 'component'], spelling: [{ start: 8, end: 15, word: 'grammer' }] });
+    await page.locator('.typing-ghost').waitFor();
+    assert.equal(await page.locator('.typing-spell').innerText(), 'grammer');
+    if (!light) await page.locator('.composer').screenshot({ path: path.join(out, 'suggestions.png'), animations: 'disabled' });
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), 'Fix the grammer in the composer ');
+    await input.press('Control+z');
+    assert.equal(await input.inputValue(), text);
+    const fresh = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), request).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: fresh.id, spelling: [{ start: 8, end: 15, word: 'grammer' }] });
+    await input.press('Control+.');
+    const ask = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer')).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: ask.id, suggestions: ['grammar', 'grammars'] });
+    const popup = page.getByRole('group', { name: 'Text corrections' });
+    await popup.getByRole('button', { name: 'grammar', exact: true }).waitFor();
+    assert(await popup.getByRole('button', { name: 'Add to Clanker' }).isVisible());
+    if (light) {
+      const pop = await popup.boundingBox();
+      const composer = await page.locator('.composer').boundingBox();
+      const top = Math.floor(pop.y);
+      await page.screenshot({ path: path.join(out, 'correction.png'), animations: 'disabled', clip: {
+        x: Math.floor(composer.x), y: top, width: Math.floor(composer.width), height: Math.ceil(composer.y + composer.height - top),
+      } });
+    }
+    await popup.getByRole('button', { name: 'grammar', exact: true }).click();
+    assert.equal(await input.inputValue(), 'Fix the grammar in the comp');
+    await input.press('Control+z');
+    assert.equal(await input.inputValue(), text);
+
+    await send({ type: 'typingPrefs', prefs: { prediction: 'ghost' } });
+    const phrase = 'Fix the sidebar ';
+    await input.fill(phrase);
+    const next = await page.waitForFunction(text => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text), phrase).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: next.id, target: { start: phrase.length, prefix: '' }, completions: ['folder layout'] });
+    const ghost = page.locator('.typing-ghost');
+    await ghost.waitFor();
+    assert.equal(await ghost.innerText(), 'folder layout');
+    assert.deepEqual(await ghost.evaluate(node => {
+      const style = getComputedStyle(node);
+      return { italic: style.fontStyle === 'italic', distinctColor: style.color !== getComputedStyle(document.querySelector('#promptInput')).color };
+    }), { italic: true, distinctColor: true });
+    assert.equal(await input.inputValue(), phrase);
+    const box = await page.locator('.composer').boundingBox();
+    await page.screenshot({ path: path.join(out, `ghost-${light ? 'light' : 'dark'}.png`), animations: 'disabled', clip: {
+      x: Math.floor(box.x), y: Math.floor(box.y), width: Math.min(Math.floor(box.width), 370), height: 41,
+    } });
+    await input.press('Escape');
+    assert.equal(await ghost.count(), 0);
+    assert.equal(await input.inputValue(), phrase);
+    if (!light) {
+      await page.evaluate(() => window.CLANKER_OPEN_SETTINGS('voice'));
+      const style = page.locator('[data-role="typingPrediction"]');
+      await style.selectOption('ghost');
+      assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingPreference' && msg.key === 'prediction' && msg.value === 'ghost')));
+    }
+    assert.deepEqual(problems.filter(problem => problem.kind === 'page-error'), []);
+    await page.close();
+  }
+} finally { await browser.close(); }

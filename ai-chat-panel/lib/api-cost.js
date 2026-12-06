@@ -162,17 +162,37 @@ function turnCost({ model, reportedUsd, usage, live, now }) {
 }
 
 const LEDGER_VERSION = 6; // bump when pricing changes: the saved ledger is rebuilt from the chats on the next start
-const emptyLedger = (now) => ({ v: LEDGER_VERSION, since: new Date(now).toISOString(), totalUsd: 0, turns: 0, unpriced: 0, byAgent: {}, byMonth: {} });
+const emptyLedger = (now) => ({ v: LEDGER_VERSION, since: new Date(now).toISOString(), totalUsd: 0, turns: 0, unpriced: 0, byAgent: {}, byMonth: {}, byBilling: { apiKey: { totalUsd: 0, byAgent: {}, byMonth: {} } } });
 
 /** The ledger after one more turn (a new object). `usd` null: the turn could not be priced. */
-function addTurn(ledger, { agent, usd }, now = Date.now()) {
-  const next = ledger ? { ...ledger, v: LEDGER_VERSION, byAgent: { ...ledger.byAgent }, byMonth: { ...ledger.byMonth } } : emptyLedger(now);
+function addTurn(ledger, { agent, usd, billing = 'subscription' }, now = Date.now()) {
+  const next = ledger
+    ? {
+        ...ledger,
+        v: LEDGER_VERSION,
+        byAgent: { ...ledger.byAgent },
+        byMonth: { ...ledger.byMonth },
+        byBilling: {
+          apiKey: {
+            totalUsd: ledger.byBilling?.apiKey?.totalUsd || 0,
+            byAgent: { ...(ledger.byBilling?.apiKey?.byAgent || {}) },
+            byMonth: { ...(ledger.byBilling?.apiKey?.byMonth || {}) },
+          },
+        },
+      }
+    : emptyLedger(now);
   if (!(usd > 0)) { next.unpriced += 1; return next; }
   const month = new Date(now).toISOString().slice(0, 7);
   next.totalUsd += usd;
   next.turns += 1;
   next.byAgent[agent] = (next.byAgent[agent] || 0) + usd;
   next.byMonth[month] = (next.byMonth[month] || 0) + usd;
+  if (billing === 'apiKey') {
+    const api = next.byBilling.apiKey;
+    api.totalUsd += usd;
+    api.byAgent[agent] = (api.byAgent[agent] || 0) + usd;
+    api.byMonth[month] = (api.byMonth[month] || 0) + usd;
+  }
   return next;
 }
 
@@ -207,7 +227,8 @@ function chatTurns(chat, live = {}, now = Date.now()) {
       const model = entry.apiCost?.model || entry.model || entry.modelLabel || chat?.modelId;
       usd = turnCost({ model, usage: entry.usage || tokens, live, now: at })?.usd ?? null;
     }
-    turns.push({ agent, usd, at });
+    const billing = entry.apiCost?.billing === 'apiKey' ? 'apiKey' : 'subscription';
+    turns.push({ agent, usd, at, billing });
   }
   return turns;
 }
@@ -238,8 +259,8 @@ class CostMeter {
 
   turnCost(turn) { return turnCost({ ...turn, live: this.live.prices, now: this.now() }); }
 
-  record(agent, cost) {
-    this.ledger = addTurn(this.ledger, { agent, usd: cost?.usd ?? null }, this.now());
+  record(agent, cost, { billing = 'subscription' } = {}) {
+    this.ledger = addTurn(this.ledger, { agent, usd: cost?.usd ?? null, billing }, this.now());
     this.store.set(this.ledger);
     this.broadcast(this.message());
   }
@@ -265,8 +286,17 @@ class CostMeter {
     const ledger = this.ledger || emptyLedger(this.now());
     const month = new Date(this.now()).toISOString().slice(0, 7);
     const byAgent = { claude: 0, codex: 0, gemini: 0, ...ledger.byAgent };
+    const api = ledger.byBilling?.apiKey || { totalUsd: 0, byAgent: {}, byMonth: {} };
+    const apiKeyUsd = api.totalUsd || 0;
+    const apiKeyMonthUsd = api.byMonth?.[month] || 0;
+    const byAgentApiKey = { claude: 0, codex: 0, gemini: 0, ...(api.byAgent || {}) };
+    const byAgentSubscription = Object.fromEntries(Object.entries(byAgent).map(([agent, usd]) => [agent, Math.max(0, (usd || 0) - (byAgentApiKey[agent] || 0))]));
+    const monthUsd = ledger.byMonth[month] || 0;
     return {
-      type: 'apiValue', totalUsd: ledger.totalUsd, monthUsd: ledger.byMonth[month] || 0, byAgent, since: ledger.since,
+      type: 'apiValue', totalUsd: ledger.totalUsd, monthUsd, byAgent, since: ledger.since,
+      subscriptionUsd: Math.max(0, ledger.totalUsd - apiKeyUsd),
+      subscriptionMonthUsd: Math.max(0, monthUsd - apiKeyMonthUsd),
+      apiKeyUsd, apiKeyMonthUsd, byAgentApiKey, byAgentSubscription,
       unpriced: ledger.unpriced, prices: { verified: VERIFIED, liveAt: this.live.fetchedAt || null },
     };
   }

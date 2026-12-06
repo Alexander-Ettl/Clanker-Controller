@@ -1,0 +1,87 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mask, predictionTarget } = require('../media/prose-mask');
+const { preferences, predictions, spellTargets, TypingAssist } = require('../lib/typing-assist');
+
+test('spelling offsets survive Markdown, paths, commands, mentions, identifiers and mixed German prose', () => {
+  const draft = '😄 Schreipfehler in `foobar` @main.js /explain https://ex.test/x C:\\repo\\src.js camelCase snake_case gepusht Clankerr typo';
+  const prose = mask(draft);
+  assert.equal(prose.length, draft.length);
+  const items = spellTargets(draft, draft.length, ['Clankerr']);
+  assert.deepEqual(items.map(item => item.word), ['Schreipfehler']);
+  assert.equal(draft.slice(items[0].start, items[0].end), 'Schreipfehler');
+  assert.equal(mask('one\n```js\nconst demo = true;\n```\ntwo').replace(/ +/g, ''), 'one\n\n\n\ntwo');
+});
+
+test('project vocabulary completes words and recent prompts supply the next word', () => {
+  const target = predictionTarget('Change the comp', 15);
+  assert.equal(predictions('Change the comp', target, ['composerKey', 'companion'], ['Change the composer', 'Change the composer'])[0], 'composer');
+  assert.deepEqual(predictions('Change the ', predictionTarget('Change the ', 11), [], ['Change the composer']), ['composer']);
+  assert.equal(predictionTarget('word `protected` ', 17), null);
+  assert.equal(predictionTarget('/compact ', 9), null);
+  assert.equal(preferences({ fallback: 'unknown', model: 'unknown' }).fallback, 'off');
+  assert.equal(preferences({}).prediction, 'pills');
+});
+
+test('both local models require a word boundary and drop numbers and echoed phrases', async t => {
+  t.mock.method(require('node:os'), 'freemem', () => 4 * 1024 ** 3);
+  const typing = new TypingAssist(), signal = new AbortController().signal;
+  t.mock.method(typing.model, 'isModelInstalled', () => true);
+  let output;
+  const drafts = ['Please group the projects ', 'Bitte gruppiere die Projekte '];
+  const complete = t.mock.method(typing.model, 'complete', async () => output);
+  for (const model of ['qwen3-0.6b', 'qwen3-1.7b']) {
+    const prefs = preferences({ model });
+    const suggest = draft => typing.complete(draft, predictionTarget(draft, draft.length), prefs, signal);
+    for (const rejected of ['ment', ' 2024 update', ' in 3 groups', ' please group the projects', ' by the layout of the settings panel', ' by project name by project name']) {
+      output = rejected;
+      assert.equal(await suggest(drafts[0]), '', rejected);
+    }
+    output = ' by type. Then sort them.';
+    assert.equal(await suggest(drafts[0]), 'by type.');
+    output = ' nach Thema und zeige sie an einer zentralen Stelle';
+    assert.equal(await suggest(drafts[1]), 'nach Thema und zeige sie an');
+    assert(complete.mock.calls.at(-1).arguments[0].endsWith(drafts[1].trimEnd()));
+    assert.equal(complete.mock.calls.at(-1).arguments[1].modelId, model);
+    output = 'oser';
+    assert.equal(await suggest('Please fix the comp'), 'composer');
+  }
+});
+
+test('draft completion keeps private project aliases and credentials out of cloud completion', async () => {
+  const { allowsRemoteTyping } = require('../lib/typing-assist');
+  assert.equal(allowsRemoteTyping({ id: 'one', root: 'C:/Work/Private' }, { never_send: ['c:\\work\\private'] }), false);
+  assert.equal(allowsRemoteTyping({ id: 'two', private: true }, { never_send: [] }), false);
+  assert.equal(allowsRemoteTyping({ id: '' }, { never_send: [] }), false);
+  assert.equal(allowsRemoteTyping({ id: 'public' }, { never_send: [] }), true);
+  const calls = [];
+  const remote = async (tier, payload) => { calls.push({ tier, payload }); return 'oser'; };
+  const typing = new TypingAssist(), target = { prefix: 'comp' }, controller = new AbortController();
+  const options = preferences({ fallback: 'groq' });
+  assert.equal(await typing.complete('Change comp', target, options, controller.signal), '');
+  assert.equal(await typing.complete('password=sensitive Change comp', target, options, controller.signal, remote), '');
+  assert.equal(calls.length, 0);
+  assert.equal(await typing.complete('Review `localSecret` and change comp', target, options, controller.signal, remote), 'composer');
+  assert.equal(calls[0].tier, 'groq');
+  assert(!calls[0].payload.messages[1].content.includes('localSecret'));
+
+});
+
+test('grammar uses the loopback server and filters invalid ranges', async t => {
+  const { TypingAssist } = require('../lib/typing-assist');
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    assert.equal(url, 'http://127.0.0.1:8081/v2/check');
+    assert.equal(opts.body.get('language'), 'de-DE');
+    assert.equal(opts.redirect, 'error');
+    return { ok: true, json: async () => ({ matches: [
+      { offset: 0, length: 3, message: 'Test', replacements: [{ value: 'Ich' }] },
+      { offset: 80, length: 3, message: 'Invalid' },
+    ] }) };
+  });
+  const typing = new TypingAssist();
+  assert.deepEqual(await typing.grammar('Ihc bin hier.', 'de-DE', new AbortController().signal), [
+    { start: 0, end: 3, grammar: 'Test', suggestions: ['Ich'] },
+  ]);
+});

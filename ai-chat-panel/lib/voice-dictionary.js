@@ -72,8 +72,8 @@ function migrate(data, projects) {
 
 function load(paths) {
   const file = paths.dictionaryFile;
-  let parsed;
-  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { version: VERSION, terms: [], ignored: [], pending: {}, scannedAt: {} }; } // a missing or half-written file never blocks dictation
+  let parsed, raw;
+  try { raw = fs.readFileSync(file, 'utf8'); parsed = JSON.parse(raw); } catch { return { version: VERSION, terms: [], ignored: [], pending: {}, scannedAt: {} }; } // a missing or half-written file never blocks dictation
   const seen = new Set();
   const terms = (Array.isArray(parsed?.terms) ? parsed.terms : []).map(clean)
     .filter((entry) => entry && !seen.has(scopeKey(entry.projectId, entry.term)) && seen.add(scopeKey(entry.projectId, entry.term)));
@@ -86,15 +86,45 @@ function load(paths) {
   if ((Number(parsed.version) || 1) < VERSION) {
     migrate(data, typeof paths.projects === 'function' ? safeProjects(paths.projects) : []);
     try { // keep the old file once, then write the new shape
-      const backup = `${file}.v1.bak`;
-      if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
-      save(file, data);
+      dictionaryWrite(paths, () => {
+        if (fs.readFileSync(file, 'utf8') !== raw) return;
+        const backup = `${file}.v1.bak`;
+        if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
+        save(file, data);
+      });
     } catch { /* read-only storage: the migrated words still work in memory */ }
   }
   return data;
 }
 
 const safeProjects = (list) => { try { return (list() || []).filter((project) => project?.id); } catch { return []; } };
+
+const heldWrites = new Set();
+const wait = new Int32Array(new SharedArrayBuffer(4));
+function dictionaryWrite(paths, operation) {
+  const file = paths.dictionaryFile;
+  if (heldWrites.has(file)) return operation();
+  const lock = `${file}.lock`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (let attempt = 0; ; attempt++) {
+    try { fs.mkdirSync(lock); break; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      // Writes finish synchronously. A lock this old comes from a stopped extension host.
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 30000) fs.rmdirSync(lock); }
+      catch (problem) { if (problem.code !== 'ENOENT') throw problem; }
+      if (attempt === 10) throw new Error('The dictionary is being saved in another window. Try again.');
+      Atomics.wait(wait, 0, 0, 8);
+    }
+  }
+  heldWrites.add(file);
+  try { return operation(); }
+  finally {
+    heldWrites.delete(file);
+    fs.rmdirSync(lock);
+  }
+}
+const serialized = fn => (paths, ...args) => dictionaryWrite(paths, () => fn(paths, ...args));
 
 function save(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -516,6 +546,6 @@ function usage(paths) {
 }
 
 module.exports = {
-  LIMITS, SOURCES, MAX_TERM_LENGTH, AUTO_SCAN_INTERVAL_MS, listTerms, listEnabledTerms, addTerm, recordCorrection, updateTerm, removeTerm, moveTerm, removeScanned, applyScan,
-  projectsNeedingScan, readOpenWhisprTerms, vocabulary, learnedAliases, promptTerms, whisperPrompt, mentionedTerms, recordUse, suggestions, acceptSuggestion, dismissSuggestion, score, usage,
+  LIMITS, SOURCES, MAX_TERM_LENGTH, AUTO_SCAN_INTERVAL_MS, listTerms, listEnabledTerms, addTerm: serialized(addTerm), recordCorrection: serialized(recordCorrection), updateTerm: serialized(updateTerm), removeTerm: serialized(removeTerm), moveTerm: serialized(moveTerm), removeScanned: serialized(removeScanned), applyScan: serialized(applyScan),
+  projectsNeedingScan, readOpenWhisprTerms, vocabulary, learnedAliases, promptTerms, whisperPrompt, mentionedTerms, recordUse: serialized(recordUse), suggestions, acceptSuggestion: serialized(acceptSuggestion), dismissSuggestion: serialized(dismissSuggestion), score, usage,
 };

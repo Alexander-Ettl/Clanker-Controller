@@ -536,6 +536,10 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Projects &amp; chats</span></div>
         <section class="cs-card">
           <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Show project folders</span><span class="cs-desc">Turn off for a flat sidebar list. Folders stay available in All projects.</span></div>
+            <button class="cs-switch" data-role="railProjectFolders" role="switch" aria-checked="true" aria-label="Show project folders in the sidebar" type="button"></button>
+          </div>
+          <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Projects in the sidebar</span><span class="cs-desc">Top-level projects and project folders shown in the rail. Pinned, current, and running items always stay visible.</span></div>
             <select class="cs-select" data-role="railProjects" aria-label="Projects in the sidebar"><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (default)</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="0">All</option></select>
           </div>
@@ -561,7 +565,7 @@
             <button type="button" class="cs-btn" data-role="openShortcuts">View shortcuts</button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Chat names</span><span class="cs-desc">If the agent has no title, the fallback uses Ollama when configured, or Groq when connected.</span></div>
+            <div class="cs-info"><span class="cs-title">Chat names</span><span class="cs-desc">If the agent has no title (or while prompts wait in the queue), the fallback uses Ollama when configured, or Groq when connected.</span></div>
             <div class="chat-names-picker pill-track" role="group" aria-label="Chat names">
               <button class="names-pill" data-names="agent" type="button" aria-pressed="false" title="Use the agent’s title or the first words">Agent</button>
               <button class="names-pill active" data-names="groq" type="button" aria-pressed="true" title="Use the configured text model if the agent has no title">Model fallback</button>
@@ -685,10 +689,21 @@
             ${ICON.chevron}
           </summary>
           <div class="cs-api-value-body">
-            <div class="cs-api-value-total" data-role="apiValueTotal">Loading estimate…</div>
-            <div class="cs-desc" data-role="apiValueRange"></div>
+            <div class="cs-api-value-grid">
+              <div class="cs-api-stat">
+                <span class="cs-api-stat-label">Subscription value</span>
+                <div class="cs-api-value-total" data-role="apiValueTotal">Loading estimate…</div>
+                <div class="cs-desc" data-role="apiValueRange"></div>
+              </div>
+              <div class="cs-api-stat is-paid" data-role="apiPaidStat">
+                <span class="cs-api-stat-label">Paid API keys</span>
+                <div class="cs-api-value-total is-paid" data-role="apiPaidTotal">$0</div>
+                <div class="cs-desc" data-role="apiPaidSub">No paid API key spend yet</div>
+                <div class="cs-apikey-bar cs-api-paid-bar" data-role="apiPaidBar" hidden><i></i></div>
+              </div>
+            </div>
             <div class="cs-desc" data-role="apiValueChat">Current chat ≈ $0</div>
-            <p class="cs-note">What this work would have cost at the providers' pay-per-token API prices. This is an estimate covered by your subscriptions, not a charge.</p>
+            <p class="cs-note">Subscription value is an estimate of what your flat-rate plans covered at API prices, not a charge. Paid API keys count token usage at Neon rates; Google’s bill is final.</p>
             <div class="cs-api-value-rows" data-role="apiValueRows"></div>
             <p class="cs-note" data-role="apiValueFoot"></p>
           </div>
@@ -809,10 +824,39 @@
       <div class="cs-pane-body">
       <div class="cs-grp">
         <section class="cs-card">
-          <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Dictation hotkey</span><span class="cs-desc" data-role="hotkeyDesc">Dictate from anywhere, without the mic button.</span></div>
-            <button class="cs-btn is-quiet" data-role="hotkeyClear" type="button" hidden>Clear</button>
-            <button class="cs-btn cs-keycap" data-role="hotkeyBtn" type="button">Set hotkey</button>
+          <div class="cs-row cs-row-wrap cs-hotkey-row">
+            <div class="cs-info">
+              <div class="cs-hotkey-head">
+                <span class="cs-title">Dictation hotkey</span>
+                <span class="cs-hotkey-layer" data-role="hotkeyLayer"></span>
+              </div>
+              <span class="cs-desc" data-role="hotkeyDesc">Dictate from anywhere, without the mic button.</span>
+            </div>
+            <div class="cs-ractions cs-hotkey-actions">
+              <button class="cs-btn cs-keycap" data-role="hotkeyBtn" type="button">Set hotkey</button>
+              <button class="cs-btn is-small" data-role="hotkeyTest" type="button">Test</button>
+              <button class="cs-btn is-quiet" data-role="hotkeyClear" type="button" hidden>Clear</button>
+            </div>
+          </div>
+          <div class="cs-hotkey-diag" data-role="hotkeyDiag">
+            <div class="cs-hotkey-status" data-role="hotkeyStatus" role="status" aria-live="polite" hidden></div>
+            <div class="cs-hotkey-probe" data-role="hotkeyProbe" hidden></div>
+            <div class="cs-hotkey-conflicts" data-role="hotkeyConflicts" hidden></div>
+            <div class="cs-hotkey-linux" data-role="hotkeyLinux" hidden>
+              <div class="cs-hotkey-linux-bar">
+                <span class="cs-hotkey-linux-text" data-role="hotkeyLinuxText"></span>
+                <div class="cs-ractions">
+                  <button class="cs-btn is-small is-primary" data-role="hotkeyPortalSetup" type="button" hidden>Set up global shortcut</button>
+                  <button class="cs-btn is-small" data-role="hotkeyPortalChange" type="button" hidden>Change…</button>
+                  <button class="cs-btn is-small" data-role="hotkeyCopyScript" type="button">Copy script path</button>
+                  <button class="cs-btn is-quiet" data-role="hotkeyEditorLink" type="button">Editor shortcut…</button>
+                </div>
+              </div>
+              <details class="cs-hotkey-steps" data-role="hotkeyLinuxSteps">
+                <summary>KDE / GNOME manual shortcut steps</summary>
+                <p class="cs-desc" data-role="hotkeyLinuxStepsText"></p>
+              </details>
+            </div>
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Hotkey behavior</span><span class="cs-desc" data-role="modeDesc"></span></div>
@@ -880,9 +924,29 @@
 
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Dictionary</span></div>
+        <section class="cs-card cs-typing" aria-label="Typing assistance">
+          <label class="cs-row"><span class="cs-info"><span class="cs-title">Spelling</span><span class="cs-desc">Check English and German locally. Downloads dictionaries on first use.</span></span><input type="checkbox" data-role="typingSpelling"></label>
+          <label class="cs-row"><span class="cs-info"><span class="cs-title">Typing suggestions</span><span class="cs-desc">Uses your project vocabulary and recent prompts. Tab accepts the first suggestion.</span></span>
+            <select class="cs-select" data-role="typingPrediction"><option value="pills">Pills</option><option value="ghost">Ghost text</option><option value="both">Both</option><option value="off">Off</option></select>
+          </label>
+          <label class="cs-row"><span class="cs-info"><span class="cs-title">Local phrase model</span><span class="cs-desc">Optional CPU model for longer suggestions.</span></span>
+            <select class="cs-select" data-role="typingModel"><option value="off">Off</option><option value="qwen3-0.6b">Qwen3 0.6B (recommended)</option><option value="qwen3-1.7b">Qwen3 1.7B</option></select>
+          </label>
+          <div class="cs-row" data-role="typingModelActions" hidden>
+            <span class="cs-info"><span class="cs-status" data-role="typingModelStatus" role="status"></span></span>
+            <button type="button" class="cs-btn is-small" data-role="typingInstall">Download</button>
+          </div>
+          <label class="cs-row"><span class="cs-info"><span class="cs-title">Cloud fallback</span><span class="cs-desc">Sends the draft ending when the local model yields no phrase. Private projects stay local.</span></span>
+            <select class="cs-select" data-role="typingFallback"><option value="off">Off</option><option value="groq">Groq</option><option value="cloudflare-chat">Workers AI</option></select>
+          </label>
+          <label class="cs-row"><span class="cs-info"><span class="cs-title">Grammar</span><span class="cs-desc">Checks completed sentences with your local LanguageTool server on port 8081.</span></span><input type="checkbox" data-role="typingGrammar"></label>
+          <label class="cs-row" data-role="typingLanguageRow" hidden><span class="cs-title">Grammar language</span>
+            <select class="cs-select" data-role="typingGrammarLanguage"><option value="auto">Detect automatically</option><option value="en-US">English</option><option value="de-DE">German</option></select>
+          </label>
+        </section>
         <section class="cs-card cs-dict" data-role="dictionary">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Dictionary</span><span class="cs-desc" data-role="dictDesc">Every project has its own words, plus a few shared ones.</span></div>
+            <div class="cs-info"><span class="cs-title">Dictionary</span><span class="cs-desc" data-role="dictDesc">Shared by dictation and typing. Add words for one project or for all projects.</span></div>
             <span class="cs-tag" data-role="dictTag">0 words</span>
           </div>
           <div class="cs-dict-tools">
@@ -1035,6 +1099,7 @@
         </div>
         <div class="cs-skill-list" data-role="skillList"></div>
       </section>
+      <section class="cs-skills cs-sv" data-role="skillViewer" aria-label="Skill files" hidden></section>
     </div>
     <div class="cs-pane" data-pane="models" role="tabpanel" hidden>
       <div class="cs-pane-head"><h3 class="cs-pane-title">Models</h3><p class="cs-pane-sub">Browse available models, manage favorites, and edit the shared system prompt.</p></div>
@@ -2073,8 +2138,136 @@
       if (!accountUi.has(agent)) accountUi.set(agent, { adding: false, renaming: null, draft: '', selectDraft: false, removeArmed: null, shown: 'default' });
       return accountUi.get(agent);
     };
+    // Gemini 4 Neon on the user's own Google AI Studio API keys: each key has its own cap per week (or month); the host
+    // picks the key with the most room left for every turn (lib/gemini-api-keys.js). A key is never shown again after adding.
+    const apiUi = { label: '', key: '', accountId: '', cap: null, error: '', focus: null };
+    let lastGeminiApi = null;
+    let lastApiValue = null;
+    const money = (n) => `$${n >= 100 ? Math.round(n) : (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+    function apiCreditPanel(api, profile = null) {
+      lastGeminiApi = api;
+      const send = (message) => vscode.postMessage({ type: 'geminiApiKey', ...message });
+      const box = document.createElement('div');
+      box.className = 'cs-apikeys';
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', 'Gemini API keys');
+      const period = api.period === 'month' ? 'month' : 'week';
+      const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      const head = document.createElement('label');
+      head.className = 'cs-apikeys-head';
+      head.innerHTML = '<input type="checkbox"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span><span class="cs-apikeys-sum"></span>';
+      const toggle = head.querySelector('input');
+      toggle.checked = api.enabled;
+      toggle.disabled = !api.keys.length;
+      toggle.addEventListener('change', () => send({ op: 'enable', on: toggle.checked }));
+      const chip = head.querySelector('.cs-apikeys-chip');
+      if (api.keys.length) {
+        const left = Number.isFinite(api.remainingUsd) ? api.remainingUsd : Math.max(0, (api.budgetUsd || 0) - (api.spentUsd || 0));
+        const ratio = api.budgetUsd > 0 ? api.spentUsd / api.budgetUsd : 1;
+        chip.hidden = false;
+        chip.className = `cs-apikeys-chip is-${left <= 0 ? 'capped' : ratio >= 0.7 ? 'warn' : 'ok'}`;
+        chip.textContent = left <= 0 ? 'Cap reached' : `${money(left)} left`;
+      }
+      head.querySelector('.cs-apikeys-sum').textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
+      box.append(head);
+      if (api.keys.length) {
+        const autoRow = document.createElement('label');
+        autoRow.className = `cs-apikeys-auto${api.enabled ? '' : ' is-disabled'}`;
+        autoRow.innerHTML = '<input type="checkbox"><span>Also use API keys for Auto, queued, and scheduled turns</span>';
+        const autoCheck = autoRow.querySelector('input');
+        autoCheck.checked = Boolean(api.allowAutomation);
+        autoCheck.disabled = !api.enabled;
+        autoCheck.addEventListener('change', () => send({ op: 'allowAutomation', on: autoCheck.checked }));
+        box.append(autoRow);
+      }
+      const accounts = Array.isArray(profile?.accounts) ? profile.accounts : [];
+      const acctLabel = (id) => accounts.find((a) => a.id === id)?.label || '';
+      for (const key of api.keys) {
+        const row = document.createElement('div');
+        row.className = `cs-apikey is-${key.state}`;
+        const pct = Math.min(100, Math.round(key.spentUsd / key.capUsd * 100));
+        row.innerHTML = '<span class="cs-apikey-name"></span><span class="cs-apikey-hint"></span><span class="cs-apikey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="cs-apikey-spent"></span>';
+        const linkedName = key.accountId ? acctLabel(key.accountId) : '';
+        row.querySelector('.cs-apikey-name').textContent = linkedName ? `${key.label} · ${linkedName}` : key.label;
+        row.querySelector('.cs-apikey-hint').textContent = key.hint ? `…${key.hint}` : '';
+        const bar = row.querySelector('.cs-apikey-bar');
+        bar.setAttribute('aria-valuenow', String(pct));
+        bar.setAttribute('aria-label', `${key.label}: ${pct}% of cap used`);
+        bar.firstElementChild.style.width = `${pct}%`;
+        row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.estimated ? ' · est.' : ''}`;
+        // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
+        const trash = document.createElement('button');
+        trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
+        trash.title = `Remove ${key.label}`; trash.setAttribute('aria-label', `Remove ${key.label}`);
+        trash.addEventListener('click', () => {
+          if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
+          trash.dataset.armed = '1'; trash.title = 'Click again to remove';
+          setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${key.label}`; }, 4000);
+        });
+        row.append(trash);
+        box.append(row);
+      }
+      const form = document.createElement('form');
+      form.className = 'cs-account-form cs-apikeys-add';
+      form.innerHTML = '<input class="cs-field" data-field="label" type="text" maxlength="40" placeholder="Name" aria-label="Key name" autocomplete="off"><input class="cs-field" data-field="key" type="password" placeholder="AIza… API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
+      if (accounts.length) {
+        const acctSelect = document.createElement('select');
+        acctSelect.className = 'cs-field cs-apikeys-acct';
+        acctSelect.setAttribute('aria-label', 'Linked Google account');
+        const noneOpt = document.createElement('option');
+        noneOpt.value = ''; noneOpt.textContent = 'Any account';
+        acctSelect.append(noneOpt);
+        for (const acc of accounts) {
+          const opt = document.createElement('option');
+          opt.value = acc.id; opt.textContent = acc.label;
+          acctSelect.append(opt);
+        }
+        acctSelect.value = apiUi.accountId || profile?.active || '';
+        acctSelect.addEventListener('change', () => { apiUi.accountId = acctSelect.value; });
+        form.insertBefore(acctSelect, form.lastElementChild);
+      }
+      for (const input of form.querySelectorAll('input')) {
+        const name = input.dataset.field;
+        input.value = apiUi[name];
+        input.addEventListener('input', () => { apiUi[name] = input.value; apiUi.error = ''; });
+        input.addEventListener('focus', () => { apiUi.focus = name; });
+        input.addEventListener('blur', () => { if (apiUi.focus === name) apiUi.focus = null; });
+      }
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!apiUi.key.trim()) return;
+        const accountId = form.querySelector('.cs-apikeys-acct')?.value || '';
+        send({ op: 'add', label: apiUi.label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
+        apiUi.key = ''; apiUi.label = ''; apiUi.focus = null;
+        for (const input of form.querySelectorAll('input')) input.value = '';
+      });
+      box.append(form);
+      const error = document.createElement('p');
+      error.className = 'cs-account-notice'; error.setAttribute('role', 'alert');
+      error.textContent = apiUi.error;
+      error.hidden = !apiUi.error;
+      box.append(error);
+      const limits = document.createElement('div');
+      limits.className = 'cs-apikeys-limits';
+      limits.innerHTML = '<label>Cap per key $<input class="cs-field" type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><label>per <select class="cs-field" aria-label="Cap period"><option value="week">week (resets Monday)</option><option value="month">month</option></select></label>';
+      const cap = limits.querySelector('input');
+      cap.value = apiUi.cap ?? api.capUsd;
+      cap.addEventListener('input', () => { apiUi.cap = cap.value; });
+      cap.addEventListener('change', () => { apiUi.cap = null; send({ op: 'cap', usd: cap.value }); });
+      const select = limits.querySelector('select');
+      select.value = period;
+      select.addEventListener('change', () => send({ op: 'period', period: select.value }));
+      box.append(limits);
+      const note = document.createElement('p');
+      note.className = 'cs-provider-note';
+      note.textContent = 'Keys stay in your system keychain. By default, keys pay only when you pick Gemini 4 Neon and send manually; running turns stop when live usage reaches the key cap and ask before using your subscription.';
+      box.append(note);
+      if (lastApiValue) apiValue(lastApiValue);
+      return box;
+    }
+
     // One pill per account. Rename, Sign out / Sign in and Remove act on the chosen one; right-click any pill for the same on it.
-    function accountStrip(agent, { active, accounts, notice = '' }, connection = {}) {
+    function accountStrip(agent, { active, accounts, notice = '' }, connection = {}, geminiApi = null) {
       const ui = uiFor(agent);
       if (ui.shown !== active) { ui.removeArmed = null; ui.renaming = null; ui.shown = active; }
       const signedIn = ['connected', 'ready'].includes(connection.auth);
@@ -2142,10 +2335,25 @@
           button.title = [who, twins.length ? `Same account as ${twins.map(peer => peer.label).join(', ')}` : '',
             button.title, 'Right-click for more.'].filter(Boolean).join('\n');
           if (twins.length) button.classList.add('is-duplicate');
+          if (agent === 'gemini' && geminiApi?.enabled && geminiApi.byAccount?.[account.id]) {
+            const credit = geminiApi.byAccount[account.id];
+            const chip = document.createElement('span');
+            chip.className = `cs-pill-credit is-${credit.state}`;
+            chip.textContent = credit.state === 'capped' ? 'capped' : money(credit.remainingUsd);
+            chip.setAttribute('aria-label', `Clanker API key cap remaining: ${credit.state === 'capped' ? 'capped' : money(credit.remainingUsd)}`);
+            button.append(chip);
+          }
           button.addEventListener('click', () => { ui.removeArmed = null; if (account.id !== active) { active = account.id; ui.shown = active; draw(); send({ op: 'use', id: account.id }); } });
           button.addEventListener('dblclick', () => rename(account));
           button.addEventListener('contextmenu', (event) => menu(account, event));
           strip.append(button);
+        }
+        if (agent === 'gemini' && geminiApi?.enabled && geminiApi.keys?.some((k) => !k.accountId)) {
+          const unlinked = Number(geminiApi.unlinkedRemainingUsd || 0);
+          const poolChip = pill(`API ${unlinked <= 0 ? 'capped' : `${money(unlinked)} left`}`, `cs-company cs-pill-pool-credit is-${unlinked <= 0 ? 'capped' : 'ok'}`);
+          poolChip.title = 'Remaining cap across unlinked Gemini API keys';
+          poolChip.addEventListener('click', () => strip.parentElement?.querySelector('.cs-apikeys')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }));
+          strip.append(poolChip);
         }
         if (ui.adding) strip.append(nameForm('Add & sign in', (label) => send({ op: 'add', label })));
         else if (!ui.renaming) {
@@ -2235,12 +2443,13 @@
         : connection?.usagePending ? ['busy', 'Loading usage…']
         : unavailable ? ['warn', 'Not available']
         : !connected ? ['warn', details.tag]
-          : updating ? ['warn', 'Updating…']
-            : info.outdated ? ['warn', 'Update available']
-              : pinged && cli.version === null && !version ? ['warn', 'Version check failed']
-                : !version ? [status.checking ? '' : 'warn', status.checking ? 'Checking…' : 'Version unknown']
-                  : status.checking ? ['', 'Checking for updates…']
-                    : info.latest ? ['ok', 'Up to date'] : ['', 'Update check unavailable'];
+          : updating || (appUpdating && !appUpdating.queued) ? ['warn', 'Updating…']
+            : appUpdating?.queued ? ['warn', 'Queued…']
+              : info.outdated || app?.outdated ? ['warn', 'Update available']
+                : pinged && cli.version === null && !version ? ['warn', 'Version check failed']
+                  : !version ? [status.checking ? '' : 'warn', status.checking ? 'Checking…' : 'Version unknown']
+                    : status.checking ? ['', 'Checking for updates…']
+                      : info.latest ? ['ok', 'Up to date'] : ['', 'Update check unavailable'];
 
       const permission = REGISTRY.find((provider) => provider.id === agent)?.headlessApprovals === false && currentPermMode !== 'fullAccess' ? 'Restricted (no prompts)'
         : currentPermMode === 'fullAccess' ? 'Full Access' : currentPermMode === 'auto' ? 'Auto' : 'Ask';
@@ -2278,7 +2487,7 @@
       else if (connection && !connected && !connection.login) pill(ICON.plug, details.action, true, () => vscode.postMessage({ type: 'connectCli', agent }));
       else if (cli.path && (info.outdated || updating) && !(viaApp && (app.outdated || appUpdating))) pill(ICON.up, updating ? 'Updating…' : info.latest, !updating, () => vscode.postMessage({ type: 'updateCli', agent }), Boolean(updating));
       if (app && !unavailable && (app.outdated || appUpdating)) {
-        pill(ICON.up, appUpdating ? `Updating ${app.name}…` : `${app.name} ${app.latest}`, !appUpdating, () => vscode.postMessage({ type: 'updateApp', agent }), Boolean(appUpdating));
+        pill(ICON.up, appUpdating?.queued ? 'Queued…' : appUpdating ? `Updating ${app.name}…` : `${app.name} ${app.latest}`, !appUpdating, () => vscode.postMessage({ type: 'updateApp', agent }), Boolean(appUpdating));
         actions.lastElementChild.title = `${app.name} ${app.version} → ${app.latest}. Asks for your system password; ${app.name} must be restarted afterwards.`;
       }
       if (connection?.enabled) {
@@ -2310,7 +2519,19 @@
         progress.innerHTML = '<div class="cs-progress-track"><i class="cs-progress-bar"></i></div><span class="cs-progress-time"></span><span class="cs-progress-line"></span>';
         progress.dataset.startedAt = appUpdating.startedAt;
         progress.dataset.estimateMs = appUpdating.estimateMs;
-        progress.querySelector('.cs-progress-bar').style.animation = `cs-progress ${appUpdating.estimateMs}ms cubic-bezier(0.1, 0.6, 0.3, 1) ${-(Date.now() - appUpdating.startedAt)}ms forwards`;
+        const bar = progress.querySelector('.cs-progress-bar');
+        if (appUpdating.queued) {
+          progress.dataset.queued = '1';
+          bar.style.animation = 'none';
+          bar.style.transform = 'scaleX(0)';
+        } else if (typeof appUpdating.progress === 'number') {
+          const clamped = Math.max(0, Math.min(1, appUpdating.progress));
+          progress.dataset.pct = String(Math.round(clamped * 100));
+          bar.style.animation = 'none';
+          bar.style.transform = `scaleX(${clamped.toFixed(3)})`;
+        } else {
+          bar.style.animation = `cs-progress ${appUpdating.estimateMs}ms cubic-bezier(0.1, 0.6, 0.3, 1) ${-(Date.now() - appUpdating.startedAt)}ms forwards`;
+        }
         progress.querySelector('.cs-progress-line').textContent = appUpdating.line || `Waiting for the system password for ${app?.name || 'the app'}…`;
         card.append(progress);
       } else if (appNote && (!appNote.ok || Date.now() - appNote.completedAt < 15000)) {
@@ -2333,7 +2554,8 @@
         hint.textContent = details.description;
         card.append(hint);
       }
-      if (connection?.enabled && connections.profiles?.[agent]) card.append(accountStrip(agent, connections.profiles[agent], connection));
+      if (connection?.enabled && connections.profiles?.[agent]) card.append(accountStrip(agent, connections.profiles[agent], connection, agent === 'gemini' ? connections.geminiApi : null));
+      if (agent === 'gemini' && connection?.enabled && connections.geminiApi) card.append(apiCreditPanel(connections.geminiApi, connections.profiles?.gemini));
       if (confirming === agent) removePanel(card, agent);
       return card;
     }
@@ -2596,11 +2818,26 @@
       const nodes = $('providers').querySelectorAll('.cs-progress');
       if (!nodes.length) { syncUpdateTimesTick(false); return; }
       for (const progress of nodes) {
+        if (progress.dataset.queued === '1') {
+          progress.querySelector('.cs-progress-time').textContent = 'Queued';
+          continue;
+        }
         const elapsed = Math.max(0, Date.now() - Number(progress.dataset.startedAt));
-        const estimate = Number(progress.dataset.estimateMs);
         const seconds = Math.floor(elapsed / 1000);
-        progress.querySelector('.cs-progress-time').textContent = `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed · ${elapsed < estimate ? `about ${Math.ceil((estimate - elapsed) / 1000)}s remaining` : 'finishing…'} (estimate)`;
+        const elapsedText = `${Math.floor(seconds / 60)}m ${seconds % 60}s elapsed`;
+        if (progress.dataset.pct !== undefined) {
+          progress.querySelector('.cs-progress-time').textContent = `${elapsedText} · ${progress.dataset.pct}%`;
+          continue;
+        }
+        const estimate = Number(progress.dataset.estimateMs);
+        progress.querySelector('.cs-progress-time').textContent = `${elapsedText} · ${elapsed < estimate ? `about ${Math.ceil((estimate - elapsed) / 1000)}s remaining` : 'finishing…'} (estimate)`;
       }
+    }
+
+    function syncCheckButton() {
+      const busy = Boolean(connections?.checking || status.checking);
+      $('checkCliConnections').disabled = busy;
+      $('checkCliConnections').querySelector('span').textContent = busy ? 'Checking…' : 'Check';
     }
 
     let updateNoteTimer;
@@ -2621,6 +2858,7 @@
       cliHeading.querySelector('.cs-desc').textContent = active
         ? `${active} update${active === 1 ? '' : 's'} in progress.`
         : due ? `${due} update${due === 1 ? '' : 's'} available. Update all with one click.` : 'Removing one only disconnects it from Clanker.';
+      syncCheckButton();
       renderProviders();
       renderUpdateTimes();
       renderPrompts();
@@ -2634,13 +2872,14 @@
 
     function cliConnections(next) {
       connections = next;
-      $('checkCliConnections').disabled = next.checking;
-      $('checkCliConnections').querySelector('span').textContent = next.checking ? 'Checking…' : 'Check';
+      syncCheckButton();
       $('connectAllClis').disabled = next.checking;
       const readyCount = PROVIDERS.filter((agent) => next.providers?.[agent]?.enabled && connectionDetails(next.providers[agent]).ready).length;
       setTabMeta('tabMetaAccounts', readyCount ? `${readyCount} CLI${readyCount === 1 ? '' : 's'}` : '');
       renderProviders();
+      if (apiUi.focus) requestAnimationFrame(() => { const input = $('providers').querySelector(`.cs-apikeys-add [data-field="${apiUi.focus}"]`); if (input && document.activeElement !== input) input.focus({ preventScroll: true }); });
     }
+    function geminiApiKeyError(text) { apiUi.error = text || ''; renderProviders(); }
     $('connectAllClis').addEventListener('click', () => vscode.postMessage({ type: 'connectAllClis' }));
     $('checkCliConnections').addEventListener('click', () => vscode.postMessage({ type: 'checkCliConnections' }));
 
@@ -2704,6 +2943,7 @@
       $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
       renderSystemPrompt(services.systemPrompt);
       syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
+      $('railProjectFolders').setAttribute('aria-checked', String((services.rail ?? window.RAIL_LIMITS)?.projectFolders !== false));
       if (services.rail) for (const [key, value] of [['railProjects', services.rail.projects], ['railChats', services.rail.chats]]) setRailSelect($(key), value);
       renderWarmup(services.sessionWarmup);
       renderCloudWarmup(services.cloudWarmup);
@@ -2913,6 +3153,11 @@
     });
     vscode.postMessage({ type: 'requestResets' });
     for (const key of ['railProjects', 'railChats']) $(key).addEventListener('change', () => vscode.postMessage({ type: 'setRailLimit', key, value: Number($(key).value) }));
+    $('railProjectFolders').addEventListener('click', () => {
+      const enabled = $('railProjectFolders').getAttribute('aria-checked') !== 'true';
+      $('railProjectFolders').setAttribute('aria-checked', String(enabled));
+      vscode.postMessage({ type: 'setRailProjectFolders', enabled });
+    });
     const DETAIL_DESC = {
       1: 'Level 1 (Minimal) — answers, current Update Steps progress, media, and approvals only.',
       2: 'Level 2 (Clean) — + Update Steps checklists, the latest thought once it is newer than the last steps update, and collapsed step summaries.',
@@ -3132,10 +3377,12 @@
         : groq.source === 'env' ? `Connected with ${groq.masked}, from voice-router/.env. Paste a key below to use your own account instead.`
           : `Connected with ${groq.masked}.`;
       $('groqRemove').hidden = groq.source !== 'account';
-      const kinds = [['chat', 'Background tasks'], ['transcription', 'Transcription']].filter(([kind]) => groq.limits[kind]);
-      $('usageDesc').textContent = `${groq.today.calls} request${groq.today.calls === 1 ? '' : 's'} from here today (UTC)${kinds.length ? '' : '. Press Check now to see the daily limit.'}`;
+      const limits = groq.limits || {};
+      const todayCalls = groq.today?.calls || 0;
+      const kinds = [['chat', 'Background tasks'], ['transcription', 'Transcription']].filter(([kind]) => limits[kind]);
+      $('usageDesc').textContent = `${todayCalls} request${todayCalls === 1 ? '' : 's'} from here today (UTC)${kinds.length ? '' : '. Press Check now to see the daily limit.'}`;
       $('usageList').replaceChildren(...kinds.map(([kind, label]) => {
-        const seen = groq.limits[kind];
+        const seen = limits[kind];
         const used = Math.max(0, seen.limit - seen.remaining);
         const row = document.createElement('div');
         row.className = 'cs-usage-row';
@@ -3279,19 +3526,214 @@
       }
     }
 
+    let hotkeyCaptureMsg = null; // { ok, message, altGr }
+    let hotkeyConflictsState = null;
+    let conflictsExpanded = false;
+    let probeState = null; // { active, deadline, timer, hits: Map<source, { down, up, at }>, sawKey: boolean, error: '' }
+
+    function clearProbeUi({ notifyHost = false } = {}) {
+      if (probeState?.timer) clearInterval(probeState.timer);
+      const wasActive = Boolean(probeState?.active);
+      probeState = null;
+      if (notifyHost && wasActive) vscode.postMessage({ type: 'hotkeyProbeStop' });
+      renderVoice();
+    }
+
+    function renderHotkeyConflicts() {
+      const box = $('hotkeyConflicts');
+      const data = hotkeyConflictsState || voiceState?.conflicts;
+      if (!box) return;
+      const list = Array.isArray(data?.conflicts) ? data.conflicts : [];
+      const unchecked = Array.isArray(data?.uncheckedSources) ? data.uncheckedSources : [];
+      if (!list.length && !unchecked.length) { box.hidden = true; box.replaceChildren(); return; }
+      box.hidden = false;
+      const shown = conflictsExpanded ? list : list.slice(0, 3);
+      const rows = shown.map((item) => {
+        const row = document.createElement('div');
+        row.className = `cs-conflict-row is-${item.severity || 'info'}`;
+        const mark = document.createElement('span');
+        mark.className = 'cs-conflict-icon';
+        mark.textContent = item.severity === 'warn' ? '▲' : 'ⓘ';
+        mark.setAttribute('aria-hidden', 'true');
+        const main = document.createElement('span');
+        main.className = 'cs-conflict-main';
+        const label = document.createElement('strong');
+        label.textContent = item.label;
+        const scope = document.createElement('span');
+        scope.className = 'cs-conflict-scope';
+        scope.textContent = item.scope ? ` · ${item.scope}` : '';
+        main.append(label, scope);
+        const tag = document.createElement('span');
+        tag.className = 'cs-conflict-src';
+        tag.textContent = item.source || '';
+        row.append(mark, main, tag);
+        return row;
+      });
+      if (list.length > 3) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'cs-btn is-quiet cs-conflict-more';
+        more.textContent = conflictsExpanded ? 'Show fewer' : `Show ${list.length - 3} more`;
+        more.addEventListener('click', () => { conflictsExpanded = !conflictsExpanded; renderHotkeyConflicts(); });
+        rows.push(more);
+      }
+      if (unchecked.length) {
+        const foot = document.createElement('span');
+        foot.className = 'cs-conflict-note';
+        foot.textContent = unchecked.join(' ');
+        rows.push(foot);
+      }
+      box.replaceChildren(...rows);
+    }
+
+    function renderProbeUi() {
+      const box = $('hotkeyProbe');
+      const testBtn = $('hotkeyTest');
+      if (!box || !testBtn) return;
+      if (!probeState) {
+        testBtn.textContent = 'Test';
+        testBtn.classList.remove('is-active');
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+      }
+      const left = Math.max(0, Math.ceil((probeState.deadline - Date.now()) / 1000));
+      testBtn.textContent = probeState.active ? `Stop (${left}s)` : 'Test again';
+      testBtn.classList.toggle('is-active', Boolean(probeState.active));
+      box.hidden = false;
+      const parts = [];
+      if (probeState.error) {
+        const err = document.createElement('span');
+        err.className = 'cs-probe-chip is-warn';
+        err.textContent = probeState.error;
+        parts.push(err);
+      } else if (probeState.hits.size) {
+        const labels = { editor: 'In editor', windows: 'Windows global', portal: 'Desktop portal', socket: 'Desktop script' };
+        for (const [src, info] of probeState.hits) {
+          const chip = document.createElement('span');
+          chip.className = 'cs-probe-chip is-ok';
+          const holdText = info.up ? ' (hold works)' : '';
+          chip.textContent = `${labels[src] || src} ✓${holdText}`;
+          parts.push(chip);
+        }
+      } else if (probeState.active) {
+        const wait = document.createElement('span');
+        wait.className = 'cs-probe-prompt';
+        wait.textContent = 'Press your dictation hotkey now (microphone stays off during test)…';
+        parts.push(wait);
+      } else {
+        const none = document.createElement('span');
+        none.className = 'cs-probe-chip is-warn';
+        if (probeState.sawKey && voiceState?.layers?.editor && !voiceState.layers.editor.enabled) {
+          none.textContent = 'Key reached window, but built-in editor shortcuts are off.';
+          const enableBtn = document.createElement('button');
+          enableBtn.type = 'button';
+          enableBtn.className = 'cs-btn is-small is-primary';
+          enableBtn.textContent = 'Turn on';
+          enableBtn.addEventListener('click', () => vscode.postMessage({ type: 'enableEditorShortcuts' }));
+          parts.push(none, enableBtn);
+        } else {
+          none.textContent = 'No hotkey received. Check your desktop or editor shortcut binding.';
+          parts.push(none);
+        }
+      }
+      box.replaceChildren(...parts);
+    }
+
     function renderVoice() {
       const state = voiceState;
       if (!state) return;
-      hotkeyBtn.hidden = !state.supported;
-      hotkeyBtn.textContent = capturing ? 'Press keys…' : state.hotkey || 'Set hotkey';
-      $('hotkeyClear').hidden = !state.supported || !state.hotkey || capturing;
+      const platform = state.platform || (state.supported ? 'win32' : 'linux');
+      const layers = state.layers || {};
+      const portal = layers.portal || {};
+      const portalActive = portal.state === 'active';
+      const isLinux = platform === 'linux';
+      const isWin = platform === 'win32';
+
+      hotkeyBtn.hidden = false;
+      hotkeyBtn.textContent = capturing ? 'Press keys…' : (portalActive && portal.trigger ? portal.trigger : state.hotkey || 'Set hotkey');
+      $('hotkeyClear').hidden = !state.hotkey || capturing;
+
+      // Layer badge
+      const layerEl = $('hotkeyLayer');
+      if (layerEl) {
+        const layerLabel = isWin ? (state.hotkeyActive ? 'Windows global' : 'Windows')
+          : isLinux ? (portalActive ? 'Global · desktop portal' : layers.socket?.listening ? 'In-editor + KDE/GNOME script' : 'In-editor only')
+            : 'In-editor';
+        layerEl.textContent = layerLabel;
+        layerEl.className = `cs-hotkey-layer${(isWin && state.hotkeyActive) || portalActive ? ' is-global' : ''}`;
+      }
+
       $('hotkeyDesc').textContent = capturing ? HOTKEY_HINT
-        : !state.supported ? 'Linux desktops do not let apps listen globally. Bind a desktop shortcut to ~/.clanker/clanker-dictate (KDE: System Settings > Keyboard > Shortcuts > Add New > Command), or bind “Clanker Controller: Dictate” in VS Code Keyboard Shortcuts for use inside the editor.'
-          : !state.hotkey ? 'Start and stop dictation from anywhere, without the mic button.'
-            : state.hotkeyActive ? 'Works in any app. Pick keys the app in front does not use.'
-              : 'Saved, but not listening. Reload the window to retry.';
-      for (const pill of modePills) pill.classList.toggle('active', pill.dataset.mode === state.mode);
-      $('modeDesc').textContent = MODE_TEXT[state.mode];
+        : isWin ? (!state.hotkey ? 'Start and stop dictation from anywhere, without the mic button.'
+          : state.hotkeyActive ? 'Works in any app. Pick keys the app in front does not use.'
+            : 'Saved, but not listening. Reload the window to retry.')
+          : isLinux ? (portalActive
+            ? `Works with VS Code unfocused via desktop portal${portal.trigger ? ` (${portal.trigger})` : ''}.`
+            : 'Press any key to check conflicts and suggest a global portal trigger, or bind ~/.clanker/clanker-dictate.')
+            : 'Bind “Clanker Controller: Dictate” in Keyboard Shortcuts to dictate inside the editor.';
+
+      // Status line (usability / capture feedback)
+      const statusEl = $('hotkeyStatus');
+      if (statusEl) {
+        if (hotkeyCaptureMsg) {
+          statusEl.hidden = false;
+          statusEl.className = `cs-hotkey-status is-${hotkeyCaptureMsg.ok ? (hotkeyCaptureMsg.altGr ? 'warn' : 'ok') : 'error'}`;
+          statusEl.textContent = hotkeyCaptureMsg.ok
+            ? (hotkeyCaptureMsg.altGr ? `● Usable · Note: Ctrl+Alt combinations can type AltGr characters on some layouts.` : `● Usable`)
+            : `✕ ${hotkeyCaptureMsg.message}`;
+        } else if (state.hotkey) {
+          const warnCount = (hotkeyConflictsState || state.conflicts)?.conflicts?.filter((c) => c.severity === 'warn').length || 0;
+          statusEl.hidden = false;
+          statusEl.className = `cs-hotkey-status is-${warnCount ? 'warn' : 'ok'}`;
+          statusEl.textContent = warnCount
+            ? `▲ ${warnCount} conflict warning${warnCount === 1 ? '' : 's'} below (warns only, does not block)`
+            : '● Usable · no conflicts detected';
+        } else {
+          statusEl.hidden = true;
+          statusEl.textContent = '';
+        }
+      }
+
+      // Linux portal + script fallback controls
+      const linuxBox = $('hotkeyLinux');
+      if (linuxBox) {
+        linuxBox.hidden = !isLinux;
+        if (isLinux) {
+          const scriptPath = layers.socket?.scriptPath || '~/.clanker/clanker-dictate';
+          const portalReasons = {
+            cancelled: 'You declined the desktop shortcut dialog. Click below to try again, or use the script fallback.',
+            'no-interface': 'This desktop does not expose the GlobalShortcuts portal. Bind a shortcut to the script instead.',
+            'no-portal': 'No desktop portal found. Bind a shortcut to the script instead.',
+            'python-gi-missing': 'python3-gi is missing for the portal helper. Bind a shortcut to the script instead.',
+            'desktop-entry-missing': 'The desktop did not accept Clanker’s app ID. Click Set up to rewrite the desktop entry.',
+            'app-id-rejected': 'The desktop rejected the portal app ID. Use the script shortcut below.',
+            unbound: 'Portal connected, but no key is assigned yet.',
+          };
+          $('hotkeyLinuxText').textContent = portalActive
+            ? `Desktop portal active (${portal.trigger || 'bound'}).${portal.release === 'seen' ? ' Hold to talk supported.' : ''}`
+            : portal.state === 'binding' ? 'Waiting for desktop shortcut dialog…'
+              : portalReasons[portal.reason] || `Global shortcut on Wayland: set up the desktop portal, or bind a KDE/GNOME shortcut to ${scriptPath}.`;
+          $('hotkeyPortalSetup').hidden = portalActive || portal.reason === 'no-interface' || portal.reason === 'no-portal' || portal.reason === 'python-gi-missing';
+          $('hotkeyPortalSetup').textContent = portal.reason === 'cancelled' ? 'Ask desktop again' : 'Set up global shortcut';
+          $('hotkeyPortalChange').hidden = !(portalActive || portal.state === 'unbound') || !(portal.portalVersion >= 2);
+          $('hotkeyLinuxSteps').hidden = portalActive;
+          $('hotkeyLinuxStepsText').textContent = `KDE Plasma: System Settings → Keyboard → Shortcuts → Add New → Command → ${scriptPath}. GNOME: Settings → Keyboard → Custom Shortcuts → Command: ${scriptPath}.`;
+        }
+      }
+
+      // Hold mode availability
+      const holdSupported = isWin || (portalActive && portal.release === 'seen');
+      for (const pill of modePills) {
+        pill.classList.toggle('active', pill.dataset.mode === state.mode);
+        if (pill.dataset.mode === 'hold') pill.disabled = !holdSupported;
+      }
+      $('modeDesc').textContent = state.mode === 'hold' && !holdSupported
+        ? 'Hold needs Windows global key or a Linux portal reporting key release; using press to talk.'
+        : MODE_TEXT[state.mode];
+
+      renderHotkeyConflicts();
+      renderProbeUi();
       $('voiceSounds').setAttribute('aria-checked', String(state.sounds));
       $('voicePauseMedia').setAttribute('aria-checked', String(state.pauseMedia !== false));
       renderMics();
@@ -3306,24 +3748,84 @@
       renderVoice();
     }
     // Captured before anything else hears the keys (the popup's own Esc included), while the button is listening.
+    // In Test mode, observe WITHOUT preventDefault so VS Code's own keybinding can fire!
     window.addEventListener('keydown', (event) => {
+      if (probeState?.active && !capturing) {
+        if (event.key === 'Escape') { clearProbeUi({ notifyHost: true }); return; }
+        probeState.sawKey = true;
+        return;
+      }
       if (!capturing) return;
+      if (event.repeat || event.isComposing) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key === 'Escape') { stopCapture(); return; }
-      if (event.key === 'Backspace' || event.key === 'Delete') { vscode.postMessage({ type: 'setVoiceHotkey', hotkey: '' }); stopCapture(); return; }
-      const combo = window.voiceHotkey.fromKeyEvent(event);
-      if (combo) { vscode.postMessage({ type: 'setVoiceHotkey', hotkey: combo }); stopCapture(); }
-      else if (!/^(Control|Alt|Shift|Meta|OS)/.test(event.code)) $('hotkeyDesc').textContent = 'Add Ctrl, Alt or Win (an F key works alone).';
+      if (event.key === 'Escape') { hotkeyCaptureMsg = null; stopCapture(); return; }
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        hotkeyCaptureMsg = null;
+        hotkeyConflictsState = null;
+        vscode.postMessage({ type: 'setVoiceHotkey', hotkey: '' });
+        stopCapture();
+        return;
+      }
+      const res = window.voiceHotkey.classify ? window.voiceHotkey.classify(event) : { ok: Boolean(window.voiceHotkey.fromKeyEvent(event)), combo: window.voiceHotkey.fromKeyEvent(event), message: 'Add Ctrl, Alt or Win (an F key works alone).' };
+      if (res.reason === 'modifier-only') {
+        hotkeyBtn.textContent = `${res.mods.join(' + ')} + …`;
+        return;
+      }
+      hotkeyCaptureMsg = res;
+      if (res.ok && res.combo) {
+        conflictsExpanded = false;
+        vscode.postMessage({ type: 'setVoiceHotkey', hotkey: res.combo });
+        vscode.postMessage({ type: 'checkHotkeyConflicts', hotkey: res.combo });
+        stopCapture();
+      } else {
+        renderVoice();
+      }
     }, true);
     hotkeyBtn.addEventListener('click', () => {
       if (Date.now() - captureEndedAt < 400) return; // the key that ended the capture, released on the button
+      if (probeState?.active) clearProbeUi({ notifyHost: true });
       capturing = !capturing;
+      hotkeyCaptureMsg = null;
       hotkeyBtn.classList.toggle('is-listening', capturing);
       renderVoice();
     });
     hotkeyBtn.addEventListener('blur', () => { if (capturing) stopCapture(); });
-    $('hotkeyClear').addEventListener('click', () => vscode.postMessage({ type: 'setVoiceHotkey', hotkey: '' }));
+    $('hotkeyClear').addEventListener('click', () => { hotkeyCaptureMsg = null; hotkeyConflictsState = null; vscode.postMessage({ type: 'setVoiceHotkey', hotkey: '' }); });
+    $('hotkeyTest')?.addEventListener('click', () => {
+      if (probeState?.active) { clearProbeUi({ notifyHost: true }); return; }
+      if (capturing) stopCapture();
+      probeState = {
+        active: true,
+        deadline: Date.now() + 15000,
+        hits: new Map(),
+        sawKey: false,
+        error: '',
+        timer: setInterval(() => {
+          if (!probeState) return;
+          if (Date.now() >= probeState.deadline) {
+            clearInterval(probeState.timer);
+            probeState.timer = null;
+            probeState.active = false;
+          }
+          renderProbeUi();
+        }, 500),
+      };
+      vscode.postMessage({ type: 'hotkeyProbeStart' });
+      renderProbeUi();
+    });
+    $('hotkeyPortalSetup')?.addEventListener('click', () => vscode.postMessage({ type: 'setupLinuxPortal', hotkey: voiceState?.hotkey || '', configure: false }));
+    $('hotkeyPortalChange')?.addEventListener('click', () => vscode.postMessage({ type: 'setupLinuxPortal', hotkey: voiceState?.hotkey || '', configure: true }));
+    $('hotkeyCopyScript')?.addEventListener('click', () => {
+      const p = voiceState?.layers?.socket?.scriptPath || '~/.clanker/clanker-dictate';
+      copyText(p, () => {
+        const btn = $('hotkeyCopyScript');
+        const prev = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    });
+    $('hotkeyEditorLink')?.addEventListener('click', () => vscode.postMessage({ type: 'openKeybindings', query: 'aiChatPanel.dictateToggle' }));
     for (const pill of modePills) {
       pill.addEventListener('click', () => {
         for (const p of modePills) p.classList.toggle('active', p === pill);
@@ -3736,6 +4238,28 @@
       dictStatus('Scanning all projects…');
       vscode.postMessage({ type: 'voiceDictionaryScan', all: true });
     });
+    const typingControls = { spelling: 'typingSpelling', prediction: 'typingPrediction', model: 'typingModel',
+      fallback: 'typingFallback', grammar: 'typingGrammar', grammarLanguage: 'typingGrammarLanguage' };
+    for (const [key, role] of Object.entries(typingControls)) {
+      $(role).addEventListener('change', event => {
+        const input = event.target;
+        vscode.postMessage({ type: 'typingPreference', key, value: input.type === 'checkbox' ? input.checked : input.value });
+      });
+    }
+    $('typingInstall').addEventListener('click', () => vscode.postMessage({ type: 'typingInstall' }));
+    function typingPrefs({ prefs, local }) {
+      for (const [key, role] of Object.entries(typingControls)) {
+        const input = $(role);
+        if (input.type === 'checkbox') input.checked = prefs[key];
+        else input.value = prefs[key];
+      }
+      $('typingLanguageRow').hidden = !prefs.grammar;
+      $('typingModelActions').hidden = prefs.model === 'off';
+      const ready = Boolean(local?.ready);
+      $('typingInstall').disabled = Boolean(local?.busy);
+      $('typingInstall').hidden = ready;
+      $('typingModelStatus').textContent = local?.error || (local?.busy ? local.progress?.message || 'Downloading…' : ready ? 'Installed' : 'Download required');
+    }
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
 
@@ -3799,9 +4323,28 @@
     }
 
     function apiValue(value) {
+      lastApiValue = value;
       const fmt = window.apiValue.formatUsd;
-      $('apiValueTotal').textContent = `≈ ${fmt(value.totalUsd)}`;
-      $('apiValueRange').textContent = `${window.apiValue.formatRange(value.totalUsd)} · ±20%`;
+      const subTotal = Number.isFinite(value.subscriptionUsd) ? value.subscriptionUsd : (value.totalUsd || 0);
+      const subMonth = Number.isFinite(value.subscriptionMonthUsd) ? value.subscriptionMonthUsd : (value.monthUsd || 0);
+      const paidTotal = Number.isFinite(value.apiKeyUsd) ? value.apiKeyUsd : 0;
+      const paidMonth = Number.isFinite(value.apiKeyMonthUsd) ? value.apiKeyMonthUsd : 0;
+      $('apiValueTotal').textContent = `≈ ${fmt(subTotal)}`;
+      $('apiValueRange').textContent = `${window.apiValue.formatRange(subTotal)} · ±20%`;
+      $('apiPaidTotal').textContent = money(paidTotal);
+      const bar = $('apiPaidBar');
+      if (lastGeminiApi?.keys?.length) {
+        const period = lastGeminiApi.period === 'month' ? 'month' : 'week';
+        const pct = lastGeminiApi.budgetUsd > 0 ? Math.min(100, Math.round(lastGeminiApi.spentUsd / lastGeminiApi.budgetUsd * 100)) : 0;
+        const state = pct >= 100 ? 'capped' : pct >= 70 ? 'warn' : 'ok';
+        $('apiPaidSub').textContent = `This ${period} ${money(lastGeminiApi.spentUsd)} of ${money(lastGeminiApi.budgetUsd)} · ${money(lastGeminiApi.remainingUsd)} left`;
+        bar.hidden = false;
+        bar.className = `cs-apikey-bar cs-api-paid-bar is-${state}`;
+        bar.firstElementChild.style.width = `${pct}%`;
+      } else {
+        $('apiPaidSub').textContent = paidTotal > 0 ? `This month ${money(paidMonth)}` : 'No API keys configured';
+        bar.hidden = true;
+      }
       $('apiValueRows').replaceChildren(...REGISTRY.map(provider => {
         const row = document.createElement('div');
         row.className = 'cs-row';
@@ -3809,14 +4352,26 @@
         mark.className = 'cs-icon'; mark.innerHTML = ICONS[provider.id] || '';
         const name = document.createElement('span');
         name.className = 'cs-info cs-title'; name.textContent = provider.name;
+        const amountWrap = document.createElement('span');
+        amountWrap.className = 'cs-api-value-amount-wrap';
         const amount = document.createElement('span');
-        amount.className = 'cs-api-value-amount'; amount.textContent = fmt(value.byAgent?.[provider.id]);
-        row.append(mark, name, amount);
+        amount.className = 'cs-api-value-amount';
+        const subAmt = value.byAgentSubscription ? value.byAgentSubscription[provider.id] : value.byAgent?.[provider.id];
+        amount.textContent = fmt(subAmt);
+        amountWrap.append(amount);
+        const paidAmt = value.byAgentApiKey?.[provider.id] || 0;
+        if (paidAmt > 0) {
+          const paidLine = document.createElement('span');
+          paidLine.className = 'cs-api-value-paid-sub';
+          paidLine.textContent = `+ ${money(paidAmt)} API key`;
+          amountWrap.append(paidLine);
+        }
+        row.append(mark, name, amountWrap);
         return row;
       }));
       const day = iso => iso ? new Date(iso).toLocaleDateString(window.TIME_PREFS?.locale, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
       const prices = value.prices?.liveAt ? `prices updated ${day(value.prices.liveAt)}` : value.prices?.verified ? `prices as of ${day(value.prices.verified)}` : '';
-      $('apiValueFoot').textContent = [`This month ≈ ${fmt(value.monthUsd)}`, value.since ? `since ${day(value.since)}` : '', prices, value.unpriced ? `${value.unpriced} turn${value.unpriced === 1 ? '' : 's'} of unlisted models not counted` : ''].filter(Boolean).join(' · ');
+      $('apiValueFoot').textContent = [`This month ≈ ${fmt(subMonth)}${paidMonth > 0 ? ` · Paid API ${money(paidMonth)}` : ''}`, value.since ? `since ${day(value.since)}` : '', prices, value.unpriced ? `${value.unpriced} turn${value.unpriced === 1 ? '' : 's'} of unlisted models not counted` : ''].filter(Boolean).join(' · ');
     }
 
     function copyText(text, onDone) {
@@ -3900,6 +4455,7 @@
       $('skillImportStatus').hidden = !text;
     };
     function skillBrowserView(discover) {
+      if (!$('skillViewer').hidden) { skillView.name = ''; skillView.flat = false; $('skillViewer').hidden = true; $('skillsCard').hidden = false; }
       $('skillsInstalledTab').setAttribute('aria-pressed', String(!discover));
       $('skillsDiscoverTab').setAttribute('aria-pressed', String(discover));
       $('skillsCard').hidden = discover;
@@ -3912,6 +4468,194 @@
       if (!discover.loaded) loadDiscover({ list: discover.list });
       $('skillDiscoverQuery').focus();
     });
+    // ---- Skill viewer: click a skill to read its files; a folder opens as a grid you click through. ----
+    const skillView = { name: '', rel: '', request: 0, flat: false, source: false, current: null };
+    const SV_UP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>';
+    const svBytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 102.4) / 10} KB` : `${Math.round(n / 104857.6) / 10} MB`);
+    const svParent = (rel) => rel.split('/').slice(0, -1).join('/');
+    const svFileIcon = (entry) => {
+      if (entry.kind === 'dir') return ICON.folder;
+      if (/^(png|jpe?g|gif|webp|svg|avif)$/.test(entry.ext)) return ICON.image;
+      if (/^(js|mjs|cjs|ts|py|sh|bash|ps1|json|ya?ml|toml|html|css|rb|go|rs)$/.test(entry.ext)) return ICON.terminal;
+      return ICON.note;
+    };
+    function skillViewerOpen(name, rel = '') {
+      skillBrowserView(false);
+      $('skillsCard').hidden = true;
+      $('skillViewer').hidden = false;
+      if (skillView.name !== name) skillView.flat = false;
+      skillView.name = name;
+      skillViewerGo(rel);
+    }
+    function skillViewerGo(rel) {
+      skillView.rel = rel;
+      skillView.request += 1;
+      skillView.current = null;
+      skillView.source = false;
+      renderSkillViewer();
+      vscode.postMessage({ type: 'readSkillEntry', name: skillView.name, rel, requestId: skillView.request });
+    }
+    function skillViewerClose() {
+      skillView.name = '';
+      skillView.flat = false;
+      $('skillViewer').hidden = true;
+      $('skillsCard').hidden = false;
+    }
+    function skillViewerBack() {
+      if (!skillView.rel || (skillView.flat && skillView.rel === 'SKILL.md')) return skillViewerClose();
+      skillViewerGo(svParent(skillView.rel));
+    }
+    function skillEntry(message) {
+      if (!skillView.name || message.requestId !== skillView.request) return;
+      // A skill that is only a SKILL.md has no folder worth showing: open the file.
+      if (message.kind === 'dir' && !message.rel && message.entries?.length === 1 && message.entries[0].name === 'SKILL.md') {
+        skillView.flat = true;
+        return skillViewerGo('SKILL.md');
+      }
+      skillView.current = message;
+      renderSkillViewer();
+    }
+    function renderSkillViewer() {
+      const root = $('skillViewer');
+      if (root.hidden) return;
+      const parts = skillView.rel ? skillView.rel.split('/') : [];
+      const head = skillElement('div', '', 'cs-sv-head');
+      const back = skillElement('button', '', 'cs-btn is-small cs-sv-back');
+      back.type = 'button';
+      back.innerHTML = `${SV_UP}<span></span>`;
+      back.lastChild.textContent = parts.length && !(skillView.flat && parts.length === 1) ? (parts.length > 1 ? parts.at(-2) : skillView.name) : 'Skills';
+      back.setAttribute('aria-label', `Back to ${back.lastChild.textContent}`);
+      back.addEventListener('click', skillViewerBack);
+      const crumbs = skillElement('nav', '', 'cs-sv-crumbs');
+      crumbs.setAttribute('aria-label', 'Location in skill');
+      const crumb = (label, rel, last) => {
+        if (crumbs.childNodes.length) crumbs.append(skillElement('span', '/', 'cs-sv-sep'));
+        const node = skillElement(last ? 'span' : 'button', label, 'cs-sv-crumb' + (last ? ' is-current' : ''));
+        if (last) node.setAttribute('aria-current', 'page');
+        else { node.type = 'button'; node.addEventListener('click', () => (skillView.flat && !rel ? skillViewerClose() : skillViewerGo(rel))); }
+        crumbs.append(node);
+      };
+      crumb(skillView.name, '', !parts.length);
+      parts.forEach((part, index) => crumb(part, parts.slice(0, index + 1).join('/'), index === parts.length - 1));
+      head.append(back, crumbs);
+      const skill = skillsData?.skills?.find((item) => item.name === skillView.name);
+      const data = skillView.current;
+      if (skill?.file && data?.kind === 'file') {
+        const open = skillElement('button', '', 'cs-icon-btn');
+        open.type = 'button';
+        open.innerHTML = ICON.ext;
+        open.title = 'Open in editor';
+        open.setAttribute('aria-label', 'Open this file in the editor');
+        open.addEventListener('click', () => vscode.postMessage({ type: 'openSkillFile', file: `${skill.file.replace(/[\\/][^\\/]*$/, '')}/${skillView.rel}` }));
+        head.append(open);
+      }
+      const body = skillElement('div', '', 'cs-sv-body');
+      if (!data) body.append(skillElement('p', 'Reading…', 'cs-note'));
+      else if (data.error) body.append(skillElement('p', data.error, 'cs-note'));
+      else if (data.kind === 'dir') body.append(...svDirBody(data, skill));
+      else body.append(...svFileBody(data));
+      root.replaceChildren(head, body);
+    }
+    function svDirBody(data, skill) {
+      const nodes = [];
+      if (!skillView.rel && skill?.description) nodes.push(skillElement('p', skill.description, 'cs-sv-lead'));
+      const files = data.entries.filter((entry) => entry.kind === 'file').length;
+      const dirs = data.entries.length - files;
+      const count = [dirs && `${dirs} folder${dirs === 1 ? '' : 's'}`, files && `${files} file${files === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+      nodes.push(skillElement('p', data.entries.length ? `${count}${data.truncated ? ' (first 400 shown)' : ''}` : 'This folder is empty.', 'cs-sv-count'));
+      if (!data.entries.length) return nodes;
+      const grid = skillElement('div', '', 'cs-sv-grid');
+      for (const entry of data.entries) {
+        const tile = skillElement('button', '', `cs-sv-tile is-${entry.kind}${entry.name === 'SKILL.md' ? ' is-main' : ''}`);
+        tile.type = 'button';
+        const icon = skillElement('span', '', 'cs-sv-tile-icon');
+        icon.innerHTML = svFileIcon(entry);
+        const name = skillElement('span', entry.name, 'cs-sv-tile-name');
+        const meta = skillElement('span', entry.kind === 'dir' ? `${entry.count} item${entry.count === 1 ? '' : 's'}` : svBytes(entry.size), 'cs-sv-tile-meta');
+        if (entry.name === 'SKILL.md') meta.textContent = `Instructions · ${meta.textContent}`;
+        tile.append(icon, name, meta);
+        tile.title = entry.name;
+        tile.addEventListener('click', () => skillViewerGo(skillView.rel ? `${skillView.rel}/${entry.name}` : entry.name));
+        grid.append(tile);
+      }
+      nodes.push(grid);
+      return nodes;
+    }
+    function svFileBody(data) {
+      const file = skillView.rel.split('/').at(-1);
+      const isMd = /\.(md|markdown|mdx)$/i.test(file);
+      const card = skillElement('div', '', 'cs-sv-file');
+      const bar = skillElement('div', '', 'cs-sv-filebar');
+      bar.append(skillElement('span', file, 'cs-sv-filename'), skillElement('span', svBytes(data.size || 0), 'cs-sv-filemeta'));
+      const content = skillElement('div', '', 'cs-sv-content');
+      if (data.mode === 'image') {
+        const img = document.createElement('img');
+        img.className = 'cs-sv-image';
+        img.alt = file;
+        img.src = data.dataUri;
+        content.append(img);
+      } else if (data.mode === 'binary') {
+        content.append(skillElement('p', 'This file can’t be shown as text. Use “Open in editor” to look at it.', 'cs-note'));
+      } else {
+        const text = data.text || '';
+        const code = skillElement('pre', '', 'cs-sv-code');
+        code.textContent = text;
+        let page = null;
+        const render = window.attachmentDocs?.renderMarkdown;
+        if (isMd && typeof render === 'function') {
+          const fm = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+          page = skillElement('div', '', 'cs-sv-md msg-body');
+          try {
+            if (fm) {
+              const details = skillElement('details', '', 'cs-sv-fm');
+              details.append(skillElement('summary', 'Frontmatter'), skillElement('pre', fm[1], 'cs-sv-code'));
+              page.append(details);
+            }
+            page.append(render(fm ? text.slice(fm[0].length) : text));
+          } catch { page = null; }
+        }
+        if (page) {
+          const toggle = skillElement('div', '', 'doc-md-toggle');
+          const show = (source) => {
+            skillView.source = source;
+            content.replaceChildren(source ? code : page);
+            for (const button of toggle.children) button.setAttribute('aria-pressed', String((button.dataset.mode === 'source') === source));
+          };
+          for (const [mode, label] of [['preview', 'Preview'], ['source', 'Source']]) {
+            const button = skillElement('button', label, 'doc-md-btn');
+            button.type = 'button';
+            button.dataset.mode = mode;
+            button.addEventListener('click', () => show(mode === 'source'));
+            toggle.append(button);
+          }
+          bar.append(toggle);
+          show(skillView.source);
+        } else content.append(code);
+        if (data.truncated) content.append(skillElement('p', `Showing the first ${svBytes(text.length)} of ${svBytes(data.size)}.`, 'cs-note'));
+      }
+      card.append(bar, content);
+      return [card];
+    }
+    // A relative path in a skill's markdown (references/colors.md) opens inside the viewer, not in the editor.
+    $('skillViewer').addEventListener('click', (event) => {
+      const badge = event.target.closest?.('.cs-sv-md .file-badge[data-path]');
+      const raw = badge?.dataset.path || '';
+      if (!badge || /^(?:[a-zA-Z]:|[\\/~]|file:)/.test(raw)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const parts = svParent(skillView.rel).split('/').filter(Boolean);
+      for (const part of raw.split(/[\\/]/).filter((p) => p && p !== '.')) {
+        if (part === '..') parts.pop(); else parts.push(part);
+      }
+      skillViewerGo(parts.join('/'));
+    }, true);
+    $('skillViewer').addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); skillViewerBack(); }
+    });
+    function openSkill(name) {
+      showTab('skills');
+      skillViewerOpen(String(name || ''));
+    }
     function clearSkillReview() {
       skillInstallToken = '';
       $('skillImportReview').hidden = true;
@@ -4250,9 +4994,13 @@
         iconPickerSkill = iconPickerSkill === skill.name ? null : skill.name;
         renderSkills();
       });
-      const name = document.createElement('span');
-      name.className = 'cs-skill-name';
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'cs-skill-name is-link';
       name.textContent = skill.name;
+      name.title = `Read ${skill.name}`;
+      name.setAttribute('aria-label', `Read the files of ${skill.name}`);
+      name.addEventListener('click', () => skillViewerOpen(skill.name));
       ident.append(iconBtn, name);
       if (skill.author) {
         const authorEl = skill.authorUrl ? document.createElement('button') : document.createElement('span');
@@ -4332,6 +5080,14 @@
       }));
       acts.append(autoBtn, favBtn, useBtn, copyBtn);
       if (skill.file) {
+        const viewBtn = document.createElement('button');
+        viewBtn.type = 'button';
+        viewBtn.className = 'cs-icon-btn';
+        viewBtn.innerHTML = ICON.book;
+        viewBtn.title = `Read ${skill.name}`;
+        viewBtn.setAttribute('aria-label', `Read the files of ${skill.name}`);
+        viewBtn.addEventListener('click', () => skillViewerOpen(skill.name));
+        acts.append(viewBtn);
         const openBtn = document.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'cs-icon-btn';
@@ -4722,7 +5478,23 @@
     body.addEventListener('scroll', () => closeSelectMenu(false), true);
 
     showTab('accounts');
-    return { fleet, resets, cliStatus, cliConnections, showTab, syncSidebarControls, voice, micDevices, projectIcons, skills, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,
+    const hotkeyConflicts = (msg) => { hotkeyConflictsState = msg; renderVoice(); };
+    const hotkeyProbeHit = (hit) => {
+      if (!probeState) return;
+      const prev = probeState.hits.get(hit.source) || { down: false, up: false };
+      if (hit.phase === 'down') prev.down = true;
+      if (hit.phase === 'up') prev.up = true;
+      probeState.hits.set(hit.source, prev);
+      renderProbeUi();
+    };
+    const hotkeyProbeEnded = (msg) => {
+      if (!probeState) return;
+      if (probeState.timer) { clearInterval(probeState.timer); probeState.timer = null; }
+      probeState.active = false;
+      if (msg?.error) probeState.error = msg.error;
+      renderProbeUi();
+    };
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

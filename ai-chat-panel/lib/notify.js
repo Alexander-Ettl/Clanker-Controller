@@ -39,7 +39,8 @@ function textAfterLastTool(reply, messages) {
   if (from < 0) return text;
   let cut = 0;
   for (const entry of messages.slice(from + 1)) {
-    if (entry?.role === 'tool' && Number.isFinite(entry.offset)) cut = Math.max(cut, entry.offset);
+    if (entry?.role === 'user') break;
+    if ((entry?.role === 'tool' || entry?.role === 'thought') && Number.isFinite(entry.offset)) cut = Math.max(cut, entry.offset);
   }
   return text.slice(cut).trim() ? text.slice(cut) : text;
 }

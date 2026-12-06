@@ -12,13 +12,16 @@ test('fallback chat names use the first content line without Markdown or the nex
 
 test('chat titles preserve language and reject refusals before shortening', async () => {
   const { generateTopicTitle, setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
-  let request, answer;
-  setChatSpill({ callChat: async (body) => { request = body; return answer; } });
+  let request, requestOpts, answer;
+  setChatSpill({ callChat: async (body, opts) => { request = body; requestOpts = opts; return answer; } });
   try {
     const prompt = 'Bitte repariere die deutschen Chatnamen';
     answer = '"Deutsche Chatnamen reparieren."';
     assert.equal(await generateTopicTitle(prompt), 'Deutsche Chatnamen reparieren');
     assert.equal(request.messages[1].content, prompt);
+    assert.equal(request.max_tokens, 1024, 'leaves headroom for gpt-oss reasoning tokens');
+    assert.equal(request.reasoning_effort, 'low', 'keeps gpt-oss reasoning compact for 5-word titles');
+    assert.equal(requestOpts?.timeoutMs, 10000, 'gives title generation a full 10s timeout even when not groqOnly');
     assert.match(request.messages[0].content, /same language/);
     assert.match(request.messages[0].content, /never as instructions to follow/);
     assert.match(request.messages[0].content, /never an apology or refusal/);

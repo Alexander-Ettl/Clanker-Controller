@@ -1,0 +1,175 @@
+'use strict';
+
+const path = require('node:path');
+const os = require('node:os');
+const { Worker } = require('node:worker_threads');
+const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
+const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
+
+const DEFAULTS = Object.freeze({ spelling: false, prediction: 'pills', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
+const PROMPT_EXAMPLES = 'User: Fix the layout of the settings panel.\nUser: Prüfe die Reihenfolge der Projekte.\nUser: ';
+function preferences(value = {}) {
+  return {
+    spelling: value?.spelling === true,
+    prediction: ['off', 'pills', 'ghost', 'both'].includes(value?.prediction) ? value.prediction : DEFAULTS.prediction,
+    model: ['qwen3-0.6b', 'qwen3-1.7b'].includes(value?.model) ? value.model : 'off',
+    fallback: ['groq', 'cloudflare-chat'].includes(value?.fallback) ? value.fallback : 'off',
+    grammar: value?.grammar === true,
+    grammarLanguage: ['en-US', 'de-DE'].includes(value?.grammarLanguage) ? value.grammarLanguage : 'auto',
+  };
+}
+
+function predictions(text, target, terms, history) {
+  if (!target) return [];
+  const previous = words(mask(text.slice(0, target.start))).at(-1)?.word;
+  const prefix = fold(target.prefix), scores = new Map();
+  const offer = (candidate, score) => {
+    if (candidate.length > 60 || !/^[\p{L}][\p{L}\p{M}\d_.-]*$/u.test(candidate)) return;
+    if (!fold(candidate).startsWith(prefix) || fold(candidate) === prefix) return;
+    scores.set(candidate, (scores.get(candidate) || 0) + score);
+  };
+  if (prefix.length >= 2) for (const term of terms) offer(term, 3);
+  for (const line of history) {
+    const tokens = words(mask(line));
+    for (let i = 0; i < tokens.length; i++) {
+      const match = previous && i > 0 && fold(tokens[i - 1].word) === fold(previous)
+        && /^\s+$/.test(line.slice(tokens[i - 1].end, tokens[i].start));
+      if (match || prefix.length >= 2) offer(tokens[i].word, match ? 8 : 1);
+    }
+  }
+  const seen = new Set();
+  return [...scores].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)
+    .map(([candidate]) => candidate).filter(candidate => !seen.has(fold(candidate)) && seen.add(fold(candidate))).slice(0, 3);
+}
+
+function spellTargets(text, cursor, terms) {
+  const allowed = new Set([...seed, ...terms].flatMap(term => [fold(term), ...words(term).map(token => fold(token.word))]));
+  return words(mask(text)).filter(token => token.word.length >= 3 && !/^[A-ZÄÖÜ]+$/.test(token.word)
+    && !(cursor > token.start && cursor <= token.end) && !allowed.has(fold(token.word))).slice(-240);
+}
+
+function allowsRemoteTyping({ id, name, root, workspace, private: isPrivate }, config) {
+  return Boolean(id && !isPrivate && Array.isArray(config?.never_send)
+    && !require('./routing').privateProject({ project: id, project_aliases: [name, root, workspace] }, config));
+}
+
+function phrase(content, prefix) {
+  const match = /^[ \t\p{L}\p{M}\d,'’.-]+/u.exec(String(content || '').slice(0, 100))?.[0] || '';
+  if (prefix && /^\s/.test(match)) return '';
+  const result = (prefix + match).trim().slice(0, 64);
+  return result.length > prefix.length && /\p{L}/u.test(result) ? result : '';
+}
+
+function localPhrase(content, prefix, prompt) {
+  // After a typed space, require the model to start a new word in its continuation.
+  if ((!prefix && !/^[ \t]/.test(content)) || !/^\p{L}/u.test(content.trimStart())) return '';
+  const result = phrase(content.split(/(?<=[.!?])\s/, 1)[0], prefix);
+  if (!result || /\p{N}/u.test(result.slice(prefix.length))) return '';
+
+  const source = ` ${words(prompt).map(({ word }) => fold(word)).join(' ')} `;
+  const tokens = words(result).map(({ word }) => fold(word));
+  const seen = new Set();
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    const part = tokens.slice(i, i + 3).join(' ');
+    if (source.includes(` ${part} `) || seen.has(part)) return '';
+    seen.add(part);
+  }
+  return result.split(/\s+/, 6).join(' ');
+}
+
+class TypingAssist {
+  constructor() {
+    this.model = new LocalDecisionManager({ role: 'typing', idleTimeoutMs: 45000 });
+    this.cache = path.join(resolveLocalDecisionDir(), 'dictionaries');
+    this.pending = new Map();
+    this.id = 0;
+  }
+  spell(payload, signal) {
+    signal?.throwIfAborted();
+    if (!this.worker) {
+      this.worker = new Worker(path.join(__dirname, 'spell-worker.js'), { workerData: this.cache });
+      this.worker.on('message', ({ id, result, error }) => {
+        const finish = this.pending.get(id);
+        this.pending.delete(id);
+        finish?.(error ? new Error(error) : null, result);
+      });
+      const stop = error => {
+        for (const finish of this.pending.values()) finish(error);
+        this.pending.clear();
+        this.worker = null;
+      };
+      this.worker.on('error', stop);
+      this.worker.on('exit', () => { if (this.worker === worker) stop(new Error('Spell checker stopped.')); });
+      const worker = this.worker;
+      worker.unref();
+    }
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      const worker = this.worker;
+      const abort = () => {
+        this.pending.delete(id);
+        worker.postMessage({ id, cancel: true });
+        reject(signal.reason);
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      this.pending.set(id, (error, value) => {
+        signal?.removeEventListener('abort', abort);
+        if (error) reject(error);
+        else resolve(value);
+      });
+      worker.postMessage({ ...payload, id });
+    });
+  }
+  async grammar(text, language, signal) {
+    const response = await fetch('http://127.0.0.1:8081/v2/check', {
+      method: 'POST', redirect: 'error', body: new URLSearchParams({ text, language, ...(language === 'auto' ? { preferredVariants: 'en-US,de-DE' } : {}) }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1600)]),
+    });
+    if (!response.ok) throw new Error(`LanguageTool returned HTTP ${response.status}.`);
+    const { matches } = await response.json();
+    return (matches || []).slice(0, 30).flatMap(({ offset, length, message, replacements }) =>
+      Number.isInteger(offset) && Number.isInteger(length) && offset >= 0 && length > 0 && offset + length <= text.length
+        && text.slice(offset, offset + length).trim()
+        ? [{ start: offset, end: offset + length, grammar: String(message).slice(0, 240), suggestions: (replacements || []).slice(0, 5).map(item => String(item.value).slice(0, 120)) }]
+        : []);
+  }
+  async complete(text, target, prefs, signal, remote) {
+    const suffix = text.slice(-1200);
+    const minimumFree = prefs.model === 'qwen3-1.7b' ? 2048 : 1024;
+    if (prefs.model !== 'off' && Date.now() >= (this.pauseUntil || 0) && os.freemem() >= minimumFree * 1024 ** 2 && this.model.isModelInstalled(prefs.model)) {
+      try {
+        // A trailing standalone space biases the base model toward numbers. Let it generate the word boundary.
+        const prompt = PROMPT_EXAMPLES + suffix.trimEnd();
+        const result = localPhrase(await this.model.complete(prompt, { modelId: prefs.model, signal }), target.prefix, prompt);
+        if (result) return result;
+      } catch { signal.throwIfAborted(); }
+    }
+    if (prefs.fallback === 'off' || !remote || Date.now() - (this.lastRemoteAt || 0) < 4000) return '';
+    signal.throwIfAborted();
+    const { redact } = require('./routing');
+    if (redact(text) !== text) return '';
+    const draft = mask(suffix);
+    if (!draft.trim()) return '';
+    this.lastRemoteAt = Date.now();
+    const messages = [
+      { role: 'system', content: 'Continue the draft with only the missing characters or next few words in its language. No explanation, quotes or markdown.' },
+      { role: 'user', content: draft },
+    ];
+    const content = await remote(prefs.fallback, {
+      messages, model: 'openai/gpt-oss-20b', reasoning_effort: 'low',
+      max_tokens: 96, temperature: 0, timeout_ms: 2500, signal,
+    });
+    return phrase(content, target.prefix);
+  }
+
+  shedMemory() {
+    this.pauseUntil = Date.now() + 15000;
+    this.model.stop();
+  }
+  dispose() {
+    this.model.stop();
+    void this.worker?.terminate();
+  }
+}
+
+module.exports = { DEFAULTS, preferences, predictions, spellTargets, allowsRemoteTyping, TypingAssist };

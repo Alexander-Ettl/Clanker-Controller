@@ -152,13 +152,16 @@
       Object.assign(entry, { row, bar: row.querySelector('.upd-bar b'), pct: row.querySelector('.upd-pct'), ver: row.querySelector('.upd-ver') });
       rowsBox.append(row);
     }
-    const progress = entry.state === 'running' ? paced(entry) : entry.state === 'done' ? 1 : (entry.frozen || 0);
+    const hasRealProgress = typeof entry.progress === 'number';
+    const progress = entry.state === 'running'
+      ? (entry.queued ? 0 : hasRealProgress ? Math.max(0, Math.min(1, entry.progress)) : paced(entry))
+      : entry.state === 'done' ? 1 : (entry.frozen || 0);
     entry.row.classList.toggle('is-pending', entry.state === 'pending');
     entry.row.classList.toggle('is-done', entry.state === 'done');
     entry.row.classList.toggle('is-failed', entry.state === 'failed');
     entry.row.querySelector('.upd-name').textContent = entry.state === 'done' ? `${name}: update is done` : name;
     entry.bar.style.setProperty('--p', progress.toFixed(3));
-    entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : progress >= 0.93 ? '…' : `${Math.round(progress * 100)}%`;
+    entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : entry.queued ? '…' : (!hasRealProgress && progress >= 0.93) ? '…' : `${Math.round(progress * 100)}%`;
     entry.ver.textContent = versionText(entry);
     entry.row.title = entry.state === 'failed' ? entry.text || 'Update failed' : '';
   }
@@ -238,7 +241,7 @@
     }
     for (const [key, info] of active) {
       const entry = updateRows.get(key);
-      if (entry?.state === 'running') Object.assign(entry, { startedAt: info.startedAt, estimateMs: info.estimateMs || 20000 });
+      if (entry?.state === 'running') Object.assign(entry, { startedAt: info.startedAt, estimateMs: info.estimateMs || 20000, progress: info.progress, queued: Boolean(info.queued) });
       else updateRows.set(key, { ...entry, ...info, state: 'running', estimateMs: info.estimateMs || 20000 });
     }
     let ended = false;
@@ -246,7 +249,8 @@
       if (entry.state !== 'running' || active.has(key)) continue;
       const note = (entry.app ? appNotes : notes)[entry.agent];
       const version = (entry.app ? apps : versions)[entry.agent]?.version;
-      Object.assign(entry, { state: note?.ok === false ? 'failed' : 'done', frozen: paced(entry), text: note?.text, to: version || entry.to });
+      const finalProgress = typeof entry.progress === 'number' ? entry.progress : entry.queued ? 0 : paced(entry);
+      Object.assign(entry, { state: note?.ok === false ? 'failed' : 'done', frozen: finalProgress, text: note?.text, to: version || entry.to });
       ended = true;
     }
     renderUpdates();
@@ -1092,6 +1096,10 @@
             else vscode.postMessage({ type: 'openBranchTree', chatId: session.id });
           },
         });
+      }
+      if (typeof window.clankerMoveChatEntry === 'function') {
+        const moveEntry = window.clankerMoveChatEntry(session, event.clientX, event.clientY);
+        if (moveEntry) entries.push(moveEntry);
       }
       if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
       entries.push({

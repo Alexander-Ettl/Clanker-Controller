@@ -12,8 +12,7 @@ const COMMON = new Set('the and for with that this from have what when your you 
  * Pasted links, e-mail addresses and file paths. Their pieces (host names, slugs, ids) are not words Whisper misheard, so
  * they must never reach the dictionary, whether the text was dictated, edited or typed.
  */
-const LINK = /\b[a-z][a-z0-9+.-]*:\/\/\S*|\bwww\.\S+|\S+@\S+\.\S+|\b(?:[\w-]+\.)+(?:com|org|net|io|dev|ai|app|co|de|me|gg|so|sh|xyz|edu|gov|info)\b\S*|(?:[A-Za-z]:)?[\\/][\w.\\/-]{3,}|\b[\w.-]+\/[\w.\/-]+/gi;
-const stripLinks = (text) => String(text || '').replace(LINK, ' ');
+const { stripLinks } = require('../media/prose-mask');
 
 const words = (text) => (stripLinks(text).match(WORD) || []).slice(0, MAX_TOKENS);
 

@@ -4594,12 +4594,24 @@
     if (review && !state.hiddenParts.has(review.partIndex)) {
       const at = projectToScreen(toDisplay(state, review.point, review.group), cam, cssW, cssH);
       if (at) {
+        // Same shape as the 2D .preview-review-pin: white ring with dark hairlines, amber core.
         ctx.save();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(24,18,6,0.5)';
         ctx.beginPath();
-        ctx.arc(at.x, at.y, 6, 0, Math.PI * 2);
+        ctx.arc(at.x, at.y, 8.25, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, 3, 0, Math.PI * 2);
         ctx.fillStyle = '#ffb938';
-        ctx.strokeStyle = '#2c1f0a';
         ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(24,18,6,0.45)';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#fff';
         ctx.fill();
         ctx.stroke();
         ctx.restore();

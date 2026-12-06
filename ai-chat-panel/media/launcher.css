@@ -482,6 +482,19 @@ body.lg-on.vscode-light:not(.vscode-high-contrast-light) .rail :is(.ring-pill, .
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.project-peek-fill, .history-peek-fill) { fill: var(--rail-hover-fill); }
 /* A shared-page backdrop sits above chat/modal content and below the rail's labels.
    Keep the material light enough to see the lens bending the layer underneath. */
+/* UI-06: a hover label that reaches past the divider is fused to it by two concave fillets (liquid-glass.js drawNeck), the way a
+   dock bud is fused to the composer. Each fillet springs out of the divider (spec "Emerge") and drops back quicker, without
+   overshoot. Reduced motion: no movement, the fillets just appear. High contrast keeps the plain pill. */
+.rail-neck { position: fixed; z-index: 56; overflow: visible; pointer-events: none; opacity: 0; transition: opacity 0.1s var(--eo-ease); }
+.rail-neck.is-open { opacity: 1; transition: opacity 0.1s var(--eo-ease) 0.04s; }
+.rail-neck-arm { transform: scale(0.15); transition: transform 0.12s var(--eo-ease); transform-box: fill-box; }
+.rail-neck-arm.is-top { transform-origin: 100% 100%; }
+.rail-neck-arm.is-bottom { transform-origin: 100% 0; }
+.rail-neck.is-open .rail-neck-arm { transform: none; transition: transform 0.3s cubic-bezier(0.34, 1.36, 0.64, 1) 0.04s; }
+.rail-neck-fill { fill: var(--neck-fill, var(--popup-surface)); stroke: none; }
+.rail-neck-rim { fill: none; stroke: var(--neck-rim, rgb(var(--ink) / 0.14)); stroke-width: 1; }
+body.vscode-high-contrast .rail-neck, body.vscode-high-contrast-light .rail-neck { display: none; }
+@media (prefers-reduced-motion: reduce) { .rail-neck-arm, .rail-neck.is-open .rail-neck-arm { transform: none; transition: none; } }
 .rail-glass { position: fixed; z-index: 54; pointer-events: none; }
 .rail-glass[hidden] { display: none; }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail-glass {
@@ -745,12 +758,97 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-folder-empty-mark svg,
 .project-folder-open-mark svg { width: 15px; height: 15px; display: block; }
 
-/* Drag-and-drop states in the rail: hide hover peeks while dragging so drop targets stay clear. */
+/* Rail drag (media/rail-drag.js): the pressed tile lifts and follows the pointer with a caption saying what releasing does;
+   the target answers in the rail. Hover peeks stay away so every tile is visible while dragging. */
 .rail.is-dragging :is(.project-peek, .history-peek) { display: none !important; }
-.project-item.is-drag-source { opacity: 0.45; }
-.project-item.is-drop-target .project-tile { --rim: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
-.project-folder-group.is-drop-target { box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: 14px; }
-.project-pill.is-ungroup-drop { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), var(--passive-shadow, none); }
+.rail.is-dragging .project-item > .project-tile { opacity: 1 !important; }
+html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; user-select: none !important; }
+.project-item.is-drag-source, .history-item.is-drag-source { opacity: 0.28; transition: opacity 0.15s var(--eo-ease); }
+.rail.is-dragging .project-tile { transition: background 0.15s var(--eo-ease), scale 0.26s cubic-bezier(0.34, 1.36, 0.64, 1); }
+/* Into a folder, or a new folder with this one: the accent rim thickens and the tile swells. */
+.project-item:is(.is-drop-into, .is-drop-group, .is-drop-chat) > .project-tile { --rim: var(--accent); scale: 1.12; }
+.project-item:is(.is-drop-into, .is-drop-group, .is-drop-chat) > .project-tile::before { inset: 2px; background: linear-gradient(color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent) 22%, transparent)), var(--rail-tile); }
+/* Counting down to "make a folder": a softer rim. Beside: the dragged one lands on this tile's level. */
+.project-item.is-drop-hold > .project-tile { --rim: color-mix(in srgb, var(--accent) 60%, transparent); scale: 1.05; }
+.project-item.is-drop-beside > .project-tile { --rim: color-mix(in srgb, var(--accent) 45%, rgb(var(--ink) / 0.2)); }
+/* The open folder taking the drop is tinted; the one being left gets a dashed outline. */
+.project-folder-group.is-drop-into { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 14px; }
+.project-folder-group.is-drop-leaving { outline: 1.5px dashed rgb(var(--ink) / 0.32); outline-offset: -1.5px; border-radius: 14px; }
+.project-pill.is-drop-top { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent), var(--passive-shadow, none); }
+
+.rail-drag-ghost { position: fixed; left: 0; top: 0; z-index: 10000; width: 34px; height: 34px; pointer-events: none; will-change: transform; }
+.rail-drag-chip {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
+  clip-path: url(#squircle);
+  rotate: -5deg; scale: 1.06;
+  color: var(--text-primary);
+}
+.rail-drag-ghost::before { content: ''; position: absolute; inset: 3px; border-radius: 11px; box-shadow: 0 10px 22px rgb(0 0 0 / calc(0.38 * var(--shadow-k, 1))); rotate: -5deg; }
+.rail-drag-chip::before { content: ''; position: absolute; inset: 1.5px; background: var(--rail-tile-hover); clip-path: url(#squircle); }
+.rail-drag-chip > * { position: relative; z-index: 1; }
+.rail-drag-chip .agent-logo { width: 18px; height: 18px; display: block; }
+.rail-drag-chip .slot-mark { width: 18px; height: 18px; }
+.rail-drag-ghost[data-kind='chat'] .rail-drag-chip {
+  border-radius: 10px;
+  clip-path: none;
+  rotate: -3deg;
+  scale: 1.02;
+}
+.rail-drag-ghost[data-kind='chat'] .rail-drag-chip::before {
+  border-radius: 8.5px;
+  clip-path: none;
+}
+.rail-drag-ghost[data-tone='none'] .rail-drag-chip { background: rgb(var(--ink) / 0.3); }
+.rail-drag-ghost[data-tone='blocked'] .rail-drag-chip { background: color-mix(in srgb, var(--error, #f14c4c) 72%, transparent); }
+.rail-drag-caption {
+  position: absolute; left: 44px; top: 50%; translate: 0 -50%;
+  display: flex; align-items: center; gap: 8px;
+  max-width: 270px; padding: 7px 12px 7px 9px;
+  border-radius: 13px;
+  color: var(--text-primary);
+  font: 600 12px/1.3 var(--font-text);
+}
+.rail-drag-ghost.is-flipped .rail-drag-caption { left: auto; right: 44px; }
+.rail-drag-icon { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.rail-drag-icon svg { width: 15px; height: 15px; display: block; }
+.rail-drag-caption[data-tone='none'] .rail-drag-icon { color: var(--text-secondary); background: rgb(var(--ink) / 0.08); }
+.rail-drag-caption[data-tone='none'] .rail-drag-title { color: var(--text-secondary); }
+.rail-drag-caption[data-tone='blocked'] .rail-drag-icon { color: var(--error, #f14c4c); background: color-mix(in srgb, var(--error, #f14c4c) 16%, transparent); }
+.rail-drag-caption[data-tone='blocked'] .rail-drag-title { color: var(--text-primary); }
+.rail-drag-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rail-drag-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-drag-note { max-width: 210px; white-space: pre-line; font: 500 11px/1.3 var(--font-text); color: var(--text-secondary); }
+@property --rail-hold { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@keyframes rail-hold-fill { to { --rail-hold: 100%; } }
+.rail-drag-hold {
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--rail-hold), rgb(var(--ink) / 0.16) 0);
+  mask: radial-gradient(circle, transparent 4.2px, #000 4.8px);
+  animation: rail-hold-fill 520ms linear forwards;
+}
+.rail-drag-hold[hidden] { display: none; }
+
+.rail-undo-toast {
+  position: fixed; left: 50%; bottom: 22px; z-index: 10001;
+  display: flex; align-items: center; gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--pill);
+  color: var(--text-primary);
+  font: 500 12px var(--font-text);
+  opacity: 0; transform: translate(-50%, 10px);
+  transition: opacity 0.2s var(--eo-ease), transform 0.28s cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+.rail-undo-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+.rail-undo-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-undo-toast > button { flex: none; padding: 4px 12px; border: 0; border-radius: var(--pill); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font: 600 12px var(--font-text); cursor: pointer; }
+.rail-undo-toast > button:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.rail-undo-toast > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .rail.is-dragging .project-tile { transition: background 0.15s var(--eo-ease); }
+  .rail-undo-toast { transition: opacity 0.2s var(--eo-ease); }
+}
 
 /* All Projects modal: folder creator and folder sections. */
 .cs-btn.project-folder-add-btn { height: 34px; padding: 0 12px; gap: 6px; white-space: nowrap; border: 1px solid var(--eo-border); border-radius: var(--pill); background: rgb(var(--ink) / 0.04); color: var(--text-primary); }

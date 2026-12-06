@@ -510,6 +510,36 @@
       const surface = doc.createElement('div');
       surface.className = 'rail-glass'; surface.hidden = true; surface.setAttribute('aria-hidden', 'true');
       doc.body.appendChild(surface);
+      // UI-06: while a hover label is open and reaches past the divider, two concave fillets fuse it to the divider like a dock bud
+      // (docs/dynamic-island-composer-spec.md, "Emerge"). Pointer hover only; keyboard focus keeps the plain pill. Off with
+      // localStorage['clanker.railNeck'] = 'off'.
+      const neck = doc.createElementNS(NS, 'svg');
+      neck.setAttribute('class', 'rail-neck'); neck.setAttribute('aria-hidden', 'true');
+      neck.innerHTML = ['top', 'bottom'].map((side) => `<g class="rail-neck-arm is-${side}"><path class="rail-neck-fill"/><path class="rail-neck-rim"/></g>`).join('');
+      doc.body.appendChild(neck);
+      const arms = { top: neck.querySelector('.is-top'), bottom: neck.querySelector('.is-bottom') };
+      let neckKey = '';
+      const neckOff = (() => { try { return localStorage.getItem('clanker.railNeck') === 'off'; } catch { return false; } })();
+      const drawNeck = (pill, box) => {
+        if (!pill) { neck.classList.remove('is-open'); return; }
+        const L = rail.getBoundingClientRect().left, R = Math.min(9, box.height / 2 - 2);
+        const hover = (pill.matches(':hover') || pill.parentElement?.matches(':hover'));
+        const show = !neckOff && hover && R > 3 && L - box.x > R + 26 && box.right > L;
+        neck.classList.toggle('is-open', Boolean(show));
+        if (!show) return;
+        const style = getComputedStyle(pill);
+        const fill = style.getPropertyValue('--rail-hover-fill').trim() || style.getPropertyValue('--popup-surface').trim();
+        const rim = style.getPropertyValue('--rim').trim();
+        const key = [L, box.y, box.height, R, fill, rim].join('|');
+        if (key === neckKey) return;
+        neckKey = key;
+        const h = box.height;
+        neck.style.cssText = `left:${L - R}px;top:${box.y - R}px;width:${R + 1}px;height:${h + 2 * R}px;--neck-fill:${fill};${rim ? `--neck-rim:${rim}` : ''}`;
+        arms.top.firstChild.setAttribute('d', `M${R + 1} 0V${R}H0A${R} ${R} 0 0 0 ${R} 0Z`);
+        arms.top.lastChild.setAttribute('d', `M0 ${R}A${R} ${R} 0 0 0 ${R} 0`);
+        arms.bottom.firstChild.setAttribute('d', `M${R + 1} ${R + h}H0A${R} ${R} 0 0 1 ${R} ${2 * R + h}H${R + 1}Z`);
+        arms.bottom.lastChild.setAttribute('d', `M0 ${R + h}A${R} ${R} 0 0 1 ${R} ${2 * R + h}`);
+      };
       const kind = { sel: '.rail-glass', bezel: 16, depth: 12, chroma: 0, spec: 0.25, blur: 0.6, saturate: 1.15, brightness: 1.02 };
       if (!lightweight) tracked.set(surface, { kind, key: '' });
       const selector = '.ring:is(:hover, :focus-visible) .ring-pill, .round-btn-update:is(:hover, :focus-visible, .is-peek) .upd-pill, .round-btn-queue.is-sched-open .sched-pill, .project-item:is(:hover, .is-editing) .project-peek, .history-item:is(:hover, :focus-within) .history-peek';
@@ -519,6 +549,7 @@
         clearTimeout(settle);
         active?.classList.remove('is-glass-hover');
         surface.remove();
+        neck.remove();
       });
       const materialOpacity = el => parseFloat(getComputedStyle(el, el.matches('.project-peek, .history-peek') ? null : '::before').opacity) || 0;
       const hasRailMotion = el => {
@@ -540,7 +571,7 @@
           clearTimeout(settle);
           surface.style.backdropFilter = surface.style.webkitBackdropFilter = 'blur(3px) saturate(115%)';
         }
-        if (!active) { surface.hidden = true; return; }
+        if (!active) { surface.hidden = true; drawNeck(null); return; }
         const b = active.getBoundingClientRect(), cs = getComputedStyle(active);
         const sig = [b.x, b.y, b.width, b.height, cs.borderRadius].join('|');
         if (sig !== signature) {
@@ -574,6 +605,7 @@
           active.classList.add('is-glass-hover');
           syncingRail = false;
         }
+        drawNeck(active, b);
         if (performance.now() < until && (changed || hasRailMotion(active))) raf = requestAnimationFrame(drawRail);
       };
       const kickRail = () => {

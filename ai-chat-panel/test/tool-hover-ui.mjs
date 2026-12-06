@@ -77,5 +77,59 @@ try {
     assert.deepEqual(problems, []);
     await page.close();
   }
+
+  for (const [width, light] of [[860, false], [360, true]]) {
+    const { page, problems } = await openChat(browser, { width, height: 700, sidebar: true, reducedEffects: light });
+    if (light) await page.evaluate(() => {
+      document.body.classList.remove('vscode-dark');
+      document.body.classList.add('vscode-light');
+      document.documentElement.style.setProperty('--vscode-editor-background', '#f7f7f7');
+      document.documentElement.style.setProperty('--vscode-editor-foreground', '#202020');
+    });
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const chatId = 'running-command';
+    await send({ type: 'chatLoaded', chat: { id: chatId, modelId: 'auto', messages: [] } });
+    await send({ type: 'detailLevel', level: 1 });
+    await send({ type: 'userMessage', text: 'Run the speech benchmark.' });
+    await send({ type: 'routing', agentId: 'codex' });
+    await send({ type: 'turnQueue', chatId, paused: false, turns: [
+      { id: 'q1', text: 'Compare results for the slowest sample', modelId: 'auto', attachments: [] },
+    ] });
+    const command = 'node scripts/compare-dictation.mjs --fixtures test/fixtures/speech --languages en,de --out results/speech-benchmark.json\nnode scripts/report-dictation.mjs results/speech-benchmark.json';
+    const startedAt = await page.evaluate(() => Date.now() - 15000);
+    await send({ type: 'tool_start', name: 'shell', toolId: 'benchmark', command, startedAt });
+    await send({ type: 'delta', text: 'The model comparison is still running.' });
+    const status = page.locator('#transcript .msg-pending.is-tool');
+    await status.waitFor();
+    assert.equal(await page.locator('[data-tool-id="benchmark"]').isVisible(), false, 'the source command is folded');
+    assert.equal(await status.locator('.pending-detail').getAttribute('title'), null, 'the native tooltip is gone');
+
+    await status.locator('.pending-detail').hover();
+    const hover = page.locator('#tool-hover-card');
+    await hover.waitFor({ timeout: 2500 });
+    assert.equal(await hover.locator('.th-top .tv-chip').textContent(), 'Running…');
+    assert.match(await hover.locator('.tv-cmd').textContent(), /report-dictation\.mjs/);
+    assert.equal(await hover.locator('.tv-bar').isVisible(), false, 'avoid repeating the running status before output arrives');
+    const box = await hover.boundingBox();
+    const anchor = await status.boundingBox();
+    const transcript = await page.locator('#transcript').boundingBox();
+    assert.ok(box.y + box.height <= anchor.y && box.x + box.width <= transcript.x + transcript.width, 'the preview clears the running row, composer, and rail');
+
+    await send({ type: 'tool_progress', toolId: 'benchmark', output: 'Loading speech fixtures…\nProcessed 24 of 60 samples.' });
+    await hover.locator('.tv-out').waitFor();
+    assert.match(await hover.locator('.tv-out').textContent(), /Processed 24 of 60 samples/);
+    const time = await hover.locator('.th-time').textContent();
+    await page.waitForFunction(time => document.querySelector('.tool-hover .th-time')?.textContent !== time, time);
+    await hover.screenshot({ path: path.join(out, `running-${light ? 'light' : 'dark'}.png`), animations: 'disabled' });
+
+    await page.keyboard.press('Escape');
+    assert.equal(await hover.isVisible(), false);
+    await status.focus();
+    await hover.waitFor({ timeout: 1500 });
+    await send({ type: 'tool_end', toolId: 'benchmark', output: 'Benchmark finished.' });
+    await hover.waitFor({ state: 'hidden' });
+    assert.deepEqual(problems, []);
+    await page.close();
+  }
 } finally { await browser.close(); }
 console.log('ok');

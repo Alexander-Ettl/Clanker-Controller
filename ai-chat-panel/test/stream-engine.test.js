@@ -89,7 +89,7 @@ test('vendor stream shapes (claude, codex exec --json, agy) map to delta/tool/tu
   assert.equal(normalizeEvent({ type: 'turn.completed' }, 'codex').type, 'turn_complete');
   assert.equal(normalizeEvent({ event: 'step_update', step_update: { text_delta: 'OK' } }, 'gemini').text, 'OK');
   assert.equal(normalizeEvent({ event: 'result', result: { status: 'SUCCESS' } }, 'gemini').type, 'turn_complete');
-  assert.match(normalizeEvent({ event: 'result', result: { status: 'ERROR', error: 'boom' } }, 'gemini').text, /boom/);
+  assert.equal(normalizeEvent({ event: 'result', result: { status: 'ERROR', error: 'boom' } }, 'gemini').error, 'boom');
   assert.equal(contextTokensOf({ type: 'turn.completed', usage: { input_tokens: 4601075, output_tokens: 1000 } }), 0, 'Codex turn consumption is not context occupancy');
   assert.equal(contextTokensOf({ type: 'assistant', message: { usage: { input_tokens: 100, cache_read_input_tokens: 200, output_tokens: 10 } } }), 310);
   assert.equal(contextTokensOf({ event: 'step_update', step_update: { usage: { input_tokens: 142000, output_tokens: 500 } } }), 142500, 'Gemini step_update provides live context tokens');
@@ -146,20 +146,21 @@ test('codex command unwrap/exit code, agy tool steps and denied_actions notice',
   e.consumeLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', denied_actions: [{ action: 'write_file' }] } }), 'gemini');
   assert.deepEqual(events, ['notice', 'turn_complete']);
 
-  // Historical stream interruption error on a successful/resumed reply is ignored
-  const e2 = new StreamEngine({});
-  const deltas2 = [];
-  e2.on('event', (ev) => { if (ev.type === 'delta') deltas2.push(ev.text); });
-  e2.hadText = true;
-  e2.consumeLine(JSON.stringify({ event: 'result', result: { status: 'ERROR', response: 'OK\n', error: 'The stream was interrupted. Please continue the task you were working on.' } }), 'gemini');
-  assert.deepEqual(deltas2, [], 'suppresses stream interrupted error when text was already produced');
+  for (const response of ['', 'Partial answer']) {
+    const failed = new StreamEngine({});
+    const emitted = [];
+    failed.on('event', event => emitted.push(event));
+    failed.consumeLine(JSON.stringify({ event: 'result', result: { status: 'ERROR', response, error: 'The stream was interrupted.' } }), 'gemini');
+    assert.deepEqual(emitted.map(event => event.type), [...(response ? ['delta'] : []), 'upstream_error', 'turn_complete']);
+    assert.equal(emitted.at(-2).detail, 'The stream was interrupted.');
+  }
 
-  // Genuine failure with no text produces the error delta
+  // Quota failures still produce the limit notice for scheduling.
   const e3 = new StreamEngine({});
   const deltas3 = [];
   e3.on('event', (ev) => { if (ev.type === 'delta') deltas3.push(ev.text); });
-  e3.consumeLine(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'quota exceeded' } }), 'gemini');
-  assert.equal(deltas3[0], 'Gemini error: quota exceeded', 'reports error when no text was produced');
+  e3.consumeLine(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 30m.' } }), 'gemini');
+  assert.match(deltas3[0], /^Gemini error: RESOURCE_EXHAUSTED/);
 });
 
 test('edit tool starts carry a diff; Gemini reads are not edits', () => {

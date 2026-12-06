@@ -175,6 +175,7 @@ class CliHub {
     this.appNotes = {};
     this.appAttempts = {};
     this.appPromises = new Map();
+    this.appQueue = Promise.resolve();
     this.checkApps = checkAppsImpl || (async () => ({})); // the extension passes `checkDesktopApps`; tests never touch the system
     this.updateAppImpl = updateAppImpl;
     this.updatePromises = new Map();
@@ -305,13 +306,7 @@ class CliHub {
       await this.check();
       targets = this.updateTargets();
     }
-    let desktop = Promise.resolve();
-    return Promise.allSettled(targets.map(({ agent, kind }) => {
-      if (kind === 'cli') return this.update(agent);
-      const update = desktop.then(() => this.updateApp(agent));
-      desktop = update.catch(() => {}); // apt installations share a lock
-      return update;
-    }));
+    return Promise.allSettled(targets.map(({ agent, kind }) => (kind === 'cli' ? this.update(agent) : this.updateApp(agent))));
   }
 
   async autoUpdate() {
@@ -340,25 +335,60 @@ class CliHub {
     if (cli || app) return Promise.allSettled([cli, app]);
   }
 
-  /** Upgrades the provider's desktop app through the system password dialog; the row shows the app's own progress and outcome. */
+  /** Upgrades the provider's desktop app through the system password dialog; apt updates are serialized so they never collide on the dpkg lock. */
   updateApp(agent, options) {
     if (this.appPromises.has(agent)) return this.appPromises.get(agent);
-    const promise = this.performAppUpdate(agent, options).finally(() => this.appPromises.delete(agent));
+    if (!this.apps[agent]) return Promise.resolve();
+    const otherId = Object.keys(this.appUpdating).find((id) => id !== agent);
+    const size = this.apps[agent]?.size || null;
+    const estimateMs = this.durations[`app:${agent}`] || (size > 0 ? Math.max(90000, Math.round((size / 1.5e6) * 1000)) : 90000);
+    let run;
+    if (otherId) {
+      const otherName = this.apps[otherId]?.name || 'the other app';
+      this.appUpdating = { ...this.appUpdating, [agent]: { startedAt: Date.now(), estimateMs, line: `Waiting for ${otherName} update to finish…`, background: Boolean(options?.background), queued: true, progress: null } };
+      this.appNotes = { ...this.appNotes, [agent]: '' };
+      this.push();
+      run = this.appQueue.catch(() => {}).then(() => this.performAppUpdate(agent, options));
+    } else {
+      run = this.performAppUpdate(agent, options);
+    }
+    this.appQueue = run.catch(() => {});
+    const promise = run.finally(() => this.appPromises.delete(agent));
     this.appPromises.set(agent, promise);
     return promise;
   }
 
   async performAppUpdate(agent, { background = false } = {}) {
-    if (!this.apps[agent] || this.appUpdating[agent]) return;
+    if (!this.apps[agent]) {
+      if (this.appUpdating[agent]) {
+        const { [agent]: _drop, ...rest } = this.appUpdating;
+        this.appUpdating = rest;
+        this.push();
+      }
+      return;
+    }
     const startedAt = Date.now();
-    const track = (line) => { if (this.appUpdating[agent]) { this.appUpdating = { ...this.appUpdating, [agent]: { ...this.appUpdating[agent], line } }; this.push(); } };
-    this.appUpdating = { ...this.appUpdating, [agent]: { startedAt, estimateMs: this.durations[`app:${agent}`] || 90000, line: '', background } };
+    const size = this.apps[agent]?.size || null;
+    const estimateMs = this.durations[`app:${agent}`] || (size > 0 ? Math.max(90000, Math.round((size / 1.5e6) * 1000)) : 90000);
+    let lastProgress = -1;
+    const track = (update) => {
+      const current = this.appUpdating[agent];
+      if (!current) return;
+      const nextLine = typeof update === 'string' ? update : (update?.line ?? current.line);
+      const nextProgress = typeof update === 'object' && typeof update?.progress === 'number'
+        ? Math.max(0, Math.min(1, update.progress)) : current.progress;
+      if (nextLine === current.line && (nextProgress == null || Math.abs(nextProgress - lastProgress) < 0.01)) return;
+      if (typeof nextProgress === 'number') lastProgress = nextProgress;
+      this.appUpdating = { ...this.appUpdating, [agent]: { ...current, line: nextLine, progress: nextProgress } };
+      this.push();
+    };
+    this.appUpdating = { ...this.appUpdating, [agent]: { startedAt, estimateMs, line: '', background, queued: false, progress: null } };
     this.appNotes = { ...this.appNotes, [agent]: '' };
     this.push();
     let result;
     try {
       await this.beforeUpdate(agent);
-      result = await this.updateAppImpl(agent, { onLine: track });
+      result = await this.updateAppImpl(agent, { onLine: track, onProgress: track, size });
     } catch (error) { result = { ok: false, message: error.message }; }
     this.durations[`app:${agent}`] = Date.now() - startedAt;
     const { [agent]: _done, ...rest } = this.appUpdating;

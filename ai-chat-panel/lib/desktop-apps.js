@@ -33,11 +33,46 @@ function isNewer(latest, current) {
 function run(file, args, { timeout = 15000, onLine } = {}) {
   return new Promise((resolve) => {
     const child = execFile(file, args, { timeout, windowsHide: true, maxBuffer: 16 << 20, env: { ...process.env, LC_ALL: 'C' } },
-      (error, stdout, stderr) => resolve({ ok: !error, code: error ? (Number.isInteger(error.code) ? error.code : null) : 0, stdout: String(stdout), stderr: String(stderr || '') }));
+      (error, stdout, stderr) => resolve({ ok: !error, code: error ? (Number.isInteger(error.code) ? error.code : null) : 0, stdout: String(stdout), stderr: String(stderr || ''), timedOut: Boolean(error?.killed) }));
     child.stdin?.on('error', () => {});
     child.stdin?.end();
     if (onLine) for (const stream of [child.stdout, child.stderr]) stream?.on('data', (chunk) => String(chunk).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach(onLine));
   });
+}
+
+const APT_STATUS_LINE = /^(?:dlstatus|pmstatus|pmconffile|media-change):/;
+
+/** Parses one `APT::Status-Fd` line into a 0..1 overall progress (0..0.8 download, 0.8..1 install) and readable label. */
+function parseAptStatus(raw, totalBytes = null) {
+  const line = String(raw || '').trim();
+  const match = /^(dlstatus|pmstatus|pmerror|pmconffile|media-change):([^:]*):([^:]*):(.*)$/.exec(line);
+  if (!match) return null;
+  const [, kind, , pctRaw, rest] = match;
+  if (kind === 'pmconffile' || kind === 'media-change') return { ignore: true };
+  if (kind === 'pmerror') return { progress: null, line: rest.trim() || 'Package installation failed', isError: true };
+  const pct = Number.parseFloat(pctRaw);
+  if (!Number.isFinite(pct)) return { ignore: true };
+  const clamped = Math.max(0, Math.min(100, pct));
+  if (kind === 'dlstatus') {
+    const totalMb = totalBytes > 0 ? Math.max(1, Math.round(totalBytes / 1e6)) : null;
+    const doneMb = totalMb ? Math.min(totalMb, Math.round((totalBytes * clamped / 100) / 1e6)) : null;
+    return { progress: (clamped / 100) * 0.8, line: totalMb ? `Downloading… ${doneMb} / ${totalMb} MB` : 'Downloading package…' };
+  }
+  const desc = rest.trim();
+  return { progress: 0.8 + (clamped / 100) * 0.2, line: desc || `Installing… ${Math.round(clamped)}%` };
+}
+
+/** Picks the real error from a failed `apt-get` run: prefer `E:` / `pmerror:` lines and stderr over trailing stdout progress. */
+function extractAptError(result) {
+  if (result?.timedOut) return 'Update timed out';
+  const clean = (text) => String(text || '').split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !/^WARNING:\s*apt\b/i.test(line) && !APT_STATUS_LINE.test(line))
+    .map((line) => (/^pmerror:/.test(line) ? line.replace(/^pmerror:[^:]*:[^:]*:/, '').trim() : line))
+    .filter(Boolean);
+  const stderr = clean(result?.stderr);
+  const stdout = clean(result?.stdout);
+  const explicit = [...stderr, ...stdout].filter((line) => /^E:\s*/.test(line));
+  return explicit.at(-1) || stderr.at(-1) || stdout.at(-1) || 'Update failed';
 }
 
 /** `apt-cache policy <pkg>`: the installed and candidate versions, and the first network repository that carries it. */
@@ -139,23 +174,41 @@ function isBundledBinary(agent, file) {
  * parameters, never as part of the script.
  * @returns {Promise<{ ok: boolean, message: string, version?: string }>}
  */
-async function updateApp(agent, { exec = run, onLine, platform, sourceDir, timeout = 20 * 60 * 1000 } = {}) {
+async function updateApp(agent, { exec = run, onLine, onProgress, platform, sourceDir, timeout = 20 * 60 * 1000, size = null } = {}) {
   const app = await detectApp(agent, { exec, platform, sourceDir });
   if (!app) return { ok: false, message: `${APPS[agent]?.name || 'The app'} is not installed from an apt repository` };
   if (!app.packages.every((pkg) => PACKAGE_NAME.test(pkg))) return { ok: false, message: 'Unexpected package name' };
   const refresh = app.sourceFile && path.isAbsolute(app.sourceFile) && !/[\r\n\0'"$`;&|<>]/.test(app.sourceFile)
-    ? 'apt-get update -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 && ' : '';
+    ? 'apt-get update -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Dir::Etc::sourcelist="$src" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 && ' : '';
   // "$1" is the source file (or empty); the installed package names follow it.
-  const script = `src="$1"; shift; ${refresh}DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade -y -o Dpkg::Options::=--force-confold -- "$@"`;
-  const result = await exec('pkexec', ['/bin/sh', '-c', script, 'sh', app.sourceFile || '', ...app.packages], { timeout, onLine });
+  const script = `src="$1"; shift; ${refresh}DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade -y -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o APT::Status-Fd=2 -o Dpkg::Options::=--force-confold -- "$@"`;
+  let lastEmitted = '';
+  const handleLine = (raw) => {
+    const parsed = parseAptStatus(raw, size);
+    if (parsed?.ignore) return;
+    if (parsed) {
+      if (parsed.line === lastEmitted && parsed.progress == null) return;
+      if (parsed.line === lastEmitted) {
+        onProgress?.({ line: parsed.line, progress: parsed.progress });
+        return;
+      }
+      lastEmitted = parsed.line;
+      onProgress?.({ line: parsed.line, progress: parsed.progress });
+      onLine?.(parsed.line);
+      return;
+    }
+    if (/^WARNING:\s*apt\b/i.test(raw)) return;
+    if (raw === lastEmitted) return;
+    lastEmitted = raw;
+    onProgress?.({ line: raw });
+    onLine?.(raw);
+  };
+  const result = await exec('pkexec', ['/bin/sh', '-c', script, 'sh', app.sourceFile || '', ...app.packages], { timeout, onLine: (onLine || onProgress) ? handleLine : undefined });
   // pkexec: 126 = the dialog was dismissed, 127 = not authorized or no agent to ask.
   if (!result.ok && (result.code === 126 || result.code === 127)) return { ok: false, message: 'Cancelled: the system password was not given' };
   const after = await detectApp(agent, { exec, platform, sourceDir });
-  if (!result.ok) {
-    const lines = `${result.stderr}\n${result.stdout}`.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !/^WARNING: apt/i.test(line));
-    return { ok: false, message: lines.at(-1) || 'Update failed' };
-  }
+  if (!result.ok) return { ok: false, message: extractAptError(result) };
   return { ok: true, message: after && after.version !== app.version ? `Updated to ${after.version}. Restart ${app.name} to finish.` : 'Already up to date', version: after?.version };
 }
 
-module.exports = { APPS, isNewer, parsePolicy, parsePackagesIndex, findSourceFile, detectApp, latestAppVersion, checkApps, isBundledBinary, updateApp, run };
+module.exports = { APPS, isNewer, parsePolicy, parsePackagesIndex, findSourceFile, detectApp, latestAppVersion, checkApps, isBundledBinary, parseAptStatus, extractAptError, updateApp, run };

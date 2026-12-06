@@ -15,7 +15,7 @@ const { ChatStore, scheduledChatHeld } = require('./chat-store.js');
 const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.js');
 const { ProjectRegistry } = require('./projects.js');
 const { RunnerLock } = require('./runner-lock.js');
-const { recordProviderNotice, recordToolEnd, quotaAvailable } = require('./turn-record.js');
+const { recordProviderNotice, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./turn-record.js');
 const { modelOption, quotaFor, defaultModel, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js');
 const providers = require('./providers');
 const { promptFor, permissionFor, resolveSystemPrompt, appendInstructions } = require('../media/model-prompts.js');
@@ -52,11 +52,19 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock }) {
   return new Promise((resolve) => {
     let failed = '';
     let output = '';
-    const done = (result) => { engine.off('event', onEvent); signal?.removeEventListener?.('abort', onAbort); resolve(result); };
+    let activeThought = null;
+    const done = (result) => {
+      activeThought = finishThought(chat, activeThought, { interrupted: Boolean(result?.interrupted) });
+      engine.off('event', onEvent); signal?.removeEventListener?.('abort', onAbort); resolve(result);
+    };
     const onAbort = () => engine.cancel();
     const onEvent = (event) => {
       if (lock && !lock.owns()) return done({ ownershipLost: true });
-      if (event.type === 'tool_start') {
+      if (event.type === 'thought') {
+        activeThought = recordThought(chat, activeThought, event, { reply });
+        chatStore.checkpoint(chat);
+      } else if (event.type === 'tool_start') {
+        if (!event.update) activeThought = finishThought(chat, activeThought);
         if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
         chat.messages.push({ role: 'tool', event, offset: reply.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
         chatStore.save(chat);
@@ -68,6 +76,7 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock }) {
       } else if (event.type === 'session' && event.sessionId && event.agent === start.agent) {
         chat.sessions = { ...chat.sessions, [event.agent]: { ...chat.sessions?.[event.agent], id: event.sessionId } };
       } else if (event.type === 'delta') {
+        if (String(event.text || '')) activeThought = finishThought(chat, activeThought);
         const text = String(event.text || '');
         output = (output + text).slice(0, 800);
         reply.text += text;
@@ -76,10 +85,12 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock }) {
       } else if (event.type === 'binary_missing') failed = `Agent binary not found: "${event.agent}"`;
       else if (event.type === 'upstream_error') failed = `Upstream unavailable (${event.agent}): ${event.detail}`;
       else if (event.type === 'approval_required' || event.type === 'question_required') {
+        activeThought = finishThought(chat, activeThought);
         // Nobody is here to answer. Say so in the chat instead of hanging until a timeout.
         failed = 'The agent asked for approval or an answer, and no one is at the editor. Run this prompt from the editor, or allow what it needs.';
         engine.cancel();
       } else if (event.type === 'turn_complete') {
+        activeThought = finishThought(chat, activeThought, { interrupted: Boolean(event.interrupted) });
         const outage = !event.interrupted ? accessFailure(reply.text || output) : null;
         if (outage) failed = `${outage.reason} ${outage.detail}`;
         done({ failed, output, interrupted: Boolean(event.interrupted), outage, agent: event.agent });

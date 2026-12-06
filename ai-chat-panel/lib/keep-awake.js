@@ -1,9 +1,10 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
+const fs = require('node:fs');
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED stays in force only while the calling thread lives, so a small helper
-// process holds it and exits by itself if the IDE dies. Idle sleep is blocked; closing a laptop lid still sleeps.
+// process holds it and exits by itself if the IDE dies. Idle sleep is blocked; closing a laptop lid still sleeps (Windows).
 const SCRIPT = `$ErrorActionPreference = 'Stop'
 Add-Type -Namespace Clanker -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
 if ([Clanker.Power]::SetThreadExecutionState([uint32]2147483649) -eq 0) { throw 'Windows rejected the sleep request' }
@@ -24,16 +25,66 @@ function helperFor(platform, reason = 'A task is running') {
   return null;
 }
 
-function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onChange = () => {}, onError = error => require('./log.js').warn('keep awake', error), retryMs = 5000, readyMs = 15000 } = {}) {
+// Linux only. The sleep inhibitor above also makes the desktop ignore a closed lid, which leaves the panel lit in a bag.
+// While any hold is active a closed lid therefore turns the display off (and locks the session, as a suspend would),
+// and opening it turns the display back on. A docked setup (an external monitor still enabled) is left alone.
+const LID_DIR = '/proc/acpi/button/lid';
+function readLidClosed() {
+  try {
+    for (const name of fs.readdirSync(LID_DIR)) {
+      const state = fs.readFileSync(`${LID_DIR}/${name}/state`, 'utf8');
+      if (/closed/i.test(state)) return true;
+      if (/open/i.test(state)) return false;
+    }
+  } catch { /* no lid switch on this machine */ }
+  return false;
+}
+const run = (cmd, args) => new Promise(resolve => execFile(cmd, args, { timeout: 5000 }, (error, stdout) => resolve(error ? null : String(stdout))));
+const INTERNAL = /^(eDP|LVDS|DSI)/i;
+async function onlyInternalPanel() {
+  const json = await run('kscreen-doctor', ['-j']);
+  if (!json) return true; // not KDE: the other tools only touch the whole session anyway
+  try { return !JSON.parse(json).outputs.some(o => o.enabled && o.connected && !INTERNAL.test(o.name)); } catch { return true; }
+}
+async function screenOff() {
+  if (!(await onlyInternalPanel())) return;
+  if (process.env.XDG_SESSION_TYPE === 'x11') await run('xset', ['dpms', 'force', 'off']);
+  else if ((await run('kscreen-doctor', ['--dpms', 'off'])) === null && process.env.XDG_SESSION_TYPE !== 'wayland') await run('xset', ['dpms', 'force', 'off']);
+}
+const screenOn = () => process.env.XDG_SESSION_TYPE === 'x11' ? run('xset', ['dpms', 'force', 'on']) : run('kscreen-doctor', ['--dpms', 'on']);
+const lock = () => run('loginctl', ['lock-session']);
+
+function watchLid({ read = readLidClosed, off = screenOff, on = screenOn, lockSession = lock, pollMs = 2000, repeatMs = 30000 } = {}) {
+  let closed = false, last = 0;
+  const tick = () => {
+    const now = read();
+    if (now && !closed) { closed = true; last = Date.now(); lockSession(); off(); }
+    else if (now && Date.now() - last >= repeatMs) { last = Date.now(); off(); } // something woke the panel
+    else if (!now && closed) { closed = false; on(); }
+  };
+  const timer = setInterval(tick, pollMs); timer.unref?.();
+  tick();
+  return () => { clearInterval(timer); if (closed) on(); };
+}
+let sharedLid = null, sharedCount = 0;
+function holdLid(options) {
+  if (options) return watchLid(options);
+  if (!sharedCount++) sharedLid = watchLid();
+  let done = false;
+  return () => { if (done) return; done = true; if (!--sharedCount) { sharedLid(); sharedLid = null; } };
+}
+
+function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onChange = () => {}, onError = error => require('./log.js').warn('keep awake', error), retryMs = 5000, readyMs = 15000, lid } = {}) {
   const helper = helperFor(platform, reason);
   if (!helper) return null;
-  let child, active = false, released = false, retry, timeout;
+  let child, active = false, released = false, retry, timeout, stopLid = null;
+  const endLid = () => { stopLid?.(); stopLid = null; };
   const launch = () => {
     if (released) return;
     let failed = false, output = '';
     const fail = error => {
       if (failed || released) return;
-      failed = true; active = false; clearTimeout(timeout);
+      failed = true; active = false; clearTimeout(timeout); endLid();
       child?.kill(); onError(error); onChange();
       retry = setTimeout(launch, retryMs); retry.unref?.();
     };
@@ -42,7 +93,7 @@ function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onC
       child.stdout.on('data', data => {
         if (failed || released) return;
         output = (output + data).slice(-100);
-        if (!active && /(?:^|\n)awake\r?\n/.test(output)) { active = true; clearTimeout(timeout); onChange(); }
+        if (!active && /(?:^|\n)awake\r?\n/.test(output)) { active = true; clearTimeout(timeout); if (platform === 'linux' && lid !== false && !stopLid) stopLid = holdLid(lid); onChange(); }
       });
       child.once('error', fail);
       child.once('exit', code => fail(new Error(`Sleep helper exited (${code}); retrying`)));
@@ -53,7 +104,7 @@ function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onC
   launch();
   return { get active() { return active; }, release() {
     if (released) return;
-    released = true; active = false; clearTimeout(retry); clearTimeout(timeout);
+    released = true; active = false; clearTimeout(retry); clearTimeout(timeout); endLid();
     if (child?.pid && child.exitCode === null) child.kill();
   } };
 }

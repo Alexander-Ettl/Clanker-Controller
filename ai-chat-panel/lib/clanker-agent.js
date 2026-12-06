@@ -22,6 +22,10 @@ const { spawn, spawnSync } = require('node:child_process');
 const HEARTBEAT_MS = 5000;
 const NEVER_STARTED_MS = 30000;
 const WAIT_SECONDS = 540; // under the 10 minutes a shell tool usually allows
+const RETRY_BACKOFF_MS = [3000, 12000];
+const OFFLINE_POLL_MS = 4000;
+const OFFLINE_WAIT_MS = 5 * 60 * 1000;
+const TRANSIENT_UPSTREAM_RE = /\b(?:502|503|504|529)\b|overloaded|temporarily unavailable|upstream|bad gateway|service unavailable/i;
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 const AGENTS = ['claude', 'codex', 'gemini', 'copilot', 'grok'];
 const VENDOR_TARGET = new RegExp(`^(${AGENTS.join('|')})(?::(.*))?$`, 'i');
@@ -237,29 +241,81 @@ const HINTS = [
   [/not installed/i, (agent) => `Install the ${agent} CLI from Clanker Controller (Settings > Accounts).`],
   [/\b401\b|unauthori|not logged in|log ?in|sign ?in|credential|auth/i, (agent) => `Not signed in? Sign in to ${agent} (the Clanker sidebar ring shows it), then start the task again.`],
   [/rate.?limit|\b429\b|quota|usage limit|limit reached|resource.?exhausted/i, () => 'Usage limit reached. Try again after it resets, or use another model.'],
+  [/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|fetch failed|no internet|network|disconnected|connection (?:refused|reset|timed out|closed|error)/i, () => 'Connection was lost and retries failed. Check Wi-Fi or internet, then start the task again.'],
   [/No activity for|time limit/i, () => 'It went quiet or ran past the time limit. result.md keeps what it had said by then.'],
 ];
 const hintFor = (agent, message) => HINTS.find(([pattern]) => pattern.test(message))?.[1](agent) || null;
+
+function isTransientConnectionError(error, online) {
+  const text = `${error?.message || ''} ${error?.stderr || ''}`;
+  if (/\b(?:401|403|429)\b|quota|usage limit|limit reached|resource.?exhausted|unauthori|not logged in|sign ?in|authentication|not installed/i.test(text)) return false;
+  const { NETWORK_RE } = require('./provider-access');
+  return !online || NETWORK_RE.test(text) || TRANSIENT_UPSTREAM_RE.test(text);
+}
 
 /** Runs one task to its end inside this process (the detached worker, or `--inline`). Always leaves status.json in a final state. */
 async function runJob(dir, deps = {}) {
   const request = readJson(path.join(dir, 'request.json'));
   const fixer = deps.fixer || require('./investigation-fixer');
+  const checkOnline = deps.checkOnline || require('./provider-access').checkOnline;
+  const backoffMs = deps.retryBackoffMs || RETRY_BACKOFF_MS;
+  const offlinePollMs = deps.offlinePollMs ?? OFFLINE_POLL_MS;
+  const offlineWaitMs = deps.offlineWaitMs ?? OFFLINE_WAIT_MS;
+  const waitMs = deps.sleep || sleep;
   const prompt = fs.readFileSync(path.join(dir, 'prompt.md'), 'utf8');
+  const logFile = path.join(dir, 'log.jsonl');
   const started = now();
-  patchStatus(dir, { state: 'running', pid: process.pid, startedAt: started });
+  patchStatus(dir, { state: 'running', pid: process.pid, startedAt: started, lastActivityAt: started });
   const heartbeat = setInterval(() => { try { patchStatus(dir, {}); } catch { /* the folder is gone */ } }, HEARTBEAT_MS);
-  let written = '', lastPartialWrite = 0;
+  let written = '', lastPartialWrite = 0, lastActivityWrite = Date.now();
+  const appendNotice = (text, kind = 'reconnecting') => {
+    try { fs.appendFileSync(logFile, `${JSON.stringify({ type: 'clanker_notice', kind, text })}\n`); } catch { /* best-effort diagnostic */ }
+    lastActivityWrite = Date.now();
+    try { patchStatus(dir, { lastActivityAt: now() }); } catch { /* the folder is gone */ }
+  };
+  const touchActivity = () => {
+    const t = Date.now();
+    if (t - lastActivityWrite < 5000) return;
+    lastActivityWrite = t;
+    try { patchStatus(dir, { lastActivityAt: now() }); } catch { /* the folder is gone */ }
+  };
   const saveProgress = (state) => {
     if (!state.partial || state.partial === written || Date.now() - lastPartialWrite < 2000) return;
-    written = state.partial; lastPartialWrite = Date.now();
+    written = state.partial; lastPartialWrite = Date.now(); lastActivityWrite = lastPartialWrite;
     fs.writeFileSync(path.join(dir, 'result.partial.md'), written);
     patchStatus(dir, { lastActivityAt: now(), partialChars: written.length });
   };
   const args = { agent: request.agent, model: request.model, effort: request.effort, cwd: request.cwd, prompt };
   try {
-    const spec = deps.spec ? deps.spec(request, args) : (request.mode === 'edit' ? fixer.fixerSpec : fixer.researchSpec)(request.agent, args);
-    const state = await fixer.runSpec(spec, request.agent, { cwd: request.cwd, timeoutMs: request.timeoutMin * 60000, idleMs: request.idleMin * 60000, logFile: path.join(dir, 'log.jsonl'), onActivity: () => {}, onProgress: saveProgress });
+    let state;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const spec = deps.spec ? deps.spec(request, args) : (request.mode === 'edit' ? fixer.fixerSpec : fixer.researchSpec)(request.agent, args);
+        state = await fixer.runSpec(spec, request.agent, { cwd: request.cwd, timeoutMs: request.timeoutMin * 60000, idleMs: request.idleMin * 60000, logFile, onActivity: touchActivity, onProgress: saveProgress });
+        break;
+      } catch (error) {
+        if (attempt >= backoffMs.length) throw error;
+        const net = await checkOnline({ timeoutMs: 1200 }).catch(() => ({ online: true }));
+        if (!isTransientConnectionError(error, net.online)) throw error;
+        if (!net.online) {
+          appendNotice('Reconnecting · waiting for Wi-Fi or internet connection…');
+          const deadline = Date.now() + offlineWaitMs;
+          let restored = false;
+          while (Date.now() < deadline) {
+            await waitMs(offlinePollMs);
+            const probe = await checkOnline({ timeoutMs: 1200 }).catch(() => ({ online: false }));
+            if (probe.online) { restored = true; break; }
+            touchActivity();
+          }
+          if (!restored) throw error;
+          appendNotice(`Connection restored · Retrying (${attempt + 1}/${backoffMs.length})…`);
+        } else {
+          const delay = backoffMs[attempt];
+          appendNotice(`Connection lost · Retrying in ${Math.max(1, Math.round(delay / 1000))}s (${attempt + 1}/${backoffMs.length})…`);
+          await waitMs(delay);
+        }
+      }
+    }
     const answer = (state.reply || state.partial || '').trim();
     if (!answer) throw Object.assign(new Error(`${request.agent} returned no answer.`), { state });
     fs.writeFileSync(path.join(dir, 'result.md'), `${answer}\n`);

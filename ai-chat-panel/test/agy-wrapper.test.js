@@ -231,7 +231,8 @@ test('warm agy does not hang on ERROR result and retires the errored process', a
       if (event.type === 'turn_complete') { clearTimeout(timer); resolve(); }
     });
   });
-  assert.ok(events.some((e) => e.type === 'delta' && /simulated turn failure/.test(e.text)));
+  assert.equal(events.at(-2)?.type, 'upstream_error');
+  assert.match(events.at(-2)?.detail, /simulated turn failure/);
   assert.equal(engine.warmAgy, null, 'errored warm process is retired instead of reused');
   await new Promise((resolve) => (child.exitCode !== null ? resolve() : child.once('close', resolve)));
   assert.equal(spawns.length, 1);

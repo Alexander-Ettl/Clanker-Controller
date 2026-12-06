@@ -117,6 +117,7 @@ class CliAccounts {
   snapshot() {
     return { type: 'cliConnections', setupNeeded: !this.completed, checking: this.checking,
       profiles: Object.fromEntries(Object.entries(this.profiles).map(([agent, profile]) => [agent, profile.snapshot()])),
+      geminiApi: require('./gemini-api-keys.js').getCurrent()?.snapshot() || null,
       providers: Object.fromEntries(providers.ids().map(agent => [agent, { enabled: this.enabled.has(agent), unavailable: this.unavailable[agent] || null, installed: Boolean(this.find(agent).path) && this.auth[agent] !== 'missing', auth: this.auth[agent] || 'unknown', settingUp: this.terminals.has(agent) || this.signingIn.has(agent), note: this.notes[agent] || '', fault: this.fault(agent),
         login: this.logins.has(agent) ? (({ stage, url, error }) => ({ stage, url, error }))(this.logins.get(agent)) : null, usagePending: this.usagePending.has(agent) }])) };
   }

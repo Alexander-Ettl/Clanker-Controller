@@ -5,9 +5,12 @@ Single source of open work for Clanker Controller. Reviewed 2026-10-22 against t
 
 - [x] Prepared the v0.2.3 release with provider account controls, settings backup and repair, composer updates, and richer attachment previews.
 - [x] Ship the contextual sidebar rail. Everyday actions are pinned, updates and other relevant shortcuts appear automatically, and users can customize the rail in Settings or More. [Webview verification](ai-chat-panel/test/sidebar-refresh.mjs)
+- [x] Add a sidebar-only project folder switch under Settings > Sidebar. Flat mode shows projects at the top level and keeps the folder tree in All projects. [Webview verification](ai-chat-panel/test/rail-nested-folders.mjs)
+- [x] Center icons in sent skill cards by applying label padding only outside the icon tile. [Webview verification](ai-chat-panel/test/plus-menu-skills.mjs)
 - [x] Keep the compact project tree when widening the sidebar. Reveal project and chat names continuously beside the right-aligned spine. [Resize verification](ai-chat-panel/test/rail-resize.mjs)
 - [x] Show memory alerts, reconnect progress, and other passive transcript notices inline with distinct icons. [Transcript notice fixture](ai-chat-panel/test/ui-tester/scenarios.mjs)
 - [x] Show the active tool and its elapsed time while its step is folded, including at Detail 3 and below. [Running command fixture](ai-chat-panel/test/ui-tester/scenarios.mjs)
+- [x] Use the standard tool hover card on the running-command row, with the full command and live output above the composer. [Webview check](ai-chat-panel/test/tool-hover-ui.mjs)
 - [x] Keep quota-blocked prompts on a countdown when the saved reset expires and the provider reports a later reset. [Queue reset verification](ai-chat-panel/test/queue-reset.mjs)
 - [x] Review PDFs, Word documents, and plain text as annotated PDF copies. Pin comments to document content, image pixels, and CAD model coordinates for chat handoff. [Preview verification](ai-chat-panel/test/preview-review-ui.mjs)
 - [x] Suggest attaching the file currently open in VS Code as a click-to-attach ghost chip above the composer, hidden when no file is open or already attached, with a **Suggest open file** (`aiChatPanel.suggestActiveFile`) setting in Settings > Chats & Sound. [Open-file suggestion verification](ai-chat-panel/test/suggest-active-file-ui.mjs)
@@ -25,6 +28,25 @@ Read this file after the root [README](README.md). Summarize **Interrupted**, **
 - [ ] Resolve the provider and privacy release gates in the [December 3 review](docs/legal-launch-review.md), starting with private quota interfaces, community accounts, and the Codex cloud experiment.
 - [x] Verify MPL license and repository metadata in all three v0.2.6 release archives and confirm that the website legal pages resolve. Add the self-hosted font licenses to the site source.
 - [ ] Finish the third-party asset inventory, confirm publisher/controller and contact details, and review the app privacy notice and checkout against the deployment as shipped.
+
+### LEGAL-02 · Source-linked contract review pilot
+
+- [ ] Pilot one playbook clause on synthetic and public material. Open each finding at the original clause or page, support accept/correct/reject/missing, and measure omissions, wrong anchors and reviewer time against manual review.
+- [ ] Define and test one isolated execution route before confidential use. Require firm approval, matter-scoped filesystem and network enforcement, and policy rechecks across queue, resume and headless dispatch.
+- [ ] Add a version-bound approval record and verified Word comments only after anchors pass. Extend to native tracked revisions after Word round-trip tests.
+
+[Council decision, fact-check and release gates](docs/legal-launch-review.md#professional-legal-work-pilot-december-5-2026).
+
+
+### BRAND-01 · Rebrand away from "Clanker Controller" (2026-12-06)
+
+The name suits edgy nerds. Lawyers and other professional customers (see LEGAL-02) can't say "I have to ask Clanker Controller about this" to a boss or client. It reads as unserious in a high-prestige setting.
+
+- [ ] Pick a neutral, professional product name. Shortlist 3-5, then check domain, trademark (EUIPO/DPMA/USPTO), Open VSX, VS Code Marketplace and GitHub availability before deciding.
+- [ ] Decide what keeps the playful voice: a quiet internal codename, or a professional edition next to a "Clanker" hobbyist one.
+- [ ] Plan the rename without breaking installs. Extension, command and settings IDs must stay stable (`aiChatPanel.*`), so change only display names, README, store listings, icon/banner, website copy, legal pages and the CLI preview launcher text.
+- [ ] Check the user-facing wording that says "Clanker": `package.json` displayName, prompts that tell agents they run in Clanker Controller, the `~/.clanker` folder, and the storage folder name `clanker-controller-data`. Keep the folders stable or ship a migration.
+- [ ] Update the legal review's publisher and trademark items in [LEGAL-01](#legal-01--provider-terms-and-germaneu-v1-release-review) once the name is chosen.
 
 ### M0-01 · Milestone Zero behavior wiki
 
@@ -91,6 +113,16 @@ Linux support (2026-11-22) has no regression guard: `.github/workflows/ci.yml` r
 
 **Estimate (AI-assisted):** 1-2 hours, mostly waiting for CI runs. **Done when:** pull requests run both jobs and a Linux-only break turns the check red.
 
+### HOST-01 · Run Clanker in VSRustium and learn from it for the standalone app (2026-12-05)
+
+First pass in [VSRustium evaluation](docs/vsrustium-evaluation.md): the release VSIX installs, activates, registers all 44 commands and creates its webview panel in VSRustium 1.148.0.2 on Linux. The chat UI itself was not seen.
+
+- [ ] Get a readable capture of Clanker's chat and settings in VSRustium (X11 session on Linux, or macOS), and fix what breaks. Yours: needs a session where the window can be captured.
+- [ ] Report to upstream: GUI ignores `--user-data-dir`, `--extensions-dir`, `--shared-data-dir`; only the first `--extensionDevelopmentPath` counts; activity-bar icons do not draw.
+- [ ] Before copying any code for the standalone app: add the Apache-2.0 and MIT disclosure to [legal-launch-review](docs/legal-launch-review.md) and keep a third-party list.
+
+**Done when:** the three items above are closed or dropped with a reason.
+
 ### LINUX-01 · Make Linux the development host (Kubuntu, from 2026-11-24)
 
 The main machine moves from Windows 11 to Kubuntu 26.04 (KDE Plasma 6, Wayland). Linux was only verified on Ubuntu 24.04 GNOME, so Kubuntu is untested. Do this together with CI-01.
@@ -124,7 +156,7 @@ Gemini's headless stream says a tool step started and ended, nothing more, so it
 ### THOUGHT-01 · Thought process cards (2026-11-25)
 
 - [x] Thoughts open from the first word and render as gray text under a brain icon in Clanker. Live text aligns with the reply. Tool calls leave the current thought open, and `update_steps` checklists stay open until a newer checklist arrives. Completed tools between thoughts and checklists bundle into `N steps` rows. When a reply arrives or the turn finishes, thoughts and tool steps collapse into summaries while the latest checklist stays visible. Covered by `test/thought-cards.mjs` and the `gemini-thought-bundling` and `gemini-update-steps` UI scenarios.
-- [ ] Thoughts are shown live only: they are not saved with the chat, so after a reload they are gone. Saving them means a new message role that every consumer of the history (briefings, undo indices, paging, export) has to skip or show; not started.
+- [x] 2026-12-06: Thoughts are persisted cleanly as `{ role: 'thought', text, offset, startedAt, durationMs, done, interrupted?, truncated? }` (`lib/turn-record.js`, `types/chat.d.ts`, `lib/chat-store.js`, `lib/chat-find.js`, `lib/notify.js`, `lib/headless-runner.js`, `extension.js`, `media/main.js`, `media/style.css`). Thoughts are capped at 16 KiB (12 KiB head + 4 KiB tail), skipped in briefings/checkpoints/export/summaries/model lists, searchable in `Ctrl+F` unless Replies-only is on, and restore collapsed with deferred Markdown hydration on first expand (plus copy button & truncation notice). Also fixed three latent role-filter slices (`extension.js` `chooseAutoModel`/`checkTyping`, `media/main.js` `restoreChat`). Verified with `test/thought-persistence.test.js`, `test/thought-cards.mjs`, `test/thought-restore-ui.mjs`, and dark/light renders; needs a window reload for live turns.
 
 ### TOOLS-01 · Failed tool steps stay folded (2026-11-25)
 
@@ -164,16 +196,32 @@ On 2026-11-26 at 01:08 RAM and the 512 MB swap ran out; the kernel OOM-killed VS
 
 - [x] 2026-12-05: Halo, the second look built from the minimal-appearance mockups, is removed: `aiChatPanel.appearance`, the Settings > Appearance > Look row, `media/halo.css` and `halo.js`, the `halo-*` UI scenarios, the Halo mockup and its docs. Clanker is the only look. Quiet and Ledger stay static mockups in `docs/plans/minimal-appearance`.
 
+### UI-06 · Sidebar hover labels that merge out of the sidebar (prototype for 0.3.1, 2026-12-05)
+
+Built (2026-12-05): a hover label that reaches past the sidebar divider is fused to it by two concave fillets, like a dock bud. They spring out of the divider on hover and drop back quicker when it ends. Code: `drawNeck` in `ai-chat-panel/media/liquid-glass.js` (inside the existing `drawRail` loop, no new animation system), `.rail-neck` in `launcher.css`. Needs a window reload. Opt out with `localStorage['clanker.railNeck'] = 'off'`.
+
+- [x] Reuses the dock's emerge spring (`cubic-bezier(0.34, 1.36, 0.64, 1)`, 300ms) and the label's own fill, rim and glass.
+- [x] Division line: kept the hairline and fuse the label to it; there is no extra neck at rest, so the compact rail stays uncrowded. Labels that stay inside a widened rail show no fillets.
+- [x] Recent, usage, queue and project labels all get it (they share the `drawRail` selector). Pointer hover only: keyboard focus, high contrast and reduced transparency keep the plain pill; reduced motion shows the fillets without the spring.
+- [x] Checked at 760, 420 and 320 px, dark and light (`ai-chat-panel/test/rail-neck.mjs`, pictures in `out/ui-review/rail-neck/`). `rail-resize.mjs` and `sidebar-refresh.mjs` still pass.
+- [ ] Live check in the editor after a reload, then decide: adopt (add a section to `docs/dynamic-island-composer-spec.md`) or drop with a reason.
+- [ ] `project-rail.mjs` fails on a cost assertion (`$0, $0` vs `$0`), before and after this change. Unrelated; needs its own fix.
+
+**Done when:** adopted (spec updated) or dropped with a reason noted here.
+
 ### UI-05 · Overlap sweep, 2026-11-25
 
 - [x] The sidebar starts as the original 58px vertical dock. Drag its left edge to grow the usage rings and, from 148px, show project, folder and chat names with indent guides. The width follows the drag and returns to the saved preference after the IDE pane has more room. Double-click the divider to reset, use ←/→ to resize, or push it nearly shut to hide it. Browser coverage in `rail-resize.mjs`, `rail-nested-folders.mjs` and `rail-project-tree.mjs`. Requires a window reload.
 - [ ] Refresh `rail-glide.mjs` and `chat-folders-ui.mjs` fixtures that still target the former Recent list.
-- [x] Project folders nest to any depth (`parentId` in `lib/project-folders.js`, loops refused, 12-level safety cap). In the sidebar any number of folders open at once like the VS Code Explorer: the rail shows chevron rows with indent guides; ←/→ close/open and step to the parent. Drag a folder onto a folder to nest it (or onto empty rail space for the top level), or use the right-click menu (New subfolder, Move into…, Move out to top level); deleting a folder lifts its contents one level; a waiting/running chat rolls up through every level. All projects shows subfolders as indented sections with a Location picker in the folder editor. Verified with `project-folders.test.js` and `rail-nested-folders.mjs` (dark/light). Requires a window reload. `project-rail.mjs` still fails on an unrelated cost-text assertion.
+- [x] Project folders nest to any depth (`parentId` in `lib/project-folders.js`, loops refused, 12-level safety cap). In the sidebar any number of folders open at once like the VS Code Explorer: the rail shows chevron rows with indent guides; ←/→ close/open and step to the parent. Drag a folder onto a folder to nest it (or onto empty rail space for the top level; see the pointer drag entry below), or use the right-click menu (New subfolder, Move into…, Move out to top level); deleting a folder lifts its contents one level; a waiting/running chat rolls up through every level. All projects shows subfolders as indented sections with a Location picker in the folder editor. Verified with `project-folders.test.js` and `rail-nested-folders.mjs` (dark/light). Requires a window reload. `project-rail.mjs` still fails on an unrelated cost-text assertion.
 
+- [x] 2026-12-06: Sidebar drag and drop for projects and folders is pointer-driven (`media/rail-drag.js`) instead of HTML5 drag. The lifted tile rides beside the pointer with a caption that says what releasing does ("Move into Homework", "Move out of Homework", "Hold to make a folder"), and the target swells with an accent rim. A project now leaves its folder when dropped on that folder's header, on a top-level project, or on empty rail (the folder group used to swallow those drops). A new folder needs a ~0.5 s hold on another project, so quick drops no longer make folders by accident. A closed folder springs open after the same hold. A drag that leaves a folder with one project or none dissolves it (`dissolveIfLonely` in `lib/project-folders.js`; pinned folders and folders with subfolders stay), and the caption says so first. Every drop shows an Undo pill (Ctrl/Cmd+Z works too) that restores the folders exactly (`restoreProjectFolders`). Escape cancels. The rail auto-scrolls in its faded edges. Verified with `test/rail-drag.mjs` (dark/light), `rail-nested-folders.mjs` and `project-folders.test.js`. Requires a window reload.
+- [x] 2026-12-06: Chats under a project can now be dragged onto another project (or moved via the right-click **Move to project…** menu) via `ChatWindowManager.moveChatToProject` / `undoChatProjectMove` (`extension.js`, `media/rail-drag.js`, `media/main.js`, `media/launcher.js`, `media/launcher.css`). Moves are atomic across a chat's fork family, enforce guardrails (refusing running/waiting turns, active worktrees, scheduled prompts, or active other-window locks with clear `blocked` drag captions), copy message/draft/queued attachments non-destructively into the destination project, reset native CLI sessions (`sessions = {}`, `codexSync = null`), pause non-empty queues, mark old-repo undo records spent, and offer a host-owned Undo toast restoring exact state while untouched. Verified with `test/turn-queue.test.js` and `test/rail-chat-drag.mjs` (dark/light); needs a window reload to try live.
 - [x] Optional chat folders in Manage Chats and the sidebar Recent rail (`lib/chat-folders.js`, `aiChatPanel.chatFolders` switch in Settings > General): create folders, bundle or drag chats in/out, pin/rename/delete folders (keeping chats), and expand iOS-style 2×2 folder tiles to the top of Recent with all member chats listed below. Verified with `chat-folders.test.js`, `chat-folders-ui.mjs`, `chat-pins.mjs`, `history-filter.mjs`, `rail-glide.mjs`, and `chat-folders-manage`/`chat-folders-rail` UI scenarios in dark and light themes.
 
 - [x] Local Atlas Compare pairs with a chat to show its Composer catalog and stream. Fixed the empty worktree picker and added native Claude plugin/MCP inventory and management. [Usage and capability guide](docs/milestone-zero/providers/composer-capabilities.md).
 - [x] Chat attachment previews tile by aspect ratio alongside audio and CAD controls. Adjacent Markdown photos share a row across blank lines.
+- [x] Refresh cached SVGs in chat cards and open previews after edits to the same file path, including atomic saves. [Webview check](ai-chat-panel/test/svg-preview-refresh.mjs)
 - [x] Prefetch inline previews farther ahead in the transcript. Read image header dimensions before decoding and keep the visible loading frame stable when content arrives.
 - [x] Inline file references use muted blue text with their existing icons and keyboard support. Composer attachment and mention controls keep their distinct styling.
 
@@ -217,7 +265,7 @@ One-click undo exists (`lib/turn-undo.js`, snapshots from `git stash create` in 
 - [x] 2026-11-25: after a turn that changed files, a collapsible "N files changed +A −D" line sits under the reply's actions, per repo, computed from the pre-turn snapshot (`lib/turn-diff.js`, `media/main.js` `turnDiffList`). Rendered in dark and light (`test/turn-diff-ui.mjs`, `SHOT_DIR=` saves pictures); not yet seen in the live editor.
 - [x] 2026-11-25: clicking a file runs `vscode.diff` with the snapshot copy on the left through a `clanker-snapshot:` document provider; created files have an empty left side, deleted ones an empty right side (`ChatWindowHost.openTurnDiff`, `test/turn-diff-host.test.js`). The page sends only a list index; the host rebuilds the paths from the turn's own record.
 - [x] 2026-11-25: it reads `planUndo`'s set, so the list and undo always agree (tested), and shows nothing when git pruned the snapshot. Not covered: a file that was untracked before the turn and edited by it (undo ignores it too).
-- [ ] Stretch, only after the basics ship: attach selected diff lines as a review comment to the next prompt.
+- [x] 2026-12-06: Inline diff line review comments (`lib/turn-diff.js`, `extension.js`, `package.json`, `media/main.js`, `media/style.css`): expanded turn hunks render numbered 3-column rows (`[gutter +] [sign] [code]`) with click / Shift+click range selection, keyboard arrow navigation, `"Show all N lines"` expansion, and a compact inline comment editor that stages `diff-review` chips (cap raised to 20, dynamic backtick fences, note placed before diff, pure-deletion `old L.. (removed)` labels, sendable with empty composer text, and automatic `"Reverted"` stale badge if the hunk is reverted). Also registered editor diff context-menu command `aiChatPanel.commentDiffLines`. Verified with `test/turn-diff.test.js`, `test/turn-diff-host.test.js`, `test/turn-diff-ui.mjs`, and `test/turn-diff-review-ui.mjs` (dark/light); needs a window reload for live editor diff testing.
 
 **Estimate (AI-assisted):** 3-6 hours including the rendered light and dark check. **Done when:** a turn that edits, creates and deletes files lists all three, each opens a correct diff, and undo still restores exactly the same set. Keep Liquid Glass styling.
 
@@ -268,8 +316,8 @@ Plan: [dictation focus, hotkey and desktop apps](docs/plans/dictation-focus-hotk
 
 - [x] Recording and transcribing animate **only the chat that receives the text** (2026-11-25, uncommitted; reload the window). Other chats are told `idle`; the mirror echo is gone. A click on the mic of another chat only moves the animation there and does not stop the recording. `test/voice-targets.mjs` rewritten. Not yet tried in the live editor.
 - [x] F9 works in the editor on every platform (2026-11-25, uncommitted; reload the window): the command `aiChatPanel.dictateToggle` is bound to F9 when no text editor has focus (F9 stays Toggle Breakpoint while typing in an editor); rebindable in Keyboard Shortcuts. `test/dictate-command.test.js`. Not yet tried in the live editor.
-- [ ] A KDE/GNOME global shortcut (works with the editor unfocused) through the GlobalShortcuts portal, with `~/.clanker/clanker-dictate` as fallback.
-- [ ] Settings > Voice: press any key, see at once whether it is usable, and get conflict warnings (user keybindings, extension keybindings, known VS Code defaults such as F9 = breakpoint, KDE shortcuts; Windows cannot be checked).
+- [x] 2026-12-06: KDE/GNOME global shortcut support via XDG `org.freedesktop.portal.GlobalShortcuts` (`lib/clanker-shortcuts.py`, `lib/linux-portal-shortcuts.js`, `lib/dictate-socket.js`, `lib/hotkey-dispatch.js`, `extension.js`) with single-instance lock, `dev.clanker.Controller.desktop` registration, `down portal` / `up portal` hold support, 250 ms cross-source dedupe, and clean fallback to `~/.clanker/clanker-dictate`. Verified with `test/voice-hotkey-diagnostics.test.js`, `test/dictate-socket.test.js`, `test/dictate-command.test.js`; needs a live Plasma/GNOME reload to verify real portal activation end to end.
+- [x] 2026-12-06: Settings > Voice hotkey diagnostics & live probe (`media/voice-hotkey.js`, `lib/hotkey-conflicts.js`, `lib/hotkey-dispatch.js`, `media/settings.js`, `media/settings.css`): works on all platforms with instant `classify()` feedback, conflict scanner (user `keybindings.json` with `-command` removals, installed extensions, VS Code defaults, OS reserved combos, and KDE `~/.config/kglobalshortcutsrc` plus an explicit unchecked-sources note), and a 15 s **Test** probe showing which delivery layer fired without triggering recording. Verified with `test/voice-hotkey-diagnostics.test.js` and `test/voice-hotkey-ui.mjs` (dark 780 px & light 380 px).
 
 ### DESKTOP-01 · Desktop apps vs CLIs, and the Codex re-login
 
@@ -326,11 +374,20 @@ Done 2026-11-19 (uncommitted): `ai-chat-panel/media/icon.png` is now white on bl
 
 Decision: build it for V1 as an opt-in, off by default, per Google account; nothing is built yet. Findings: the installed `agy` supports `modelProvider: "gemini"` plus `GEMINI_API_KEY` and then lists Gemini 4 Neon (Low to XHigh), and `agy --settings '<json>'` is per session, so no global file change is needed. Sources say the credit ($10/month) comes with Google AI Pro/Ultra (standalone Developer Program Premium is reported as retired), must be claimed in AI Studio against a billing account, and each grant is valid 12 months, so unused credit does not vanish monthly. Neon API price is $3 in / $0.15 cached / $15 out per million tokens (secondary sources, no free tier). Measured on 782 of your Neon turns at those prices: median $0.78, mean $1.14, p90 $2.50, so $10 buys about 13 median, 9 average or 4 heavy agentic prompts per account.
 
-- [ ] Confirm on one account that the credit is claimable and a prepaid or credit-backed billing account stops calls at zero (Cloud budgets only alert, they do not cap).
-- [ ] One live probe with a real key (user approves; under $0.50): does `agy` report usage and a key-mode turn at all, and what does a short Neon High turn cost against the ledger?
-- [ ] Settings: one key per Gemini account (secret storage, never in `settings.json`), a monthly cap per key (default $8 of the $10), a separate model entry "Gemini 4 Neon (API credit)". The key goes only into that turn's spawn env; never process-wide, so `billing-mode.js` keeps warm-up pings off.
-- [ ] Guards: a per-key month ledger priced by `api-cost.js`; warn at 70%; refuse new turns at the cap; stop the running turn when its own tokens push the key over the cap (a heavy turn costs up to ~$2.50, hence the reserve); Auto routing, schedules and queued prompts never use API-credit models unless the user allows it; on exhaustion fall back to the subscription model only after asking.
-- [ ] UI: remaining credit per account chip, and an "API value" row that separates credit spend from subscription value.
+- [ ] Verify current credit eligibility, currency, expiry, and any minimum prepaid balance on one account. Confirm whether Google rejects calls at zero balance or charges a fallback payment method. Treat pricing, credit terms, and the prompt counts above as provisional until verified.
+- [ ] After explicit approval, run one real-key probe with an estimated cost under $0.50. Confirm that `agy` runs Neon High in API-key mode, reports usage, and exposes enough data to reconcile the turn against the per-key ledger. Verify zero-balance behavior separately if the probe cannot establish it.
+- [x] Settings (built 2026-12-06): Settings > Accounts > Antigravity has a key pool (up to 8 Google AI Studio keys, secret storage only, never `settings.json`), a cap per key (default $8) per week (Monday reset) or month, and one switch, "Use API keys for Gemini 4 Neon". Instead of a separate model entry, the switch makes every Neon turn run on the key with the most room left. The key goes only into that turn's `agy` environment with `--settings {"modelProvider":"gemini"}` (`lib/gemini-api-keys.js`, `StreamEngine#commandFor`); `billing-mode.js` still sees a subscription, so warm-up pings stay off. Tests: `gemini-api-keys.test.js`, `gemini-api-engine.test.js`, `gemini-api-keys-ui.mjs`.
+- [x] 2026-12-06: Guards completed (`lib/agy-question.js`, `lib/gemini-api-keys.js`, `lib/stream-engine.js`, `extension.js`, `media/main.js`): fixed missing `geminiApiKeys` dep on `ChatWindowManager`, stale `turnApiKeyId` leakage across turns, and triple `plan()` calls; added per-call trajectory usage reader, in-flight reservation (`MIN_START_USD = $0.25`) + mid-turn cap enforcement stopping runaway turns early, `allowAutomation` opt-in (default off so Auto/scheduled/queued prompts stay off paid keys unless opted in), and a structured `.cap-hold` ask-before-subscription card with one-click fallback/switch-key/Settings choices. Verified offline with `test/gemini-api-keys.test.js`, `test/gemini-api-engine.test.js`, `test/api-cost.test.js`, and `test/gemini-api-keys-ui.mjs` (real-key live probe still gated above).
+- [x] 2026-12-06: UI completed (`lib/api-cost.js`, `media/settings.js`, `media/settings.css`): optional account linkage per API key with remaining-credit / `capped` chips next to each Antigravity account pill (+ unlinked pool chip), and an upgraded Settings > Usage & Limits > **API value** two-stat split separating **Subscription value** from **Paid API keys**. Verified in dark 900 px and light 420 px via `test/gemini-api-keys-ui.mjs`.
+
+### TYPE-01 · Composer typing assistance
+
+- [x] Add English and German spelling, corrections, and one dictionary for typing and dictation.
+- [x] Add local vocabulary and prompt suggestions with pills, ghost text, or both. Add optional Qwen3 0.6B and 1.7B phrase prediction, private-project controls for Groq and Workers AI fallback, and loopback LanguageTool grammar.
+- [x] Style inline predictions as muted gray italics. Prefer vocabulary and prompt history over model guesses, give Qwen draft-only prompt context, and drop numeric guesses and repeated phrases. [Webview check](ai-chat-panel/test/typing-assist-ui.mjs)
+- [x] Benchmark both models on Linux CPU using `node scripts/benchmark-typing.mjs`. Cached first tokens took 27–32 ms for 0.6B and 43–46 ms for 1.7B. Startup measured about 2 s and 24 s respectively in this run. Recommend 0.6B first.
+- [ ] Repeat the CPU benchmark on Windows and check grammar against a running LanguageTool server in the editor.
+
 
 ## Deferred
 
@@ -343,6 +400,14 @@ Decision: build it for V1 as an opt-in, off by default, per Google account; noth
 - [ ] Add GitHub-backed project membership and an authenticated inbox with offline delivery. Add recipient-authorized private sources and revocable private file shares.
 - [ ] Verify when already-running provider sessions refresh newly installed skills, and expose import in the authenticated phone interface.
 - [ ] Keep skills current: versions are tracked by hand in `../dev-sync/skills/VERSIONS.md` (first pass 2026-12-05; `gflow` guide is 30 releases behind, `council` and `anti-ai-slop-writing` have diverged from upstream). Re-check monthly, and consider showing the installed vs. latest version on Skills Browser cards.
+
+### SKILLS-02 · Engineering skills bundled with Clanker (2026-12-05)
+
+- [x] Three bundled skills in `ai-chat-panel/skills/`: `cad-design` (industrial design on top of `solidcraft-*` and the build123d MCP skills: brief, Dieter Rams scorecard, form language, ergonomics, DFM numbers, `scripts/review-shots.sh` render set), `electrical-engineering` (workflow, checklists, interface notes, `scripts/ee-calc.py`) and `onshape-featurescript` (hybrid Onshape workflow with `scripts/onshape-fs.js`: init, pull, status, diff, push with conflict detection, new, features, lint; offline `fs-lint.js`; template checked against std 2960). `node scripts/link-bundled-skills.mjs` links them into every installed agent's skills folder. Verified with `ai-chat-panel/test/design-skills.test.js` (fake Onshape, linter run over all 265 std files, calculator examples) and a render of a real STEP through `review-shots.sh`.
+- [ ] Run `onshape-fs` against a real Onshape document: no API keys were available, so the REST paths (Feature Studio read/write, `featurespecs`, Part Studio `features`) follow Onshape's documented endpoints but have only run against the in-memory fake. Check the update response (`notices`) and the `new` response id on the first live run, then tighten `cmdNew` and `reportNotices`.
+- [ ] Decide whether to connect Onshape's official FeatureScript MCP server (Labs, `https://fs-mcp.labs.onshape.app/mcp`, OAuth) next to the CLI; its tool names were not verified.
+- [ ] A marketplace install of the extension changes the bundled folder on every update, so `link-bundled-skills.mjs` has to be re-run (a linked dev install keeps working). Consider doing it on activation, as for the `~/.clanker` launchers.
+- [ ] Try the three skills on real work (an enclosure, a small board, a custom feature) and tune the thresholds in `cad-design/reference` from what the renders show.
 
 ### Rough ideas from 2026-12-03
 
@@ -432,6 +497,7 @@ Parked for the v1 build, not being implemented yet. Design and verify Clanker Co
 
 Parked for the v1 build, not being implemented yet. A switch that lets Clanker Controller keep running active, queued, and scheduled agent work when the user closes their laptop lid — without keeping the whole machine in full interactive mode. Today `ai-chat-panel/lib/keep-awake.js` only blocks idle sleep (`systemd-inhibit --what=sleep`, Windows `ES_SYSTEM_REQUIRED`, macOS `caffeinate -i`), so closing a laptop lid still suspends. Complements `SERVER-01` (always-on remote box) for local laptops.
 
+- [x] 2026-12-06 · Linux display-off: while a keep-awake hold is active, `lib/keep-awake.js` watches `/proc/acpi/button/lid`; lid closed turns the display off (`kscreen-doctor --dpms off`, `xset` on X11) and locks the session, re-asserts every 30 s, and lid open turns it back on. Skipped if an external monitor is still enabled. Windows/macOS and UI pausing remain open below.
 - [ ] **Agent-only background footprint:** when the lid closes (or headless mode engages), turn off/allow OS shutoff of human-facing surfaces — display/backlight off, session locked, webview animations/Liquid Glass/UI polling paused, audio chimes muted — while keeping only the `clankerd` agent runner, turn/scheduler queues, quota checks, and optional remote bridge alive.
 - [ ] **Platform lid-switch integration & safe teardown:**
   - **Linux (`systemd-logind`):** hold `handle-lid-switch` + `sleep` inhibit only while work is active and the switch is on, letting DPMS blank and lock the screen; document/check polkit permissions where required.
@@ -536,6 +602,7 @@ User request recorded 2026-10-22; design before implementation.
 
 ### ONBOARD-02 · Optional first-run walkthrough (V1)
 
+- [ ] Verify first-run sign-in reuse on a clean editor profile with signed-in Claude Code and Codex extensions and no standalone CLIs on `PATH`. Check that Clanker finds both bundled binaries and shows them as ready. Check **Install** when a binary is missing, **Sign in** when a CLI has no session, and the Antigravity paste-code flow.
 - [ ] After the [existing setup guide](ai-chat-panel/media/settings.js#L268) finishes and Clanker confirms at least one usable CLI connection, show a small invitation with **Start walkthrough** and **Maybe later**. If the user deferred connecting a CLI, offer the walkthrough when setup is complete and the first connection is ready.
 - [ ] Use a local practice chat to demonstrate what Clanker adds to a regular Claude Code workflow. Cover the composer (attach a file or skill, quote a reply, switch models), the sidebar (show, hide, and reorder actions), and the prompt queue (edit, reorder, and schedule a follow-up). Show how to inspect a tool step and undo a turn. Keep the examples separate from the user's chats, files, and provider usage.
 - [ ] Offer **Skip** and **Close** throughout. Remember the first-run invitation state so it does not keep reopening. Keep **Start walkthrough** in Settings and show a small reminder there after dismissal so the user can return on their own time.
@@ -648,6 +715,7 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 
 
 - [x] Give queued and scheduled prompts width-aware prompt excerpts, Markdown previews and separate rename metadata. Offer explicit, budgeted cloud title generation and an opt-in single-call Polish/dictation pilot.
+- [x] 2026-12-06: Queued prompts now name themselves while they wait (`ChatRun.autoNameQueuedTurns`, only with Chat names = Model fallback, skipped for private projects, one-liners under 36 characters, and combined bundles; `use skill …` lines are stripped first). Fixed the Groq/Cloudflare title fallback: `generateTopicTitle` and Auto's `selectFavoriteModel` asked reasoning models (gpt-oss) for 300 tokens, so the answer was cut off (`finish_reason: length`) or empty; they now get 1024 with `reasoning_effort: low`, and `Groq returned no content` falls over to Cloudflare. Failures are logged (`title`) instead of swallowed. Tests: `chat-title`, `voice-dictation`, `turn-queue`. Not yet seen live (reload the window).
 - [ ] Before enabling the title pilot by default, compare cleanup fidelity and latency against plain cleanup on bilingual prompts, filenames, measurements and long recordings.
 - [x] Extend transcript drag-selection at the visible edge above the resizable prompt queue.
 - [x] Allow multi-select and batch reorder for scheduled and mixed queue rows independently of Combine eligibility.
@@ -742,9 +810,10 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 
 - 2026-11-29 · Auto re-decides at the right moments (uncommitted; reload the window). An Auto turn that hits a limit no longer pins "continue" and the queued Auto prompts to that CLI's reset: the limit marks its pool spent at once (`recordUsageLimit` in `lib/quota-bridge.js`), and `ChatRun.rerouteAfterLimit` queues Continue as an Auto turn routed by the request it continues. With every model spent the queue waits (`waitForUsage`, re-checked on each usage reading) instead of pausing. The router (`lib/routing.js`) re-picks among the chat's current CLI every turn (session kept, no handoff) and leaves that CLI only when none of its models can take the turn, the session would be dropped anyway, or the selector's own score gap exceeds `hysteresis`. Tests: `routing.test.js`, `turn-queue.test.js`, `session.test.js`. Not run live against real CLI limits.
 
-- 2026-11-27 · Added the **v0.2 vs v0.3 Style Guide** comparison to Clanker Atlas (`tools/ui-atlas/atlas-data.js`, `tools/ui-atlas/index.html`) covering live component specimens, dark/light tokens, typography, radii/motion, and provider accents, and deployed the free Cloudflare Worker dev dashboard (`https://clanker-dev-dashboard.ettl-alexander.workers.dev`) backed by the separate private repo `Alexander-Ettl/clanker-dev-dashboard` and `npm run sync:dashboard` (`scripts/build-dev-dashboard.mjs`), serving `/` (dashboard), `/atlas/`, and `/presentation/`. Verified with `node ai-chat-panel/test/dashboard-and-style-guide.mjs`.
+- 2026-11-27 · Added the **v0.2 vs v0.3 Style Guide** comparison to Clanker Atlas (`tools/ui-atlas/atlas-data.js`, `tools/ui-atlas/index.html`) covering live component specimens, dark/light tokens, typography, radii/motion, and provider accents, and deployed the free Cloudflare Worker dev dashboard backed by the separate private repo `Alexander-Ettl/clanker-dev-dashboard` and `npm run sync:dashboard` (`scripts/build-dev-dashboard.mjs`), serving `/` (dashboard), `/atlas/`, and `/presentation/`. Verified with `node ai-chat-panel/test/audits/dashboard-and-style-guide.mjs --url=<dashboard-url>`.
 
 - 2026-11-27 · Wi-Fi, network, and non-limit upstream errors now pause the queue with all queued prompts unchanged (preventing follow-ups on other providers from launching automatically) and always output an error card/notice even if retries exit silently. Covered by `provider-access.test.js`, `turn-queue.test.js`, and `session.test.js`.
+- 2026-12-06 · An Antigravity result marked ERROR reports the failure and pauses queued follow-ups even when it carries partial reply text. Quota errors retain their reset flow. Covered by `stream-engine.test.js` and `turn-queue.test.js`.
 
 - 2026-11-27 · Usage-reset schedule notices (`.chat-notice.is-schedule`) and context handoff dividers (`.model-handoff-divider`) now appear live while active across all detail levels, then settle and disappear in retrospect at detail levels 1–3 once the model writes back or finishes its task (still visible at levels 4–5). Verified via `model-handoff-divider` UI scenario and `detail-level.mjs`.
 

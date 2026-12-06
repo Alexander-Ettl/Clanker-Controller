@@ -160,6 +160,12 @@ try {
   assert.deepEqual(turn.attachments, []);
   assert.equal(await chips.count(), 0);
   assert.equal(await page.locator('.msg-attachments .skill-chip .attachment-name').textContent(), 'web-frontend-design');
+  const iconOffset = await page.locator('.msg-attachments .skill-chip-mark svg').evaluate(svg => {
+    const icon = svg.getBoundingClientRect();
+    const tile = svg.parentElement.getBoundingClientRect();
+    return Math.hypot(icon.x - tile.x + (icon.width - tile.width) / 2, icon.y - tile.y + (icon.height - tile.height) / 2);
+  });
+  assert.ok(iconOffset < 0.1, `sent skill icon is centered within its tile (offset ${iconOffset}px)`);
 
   await prompt.fill('/ship-check');
   await prompt.press('Enter');
@@ -186,7 +192,7 @@ try {
   assert.ok(await page.evaluate(() => window.sent.some((m) => m.type === 'toggleFavoriteSkill' && m.name === 'anki-deck-builder')));
   await page.locator('.cs-skill-row[data-skill="anki-deck-builder"] .cs-skill-icon-btn').click();
   await page.locator('.cs-skill-icon-tray').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('.cs-skill-preset-btn').count(), 48, '48 preset icons available');
+  assert.equal(await page.locator('.cs-skill-preset-btn').count(), 96, '96 preset icons available');
   await page.screenshot({ path: path.join(outDir, '02-skills-browser-icon-picker.png') });
   await page.locator('.cs-skill-ai-btn').click();
   assert.ok(await page.evaluate(() => window.sent.some((m) => m.type === 'generateSkillIcon' && m.name === 'anki-deck-builder')));

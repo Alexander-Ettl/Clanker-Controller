@@ -8,7 +8,9 @@ const root = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const outDir = path.join(root, 'out', 'ui-review', 'dev-dashboard');
 fs.mkdirSync(outDir, { recursive: true });
 
-const baseUrl = (process.argv.find((a) => a.startsWith('--url='))?.slice('--url='.length) || 'https://clanker-dev-dashboard.ettl-alexander.workers.dev').replace(/\/$/, '');
+const dashboardUrl = process.argv.find((arg) => arg.startsWith('--url='))?.slice('--url='.length);
+if (!dashboardUrl) throw new Error('Pass --url=<dashboard URL>.');
+const baseUrl = dashboardUrl.replace(/\/$/, '');
 
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {

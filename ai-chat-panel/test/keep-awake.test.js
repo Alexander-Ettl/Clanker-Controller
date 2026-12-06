@@ -49,7 +49,7 @@ test('missing acknowledgement retries, and release cancels retries', async () =>
 
 test('Linux holds a sleep inhibitor that ends with the IDE, and macOS asks caffeinate; other systems skip', () => {
   const run = (platform, extra = {}) => { let command; const child = helper(); const hold = keepAwake({ platform, ...extra, spawnImpl: (cmd, args) => { command = { cmd, args }; return child; } }); return { hold, command, child }; };
-  const linux = run('linux', { reason: 'Chat run 12345678' });
+  const linux = run('linux', { reason: 'Chat run 12345678', lid: false });
   assert.equal(linux.command.cmd, 'systemd-inhibit');
   assert.ok(linux.command.args.includes('--what=sleep') && linux.command.args.includes('--mode=block'));
   assert.ok(linux.command.args.includes('--why=Chat run 12345678'));
@@ -61,4 +61,23 @@ test('Linux holds a sleep inhibitor that ends with the IDE, and macOS asks caffe
   assert.equal(mac.command.cmd, 'caffeinate'); assert.ok(mac.command.args.includes(String(process.pid)));
   mac.hold.release();
   assert.equal(keepAwake({ platform: 'freebsd', spawnImpl: () => { throw new Error('unused'); } }), null);
+});
+
+test('Linux turns the display off and locks when the lid closes during a hold, and back on when it opens', async () => {
+  const calls = []; let closed = false;
+  const lid = { read: () => closed, off: () => calls.push('off'), on: () => calls.push('on'), lockSession: () => calls.push('lock'), pollMs: 5, repeatMs: 40 };
+  const child = helper();
+  const hold = keepAwake({ platform: 'linux', lid, spawnImpl: () => child });
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    await wait(15); assert.deepEqual(calls, [], 'no lid watching before the inhibitor is confirmed');
+    child.stdout.emit('data', 'awake\n');
+    await wait(15); assert.deepEqual(calls, []);
+    closed = true; await wait(20); assert.deepEqual(calls.slice(0, 2), ['lock', 'off']);
+    await wait(70); assert.ok(calls.filter(c => c === 'off').length >= 2, 'display is turned off again if something woke it');
+    closed = false; await wait(20); assert.equal(calls.at(-1), 'on');
+    closed = true; await wait(20);
+  } finally { hold.release(); }
+  const seen = calls.length; assert.equal(calls.at(-1), 'on', 'release restores the display');
+  closed = false; await wait(20); assert.equal(calls.length, seen, 'watcher stops on release');
 });

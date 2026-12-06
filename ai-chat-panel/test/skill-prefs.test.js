@@ -15,9 +15,9 @@ const {
 const { discoverCliExtensions, addMcpServer } = require('../lib/cli-extensions.js');
 const { normalizeEvent } = require('../lib/stream-engine.js');
 
-test('presetIcons loads all 48 safe monochrome SVGs and sanitizes untrusted SVG', () => {
+test('presetIcons loads all 96 safe monochrome SVGs and sanitizes untrusted SVG', () => {
   const presets = presetIcons();
-  assert.equal(PRESET_LIST.length, 48);
+  assert.equal(PRESET_LIST.length, 96);
   assert.equal(Object.keys(presets).length, PRESET_LIST.length);
   assert.match(presets.frontend, /^<svg viewBox=/);
   assert.match(presets.council, /<circle.*<circle.*<circle/, 'council icon depicts multiple people/agents');

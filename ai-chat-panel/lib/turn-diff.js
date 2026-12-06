@@ -94,6 +94,68 @@ function parseSnapshotQuery(query) {
   return data;
 }
 
+/** Computes old/new line numbers for every row of a unified diff hunk. */
+function numberHunkLines(hunk) {
+  let oldLine = Number.isFinite(hunk?.oldStart) ? hunk.oldStart : 1;
+  let newLine = Number.isFinite(hunk?.newStart) ? hunk.newStart : 1;
+  const rows = [];
+  for (const raw of hunk?.lines || []) {
+    const sign = raw[0] || ' ';
+    const text = raw.slice(1);
+    if (sign === '+') {
+      rows.push({ kind: 'add', sign, oldLine: null, newLine, text, raw });
+      newLine += 1;
+    } else if (sign === '-') {
+      rows.push({ kind: 'del', sign, oldLine, newLine: null, text, raw });
+      oldLine += 1;
+    } else if (sign === '\\') {
+      rows.push({ kind: 'meta', sign, oldLine: null, newLine: null, text: raw, raw });
+    } else {
+      rows.push({ kind: 'ctx', sign: ' ', oldLine, newLine, text, raw });
+      oldLine += 1;
+      newLine += 1;
+    }
+  }
+  return rows;
+}
+
+/** Picks a backtick fence longer than any run of backticks inside `text`. */
+function safeFence(text) {
+  let max = 2;
+  for (const m of String(text || '').matchAll(/`+/g)) {
+    if (m[0].length > max) max = m[0].length;
+  }
+  return '`'.repeat(max + 1);
+}
+
+/**
+ * Formats a diff line review comment for the composer blockquote prompt.
+ * Places the user's note before the fenced diff so length caps never clip the note.
+ */
+function formatDiffReviewComment({ path: filePath, lines = [], oldStart = null, oldEnd = null, newStart = null, newEnd = null, side = 'new', note = '', stale = false } = {}) {
+  const safePath = String(filePath || 'file').replace(/[\[\]\r\n]/g, '').trim() || 'file';
+  const span = (a, b) => (a && b && b !== a ? `L${a}\u2013${b}` : a ? `L${a}` : '');
+  const spanLabel = side === 'old'
+    ? `old ${span(oldStart, oldEnd)} (removed)`.trim()
+    : span(newStart, newEnd) || (oldStart ? `old ${span(oldStart, oldEnd)}` : 'diff');
+  const source = `Diff review · ${safePath}:${spanLabel}`;
+  const MAX_LINES = 32;
+  const rawLines = Array.isArray(lines) ? lines : String(lines || '').split(/\r?\n/);
+  const clippedLines = rawLines.length > MAX_LINES
+    ? [...rawLines.slice(0, 20), `// … ${rawLines.length - 30} lines omitted …`, ...rawLines.slice(-10)]
+    : rawLines;
+  let snippet = clippedLines.join('\n');
+  if (snippet.length > 1800) snippet = `${snippet.slice(0, 1790).trimEnd()}\n// … truncated …`;
+  const fence = safeFence(snippet);
+  const cleanNote = String(note || '').trim();
+  const headerLine = `Review comment on \`${safePath}\` (${spanLabel}):`;
+  const parts = [headerLine];
+  if (cleanNote) parts.push(`Note: ${cleanNote}`);
+  if (stale) parts.push('(These lines were reverted or changed after this comment was written.)');
+  if (snippet.trim()) parts.push(`${fence}diff\n${snippet}\n${fence}`);
+  return { source, text: parts.join('\n'), spanLabel, path: safePath };
+}
+
 /** Parses unified diff hunks for one file against `snapshot` so individual hunks can be reviewed or reverted. */
 function fileHunks(root, snapshot, file) {
   let raw = '';
@@ -129,6 +191,8 @@ function fileHunks(root, snapshot, file) {
   for (const hunk of hunks) {
     hunk.add = hunk.lines.filter((l) => l.startsWith('+')).length;
     hunk.del = hunk.lines.filter((l) => l.startsWith('-')).length;
+    hunk.rows = numberHunkLines(hunk);
+    hunk.hunkKey = `${file}#${hunk.oldStart},${hunk.oldLines}:${hunk.newStart},${hunk.newLines}`;
     hunk.patch = `${fileHeader}\n${hunk.header}\n${hunk.lines.join('\n')}\n`;
   }
   return hunks;
@@ -154,4 +218,4 @@ function revertFileHunk(root, snapshot, file, hunkIndex) {
   }
 }
 
-module.exports = { SCHEME, summarizeTurn, publicSummary, parseNumstat, countLines, snapshotText, snapshotQuery, parseSnapshotQuery, fileHunks, revertFileHunk };
+module.exports = { SCHEME, summarizeTurn, publicSummary, parseNumstat, countLines, snapshotText, snapshotQuery, parseSnapshotQuery, numberHunkLines, formatDiffReviewComment, fileHunks, revertFileHunk };

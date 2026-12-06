@@ -132,3 +132,46 @@ test('the bridge viewer streams Claude and Gemini log.jsonl steps and renders re
     assert.equal(geminiEvents.find((e) => e.type === 'subagent_end')?.output, 'Styles verified.');
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test('the bridge viewer streams reconnect notices, provider notices, deltas, and live activity heartbeats', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-reconnect-'));
+  try {
+    const home = path.join(cwd, 'home');
+    const claudeJob = await start({ cwd, from: 'chat-a', to: 'claude:claude-opus-5-5', task: 'claude-net', prompt: 'Audit' }, { inline: true, catalog: [], home });
+    const codexJob = await start({ cwd, from: 'chat-a', to: 'codex:gpt-6.2-astra', task: 'codex-net', prompt: 'Audit' }, { inline: true, catalog: [], home });
+    fs.writeFileSync(path.join(claudeJob.dir, 'status.json'), JSON.stringify({ id: claudeJob.id, state: 'running', pid: process.pid, startedAt: '2026-12-05T12:00:00.000Z', lastActivityAt: '2026-12-05T12:01:00.000Z' }));
+    fs.writeFileSync(path.join(codexJob.dir, 'status.json'), JSON.stringify({ id: codexJob.id, state: 'running', pid: process.pid, startedAt: '2026-12-05T12:00:00.000Z', lastActivityAt: '2026-12-05T12:01:00.000Z' }));
+    fs.writeFileSync(path.join(claudeJob.dir, 'log.jsonl'), [
+      JSON.stringify({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 1200 }),
+      JSON.stringify({ type: 'clanker_notice', kind: 'reconnecting', text: 'Reconnecting · waiting for Wi-Fi or internet connection…' }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Interim findings.' }] } }),
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(codexJob.dir, 'log.jsonl'), [
+      JSON.stringify({ type: 'error', message: 'Reconnecting... 2/5 (request timed out)' }),
+      JSON.stringify({ type: 'error', message: 'Reconnecting... waiting for network (Connection failed: error sending request)' }),
+      JSON.stringify({ type: 'item.completed', item: { id: 'item_31', type: 'error', message: 'Falling back from WebSockets to HTTPS transport.' } }),
+    ].join('\n') + '\n');
+
+    const events = [];
+    const viewer = new BridgeAgents('chat-a', (e) => events.push(e), { home });
+    viewer.poll(cwd);
+
+    const claudeEvents = events.filter((e) => e.id === `bridge:${claudeJob.dir}` && e.type === 'subagent_event').map((e) => e.event);
+    assert.equal(claudeEvents.find((e) => e.type === 'provider_notice')?.kind, 'reconnecting');
+    assert.equal(claudeEvents.find((e) => e.type === 'notice')?.kind, 'reconnecting');
+    assert.equal(claudeEvents.find((e) => e.type === 'delta')?.text, 'Interim findings.');
+
+    const codexEvents = events.filter((e) => e.id === `bridge:${codexJob.dir}` && e.type === 'subagent_event').map((e) => e.event);
+    assert.equal(codexEvents.filter((e) => e.type === 'notice' && e.kind === 'reconnecting').length, 2);
+    assert.equal(codexEvents.find((e) => e.type === 'provider_notice')?.warning, true);
+
+    // Silent log growth (e.g. Claude thinking_tokens heartbeat) still advances activity so the agent does not appear Quiet.
+    const beforeCount = events.length;
+    fs.appendFileSync(path.join(claudeJob.dir, 'log.jsonl'), `${JSON.stringify({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 100 })}\n`);
+    fs.writeFileSync(path.join(claudeJob.dir, 'status.json'), JSON.stringify({ id: claudeJob.id, state: 'running', pid: process.pid, startedAt: '2026-12-05T12:00:00.000Z', lastActivityAt: '2026-12-05T12:02:00.000Z' }));
+    viewer.poll(cwd);
+    const heartbeat = events.slice(beforeCount).find((e) => e.id === `bridge:${claudeJob.dir}` && e.type === 'subagent_status');
+    assert.equal(heartbeat?.status, 'background');
+    assert.ok(heartbeat.at >= Date.parse('2026-12-05T12:02:00.000Z'));
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});

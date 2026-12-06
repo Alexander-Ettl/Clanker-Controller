@@ -115,6 +115,9 @@ class ChatFind {
       if (message?.role === 'assistant' || (!repliesOnly && message?.role === 'user')) {
         const { text, aliases } = this.textOf(message);
         count += countIn(text, needle) + aliases.filter(([value, label]) => value.includes(needle) && !label.includes(needle)).length;
+      } else if (!repliesOnly && message?.role === 'thought') {
+        const { text } = this.textOf(message);
+        count += countIn(text, needle);
       } else if (!repliesOnly && message?.role === 'tool' && message.event) {
         const tool = this.toolText(message.event, previewChars);
         const outputCount = countIn(tool.output, needle);

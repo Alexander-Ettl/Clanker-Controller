@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { openChat } from './ui-tester/boot.mjs';
+
+const outDir = path.resolve('ai-chat-panel/out/ui-review/gemini-api-keys');
+fs.mkdirSync(outDir, { recursive: true });
+
+const KEYS = [
+  { id: 'k1', label: 'Account 1', hint: '4a2f', accountId: 'default', spentUsd: 8, remainingUsd: 0, capUsd: 8, turns: 9, estimated: 0, state: 'capped' },
+  { id: 'k2', label: 'Account 2', hint: 'b91c', accountId: 'work', spentUsd: 5.9, remainingUsd: 2.1, capUsd: 8, turns: 6, estimated: 1, state: 'warn' },
+  { id: 'k3', label: 'Account 3', hint: '07de', spentUsd: 1.25, remainingUsd: 6.75, capUsd: 8, turns: 2, estimated: 0, state: 'ok' },
+  { id: 'k4', label: 'Account 4', hint: 'c3e8', spentUsd: 0, remainingUsd: 8, capUsd: 8, turns: 0, estimated: 0, state: 'ok' },
+];
+const api = {
+  enabled: true, allowAutomation: false, capUsd: 8, period: 'week',
+  resetsAt: new Date(2026, 11, 14).toISOString(), keys: KEYS,
+  byAccount: {
+    default: { remainingUsd: 0, spentUsd: 8, capUsd: 8, count: 1, state: 'capped' },
+    work: { remainingUsd: 2.1, spentUsd: 5.9, capUsd: 8, count: 1, state: 'warn' },
+  },
+  spentUsd: 15.15, budgetUsd: 32, remainingUsd: 16.85, unlinkedRemainingUsd: 14.75,
+};
+
+const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
+try {
+  for (const [width, theme] of [[900, 'dark'], [420, 'light']]) {
+    const { page, problems } = await openChat(browser, { width, height: 900, theme });
+    const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    await page.evaluate((t) => { document.body.classList.toggle('vscode-light', t === 'light'); document.body.classList.toggle('vscode-dark', t === 'dark'); }, theme);
+    await send({ type: 'openSettings', tab: 'accounts' });
+    await send({ type: 'fleet', models: [], pinged: true, services: {}, clis: { gemini: { path: '/usr/local/bin/agy', version: '1.5.18' } } });
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false, geminiApi: api,
+      profiles: {
+        gemini: {
+          active: 'default', switching: false,
+          accounts: [
+            { id: 'default', label: 'Default', signedInAs: 'me@gmail.com' },
+            { id: 'work', label: 'Work', signedInAs: 'work@company.com' },
+          ],
+        },
+      },
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    const provider = page.locator('.cs-card.cs-provider[data-agent="gemini"]').first();
+    const box = provider.locator('.cs-apikeys');
+    assert.equal(await box.count(), 1);
+    assert.equal(await box.locator('.cs-apikey').count(), 4);
+    assert.match(await box.locator('.cs-apikeys-chip').innerText(), /\$16\.85 left/);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.15 of \$32 this week/);
+    assert.match(await box.locator('.cs-apikey.is-capped .cs-apikey-spent').innerText(), /\$8 \/ \$8 · capped/);
+    assert.equal(await box.locator('.cs-apikey.is-warn').count(), 1);
+    assert.equal(await box.locator('.cs-apikey-bar').nth(1).getAttribute('aria-valuenow'), '74');
+    // Account credit chips + unlinked pool chip render cleanly.
+    assert.equal(await provider.locator('.cs-pill-credit').count(), 2);
+    assert.equal(await provider.locator('.cs-pill-credit').nth(0).textContent(), 'capped');
+    assert.equal(await provider.locator('.cs-pill-credit').nth(1).textContent(), '$2.10');
+    assert.match(await provider.locator('.cs-pill-pool-credit').textContent(), /API \$14\.75 left/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no horizontal overflow at ${width}`);
+    await provider.scrollIntoViewIfNeeded();
+    await provider.screenshot({ path: path.join(outDir, `keys-${theme}-${width}.png`) });
+
+    // Automation opt-in checkbox starts unchecked and toggles cleanly.
+    const autoCheck = box.locator('.cs-apikeys-auto input[type="checkbox"]');
+    assert.equal(await autoCheck.isChecked(), false);
+    await autoCheck.check();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'allowAutomation', on: true });
+
+    // Adding sends the key once (with selected accountId) and clears the field.
+    await box.locator('[data-field="label"]').fill('Account 5');
+    await box.locator('[data-field="key"]').fill('AIzaSyE' + 'e'.repeat(32));
+    await box.locator('button[type="submit"]').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Account 5', key: 'AIzaSyE' + 'e'.repeat(32), accountId: 'default' });
+    assert.equal(await box.locator('[data-field="key"]').inputValue(), '');
+
+    await box.locator('.cs-apikeys-head input[type="checkbox"]').uncheck();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'enable', on: false });
+
+    const cap = box.locator('input[type="number"]');
+    await cap.fill('10');
+    await cap.dispatchEvent('change');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'cap', usd: '10' });
+
+    // Removing needs two clicks.
+    const trash = box.locator('.cs-apikey').nth(2).locator('button');
+    await trash.click();
+    assert.ok(!(await page.evaluate(() => window.sent.some((m) => m.op === 'remove'))), 'first click only arms');
+    await trash.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'remove')), { type: 'geminiApiKey', op: 'remove', id: 'k3' });
+
+    await send({ type: 'geminiApiKeyError', text: 'That does not look like a Google AI Studio API key.' });
+    assert.match(await page.locator('.cs-apikeys [role="alert"]').innerText(), /does not look like/);
+
+    // Check API value split card in Usage & Limits tab.
+    await send({ type: 'openSettings', tab: 'usage' });
+    await send({
+      type: 'apiValue',
+      totalUsd: 1249.15, monthUsd: 315.15,
+      subscriptionUsd: 1234, subscriptionMonthUsd: 300,
+      apiKeyUsd: 15.15, apiKeyMonthUsd: 15.15,
+      byAgent: { claude: 820, codex: 314, gemini: 115.15 },
+      byAgentSubscription: { claude: 820, codex: 314, gemini: 100 },
+      byAgentApiKey: { claude: 0, codex: 0, gemini: 15.15 },
+      since: '2026-09-22T00:00:00Z', unpriced: 0, prices: { verified: '2026-11-15' },
+    });
+    const apiCard = page.locator('.cs-api-value');
+    await apiCard.locator(':scope > summary').click();
+    await page.waitForTimeout(100);
+    assert.match(await apiCard.locator('[data-role="apiValueTotal"]').innerText(), /≈ \$1\.2k|\$1,234/);
+    assert.equal(await apiCard.locator('[data-role="apiPaidTotal"]').innerText(), '$15.15');
+    assert.match(await apiCard.locator('.cs-api-value-paid-sub').innerText(), /\+ \$15\.15 API key/);
+    await apiCard.scrollIntoViewIfNeeded();
+    await apiCard.screenshot({ path: path.join(outDir, `api-value-${theme}-${width}.png`) });
+
+    // Close settings and verify chat inline cap-hold card.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await send({
+      type: 'apiCapHold', reason: 'midTurn', label: 'Account 1', turnUsd: 1.12, capUsd: 8,
+      resetsAt: new Date(2026, 11, 14).toISOString(),
+      nextKey: { id: 'k2', label: 'Account 2', left: 2.1 },
+    });
+    await page.waitForTimeout(100);
+    const holdCard = page.locator('.auth-hold.cap-hold');
+    assert.equal(await holdCard.count(), 1);
+    assert.match(await holdCard.innerText(), /Stopped at Account 1’s \$8 cap/);
+    await holdCard.screenshot({ path: path.join(outDir, `cap-hold-${theme}-${width}.png`) });
+    await holdCard.locator('button', { hasText: 'Continue on subscription' }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'apiCapChoice')), { type: 'apiCapChoice', choice: 'subscription' });
+
+    assert.deepEqual(problems.filter((p) => !/favicon/i.test(String(p))), [], 'no console errors');
+    await page.close();
+  }
+  console.log('gemini-api-keys-ui ok');
+} finally {
+  await browser.close();
+}

@@ -5,6 +5,8 @@ types/**
 out/**
 node_modules/**
 *.vsix
+**/__pycache__/**
+**/*.pyc
 .env*
 !.env.example
 install-into-antigravity.ps1

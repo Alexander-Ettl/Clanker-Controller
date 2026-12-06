@@ -8,7 +8,7 @@ const { normalizeEvent: normalizeGrok } = require('./providers/grok');
 const MAX_RESULT_BYTES = 128 * 1024;
 const MAX_PROMPT_BYTES = 64 * 1024;
 const MAX_TOOL_OUTPUT_CHARS = 16 * 1024;
-const LOG_EVENT_TYPES = new Set(['tool_start', 'tool_progress', 'tool_end', 'thought', 'notice']);
+const LOG_EVENT_TYPES = new Set(['tool_start', 'tool_progress', 'tool_end', 'thought', 'notice', 'provider_notice', 'delta', 'context_reset', 'upstream_error']);
 
 function readBoundedText(file, maxBytes) {
   let fd;
@@ -93,6 +93,10 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
         emit({ ...event, output: `${event.output.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… (truncated)` });
         return;
       }
+      if (event.type === 'delta' && typeof event.text === 'string' && event.text.length > MAX_RESULT_BYTES) {
+        emit({ ...event, text: `${event.text.slice(0, MAX_RESULT_BYTES)}\n… (truncated)` });
+        return;
+      }
       emit(event);
     };
     const chunk = buffer.toString('utf8', 0, terminal && atEnd ? bytes : end);
@@ -100,6 +104,10 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
       if (!line.trim()) continue;
       let raw;
       try { raw = JSON.parse(line); } catch { continue; }
+      if (raw?.type === 'clanker_notice' && typeof raw.text === 'string' && raw.text.trim()) {
+        emitStep({ type: 'notice', text: raw.text, ...(raw.kind ? { kind: raw.kind } : {}), ...(raw.detail ? { detail: raw.detail } : {}), agent });
+        continue;
+      }
       if (agent === 'copilot') {
         if (!/^(tool\.(?:execution_(?:start|complete|partial_result)|shell_output)|skill\.invoked|assistant\.reasoning|session\.warning)$/.test(raw?.type)) continue;
         const event = normalizeCopilot(raw);
@@ -112,7 +120,7 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
         for (const event of Array.isArray(normalized) ? normalized : normalized ? [normalized] : []) emitStep(event);
         continue;
       }
-      if (raw?.parent_tool_use_id) continue; // skip nested sub-subagents in Claude logs
+      if (raw?.parent_tool_use_id && raw?.type !== 'tool_progress') continue; // skip nested sub-subagents in Claude logs
       for (const event of normalizeEvents(raw, agent)) {
         if (agent === 'gemini' && event.type === 'tool_end') {
           const step = raw?.step_update;
@@ -151,8 +159,9 @@ class BridgeAgents {
         const working = status.state === 'queued' || status.state === 'running';
         this.active ||= working;
         const launchedAt = Date.parse(request.createdAt || status.createdAt || status.startedAt) || null;
-        const activityAt = Date.parse(status.updatedAt || status.startedAt) || launchedAt;
-        const finishedAt = Date.parse(status.finishedAt) || activityAt;
+        const reportedActivityAt = Date.parse(status.lastActivityAt || '') || null;
+        const activityAt = reportedActivityAt || Date.parse(status.startedAt || status.updatedAt) || launchedAt;
+        const finishedAt = Date.parse(status.finishedAt) || Date.parse(status.updatedAt) || activityAt;
         const base = { id, agent: request.agent, model: request.model, effort: request.effort, external: true };
         if (!previous) {
           this.emit({
@@ -165,16 +174,25 @@ class BridgeAgents {
             prompt: readFullPrompt(dir, request),
           });
         }
-        const cursor = previous || { offset: 0, state: null, startedTools: new Set() };
+        const cursor = previous || { offset: 0, state: null, startedTools: new Set(), lastActivityAt: activityAt || 0 };
         this.seen.set(id, cursor);
         const jobCwd = request.cwd || cwd;
+        const beforeOffset = cursor.offset;
+        let emittedEvents = 0;
         const drained = (!working && cursor.state === status.state)
-          || readJobLog(dir, request.agent, jobCwd, cursor, !working, (event) => this.emit({ ...base, type: 'subagent_event', at: working ? activityAt : finishedAt, event }));
+          || readJobLog(dir, request.agent, jobCwd, cursor, !working, (event) => {
+            emittedEvents += 1;
+            this.emit({ ...base, type: 'subagent_event', at: working ? activityAt : finishedAt, event });
+          });
         if (!drained) this.active = true;
         if (!working && !drained) continue;
-        if (cursor.state !== status.state) {
-          this.emit({ ...base, type: 'subagent_status', at: working ? activityAt : finishedAt, status: working ? 'background' : status.state === 'done' ? 'completed' : status.state === 'cancelled' ? 'stopped' : 'failed' });
-          if (!working) {
+        const logGrew = cursor.offset > beforeOffset;
+        const activityAdvanced = working && ((reportedActivityAt && reportedActivityAt > (cursor.lastActivityAt || 0)) || (logGrew && !emittedEvents));
+        if (cursor.state !== status.state || activityAdvanced) {
+          const statusAt = working ? Math.max(activityAt || 0, logGrew ? Date.now() : 0) || activityAt : finishedAt;
+          this.emit({ ...base, type: 'subagent_status', at: statusAt, status: working ? 'background' : status.state === 'done' ? 'completed' : status.state === 'cancelled' ? 'stopped' : 'failed' });
+          if (statusAt) cursor.lastActivityAt = Math.max(cursor.lastActivityAt || 0, statusAt);
+          if (!working && cursor.state !== status.state) {
             const content = readResultFile(dir, status);
             const fallback = status.error ? `${status.state}: ${status.error}` : '';
             const output = content || fallback;

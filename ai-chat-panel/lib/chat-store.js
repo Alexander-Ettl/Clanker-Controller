@@ -61,7 +61,10 @@ function recoverInterruptedChat(chat) {
   let interruptedTurn = false;
   for (const message of chat.messages || []) {
     if (message.role === 'user') interruptedTurn = false;
-    if (message.role === 'tool' && interruptedTurn && message.done === false) message.interrupted = true;
+    if ((message.role === 'tool' || message.role === 'thought') && interruptedTurn && message.done === false) {
+      message.interrupted = true;
+      if (message.role === 'thought') message.done = true;
+    }
     if (message.role === 'assistant') interruptedTurn = message.interruptionReason === 'host_shutdown';
     if (!unfinishedReply(message)) continue;
     delete message.inProgress;
@@ -580,7 +583,7 @@ class ChatStore {
       lastMessage: findLastMessage(messages), createdAt: chat.createdAt, updatedAt: lastActivityAt(chat),
       lastRunAt: chat.lastRunAt, telegramTopicId: chat.telegramTopicId, telegramChatId: chat.telegramChatId,
       preview: title,
-      models: [...new Set(/** @type {string[]} */ (messages.map(message => message.agent).filter(agent => agent && providers.has(agent))))],
+      models: [...new Set(/** @type {string[]} */ (messages.filter(message => message.role !== 'thought').map(message => message.agent).filter(agent => agent && providers.has(agent))))],
       // `models` lists agents by first appearance; the rail shows who actually worked last (Claude, Codex, Claude: Claude).
       latestAgent: messages.findLast(message => message.role === 'assistant' && !message.compact && providers.has(message.agent || ''))?.agent || null,
       workContext: readStored(chat.workContext),

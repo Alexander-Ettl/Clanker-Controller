@@ -254,6 +254,182 @@
     return p.slice(1).some((q, i) => segmentDistance(point, p[i], q) <= reach);
   }
 
+  // The HSV colour wheel popover: a hue/saturation disc, a brightness slider, a hex field and presets. The markup editor
+  // and the image preview's fill and background controls share it. onPick fires for the user's own picks only.
+  function colorWheel(host, { color = '#000000', presets = WHEEL_PRESETS, above, holdFocus, ignoreOutside, onPick, onToggle, onDismiss } = {}) {
+    let current = normalizeHex(color) || '#000000';
+    let hsv = rgbToHsv(...hexToRgb(current));
+    if (hsv.v === 0) hsv = { h: 210, s: 0.9, v: 0 };
+    let isOpen = false, anchor = null, disposed = false;
+    const pop = el('div', 'markup-wheel-pop glass');
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'Color wheel');
+    pop.hidden = true;
+    const disc = el('div', 'markup-wheel-disc');
+    disc.setAttribute('role', 'application');
+    disc.setAttribute('aria-label', 'Hue and saturation wheel');
+    const dim = el('div', 'markup-wheel-dim');
+    const thumb = el('div', 'markup-wheel-thumb');
+    disc.append(dim, thumb);
+    const valWrap = el('div', 'markup-wheel-val');
+    valWrap.setAttribute('role', 'slider');
+    valWrap.setAttribute('tabindex', '0');
+    valWrap.setAttribute('aria-label', 'Brightness');
+    valWrap.setAttribute('aria-valuemin', '0');
+    valWrap.setAttribute('aria-valuemax', '100');
+    const valTrack = el('div', 'markup-wheel-val-track');
+    const valThumb = el('div', 'markup-wheel-val-thumb');
+    valWrap.append(valTrack, valThumb);
+    const foot = el('div', 'markup-wheel-foot');
+    const preview = el('div', 'markup-wheel-preview');
+    const hex = el('input', 'markup-wheel-hex');
+    hex.type = 'text';
+    hex.maxLength = 7;
+    hex.spellcheck = false;
+    hex.autocomplete = 'off';
+    hex.setAttribute('aria-label', 'Hex color');
+    foot.append(preview, hex);
+    const presetRow = el('div', 'markup-wheel-presets');
+    const presetButtons = presets.map(([value, label]) => {
+      const b = button('markup-wheel-preset', label);
+      b.style.setProperty('--swatch', value);
+      b.dataset.color = value;
+      if (luminance(value) > 0.85) b.classList.add('is-light');
+      b.addEventListener('pointerdown', (e) => { if (holdFocus?.()) e.preventDefault(); });
+      b.addEventListener('click', () => pick(value, { fromHex: true }));
+      presetRow.append(b);
+      return b;
+    });
+    pop.append(disc, valWrap, foot, presetRow);
+    host.append(pop);
+
+    function hsvFrom(value) {
+      const parsed = rgbToHsv(...hexToRgb(value));
+      return { h: parsed.s > 0.001 && parsed.v > 0.001 ? parsed.h : hsv.h, s: parsed.v > 0.001 ? parsed.s : hsv.s, v: parsed.v };
+    }
+    function paint(fromHexInput = false) {
+      const rad = (hsv.h * Math.PI) / 180;
+      thumb.style.left = `${50 + Math.cos(rad) * hsv.s * 50}%`;
+      thumb.style.top = `${50 + Math.sin(rad) * hsv.s * 50}%`;
+      thumb.style.background = current;
+      // Keep the spectrum disc readable at low brightness so picking a new hue stays intuitive.
+      dim.style.opacity = String(((1 - hsv.v) * 0.62).toFixed(3));
+      valTrack.style.background = `linear-gradient(90deg, #000000 0%, ${hsvToHex(hsv.h, hsv.s, 1)} 100%)`;
+      valThumb.style.left = `${(hsv.v * 100).toFixed(2)}%`;
+      valThumb.style.background = current;
+      valWrap.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)));
+      preview.style.background = current;
+      if (!fromHexInput && document.activeElement !== hex) hex.value = current.toUpperCase();
+      presetButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === current)));
+    }
+    // fromHex: the value arrived as hex (the field or a preset), so the disc position is derived from it.
+    function pick(value, { fromHex = false, fromHexInput = false } = {}) {
+      const clean = normalizeHex(value);
+      if (!clean) return;
+      if (fromHex) hsv = hsvFrom(clean);
+      current = clean;
+      paint(fromHexInput);
+      onPick?.(current);
+    }
+    function position() {
+      if (!isOpen || !anchor) return;
+      const a = anchor.getBoundingClientRect(), b = (above || anchor).getBoundingClientRect(), r = host.getBoundingClientRect();
+      const w = pop.offsetWidth || 216, h = pop.offsetHeight || 284, pad = 12;
+      const left = Math.max(pad, Math.min(r.width - w - pad, a.left + a.width / 2 - w / 2 - r.left));
+      let top = Math.min(a.top, b.top) - r.top - h - 12;
+      if (top < pad) top = Math.min(r.height - h - pad, Math.max(a.bottom, b.bottom) - r.top + 12);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+    function setOpen(next, nextAnchor) {
+      next = Boolean(next) && !disposed;
+      if (next && nextAnchor) anchor = nextAnchor;
+      if (isOpen === next) { position(); return; }
+      isOpen = next;
+      if (isOpen) {
+        pop.hidden = false;
+        paint();
+        position();
+        requestAnimationFrame(() => { if (isOpen) pop.classList.add('is-open'); });
+      } else {
+        if (document.activeElement === hex) hex.blur();
+        pop.classList.remove('is-open');
+        setTimeout(() => { if (!isOpen) pop.hidden = true; }, 160);
+      }
+      onToggle?.(isOpen);
+    }
+
+    function dragger(target, read) {
+      let dragging = false;
+      target.addEventListener('pointerdown', (e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        e.preventDefault();
+        dragging = true;
+        target.classList.add('is-dragging');
+        target.setPointerCapture(e.pointerId);
+        read(e);
+      });
+      target.addEventListener('pointermove', (e) => { if (dragging) read(e); });
+      const end = () => { dragging = false; target.classList.remove('is-dragging'); };
+      target.addEventListener('pointerup', end);
+      target.addEventListener('pointercancel', end);
+    }
+    dragger(disc, (event) => {
+      const rect = disc.getBoundingClientRect();
+      const dx = event.clientX - (rect.left + rect.width / 2), dy = event.clientY - (rect.top + rect.height / 2);
+      const s = Math.min(1, Math.hypot(dx, dy) / Math.max(1, rect.width / 2));
+      const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+      hsv = { h, s, v: hsv.v < 0.14 ? 1 : hsv.v };
+      pick(hsvToHex(hsv.h, s, hsv.v));
+    });
+    const setBrightness = (v) => { hsv = { ...hsv, v: Math.max(0, Math.min(1, v)) }; pick(hsvToHex(hsv.h, hsv.s, hsv.v)); };
+    dragger(valWrap, (event) => {
+      const rect = valWrap.getBoundingClientRect();
+      setBrightness((event.clientX - rect.left) / Math.max(1, rect.width));
+    });
+    valWrap.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 0.1 : 0.02;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); setBrightness(hsv.v - step); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); setBrightness(hsv.v + step); }
+    });
+    hex.addEventListener('input', () => pick(hex.value.trim(), { fromHex: true, fromHexInput: true }));
+    hex.addEventListener('blur', () => { hex.value = current.toUpperCase(); });
+    hex.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); hex.value = current.toUpperCase(); hex.blur(); }
+    });
+    const onOutside = (event) => {
+      if (!isOpen || pop.contains(event.target) || anchor?.contains(event.target) || ignoreOutside?.(event.target)) return;
+      onDismiss?.(event);
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('resize', position);
+    paint();
+    return {
+      element: pop,
+      hex,
+      get isOpen() { return isOpen; },
+      open: (target) => setOpen(true, target),
+      close: () => setOpen(false),
+      toggle: (target) => setOpen(!isOpen || Boolean(target && target !== anchor), target),
+      // Sets the colour from outside without firing onPick; returns the normalised hex, or null when it isn't one.
+      setColor(value) {
+        const clean = normalizeHex(value);
+        if (!clean) return null;
+        hsv = hsvFrom(clean);
+        current = clean;
+        paint();
+        return clean;
+      },
+      dispose() {
+        disposed = true;
+        document.removeEventListener('pointerdown', onOutside, true);
+        window.removeEventListener('resize', position);
+        pop.remove();
+      },
+    };
+  }
+
   function imageNavigation(viewport, surface, { drawing = false, initial, onChange } = {}) {
     const minScale = drawing ? 0.35 : 1;
     let scale = initial?.scale || 1;
@@ -399,11 +575,11 @@
     let syncingUndoSink = false;
     let undoSinkSeq = 0;
     const focusUndoSink = () => {
-      if (closed || draft || (wheelOpen && document.activeElement === wheelHex)) return;
+      if (closed || draft || (wheel.isOpen && document.activeElement === wheel.hex)) return;
       if (document.activeElement !== undoSink) undoSink.focus({ preventScroll: true });
     };
     const armUndoSinkStep = () => {
-      if (closed || draft || (wheelOpen && document.activeElement === wheelHex)) return;
+      if (closed || draft || (wheel.isOpen && document.activeElement === wheel.hex)) return;
       const prevActive = document.activeElement;
       syncingUndoSink = true;
       try {
@@ -414,13 +590,13 @@
         if (!document.execCommand('insertText', false, token)) undoSink.value += token;
       } finally {
         syncingUndoSink = false;
-        if (prevActive && prevActive !== undoSink && prevActive.isConnected && (prevActive === wheelHex || prevActive === draft?.input)) {
+        if (prevActive && prevActive !== undoSink && prevActive.isConnected && (prevActive === wheel.hex || prevActive === draft?.input)) {
           prevActive.focus({ preventScroll: true });
         }
       }
     };
     const syncUndoSinkAfterHistoryMove = (dir) => {
-      if (closed || draft || (wheelOpen && document.activeElement === wheelHex)) return;
+      if (closed || draft || (wheel.isOpen && document.activeElement === wheel.hex)) return;
       syncingUndoSink = true;
       try {
         undoSink.focus({ preventScroll: true });
@@ -646,10 +822,6 @@
     // ---------- toolbar & color wheel ----------
     const toolButtons = {};
     const group = (label, cls = 'markup-group') => { const g = el('div', cls); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label); return g; };
-    const initRgb = hexToRgb(color) || [0, 0, 0];
-    let hsv = rgbToHsv(...initRgb);
-    if (hsv.v === 0) hsv = { h: 210, s: 0.9, v: 0 };
-    let wheelOpen = false;
     let suppressNextStageDown = false;
 
     const tools = group('Tool');
@@ -658,28 +830,18 @@
       b.addEventListener('click', () => { commitText(); tool = id; sync(); }); tools.append(b);
     }
 
-    function applyColor(nextHex, { syncHsv = true, fromHexInput = false } = {}) {
+    function applyColor(nextHex, { fromWheel = false } = {}) {
       const clean = normalizeHex(nextHex);
       if (!clean) return;
       color = clean;
-      if (syncHsv) {
-        const rgb = hexToRgb(clean);
-        if (rgb) {
-          const parsed = rgbToHsv(...rgb);
-          hsv = {
-            h: parsed.s > 0.001 && parsed.v > 0.001 ? parsed.h : hsv.h,
-            s: parsed.v > 0.001 ? parsed.s : hsv.s,
-            v: parsed.v,
-          };
-        }
-      }
+      if (!fromWheel) wheel.setColor(clean);
       if (tool === 'erase') tool = 'pen';
       if (draft) {
         draft.color = color;
         draft.input.style.color = color;
         draft.input.style.textShadow = textShadowFor(color);
       }
-      sync(fromHexInput);
+      sync();
     }
 
     const colors = group('Colour'), swatches = [];
@@ -696,7 +858,7 @@
     const wheelBtnDot = el('span', 'markup-wheel-btn-dot');
     wheelBtn.append(wheelBtnDot);
     wheelBtn.addEventListener('pointerdown', (e) => { if (draft) e.preventDefault(); });
-    wheelBtn.addEventListener('click', () => setWheelOpen(!wheelOpen));
+    wheelBtn.addEventListener('click', () => wheel.toggle(wheelBtn));
     colors.append(wheelBtn);
 
     const sizes = group('Thickness'), sizeButtons = [];
@@ -726,191 +888,16 @@
     finishPill.append(download, cancel, done);
     header.append(historyPill, titleWrap, finishPill);
 
-    // Interactive HSV Color Wheel Popover
-    const wheelPop = el('div', 'markup-wheel-pop glass');
-    wheelPop.setAttribute('role', 'dialog');
-    wheelPop.setAttribute('aria-label', 'Color wheel');
-    wheelPop.hidden = true;
-
-    const wheelDisc = el('div', 'markup-wheel-disc');
-    wheelDisc.setAttribute('role', 'application');
-    wheelDisc.setAttribute('aria-label', 'Hue and saturation wheel');
-    const wheelDim = el('div', 'markup-wheel-dim');
-    const wheelThumb = el('div', 'markup-wheel-thumb');
-    wheelDisc.append(wheelDim, wheelThumb);
-
-    const valWrap = el('div', 'markup-wheel-val');
-    valWrap.setAttribute('role', 'slider');
-    valWrap.setAttribute('tabindex', '0');
-    valWrap.setAttribute('aria-label', 'Brightness');
-    valWrap.setAttribute('aria-valuemin', '0');
-    valWrap.setAttribute('aria-valuemax', '100');
-    const valTrack = el('div', 'markup-wheel-val-track');
-    const valThumb = el('div', 'markup-wheel-val-thumb');
-    valWrap.append(valTrack, valThumb);
-
-    const wheelFoot = el('div', 'markup-wheel-foot');
-    const wheelPreview = el('div', 'markup-wheel-preview');
-    const wheelHex = el('input', 'markup-wheel-hex');
-    wheelHex.type = 'text';
-    wheelHex.maxLength = 7;
-    wheelHex.spellcheck = false;
-    wheelHex.autocomplete = 'off';
-    wheelHex.setAttribute('aria-label', 'Hex color');
-    wheelFoot.append(wheelPreview, wheelHex);
-
-    const wheelPresets = el('div', 'markup-wheel-presets');
-    const presetButtons = [];
-    for (const [hex, label] of WHEEL_PRESETS) {
-      const b = button('markup-wheel-preset', label);
-      b.style.setProperty('--swatch', hex);
-      b.dataset.color = hex;
-      b.addEventListener('pointerdown', (e) => { if (draft) e.preventDefault(); });
-      b.addEventListener('click', () => applyColor(hex));
-      presetButtons.push(b);
-      wheelPresets.append(b);
-    }
-
-    wheelPop.append(wheelDisc, valWrap, wheelFoot, wheelPresets);
-    root.append(wheelPop);
-
-    function positionWheelPop() {
-      if (!wheelOpen) return;
-      const btnRect = wheelBtn.getBoundingClientRect();
-      const barRect = bar.getBoundingClientRect();
-      const rootRect = root.getBoundingClientRect();
-      const popW = wheelPop.offsetWidth || 216;
-      const popH = wheelPop.offsetHeight || 284;
-      const pad = 12;
-      let left = btnRect.left + btnRect.width / 2 - popW / 2 - rootRect.left;
-      left = Math.max(pad, Math.min(rootRect.width - popW - pad, left));
-      let top = Math.min(btnRect.top, barRect.top) - rootRect.top - popH - 12;
-      if (top < pad) top = Math.min(rootRect.height - popH - pad, Math.max(btnRect.bottom, barRect.bottom) - rootRect.top + 12);
-      wheelPop.style.left = `${Math.round(left)}px`;
-      wheelPop.style.top = `${Math.round(top)}px`;
-    }
-
-    function setWheelOpen(openNow) {
-      const next = Boolean(openNow);
-      if (wheelOpen === next) return;
-      wheelOpen = next;
-      wheelBtn.setAttribute('aria-expanded', String(wheelOpen));
-      if (wheelOpen) {
-        wheelPop.hidden = false;
-        syncWheelUI();
-        positionWheelPop();
-        requestAnimationFrame(() => { if (wheelOpen && !closed) wheelPop.classList.add('is-open'); });
-      } else {
-        if (document.activeElement === wheelHex) wheelHex.blur();
-        wheelPop.classList.remove('is-open');
-        setTimeout(() => { if (!wheelOpen) wheelPop.hidden = true; }, 160);
-        focusUndoSink();
-      }
-    }
-
-    function syncWheelUI(fromHexInput = false) {
-      const pureHueSat = hsvToHex(hsv.h, hsv.s, 1);
-      const rad = (hsv.h * Math.PI) / 180;
-      const tx = 50 + Math.cos(rad) * hsv.s * 50;
-      const ty = 50 + Math.sin(rad) * hsv.s * 50;
-      wheelThumb.style.left = `${tx}%`;
-      wheelThumb.style.top = `${ty}%`;
-      wheelThumb.style.background = color;
-      // Keep the spectrum disc visually readable even at low brightness so picking a new hue stays intuitive.
-      wheelDim.style.opacity = String(((1 - hsv.v) * 0.62).toFixed(3));
-      valTrack.style.background = `linear-gradient(90deg, #000000 0%, ${pureHueSat} 100%)`;
-      valThumb.style.left = `${(hsv.v * 100).toFixed(2)}%`;
-      valThumb.style.background = color;
-      valWrap.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)));
-      wheelPreview.style.background = color;
-      if (!fromHexInput && document.activeElement !== wheelHex) {
-        wheelHex.value = color.toUpperCase();
-      }
-      presetButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === color)));
-    }
-
-    function pickFromDisc(event) {
-      const rect = wheelDisc.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
-      const radius = Math.max(1, rect.width / 2);
-      const dx = event.clientX - cx, dy = event.clientY - cy;
-      const s = Math.min(1, Math.hypot(dx, dy) / radius);
-      const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
-      const v = hsv.v < 0.14 ? 1 : hsv.v;
-      hsv = { h, s, v };
-      applyColor(hsvToHex(h, s, v), { syncHsv: false });
-    }
-    let draggingDisc = false;
-    wheelDisc.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary || e.button !== 0) return;
-      e.preventDefault();
-      draggingDisc = true;
-      wheelDisc.classList.add('is-dragging');
-      wheelDisc.setPointerCapture(e.pointerId);
-      pickFromDisc(e);
-    });
-    wheelDisc.addEventListener('pointermove', (e) => { if (draggingDisc) pickFromDisc(e); });
-    const endDiscDrag = () => { draggingDisc = false; wheelDisc.classList.remove('is-dragging'); };
-    wheelDisc.addEventListener('pointerup', endDiscDrag);
-    wheelDisc.addEventListener('pointercancel', endDiscDrag);
-
-    function pickBrightness(event) {
-      const rect = valWrap.getBoundingClientRect();
-      const v = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
-      hsv = { ...hsv, v };
-      applyColor(hsvToHex(hsv.h, hsv.s, v), { syncHsv: false });
-    }
-    let draggingVal = false;
-    valWrap.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary || e.button !== 0) return;
-      e.preventDefault();
-      draggingVal = true;
-      valWrap.classList.add('is-dragging');
-      valWrap.setPointerCapture(e.pointerId);
-      pickBrightness(e);
-    });
-    valWrap.addEventListener('pointermove', (e) => { if (draggingVal) pickBrightness(e); });
-    const endValDrag = () => { draggingVal = false; valWrap.classList.remove('is-dragging'); };
-    valWrap.addEventListener('pointerup', endValDrag);
-    valWrap.addEventListener('pointercancel', endValDrag);
-    valWrap.addEventListener('keydown', (e) => {
-      const step = e.shiftKey ? 0.1 : 0.02;
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        hsv = { ...hsv, v: Math.max(0, hsv.v - step) };
-        applyColor(hsvToHex(hsv.h, hsv.s, hsv.v), { syncHsv: false });
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        hsv = { ...hsv, v: Math.min(1, hsv.v + step) };
-        applyColor(hsvToHex(hsv.h, hsv.s, hsv.v), { syncHsv: false });
-      }
+    const wheel = colorWheel(root, {
+      color,
+      holdFocus: () => Boolean(draft),
+      above: bar,
+      onPick: hex => applyColor(hex, { fromWheel: true }),
+      onToggle: (open) => { wheelBtn.setAttribute('aria-expanded', String(open)); if (!open) focusUndoSink(); },
+      onDismiss: (event) => { if (stageWrap.contains(event.target)) suppressNextStageDown = true; },
     });
 
-    wheelHex.addEventListener('input', () => {
-      const raw = wheelHex.value.trim();
-      const parsed = normalizeHex(raw);
-      if (parsed) applyColor(parsed, { syncHsv: true, fromHexInput: true });
-    });
-    wheelHex.addEventListener('blur', () => { wheelHex.value = color.toUpperCase(); });
-    wheelHex.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        wheelHex.value = color.toUpperCase();
-        wheelHex.blur();
-      }
-    });
-
-    const onOutsidePointerDown = (event) => {
-      if (!wheelOpen) return;
-      if (wheelPop.contains(event.target) || wheelBtn.contains(event.target)) return;
-      if (stageWrap.contains(event.target)) suppressNextStageDown = true;
-      setWheelOpen(false);
-    };
-    const onWindowResize = () => positionWheelPop();
-    document.addEventListener('pointerdown', onOutsidePointerDown, true);
-    window.addEventListener('resize', onWindowResize);
-
-    function sync(fromHexInput = false) {
+    function sync() {
       for (const [id, b] of Object.entries(toolButtons)) b.setAttribute('aria-pressed', String(id === tool));
       const isPresetSwatch = COLORS.some(([hex]) => hex === color);
       swatches.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === color)));
@@ -926,7 +913,6 @@
       countLabel.hidden = !marks.length;
       canvas.dataset.tool = tool;
       stageWrap.dataset.tool = tool;
-      syncWheelUI(fromHexInput);
       hint.textContent = discardArmed ? (isSketch ? 'Press Esc again to discard your sketch.' : 'Press Esc again to discard your marks.')
         : tool === 'text' ? 'Click anywhere to add text. Enter saves, Shift+Enter adds a line.'
         : tool === 'erase' ? 'Drag over a stroke to erase it.'
@@ -963,7 +949,7 @@
       sync();
     }
     undoSink.addEventListener('input', (event) => {
-      if (syncingUndoSink || draft || (wheelOpen && document.activeElement === wheelHex)) return;
+      if (syncingUndoSink || draft || (wheel.isOpen && document.activeElement === wheel.hex)) return;
       if (event.inputType === 'historyUndo') {
         performUndo({ fromSink: true });
       } else if (event.inputType === 'historyRedo') {
@@ -1136,7 +1122,7 @@
     const close = () => {
       if (closed) return; closed = true; navigation.dispose(); cancelAnimationFrame(frame);
       window.removeEventListener('keydown', onKey, true); document.removeEventListener('keydown', onModifier); document.removeEventListener('keyup', onModifier);
-      document.removeEventListener('pointerdown', onOutsidePointerDown, true); window.removeEventListener('resize', onWindowResize);
+      wheel.dispose();
       bitmap.close?.(); if (blobUrl) URL.revokeObjectURL(blobUrl);
       root.classList.remove('is-open'); setTimeout(() => root.remove(), 220); previousFocus?.focus?.({ preventScroll: true });
     };
@@ -1163,11 +1149,11 @@
       close(); onDone?.({ dataUrl, ...(blankDataUrl ? { blankDataUrl } : {}), markup });
     });
     function onKey(event) {
-      const inHex = wheelOpen && document.activeElement === wheelHex;
+      const inHex = wheel.isOpen && document.activeElement === wheel.hex;
       const key = String(event.key || '').toLowerCase();
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
-        if (wheelOpen) { setWheelOpen(false); wheelBtn.focus({ preventScroll: true }); return; }
+        if (wheel.isOpen) { wheel.close(); wheelBtn.focus({ preventScroll: true }); return; }
         if (draft) { draft.input.remove(); draft = null; clearLiveOverlay(); focusUndoSink(); return; }
         if (JSON.stringify(marks) !== saved && !discardArmed) { discardArmed = 1; sync(); setTimeout(() => { discardArmed = 0; if (!closed) sync(); }, 3000); return; }
         leave();
@@ -1188,7 +1174,7 @@
       }
     }
     root.addEventListener('click', (event) => {
-      if (event.detail > 0 && event.target.closest('button') && !event.target.closest('.markup-wheel-pop') && !wheelOpen) focusUndoSink();
+      if (event.detail > 0 && event.target.closest('button') && !event.target.closest('.markup-wheel-pop') && !wheel.isOpen) focusUndoSink();
     });
     window.addEventListener('keydown', onKey, true);
     applyBounds(computeBounds(marks));
@@ -1199,5 +1185,5 @@
     return { close };
   }
 
-  window.attachmentMarkup = { open, drawItem, imageNavigation };
+  window.attachmentMarkup = { open, drawItem, imageNavigation, colorWheel, normalizeHex };
 })();

@@ -114,6 +114,8 @@ node scripts/install-extension.mjs        # vscode, antigravity or all; add --li
 
 Reload the IDE window. The first-run guide connects your CLIs, sets up voice and routing, or offers **Set up with AI** to walk you through it. You can reopen it anytime from **Chat Settings > General > Setup guide**.
 
+Already using Claude Code or Codex? Clanker can find the binaries bundled with their IDE extensions and reuse any sign-in the CLI recognizes. The Setup guide offers **Install** or **Sign in** when a provider needs it. [Provider setup details](ai-chat-panel/README.md#cli-discovery-and-sign-in)
+
 On Windows you can also run `ai-chat-panel/install-into-antigravity.ps1 -Link`.
 
 ## Repository

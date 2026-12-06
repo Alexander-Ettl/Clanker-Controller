@@ -95,16 +95,62 @@ test('the update goes through pkexec with the package and source as parameters, 
   assert.equal(call.at(-3), 'sh');
   assert.equal(call.at(-2), path.join(dir, 'chatgpt.sources'));
   assert.equal(call.at(-1), 'chatgpt');
-  assert.match(call[3], /apt-get update .*Dir::Etc::sourceparts=- .*List-Cleanup=0 && .*apt-get install --only-upgrade -y/);
+  assert.match(call[3], /apt-get update .*DPkg::Lock::Timeout=120 .*Acquire::Retries=3 .*Dir::Etc::sourceparts=- .*List-Cleanup=0 && .*apt-get install --only-upgrade -y .*DPkg::Lock::Timeout=120 .*Acquire::Retries=3 .*APT::Status-Fd=2/);
   assert.doesNotMatch(call[3], /chatgpt|persistent\.oaistatic/, 'nothing from the system is spliced into the script');
 });
 
 test('a dismissed password dialog and a failed upgrade are reported plainly', async () => {
   const dismissed = await apps.updateApp('codex', { exec: fakeExec({ pkexec: { ok: false, code: 126, stdout: '', stderr: '' } }), platform: 'linux', sourceDir: sourceDir() });
   assert.deepEqual([dismissed.ok, dismissed.message], [false, 'Cancelled: the system password was not given']);
-  const failed = await apps.updateApp('codex', { exec: fakeExec({ pkexec: { ok: false, code: 100, stdout: '', stderr: 'E: Could not get lock\nE: Unable to lock the administration directory' } }), platform: 'linux', sourceDir: sourceDir() });
+  const failed = await apps.updateApp('codex', { exec: fakeExec({ pkexec: { ok: false, code: 100, stdout: 'Hit:1 https://example.test stable InRelease\nReading package lists...\n', stderr: 'E: Could not get lock /var/lib/dpkg/lock-frontend\nE: Unable to lock the administration directory\n' } }), platform: 'linux', sourceDir: sourceDir() });
   assert.deepEqual([failed.ok, failed.message], [false, 'E: Unable to lock the administration directory']);
+  const timedOut = await apps.updateApp('codex', { exec: fakeExec({ pkexec: { ok: false, code: null, stdout: 'Get:1 https://example.test ...\n', stderr: '', timedOut: true } }), platform: 'linux', sourceDir: sourceDir() });
+  assert.deepEqual([timedOut.ok, timedOut.message], [false, 'Update timed out']);
   assert.equal((await apps.updateApp('claude', { exec: fakeExec(), platform: 'linux', sourceDir: sourceDir() })).ok, false);
+});
+
+test('APT::Status-Fd lines map to real download and install progress and strip protocol noise from errors', () => {
+  assert.deepEqual(apps.parseAptStatus('dlstatus:1:50.0000:Retrieving file 1 of 1', 196000000), { progress: 0.4, line: 'Downloading… 98 / 196 MB' });
+  assert.deepEqual(apps.parseAptStatus('pmstatus:claude-desktop:50.0000:Unpacking claude-desktop (amd64)'), { progress: 0.9, line: 'Unpacking claude-desktop (amd64)' });
+  assert.deepEqual(apps.parseAptStatus('pmconffile:claude-desktop:50:/etc/foo'), { ignore: true });
+  assert.equal(apps.extractAptError({ ok: false, stderr: 'dlstatus:1:12.0:Retrieving\npmerror:chatgpt:0:dpkg interrupted\n', stdout: 'Reading package lists...\n' }), 'dpkg interrupted');
+});
+
+test('CliHub: manual clicks on two desktop app updates serialize instead of racing on the apt lock', async () => {
+  const started = [];
+  const resolvers = {};
+  const hub = new CliHub({
+    store: { get: () => [] }, promptStore: { get: () => ({}) }, broadcast() {}, isBusy: () => false,
+    checkAppsImpl: async () => hub.apps,
+    updateAppImpl: (agent, { onProgress }) => {
+      started.push(agent);
+      onProgress?.({ line: `Downloading… 50%`, progress: 0.4 });
+      return new Promise((resolve) => { resolvers[agent] = resolve; });
+    },
+    installedVersionImpl: async () => '1.0.0', releaseStatusImpl: async () => ({ latest: '1.0.0', error: null }),
+    checkVersionsImpl: async () => ({}),
+  });
+  hub.apps = {
+    claude: { name: 'Claude Desktop', version: '18.1', latest: '18.3', size: 196000000, outdated: true },
+    codex: { name: 'ChatGPT', version: '26.1', latest: '26.2', size: 492000000, outdated: true },
+  };
+  const first = hub.updateApp('claude');
+  const second = hub.updateApp('codex');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(started, ['claude'], 'the second apt update waits for the first');
+  assert.equal(hub.snapshot().appUpdating.claude.progress, 0.4);
+  assert.equal(hub.snapshot().appUpdating.codex.queued, true);
+  assert.match(hub.snapshot().appUpdating.codex.line, /Waiting for Claude Desktop/);
+  hub.apps = { ...hub.apps, claude: { ...hub.apps.claude, version: '18.3', outdated: false } };
+  resolvers.claude({ ok: true, message: 'Updated to 18.3. Restart Claude Desktop to finish.' });
+  await first;
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(started, ['claude', 'codex'], 'the queued update starts once the first releases the lock');
+  assert.equal(hub.snapshot().appUpdating.codex.queued, false);
+  hub.apps = { ...hub.apps, codex: { ...hub.apps.codex, version: '26.2', outdated: false } };
+  resolvers.codex({ ok: true, message: 'Updated to 26.2. Restart ChatGPT to finish.' });
+  await second;
+  assert.deepEqual(hub.snapshot().appUpdating, {});
 });
 
 test('the bundled CLI inside an app is recognised by its folder', () => {
@@ -215,6 +261,6 @@ test('Antigravity from apt: every installed package is upgraded together and the
   } finally { process.env.PATH = previous; }
   const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
   assert.equal(lines.length, 2);
-  assert.match(lines[0], new RegExp(`^update -o Dir::Etc::sourcelist=${path.join(dir, 'antigravity.sources').replace(/[.+]/g, '\\$&')} -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0$`));
-  assert.match(lines[1], /^install --only-upgrade -y -o Dpkg::Options::=--force-confold -- antigravity-ide antigravity$/);
+  assert.match(lines[0], new RegExp(`^update -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Dir::Etc::sourcelist=${path.join(dir, 'antigravity.sources').replace(/[.+]/g, '\\$&')} -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0$`));
+  assert.match(lines[1], /^install --only-upgrade -y -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o APT::Status-Fd=2 -o Dpkg::Options::=--force-confold -- antigravity-ide antigravity$/);
 });

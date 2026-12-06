@@ -8,7 +8,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { TerminalSessionManager } = require('./lib/pty-session.js');
 const { playableVideo } = require('./lib/video-compat.js');
-const { readPreviewImageSize } = require('./lib/preview-image-size.js');
+const { imageSize: previewImageSize, readPreviewImageSize } = require('./lib/preview-image-size.js');
 const { FeedbackService } = require('./lib/feedback.js');
 const { repairStorage, describe: describeRepair } = require('./lib/repair.js');
 const { createSettingsFile, schemaFrom: settingsSchemaFrom, SCHEMA_FILE: SETTINGS_SCHEMA_FILE, applyRecommendedSettings } = require('./lib/settings-file.js');
@@ -47,6 +47,11 @@ const { launchFailure } = require('./lib/providers/shared.js');
 const { VoiceHotkey, createHotkeyHandlers } = require('./lib/voice-hotkey.js');
 const { DictateSocket } = require('./lib/dictate-socket.js');
 const { GroqAccount } = require('./lib/groq-account.js');
+const { TypingAssist, preferences: typingPreferences, predictions: typingPredictions, spellTargets, allowsRemoteTyping } = require('./lib/typing-assist');
+const { fold: foldTypingWord, mask: maskTypingProse, predictionTarget } = require('./media/prose-mask');
+let typingAssist;
+let typingPreferenceWrite = Promise.resolve();
+const typingPrefs = () => typingPreferences(vscode.workspace.getConfiguration('aiChatPanel').get('typingAssist'));
 const voiceDictionary = require('./lib/voice-dictionary.js');
 const { scanProjects } = require('./lib/voice-scan-projects.js');
 const chatFamilies = require('./lib/chat-families.js');
@@ -113,11 +118,13 @@ const { MODEL_CATALOG, AVAILABLE_MODELS, defaultModel, modelOption, resolveModel
 const { CliHub, runCli, providerBusy, checkDesktopApps } = require('./lib/cli-tools.js');
 const { CliAccounts } = require('./lib/cli-accounts.js');
 const { GeminiAccounts, setCurrent: setGeminiAccounts, accountEnv } = require('./lib/gemini-accounts.js');
+const { GeminiApiKeys, setCurrent: setGeminiApiKeys } = require('./lib/gemini-api-keys.js');
 const { CodexAccounts, CopilotAccounts, GrokAccounts, setAccountManager } = require('./lib/provider-accounts.js');
 const { accountUsage } = require('./lib/account-usage.js');
 const { resetCopilotUsageCache } = require('./lib/copilot-usage.js');
 const { DEFAULT_SYSTEM_PROMPT, cleanPrompt, resolveSystemPrompt, promptFor, permissionFor, appendInstructions } = require('./media/model-prompts.js');
 const { discoverSkills, resolveAttachedSkillNotes, skillWatchDirs } = require('./lib/skills-catalog.js');
+const { readSkillEntry } = require('./lib/skill-files.js');
 const { PRESET_LIST, presetIcons, normalizeSkillPrefs, isSkillAutoEnabled, isSkillAutoExcludedByDefault, skillIcon, generateSkillIcon } = require('./lib/skill-prefs.js');
 const { shouldMatchSkills, eligibleSkills, buildSkillQuestion, alreadyUsedSkillsInSession, resolvePiggybackedSkill, matchSkillStandalone } = require('./lib/skill-matcher.js');
 const { normalizeComposerLayout, togglePin, pinnedSkills, reconcileSkillPins } = require('./lib/composer-layout.js');
@@ -126,7 +133,7 @@ const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js
 const { CostMeter, chatTotal, chatCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
 const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface, checkOnline } = require('./lib/provider-access.js');
-const { recordProviderNotice, recordToolEnd, quotaAvailable } = require('./lib/turn-record.js');
+const { recordProviderNotice, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./lib/turn-record.js');
 const queueCompress = require('./lib/queue-compress.js');
 const { AuthGate } = require('./lib/auth-gate.js');
 const clankerAgent = require('./lib/clanker-agent.js');
@@ -152,6 +159,9 @@ const { createActiveEditorTracker } = require('./lib/active-editor-file.js');
 const { TelegramBridge, DOCK_KEYBOARD, escapeHtml, markdownToTelegramHtml } = require('./lib/telegram-bridge.js');
 const { configureTelegram: setupTelegram, TOKEN_KEY, CHAT_KEY, OWNER_KEY } = require('./lib/telegram-setup.js');
 const { forwardRequest, bindTelegramControls } = require('./lib/telegram-control.js');
+const { createHotkeyDispatcher } = require('./lib/hotkey-dispatch.js');
+const { scanConflicts, readConflictSources } = require('./lib/hotkey-conflicts.js');
+const { LinuxPortalShortcuts } = require('./lib/linux-portal-shortcuts.js');
 const { resolveEditorTheme } = require('./lib/editor-theme.js');
 const { describeContextReset, isContextDrop } = require('./lib/context-reset.js');
 const { providerBriefing, buildHandoff, buildCompactionHandoff, taskState, checkpointStart, estimateTokens, COMPACT_DIRECTIVE, COMPACT_TARGET_TOKENS } = require('./lib/chat-handoff.js');
@@ -218,7 +228,11 @@ const railLimit = (key, value) => {
 };
 const railLimits = () => {
   const config = vscode.workspace.getConfiguration('aiChatPanel');
-  return { projects: railLimit('railProjects', config.get('railProjects', RAIL_LIMIT_DEFAULTS.railProjects)), chats: railLimit('railChats', config.get('railChats', RAIL_LIMIT_DEFAULTS.railChats)) };
+  return {
+    projects: railLimit('railProjects', config.get('railProjects', RAIL_LIMIT_DEFAULTS.railProjects)),
+    chats: railLimit('railChats', config.get('railChats', RAIL_LIMIT_DEFAULTS.railChats)),
+    projectFolders: config.get('railProjectFolders', true) !== false,
+  };
 };
 const SIDEBAR_CONTROLS = [
   { id: 'new', target: '#newChatBtn', label: 'New chat', description: 'Start a new chat.' },
@@ -306,7 +320,7 @@ class SchedulerWatchdog {
     this.onQueueChange = onQueueChange || (() => {});
     this.onQueueWait = onQueueWait;
     this.chatStore = chatStore || null; this.onHistoryChange = onHistoryChange || (() => {});
-    this.timer = null; this.running = false; this.activeTaskId = null; this.activeAgent = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null;
+    this.timer = null; this.running = false; this.activeTaskId = null; this.activeAgent = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null; this.activeThought = null;
     this.engine = new StreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'fullAccess' });
     this.engine.on('event', (event) => void this.handleEvent(event));
   }
@@ -317,6 +331,7 @@ class SchedulerWatchdog {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.reply) {
+      this.activeThought = finishThought(this.chat, this.activeThought, { interrupted: true });
       delete this.reply.inProgress;
       delete this.reply.hostPid;
       Object.assign(this.reply, { interrupted: true, interruptionReason: 'host_shutdown', at: new Date().toISOString() });
@@ -466,7 +481,7 @@ class SchedulerWatchdog {
       this.onHistoryChange();
     }
     const { model, effort } = option;
-    this.engine.start({ agent, prompt: appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)) });
+    this.engine.start({ agent, prompt: appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled' } });
   }
   projectAvailable(task) {
     if (!this.projects) return true;
@@ -479,13 +494,19 @@ class SchedulerWatchdog {
   async handleEvent(event) {
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
     if (!this.activeTaskId) return;
+    if (event.type === 'thought' && this.chat) {
+      this.activeThought = recordThought(this.chat, this.activeThought, event, { reply: this.reply });
+      this.chatStore.checkpoint(this.chat);
+    }
     if (event.type === 'tool_start' && this.chat) {
+      if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
       if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
       this.chat.messages.push({ role: 'tool', event, offset: this.reply?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
       this.chat = this.chatStore.save(this.chat);
     }
     if (event.type === 'tool_end' && this.chat) { recordToolEnd(this.chat, event); this.chat = this.chatStore.save(this.chat); }
     if (event.type === 'delta') {
+      if (String(event.text || '')) this.activeThought = finishThought(this.chat, this.activeThought);
       this.output = (this.output + String(event.text || '')).slice(0, 800);
       if (this.reply) this.reply.text += String(event.text || '');
       if (this.chat) this.chatStore.checkpoint(this.chat);
@@ -506,6 +527,7 @@ class SchedulerWatchdog {
     }
     const taskId = this.activeTaskId; this.activeTaskId = null; this.activeAgent = null;
     if (this.chat) {
+      this.activeThought = finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted) });
       delete this.reply.inProgress;
       delete this.reply.hostPid;
       this.reply.at = new Date().toISOString();
@@ -735,6 +757,16 @@ function cleanPromptTitle(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 80) || undefined : undefined;
 }
 
+/** Strips leading `use skill <name>` lines before asking a model to name a prompt, so the title names the task rather than the skill. */
+function promptTextForTitle(raw) {
+  const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length && /^use skill \S+/i.test(lines[i].trim())) i++;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const body = lines.slice(i).join('\n').trim();
+  return body || String(raw || '').trim();
+}
+
 function safeAttachmentPaths(deps, paths) {
   const root = path.resolve(deps.attachmentsDir) + path.sep;
   return (Array.isArray(paths) ? paths : []).filter((file) => { const resolved = path.resolve(file); return resolved.startsWith(root) && fs.existsSync(resolved); });
@@ -907,7 +939,7 @@ async function planTurn(run, message, deps) {
       ? { agent: slashAgent, directive: '', contract: '', roleName: null, split: false }
       : requested === 'auto'
         ? await routeBest(text, quotas, available, deps.chooseAutoModel || ((task, models, quotas) => chooseAutoModel(task, models, quotas, deps,
-          run.chat.messages.slice(-4).map(entry => ({ role: entry.role, text: String(entry.text || '').slice(0, 1500) })))))
+          run.chat.messages.filter(entry => entry.role === 'user' || entry.role === 'assistant').slice(-4).map(entry => ({ role: entry.role, text: String(entry.text || '').slice(0, 1500) })))))
         : route(text, quotas, requested);
   const rerouted = Boolean(option && dispatch.agent !== option.agent);
   if (rerouted) option = defaultModel(dispatch.agent);
@@ -1256,7 +1288,7 @@ class ChatRun {
       }
       if (!title && prompt && stillUnnamed() && mode === 'groq' && chatNameSource() === 'groq') {
         const [, { generateTopicTitle }] = await loadVoiceRouterModules();
-        if (stillUnnamed() && chatNameSource() === 'groq') title = await generateTopicTitle(prompt, { groqOnly: true });
+        if (stillUnnamed() && chatNameSource() === 'groq') title = await generateTopicTitle(promptTextForTitle(prompt), { groqOnly: true });
         if (chatNameSource() !== 'groq') return;
       }
       if (title && stillUnnamed()) {
@@ -1264,7 +1296,7 @@ class ChatRun {
         this.save();
         this.deps.notifyHistory();
       }
-    } catch { /* The first words remain available as the local label. */ }
+    } catch (error) { log.warn('title', 'Chat title fallback failed:', error?.message || error); }
     finally {
       this.titlePending = false;
       this.deps.chatWindowManager.release(this);
@@ -1783,7 +1815,64 @@ class ChatRun {
     }
     this.queue.push(message);
     this.queueChanged();
+    if (message.queued) void this.autoNameQueuedTurns();
     void this.drain();
+  }
+
+  /**
+   * Automatically names unnamed queued prompts using the configured text model (Ollama, or Groq/Cloudflare fallback)
+   * while they wait in the queue. Runs sequentially, respects `chatNames === 'groq'` and `privateProject`, and skips
+   * trivial one-line prompts that already fit verbatim on the row.
+   */
+  async autoNameQueuedTurns() {
+    if (this.disposed || this.autoNamingQueue || chatNameSource() !== 'groq') return;
+    const routing = this.deps.chatWindowManager?.deps.routing || this.deps.routing;
+    if (!routing?.connected) return;
+    const config = routing.getConfig?.();
+    const project = this.chat.projectId || this.deps.workspaceDir;
+    const aliases = [this.deps.workspaceDir, this.deps.projects?.get(this.chat.projectId)?.name];
+    if (config && require('./lib/routing').privateProject({ project, project_aliases: aliases }, config)) return;
+    const conn = await routing.connected().catch(() => null);
+    if (!conn?.local && !conn?.groq && !conn?.cloudflare) return;
+
+    this.promptTitleAttempted ||= new Set();
+    const nextCandidate = () => this.queue.find((entry) => {
+      if (!entry?.queued || entry.editing || entry.promptTitle || entry.combined?.sources?.length || entry.restartRecovery) return false;
+      const key = `${entry.id}:${entry.text}`;
+      if (this.promptTitleAttempted.has(key)) return false;
+      const body = promptTextForTitle(entry.text);
+      if (!body || /^\s*(?:continue\b|\/[a-z])/i.test(body)) return false;
+      if (body.length < 36 && !body.includes('\n')) return false;
+      return true;
+    });
+
+    if (!nextCandidate()) return;
+    this.autoNamingQueue = true;
+    try {
+      const [, { generateTopicTitle }] = await loadVoiceRouterModules();
+      while (!this.disposed && chatNameSource() === 'groq') {
+        const entry = nextCandidate();
+        if (!entry) break;
+        const originalText = entry.text;
+        const key = `${entry.id}:${originalText}`;
+        this.promptTitleAttempted.add(key);
+        let title = '';
+        try {
+          title = cleanPromptTitle(await generateTopicTitle(promptTextForTitle(originalText)));
+        } catch (error) {
+          log.warn('title', 'Queued prompt auto-title failed:', error?.message || error);
+          if (/rate limit|budget exhausted|connection missing|429|network|timeout|abort/i.test(String(error?.message || ''))) break;
+          continue;
+        }
+        if (!title || this.disposed || chatNameSource() !== 'groq') continue;
+        const live = this.queue.find((item) => item.id === entry.id && item.queued);
+        if (!live || live.editing || live.promptTitle || live.text !== originalText) continue;
+        live.promptTitle = title;
+        this.queueChanged();
+      }
+    } finally {
+      this.autoNamingQueue = false;
+    }
   }
 
   hasPendingScheduled() {
@@ -2029,6 +2118,13 @@ class ChatRun {
       this.pipeline = message.pipeline ? { task: text, editorModel: pipelineModel('editorModel', 'codex'), verify: Boolean(message.verify), verifyCommand } : null;
       if (message.planMode) plan.begin.user.planMode = true;
       if (message.verify) plan.begin.user.verify = true;
+      const billingSource = message.scheduled ? 'scheduled' : (queued && !queued.priority) ? 'queued' : plan.auto ? 'auto' : 'manual';
+      plan.begin.run.billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null };
+      if (this.chat.capHold) {
+        delete this.chat.capHold;
+        this.post({ type: 'apiCapHold', chatId: this.chat.id, cleared: true });
+      }
+      this.turnPaidKeySpend = null;
       this.begin(plan.begin);
       if (queued) this.notifyQueueChanged();
       if (!message.queued) this.syncWindows(origin);
@@ -2206,13 +2302,52 @@ class ChatRun {
       this.chat.context = { agent: event.agent, tokens: event.contextTokens, ...(limit ? { limit, model: this.turnModel } : {}) };
       if (limit) event.contextWindow = limit;
     }
-    if (event.type === 'delta' && this.activeAssistantMessage) this.activeAssistantMessage.text += event.text;
+    if (event.type === 'api_key_spend') {
+      this.turnPaidKeySpend = event;
+      return;
+    }
+    if (event.type === 'api_cap') {
+      const lastUser = this.chat.messages.findLast((entry) => entry.role === 'user');
+      if (event.reason === 'start' && this.activeAssistantMessage && !String(this.activeAssistantMessage.text || '').trim()) {
+        const at = this.chat.messages.lastIndexOf(this.activeAssistantMessage);
+        if (at >= 0) this.chat.messages.splice(at, 1);
+        this.activeAssistantMessage = null;
+      }
+      if (event.reason === 'midTurn') this.pauseQueue(true);
+      const hold = {
+        reason: event.reason === 'midTurn' ? 'midTurn' : 'start',
+        text: event.text || '',
+        keyId: event.keyId || null,
+        label: event.label || null,
+        turnUsd: event.turnUsd || 0,
+        spentUsd: event.spentUsd || 0,
+        capUsd: event.capUsd || 8,
+        period: event.period || 'week',
+        resetsAt: event.resetsAt || null,
+        nextKey: event.nextKey || null,
+        modelId: this.chat.modelId || null,
+        prompt: event.reason === 'start' ? (lastUser?.text || '') : 'continue',
+        files: event.reason === 'start' ? (lastUser?.files || []) : [],
+      };
+      this.chat.capHold = hold;
+      this.save();
+      this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
+      return;
+    }
+    if (event.type === 'thought' && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
+      this.activeThought = recordThought(this.chat, this.activeThought, event, { reply: this.activeAssistantMessage });
+    }
+    if (event.type === 'delta' && this.activeAssistantMessage) {
+      if (String(event.text || '')) this.activeThought = finishThought(this.chat, this.activeThought);
+      this.activeAssistantMessage.text += event.text;
+    }
     if (event.type === 'provider_notice' && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
       if (!recordProviderNotice(this.chat, event, this.activeAssistantMessage)) return;
       this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 50 });
     }
     // `offset`: how much reply text came before this tool, so a reload shows them in order.
     if (event.type === 'tool_start') {
+      if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
       if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
       const existing = event.update && event.toolId
         ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId)
@@ -2225,6 +2360,7 @@ class ChatRun {
       }
     }
     if (event.type === 'question_required' && event.deferred) {
+      this.activeThought = finishThought(this.chat, this.activeThought);
       event.modelId = this.activeAssistantMessage?.modelId || AVAILABLE_MODELS.find(option => option.agent === event.agent && option.label === this.activeAssistantMessage?.modelLabel)?.id || this.chat.modelId;
       this.chat.messages.push({ role: 'tool', event, offset: this.activeAssistantMessage?.text.length, done: true });
       this.save();
@@ -2245,6 +2381,7 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
+      this.activeThought = finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted) });
       for (const entry of this.chat.messages) {
         const startedAt = entry.startedAt ?? entry.event?.startedAt;
         if (entry.role === 'tool' && entry.done === false && !Number.isFinite(entry.durationMs) && Number.isFinite(startedAt)) {
@@ -2307,16 +2444,20 @@ class ChatRun {
       if (this.activeAssistantMessage && event.usage) this.activeAssistantMessage.usage = event.usage;
       // API value: this turn's tokens at API prices join the chat's total, which a compaction never resets (same chat).
       const meter = this.deps.getCostMeter?.();
-      if (meter && (event.costUsd || event.usage || event.totalTokens)) {
+      const paidKey = this.turnPaidKeySpend;
+      this.turnPaidKeySpend = null;
+      if (meter && (event.costUsd || event.usage || event.totalTokens || paidKey)) {
         const turnAgent = this.activeAssistantMessage?.agent || event.agent || this.turnAgent || 'claude';
         const turnModel = this.turnModel || defaultModel(turnAgent)?.model || this.chat.modelId;
         // Antigravity reports the conversation's running total: this turn is what rose since its previous reply.
         const turnUsage = turnAgent === 'gemini' ? agyTurnUsage(this.chat.messages, this.activeAssistantMessage, event.usage, event.totalTokens) : (event.usage || event.totalTokens);
-        const cost = meter.turnCost({ model: turnModel, reportedUsd: event.costUsd, usage: turnUsage });
+        const computed = (event.costUsd || event.usage || event.totalTokens) ? meter.turnCost({ model: turnModel, reportedUsd: event.costUsd, usage: turnUsage }) : null;
+        const cost = paidKey ? { usd: Math.max(computed?.usd || 0, paidKey.usd || 0), source: paidKey.estimated ? 'estimated' : (computed?.source || 'apiKey') } : computed;
+        const billing = paidKey ? 'apiKey' : 'subscription';
         this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + (cost?.usd || 0);
         this.chat.apiCostV = LEDGER_VERSION;
-        if (this.activeAssistantMessage && cost) this.activeAssistantMessage.apiCost = { usd: cost.usd, source: cost.source, model: turnModel };
-        meter.record(turnAgent, cost);
+        if (this.activeAssistantMessage && cost) this.activeAssistantMessage.apiCost = { usd: cost.usd, source: cost.source, model: turnModel, ...(paidKey ? { billing: 'apiKey', apiKeyId: paidKey.keyId } : {}) };
+        meter.record(turnAgent, cost, { billing });
         if (!cost && turnModel) void meter.refreshPrices([turnModel]); // a model the tables did not know yet
       }
       event.chatCostUsd = this.chat.apiCostUsd;
@@ -2433,7 +2574,7 @@ class ChatRun {
     // All go through the throttled, off-thread checkpoint: a full synchronous save of a long chat (stringify, fsync, parse of
     // the old file) used to stall the whole extension host at every tool call.
     const delay = event.type === 'session' ? 0 : event.type === 'tool_start' || event.type === 'tool_end' ? 50 : undefined;
-    if (delay !== undefined || event.type === 'delta' || event.type === 'usage') this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay });
+    if (delay !== undefined || event.type === 'delta' || event.type === 'usage' || event.type === 'thought') this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay });
     if (event.type === 'session') this.retitle();
     this.postEvent(autoCompact ? { ...event, compacting: true } : event);
     if (combinedOutcome) this.post({ type: 'combinedOutcome', outcome: combinedOutcome });
@@ -2468,7 +2609,7 @@ class ChatRun {
  * window or across many (P13-J).
  */
 /** Webview messages sent too often (each keystroke, each scroll) to be worth a debug line each. */
-const QUIET_MESSAGES = new Set(['composerActivity', 'saveDraft', 'saveScroll', 'requestQuotas', 'requestFleet', 'requestApiValue', 'requestSkills', 'windowActive']);
+const QUIET_MESSAGES = new Set(['composerActivity', 'saveDraft', 'saveScroll', 'requestQuotas', 'requestFleet', 'requestApiValue', 'requestSkills', 'readSkillEntry', 'windowActive']);
 
 class ChatWindowHost {
   constructor({ panel, extensionUri, run, deps }) {
@@ -2525,8 +2666,10 @@ class ChatWindowHost {
   }
 
   closePanel() {
+    this.typingRequest?.abort();
     this.atlas?.close();
     this.panelDisposed = true;
+    this.closeSvgPreviews();
     const previewCleanup = this.previewDir && Promise.allSettled(this.previewCopies.values()).then(() => this.previewDir)
       .then(dir => fs.promises.rm(dir, { recursive: true, force: true }))
       .catch(error => log.debug('preview', 'Could not remove preview files:', error));
@@ -2609,6 +2752,74 @@ class ChatWindowHost {
         return true;
       }
       default: return false;
+    }
+  }
+
+  postTypingPrefs() {
+    const prefs = typingPrefs();
+    this.panel.webview.postMessage({ type: 'typingPrefs', prefs, local: typingAssist?.model.snapshot(prefs.model) });
+  }
+
+  async checkTyping(message) {
+    this.typingRequest?.abort();
+    const controller = new AbortController();
+    this.typingRequest = controller;
+    const { signal } = controller;
+    const run = this.run;
+    if (!typingAssist || !run?.chat || run.chat.id !== message.chatId || typeof message.text !== 'string' || message.text.length > 12000) return;
+    const projectId = run.chat.projectId || '';
+    const active = () => !signal.aborted && this.run === run && (run.chat.projectId || '') === projectId;
+    const post = data => { if (active()) this.panel.webview.postMessage({ type: 'typingResult', id: message.id, ...data }); };
+    const prefs = typingPrefs(), text = message.text, cursor = message.cursor;
+    const terms = voiceDictionary.listEnabledTerms(voicePaths(), projectId);
+    if (typeof message.suggest === 'string') {
+      if (!prefs.spelling || !/^[\p{L}\p{M}’'-]{2,60}$/u.test(message.suggest)) return;
+      const word = message.suggest;
+      const nearby = terms.filter(term => foldTypingWord(term).startsWith(foldTypingWord(word).slice(0, 3))).slice(0, 2);
+      try { post({ suggestions: [...new Set([...nearby, ...await typingAssist.spell({ suggest: word }, signal)])].slice(0, 5) }); }
+      catch { post({ suggestions: nearby }); }
+      return;
+    }
+    const root = run.deps.workspaceDir;
+    const doc = vscode.window.activeTextEditor?.document;
+    const relative = root && doc?.uri?.scheme === 'file' ? path.relative(root, doc.uri.fsPath) : null;
+    const identifiers = relative !== null && relative && !relative.startsWith('..') && !path.isAbsolute(relative) && typeof doc.lineAt === 'function'
+      ? [...new Set(Array.from({ length: Math.min(doc.lineCount, 200) }, (_, line) => doc.lineAt(line).text.slice(0, 500))
+        .join(' ').match(/\b(?:[a-z]+[A-Z]\w*|[A-Za-z]+_\w*)\b/g) || [])].slice(0, 60) : [];
+    const messages = (run.chat.messages || []).filter(item => item?.role === 'user' || item?.role === 'assistant').slice(-36);
+    const history = messages.filter(item => item.role === 'user' && typeof item.text === 'string').map(item => item.text.slice(-1600));
+    const target = prefs.prediction === 'off' ? null : predictionTarget(text, cursor);
+    if (target) {
+      const local = typingPredictions(text, target, [...terms, ...identifiers], history);
+      post({ target, completions: local });
+      if (prefs.model !== 'off' || prefs.fallback !== 'off') {
+        const remote = (tier, payload) => {
+          const routing = run.deps.routing;
+          const allow = () => active() && typingPrefs().fallback === tier
+            && allowsRemoteTyping({ ...run.deps.projects?.get(projectId), id: projectId, workspace: root }, routing?.getConfig());
+          if (!allow()) return '';
+          return routing.router.callTier(tier, { ...payload, allow }, false, null, true);
+        };
+        void typingAssist.complete(text, target, prefs, signal, remote)
+          .then(completion => { if (completion) post({ target, completions: [...new Set([...local, completion])].slice(0, 3) }); }).catch(() => {});
+      }
+    } else post({ completions: [] });
+    if (prefs.spelling) {
+      const tokens = spellTargets(text, cursor, terms);
+      if (tokens.length) {
+        try {
+          const wrong = new Set(await typingAssist.spell({ check: [...new Set(tokens.map(token => token.word))] }, signal));
+          post({ spelling: tokens.filter(token => wrong.has(token.word)), spellingError: '' });
+        } catch { post({ spelling: [], spellingError: 'Spelling dictionary unavailable. Check your connection and retry.' }); }
+      } else post({ spelling: [] });
+    }
+    if (prefs.grammar && /[.!?]\s*$/.test(text)) {
+      try {
+        const prose = maskTypingProse(text);
+        const matches = await typingAssist.grammar(prose, prefs.grammarLanguage, signal);
+        post({ grammar: matches.filter(({ start, end }) => prose.slice(start, end) === text.slice(start, end)), grammarError: '' });
+      }
+      catch { if (!signal.aborted) post({ grammar: [], grammarError: 'LanguageTool is unavailable on 127.0.0.1:8081.' }); }
     }
   }
 
@@ -2711,6 +2922,40 @@ class ChatWindowHost {
         break;
       }
       case 'newChat': this.resetToFreshChat(message.projectId); break;
+      case 'requestTypingPrefs': this.postTypingPrefs(); break;
+      case 'typingCancel': this.typingRequest?.abort(); break;
+      case 'typingCheck': await this.checkTyping(message); break;
+      case 'typingPreference': {
+        const save = async () => {
+          const prefs = typingPrefs();
+          if (!Object.hasOwn(prefs, message.key)) return;
+          const config = vscode.workspace.getConfiguration('aiChatPanel');
+          await config.update('typingAssist', typingPreferences({ ...prefs, [message.key]: message.value }), vscode.ConfigurationTarget.Global);
+        };
+        typingPreferenceWrite = typingPreferenceWrite.catch(() => {}).then(save);
+        await typingPreferenceWrite;
+        this.postTypingPrefs();
+        break;
+      }
+      case 'typingInstall': {
+        const model = typingPrefs().model;
+        if (typingAssist && model !== 'off') await typingAssist.model.install(model);
+        this.postTypingPrefs();
+        break;
+      }
+      case 'typingAddTerm': {
+        if (this.chat.id !== message.chatId || typeof message.term !== 'string') break;
+        try {
+          voiceDictionary.addTerm(voicePaths(), message.term, { projectId: message.shared ? '' : this.chat.projectId || '' });
+          for (const host of this.deps.chatWindowManager.hosts) {
+            host.panel.webview.postMessage({ type: 'dictionaryChanged' });
+            void host.settingsPane?.postVoiceDictionary();
+          }
+        } catch (error) {
+          this.panel.webview.postMessage({ type: 'toast', error: true, text: error.message });
+        }
+        break;
+      }
       case 'requestProject': this.postProject(); break;
       case 'chooseProject': await this.chooseProject(); break;
       case 'addProject': { const project = await this.addProject(); if (project) { this.postProject(); await this.openProject(project); } break; }
@@ -2719,13 +2964,25 @@ class ChatWindowHost {
       case 'openProject': { const project = this.deps.projects?.get(message.projectId); if (project && project.id !== this.chat.projectId) await this.openProject(project); break; }
       case 'openProjectExplorer': await this.openProjectExplorer(message.projectId || this.chat.projectId); break;
       case 'pinProject': await this.pinProject(message.projectId, message.pinned); break;
-      case 'createProjectFolder': await this.deps.chatWindowManager.createProjectFolder(message.name, message.projectIds, message.parentId); break;
+      case 'createProjectFolder': await this.deps.chatWindowManager.createProjectFolder(message.name, message.projectIds, message.parentId, message.tidy); break;
+      case 'restoreProjectFolders': await this.deps.chatWindowManager.restoreProjectFolders(message.folders); break;
       case 'setProjectFolderParent': await this.deps.chatWindowManager.setProjectFolderParent(message.id, message.parentId); break;
       case 'renameProjectFolder': await this.deps.chatWindowManager.renameProjectFolder(message.id, message.name); break;
       case 'deleteProjectFolder': await this.deps.chatWindowManager.deleteProjectFolder(message.id); break;
       case 'pinProjectFolder': await this.deps.chatWindowManager.pinProjectFolder(message.id, message.pinned); break;
-      case 'setProjectFolder': await this.deps.chatWindowManager.setProjectFolder(message.projectId, message.folderId); break;
+      case 'setProjectFolder': await this.deps.chatWindowManager.setProjectFolder(message.projectId, message.folderId, message.tidy); break;
       case 'setFolderProjects': await this.deps.chatWindowManager.setFolderProjects(message.id, message.projectIds); break;
+      case 'moveChatToProject': {
+        const res = this.deps.chatWindowManager.moveChatToProject(message.chatId, message.projectId);
+        if (res.ok) this.panel.webview.postMessage({ type: 'chatMoved', ...res });
+        else this.panel.webview.postMessage({ type: 'notice', text: res.error || 'Could not move chat.' });
+        break;
+      }
+      case 'undoChatProjectMove': {
+        const res = this.deps.chatWindowManager.undoChatProjectMove(message.token);
+        if (!res.ok) this.panel.webview.postMessage({ type: 'notice', text: res.error || 'Could not undo move.' });
+        break;
+      }
       case 'manageProjects': await this.manageProjects(); break;
       case 'requestHistory': this.postHistory(); break;
       case 'searchHistory': {
@@ -2961,6 +3218,23 @@ class ChatWindowHost {
       case 'scheduleTask': await this.scheduleTask(message); break;
       case 'authAction': if (providers.has(message.agent)) void this.deps.authGate?.act(message.agent); break; // the sign-in banner's main button
       case 'authRecheck': if (providers.has(message.agent)) void this.deps.authGate?.recheck(message.agent); break;
+      case 'apiCapChoice': {
+        const hold = this.run.chat.capHold;
+        if (message.choice === 'settings') {
+          this.panel.webview.postMessage({ type: 'openSettingsTab', tab: 'accounts', focus: '.cs-apikeys' });
+          break;
+        }
+        delete this.run.chat.capHold;
+        this.run.save();
+        this.run.post({ type: 'apiCapHold', chatId: this.run.chat.id, cleared: true });
+        if (!hold || message.choice === 'dismiss') break;
+        const prompt = hold.reason === 'start' ? (hold.prompt || '') : 'continue';
+        if (!prompt) break;
+        if (hold.reason === 'midTurn' && this.run.queuePaused) this.run.pauseQueue(false);
+        const useKey = message.choice === 'key' && hold.nextKey?.id ? { apiKeyId: hold.nextKey.id } : { skipApiKey: true };
+        void this.run.startTurn({ text: prompt, modelId: hold.modelId || this.activeModelId, files: hold.files || [], ...useKey }, this);
+        break;
+      }
       case 'scheduleQueuedTurn': {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
         const turn = run?.queue.find(item => item.queued && item.id === message.id);
@@ -3471,6 +3745,7 @@ class ChatWindowHost {
     this.deps.chatWindowManager.rebind(previous?.chat.id, run.chat.id, this);
     // Paint the newly selected chat first, then release/cache the previous chat so switching puts pixels on screen before cleanup.
     this.replay();
+    if (run.queue.some((entry) => entry.queued && !entry.promptTitle)) void run.autoNameQueuedTurns();
     if (previous && previous !== run) this.deps.chatWindowManager.release(previous);
   }
 
@@ -3487,6 +3762,7 @@ class ChatWindowHost {
       this.panel.webview.postMessage({ type: 'setActive', modelId });
     }
     this.panel.webview.postMessage({ type: synced ? 'chatSynced' : 'chatLoaded', chat: this.webviewChat(run.chat), running: run.turn || (run.externalCodexTurn ? { agentId: 'codex' } : null) });
+    if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
     this.postTurnQueue();
     this.postActiveEditorFile({ force: true });
@@ -4121,9 +4397,12 @@ class ChatWindowHost {
     this.panel.webview.postMessage({
       type: 'turnFileHunks',
       fileIndex: Number(index),
+      turnId: last.undo.startedAt || null,
       path: entry.path,
       status: entry.status,
-      hunks: hunks.map(({ index: hi, header, context, add, del, lines }) => ({ index: hi, header, context, add, del, lines })),
+      hunks: hunks.map(({ index: hi, header, context, oldStart, oldLines, newStart, newLines, hunkKey, add, del, lines, rows }) => ({
+        index: hi, header, context, oldStart, oldLines, newStart, newLines, hunkKey, add, del, lines, rows,
+      })),
     });
   }
 
@@ -4628,6 +4907,42 @@ class ChatWindowHost {
     const target = await this.previewCopies.get(key);
     return this.panelDisposed ? null : webview.asWebviewUri(vscode.Uri.file(target)).toString();
   }
+  closeSvgPreviews() {
+    for (const [file, { onChange }] of this.svgPreviews || []) fs.unwatchFile(file, onChange);
+    this.svgPreviews?.clear();
+  }
+
+  readSvgPreview(file, publish) {
+    if (this.panelDisposed) return;
+    const previews = this.svgPreviews ||= new Map();
+    let watched = previews.get(file);
+    if (!watched) {
+      const onChange = (stat, previous) => {
+        if (this.panelDisposed || !stat.isFile() || !previews.has(file)) return;
+        if (stat.size === previous.size && stat.mtimeMs === previous.mtimeMs && stat.ctimeMs === previous.ctimeMs && stat.ino === previous.ino) return;
+        void this.readSvgPreview(file, (data) => this.panel.webview.postMessage({ type: 'svgPreviewChanged', ...data })).catch(() => {});
+      };
+      // Watch the path across atomic replacements, including saves made outside VS Code.
+      fs.watchFile(file, { persistent: false, interval: 500 }, onChange);
+      watched = { onChange, pending: Promise.resolve() };
+      previews.set(file, watched);
+    }
+    // Keep an older read from arriving after a newer version has already been published.
+    const read = watched.pending.then(async () => {
+      if (previews.get(file) !== watched) return;
+      const stat = await fs.promises.stat(file);
+      if (!stat.isFile()) throw new Error('Preview not supported');
+      if (stat.size > PREVIEW_MAX_BYTES) throw new Error(`Too large to preview (${Math.round(stat.size / 1048576)} MB)`);
+      const bytes = await fs.promises.readFile(file);
+      if (previews.get(file) !== watched) return;
+      const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+      const dimensions = previewImageSize(bytes.subarray(0, 128 * 1024), '.svg');
+      publish({ uri: `data:image/svg+xml;base64,${bytes.toString('base64')}`, hash, mime: 'image/svg+xml', kind: 'image', name: path.basename(file), path: file, size: bytes.length, width: null, height: null, ...dimensions });
+    });
+    watched.pending = read.catch(() => {});
+    return read;
+  }
+
   /** A picture, audio/video clip, PDF, or CSV/TSV table named in chat or a tool card: resolves and serves a preview URI. */
   async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false) {
     const reply = (data) => this.panel?.webview.postMessage({ type: 'filePreview', requestId, path: file, ...data });
@@ -4663,6 +4978,12 @@ class ChatWindowHost {
         return reply({ uri: 'data:application/pdf;base64,' + pdf.toString('base64'), revision });
       }
       recordPreviewed(resolved);
+      if (ext === '.svg') {
+        return await this.readSvgPreview(resolved, (data) => {
+          if (imageSize && data.width && data.height) this.panel.webview.postMessage({ type: 'filePreviewSize', requestId, width: data.width, height: data.height });
+          reply(data);
+        });
+      }
       if (mime.startsWith('image/') && !CAD_PREVIEW_EXTS.has(ext)) {
         if (stat.size > PREVIEW_MAX_BYTES) return reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
         const dimensions = imageSize
@@ -5353,7 +5674,7 @@ class ChatWindowHost {
           throw new Error('Cloud routing is disabled for this project.');
         }
         const [, { generateTopicTitle }] = await loadVoiceRouterModules();
-        title = cleanPromptTitle(await generateTopicTitle(text));
+        title = cleanPromptTitle(await generateTopicTitle(promptTextForTitle(text)));
         if (!title) throw new Error('The provider returned no title.');
       }
       const apply = entry => {
@@ -5579,6 +5900,8 @@ class ChatWindowHost {
   renderHtml(webview, run = this.run) {
     const initialQueueLoading = this.pendingQueueCount(run);
     const composerFeaturesUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-features.js'));
+    const proseMaskUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'prose-mask.js'));
+    const typingAssistUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'typing-assist.js'));
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'main.js'));
     const errorReportUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'error-report.js'));
     const logViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'log-viewer.js'));
@@ -5628,6 +5951,7 @@ class ChatWindowHost {
     const rail = Boolean(this.panel.sidebar);
     const railStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'launcher.css'));
     const railScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'launcher.js'));
+    const railDragUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'rail-drag.js'));
 
     return `<!DOCTYPE html>
 <html lang="en" data-ui-loading${reducedEffects() ? ' data-reduced-effects' : ''}>
@@ -5740,6 +6064,9 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
 <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
 <script defer nonce="${nonce}" src="${gitTreeUri}"></script>
+<script defer nonce="${nonce}" src="${proseMaskUri}"></script>
+<script defer nonce="${nonce}" src="${typingAssistUri}"></script>
+${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}
 <script defer nonce="${nonce}" src="${scriptUri}"></script>
   ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
   ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}
@@ -5964,6 +6291,172 @@ class ChatWindowManager {
     return this.runFor(run.chat.id);
   }
 
+  /**
+   * Deliberate cross-project chat relocation (rail drag-and-drop or "Move to project…" menu, UI-05).
+   * Enforces strict guardrails atomically across the chat (and its fork family), copies attachments non-destructively,
+   * clears native CLI sessions so the next turn starts in the new cwd with handoff briefing, pauses queued prompts,
+   * and returns an opaque host-owned Undo token that restores the exact previous state while untouched.
+   */
+  moveChatToProject(chatId, targetProjectId) {
+    if (!chatId || !targetProjectId) return { ok: false, error: 'Pick a project to move this chat into.' };
+    let targetContext;
+    try { targetContext = this.deps.projects.context(targetProjectId); }
+    catch { return { ok: false, error: 'That project’s folder is unavailable.' }; }
+
+    const raw = this.listRawChats();
+    const families = chatFamilies.collapseForkFamilies(raw, Date.now());
+    const family = families.find((f) => f.id === chatId || (Array.isArray(f.branchIds) && f.branchIds.includes(chatId)));
+    const memberIds = Array.isArray(family?.branchIds) && family.branchIds.length ? family.branchIds : [chatId];
+
+    // Load and validate every member before mutating anything.
+    const members = [];
+    for (const id of memberIds) {
+      const liveRun = this.runs.get(id) || null;
+      const chat = liveRun ? liveRun.chat : this.deps.chatStore.load(id);
+      if (!chat) return { ok: false, error: 'Chat could not be loaded.' };
+      if (chat.projectId === targetProjectId && memberIds.length === 1) return { ok: false, error: `Already in ${targetContext.project.name}.` };
+      if (ownedByAnotherHost(chat)) return { ok: false, error: 'Chat is active in another IDE window.' };
+      if (liveRun && (liveRun.turn || liveRun.starting || liveRun.waitingQuestion || liveRun.remote || liveRun.externalCodexTurn || liveRun.streamEngine?.hasBackgroundAgents)) {
+        return { ok: false, error: liveRun.waitingQuestion ? 'Answer the pending question before moving.' : 'Wait for the running turn to finish.' };
+      }
+      if (chat.worktree?.path || chat.worktree?.branch) {
+        return { ok: false, error: 'Remove the worktree (/worktree remove) before moving this chat.' };
+      }
+      const hasScheduled = (this.deps.schedulerQueue?.tasks || []).some((t) => t.chatId === id && !['done', 'cancelled'].includes(t.status));
+      if (hasScheduled) return { ok: false, error: 'Clear scheduled prompts before moving this chat.' };
+      members.push({ id, liveRun, chat });
+    }
+    if (members.every((m) => m.chat.projectId === targetProjectId)) return { ok: false, error: `Already in ${targetContext.project.name}.` };
+
+    const copies = new Map();
+    const copyPath = (file) => {
+      if (typeof file !== 'string') return file;
+      if (copies.has(file)) return copies.get(file);
+      if (!fs.existsSync(file)) return file;
+      fs.mkdirSync(targetContext.attachmentsDir, { recursive: true });
+      const target = path.join(targetContext.attachmentsDir, `${crypto.randomUUID()}_${path.basename(file)}`);
+      fs.copyFileSync(file, target);
+      copies.set(file, target);
+      return target;
+    };
+    const copyList = (files) => (files || []).map((file) => (
+      typeof file === 'string' ? copyPath(file)
+        : file && typeof file.path === 'string' ? { ...file, path: copyPath(file.path) }
+          : file
+    ));
+
+    const undoSnapshots = [];
+    for (const { id, liveRun, chat } of members) {
+      const msgAtts = (chat.messages || []).map((m) => (Array.isArray(m.attachments) ? JSON.parse(JSON.stringify(m.attachments)) : null));
+      const draftAtts = Array.isArray(chat.draftAttachments) ? JSON.parse(JSON.stringify(chat.draftAttachments)) : null;
+      const queueAtts = (liveRun ? liveRun.queue : (chat.turnQueue?.turns || [])).map((t) => (Array.isArray(t.attachments) ? JSON.parse(JSON.stringify(t.attachments)) : null));
+      const undoFlags = (chat.messages || []).map((m) => (m.undo ? Boolean(m.undone) : null));
+      undoSnapshots.push({
+        id,
+        prevProjectId: chat.projectId || null,
+        prevProjectRoot: chat.projectRoot || null,
+        prevSessions: JSON.parse(JSON.stringify(chat.sessions || {})),
+        prevCodexSync: chat.codexSync ? JSON.parse(JSON.stringify(chat.codexSync)) : null,
+        prevQueuePaused: liveRun ? Boolean(liveRun.queuePaused) : Boolean(chat.turnQueue?.paused),
+        msgAtts, draftAtts, queueAtts, undoFlags,
+        msgCount: (chat.messages || []).length,
+      });
+
+      for (const m of chat.messages || []) {
+        if (Array.isArray(m.attachments)) m.attachments = copyList(m.attachments);
+        if (m.undo && !m.undone) m.undone = true; // never revert files in the old repo from the new project
+      }
+      if (Array.isArray(chat.draftAttachments)) {
+        chat.draftAttachments = chat.draftAttachments.map((att) => (att?.path ? { ...att, path: copyList([att.path])[0] } : att));
+      }
+      const turns = liveRun ? liveRun.queue : (chat.turnQueue?.turns || []);
+      for (const t of turns) if (Array.isArray(t.attachments)) t.attachments = copyList(t.attachments);
+      if (turns.length) {
+        if (liveRun) liveRun.queuePaused = true;
+        if (chat.turnQueue) chat.turnQueue.paused = true;
+      }
+
+      chat.projectId = targetContext.project.id;
+      chat.projectRoot = targetContext.workspaceDir;
+      chat.sessions = {};
+      chat.codexSync = null;
+      if (liveRun) {
+        chat.turnQueue = liveRun.queueState();
+        const hosts = [...liveRun.hosts];
+        liveRun.save();
+        liveRun.streamEngine.dispose();
+        this.runs.delete(id);
+        const rebuilt = this.runFor(id);
+        for (const host of hosts) host.attach(rebuilt);
+      } else {
+        this.deps.chatStore.save(chat);
+      }
+    }
+
+    this.moveUndoRecords ||= new Map();
+    const token = `mv-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    this.moveUndoRecords.set(token, { token, targetProjectId, members: undoSnapshots, at: Date.now() });
+    if (this.moveUndoRecords.size > 10) {
+      const oldest = this.moveUndoRecords.keys().next().value;
+      this.moveUndoRecords.delete(oldest);
+    }
+    this.deps.notifyHistory?.();
+    const primary = members.find((m) => m.id === chatId)?.chat || members[0].chat;
+    return {
+      ok: true,
+      token,
+      chatId,
+      projectId: targetContext.project.id,
+      targetName: targetContext.project.name,
+      title: primary.title || 'Chat',
+      movedCount: members.length,
+    };
+  }
+
+  /** Restores a cross-project chat move (including original CLI sessions and attachment paths) if no turn has run yet. */
+  undoChatProjectMove(token) {
+    const rec = this.moveUndoRecords?.get(token);
+    if (!rec) return { ok: false, error: 'Move undo has expired.' };
+    this.moveUndoRecords.delete(token);
+    for (const snap of rec.members) {
+      const liveRun = this.runs.get(snap.id) || null;
+      const chat = liveRun ? liveRun.chat : this.deps.chatStore.load(snap.id);
+      if (!chat) return { ok: false, error: 'Chat no longer exists.' };
+      if (liveRun && (liveRun.turn || liveRun.starting)) return { ok: false, error: 'A turn is already running in the new project.' };
+      if ((chat.messages || []).length !== snap.msgCount) return { ok: false, error: 'A turn already ran in the new project; drag it back instead.' };
+    }
+    for (const snap of rec.members) {
+      const liveRun = this.runs.get(snap.id) || null;
+      const chat = liveRun ? liveRun.chat : this.deps.chatStore.load(snap.id);
+      chat.projectId = snap.prevProjectId;
+      chat.projectRoot = snap.prevProjectRoot;
+      chat.sessions = snap.prevSessions;
+      chat.codexSync = snap.prevCodexSync;
+      (chat.messages || []).forEach((m, i) => {
+        if (snap.msgAtts[i]) m.attachments = snap.msgAtts[i];
+        if (snap.undoFlags[i] !== null) m.undone = snap.undoFlags[i];
+      });
+      if (snap.draftAtts !== null) chat.draftAttachments = snap.draftAtts;
+      const turns = liveRun ? liveRun.queue : (chat.turnQueue?.turns || []);
+      turns.forEach((t, i) => { if (snap.queueAtts[i]) t.attachments = snap.queueAtts[i]; });
+      if (liveRun) {
+        liveRun.queuePaused = snap.prevQueuePaused;
+        chat.turnQueue = liveRun.queueState();
+        const hosts = [...liveRun.hosts];
+        liveRun.save();
+        liveRun.streamEngine.dispose();
+        this.runs.delete(snap.id);
+        const rebuilt = this.runFor(snap.id);
+        for (const host of hosts) host.attach(rebuilt);
+      } else {
+        if (chat.turnQueue) chat.turnQueue.paused = snap.prevQueuePaused;
+        this.deps.chatStore.save(chat);
+      }
+    }
+    this.deps.notifyHistory?.();
+    return { ok: true };
+  }
+
   /** Keeps at most `maxWarm` idle warm CLI sessions (agy / Codex) across all chats so background chats don't hoard RAM. */
   pruneWarmSessions(keepRun = null, maxWarm = 1) {
     const idle = [...this.runs.values()]
@@ -6071,6 +6564,7 @@ class ChatWindowManager {
       projectNames: [...new Set([...session.touchedProjectIds, session.projectId])].map(id => this.deps.projects?.get(id)?.name).filter(Boolean),
       open: openIds.has(session.id),
       selected: session.id === selectedId,
+      scheduled: scheduledIds.has(session.id),
       recentUntil: this.recentSelections.has(session.id) ? this.recentSelections.get(session.id) + ACTIVE_WINDOW_MS : null,
       // Pinned chats stay on top of the rail and of Manage Chats, in the order they were pinned.
       pinned: pins.includes(session.id),
@@ -6205,11 +6699,12 @@ class ChatWindowManager {
     return true;
   }
 
-  async createProjectFolder(name, projectIds = [], parentId = null) {
+  async createProjectFolder(name, projectIds = [], parentId = null, tidy = null) {
     const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
     const { folders, folder } = projectFolders.createFolder(this.deps.projectFolderStore?.get(), name, projectIds, existing, Date.now(), typeof parentId === 'string' && parentId ? parentId : null);
     if (!folder) return null;
-    return await this.saveProjectFolders(folders) ? folder : null;
+    const settled = typeof tidy === 'string' && tidy && tidy !== folder.id ? projectFolders.dissolveIfLonely(folders, tidy) : folders;
+    return await this.saveProjectFolders(settled) ? folder : null;
   }
 
   async renameProjectFolder(id, name) {
@@ -6237,11 +6732,21 @@ class ChatWindowManager {
     await this.saveProjectFolders(folders);
   }
 
-  async setProjectFolder(projectId, folderId) {
+  /** Files a project in a folder (null = top level). `tidy` names the folder a rail drag took it out of; it dissolves if one project or none is left. */
+  async setProjectFolder(projectId, folderId, tidy = null) {
     if (typeof projectId !== 'string' || !projectId) return;
     const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
-    const folders = projectFolders.setProjectFolder(this.listProjectFolders(), projectId, typeof folderId === 'string' && folderId ? folderId : null, existing);
+    const target = typeof folderId === 'string' && folderId ? folderId : null;
+    let folders = projectFolders.setProjectFolder(this.listProjectFolders(), projectId, target, existing);
+    if (typeof tidy === 'string' && tidy && tidy !== target) folders = projectFolders.dissolveIfLonely(folders, tidy);
     await this.saveProjectFolders(folders);
+  }
+
+  /** Puts the project folders back as they were before a rail drag (its Undo). */
+  async restoreProjectFolders(snapshot) {
+    if (!Array.isArray(snapshot)) return;
+    const existing = new Set((this.deps.projects?.list() || []).map(project => project.id));
+    await this.saveProjectFolders(projectFolders.normalizeFolders(snapshot, existing));
   }
 
   async setFolderProjects(id, projectIds) {
@@ -6741,6 +7246,7 @@ class LauncherViewProvider {
       }
     } catch (error) { note = { error: error.message }; }
     await this.postVoiceDictionary(note);
+    if (!note.error) for (const host of this.deps.chatWindowManager.hosts) host.panel.webview.postMessage({ type: 'dictionaryChanged' });
   }
   /**
    * Reads project folders for their technical words (locally, read-only, no model) and brings each project's scanned
@@ -6759,7 +7265,10 @@ class LauncherViewProvider {
     finally { voiceScanActive = false; }
   }
   refreshVoiceDictionary() {
-    for (const host of this.deps.chatWindowManager.hosts) void host.settingsPane?.postVoiceDictionary();
+    for (const host of this.deps.chatWindowManager.hosts) {
+      void host.settingsPane?.postVoiceDictionary();
+      host.panel.webview.postMessage({ type: 'dictionaryChanged' });
+    }
   }
   postProjectIcons() {
     const registry = this.deps.chatWindowManager.deps.projects;
@@ -6881,6 +7390,7 @@ class LauncherViewProvider {
       case 'connectAllClis': void this.deps.cliAccounts.connectAll(); break;
       case 'removeCli': void this.deps.cliAccounts.remove(message.agent); break;
       case 'geminiAccount': void this.deps.geminiAccounts.act(message); break;
+      case 'geminiApiKey': void this.deps.geminiApiKeys?.act(message).then((result) => { if (result?.error) this.view?.webview.postMessage({ type: 'geminiApiKeyError', text: result.error }); }); break;
       case 'providerAccount': void this.deps.providerAccounts?.[message.agent]?.act(message); break;
       case 'accountUsage': { // "Show usage" on an account pill: read without switching (lib/account-usage.js)
         const { agent, id } = message;
@@ -6890,7 +7400,7 @@ class LauncherViewProvider {
       }
       case 'restoreCli': void this.deps.cliAccounts.restore(message.agent); break;
       case 'verifyAccount': void this.deps.cliAccounts.fix(message.agent); break;
-      case 'checkCliConnections': void this.deps.cliAccounts.check(); break;
+      case 'checkCliConnections': void this.deps.cliAccounts.check(); void this.deps.cliHub?.check(); break;
       case 'completeCliSetup': void this.deps.cliAccounts.complete(); break;
       case 'checkCliUpdates': void this.deps.cliHub.check(); break;
       case 'updateCli': void this.deps.cliHub.update(message.agent); break;
@@ -6936,6 +7446,7 @@ class LauncherViewProvider {
           void vscode.window.showTextDocument(vscode.Uri.file(message.file)).then(undefined, () => {});
         }
         break;
+      case 'readSkillEntry': this.postSkillEntry(message); break;
       case 'setModelSettings': this.deps.cliHub.setModelSettings(message.id, message.permissionMode); break;
       case 'changeFavoriteModel': this.deps.cliHub.changeFavorite(message.id, message.nextId); break;
       case 'pingClis': void this.pushFleet(true); break;
@@ -7058,6 +7569,7 @@ class LauncherViewProvider {
         });
         return sidebarControlWrites;
       }
+      case 'setRailProjectFolders': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('railProjectFolders', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setRailLimit': if (Object.hasOwn(RAIL_LIMIT_DEFAULTS, message.key) && Number.isInteger(message.value) && message.value >= 0) void vscode.workspace.getConfiguration('aiChatPanel').update(message.key, railLimit(message.key, message.value), vscode.ConfigurationTarget.Global); break;
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
@@ -7073,6 +7585,20 @@ class LauncherViewProvider {
       case 'setVoiceMode': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceHotkeyMode', message.mode === 'hold' ? 'hold' : 'toggle', vscode.ConfigurationTarget.Global); break;
       case 'setVoiceSounds': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceSounds', Boolean(message.enabled), vscode.ConfigurationTarget.Global); break;
       case 'setVoicePauseMedia': void vscode.workspace.getConfiguration('aiChatPanel').update('voicePauseMedia', Boolean(message.enabled), vscode.ConfigurationTarget.Global); break;
+      case 'checkHotkeyConflicts': {
+        const result = this.deps.checkHotkeyConflicts?.(String(message.hotkey || '')) || { chord: null, conflicts: [], editorKey: null, uncheckedSources: [] };
+        void this.view?.webview.postMessage({ type: 'hotkeyConflicts', hotkey: String(message.hotkey || ''), ...result });
+        break;
+      }
+      case 'hotkeyProbeStart': {
+        const res = this.deps.startHotkeyProbe?.(this.view);
+        if (res && !res.ok) void this.view?.webview.postMessage({ type: 'hotkeyProbeEnded', error: res.error });
+        break;
+      }
+      case 'hotkeyProbeStop': this.deps.stopHotkeyProbe?.(); break;
+      case 'setupLinuxPortal': this.deps.setupLinuxPortal?.({ preferredHotkey: String(message.hotkey || ''), configure: Boolean(message.configure) }); break;
+      case 'openKeybindings': void vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', String(message.query || 'aiChatPanel.dictateToggle')); break;
+      case 'enableEditorShortcuts': void vscode.workspace.getConfiguration('aiChatPanel').update('enableEditorShortcuts', true, vscode.ConfigurationTarget.Global); break;
       case 'setVoiceMic': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceMicDevice', String(message.device || ''), vscode.ConfigurationTarget.Global); break;
       case 'setVoiceProvider': {
         const provider = message.provider === 'local' ? 'local' : 'groq';
@@ -7721,6 +8247,15 @@ class LauncherViewProvider {
     });
   }
 
+  postSkillEntry(message) {
+    const name = String(message.name || '');
+    const rel = String(message.rel || '');
+    const catalog = discoverSkills({ workspaceDir: this.activeWorkspaceDir(), bundledDir: path.join(this.extensionUri.fsPath, 'skills') });
+    const skill = (catalog.skills || []).find((item) => item.name === name && item.file);
+    const result = skill ? readSkillEntry(skill.file, rel) : { error: 'This skill is no longer installed.' };
+    this.view?.webview.postMessage({ type: 'skillEntry', requestId: message.requestId, name, rel, ...result });
+  }
+
   postHistory() {
     const enabled = chatFoldersEnabled();
     this.view?.webview.postMessage({
@@ -7923,6 +8458,13 @@ function activate(context) {
     },
   });
   setGeminiAccounts(geminiAccounts);
+  const geminiApiKeys = new GeminiApiKeys({
+    store: { get: () => context.globalState.get('geminiApiKeys'), set: (value) => context.globalState.update('geminiApiKeys', value) },
+    secrets: context.secrets,
+    onChange: () => cliAccounts?.push(),
+  });
+  setGeminiApiKeys(geminiApiKeys);
+  void geminiApiKeys.load().then(() => cliAccounts?.push()).catch(() => {});
   const disposeIdleCodexServers = () => {
     const engines = [...(chatWindowManager?.runs.values() || [])].map((run) => run.streamEngine).concat(watchdog?.engine).filter(Boolean);
     for (const engine of engines) {
@@ -8157,7 +8699,7 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onTelegramEvent, keepAwake, livePreview,
+    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onTelegramEvent, keepAwake, livePreview,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -8177,21 +8719,28 @@ function activate(context) {
   context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('aiChatPanel.chatWindow', {
     async deserializeWebviewPanel(panel, state) { chatWindowManager.restore(panel, state?.chatId || null); },
   }));
-  // Linux: bind the dictation socket early so F9 works right after VS Code restarts.
-  try { require('./lib/dictate-socket').publishScript(); } catch { /* the shortcut script is optional */ }
-  const dictateHandlers = createHotkeyHandlers({
-    mode: () => 'toggle',
+  // Linux: bind the dictation socket early so F9 / desktop shortcuts work right after VS Code restarts.
+  let dictateScriptPath = null;
+  try { dictateScriptPath = require('./lib/dictate-socket').publishScript(); } catch { /* the shortcut script is optional */ }
+  const hotkeyMode = () => (voiceConfig().get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle');
+  const hotkeyDispatcher = createHotkeyDispatcher({
+    mode: hotkeyMode,
     isRecording: () => voiceCapture.isRecording(),
-    begin: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
+    begin: () => chatWindowManager.getOrCreateActive().handleMicToggle({ hold: hotkeyMode() === 'hold' }),
     finish: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
     cancel: () => chatWindowManager.getOrCreateActive().handleMicCancel(),
   });
+  let linuxPortal = null;
   const dictateSocket = new DictateSocket({
-    commands: { toggle: () => dictateHandlers.onDown() },
+    commands: {
+      toggle: () => hotkeyDispatcher.dispatch('socket', 'down', { supportsHold: false }),
+      portalDown: () => hotkeyDispatcher.dispatch('portal', 'down', { supportsHold: linuxPortal?.state?.release === 'seen' }),
+      portalUp: () => hotkeyDispatcher.dispatch('portal', 'up', { supportsHold: true }),
+    },
     onError: (reason) => console.warn(`Clanker Controller: the dictation socket failed (${reason}).`),
   });
   dictateSocket.start();
-  context.subscriptions.push({ dispose: () => dictateSocket.stop() }, vscode.window.onDidChangeWindowState((state) => {
+  context.subscriptions.push({ dispose: () => { dictateSocket.stop(); hotkeyDispatcher.dispose(); } }, vscode.window.onDidChangeWindowState((state) => {
     if (state.focused) {
       dictateSocket.touch();
       workspaceSync.syncToWorkspace();
@@ -8216,7 +8765,7 @@ function activate(context) {
       const value = sidebarControls();
       for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'sidebarControls', value });
     }
-    if (event.affectsConfiguration('aiChatPanel.railProjects') || event.affectsConfiguration('aiChatPanel.railChats')) {
+    if (event.affectsConfiguration('aiChatPanel.railProjects') || event.affectsConfiguration('aiChatPanel.railChats') || event.affectsConfiguration('aiChatPanel.railProjectFolders')) {
       for (const host of chatWindowManager?.hosts || []) {
         host.panel.webview.postMessage({ type: 'railLimits', value: railLimits() });
         void host.settingsPane?.pushFleet();
@@ -8507,6 +9056,17 @@ function activate(context) {
     }
   };
   localDecision = new LocalDecisionManager({ onChange: broadcastLocalDecision });
+  typingAssist = new TypingAssist();
+  const refreshTyping = () => { for (const host of chatWindowManager.hosts) host.postTypingPrefs(); };
+  typingAssist.model.onChange = refreshTyping;
+  context.subscriptions.push({ dispose: () => { typingAssist?.dispose(); typingAssist = null; } },
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (!event.affectsConfiguration('aiChatPanel.typingAssist')) return;
+      for (const host of chatWindowManager.hosts) host.typingRequest?.abort();
+      const model = typingAssist?.model;
+      if (model && (model.starting || model.server) && model.server?.modelId !== typingPrefs().model) model.stop();
+      refreshTyping();
+    }));
   context.subscriptions.push({ dispose: () => localDecision?.stop() });
   const routing = routingRuntime(context, () => MODEL_CATALOG, SESSION_DIR, {
     getLocalModel, getGroqModel, localDecision, getDecisionBackend, getLocalDecisionModel,
@@ -8640,7 +9200,11 @@ function activate(context) {
     hasWork: () => Boolean(watchdog.activeTaskId || watchdog.running)
       || [...chatWindowManager.runs.values()].some(run => run.turn || run.starting || run.remote || run.queue?.length || run.streamEngine?.hasBackgroundAgents)
       || (schedulerQueue.loaded && schedulerQueue.tasks.some(task => task.status === 'pending' || task.status === 'dispatched')),
-    releaseIdle: releaseAllIdle,
+    releaseIdle: () => {
+      const running = Boolean(typingAssist?.model.server || typingAssist?.model.starting);
+      if (running) typingAssist.shedMemory();
+      return releaseAllIdle() + Number(running);
+    },
     trimMemory: trimHostMemory,
     listAgentPids: collectAgentPids,
     onEmergencyStop: (info) => {
@@ -8726,35 +9290,79 @@ function activate(context) {
   const installedVersionTimer = setInterval(() => void cliHub.refreshInstalled(), 60000);
   context.subscriptions.push({ dispose: () => { clearInterval(updateTimer); clearInterval(autoUpdateTimer); clearInterval(installedVersionTimer); } });
   // Dictation (Settings > Voice): the Groq key and its usage, and the global hotkey that starts and stops recording.
-  const hotkeyMode = () => (voiceConfig().get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle');
-  // The hotkey starts and ends dictation in the window used last (ChatWindowManager.setActive), never a fixed one.
   const voiceHotkey = new VoiceHotkey({
-    handlers: createHotkeyHandlers({
-      mode: hotkeyMode,
-      isRecording: () => voiceCapture.isRecording(),
-      begin: () => chatWindowManager.getOrCreateActive().handleMicToggle({ hold: hotkeyMode() === 'hold' }),
-      finish: () => chatWindowManager.getOrCreateActive().handleMicToggle(),
-      cancel: () => chatWindowManager.getOrCreateActive().handleMicCancel(),
-    }),
-    onError: (reason) => vscode.window.showWarningMessage(`Clanker Controller:the dictation hotkey stopped (${reason}).`),
+    handlers: {
+      onDown: () => hotkeyDispatcher.dispatch('windows', 'down', { supportsHold: true }),
+      onUp: () => hotkeyDispatcher.dispatch('windows', 'up', { supportsHold: true }),
+    },
+    onError: (reason) => vscode.window.showWarningMessage(`Clanker Controller: the dictation hotkey stopped (${reason}).`),
   });
   let localStt = null;
+  let broadcastVoice = () => {};
+  linuxPortal = new LinuxPortalShortcuts({
+    scriptPath: dictateScriptPath,
+    onChange: (st) => {
+      if (st?.state === 'active') void context.globalState.update('linuxPortalBound', true);
+      broadcastVoice();
+    },
+  });
+  if (process.platform === 'linux') {
+    linuxPortal.watch();
+    if (context.globalState.get('linuxPortalBound', false)) {
+      linuxPortal.start({ preferredHotkey: voiceConfig().get('voiceHotkey', '') });
+    }
+  }
+  const checkHotkeyConflicts = (hotkey) => {
+    const sources = readConflictSources({
+      globalStorageFsPath: context.globalStorageUri?.fsPath || null,
+      extensions: vscode.extensions?.all || [],
+      platform: process.platform,
+    });
+    const layers = {
+      windowsGlobal: process.platform === 'win32' && Boolean(voiceHotkey.child),
+      portalActive: linuxPortal?.state?.state === 'active',
+      editorOnly: process.platform !== 'win32' && linuxPortal?.state?.state !== 'active',
+    };
+    return scanConflicts({ hotkey, platform: process.platform, layers, sources });
+  };
   const voiceState = () => {
     const provider = voiceConfig().get('voiceProvider', 'groq') === 'local' ? 'local' : 'groq';
     const groqModel = voiceConfig().get('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
     const localModel = voiceConfig().get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
+    const savedHotkey = voiceConfig().get('voiceHotkey', '');
+    const editorShortcutsEnabled = vscode.workspace.getConfiguration('aiChatPanel').get('enableEditorShortcuts', false) === true;
+    const portal = linuxPortal ? linuxPortal.state : { state: 'unsupported', trigger: '', release: 'unknown', reason: null, portalVersion: 0 };
+    const conflicts = savedHotkey ? checkHotkeyConflicts(savedHotkey) : { chord: null, conflicts: [], editorKey: null, uncheckedSources: [] };
     return {
+      platform: process.platform,
       pauseMedia: voiceConfig().get('voicePauseMedia', true),
-      hotkey: voiceConfig().get('voiceHotkey', ''), mode: hotkeyMode(), sounds: voiceConfig().get('voiceSounds', true),
+      hotkey: savedHotkey, mode: hotkeyMode(), sounds: voiceConfig().get('voiceSounds', true),
       micDevice: voiceConfig().get('voiceMicDevice', ''), hotkeyActive: Boolean(voiceHotkey.child), supported: process.platform === 'win32',
+      layers: {
+        editor: { enabled: editorShortcutsEnabled, key: conflicts.editorKey || 'F9' },
+        windows: { available: process.platform === 'win32', active: Boolean(voiceHotkey.child) },
+        portal,
+        socket: { listening: Boolean(dictateSocket.server), scriptPath: dictateScriptPath || path.join(os.homedir(), '.clanker', 'clanker-dictate') },
+      },
+      conflicts,
       provider, groqModel, localModel,
       localStt: localStt ? localStt.snapshot(localModel) : null,
       groq: groqAccount.snapshot(),
     };
   };
-  const broadcastVoice = () => { for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'voice', voice: voiceState() }); };
+  broadcastVoice = () => { for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'voice', voice: voiceState() }); };
+  const startHotkeyProbe = (view) => hotkeyDispatcher.armProbe({
+    onHit: (hit) => void view?.webview.postMessage({ type: 'hotkeyProbeHit', ...hit }),
+    onExpire: (id) => void view?.webview.postMessage({ type: 'hotkeyProbeEnded', id, expired: true }),
+  });
+  const stopHotkeyProbe = () => hotkeyDispatcher.stopProbe();
+  const setupLinuxPortal = ({ preferredHotkey = '', configure = false } = {}) => {
+    linuxPortal.start({ preferredHotkey: preferredHotkey || voiceConfig().get('voiceHotkey', ''), configure });
+    broadcastVoice();
+  };
+  context.subscriptions.push({ dispose: () => linuxPortal.stop() });
   localStt = new LocalSttManager({ onChange: broadcastVoice });
   chatWindowManager.deps.localStt = localStt;
   groqAccount = new GroqAccount({
@@ -8912,8 +9520,8 @@ function activate(context) {
     },
   });
   const launcherDeps = {
-    settingsFile, groqAccount, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, listMicDevices: () => voiceCapture.probe(), routing, cloudWarmup,
-    cliHub, cliAccounts, geminiAccounts, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
+    settingsFile, groqAccount, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), routing, cloudWarmup,
+    cliHub, cliAccounts, geminiAccounts, geminiApiKeys, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(),
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
     skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void context.globalState.update('skillPrefs', value) },
@@ -9077,9 +9685,7 @@ function activate(context) {
     }),
     // The in-editor dictation key (F9 when built-in shortcuts are enabled, rebindable in Keyboard Shortcuts): works on every platform, including Wayland, where no global hotkey can be grabbed.
     vscode.commands.registerCommand('aiChatPanel.dictateToggle', () => {
-      // On Windows a global hotkey set to F9 already toggles it; the editor key must not toggle it a second time.
-      if (voiceHotkey.child && /^f9$/i.test(String(voiceConfig().get('voiceHotkey', '')).trim())) return;
-      dictateHandlers.onDown();
+      hotkeyDispatcher.dispatch('editor', 'down', { supportsHold: false });
     }),
     vscode.commands.registerCommand('aiChatPanel.openVoiceRecordings', () => { fs.mkdirSync(voiceDir, { recursive: true }); return vscode.env.openExternal(vscode.Uri.file(voiceDir)); }),
     vscode.commands.registerCommand('aiChatPanel.chooseProject', () => chatWindowManager.getOrCreateActive().chooseProject()),
@@ -9128,6 +9734,40 @@ function activate(context) {
         return;
       }
       host.postReplyQuote(quote);
+    }),
+    vscode.commands.registerCommand('aiChatPanel.commentDiffLines', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const doc = editor.document;
+      const sel = editor.selection;
+      const startLine = sel.start.line;
+      const endLine = sel.isEmpty ? sel.active.line : (sel.end.character === 0 && sel.end.line > startLine ? sel.end.line - 1 : sel.end.line);
+      const isOld = doc.uri.scheme === turnDiff.SCHEME || doc.uri.scheme === 'git';
+      const parsedSnap = doc.uri.scheme === turnDiff.SCHEME ? turnDiff.parseSnapshotQuery(doc.uri.query) : null;
+      const host = chatWindowManager.getOrCreateActive();
+      const relPath = parsedSnap
+        ? path.relative(host.deps.workspaceDir || parsedSnap.root, path.join(parsedSnap.root, parsedSnap.file)).split(path.sep).join('/')
+        : path.relative(host.deps.workspaceDir || '', doc.uri.fsPath || doc.uri.path).split(path.sep).join('/') || path.basename(doc.uri.path);
+      const prefix = isOld ? '-' : '+';
+      const lines = [];
+      for (let ln = startLine; ln <= endLine; ln++) lines.push(`${prefix}${doc.lineAt(ln).text}`);
+      const span = startLine === endLine ? `L${startLine + 1}` : `L${startLine + 1}\u2013${endLine + 1}`;
+      const note = await vscode.window.showInputBox({
+        prompt: `Review comment for ${relPath}:${span}${isOld ? ' (before)' : ''}`,
+        placeHolder: 'What should Clanker change here?',
+      });
+      if (note === undefined) return;
+      const built = turnDiff.formatDiffReviewComment({
+        path: relPath,
+        lines,
+        oldStart: isOld ? startLine + 1 : null,
+        oldEnd: isOld ? endLine + 1 : null,
+        newStart: isOld ? null : startLine + 1,
+        newEnd: isOld ? null : endLine + 1,
+        side: isOld ? 'old' : 'new',
+        note,
+      });
+      host.postReplyQuote({ text: built.text, source: built.source, kind: 'diff-review', path: built.path });
     }),
     vscode.commands.registerCommand('aiChatPanel.fixDiagnostic', async (uri, range, diagnostics) => {
       try {

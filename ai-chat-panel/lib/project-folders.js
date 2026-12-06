@@ -300,6 +300,21 @@ function setFolderProjects(folders, folderId, projectIds, existingProjectIds = n
 }
 
 /**
+ * Removes a folder a drag has just left when nothing worth a folder stays in it: one project or none, no subfolders, and
+ * not pinned. Its last project (if any) moves up to the folder's parent, as deleteFolder does.
+ * @param {ProjectFolder[]} folders
+ * @param {string | null} folderId
+ * @param {number} [now]
+ * @returns {ProjectFolder[]}
+ */
+function dissolveIfLonely(folders, folderId, now = Date.now()) {
+  const base = normalizeFolders(folders);
+  const folder = folderId ? base.find(entry => entry.id === folderId) : null;
+  if (!folder || folder.pinned || folder.projectIds.length > 1 || base.some(entry => entry.parentId === folder.id)) return base;
+  return deleteFolder(base, folder.id, now);
+}
+
+/**
  * Removes deleted project IDs from every folder.
  * @param {ProjectFolder[]} folders
  * @param {Set<string>} existingProjectIds
@@ -313,6 +328,7 @@ function pruneDeletedProjects(folders, existingProjectIds) {
 }
 
 module.exports = {
+  dissolveIfLonely,
   MAX_NAME_LENGTH,
   MAX_DEPTH,
   folderDepth,

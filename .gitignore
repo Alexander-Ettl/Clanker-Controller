@@ -13,6 +13,8 @@ voice-router/.recordings/
 # packaged / generated
 *.vsix
 *.log
+__pycache__/
+*.pyc
 
 # local tool state
 .claude/settings.local.json
@@ -37,3 +39,6 @@ desktop.ini
 # legal pages carry a private address and phone number: deployed from this machine, never committed
 site/public/impressum/
 site/public/datenschutz/
+
+# Local business planning contains private affiliations and development endpoints.
+/docs/plans/funding-and-business-model.html

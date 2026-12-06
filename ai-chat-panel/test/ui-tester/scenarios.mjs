@@ -176,12 +176,17 @@ export const scenarios = [
     const modal = page.locator('#settingsModal');
     const projects = [{ id: 'clanker', name: 'Clanker Controller' }, { id: 'visor', name: 'Visor' }];
     await send({ type: 'project', projects, project: projects[0] });
+    const foldersSwitch = modal.getByRole('switch', { name: 'Show project folders in the sidebar' });
+    await foldersSwitch.focus();
+    await page.keyboard.press('Space');
+    assert.equal(await foldersSwitch.getAttribute('aria-checked'), 'false');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'setRailProjectFolders')), { type: 'setRailProjectFolders', enabled: false });
     const treeSwitch = modal.getByRole('switch', { name: 'Versions and branch tree' });
     await treeSwitch.focus();
     await page.keyboard.press('Space');
     await tree.waitFor({ state: 'visible' });
     assert.equal(await treeSwitch.getAttribute('aria-checked'), 'true');
-    assert.deepEqual(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'setSidebarControl')), { type: 'setSidebarControl', id: 'tree', enabled: true });
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(msg => msg.type === 'setSidebarControl')), { type: 'setSidebarControl', id: 'tree', enabled: true, before: undefined });
     await modal.getByRole('switch', { name: 'Find in chat' }).click();
     assert.equal(await search.isVisible(), false);
     assert.equal(await rail.locator('#settingsBtn').isVisible(), true, 'essential controls remain');
@@ -1277,7 +1282,43 @@ export const scenarios = [
     await page.locator('.agents-type').getByText('Cross-vendor task', { exact: true }).waitFor();
     assert.equal(await page.locator('.agents-model').innerText(), 'GPT 6.1 Sol Medium');
     assert.match(await page.locator('#agentsModal').innerText(), /Working in the background/);
+    await page.locator('#agentsModal .msg-pending').waitFor({ state: 'visible' });
   } },
+  ...['dark', 'light'].map(theme => ({ id: `bridge-agents-reconnecting-${theme}`, focus: MODAL, setup: async page => {
+    if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
+    await page.evaluate(() => {
+      const now = Date.now();
+      const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      const codex = { id: 'bridge:legal-codex', agent: 'codex', model: 'gpt-6.2-astra', effort: 'high', external: true, description: 'legal-pro-council-codex', subagentType: 'Cross-vendor task' };
+      const claude = { id: 'bridge:legal-claude', agent: 'claude', model: 'claude-opus-5-5', effort: 'high', external: true, description: 'legal-pro-council-claude', subagentType: 'Cross-vendor task' };
+      post({ ...codex, type: 'subagent_start', launchedAt: now - 135000, at: now - 135000, prompt: 'Independent read-only Clanker Controller product council. Review the attached brief and verify claims against primary sources.' });
+      post({ ...codex, type: 'subagent_status', status: 'background', at: now - 134000 });
+      post({ ...codex, type: 'subagent_event', at: now - 120000, event: { type: 'thought', text: 'Checking docs/legal-launch-review.md and local PDF/DOCX capabilities first.' } });
+      post({ ...codex, type: 'subagent_event', at: now - 110000, event: { type: 'tool_start', toolId: 't1', name: 'web_search', command: 'site:legora.com Tabular Review' } });
+      post({ ...codex, type: 'subagent_event', at: now - 102000, event: { type: 'tool_end', toolId: 't1', output: 'Verified product page', error: false } });
+      post({ ...codex, type: 'subagent_event', at: now - 12000, event: { type: 'notice', kind: 'reconnecting', text: 'Reconnecting... 2/5 (request timed out)' } });
+      post({ ...codex, type: 'subagent_event', at: now - 6000, event: { type: 'notice', kind: 'reconnecting', text: 'Reconnecting... waiting for network (Connection failed: error sending request)' } });
+      post({ ...claude, type: 'subagent_start', launchedAt: now - 135000, at: now - 135000, prompt: 'Independent read-only Clanker Controller product council.' });
+      post({ ...claude, type: 'subagent_status', status: 'background', at: now - 134000 });
+      post({ ...claude, type: 'subagent_event', at: now - 8000, event: { type: 'provider_notice', detail: 5, kind: 'reconnecting', text: 'Claude Code is retrying in 2s (attempt 2 of 10).' } });
+    });
+    await page.locator('#agentsBtn').click();
+    // Codex tab is shown and renders one live in-place reconnect notice + shared pending indicator.
+    const tabStatuses = await page.locator('#agentsModal .agents-st.is-reconnecting').allInnerTexts();
+    assert.ok(tabStatuses.some(t => /Reconnecting/.test(t)), 'tab and header show Reconnecting instead of Quiet');
+    const notices = page.locator('#agentsModal .chat-notice.is-reconnecting');
+    assert.equal(await notices.count(), 1, 'consecutive reconnect notices collapse in place');
+    assert.equal(await notices.innerText(), 'Reconnecting · Waiting for network');
+    assert.equal(await page.locator('#agentsModal .msg-pending').count(), 0, 'pending pill steps aside while the reconnect notice is the bottom status');
+    // Switching to Claude confirms api_retry (detail: 5) stays visible while live at default detail level 3.
+    await page.locator('#agentsModal .agents-tab', { hasText: 'legal-pro-council-claude' }).click();
+    const claudeRetry = page.locator('#agentsModal .chat-notice.is-reconnecting');
+    await claudeRetry.waitFor({ state: 'visible' });
+    assert.match(await claudeRetry.innerText(), /Claude Code is retrying in 2s \(attempt 2 of 10\)/);
+    // Switch back to Codex for the primary screenshot capture.
+    await page.locator('#agentsModal .agents-tab', { hasText: 'legal-pro-council-codex' }).click();
+    await notices.waitFor({ state: 'visible' });
+  } })),
   { id: 'usage-unavailable-rest', sidebar: true, focus: '.model-cards', setup: async page => {
     await unavailable(page);
     assert.equal(await page.locator('.model-card-codex .model-card-5h').innerText(), 'Not available');

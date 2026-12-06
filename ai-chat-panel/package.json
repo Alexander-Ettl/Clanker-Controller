@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -195,6 +195,12 @@
                 "icon": "$(comment-discussion)"
             },
             {
+                "command": "aiChatPanel.commentDiffLines",
+                "title": "Comment on Selected Diff Lines in Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(comment)"
+            },
+            {
                 "command": "aiChatPanel.fixDiagnostic",
                 "title": "Fix with Clanker Controller",
                 "icon": "$(sparkle)"
@@ -229,6 +235,11 @@
                 {
                     "command": "aiChatPanel.addSelectionToChat",
                     "when": "editorTextFocus",
+                    "group": "navigation@99"
+                },
+                {
+                    "command": "aiChatPanel.commentDiffLines",
+                    "when": "editorTextFocus && isInDiffEditor",
                     "group": "navigation@99"
                 }
             ],
@@ -332,6 +343,11 @@
                     "uniqueItems": true,
                     "default": ["new", "history", "search", "settings", "detail", "usage"],
                     "markdownDescription": "Pinned controls in sidebar order. Other actions are in More and status shortcuts appear when needed. Customize in Settings > Sidebar or from the rail."
+                },
+                "aiChatPanel.railProjectFolders": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Group sidebar projects into folders. Turn off to show a flat project list in the sidebar while keeping folders in All projects."
                 },
                 "aiChatPanel.railProjects": {
                     "type": "number",
@@ -562,7 +578,7 @@
                 "aiChatPanel.voiceHotkey": {
                     "type": "string",
                     "default": "",
-                    "markdownDescription": "Global hotkey for dictation, e.g. `Ctrl+Alt+Space` or `F9` (Windows only). Works from any app, not only this window; the keys still reach the app in front. Set it in Chat Settings > Voice. Empty: off. On Linux, bind a desktop shortcut to `scripts/linux/clanker-dictate` instead."
+                    "markdownDescription": "Global dictation hotkey, e.g. `Ctrl+Alt+Space` or `F9`. On Windows, listens globally across apps. On Linux, suggests the trigger for the desktop GlobalShortcuts portal (or bind a desktop shortcut to `~/.clanker/clanker-dictate`). Configure and test conflicts in Chat Settings > Voice. Empty: off."
                 },
                 "aiChatPanel.voiceHotkeyMode": {
                     "type": "string",
@@ -642,6 +658,20 @@
                     "enum": ["base.en", "small.en", "medium.en", "small", "large-v3-turbo"],
                     "default": "small.en",
                     "markdownDescription": "On-device whisper.cpp model used when `aiChatPanel.voiceProvider` is `local`. Includes English-only (`*.en`) and Multilingual models; downloaded on demand outside this workspace."
+                },
+                "aiChatPanel.typingAssist": {
+                    "type": "object",
+                    "default": { "spelling": false, "prediction": "pills", "model": "off", "fallback": "off", "grammar": false, "grammarLanguage": "auto" },
+                    "description": "Composer spelling, local typing suggestions, and optional LanguageTool grammar.",
+                    "properties": {
+                        "spelling": { "type": "boolean" },
+                        "prediction": { "type": "string", "enum": ["off", "pills", "ghost", "both"] },
+                        "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b"] },
+                        "fallback": { "type": "string", "enum": ["off", "groq", "cloudflare-chat"] },
+                        "grammar": { "type": "boolean" },
+                        "grammarLanguage": { "type": "string", "enum": ["auto", "en-US", "de-DE"] }
+                    },
+                    "additionalProperties": false
                 },
                 "aiChatPanel.voiceDictionaryAutoScan": {
                     "type": "boolean",

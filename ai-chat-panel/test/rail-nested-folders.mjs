@@ -82,12 +82,20 @@ try {
     await page.waitForTimeout(300);
     const folderGroup = id => page.locator(`.project-folder-group[data-folder-id="${id}"]`);
     const folderTile = id => page.locator(`.project-item[data-folder-id="${id}"] .project-tile`);
-    // Synthetic HTML5 drag and drop: the rail listens for dragstart / dragover / drop, so fire them in order.
-    const dnd = (sourceSel, targetSel) => page.evaluate(([from, to]) => {
-      const source = document.querySelector(from), target = document.querySelector(to), dataTransfer = new DataTransfer();
-      const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
-      fire(source, 'dragstart'); fire(target, 'dragenter'); fire(target, 'dragover'); fire(target, 'drop'); fire(source, 'dragend');
-    }, [sourceSel, targetSel]);
+    // A real pointer drag (media/rail-drag.js): press on the source tile, travel to the target tile, release.
+    const dnd = async (sourceSel, targetSel) => {
+      const box = async (sel) => { const b = await page.locator(sel).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + Math.min(b.height, 34) / 2 }; };
+      // Both tiles on screen in the rail's scroll area, as a person would have them before dragging.
+      for (const sel of [targetSel, sourceSel]) await page.locator(sel).first().evaluate(el => el.scrollIntoView({ block: 'nearest' }));
+      const a = await box(sourceSel);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(a.x - 6, a.y + 6, { steps: 2 });
+      const b = await box(targetSel);
+      await page.mouse.move(b.x, b.y, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(60);
+    };
     const sent = type => page.evaluate(t => window.sent.filter(m => m.type === t), type);
     if (wide) assert.ok(await page.locator('.project-wide-info').first().isVisible(), 'the extended rail reveals names');
 
@@ -182,13 +190,29 @@ try {
     // 8. Drag and drop: a folder onto another folder nests it; onto its own descendant does nothing.
     await folderTile('hw').click({ force: true }); // open Homework so it can take the drop
     await page.waitForTimeout(220);
-    await dnd('.project-item[data-folder-id="sb"]', '.project-folder-group[data-folder-id="hw"] > .project-item');
+    await dnd('.project-item[data-folder-id="sb"] > .project-tile', '.project-item[data-folder-id="hw"] > .project-tile');
     assert.deepEqual((await sent('setProjectFolderParent')).at(-1), { type: 'setProjectFolderParent', id: 'sb', parentId: 'hw' }, 'dropping a folder on a folder nests it');
     const before = (await sent('setProjectFolderParent')).length;
-    await dnd('.project-item[data-folder-id="pp"]', '.project-folder-group[data-folder-id="ar"] > .project-item');
+    await dnd('.project-item[data-folder-id="pp"] > .project-tile', '.project-item[data-folder-id="ar"] > .project-tile');
     assert.equal((await sent('setProjectFolderParent')).length, before, 'a folder cannot be dropped into its own subfolder');
 
-    // 9. All Projects shows the same tree as nested sections, and the editor can place a folder inside another.
+    // 9. Flat mode lists projects directly and keeps folder commands out of the rail.
+    const flatRail = { type: 'railLimits', value: { projects: 3, chats: 3, projectFolders: false } };
+    await send(flatRail);
+    assert.equal(await page.locator('.project-folder-group').count(), 0);
+    assert.equal(await page.locator('.project-branch[data-id="pz"] .project-item').getAttribute('aria-level'), '1');
+    assert.equal(await page.locator('.project-branch[data-id]').count(), 3, 'flat mode applies the project limit');
+    await page.locator('.project-branch[data-id="pz"] .project-item').click({ button: 'right', force: true });
+    assert.equal(await page.locator('.image-context-menu [data-action="newFolderWithProject"], .image-context-menu [data-action="removeFromFolder"], .image-context-menu [data-action="moveToFolder"]').count(), 0);
+    await page.keyboard.press('Escape');
+    await send({ ...flatRail, value: { ...flatRail.value, projectFolders: true } });
+    assert.equal(await folderGroup('ar').count(), 1, 'turning folders back on restores the tree');
+    await send(flatRail);
+    await page.mouse.move(30, 780);
+    await page.waitForTimeout(300);
+    await page.locator('.project-toolbar.is-rail').screenshot({ path: path.join(outDir, `flat-${tag}.png`) });
+
+    // 10. All Projects keeps nested sections in flat mode, and its folder editor still works.
     if (!wide) {
       await page.keyboard.press('Escape');
       await page.locator('#allProjectsBtn').dispatchEvent('click'); // a hover peek can sit over the button, so skip the pointer

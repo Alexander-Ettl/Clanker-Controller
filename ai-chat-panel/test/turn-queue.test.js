@@ -823,6 +823,121 @@ test('a fresh chat moves to another project; one with history cannot', async t =
   assert.throws(() => f.manager.bindProject(moved, a.id), /cannot be moved/);
 });
 
+test('moveChatToProject moves chat + fork family with attachments, resets CLI sessions, pauses queue, and supports exact Undo', async t => {
+  const f = fixture(t), projects = new ProjectRegistry(f.deps.sessionDir);
+  const aRoot = path.join(f.deps.workspaceDir, 'proj-a'), bRoot = path.join(f.deps.workspaceDir, 'proj-b');
+  fs.mkdirSync(aRoot); fs.mkdirSync(bRoot);
+  const a = projects.add('Alpha', aRoot), b = projects.add('Beta', bRoot);
+  Object.assign(f.manager.deps, { projects, defaultProjectId: a.id });
+  t.after(() => f.manager.dispose());
+
+  const runA = f.manager.runFor(null, a.id);
+  const msgImg = path.join(runA.deps.attachmentsDir, 'shot.png');
+  const draftImg = path.join(runA.deps.attachmentsDir, 'draft.png');
+  const queueImg = path.join(runA.deps.attachmentsDir, 'queued.png');
+  fs.writeFileSync(msgImg, 'msg-bytes');
+  fs.writeFileSync(draftImg, 'draft-bytes');
+  fs.writeFileSync(queueImg, 'queue-bytes');
+  runA.chat.title = 'Auth migration';
+  runA.chat.sessions = { claude: { id: 'sess-alpha-1' } };
+  runA.chat.codexSync = { count: 1 };
+  runA.chat.messages.push({ role: 'user', text: 'Migrate auth', attachments: [msgImg] }, { role: 'assistant', text: 'Working on it' });
+  runA.chat.draftAttachments = [{ path: draftImg, name: 'draft.png' }];
+  runA.chat.turnQueue = { paused: false, turns: [{ id: 'q1', text: 'Follow up', queued: true, attachments: [{ path: queueImg, name: 'queued.png' }] }] };
+  runA.queue = runA.chat.turnQueue.turns;
+  runA.save();
+
+  // Create a fork sibling in the same family
+  const forkChat = f.deps.chatStore.save({
+    ...f.deps.chatStore.create(),
+    title: 'Auth fork',
+    projectId: a.id,
+    projectRoot: aRoot,
+    forkedFrom: runA.chat.id,
+    rootChatId: runA.chat.id,
+    sessions: { codex: { id: 'sess-fork-1' } },
+    messages: [{ role: 'user', text: 'Forked idea' }],
+  });
+
+  const moved = f.manager.moveChatToProject(runA.chat.id, b.id);
+  assert.equal(moved.ok, true);
+  assert.equal(moved.projectId, b.id);
+  assert.equal(moved.movedCount, 2);
+  assert.ok(moved.token);
+
+  const afterA = f.manager.runFor(runA.chat.id);
+  const afterFork = f.deps.chatStore.load(forkChat.id);
+  assert.equal(afterA.chat.projectId, b.id);
+  assert.equal(afterFork.projectId, b.id);
+  assert.deepEqual(afterA.chat.sessions, {});
+  assert.equal(afterA.chat.codexSync, null);
+  assert.deepEqual(afterFork.sessions, {});
+  assert.equal(afterA.queuePaused, true, 'non-empty queue pauses after project move');
+  assert.ok(afterA.chat.messages[0].attachments[0].startsWith(afterA.deps.attachmentsDir));
+  assert.equal(fs.readFileSync(afterA.chat.messages[0].attachments[0], 'utf8'), 'msg-bytes');
+  assert.equal(fs.readFileSync(afterA.chat.draftAttachments[0].path, 'utf8'), 'draft-bytes');
+  assert.equal(fs.readFileSync(afterA.queue[0].attachments[0].path, 'utf8'), 'queue-bytes');
+  assert.ok(fs.existsSync(msgImg), 'source attachment kept non-destructively for undo');
+
+  // Undo restores original project, sessions, attachment paths, and fork sibling
+  const undone = f.manager.undoChatProjectMove(moved.token);
+  assert.equal(undone.ok, true);
+  const restoredA = f.manager.runFor(runA.chat.id);
+  const restoredFork = f.deps.chatStore.load(forkChat.id);
+  assert.equal(restoredA.chat.projectId, a.id);
+  assert.equal(restoredFork.projectId, a.id);
+  assert.deepEqual(restoredA.chat.sessions, { claude: { id: 'sess-alpha-1' } });
+  assert.equal(restoredA.chat.messages[0].attachments[0], msgImg);
+  assert.equal(restoredA.queuePaused, false);
+
+  // Move again, then append a new turn: Undo must refuse to overwrite post-move history
+  const moved2 = f.manager.moveChatToProject(runA.chat.id, b.id);
+  assert.equal(moved2.ok, true);
+  const runB = f.manager.runFor(runA.chat.id);
+  runB.chat.messages.push({ role: 'user', text: 'New turn in Beta' });
+  runB.save();
+  const lateUndo = f.manager.undoChatProjectMove(moved2.token);
+  assert.equal(lateUndo.ok, false);
+  assert.match(lateUndo.error, /turn already ran/i);
+});
+
+test('moveChatToProject refuses blocked chats (same project, worktree, scheduled, running)', async t => {
+  const f = fixture(t), projects = new ProjectRegistry(f.deps.sessionDir);
+  const aRoot = path.join(f.deps.workspaceDir, 'guard-a'), bRoot = path.join(f.deps.workspaceDir, 'guard-b');
+  fs.mkdirSync(aRoot); fs.mkdirSync(bRoot);
+  const a = projects.add('GuardA', aRoot), b = projects.add('GuardB', bRoot);
+  const schedulerQueue = { tasks: [] };
+  Object.assign(f.manager.deps, {
+    projects,
+    defaultProjectId: a.id,
+    schedulerQueue,
+  });
+  t.after(() => f.manager.dispose());
+
+  const run = f.manager.runFor(null, a.id);
+  assert.equal(f.manager.moveChatToProject(run.chat.id, a.id).ok, false);
+
+  run.chat.worktree = { path: '/tmp/wt', branch: 'clanker/feat' };
+  run.save();
+  let res = f.manager.moveChatToProject(run.chat.id, b.id);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /worktree/i);
+  run.chat.worktree = null;
+  run.save();
+
+  schedulerQueue.tasks = [{ chatId: run.chat.id, status: 'pending' }];
+  res = f.manager.moveChatToProject(run.chat.id, b.id);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /scheduled/i);
+  schedulerQueue.tasks = [];
+
+  run.turn = { id: 't1' };
+  res = f.manager.moveChatToProject(run.chat.id, b.id);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /running/i);
+  run.turn = null;
+});
+
 test('sleep protection spans the scheduled wait, chat handoff and running follow-up', async t => {
   const f = fixture(t); let held = 0;
   const keepAwake = () => { held++; return { release() { held--; } }; };
@@ -2803,6 +2918,28 @@ test('a due scheduled prompt for another model waits behind auto-scheduled and m
   assert.equal(run2.streamEngine.runs.length, 0, 'manual Continue holds ranked queued Gemini prompt');
 });
 
+test('Antigravity result errors preserve streamed text and pause queued follow-ups', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const { StreamEngine } = require('../lib/stream-engine');
+  const engine = new StreamEngine({});
+  engine.on('event', event => {
+    if (event.type === 'turn_complete') run.streamEngine.running = false;
+    run.streamEngine.emit('event', event);
+  });
+  await run.startTurn({ text: 'Work on the task', modelId: 'gemini-3.8-flash-high' });
+  run.enqueue({ id: 'next', text: 'Queued follow-up', modelId: 'gpt-6.1-sol-high', attachments: [], queued: true });
+  engine.consumeLine(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, text_delta: 'Partial progress' } }), 'gemini');
+  engine.consumeLine(JSON.stringify({ event: 'result', result: {
+    status: 'ERROR', response: 'Partial progress', error: 'read: network is unreachable',
+  } }), 'gemini');
+  await settle();
+  assert.equal(run.chat.messages.findLast(message => message.role === 'assistant').text, 'Partial progress');
+  assert.equal(run.streamEngine.runs.length, 1);
+  assert.equal(run.queuePaused, true);
+  assert.deepEqual(run.queue.map(item => item.id), ['next']);
+  assert.equal(host.messages.find(message => message.type === 'upstream_error')?.detail, 'read: network is unreachable');
+});
+
 test('Wi-Fi or upstream failure pauses the queue unchanged instead of sending another provider prompt', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
   await run.startTurn({ text: 'continue and be sure to use this skill', modelId: 'gemini-3.8-flash-high' });
@@ -3283,4 +3420,28 @@ test('renaming a queued prompt only changes metadata for the matching text', asy
   await host.handleMessage(action);
   assert.equal(run.queue[0].promptTitle, undefined);
   assert.equal(run.queue[0].text, text + ' Include the flange.');
+});
+
+test('queued prompts auto-name in Model fallback mode, strip skill prefixes, and skip short or private prompts', async t => {
+  const { setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
+  const asked = [];
+  setChatSpill({ callChat: async (body) => { asked.push(body.messages[1].content); return 'Skill viewer grid modal'; } });
+  chatNames = 'groq';
+  t.after(() => { chatNames = undefined; setChatSpill({ callChat: null }); });
+
+  const f = fixture(t), run = f.chat();
+  run.deps.routing = {
+    getConfig: () => ({ never_send: [] }),
+    connected: async () => ({ groq: true, cloudflare: false, local: false }),
+  };
+  run.queuePaused = true;
+
+  // Short prompt (<36 chars) stays unnamed; substantive prompt with skill prefix gets named with skill stripped
+  run.enqueue({ id: 'q-short', text: 'fix typo', queued: true, modelId: 'auto', attachments: [] });
+  run.enqueue({ id: 'q-long', text: 'use skill 2d-visual-design\n\nmake it so i can click on a skill to view its content as a grid', queued: true, modelId: 'auto', attachments: [] });
+  for (let i = 0; i < 25 && !run.queue.find(x => x.id === 'q-long')?.promptTitle; i++) await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(run.queue.find(x => x.id === 'q-short').promptTitle, undefined);
+  assert.equal(run.queue.find(x => x.id === 'q-long').promptTitle, 'Skill viewer grid modal');
+  assert.deepEqual(asked, ['make it so i can click on a skill to view its content as a grid']);
 });

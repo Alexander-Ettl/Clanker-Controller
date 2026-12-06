@@ -286,6 +286,7 @@ class Router {
       const maxTokens = Number.isInteger(payload.max_tokens) ? Math.max(1, Math.min(16384, payload.max_tokens)) : null;
       if (tier === 'cloudflare-chat') {
         const account = await this.secrets.get('routingCloudflareAccount'); key = await this.secrets.get('routingCloudflareToken');
+        if (payload.allow && !payload.allow()) throw Error('This draft cannot use cloud completion');
         if (!/^[a-f0-9]{32}$/i.test(account || '') || !key) throw Error('Cloudflare connection missing');
         if (u.cf_blocked) throw Error('Cloudflare provider quota exhausted');
         reserve = Math.ceil(estimatedTokens(messages) * CF_CHAT.inNeurons + (maxTokens ?? CF_CHAT.maxTokens) * CF_CHAT.outNeurons);
@@ -293,9 +294,11 @@ class Router {
         url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`; body = { model:CF_CHAT.model, messages, ...json, max_tokens:maxTokens ?? CF_CHAT.maxTokens }; u.neurons += reserve;
       } else {
         key = await this.secrets.get('groqApiKey'); if (!key) throw Error('Groq connection missing');
+        if (payload.allow && !payload.allow()) throw Error('This draft cannot use cloud completion');
         const selected = payload.model || this.getGroqModel();
         const model = GROQ_MODELS.includes(selected) ? selected : GROQ_MODELS[0];
         url = 'https://api.groq.com/openai/v1/chat/completions'; body = { model, messages, ...json, ...(payload.response_format ? { response_format: payload.response_format } : {}), max_tokens:maxTokens ?? 512 };
+        if (payload.reasoning_effort === 'low' && model.startsWith('openai/gpt-oss-')) body.reasoning_effort = 'low';
         reserve = estimatedTokens(body.messages) + body.max_tokens;
         if (u.groq_blocked_until > this.now()) throw Error('Groq provider rate limit');
         if (u.groq_requests >= c.groq_rpd || u.groq_tokens+reserve > c.groq_tpd || u.minutes.length >= c.groq_rpm || u.minutes.reduce((n,x)=>n+x.tokens,0)+reserve > c.groq_tpm) throw Error('Groq local budget exhausted');
@@ -352,7 +355,9 @@ class Router {
       if(remainingTokens!=null && Number(remainingTokens)<=0)u.groq_blocked_until=this.now()+60000;
       this.store.set(u);
       if (data.choices?.[0]?.finish_reason === 'length') throw Error('Groq chat reached its output limit');
-      return payload.messages ? data.choices[0].message.content : JSON.parse(data.choices[0].message.content);
+      const content = data.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || !content.trim()) throw Error('Groq returned no content');
+      return payload.messages ? content : JSON.parse(content);
     }
     const reportedUsage=(data.result || data).usage;
     const actualNeurons=reportedUsage?.neurons;

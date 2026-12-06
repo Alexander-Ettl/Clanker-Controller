@@ -7,6 +7,65 @@ const { quotaFor } = require('./model-catalog.js');
 const { stopTarget } = require('../media/tool-format.js');
 
 const STOP_TOOL = /^(?:task_?stop|kill_?(?:shell|bash))$/i;
+const THOUGHT_MAX_CHARS = 16384; // 16 KiB per thought fold; head + tail preserves both opening premise and conclusion
+const THOUGHT_HEAD_CHARS = 12288;
+const THOUGHT_TAIL_CHARS = 4096;
+
+/** Caps a persisted thought to THOUGHT_MAX_CHARS on clean char boundaries, keeping head and tail. */
+function capThoughtText(text) {
+  const raw = String(text || '');
+  if (raw.length <= THOUGHT_MAX_CHARS) return { text: raw, truncated: 0 };
+  const head = raw.slice(0, THOUGHT_HEAD_CHARS).trimEnd();
+  const tail = raw.slice(-THOUGHT_TAIL_CHARS).trimStart();
+  return { text: `${head}\n\n…\n\n${tail}`, truncated: raw.length };
+}
+
+/**
+ * Records a streaming or discrete thought event into `chat.messages` as a `role: 'thought'` entry interleaved by reply
+ * offset. Returns the active thought entry (or null if skipped, e.g. whitespace-only or compaction turn).
+ */
+function recordThought(chat, activeThought, event, { reply = null, now = Date.now() } = {}) {
+  if (!chat || !Array.isArray(chat.messages) || reply?.compact) return activeThought || null;
+  const chunk = String(event?.text || '');
+  if (!chunk) return activeThought || null;
+  if (!activeThought) {
+    if (!chunk.trim()) return null;
+    const entry = {
+      role: 'thought',
+      text: chunk,
+      agent: event?.agent || reply?.agent || undefined,
+      offset: reply ? String(reply.text || '').length : 0,
+      startedAt: Number.isFinite(event?.startedAt) ? event.startedAt : now,
+      done: false,
+    };
+    if (!entry.agent) delete entry.agent;
+    chat.messages.push(entry);
+    return entry;
+  }
+  const sep = event?.discrete && activeThought.text && !activeThought.text.endsWith('\n') && !chunk.startsWith('\n') ? '\n\n' : '';
+  activeThought.text += sep + chunk;
+  return activeThought;
+}
+
+/** Finalizes an open thought entry (on delta, tool_start, turn_complete, or interrupt). Removes whitespace-only entries. */
+function finishThought(chat, activeThought, { now = Date.now(), interrupted = false } = {}) {
+  if (!activeThought) return null;
+  const raw = String(activeThought.text || '');
+  if (!raw.trim()) {
+    const idx = chat?.messages ? chat.messages.lastIndexOf(activeThought) : -1;
+    if (idx >= 0) chat.messages.splice(idx, 1);
+    return null;
+  }
+  const capped = capThoughtText(raw);
+  activeThought.text = capped.text;
+  if (capped.truncated) activeThought.truncated = capped.truncated;
+  activeThought.done = true;
+  if (interrupted) activeThought.interrupted = true;
+  if (!Number.isFinite(activeThought.durationMs) && Number.isFinite(activeThought.startedAt)) {
+    activeThought.durationMs = Math.max(0, now - activeThought.startedAt);
+  }
+  return null;
+}
 
 function recordProviderNotice(chat, event, reply) {
   const previous = chat.messages.findLast(entry => entry.role === 'user' ||
@@ -48,4 +107,4 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
     : typeof quota?.remaining === 'number' && quota.remaining > 0;
 }
 
-module.exports = { recordProviderNotice, recordToolEnd, quotaAvailable };
+module.exports = { recordProviderNotice, recordToolEnd, recordThought, finishThought, capThoughtText, THOUGHT_MAX_CHARS, quotaAvailable };

@@ -154,6 +154,25 @@ test('hosted dictation and titles share router budgets and saved credentials wit
     rt.router.usage().neurons = 0;
     await assert.rejects(generateTopicTitle('Private title prompt', { groqOnly: true }), /Groq local budget exhausted/);
     assert.equal(calls.length, 5, 'Groq-only title prompts never spill to Cloudflare');
+
+    // Reset budgets: verify generateTopicTitle forwards reasoning_effort='low' to Groq and spills to Cloudflare on empty content
+    rt.router.usage().groq_tokens = 0;
+    rt.router.usage().groq_requests = 0;
+    rt.router.usage().neurons = 0;
+    let emptyGroq = true;
+    global.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url, body, auth: init.headers.Authorization });
+      if (url.includes('groq.com') && emptyGroq) {
+        return { ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '' } }], usage: { total_tokens: 18 } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'Fix prompt titles' } }], usage: { total_tokens: 20, prompt_tokens: 12, completion_tokens: 8 } }) };
+    };
+    assert.equal(await generateTopicTitle('Fix queued prompt titles and Groq fallback'), 'Fix prompt titles');
+    assert.equal(calls.at(-2).body.reasoning_effort, 'low', 'forwards reasoning_effort=low to Groq gpt-oss');
+    assert.equal(calls.at(-2).body.max_tokens, 1024);
+    assert.ok(calls.at(-1).url.includes('cloudflare'), 'spills to Cloudflare when Groq returns empty content');
+    assert.equal(calls.at(-1).body.reasoning_effort, undefined, 'does not send Groq-only reasoning_effort to Cloudflare');
   } finally {
     setChatSpill({ callChat: null });
     global.fetch = previousFetch;
@@ -215,7 +234,7 @@ test('hotkey: a key event becomes "Ctrl+Alt+Space", and only a usable combinatio
 });
 
 test('hotkey: a saved string parses to the virtual-key codes the listener polls', () => {
-  assert.deepEqual(parse('Ctrl+Alt+Space'), { mods: ['Ctrl', 'Alt'], modVks: [0x11, 0x12], key: 'Space', vk: 0x20 });
+  assert.deepEqual(parse('Ctrl+Alt+Space'), { mods: ['Ctrl', 'Alt'], modVks: [0x11, 0x12], key: 'Space', vk: 0x20, xdg: 'CTRL+ALT+space' });
   assert.equal(parse('F9').vk, 0x78);
   assert.equal(parse('Ctrl+A').vk, 0x41);
   for (const bad of ['', 'D', 'Shift+D', 'Ctrl+Ctrl+D', 'Hyper+D', 'Ctrl+Nope']) assert.equal(parse(bad), null, bad);

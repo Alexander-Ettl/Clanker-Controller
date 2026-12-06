@@ -126,7 +126,7 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
   return {router,workContext,skillMatchLedger,getConfig,connected,attachGroqAccount(account){groqAccountRef=account;},notifyChange:changed,attachVoice(client){
     router.onGroqResponse=response=>client.reportRateLimit?.({kind:'chat',status:response.status,headers:response.headers});
     client.setChatSpill({callChat:(body,{timeoutMs,signal,groqOnly}={})=>{
-      const payload = { messages:body.messages, max_tokens:body.max_tokens, temperature:body.temperature, timeout_ms:timeoutMs, signal };
+      const payload = { messages:body.messages, max_tokens:body.max_tokens, temperature:body.temperature, ...(body.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {}), timeout_ms:timeoutMs, signal };
       if (body.response_format) return router.callTier('groq', { ...payload, response_format: body.response_format });
       if (groqOnly) return router.callTier('groq', payload);
       return router.call('groq', payload);

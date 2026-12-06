@@ -137,8 +137,8 @@ Unauthorized`. `lib/auth-gate.js` now asks first, on top of the same account sta
 - **Blocked:** the prompts stay where they are (chat queue, Scheduled tab), a card in the chat says what is wrong, and a
   Windows popup (`lib/auth-prompt.ps1`, not an IDE notification, since the IDE is often minimised) has the button that
   fixes it. **Sign in** (popup, card and the rail's ring) runs `<cli> login` headless (the CLI opens your browser),
-  **Repair/Install** opens the setup terminal, **Try again** re-reads a plan flag. Antigravity has no sign-in command, so
-  its popup only explains.
+  **Repair/Install** opens the setup terminal, and **Try again** re-reads a plan flag. Copilot opens its CLI login in a terminal.
+  For Antigravity, use **Sign in** in the Setup guide and paste the browser's code when prompted.
 - **Released:** when the CLI answers "signed in" (our own sign-in finished, a 10 s background look, the rail's check, or
   **Check again**), the gate emits `resolved` once; the chats drain and the watchdog ticks, so everything goes out in its
   original order.
@@ -193,8 +193,15 @@ Manual selections keep the model you chose. Codex
 runs under the permission mode selected in Chat Settings. Headless Gemini cannot
 show approval prompts: in Ask or Auto, it skips actions that need approval.
 
-`claude`, `codex`, and `gemini` must be on `PATH`. Codex/Gemini also need
-their own `login`/auth flow completed once before they're useful.
+### CLI discovery and sign-in
+
+Clanker searches `PATH`, common install folders, and supported IDE extension folders for the provider CLIs. It can run the
+Claude Code or Codex binary bundled with an existing extension. If that CLI already recognizes your account, you can start
+without signing in again. An IDE sign-in only carries over if the CLI can use it. If Clanker can't find a usable binary,
+use **Install** in the Setup guide.
+
+GitHub Copilot and Antigravity use the `copilot` and `agy` CLI sign-ins. If you have only signed into the IDE integration,
+use **Sign in** in the Setup guide to connect the CLI. An existing CLI sign-in carries over.
 
 Each chat owns its queue and runs it in the background while the IDE is running.
 For example, Codex and Claude Code can both work through separate queues while
@@ -244,6 +251,17 @@ The Activity Bar icon (`aiChatPanel.mainView`) is only a doorway: showing that v
 Earlier versions locked the *primary* sidebar to 64px by editing the IDE's bundled workbench file. That is no longer needed, and the script that applied it (`patch-sidebar-width.ps1`) was removed on 2026-11-25. If an old Windows install still shows "Your Antigravity IDE installation appears to be corrupt", reinstall the IDE, which restores the pristine `workbench.desktop.main.js`.
 
 Use the Clanker Activity Bar icon to open chat in the secondary sidebar. For automatic opening, enable **Open chat on startup** in the Setup guide or Settings. The launcher leaves the editor's sidebar color and visibility to the editor.
+
+## Typing assistance
+
+Open **Settings > Voice > Dictionary**. The project and shared words here apply to dictation and typing.
+Suggestion pills use local vocabulary, identifiers from the open project file, and recent prompts. **Tab** accepts
+the first visible suggestion. Choose **Ghost text**, **Both**, or **Off** in the same section.
+
+- Turn on **Spelling** to download the English and German dictionaries. Click an underlined word or press **Ctrl+.** to correct it, ignore it once, or add it to the dictionary.
+- For longer phrases, select **Qwen3 0.6B** and click **Download**. Qwen3 1.7B is also available. Both models run on the CPU and share the llama.cpp installer with local routing.
+- **Cloud fallback** is off by default. When enabled with a connected Groq or Workers AI account, it can send a short draft ending from a non-private project. It excludes open-file identifiers, project vocabulary, and previous replies.
+- Turn on **Grammar** after starting a [local LanguageTool HTTP server](https://dev.languagetool.org/http-server) on port 8081. Clanker checks after a sentence ends. Choose English, German, or automatic detection.
 
 ## Voice input
 

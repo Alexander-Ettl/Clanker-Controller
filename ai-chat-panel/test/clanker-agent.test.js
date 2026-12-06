@@ -256,3 +256,32 @@ test('jobs started by a test are indexed in the test home, never in the real ~/.
   assert.ok(agent.indexedJobs(TEST_CHAT, TEST_HOME).includes(path.join(cwd, '_work', 'clanker', 'isolated')));
   assert.notEqual(process.env.CLANKER_HOME, path.join(os.homedir(), '.clanker'));
 });
+
+test('a worker waits for connectivity and retries after a network drop, logging reconnect notices', async () => {
+  const cwd = tmp();
+  const job = await agent.start({ to: 'codex:gpt-6.1-sol', task: 'wifi-drop', prompt: 'Check docs', cwd }, { catalog: CATALOG, inline: true });
+  let attempts = 0;
+  let probes = 0;
+  const spec = () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { command: process.execPath, args: ['-e', 'console.error("fetch failed: EAI_AGAIN"); process.exit(1);'], env: {}, input: '' };
+    }
+    return { command: process.execPath, args: ['-e', 'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Recovered cleanly."}}));'], env: {}, input: '' };
+  };
+  await agent.runJob(job.dir, {
+    spec,
+    checkOnline: async () => ({ online: ++probes >= 2, physical: true }),
+    retryBackoffMs: [10, 10],
+    offlinePollMs: 5,
+    offlineWaitMs: 500,
+    sleep: () => Promise.resolve(),
+  });
+  const status = agent.readStatus(job.dir);
+  assert.equal(status.state, 'done');
+  assert.equal(attempts, 2);
+  assert.equal(fs.readFileSync(path.join(job.dir, 'result.md'), 'utf8').trim(), 'Recovered cleanly.');
+  const log = fs.readFileSync(path.join(job.dir, 'log.jsonl'), 'utf8');
+  assert.match(log, /clanker_notice.*waiting for Wi-Fi or internet connection/);
+  assert.match(log, /Connection restored/);
+});

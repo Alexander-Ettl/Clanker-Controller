@@ -117,10 +117,7 @@
   const railUserCollapsedProjects = new Set();
   let railWasExpandedProjects = new Set();
   let railWasExpandedFolders = new Set();
-  let railDraggingFolderId = null;
   let railPendingRenameFolderIds = null; // folder ids present before a drag-create so we auto-rename the new one
-  let railDraggingProjectId = null;
-  let railDraggingFromFolderId = null;
   const saveRailTreeState = () => {
     try {
       const prev = vscode.getState?.() || {};
@@ -513,25 +510,12 @@
     const textW = Math.max(label ? label.scrollWidth : 0, sub ? sub.scrollWidth : 0);
     if (textW) item.style.setProperty('--peek-w', `${Math.min(280, Math.max(168, textW + 18 + 34 + 44 + 8))}px`);
   };
-  const clearRailDropTargets = () => {
-    projectList.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
-    projectList.classList.remove('is-ungroup-drop');
-  };
-  const setRailDragging = (active) => {
-    const railEl = document.querySelector('.rail');
-    if (railEl) railEl.classList.toggle('is-dragging', active);
-    if (!active) {
-      railDraggingProjectId = null;
-      railDraggingFromFolderId = null;
-      railDraggingFolderId = null;
-      clearRailDropTargets();
-    }
-  };
-  const requestCreateFolderWithProjects = (projectIds, defaultName = 'New folder', parentId = null) => {
+  const requestCreateFolderWithProjects = (projectIds, defaultName = 'New folder', parentId = null, tidy = null) => {
     railPendingRenameFolderIds = new Set(railProjectFolders.map((f) => f.id));
-    vscode.postMessage({ type: 'createProjectFolder', name: defaultName, projectIds, ...(parentId ? { parentId } : {}) });
+    vscode.postMessage({ type: 'createProjectFolder', name: defaultName, projectIds, ...(parentId ? { parentId } : {}), ...(tidy ? { tidy } : {}) });
   };
-  function buildProjectContextEntries(project, { active, startRename, inFolder } = {}) {
+  const showRailProjectFolders = () => window.RAIL_LIMITS?.projectFolders !== false;
+  function buildProjectContextEntries(project, { active, startRename, inFolder, showFolders = true, createFolder = () => requestCreateFolderWithProjects([project.id], `${project.name} group`) } = {}) {
     const pinned = railPinnedProjects.includes(project.id);
     const pinFull = !pinned && railPinnedProjects.length >= 2;
     const entries = [
@@ -540,15 +524,15 @@
     if (inFolder) {
       entries.push({ icon: PROJECT_FOLDER_SVG, text: `Remove from ${inFolder.name}`, action: 'removeFromFolder', run: () => vscode.postMessage({ type: 'setProjectFolder', projectId: project.id, folderId: null }) });
     }
-    for (const folder of railProjectFolders) {
+    for (const folder of showFolders ? railProjectFolders : []) {
       if (inFolder && folder.id === inFolder.id) continue;
       entries.push({ icon: PROJECT_FOLDER_SVG, text: `Move to ${folderPathLabel(folder)}`, action: 'moveToFolder', run: () => vscode.postMessage({ type: 'setProjectFolder', projectId: project.id, folderId: folder.id }) });
     }
-    entries.push({
+    if (showFolders) entries.push({
       icon: PROJECT_FOLDER_SVG,
       text: 'New folder with project…',
       action: 'newFolderWithProject',
-      run: () => requestCreateFolderWithProjects([project.id], `${project.name} group`),
+      run: createFolder,
     });
     if (startRename) entries.push({ icon: PENCIL_SVG, text: 'Rename', action: 'renameProject', run: () => startRename() });
     entries.push({ icon: PIN_SVG, text: pinned ? 'Unpin' : 'Pin', action: 'pinProject', disabled: pinFull, hint: pinFull ? '2/2' : '', run: () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }) });
@@ -619,10 +603,11 @@
 
     // Partition projects into foldered and standalone entries. Folders form a tree: each entry carries its subfolders and rolls
     // the state of every project below it (at any depth) up into the folder's own tile.
+    const sidebarFolders = showRailProjectFolders() ? railProjectFolders : [];
     const folderOfProject = new Map();
     const projectsOf = (folder) => (folder.projectIds || []).map((id) => projectById.get(id)).filter(Boolean);
-    const childFoldersOf = (parentId) => railProjectFolders.filter((folder) => (folder.parentId || null) === parentId);
-    for (const folder of railProjectFolders) for (const m of projectsOf(folder)) folderOfProject.set(m.id, folder);
+    const childFoldersOf = (parentId) => sidebarFolders.filter((folder) => (folder.parentId || null) === parentId);
+    for (const folder of sidebarFolders) for (const m of projectsOf(folder)) folderOfProject.set(m.id, folder);
     const buildFolderEntry = (folder) => {
       const members = projectsOf(folder);
       const subEntries = childFoldersOf(folder.id).map(buildFolderEntry);
@@ -748,7 +733,6 @@
       item.dataset.id = project.id;
       if (st.latestAgent) item.dataset.agent = st.latestAgent;
       item.style.setProperty('--hue', projectHue(project.id));
-      item.draggable = true;
 
       const tile = document.createElement('button');
       tile.type = 'button'; tile.className = 'project-tile';
@@ -835,37 +819,7 @@
       item.addEventListener('contextmenu', (event) => {
         if (event.target?.tagName === 'INPUT') return;
         event.preventDefault(); event.stopPropagation();
-        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename, inFolder }));
-      });
-
-      // Drag-and-drop: drag project onto another standalone project to bundle, onto a folder to add, or out to ungroup.
-      item.addEventListener('dragstart', (event) => {
-        if (projectEditing) { event.preventDefault(); return; }
-        railDraggingProjectId = project.id;
-        railDraggingFromFolderId = inFolder?.id || null;
-        event.dataTransfer?.setData('text/x-clanker-project', project.id);
-        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-        item.classList.add('is-drag-source');
-        setRailDragging(true);
-      });
-      item.addEventListener('dragend', () => {
-        item.classList.remove('is-drag-source');
-        setRailDragging(false);
-      });
-      item.addEventListener('dragover', (event) => {
-        if (!railDraggingProjectId || railDraggingProjectId === project.id) return;
-        if (inFolder) return; // dropping inside a folder is handled by the folder group itself
-        event.preventDefault(); event.stopPropagation();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-        clearRailDropTargets();
-        item.classList.add('is-drop-target');
-      });
-      item.addEventListener('drop', (event) => {
-        if (!railDraggingProjectId || railDraggingProjectId === project.id || inFolder) return;
-        event.preventDefault(); event.stopPropagation();
-        const sourceId = railDraggingProjectId;
-        setRailDragging(false);
-        requestCreateFolderWithProjects([project.id, sourceId], 'New folder');
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename, inFolder, showFolders: showRailProjectFolders() }));
       });
 
       item.append(tile, peek);
@@ -902,7 +856,6 @@
       item.setAttribute('aria-level', String(depth + 1));
       item.dataset.folderId = folder.id;
       item.dataset.depth = String(depth);
-      item.draggable = true;
       if (entry.latestAgent) item.dataset.agent = entry.latestAgent;
 
       const tile = document.createElement('button');
@@ -1016,42 +969,6 @@
           { icon: TRASH_SVG, text: 'Ungroup folder', action: 'deleteProjectFolder', danger: true, run: () => { railExpandedFolderIds.delete(folder.id); vscode.postMessage({ type: 'deleteProjectFolder', id: folder.id }); } },
         );
         showContextMenu(event.clientX, event.clientY, `Actions for ${folder.name}`, entries);
-      });
-
-      // Folders are draggable too: drop one onto another folder to nest it, or onto the empty rail to move it back to the top.
-      item.addEventListener('dragstart', (event) => {
-        if (projectEditing) { event.preventDefault(); return; }
-        railDraggingFolderId = folder.id;
-        event.dataTransfer?.setData('text/x-clanker-project-folder', folder.id);
-        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-        item.classList.add('is-drag-source');
-        setRailDragging(true);
-      });
-      item.addEventListener('dragend', () => {
-        item.classList.remove('is-drag-source');
-        setRailDragging(false);
-      });
-      // Drop a project, or another folder, onto this folder group to put it inside. The innermost group under the pointer wins.
-      const acceptsDrop = () => {
-        if (railDraggingFolderId) return railDraggingFolderId !== folder.id && folder.id !== folderById(railDraggingFolderId)?.parentId && canMoveFolderTo(railDraggingFolderId, folder.id);
-        return Boolean(railDraggingProjectId) && railDraggingFromFolderId !== folder.id;
-      };
-      group.addEventListener('dragover', (event) => {
-        if (!acceptsDrop()) return;
-        event.preventDefault(); event.stopPropagation();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-        clearRailDropTargets();
-        group.classList.add('is-drop-target');
-      });
-      group.addEventListener('drop', (event) => {
-        if (!acceptsDrop()) return;
-        event.preventDefault(); event.stopPropagation();
-        const movingFolder = railDraggingFolderId, sourceId = railDraggingProjectId;
-        setRailDragging(false);
-        expandFolderChain(folder.id);
-        saveRailTreeState();
-        if (movingFolder) vscode.postMessage({ type: 'setProjectFolderParent', id: movingFolder, parentId: folder.id });
-        else vscode.postMessage({ type: 'setProjectFolder', projectId: sourceId, folderId: folder.id });
       });
 
       item.append(tile, peek);
@@ -1204,25 +1121,238 @@
     renderProjectGallery();
   }
 
-  // Dragging a project out of an expanded folder tray onto the outer pill ungroups it.
-  projectList.addEventListener('dragover', (event) => {
-    const folderOut = railDraggingFolderId && folderById(railDraggingFolderId)?.parentId;
-    if (!folderOut && (!railDraggingProjectId || !railDraggingFromFolderId)) return;
-    if (event.target?.closest?.('.project-folder-group')) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    clearRailDropTargets();
-    projectList.classList.add('is-ungroup-drop');
-  });
-  projectList.addEventListener('drop', (event) => {
-    const movingFolder = railDraggingFolderId && folderById(railDraggingFolderId)?.parentId ? railDraggingFolderId : null;
-    if (!movingFolder && (!railDraggingProjectId || !railDraggingFromFolderId)) return;
-    if (event.target?.closest?.('.project-folder-group')) return;
-    event.preventDefault();
-    const sourceId = railDraggingProjectId;
-    setRailDragging(false);
-    if (movingFolder) vscode.postMessage({ type: 'setProjectFolderParent', id: movingFolder, parentId: null });
-    else vscode.postMessage({ type: 'setProjectFolder', projectId: sourceId, folderId: null });
+  // Drag projects and folders in the rail (media/rail-drag.js draws the lifted tile and the "what happens" caption).
+  // Folder rows take the drop: a closed folder springs open after a short hold. Dropping on a project's row moves the
+  // dragged one to that project's level, which is how a project leaves its folder; holding there makes a new folder
+  // with both. A drag that leaves a folder with one item or none dissolves it, and the caption says so first.
+  const lonelyAfterLeaving = (folderId) => {
+    const folder = folderId ? folderById(folderId) : null;
+    if (!folder || folder.pinned || railProjectFolders.some((f) => f.parentId === folder.id)) return null;
+    return (folder.projectIds || []).length - 1 <= 1 ? folder : null;
+  };
+  const levelName = (folderId) => (folderId ? folderById(folderId)?.name || 'folder' : 'top level');
+  const projectName = (id) => railProjects.find((p) => p.id === id)?.name || 'project';
+  const undoProjectMove = (text, snapshot) => window.ClankerRailDrag?.showUndo(text, () => vscode.postMessage({ type: 'restoreProjectFolders', folders: snapshot }));
+  const chatMoveBlockedReason = (session) => {
+    if (!session) return '';
+    if (session.state === 'running' || session.state === 'waiting') return 'Wait for turn to finish';
+    if (session.worktreeBranch) return 'Remove worktree first';
+    if (session.scheduled) return 'Clear scheduled prompts first';
+    return '';
+  };
+  const MOVE_PROJECT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.6c0-.9.7-1.6 1.6-1.6h2.6l1.4 1.6h4.8c.9 0 1.6.7 1.6 1.6v5.2c0 .9-.7 1.6-1.6 1.6H3.6c-.9 0-1.6-.7-1.6-1.6z"/><path d="M6.2 8.4h4M8.7 6.8l1.6 1.6-1.6 1.6"/></svg>';
+  window.clankerMoveChatEntry = (session, clientX, clientY) => {
+    if (!session?.id) return null;
+    const targets = railProjects.filter((p) => p.id && p.id !== session.projectId);
+    if (!targets.length) return null;
+    const blocked = chatMoveBlockedReason(session);
+    return {
+      icon: MOVE_PROJECT_SVG,
+      text: 'Move to project\u2026',
+      action: 'moveChatToProject',
+      disabled: Boolean(blocked),
+      title: blocked || 'Move this chat to another project',
+      run: () => {
+        if (blocked) return;
+        const items = targets.map((p) => ({
+          icon: MOVE_PROJECT_SVG,
+          text: p.name,
+          action: `moveChat:${p.id}`,
+          run: () => vscode.postMessage({ type: 'moveChatToProject', chatId: session.id, projectId: p.id }),
+        }));
+        showContextMenu(clientX, clientY, `Move “${session.title || session.preview || 'chat'}” to project`, items);
+      },
+    };
+  };
+  window.ClankerRailDrag?.create({
+    root: projectList,
+    scroller: () => document.querySelector('.rail-scroll'),
+    pick(target) {
+      if (projectEditing || window.railChatRenderer?.isRenaming?.()) return null;
+      const chatItem = target.closest?.('.project-chats-tray .history-item[data-id]');
+      if (chatItem && projectList.contains(chatItem)) {
+        if (chatItem.classList.contains('is-editing') || target.closest('.history-actions, button, input')) return null;
+        const id = chatItem.dataset.id;
+        if (!id) return null;
+        const session = historySessions.find((s) => s.id === id) || null;
+        const ownerTile = chatItem.closest('.project-branch')?.querySelector(':scope > .project-item[data-id]');
+        const ownerId = ownerTile?.dataset.id;
+        const fromProject = ownerId && ownerId !== '__unassigned__' ? ownerId : (session?.projectId || null);
+        const leadMark = chatItem.querySelector('.history-lead')?.firstElementChild?.cloneNode(true) || null;
+        const name = session?.title || session?.preview || chatItem.querySelector('.history-wide-title')?.textContent?.trim() || 'Chat';
+        const sel = `.project-chats-tray .history-item[data-id="${CSS.escape(id)}"]`;
+        return {
+          kind: 'chat',
+          id,
+          name,
+          fromProject,
+          messageCount: Number(session?.messageCount) || 0,
+          branchCount: Number(session?.branchCount) || 1,
+          blockedReason: chatMoveBlockedReason(session),
+          el: chatItem,
+          key: `c:${id}`,
+          mark: leadMark,
+          refind: () => projectList.querySelector(sel),
+        };
+      }
+      if (!showRailProjectFolders()) return null;
+      const item = target.closest?.('.project-item');
+      if (!item || !projectList.contains(item) || item.classList.contains('is-all') || item.classList.contains('is-unassigned')) return null;
+      if (!target.closest('.project-tile, .project-peek')) return null;
+      const mark = item.querySelector(':scope > .project-tile')?.firstElementChild?.cloneNode(true) || null;
+      if (item.dataset.folderId) {
+        const folder = folderById(item.dataset.folderId);
+        if (!folder) return null;
+        const sel = `.project-item[data-folder-id="${CSS.escape(folder.id)}"]`;
+        return { kind: 'folder', id: folder.id, name: folder.name, parentId: folder.parentId || null, el: item, key: `f:${folder.id}`, mark, refind: () => projectList.querySelector(sel) };
+      }
+      const id = item.dataset.id;
+      if (!id) return null;
+      const sel = `.project-item[data-id="${CSS.escape(id)}"]`;
+      return { kind: 'project', id, name: projectName(id), fromFolder: folderContainingProject(id)?.id || null, el: item, key: `p:${id}`, mark, refind: () => projectList.querySelector(sel) };
+    },
+    resolve(src, { x, y, el, ready }) {
+      const rail = projectList.closest('.rail');
+      const railBox = rail?.getBoundingClientRect();
+      if (!railBox || x < railBox.left - 6 || x > railBox.right + 6) return null;
+      const listBox = projectList.getBoundingClientRect();
+      const inList = projectList.contains(el) || (y >= listBox.top && y <= listBox.bottom);
+      if (!inList) return null;
+      if (src.kind === 'chat') {
+        if (src.blockedReason) return { tone: 'blocked', text: src.blockedReason };
+        const overItem = el.closest?.('.project-item');
+        if (overItem && projectList.contains(overItem) && overItem.dataset.folderId) {
+          const folderId = overItem.dataset.folderId;
+          const folder = folderById(folderId);
+          if (!folder) return { tone: 'none', text: 'Drop on a project' };
+          if (!railExpandedFolderIds.has(folderId)) {
+            return {
+              tone: 'hold',
+              text: `Hold to open ${folder.name}`,
+              marks: [[overItem, 'is-drop-hold']],
+              dwell: { key: `open:${folderId}`, hint: true, onReady: () => { railExpandedFolderIds.add(folderId); saveRailTreeState(); renderProjectList(); } },
+            };
+          }
+          return { tone: 'none', text: 'Drop on a project' };
+        }
+        const overBranch = el.closest?.('.project-branch');
+        const targetItem = (overItem && projectList.contains(overItem) && overItem.dataset.id && !overItem.classList.contains('is-all'))
+          ? overItem
+          : overBranch?.querySelector(':scope > .project-item[data-id]');
+        const targetId = targetItem?.dataset.id;
+        if (targetItem && targetId && targetId !== '__unassigned__') {
+          const targetLabel = projectName(targetId);
+          if (targetId === src.fromProject) return { tone: 'none', text: `Already in ${targetLabel}` };
+          const text = src.branchCount > 1
+            ? `Move chat & ${src.branchCount} branches to ${targetLabel}`
+            : `Move chat to ${targetLabel}`;
+          const note = src.messageCount > 0 ? 'Starts a fresh CLI session' : '';
+          return {
+            tone: 'chat',
+            text,
+            note,
+            marks: [[targetItem, 'is-drop-chat']],
+            commit: () => {
+              railExpandedProjectIds.add(targetId);
+              saveRailTreeState();
+              vscode.postMessage({ type: 'moveChatToProject', chatId: src.id, projectId: targetId });
+            },
+          };
+        }
+        return { tone: 'none', text: 'Drop on a project' };
+      }
+      if (!showRailProjectFolders()) return null;
+      const srcGroup = src.kind === 'folder' ? src.el.closest('.project-folder-group') : null;
+      if (srcGroup && srcGroup.contains(el) && !el.closest('.project-item')?.isSameNode(src.el)) return null; // a folder over its own contents
+      const snapshot = () => JSON.parse(JSON.stringify(railProjectFolders));
+      const lonely = src.kind === 'project' ? lonelyAfterLeaving(src.fromFolder) : null;
+      const lonelyNote = (dest) => (!lonely || dest === lonely.id ? '' : lonely.projectIds.length > 1 ? `Ungroups “${lonely.name}”: one project would be left` : `Removes the empty folder “${lonely.name}”`);
+
+      // Moves a project to a folder (or the top level, null).
+      const moveProject = (dest, marks, verb) => {
+        if (dest === src.fromFolder) return null;
+        const text = verb || (dest ? `Move into ${levelName(dest)}` : `Move out of ${levelName(src.fromFolder)}`);
+        return {
+          tone: dest ? 'into' : 'out', text, note: lonelyNote(dest), marks,
+          commit: () => {
+            const before = snapshot();
+            if (dest) expandFolderChain(dest);
+            saveRailTreeState();
+            vscode.postMessage({ type: 'setProjectFolder', projectId: src.id, folderId: dest, ...(src.fromFolder ? { tidy: src.fromFolder } : {}) });
+            undoProjectMove(dest ? `Moved ${src.name} into ${levelName(dest)}` : `Moved ${src.name} out of ${levelName(src.fromFolder)}`, before);
+          },
+        };
+      };
+      const moveFolder = (dest, marks) => {
+        if (dest === src.parentId || !canMoveFolderTo(src.id, dest)) return null;
+        return {
+          tone: dest ? 'into' : 'out', text: dest ? `Move into ${levelName(dest)}` : `Move out of ${levelName(src.parentId)}`, marks,
+          commit: () => {
+            const before = snapshot();
+            if (dest) expandFolderChain(dest);
+            saveRailTreeState();
+            vscode.postMessage({ type: 'setProjectFolderParent', id: src.id, parentId: dest });
+            undoProjectMove(`Moved ${src.name} ${dest ? `into ${levelName(dest)}` : `out of ${levelName(src.parentId)}`}`, before);
+          },
+        };
+      };
+      const move = (dest, marks, verb) => (src.kind === 'project' ? moveProject(dest, marks, verb) : moveFolder(dest, marks));
+
+      const item = el.closest?.('.project-item');
+      if (item && projectList.contains(item) && item !== src.el && !item.classList.contains('is-all')) {
+        const folderId = item.dataset.folderId;
+        if (folderId) {
+          const folder = folderById(folderId);
+          if (!folder) return null;
+          const group = item.closest('.project-folder-group');
+          const open = railExpandedFolderIds.has(folderId);
+          // Over the header of the folder it already sits in: dragging past it leaves the folder.
+          if ((src.kind === 'project' && src.fromFolder === folderId) || (src.kind === 'folder' && src.parentId === folderId)) {
+            return move(folder.parentId || null, [[group, 'is-drop-leaving']], folder.parentId ? `Move up to ${levelName(folder.parentId)}` : `Move out of ${folder.name}`);
+          }
+          const intent = move(folderId, open ? [[item, 'is-drop-into'], [group, 'is-drop-into']] : [[item, 'is-drop-into']]);
+          if (intent && !open) intent.dwell = { key: `open:${folderId}`, onReady: () => { railExpandedFolderIds.add(folderId); saveRailTreeState(); renderProjectList(); } };
+          return intent;
+        }
+        const targetId = item.dataset.id;
+        if (!targetId || targetId === '__unassigned__') return null;
+        const level = folderContainingProject(targetId)?.id || null;
+        const levelGroup = level ? item.closest('.project-folder-group') : null;
+        const marks = levelGroup ? [[item, 'is-drop-beside'], [levelGroup, 'is-drop-into']] : [[item, 'is-drop-beside']];
+        if (src.kind === 'folder') return move(level, level ? marks : [[item, 'is-drop-beside'], [projectList, 'is-drop-top']]);
+        // Hold on a project to make a folder with both; until then, the drop moves to that project's level.
+        const groupKey = `group:${targetId}`;
+        const targetName = projectName(targetId);
+        if (ready(groupKey)) {
+          return {
+            tone: 'group', text: `New folder with ${targetName}`, note: lonelyNote(level), marks: [[item, 'is-drop-group']],
+            dwell: { key: groupKey },
+            commit: () => {
+              const before = snapshot();
+              if (level) expandFolderChain(level);
+              saveRailTreeState();
+              requestCreateFolderWithProjects([targetId, src.id], 'New folder', level, src.fromFolder || null);
+              undoProjectMove(`Made a folder with ${targetName} and ${src.name}`, before);
+            },
+          };
+        }
+        const beside = moveProject(level, level ? marks : [[item, 'is-drop-beside'], [projectList, 'is-drop-top']]);
+        const hold = { key: groupKey, hint: true };
+        if (beside) return { ...beside, note: [beside.note, `Hold to make a folder with ${targetName}`].filter(Boolean).join('\n'), dwell: hold };
+        return { tone: 'hold', text: 'Hold to make a folder', note: `with ${targetName}`, marks: [[item, 'is-drop-hold']], dwell: hold };
+      }
+      // The open space inside an expanded folder puts it in that folder.
+      const contents = el.closest?.('.project-folder-contents');
+      if (contents && projectList.contains(contents)) {
+        const group = contents.closest('.project-folder-group');
+        const folderId = group?.dataset.folderId;
+        if (folderId) return move(folderId, [[group, 'is-drop-into']]);
+      }
+      // Anywhere else in the project list (gaps, spines, the space below): the top level.
+      return move(null, src.kind === 'project' && src.fromFolder
+        ? [[projectList, 'is-drop-top'], ...[projectList.querySelector(`.project-folder-group[data-folder-id="${CSS.escape(src.fromFolder)}"]`)].filter(Boolean).map((g) => [g, 'is-drop-leaving'])]
+        : [[projectList, 'is-drop-top']]);
+    },
   });
   window.addEventListener('rail-chat-renderer-ready', () => renderProjectList());
   window.addEventListener('rail-rename-done', () => renderProjectList());
@@ -1739,7 +1869,7 @@
   function liveStepRun(host) {
     const run = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
-      if (el === pendingEl || el.classList.contains('step-strip')) continue;
+      if (el.classList.contains('msg-pending') || el.classList.contains('step-strip')) continue;
       if (!el.matches(STEP_CARD)) break;
       run.unshift(el);
     }
@@ -1972,6 +2102,7 @@
     video: { label: 'Video', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3.25" width="11.5" height="9.5" rx="2"/><path d="M6.75 5.8 10.5 8l-3.75 2.2z" fill="currentColor" stroke="none"/></svg>' },
     file: { label: 'File', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.25 2.25h5l3 3v8.5h-8z"/><path d="M9.25 2.25v3h3"/></svg>' },
     comment: { label: 'Comment', icon: REPLY_ICON },
+    'diff-review': { label: 'Review', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.6L3.4 14v-2.3h-.9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M5.5 6.4h5M5.5 8.8h3.4"/></svg>' },
     thought: { label: 'Thought', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 3.2A2.4 2.4 0 0 0 3.5 5.8a2.2 2.2 0 0 0 .5 4.2 2.2 2.2 0 0 0 2.2 2.4h1.3V3.2zM9.8 3.2a2.4 2.4 0 0 1 2.7 2.6 2.2 2.2 0 0 1-.5 4.2 2.2 2.2 0 0 1-2.2 2.4H8.5V3.2z"/></svg>' },
     edit: { label: 'Edit', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3.1 2.4 2.4M3.2 12.8l.7-2.8 6.9-6.9 2.1 2.1-6.9 6.9z"/></svg>' },
     tool: { label: 'Step', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 5 3 3-3 3M8 11h4.5"/></svg>' },
@@ -2005,13 +2136,28 @@
     const kind = typeof meta?.kind === 'string' && QUOTE_KIND_META[meta.kind] ? meta.kind : '';
     const address = replyAddress(meta?.bubble);
     const filePath = typeof meta?.path === 'string' ? meta.path : '';
+    const reviewMeta = meta?.reviewMeta && typeof meta.reviewMeta === 'object' ? { ...meta.reviewMeta } : null;
+    if (meta?.replaceId) {
+      const target = replyQuotes.find((q) => q.id === meta.replaceId);
+      if (target) {
+        target.text = clean;
+        target.source = cleanSource;
+        target.kind = kind || target.kind;
+        target.path = filePath || target.path;
+        if (reviewMeta) target.reviewMeta = reviewMeta;
+        renderReplyQuotes();
+        if (meta?.focusComposer !== false) promptInput.focus();
+        return target.id;
+      }
+    }
     const existing = replyQuotes.find((q) => q.text === clean && q.source === cleanSource && q.address === address);
-    if (existing) { promptInput.focus(); return existing.id; }
-    if (replyQuotes.length >= 6) replyQuotes.shift();
+    if (existing) { if (meta?.focusComposer !== false) promptInput.focus(); return existing.id; }
+    const maxQuotes = (kind === 'diff-review' || replyQuotes.some((q) => q.kind === 'diff-review')) ? 20 : 6;
+    if (replyQuotes.length >= maxQuotes) replyQuotes.shift();
     const id = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    replyQuotes.push({ id, text: clean, source: cleanSource, kind, address, path: filePath });
+    replyQuotes.push({ id, text: clean, source: cleanSource, kind, address, path: filePath, ...(reviewMeta ? { reviewMeta } : {}) });
     renderReplyQuotes();
-    promptInput.focus();
+    if (meta?.focusComposer !== false) promptInput.focus();
     return id;
   }
   function updateReplyQuote(id, patch = {}) {
@@ -2031,7 +2177,7 @@
       const img = document.createElement('img');
       img.className = 'quote-media-img';
       img.alt = '';
-      img.src = reply.uri;
+      setPreviewImageSource(img, reply);
       img.addEventListener('load', () => {
         if (metaEl && img.naturalWidth && img.naturalHeight) {
           metaEl.textContent = `${img.naturalWidth}×${img.naturalHeight} px · reply`;
@@ -2043,8 +2189,9 @@
   }
   function replyQuoteChip(quote, { withThumbnail = true } = {}) {
     const isMedia = quote.kind === 'image' || quote.kind === 'video' || quote.kind === 'file';
+    const isStale = Boolean(quote.reviewMeta?.stale);
     const chip = document.createElement('div');
-    chip.className = `reply-quote-chip${quote.kind ? ` is-${quote.kind}` : ''}${isMedia ? ' is-media' : ''}`;
+    chip.className = `reply-quote-chip${quote.kind ? ` is-${quote.kind}` : ''}${isMedia ? ' is-media' : ''}${isStale ? ' is-stale' : ''}`;
     if (quote.kind) chip.dataset.kind = quote.kind;
     const meta = quote.kind ? QUOTE_KIND_META[quote.kind] : null;
     const body = document.createElement('div');
@@ -2085,15 +2232,27 @@
           const dupPrefix = new RegExp(`^${meta.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s*[·•:-]\\s*)?`, 'i');
           const dupSuffix = new RegExp(`(?:\\s*[·•:-]\\s*)?${meta.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
           chipSource = chipSource.replace(dupPrefix, '').replace(dupSuffix, '').trim();
-          if ((quote.kind === 'edit' || quote.kind === 'code' || quote.kind === 'tool') && /[\\/]/.test(chipSource)) {
-            const locMatch = chipSource.match(/^(.*?)(:\d[\d–,\s+a-z]*)$/i);
+          if ((quote.kind === 'edit' || quote.kind === 'code' || quote.kind === 'tool' || quote.kind === 'diff-review') && /[\\/]/.test(chipSource)) {
+            chipSource = chipSource.replace(/^Diff review\s*[·•:-]\s*/i, '');
+            const locMatch = chipSource.match(/^(.*?)(:(?:L|old )[\s\S]+|:\d[\d–,\s+a-z]*)$/i);
             const rawFile = locMatch ? locMatch[1] : chipSource;
             const shortFile = baseName(rawFile) || rawFile;
             chipSource = locMatch ? `${shortFile}${locMatch[2]}` : shortFile;
+          } else if (quote.kind === 'diff-review') {
+            chipSource = chipSource.replace(/^Diff review\s*[·•:-]\s*/i, '');
           }
           if (chipSource) {
-            from.append(document.createTextNode(` ${chipSource}`));
+            const srcSpan = document.createElement('span');
+            srcSpan.className = 'reply-quote-source';
+            srcSpan.textContent = chipSource;
+            from.append(srcSpan);
             from.title = quote.source;
+          }
+          if (isStale) {
+            const staleBadge = document.createElement('span');
+            staleBadge.className = 'reply-quote-stale';
+            staleBadge.textContent = 'Reverted';
+            from.append(staleBadge);
           }
         }
       } else {
@@ -2106,6 +2265,9 @@
     let preview = quote.text.replace(/^```[^\n]*\n?|\n?```$/g, '').replace(/\s+/g, ' ').trim();
     if (quote.kind === 'comment') {
       preview = quote.text.split('\n').slice(1).join(' ').trim() || preview;
+    } else if (quote.kind === 'diff-review') {
+      const noteLine = quote.text.split('\n').find((l) => /^Note:\s*/i.test(l));
+      preview = noteLine ? noteLine.replace(/^Note:\s*/i, '').trim() : (quote.reviewMeta?.note || preview);
     } else if (quote.kind === 'audio') {
       const am = preview.match(/^Audio clip:\s*(.+?)\s+@\s+([^\s(]+(?:\s*[–—-]\s*[^\s(]+)?)(?:\s*\(([^)]+)\))?$/i);
       if (am) {
@@ -2131,6 +2293,14 @@
   function renderReplyQuotes({ syncEdit = true } = {}) {
     replyStrip.replaceChildren(...replyQuotes.map((quote) => {
       const chip = replyQuoteChip(quote);
+      if (quote.kind === 'diff-review' && quote.reviewMeta) {
+        chip.addEventListener('click', (event) => {
+          if (event.target.closest('.reply-quote-dismiss')) return;
+          const hk = quote.reviewMeta.hunkKey;
+          const targetCard = hk ? transcriptEl.querySelector(`.turn-hunk-card[data-hunk-key="${CSS.escape(hk)}"]`) : null;
+          if (targetCard) targetCard.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+        });
+      }
       const dismiss = document.createElement('button');
       dismiss.type = 'button';
       dismiss.className = 'reply-quote-dismiss';
@@ -2145,6 +2315,7 @@
       chip.append(dismiss);
       return chip;
     }));
+    syncDiffReviewMarkers();
     if (syncEdit) {
       saveQueueEdit?.(false);
       saveDraft?.(false);
@@ -2196,6 +2367,7 @@
           : /^Image:\s*/i.test(content) ? 'image'
           : /^Video:\s*/i.test(content) ? 'video'
           : /^File:\s*/i.test(content) ? 'file'
+          : /^Review comment on `[^`]+`/i.test(content) ? 'diff-review'
           : /^Review comment on /i.test(content) ? 'comment'
           : '';
         if (attachmentsOnly && !srcMatch && !kind) {
@@ -2310,8 +2482,8 @@
     if (editingQueue) finishQueueEdit();
     vscode.postMessage({ type: action === 'add' ? 'addProject' : 'manageProjects' });
   });
-  function openProjectFolderEditor(folder = null) {
-    const selected = new Set(folder ? folder.projectIds : []);
+  function openProjectFolderEditor(folder = null, projectIds = []) {
+    const selected = new Set(folder ? folder.projectIds : projectIds);
     projectFolderCreator.hidden = false;
     projectFolderCreator.innerHTML = `
       <div class="project-folder-creator-head">
@@ -2471,7 +2643,7 @@
         if (event.target?.tagName === 'INPUT') return;
         event.preventDefault();
         event.stopPropagation();
-        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder }));
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder, createFolder: () => { projectGalleryEditFolderId = null; openProjectFolderEditor(null, [project.id]); } }));
       });
       card.append(open, more, pin);
       return card;
@@ -3964,6 +4136,140 @@
     button.innerHTML = text ? `${html}<span>${text}</span>` : html;
     return button;
   }
+  // An SVG recoloured to one fill: the original nested under a flood filter, so strokes, text and soft edges keep their alpha.
+  function tintedSvgUrl(text, fill) {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (root?.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) return '';
+    const NS = 'http://www.w3.org/2000/svg';
+    const node = (tag, attrs) => { const n = doc.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+    const wrap = node('svg', {});
+    for (const name of ['width', 'height', 'viewBox', 'preserveAspectRatio']) if (root.hasAttribute(name)) wrap.setAttribute(name, root.getAttribute(name));
+    const vb = (root.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    const filterAttrs = vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0
+      ? { id: 'clanker-preview-fill', filterUnits: 'userSpaceOnUse', x: String(vb[0] - vb[2] * 0.25), y: String(vb[1] - vb[3] * 0.25), width: String(vb[2] * 1.5), height: String(vb[3] * 1.5), 'color-interpolation-filters': 'sRGB' }
+      : { id: 'clanker-preview-fill', filterUnits: 'userSpaceOnUse', x: '-25%', y: '-25%', width: '150%', height: '150%', 'color-interpolation-filters': 'sRGB' };
+    const filter = node('filter', filterAttrs);
+    filter.append(node('feFlood', { 'flood-color': fill }), node('feComposite', { in2: 'SourceGraphic', operator: 'in' }));
+    const defs = node('defs', {});
+    defs.append(filter);
+    const group = node('g', { filter: 'url(#clanker-preview-fill)' });
+    doc.replaceChild(wrap, root);
+    for (const name of ['x', 'y']) root.removeAttribute(name);
+    root.setAttribute('width', '100%');
+    root.setAttribute('height', '100%');
+    group.append(root);
+    wrap.append(defs, group);
+    return URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+  }
+  // Preview-only fill (SVG) and background colours, picked on the markup editor's colour wheel or typed as hex. The file
+  // is never changed. `colors` belongs to the lightbox, so a choice carries across a gallery.
+  const PREVIEW_WHEEL_PRESETS = [['#ffffff', 'White'], ['#000000', 'Black'], ['#ff6b6b', 'Coral'], ['#ff9f0a', 'Amber'], ['#2dd4bf', 'Mint'], ['#38bdf8', 'Sky']];
+  function imageColorBar(host, image, src, svg, colors) {
+    const { colorWheel, normalizeHex } = window.attachmentMarkup;
+    const defaults = { fill: '#000000', background: '#ffffff' };
+    const controls = {};
+    let active = null, source = src, svgText = null, tintUrl = '', tintRun = 0, dismissedAt = -Infinity, disposed = false;
+    const bar = document.createElement('div');
+    bar.className = 'markup-pill glass image-color-bar';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Preview colors');
+    const syncExpanded = () => { for (const [key, c] of Object.entries(controls)) c.btn.setAttribute('aria-expanded', String(wheel.isOpen && key === active)); };
+    const wheel = colorWheel(host, {
+      presets: PREVIEW_WHEEL_PRESETS,
+      above: bar,
+      ignoreOutside: (target) => Object.values(controls).some(c => c.btn.contains(target)),
+      onPick: (hex) => set(active, hex),
+      onToggle: syncExpanded,
+      onDismiss: (event) => { dismissedAt = event.timeStamp; },
+    });
+    const reset = lightboxButton('markup-cancel', 'Reset preview colors', '', 'Reset');
+    reset.addEventListener('click', () => { wheel.close(); if (svg) colors.fill = null; colors.background = null; Object.keys(controls).forEach(paint); apply(); });
+    function revoke() { if (tintUrl) URL.revokeObjectURL(tintUrl); tintUrl = ''; }
+    function apply() {
+      image.style.background = colors.background || '';
+      if (!svg) return;
+      const run = ++tintRun;
+      if (!colors.fill) { revoke(); if (image.src !== source) image.src = source; return; }
+      svgText ||= fetch(source).then(r => r.text()).catch(() => '');
+      void svgText.then((text) => {
+        if (disposed || run !== tintRun || !text) return;
+        const url = tintedSvgUrl(text, colors.fill);
+        if (!url) return;
+        revoke();
+        tintUrl = url;
+        image.src = url;
+      });
+    }
+    function paint(key, fromInput = false) {
+      const { btn, hex } = controls[key], value = colors[key];
+      btn.classList.toggle('has-custom', Boolean(value));
+      btn.style.setProperty('--custom-color', value || 'transparent');
+      if (!fromInput) hex.value = value ? value.toUpperCase() : '';
+      reset.disabled = !(svg && colors.fill) && !colors.background;
+    }
+    function set(key, value, fromInput = false) {
+      colors[key] = value;
+      if (fromInput && value && key === active) wheel.setColor(value);
+      paint(key, fromInput);
+      apply();
+    }
+    function control(key, label, placeholder) {
+      const group = document.createElement('div');
+      group.className = 'markup-group image-color-group';
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      const inputId = `image-color-${key}-hex`;
+      const name = document.createElement('label');
+      name.className = 'image-color-label';
+      name.htmlFor = inputId;
+      name.textContent = label;
+      const btn = lightboxButton('markup-wheel-btn', `${label} color wheel`, '<span class="markup-wheel-btn-dot"></span>');
+      btn.setAttribute('aria-haspopup', 'dialog');
+      btn.addEventListener('click', () => {
+        active = key;
+        wheel.setColor(colors[key] || defaults[key]);
+        wheel.toggle(btn);
+        syncExpanded();
+      });
+      const hex = document.createElement('input');
+      Object.assign(hex, { id: inputId, className: 'markup-wheel-hex image-color-hex', type: 'text', maxLength: 7, spellcheck: false, autocomplete: 'off', placeholder });
+      hex.setAttribute('aria-label', `${label} hex color`);
+      hex.addEventListener('input', () => {
+        const value = hex.value.trim(), clean = normalizeHex(value);
+        if (!value || clean) set(key, clean, true);
+      });
+      hex.addEventListener('blur', () => paint(key));
+      hex.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); hex.blur(); } });
+      group.append(name, btn, hex);
+      controls[key] = { btn, hex };
+      bar.append(group);
+    }
+    if (svg) control('fill', 'Fill', 'Original');
+    control('background', 'Background', 'None');
+    const resetGroup = document.createElement('div');
+    resetGroup.className = 'markup-group';
+    resetGroup.append(reset);
+    bar.append(resetGroup);
+    Object.keys(controls).forEach(key => paint(key));
+    syncExpanded();
+    apply();
+    return {
+      element: bar,
+      // The SVG changed on disk: tint the new bytes, or show them as they are.
+      setSource(uri) { source = uri; svgText = null; apply(); },
+      closeWheel() {
+        const open = wheel.isOpen;
+        if (!open) return false;
+        const restore = wheel.element.contains(document.activeElement);
+        wheel.close();
+        if (restore) controls[active]?.btn.focus({ preventScroll: true });
+        return true;
+      },
+      dismissedJustNow: (event) => event.timeStamp - dismissedAt < 700,
+      dispose() { disposed = true; wheel.dispose(); revoke(); },
+    };
+  }
   // Marks are drawn on the untouched original; the host keeps both files and tells the agents where the marks are.
   function openMarkup(attachment, initialView) {
     if (!attachment?.path || !window.attachmentMarkup) return;
@@ -4074,15 +4380,25 @@
     closeBtn.className = 'image-lightbox-close';
     closeBtn.setAttribute('aria-label', 'Close preview');
     closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-    let viewer = null, navigation = null, closed = false, clearPointComment = null;
+    let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null;
+    const colors = { fill: null, background: null };
+    const refreshSvg = ({ detail }) => {
+      if (svgView?.path !== detail.path) return;
+      Object.assign(svgView.attachment, detail);
+      if (colorBar) colorBar.setSource(detail.uri);
+      else if (svgView.image.src !== detail.uri) svgView.image.src = detail.uri;
+    };
+    window.addEventListener('clanker-svg-preview', refreshSvg);
     const close = ({ restoreFocus = true } = {}) => {
       if (closed) return;
       closed = true;
+      window.removeEventListener('clanker-svg-preview', refreshSvg);
       closeImageMenu?.();
       clearPointComment?.();
       navigation?.dispose();
       navigation = null;
       viewer?.dispose?.();
+      colorBar?.dispose();
       box.classList.remove('is-open');
       document.removeEventListener('keydown', onKey, true);
       if (restoreFocus) previousFocus?.focus({ preventScroll: true });
@@ -4095,6 +4411,8 @@
       navigation?.dispose();
       navigation = null;
       viewer?.dispose?.();
+      colorBar?.dispose();
+      colorBar = null;
       const sourcePath = extra.openPath || attachment?.path;
       viewer = extra.viewer || (pdf ? window.attachmentPdf.viewer(src, caption, 'page', {
         onSave: sourcePath ? review => savePreviewReview(sourcePath, attachment?.revision, review) : null,
@@ -4102,6 +4420,9 @@
       const image = viewer?.element || document.createElement('img');
       label.textContent = caption;
       const targetAttachment = attachment || { uri: src, name: caption.split('  ')[0] || 'image.png' };
+      svgView = !viewer && !pdf && sourcePath && isSvgAttachment(targetAttachment)
+        ? { path: sourcePath, image, attachment: targetAttachment }
+        : null;
       box.classList.remove('is-doc', 'is-pdf');
       if (extra.className) box.classList.add(extra.className);
       toolbar.replaceChildren();
@@ -4152,7 +4473,10 @@
         downloadBtn.innerHTML = DOWNLOAD_ICON;
         downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
         image.src = src;
-        if (isSvgAttachment(targetAttachment)) image.classList.add('attachment-svg-preview');
+        const isSvg = isSvgAttachment(targetAttachment);
+        const isPng = !isSvg && isPngAttachment(targetAttachment, src);
+        if (isSvg) image.classList.add('attachment-svg-preview');
+        if ((isSvg || isPng) && window.attachmentMarkup?.colorWheel) colorBar = imageColorBar(box, image, src, isSvg, colors);
         image.addEventListener('contextmenu', (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -4238,7 +4562,7 @@
         viewport.className = 'image-zoom-viewport';
         image.draggable = false;
         viewport.append(image);
-        frame.replaceChildren(toolbar, viewport);
+        frame.replaceChildren(toolbar, viewport, ...(colorBar ? [colorBar.element] : []));
         navigation = window.attachmentMarkup.imageNavigation(viewport, image);
       } else frame.replaceChildren(toolbar, image);
       if (sourcePath && !pdf && window.previewReview && (!viewer || viewer.captureView || image.querySelector('.doc-preview-body'))) {
@@ -4331,8 +4655,10 @@
       nav.setAttribute('aria-label', 'Attachment navigation');
       const prev = lightboxButton('image-lightbox-step', 'Previous attachment', CHEVRON_SVG);
       const next = lightboxButton('image-lightbox-step', 'Next attachment', CHEVRON_SVG);
-      prev.setAttribute('aria-keyshortcuts', 'ArrowLeft');
-      next.setAttribute('aria-keyshortcuts', 'ArrowRight');
+      prev.setAttribute('aria-keyshortcuts', 'ArrowLeft <');
+      next.setAttribute('aria-keyshortcuts', 'ArrowRight >');
+      prev.title = 'Previous attachment (← or <)';
+      next.title = 'Next attachment (→ or >)';
       const count = document.createElement('span');
       count.className = 'image-lightbox-count';
       updateNavigation = () => {
@@ -4354,7 +4680,7 @@
         if (closed || currentVisit !== visit) return;
         render(...gallery.preview(item, reply, close));
       };
-      if (!item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
+      if (item.kind === 'chip' || !item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
       else {
         show({ loading: true });
         void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then(show);
@@ -4373,15 +4699,18 @@
         event.preventDefault();
         event.stopPropagation();
         const cancel = box.querySelector('.preview-note-cancel');
+        if (colorBar?.closeWheel()) return;
         if (cancel) cancel.click();
         else close();
       }
-      if (navigable && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
-        && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
-        && !event.target.closest?.('input, select, textarea, audio, video, [contenteditable]')) {
+      const step = (event.key === 'ArrowLeft' && !event.shiftKey) || event.key === '<' ? -1
+        : (event.key === 'ArrowRight' && !event.shiftKey) || event.key === '>' ? 1 : 0;
+      if (navigable && step
+        && !event.altKey && !event.metaKey && !event.ctrlKey
+        && !event.target.closest?.('input, select, textarea, audio, video, [contenteditable], [role="slider"]')) {
         event.preventDefault();
         event.stopPropagation();
-        move(event.key === 'ArrowLeft' ? -1 : 1);
+        move(step);
       }
       if (event.key === 'Tab') {
         const focusable = [...box.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), audio[controls], video[controls], [tabindex="0"]')]
@@ -4392,7 +4721,10 @@
       }
     };
     closeBtn.addEventListener('click', close);
-    box.addEventListener('click', (event) => { if (event.target === box || event.target === frame || event.target === toolbar || event.target === label) close(); });
+    box.addEventListener('click', (event) => {
+      // A click that only dismissed the colour wheel leaves the preview open.
+      if ((event.target === box || event.target === frame || event.target === toolbar || event.target === label) && !colorBar?.dismissedJustNow(event)) close();
+    });
     if (gallery) visitItem();
     else render(src, caption, pdf, attachment, onChipRenamed, extra);
     document.addEventListener('keydown', onKey, true);
@@ -4400,9 +4732,15 @@
     requestAnimationFrame(() => { if (!closed) { box.classList.add('is-open'); closeBtn.focus({ preventScroll: true }); } });
   }
   function openAttachedFileGallery(chip) {
-    const items = [...chip.parentElement.children].filter(item => item._previewAttachment);
+    const userMsg = chip.closest('.msg-user');
+    if (userMsg && transcriptEl.contains(userMsg)) {
+      const file = chip._attachment?.path || '';
+      openTranscriptGallery({ kind: 'chip', chip, file, msg: userMsg });
+      return;
+    }
+    const items = [...chip.parentElement.children].filter(item => item._previewAttachment).map(item => ({ kind: 'chip', chip: item }));
     openLightbox('', '', false, null, null, { gallery: {
-      items, index: items.indexOf(chip), preview: (item, _reply, close) => item._previewAttachment(close),
+      items, index: items.findIndex(item => item.chip === chip), preview: (item, _reply, close) => item.chip._previewAttachment(close),
     } });
   }
   function renderAttachments(dropId) {
@@ -4448,6 +4786,7 @@
     input.addEventListener('blur', () => finish(true));
   }
   const isSvgAttachment = (attachment) => attachment.mime === 'image/svg+xml' || /\.svg$/i.test(attachment.name);
+  const isPngAttachment = (attachment, src = '') => attachment?.mime === 'image/png' || /\.png$/i.test(attachment?.name || '') || /\.png$/i.test(attachment?.path || '') || /^data:image\/png\b/i.test(src);
 
   // A composer chip (with remove) or, without onRemove, a sent bubble's read-only pill.
   function attachmentChip(attachment, onRemove, { passive = false } = {}) {
@@ -5327,6 +5666,19 @@
     }
     label.append(title, caption);
     chip.append(mark, label);
+    // Clicking the name opens the skill's files in Settings.
+    const openSkillFiles = () => {
+      if (settingsModal.el.hidden) openModal(settingsModal);
+      chatSettings.openSkill(name);
+    };
+    label.classList.add('is-viewable');
+    label.tabIndex = 0;
+    label.setAttribute('role', 'button');
+    label.setAttribute('aria-label', `Read the files of skill ${name}`);
+    label.addEventListener('click', openSkillFiles);
+    label.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openSkillFiles(); }
+    });
     if (removable) {
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -5761,6 +6113,14 @@
   // There is no pill state any more, so only the textarea's height follows what is typed.
   const composerEl = document.querySelector('.composer');
   const composerActions = composerEl.querySelector('.composer-actions');
+  const typingAssist = window.mountTypingAssist?.({
+    input: promptInput, composer: composerEl, post: message => vscode.postMessage(message),
+    chat: () => currentChatId,
+    project: () => railProjects.find(project => project.id === railActiveProject),
+    menusOpen: () => islandMenuOpen(mentionMenu) || islandMenuOpen(slashMenu),
+    toast: text => showToast(text),
+  });
+  vscode.postMessage({ type: 'requestTypingPrefs' });
   let savedDraft = null;
   function saveDraft(userInput = false, dropId) {
     if (!currentChatId) return;
@@ -6209,7 +6569,8 @@
     const unscheduling = Boolean(editingQueue?.taskId && editingQueue.scheduleTouched && !scheduleArmed);
     const otherScheduled = hasScheduledPending(unscheduling ? editingQueue?.taskId : '');
     const held = busy || turnQueue.length > 0 || otherScheduled;
-    const hasText = Boolean(promptInput.value.trim() || selectedSkills.length);
+    const hasReviewQuotes = replyQuotes.some((q) => q.kind === 'diff-review' || q.kind === 'comment');
+    const hasText = Boolean(promptInput.value.trim() || selectedSkills.length || hasReviewQuotes);
     const queueing = (!editingQueue && held && !scheduleArmed && hasText)
       || (unscheduling && held);
     // Dictation owns the composer until it ends (the microphone again, or Esc): sending now would send a half-finished draft.
@@ -6246,16 +6607,21 @@
   }
 
   // One status follows the active turn, including work hidden inside folded steps.
-  const pendingEl = document.createElement('div');
-  pendingEl.className = 'msg-pending';
-  pendingEl.setAttribute('role', 'status');
-  pendingEl.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-label">Thinking</span><span class="pending-detail" role="status"></span><span class="pending-time" aria-hidden="true"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span>';
+  function createPendingIndicator() {
+    const el = document.createElement('div');
+    el.className = 'msg-pending';
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-label">Thinking</span><span class="pending-detail" role="status"></span><span class="pending-time" aria-hidden="true"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span>';
+    return el;
+  }
+  const pendingEl = createPendingIndicator();
   const pendingToolIcon = pendingEl.querySelector('.pending-tool-icon');
   const pendingLabel = pendingEl.querySelector('.pending-label');
   const pendingDetail = pendingEl.querySelector('.pending-detail');
   const pendingTime = pendingEl.querySelector('.pending-time');
   const pendingTokens = pendingEl.querySelector('.pending-tokens');
   const pendingProgress = pendingEl.querySelector('.pending-progress');
+  let pendingHoverTool = null;
   const startWaits = { turn: {}, scheduler: {} };
   const startWait = () => startWaits.turn.state || startWaits.scheduler.state;
   // Monetary comparisons live in Settings, including the current chat's estimate.
@@ -6303,8 +6669,13 @@
     const detail = preparing ? [preparing.label, pct !== null ? `${pct}%` : ''].filter(Boolean).join(' ')
       : tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
     if (pendingDetail.textContent !== detail) pendingDetail.textContent = detail;
-    const detailTitle = tool ? tool.command : '';
-    if (pendingDetail.title !== detailTitle) pendingDetail.title = detailTitle;
+    const hoverTool = tool ? activeTool : null;
+    if (pendingHoverTool !== hoverTool) {
+      pendingHoverTool = hoverTool;
+      if (hoverTool) pendingEl.tabIndex = 0;
+      else pendingEl.removeAttribute('tabindex');
+      if (hoverAnchor === pendingEl) closeToolHover();
+    }
     const hasProgress = pct !== null;
     if (pendingProgress.hidden !== !hasProgress) pendingProgress.hidden = !hasProgress;
     if (hasProgress) {
@@ -6326,7 +6697,11 @@
     }
     if (liveThought) { const t = now - liveThought.startedAt >= 1000 ? formatDuration(now - liveThought.startedAt) : ''; if (liveThought.time.textContent !== t) liveThought.time.textContent = t; }
     const clock = (preparing || activeTool || turnStartedAt) && ms >= 1000 ? formatDuration(ms) : '';
-    if (pendingTime.textContent !== clock) pendingTime.textContent = clock; // the pill sits inside the observed transcript: only a real change may mutate it
+    if (pendingTime.textContent !== clock) {
+      pendingTime.textContent = clock; // only a real change may mutate the observed transcript
+      const hoverTime = hoverAnchor === pendingEl && toolHoverHead.querySelector('.th-time');
+      if (hoverTime) hoverTime.textContent = clock;
+    }
   }
   let pendingClockTick = 0;
   function syncPendingClockTick() {
@@ -6369,12 +6744,41 @@
     body.dataset.fadeTop = body.scrollTop > 4 ? '1' : '0';
     body.dataset.fadeBottom = body.scrollHeight - body.scrollTop - body.clientHeight > 6 ? '1' : '0';
   }
-  function startThought() {
-    foldThought({ immediate: effectiveDetailLevel() <= 3 });
-    foldToolSteps();
+  const THOUGHT_COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
+  function makeThoughtCopyButton(getText) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'thought-copy';
+    btn.title = 'Copy thought';
+    btn.setAttribute('aria-label', 'Copy thought');
+    btn.innerHTML = THOUGHT_COPY_ICON;
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const text = String(getText() || '').trim();
+      if (!text) return;
+      navigator.clipboard?.writeText(text).catch(() => {});
+      btn.classList.add('is-copied');
+      setTimeout(() => btn.classList.remove('is-copied'), 1200);
+    });
+    return btn;
+  }
+  function hydrateThoughtBody(fold, body) {
+    if (!fold || !body || typeof fold._rawThought !== 'string') return;
+    const raw = fold._rawThought;
+    delete fold._rawThought;
+    body.replaceChildren(buildMessageBody(raw.trim()));
+    if (fold._truncatedLength > 0) {
+      const note = document.createElement('div');
+      note.className = 'thought-truncated';
+      note.textContent = `Thought shortened when saved (${Number(fold._truncatedLength).toLocaleString()} characters).`;
+      body.append(note);
+    }
+  }
+  function createThoughtFold({ text = '', durationMs = null, startedAt = Date.now(), live = true, restored = false, truncated = 0, interrupted = false } = {}) {
     const fold = document.createElement('details');
-    fold.className = 'thought-fold is-live';
-    fold.open = true;
+    fold.className = `thought-fold${live ? ' is-live' : ''}${restored ? ' is-restored' : ''}`;
+    fold.open = live;
     const summary = document.createElement('summary');
     summary.setAttribute('aria-label', 'Thought process');
     const icon = document.createElement('span');
@@ -6385,21 +6789,46 @@
     label.textContent = 'Thought process';
     const preview = document.createElement('span');
     preview.className = 'thought-preview';
+    if (!live && text) preview.textContent = thoughtPreview(text);
     const time = document.createElement('span');
     time.className = 'thought-time';
-    summary.append(icon, label, preview, time);
+    if (!live && Number.isFinite(durationMs) && durationMs >= 1000) time.textContent = formatDuration(durationMs);
+    else if (!live && interrupted) time.textContent = 'stopped';
+    const state = { fold, body: null, preview, time, text, startedAt, pinned: live };
+    const copyBtn = makeThoughtCopyButton(() => state.text);
+    summary.append(icon, label, preview, copyBtn, time);
     const body = document.createElement('div');
     body.className = 'thought-body';
+    state.body = body;
+    if (live) {
+      if (text.trim()) body.replaceChildren(buildMessageBody(text.trim()));
+    } else if (text.trim()) {
+      // Single cheap text node on restore so Ctrl+F highlights matches immediately with zero Markdown parse cost until opened.
+      fold._rawThought = text;
+      if (truncated > 0) fold._truncatedLength = truncated;
+      body.append(document.createTextNode(text));
+    }
     fold.append(summary, body);
-    const host = turnHost();
-    host.insertBefore(fold, pendingEl.isConnected && pendingEl.parentNode === host ? pendingEl : null);
-    liveThought = { fold, body, preview, time, text: '', startedAt: Date.now(), pinned: true };
-    syncPriorThoughtFolds(host);
     body.addEventListener('scroll', () => {
       if (liveThought && liveThought.body === body) liveThought.pinned = body.scrollHeight - body.scrollTop - body.clientHeight < 8;
       syncThoughtFade(body);
     }, { passive: true });
-    fold.addEventListener('toggle', () => { if (fold.open) requestAnimationFrame(() => syncThoughtFade(body)); });
+    fold.addEventListener('toggle', () => {
+      if (fold.open) {
+        hydrateThoughtBody(fold, body);
+        requestAnimationFrame(() => syncThoughtFade(body));
+      }
+    });
+    return state;
+  }
+  function startThought() {
+    foldThought({ immediate: effectiveDetailLevel() <= 3 });
+    foldToolSteps();
+    const state = createThoughtFold({ live: true, startedAt: Date.now() });
+    const host = turnHost();
+    host.insertBefore(state.fold, pendingEl.isConnected && pendingEl.parentNode === host ? pendingEl : null);
+    liveThought = state;
+    syncPriorThoughtFolds(host);
     syncPending();
   }
   function appendThought(text) {
@@ -6618,7 +7047,7 @@
     play: queueSvg('<path d="m5.5 3.5 7 4.5-7 4.5z"/>'),
     search: queueSvg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
     close: queueSvg('<path d="m4.5 4.5 7 7m0-7-7 7"/>'),
-    combine: queueSvg('<path d="M2 3.5h2.5M2 8h2.5M2 12.5h2.5"/><path d="M4.5 3.5c1.8 0 2.2 1.8 3.5 2.4M4.5 12.5c1.8 0 2.2-1.8 3.5-2.4M4.5 8H8"/><rect x="8.5" y="4.75" width="5.5" height="6.5" rx="1.6"/>'),
+    combine: queueSvg('<rect x="2" y="2" width="8" height="8" rx="2.2"/><rect x="6" y="6" width="8" height="8" rx="2.2"/><path d="M6 8.2A2.2 2.2 0 0 1 8.2 6H10v1.8A2.2 2.2 0 0 1 7.8 10H6z" fill="currentColor" stroke="none" opacity=".5"/>'),
     split: queueSvg('<path d="M2.5 8H6l2-3.5h5.5"/><path d="M6 8l2 3.5h5.5"/><path d="m11.5 2.75 2 1.75-2 1.75"/><path d="m11.5 9.75 2 1.75-2 1.75"/>'),
     sparkle: queueSvg('<path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z"/>'),
   };
@@ -6627,7 +7056,8 @@
   let queueSearchCurrentKey = '';
   function cleanQueueFileName(file) {
     const raw = typeof file === 'string' ? file : (file?.name || file?.path || '');
-    return shownName(raw) || baseName(raw);
+    const base = baseName(raw);
+    return shownName(base) || base;
   }
   function queueEntrySearchMatch(entry, scheduled, query) {
     const re = buildHistoryHighlightRegex(query);
@@ -7701,8 +8131,13 @@
       const textarea = document.createElement('textarea');
       textarea.className = 'qc-textarea';
       textarea.value = group.text || '';
-      textarea.rows = Math.min(12, Math.max(5, (group.text || '').split('\n').length + 1));
+      textarea.rows = Math.min(14, Math.max(5, (group.text || '').split('\n').length + 1));
       textarea.setAttribute('aria-label', `Combined prompt for ${group.title || `group ${groupIndex + 1}`}`);
+      const fitTextarea = () => {
+        if (!textarea.isConnected) return;
+        textarea.style.height = 'auto';
+        textarea.style.height = `${Math.min(320, Math.max(120, textarea.scrollHeight + 2))}px`;
+      };
       const charCount = document.createElement('span');
       charCount.className = 'qc-count';
       const updateChars = () => {
@@ -7713,7 +8148,9 @@
       textarea.addEventListener('input', () => {
         group.text = textarea.value;
         updateChars();
+        fitTextarea();
       });
+      requestAnimationFrame(fitTextarea);
       const compare = document.createElement('div');
       compare.className = 'qc-compare';
       const mergeIcon = document.createElement('span');
@@ -7784,8 +8221,20 @@
         if (src.attachments?.length) {
           const att = document.createElement('span');
           att.className = 'qc-source-files';
-          att.textContent = src.attachments.map((f) => cleanQueueFileName(f)).join(', ');
-          li.append(att);
+          const clipSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.6 4.8 6.4 10a1.7 1.7 0 0 1-2.4-2.4l5.8-5.8a3 3 0 0 1 4.2 4.2L8.2 11.8a4.3 4.3 0 0 1-6.1-6.1l5.2-5.2"/></svg>';
+          for (const f of src.attachments) {
+            const label = cleanQueueFileName(f);
+            if (!label) continue;
+            const pill = document.createElement('span');
+            pill.className = 'qc-source-file-pill';
+            pill.innerHTML = clipSvg;
+            const nameEl = document.createElement('span');
+            nameEl.textContent = label;
+            pill.title = typeof f === 'string' ? f : (f?.path || f?.name || label);
+            pill.append(nameEl);
+            att.append(pill);
+          }
+          if (att.childElementCount) li.append(att);
         }
         srcList.append(li);
       });
@@ -8583,9 +9032,10 @@
     consumeSkillShortcut(true);
     let text = promptInput.value.trim();
     if (editingQueue && !steer) { finishQueueEdit({ schedule: scheduleArmed, submit: true }); return; }
-    if (!text && !selectedSkills.length) return;
+    const hasReviewQuotes = replyQuotes.some((q) => q.kind === 'diff-review' || q.kind === 'comment');
+    if (!text && !selectedSkills.length && !hasReviewQuotes) return;
     if (replyQuotes.length && !/^\/(undo|verify|architect|loop|worktree|remote-control|rc|plan|review|hooks|memory|init|agent|tasks|trust)(\s|$)/i.test(text)) {
-      text = formatQuotedPrompt(replyQuotes, text);
+      text = formatQuotedPrompt(replyQuotes, text || (hasReviewQuotes ? 'Please address the review comments above.' : ''));
       replyQuotes = [];
       renderReplyQuotes();
     }
@@ -9726,47 +10176,103 @@
     return ['', label, false, attachment, null, { ...options, viewer: status, noDownload: true }];
   }
 
+  function collectMessageAttachments(msg, { includeOtherLinks = false } = {}) {
+    if (msg.classList.contains('msg-user')) {
+      return [...msg.querySelectorAll('.msg-attachments .attachment-chip')]
+        .filter(chip => chip._previewAttachment)
+        .map(chip => ({ kind: 'chip', chip, file: chip._attachment?.path || '', msg }));
+    }
+    const body = msg.querySelector('.msg-body');
+    if (!body) return [];
+    const mediaCardsByKey = new Map();
+    for (const mc of body.querySelectorAll('.chat-media-card')) {
+      const k = normImageKey(mc.dataset.path);
+      if (k) mediaCardsByKey.set(k, mc);
+    }
+    const out = [];
+    const seen = new Set();
+    const push = (item) => {
+      const key = normImageKey(item.file);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const mc = item.card || mediaCardsByKey.get(key) || null;
+      out.push(mc ? { kind: 'chat', ...item, card: mc, reply: item.reply || mc._preview, msg } : { kind: 'chat', ...item, msg });
+    };
+    // Match the transcript: explicit images, the image gallery, the media shelf, then other file links.
+    for (const image of body.querySelectorAll('.chat-image-card:not(.is-generating)')) {
+      push({ file: image.dataset.path, ext: image.dataset.ext, label: image.dataset.label, reply: image._preview, fallbackPaths: parseFallbackPaths(image.dataset.fallbackPaths) });
+    }
+    const links = [...body.querySelectorAll('.file-badge:not([data-dir])')].filter(badge => !Number(badge.dataset.line)).map(badge => ({
+      file: badge.dataset.path, ext: badge.dataset.ext,
+      label: badge.querySelector('span')?.textContent?.trim() || baseName(badge.dataset.path),
+      fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths),
+    }));
+    for (const item of links.filter(item => CHAT_IMAGE_EXTS.has(item.ext))) push(item);
+    for (const item of links.filter(item => window.inlineMedia?.kindForExt(item.ext))) push(item);
+    for (const mc of body.querySelectorAll('.chat-media-card')) {
+      push({ file: mc.dataset.path, ext: mc.dataset.ext, label: mc.dataset.label || baseName(mc.dataset.path), reply: mc._preview, card: mc, fallbackPaths: parseFallbackPaths(mc.dataset.fallbackPaths) });
+    }
+    if (includeOtherLinks) {
+      for (const item of links) push(item);
+    }
+    return out;
+  }
+
+  function openTranscriptGallery(origin) {
+    const messages = [...transcriptEl.querySelectorAll('.msg-user, .msg-assistant')];
+    const originKey = origin.file ? normImageKey(origin.file) : '';
+    // Keep non-media file links in a single-message gallery, but don't interleave unrelated code links across multi-message chats.
+    const perMessage = messages.map(msg => ({ msg, items: collectMessageAttachments(msg) }));
+    const otherHasAttachments = perMessage.some(({ msg, items }) => msg !== origin.msg && items.length > 0);
+    const items = [];
+    const seen = new Set();
+    let originInserted = false;
+    const add = (item, inOriginMsg) => {
+      const isOrigin = item.kind === 'chip' && origin.kind === 'chip'
+        ? item.chip === origin.chip
+        : Boolean(originKey && item.file && normImageKey(item.file) === originKey);
+      const key = item.file ? normImageKey(item.file) : '';
+      // If the clicked attachment's path also appeared in an earlier message, place it in the clicked message's slot.
+      if (isOrigin && origin.msg && !inOriginMsg) return;
+      if (isOrigin) {
+        if (originInserted) return;
+        originInserted = true;
+        if (key) seen.add(key);
+        items.push(origin);
+        return;
+      }
+      if (key) {
+        if (seen.has(key)) return;
+        seen.add(key);
+      }
+      items.push(item);
+    };
+    for (const { msg, items: baseItems } of perMessage) {
+      const inOriginMsg = msg === origin.msg;
+      const list = inOriginMsg && !otherHasAttachments && msg.classList.contains('msg-assistant')
+        ? collectMessageAttachments(msg, { includeOtherLinks: true })
+        : baseItems;
+      for (const item of list) add(item, inOriginMsg);
+      if (inOriginMsg && !originInserted) add(origin, true);
+    }
+    if (!originInserted) items.push(origin);
+    const index = Math.max(0, items.indexOf(origin));
+    openLightbox('', '', false, null, null, {
+      gallery: {
+        items,
+        index,
+        preview: (item, reply, close) => (item.kind === 'chip' ? item.chip._previewAttachment(close) : chatAttachmentPreview(item, reply, close)),
+      },
+    });
+  }
+
   function openChatAttachmentGallery(card, reply) {
     const { path: file, ext, label } = card.dataset;
     if (!file) return;
     const originFallbacks = parseFallbackPaths(card.dataset.fallbackPaths);
-    const origin = { file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview, card, fallbackPaths: originFallbacks };
-    const body = card.closest('.msg-assistant')?.querySelector('.msg-body');
-    const items = [];
-    const seen = new Set();
-    const originKey = normImageKey(file);
-    const mediaCardsByKey = new Map();
-    if (body) {
-      for (const mc of body.querySelectorAll('.chat-media-card')) {
-        const k = normImageKey(mc.dataset.path);
-        if (k) mediaCardsByKey.set(k, mc);
-      }
-    }
-    const add = (item) => {
-      const key = normImageKey(item.file);
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      if (key === originKey) { items.push(origin); return; }
-      const mc = item.card || mediaCardsByKey.get(key) || null;
-      items.push(mc ? { ...item, card: mc, reply: item.reply || mc._preview } : item);
-    };
-    if (body) {
-      // Match the transcript: explicit images, the image gallery, the media shelf, then other file links.
-      for (const image of body.querySelectorAll('.chat-image-card')) {
-        add({ file: image.dataset.path, ext: image.dataset.ext, label: image.dataset.label, reply: image._preview, fallbackPaths: parseFallbackPaths(image.dataset.fallbackPaths) });
-      }
-      const links = [...body.querySelectorAll('.file-badge:not([data-dir])')].filter(badge => !Number(badge.dataset.line)).map(badge => ({
-        file: badge.dataset.path, ext: badge.dataset.ext,
-        label: badge.querySelector('span')?.textContent?.trim() || baseName(badge.dataset.path),
-        fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths),
-      }));
-      for (const item of links.filter(item => CHAT_IMAGE_EXTS.has(item.ext))) add(item);
-      for (const item of links.filter(item => window.inlineMedia?.kindForExt(item.ext))) add(item);
-      for (const item of links) add(item);
-    }
-    add(origin);
-    const index = items.indexOf(origin);
-    openLightbox('', '', false, null, null, { gallery: { items, index, preview: chatAttachmentPreview } });
+    const msg = card.closest('.msg-assistant');
+    const origin = { kind: 'chat', file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview, card, fallbackPaths: originFallbacks, msg };
+    openTranscriptGallery(origin);
   }
   transcriptEl.addEventListener('click', (event) => {
     const markBtn = event.target.closest?.('.chat-image-markup');
@@ -10299,7 +10805,7 @@
   // instead of in the transcript. The robot chip counts the ones still working; its sheet
   // shows each one's task, reply and steps, and how long ago it last did anything.
   const AGENT_QUIET_MS = 90000; // a working agent silent this long reads as "quiet", worth a look
-  const AGENT_STATUS = { running: 'Working', background: 'Working in the background', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended with the session' };
+  const AGENT_STATUS = { running: 'Working', background: 'Working in the background', reconnecting: 'Reconnecting', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended with the session' };
   const agentsBtn = document.getElementById('agentsBtn');
   const agentsModal = createModal('agentsModal', 'Agents');
   agentsModal.body.classList.add('agents-body');
@@ -10322,8 +10828,32 @@
   let agentLog = null; // the shown agent's log: { el, bubble, cards }
   let agentsTicker = null;
 
-  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', quiet: 'Quiet', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
+  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', reconnecting: 'Reconnecting', quiet: 'Quiet', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
   const agentWorking = (agent) => agent.status === 'running' || agent.status === 'background';
+  function parseReconnectNotice(text, explicitKind = '') {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const attempt = /^Reconnecting\s*(?:\.{3}|…)?\s*(\d+)\s*\/\s*(\d+)(?:\s*\((.+)\))?\s*$/i.exec(raw);
+    if (attempt) {
+      const reason = attempt[3]?.trim() || '';
+      const short = reason && reason.length <= 40 ? ` (${reason})` : '';
+      return { text: `Reconnecting · Attempt ${attempt[1]} of ${attempt[2]}${short}`, detail: reason, shortDetail: `Attempt ${attempt[1]} of ${attempt[2]}` };
+    }
+    const waiting = /^Reconnecting\s*(?:\.{3}|…)?\s*waiting for network(?:\s*\((.+)\))?\s*$/i.exec(raw);
+    if (waiting) {
+      return { text: 'Reconnecting · Waiting for network', detail: waiting[1]?.trim() || '', shortDetail: 'Waiting for network' };
+    }
+    const claudeRetry = /^Claude Code is retrying(?:\s+in\s+(\d+s))?(?:\s*\((attempt\s+\d+(?:\s+of\s+\d+)?)\))?\.?$/i.exec(raw);
+    if (claudeRetry) {
+      const info = [claudeRetry[2], claudeRetry[1] && `in ${claudeRetry[1]}`].filter(Boolean).join(' · ');
+      return { text: raw, detail: '', shortDetail: info || 'Retrying' };
+    }
+    if (explicitKind === 'reconnecting' || /^(?:Reconnecting|Connection (?:lost|restored))\b|upstream is unavailable\. Retrying/i.test(raw)) {
+      const shortDetail = raw.replace(/^Reconnecting\s*(?:·|\.{3}|…)?\s*/i, '').replace(/\.$/, '').slice(0, 48) || 'Retrying';
+      return { text: raw, detail: '', shortDetail };
+    }
+    return null;
+  }
   function sinceText(ms) {
     const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
     return s < 5 ? 'just now' : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
@@ -10342,6 +10872,14 @@
         short: AGENT_SHORT_STATUS[agent.status] || agent.status,
         ago: agent.lastAt ? sinceText(agent.lastAt) : '',
         text: [AGENT_STATUS[agent.status], agent.lastAt && sinceText(agent.lastAt)].filter(Boolean).join(' · '),
+      };
+    }
+    if (agent.reconnecting) {
+      return {
+        cls: 'is-reconnecting',
+        short: AGENT_SHORT_STATUS.reconnecting,
+        ago: agent.lastAt ? compactSince(agent.lastAt) : '',
+        text: [`Reconnecting · ${agent.reconnecting}`, agent.lastAt && ('last activity ' + sinceText(agent.lastAt))].filter(Boolean).join(' · '),
       };
     }
     const quiet = agent.lastAt && Date.now() - agent.lastAt > AGENT_QUIET_MS;
@@ -10436,6 +10974,12 @@
       if (ev.type === 'tool_start' && ev.toolId && agent.events.some((e) => e.type === 'tool_start' && e.toolId === ev.toolId)) { refreshAgents(); return; }
       if (ev.type === 'tool_end' && ev.toolId && agent.events.some((e) => e.type === 'tool_end' && e.toolId === ev.toolId)) { refreshAgents(); return; }
       if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
+      if (ev.type === 'notice' || ev.type === 'provider_notice') {
+        const retry = parseReconnectNotice(ev.text, ev.kind);
+        if (retry) agent.reconnecting = retry.shortDetail;
+      } else if (['tool_start', 'tool_end', 'thought', 'delta', 'result'].includes(ev.type)) {
+        agent.reconnecting = '';
+      }
       pushAgentEvent(agent, ev);
       if (liveImageGens.has(`subagent:${message.id}`)) {
         noteImageGenPath(`subagent:${message.id}`, ev?.output || ev?.text || ev?.file || '');
@@ -10444,6 +10988,7 @@
       const wasWorking = agentWorking(agent);
       if (at) agent.lastAt = at;
       agent.status = message.launched ? 'background' : message.error ? 'failed' : 'done';
+      if (!message.launched) agent.reconnecting = '';
       if (message.durationMs > 0) agent.durationMs = message.durationMs;
       if (!message.launched) addAgentAnswer(agent, message.output, Boolean(message.error));
       if (!message.launched && wasWorking && !agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
@@ -10458,7 +11003,8 @@
       const settled = { background: 'background', completed: 'done', failed: 'failed', stopped: 'stopped', killed: 'stopped', ended: 'ended' }[message.status];
       if (settled) {
         agent.status = settled;
-        if (at) agent.lastAt = at;
+        if (settled !== 'background') agent.reconnecting = '';
+        if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
       }
       if (settled && settled !== 'background' && wasWorking && !agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
       if (settled && settled !== 'background' && liveImageGens.has(`subagent:${message.id}`)) {
@@ -10719,7 +11265,58 @@
       const steps = shown.events.filter((e) => e.type === 'tool_start').length;
       head.querySelector('.agents-steps').textContent = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
       paintAgentModel(head.querySelector('.agents-model'), shown);
+      syncAgentPending(shown);
     }
+  }
+  function syncAgentPending(agent) {
+    if (!agentLog || !agent || agent.id !== shownAgentId) return;
+    const { turn } = agentLog;
+    if (!agentWorking(agent)) {
+      if (agentLog.pending?.isConnected) agentLog.pending.remove();
+      return;
+    }
+    // Step the pending pill aside while a live reconnecting notice is already the bottom status row (avoids repeating it).
+    const lastContent = agentLog.pending && turn.lastElementChild === agentLog.pending ? agentLog.pending.previousElementSibling : turn.lastElementChild;
+    if (agent.reconnecting && lastContent?.matches('.chat-notice.is-reconnecting')) {
+      if (agentLog.pending?.isConnected) agentLog.pending.remove();
+      return;
+    }
+    const pending = agentLog.pending || (agentLog.pending = createPendingIndicator());
+    pending.dataset.agent = agent.provider || 'claude';
+    const now = Date.now();
+    let activeTool = null;
+    for (const card of turn.querySelectorAll('.tool-card.is-running[data-started-at]')) {
+      const elapsed = now - Number(card.dataset.startedAt);
+      const text = elapsed >= 1000 ? formatDuration(elapsed) : '';
+      const time = card.querySelector('.tool-time');
+      if (time && time.textContent !== text) time.textContent = text;
+      if (!activeTool || Number(card.dataset.startedAt) < Number(activeTool.dataset.startedAt)) activeTool = card;
+    }
+    const reconnecting = Boolean(agent.reconnecting);
+    const tool = !reconnecting && activeTool ? toolInfo.get(activeTool) : null;
+    const kind = reconnecting ? 'reconnecting' : tool?.kind || '';
+    pending.classList.toggle('is-tool', Boolean(tool || reconnecting));
+    pending.classList.toggle('is-reconnecting', reconnecting);
+    const icon = pending.querySelector('.pending-tool-icon');
+    if (icon.dataset.kind !== kind) {
+      icon.dataset.kind = kind;
+      icon.innerHTML = reconnecting ? RETRY_SVG : kind ? TOOL_ICONS[kind] || TOOL_ICONS.other : '';
+      icon.hidden = !kind;
+    }
+    const label = reconnecting ? 'Reconnecting'
+      : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : 'Thinking';
+    const labelEl = pending.querySelector('.pending-label');
+    if (labelEl.textContent !== label) labelEl.textContent = label;
+    const detail = reconnecting ? agent.reconnecting
+      : tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
+    const detailEl = pending.querySelector('.pending-detail');
+    if (detailEl.textContent !== detail) detailEl.textContent = detail;
+    const started = tool ? Number(activeTool.dataset.startedAt) : (agent.launchedAt || agent.lastAt || now);
+    const ms = Math.max(0, now - started);
+    const clock = ms >= 1000 ? formatDuration(ms) : '';
+    const timeEl = pending.querySelector('.pending-time');
+    if (timeEl.textContent !== clock) timeEl.textContent = clock;
+    if (pending.parentNode !== turn || turn.lastElementChild !== pending) turn.appendChild(pending);
   }
   function paintAgentModel(el, agent) {
     const label = agentModelLabel(agent);
@@ -10769,13 +11366,15 @@
     const syncScroll = () => agentsModal.el.classList.toggle('is-scrolled', log.scrollTop > 4 || agentTabs.scrollTop > 4);
     log.addEventListener('scroll', syncScroll, { passive: true });
     agentPane.append(detailHead, log);
-    agentLog = { el: log, turn, bubble: null, cards: new Map(), task: null };
+    agentLog = { el: log, turn, bubble: null, cards: new Map(), task: null, pending: null };
     for (const event of agent.events) renderAgentEvent(event, false);
     if (!agentWorking(agent)) {
       foldSteps(turn);
       if (agent.durationMs > 0 && !turn.querySelector(':scope > .work-summary')) {
         turn.prepend(workSummary(`Worked for ${formatDuration(agent.durationMs)}`));
       }
+    } else {
+      syncAgentPending(agent);
     }
     syncStepLines(turn);
     syncPriorThoughtFolds(turn);
@@ -10877,7 +11476,8 @@
       }
     } else if (event.type === 'delta' && event.text) {
       // Text blocks in a row read as one reply; a step in between starts a new one.
-      if (!agentLog.bubble || turn.lastElementChild !== agentLog.bubble) {
+      const prevEl = turn.lastElementChild === agentLog.pending ? agentLog.pending.previousElementSibling : turn.lastElementChild;
+      if (!agentLog.bubble || prevEl !== agentLog.bubble) {
         foldSteps(turn);
         agentLog.bubble = document.createElement('div');
         agentLog.bubble.className = 'msg msg-assistant';
@@ -10890,8 +11490,14 @@
       const body = bubble.querySelector('.msg-body');
       body.textContent = '';
       body.appendChild(buildMessageBody(bubble.dataset.raw));
+    } else if (event.type === 'provider_notice' && event.text) {
+      appendNotice(event.text, event, { kind: event.kind, target: turn });
     } else if (event.type === 'notice' && event.text) {
-      appendNotice(event.text, null, { target: turn });
+      appendNotice(event.text, null, { kind: event.kind, detail: event.detail, target: turn });
+    } else if (event.type === 'context_reset') {
+      appendContextReset(event, { target: turn });
+    } else if (event.type === 'upstream_error') {
+      appendUpstreamErrorCard({ agent: event.agent, detail: event.detail || '', kind: event.kind, account: event.account, url: event.url, target: turn });
     } else if (event.type === 'thought' && event.text) {
       const fold = document.createElement('details');
       fold.className = 'thought-fold';
@@ -10927,7 +11533,11 @@
       finishToolCard(agentLog.cards.get(event.toolId), event);
       if (follow) syncStepLines(turn);
     }
-    if (follow && pinned) log.scrollTop = log.scrollHeight;
+    if (follow) {
+      const shown = subagents.get(shownAgentId);
+      if (shown) syncAgentPending(shown);
+      if (pinned) log.scrollTop = log.scrollHeight;
+    }
   }
 
   agentsBtn.addEventListener('click', () => {
@@ -11310,7 +11920,86 @@
 
   // Undo turn: the last reply gets one more action when its turn changed files (lib/turn-undo.js; /undo does the same).
   const UNDO_ICON = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3 2.75v2.5h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  function dropUndo() { transcriptEl.querySelectorAll('.undo-action').forEach((el) => el.remove()); }
+  function syncDiffReviewMarkers() {
+    if (!transcriptEl) return;
+    for (const card of transcriptEl.querySelectorAll('.turn-hunk-card[data-hunk-key]')) {
+      const hk = card.dataset.hunkKey;
+      const matching = replyQuotes.filter((q) => q.kind === 'diff-review' && q.reviewMeta?.hunkKey === hk && !q.reviewMeta?.stale);
+      for (const row of card.querySelectorAll('.turn-hunk-line')) {
+        const idx = Number(row.dataset.rowIndex);
+        const marked = matching.some((q) => Number.isFinite(q.reviewMeta.startIdx) && idx >= q.reviewMeta.startIdx && idx <= q.reviewMeta.endIdx);
+        row.classList.toggle('has-review-comment', marked);
+      }
+    }
+  }
+  function markDiffReviewsStale({ path: filePath = '', validHunkKeys = null } = {}) {
+    let changed = false;
+    for (const q of replyQuotes) {
+      if (q.kind !== 'diff-review' || !q.reviewMeta || q.reviewMeta.stale) continue;
+      if (filePath && q.reviewMeta.path !== filePath) continue;
+      if (validHunkKeys && q.reviewMeta.hunkKey && validHunkKeys.has(q.reviewMeta.hunkKey)) continue;
+      q.reviewMeta.stale = true;
+      if (!q.text.includes('reverted or changed after this comment')) {
+        const lines = q.text.split('\n');
+        lines.splice(Math.min(2, lines.length), 0, '(These lines were reverted or changed after this comment was written.)');
+        q.text = lines.join('\n');
+      }
+      changed = true;
+    }
+    if (changed) renderReplyQuotes();
+  }
+  function safeBacktickFence(text) {
+    let maxRun = 2;
+    for (const m of String(text || '').matchAll(/`+/g)) if (m[0].length > maxRun) maxRun = m[0].length;
+    return '`'.repeat(maxRun + 1);
+  }
+  function formatDiffReviewPayload({ path: filePath, oldStart, oldEnd, newStart, newEnd, lines, note, side = 'new' }) {
+    const safePath = String(filePath || 'file').replace(/[\r\n\]]+/g, '').trim() || 'file';
+    const span = (a, b) => (a && b && a !== b ? `L${a}\u2013${b}` : a ? `L${a}` : '');
+    const spanLabel = side === 'old'
+      ? `old ${span(oldStart, oldEnd) || 'diff'} (removed)`
+      : span(newStart, newEnd) || (oldStart ? `old ${span(oldStart, oldEnd)}` : 'diff');
+    const source = `Diff review · ${safePath}:${spanLabel}`;
+    const rawLines = Array.isArray(lines) ? lines : String(lines || '').split(/\r?\n/);
+    const clipped = rawLines.length > 32
+      ? [...rawLines.slice(0, 20), `// … ${rawLines.length - 30} lines omitted …`, ...rawLines.slice(-10)]
+      : rawLines;
+    let snippet = clipped.join('\n');
+    if (snippet.length > 1800) snippet = `${snippet.slice(0, 1790).trimEnd()}\n// … truncated …`;
+    const fence = safeBacktickFence(snippet);
+    const cleanNote = String(note || '').trim();
+    const parts = [`Review comment on \`${safePath}\` (${spanLabel}):`];
+    if (cleanNote) parts.push(`Note: ${cleanNote}`);
+    if (snippet.trim()) parts.push(`${fence}diff\n${snippet}\n${fence}`);
+    return { source, text: parts.join('\n'), spanLabel, path: safePath };
+  }
+  function computeHunkRows(hunk) {
+    if (Array.isArray(hunk.rows) && hunk.rows.length) {
+      return hunk.rows.map((r) => {
+        const sign = r.sign || ' ';
+        const kind = r.kind || (sign === '+' ? 'add' : sign === '-' ? 'del' : sign === '\\' ? 'meta' : 'ctx');
+        const text = typeof r.text === 'string' ? r.text : '';
+        const raw = typeof r.raw === 'string' ? r.raw : (sign === '\\' ? text : `${sign}${text}`);
+        return { kind, oldLine: r.oldLine ?? null, newLine: r.newLine ?? null, sign, text, raw };
+      });
+    }
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(hunk.header || '');
+    let oldLine = Number(hunk.oldStart) || (m ? Number(m[1]) : 1);
+    let newLine = Number(hunk.newStart) || (m ? Number(m[2]) : 1);
+    const rows = [];
+    for (const raw of hunk.lines || []) {
+      if (raw.startsWith('+')) rows.push({ kind: 'add', oldLine: null, newLine: newLine++, sign: '+', text: raw.slice(1), raw });
+      else if (raw.startsWith('-')) rows.push({ kind: 'del', oldLine: oldLine++, newLine: null, sign: '-', text: raw.slice(1), raw });
+      else if (raw.startsWith('\\')) rows.push({ kind: 'meta', oldLine: null, newLine: null, sign: '\\', text: raw.slice(1), raw });
+      else rows.push({ kind: 'ctx', oldLine: oldLine++, newLine: newLine++, sign: ' ', text: raw.startsWith(' ') ? raw.slice(1) : raw, raw });
+    }
+    return rows;
+  }
+
+  function dropUndo() {
+    transcriptEl.querySelectorAll('.undo-action').forEach((el) => el.remove());
+    markDiffReviewsStale();
+  }
   function offerUndo(count, diff) {
     dropUndo();
     const turn = count ? transcriptEl.lastElementChild : null; // the latest turn only, even when it ended in tools with no reply text
@@ -11387,24 +12076,34 @@
     return box;
   }
 
-  function renderTurnFileHunks({ fileIndex, hunks, error }) {
+  function renderTurnFileHunks({ fileIndex, turnId = '', path: filePath = '', hunks, error }) {
     const diffBoxes = [...transcriptEl.querySelectorAll('.turn-diff')];
     const box = diffBoxes.pop();
     const drawer = box?.querySelector(`.turn-hunks-drawer[data-file-index="${fileIndex}"]`);
     if (!drawer) return;
+    const resolvedPath = filePath || drawer.closest('.turn-diff-entry')?.querySelector('.turn-diff-name')?.textContent?.trim() || 'file';
+    drawer.dataset.filePath = resolvedPath;
     drawer.dataset.loaded = '1';
     drawer.replaceChildren();
     if (error) {
+      markDiffReviewsStale({ path: resolvedPath, validHunkKeys: new Set() });
       drawer.append(Object.assign(document.createElement('div'), { className: 'turn-hunk-empty', textContent: error }));
       return;
     }
     if (!Array.isArray(hunks) || !hunks.length) {
+      markDiffReviewsStale({ path: resolvedPath, validHunkKeys: new Set() });
       drawer.append(Object.assign(document.createElement('div'), { className: 'turn-hunk-empty', textContent: 'No remaining hunks.' }));
       return;
     }
+    const validKeys = new Set(hunks.map((h) => h.hunkKey).filter(Boolean));
+    markDiffReviewsStale({ path: resolvedPath, validHunkKeys: validKeys });
+
     for (const hunk of hunks) {
+      const rows = computeHunkRows(hunk);
+      const hunkKey = hunk.hunkKey || `${resolvedPath}#${hunk.oldStart || 1},${hunk.oldLines || 0}:${hunk.newStart || 1},${hunk.newLines || 0}`;
       const card = document.createElement('div');
       card.className = 'turn-hunk-card';
+      card.dataset.hunkKey = hunkKey;
       const top = document.createElement('div');
       top.className = 'turn-hunk-head';
       const title = Object.assign(document.createElement('span'), { className: 'turn-hunk-range', textContent: hunk.header || `Hunk ${hunk.index + 1}` });
@@ -11424,17 +12123,208 @@
       });
       actions.append(keepBtn, revertBtn);
       top.append(title, actions);
+
       const code = document.createElement('div');
       code.className = 'turn-hunk-code';
-      for (const line of (hunk.lines || []).slice(0, 60)) {
-        const el = document.createElement('div');
-        el.className = `turn-hunk-line${line.startsWith('+') ? ' is-add' : line.startsWith('-') ? ' is-del' : ''}`;
-        el.textContent = line;
-        code.append(el);
+      let anchorIdx = null;
+      let rangeStart = null;
+      let rangeEnd = null;
+      let commentBox = null;
+      const rowEls = [];
+
+      const closeCommentBox = (restoreFocus = false) => {
+        if (commentBox) { commentBox.remove(); commentBox = null; }
+        for (const el of rowEls) el.classList.remove('is-selected');
+        const focusIdx = anchorIdx;
+        anchorIdx = null; rangeStart = null; rangeEnd = null;
+        if (restoreFocus && focusIdx != null && rowEls[focusIdx]) {
+          rowEls[focusIdx].querySelector('.turn-hunk-gutter')?.focus();
+        }
+      };
+
+      const selectionInfo = (start, end) => {
+        const picked = rows.slice(start, end + 1);
+        const newNums = picked.map((r) => r.newLine).filter((n) => typeof n === 'number');
+        const oldNums = picked.map((r) => r.oldLine).filter((n) => typeof n === 'number');
+        const side = newNums.length ? 'new' : 'old';
+        return {
+          picked,
+          side,
+          newStart: newNums.length ? newNums[0] : null,
+          newEnd: newNums.length ? newNums[newNums.length - 1] : null,
+          oldStart: oldNums.length ? oldNums[0] : null,
+          oldEnd: oldNums.length ? oldNums[oldNums.length - 1] : null,
+        };
+      };
+
+      const openSelection = (start, end, { focusInput = true } = {}) => {
+        rangeStart = Math.min(start, end);
+        rangeEnd = Math.max(start, end);
+        for (let i = 0; i < rowEls.length; i++) {
+          rowEls[i].classList.toggle('is-selected', i >= rangeStart && i <= rangeEnd);
+        }
+        const info = selectionInfo(rangeStart, rangeEnd);
+        const previewPayload = formatDiffReviewPayload({
+          path: resolvedPath,
+          oldStart: info.oldStart,
+          oldEnd: info.oldEnd,
+          newStart: info.newStart,
+          newEnd: info.newEnd,
+          lines: info.picked.map((r) => r.raw),
+          note: '',
+          side: info.side,
+        });
+        const existingText = commentBox?.querySelector('.turn-hunk-comment-input')?.value || '';
+        if (commentBox) commentBox.remove();
+        commentBox = document.createElement('div');
+        commentBox.className = 'turn-hunk-comment-box';
+        const head = document.createElement('div');
+        head.className = 'turn-hunk-comment-head';
+        const loc = Object.assign(document.createElement('span'), {
+          className: 'turn-hunk-comment-loc',
+          textContent: `${baseName(resolvedPath)} · ${previewPayload.spanLabel}`,
+          title: `${resolvedPath}:${previewPayload.spanLabel}`,
+        });
+        const hint = Object.assign(document.createElement('span'), {
+          className: 'turn-hunk-comment-hint',
+          textContent: 'Enter to attach · Shift+click range',
+        });
+        head.append(loc, hint);
+        const input = document.createElement('textarea');
+        input.className = 'turn-hunk-comment-input';
+        input.rows = 2;
+        input.placeholder = 'Write a review comment for these lines\u2026';
+        input.value = existingText;
+        input.setAttribute('aria-label', `Review comment for ${baseName(resolvedPath)} ${previewPayload.spanLabel}`);
+        const btnRow = document.createElement('div');
+        btnRow.className = 'turn-hunk-comment-actions';
+        const cancelBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'turn-hunk-comment-btn', textContent: 'Cancel' });
+        const attachBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'turn-hunk-comment-btn is-primary', textContent: 'Attach comment' });
+        const commit = () => {
+          const note = input.value.trim();
+          if (!note) { input.focus(); return; }
+          const payload = formatDiffReviewPayload({
+            path: resolvedPath,
+            oldStart: info.oldStart,
+            oldEnd: info.oldEnd,
+            newStart: info.newStart,
+            newEnd: info.newEnd,
+            lines: info.picked.map((r) => r.raw),
+            note,
+            side: info.side,
+          });
+          addReplyQuote(payload.text, payload.source, {
+            kind: 'diff-review',
+            path: resolvedPath,
+            focusComposer: false,
+            reviewMeta: {
+              path: resolvedPath,
+              turnId,
+              hunkKey,
+              oldStart: info.oldStart,
+              oldEnd: info.oldEnd,
+              newStart: info.newStart,
+              newEnd: info.newEnd,
+              startIdx: rangeStart,
+              endIdx: rangeEnd,
+              note,
+              stale: false,
+            },
+          });
+          closeCommentBox(true);
+          syncDiffReviewMarkers();
+        };
+        attachBtn.disabled = !input.value.trim();
+        input.addEventListener('input', () => { attachBtn.disabled = !input.value.trim(); });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeCommentBox(true); }
+          else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); commit(); }
+        });
+        cancelBtn.addEventListener('click', () => closeCommentBox(true));
+        attachBtn.addEventListener('click', commit);
+        btnRow.append(cancelBtn, attachBtn);
+        commentBox.append(head, input, btnRow);
+        rowEls[rangeEnd]?.after(commentBox);
+        if (focusInput) input.focus();
+      };
+
+      const renderRowRange = (from, to) => {
+        for (let i = from; i < to; i++) {
+          const r = rows[i];
+          const el = document.createElement('div');
+          el.className = `turn-hunk-line${r.kind === 'add' ? ' is-add' : r.kind === 'del' ? ' is-del' : ''}`;
+          el.dataset.rowIndex = String(i);
+          if (r.newLine != null) el.dataset.newLine = String(r.newLine);
+          if (r.oldLine != null) el.dataset.oldLine = String(r.oldLine);
+          const gutter = document.createElement('button');
+          gutter.type = 'button';
+          gutter.className = 'turn-hunk-gutter';
+          const lnText = r.newLine != null ? String(r.newLine) : r.oldLine != null ? String(r.oldLine) : '';
+          gutter.setAttribute('aria-label', `Comment on ${r.kind === 'del' ? 'removed ' : ''}line ${lnText || i + 1}`);
+          gutter.title = 'Click to comment on this line (Shift+click for a range)';
+          const plus = Object.assign(document.createElement('span'), { className: 'turn-hunk-plus', textContent: '+' });
+          plus.setAttribute('aria-hidden', 'true');
+          const ln = Object.assign(document.createElement('span'), { className: 'turn-hunk-ln', textContent: lnText });
+          gutter.append(plus, ln);
+          gutter.addEventListener('click', (e) => {
+            if (e.shiftKey && anchorIdx != null) {
+              openSelection(anchorIdx, i);
+            } else if (commentBox && rangeStart === i && rangeEnd === i) {
+              closeCommentBox(false);
+            } else {
+              anchorIdx = i;
+              openSelection(i, i);
+            }
+          });
+          gutter.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              const next = i + (e.key === 'ArrowDown' ? 1 : -1);
+              if (next >= 0 && next < rowEls.length) {
+                e.preventDefault();
+                if (e.shiftKey) {
+                  if (anchorIdx == null) anchorIdx = i;
+                  openSelection(anchorIdx, next, { focusInput: false });
+                }
+                rowEls[next].querySelector('.turn-hunk-gutter')?.focus();
+              }
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              if (anchorIdx == null || rangeStart == null) anchorIdx = i;
+              openSelection(anchorIdx, i, { focusInput: true });
+            } else if (e.key === 'Escape' && commentBox) {
+              e.preventDefault();
+              closeCommentBox(true);
+            }
+          });
+          const sign = Object.assign(document.createElement('span'), { className: 'turn-hunk-sign', textContent: r.sign });
+          sign.setAttribute('aria-hidden', 'true');
+          const textEl = Object.assign(document.createElement('span'), { className: 'turn-hunk-text', textContent: r.text });
+          el.append(gutter, sign, textEl);
+          rowEls[i] = el;
+          code.append(el);
+        }
+      };
+
+      const INITIAL_LIMIT = 60;
+      const initialCount = Math.min(rows.length, INITIAL_LIMIT);
+      renderRowRange(0, initialCount);
+      if (rows.length > INITIAL_LIMIT) {
+        const moreBtn = Object.assign(document.createElement('button'), {
+          type: 'button',
+          className: 'turn-hunk-more',
+          textContent: `Show all ${rows.length} lines (${rows.length - INITIAL_LIMIT} more)`,
+        });
+        moreBtn.addEventListener('click', () => {
+          moreBtn.remove();
+          renderRowRange(initialCount, rows.length);
+          syncDiffReviewMarkers();
+        });
+        code.append(moreBtn);
       }
       card.append(top, code);
       drawer.append(card);
     }
+    syncDiffReviewMarkers();
     scrollTranscriptToEnd();
   }
 
@@ -11864,6 +12754,18 @@
     return next;
   }
 
+  // A reply that starts after its turn was already closed out (the turn's own steps and answer then land loose in the
+  // transcript) still gets its name at the head of that turn, under the prompt, never between the steps and the answer.
+  function placeRoleOnClosedTurn(model, label, roleName) {
+    if (restoringHistory || isCompacting) return false;
+    const turn = [...transcriptEl.children].findLast((el) => el.classList.contains('turn'));
+    const anchor = turn?.querySelector(':scope > .msg-group-user');
+    if (!anchor || turn.querySelector(':scope > .msg-role') || (turn.dataset.agent && turn.dataset.agent !== model)) return false;
+    turn.dataset.agent ||= model;
+    anchor.after(buildRoleLabel(model, label, roleName));
+    return true;
+  }
+
   function appendAssistantDelta(textChunk, model, label = null, roleName = null) {
     if (!textChunk) return;
     if (textChunk.trim()) settleTransientMarkers(restoringHistory ? currentTurnEl : null);
@@ -11884,7 +12786,7 @@
       currentAssistantBubble.dataset.raw = '';
       if (model && !continued) {
         if (currentTurnEl?.isConnected) ensureTurnRole(model, label, roleName);
-        else currentAssistantBubble.appendChild(buildRoleLabel(model, label, roleName));
+        else if (!placeRoleOnClosedTurn(model, label, roleName)) currentAssistantBubble.appendChild(buildRoleLabel(model, label, roleName));
       }
       const body = document.createElement('div');
       body.className = 'msg-body';
@@ -12067,6 +12969,7 @@
     const owners = scope._previewOwners || (scope._previewOwners = new Map());
     for (const key of keys) {
       const owner = owners.get(key);
+      if (key.startsWith('h:') && owner?._preview?.hash && `h:${owner._preview.hash}` !== key) continue;
       if (owner && owner !== card && owner.isConnected) return true;
     }
     for (const key of keys) owners.set(key, card);
@@ -12164,15 +13067,18 @@
       if (stage) {
         const img = document.createElement('img');
         img.className = card.dataset.revealFromGen === '1' ? 'chat-image-reveal' : 'chat-image-fade';
-        img.src = reply.uri;
+        setPreviewImageSource(img, reply);
         img.alt = card.dataset.label || reply.name || baseName(file);
         img.draggable = false;
         await decodePreviewImage(img);
         if (!card.isConnected) return;
-        setChatImageSize(card, img.naturalWidth, img.naturalHeight);
-        if (img.naturalWidth && !reply.width) {
-          reply.width = img.naturalWidth;
-          reply.height = img.naturalHeight;
+        if (img.src !== reply.uri) img.src = reply.uri; // an SVG edit may land while the first image is decoding
+        else {
+          setChatImageSize(card, img.naturalWidth, img.naturalHeight);
+          if (img.naturalWidth && !reply.width) {
+            reply.width = img.naturalWidth;
+            reply.height = img.naturalHeight;
+          }
         }
         stage.replaceChildren(img);
       }
@@ -12379,7 +13285,7 @@
       const canvas = stage.querySelector('.chat-image-gen-canvas');
       const img = document.createElement('img');
       img.className = 'chat-image-reveal';
-      img.src = uri;
+      setPreviewImageSource(img, preview || { uri });
       img.alt = shown;
       img.draggable = false;
       if (canvas) {
@@ -13134,7 +14040,7 @@
           };
           for (let i = 0; i < lastThoughtIdx; i++) {
             const el = span[i];
-            if (el === pendingEl) continue;
+            if (el.classList.contains('msg-pending')) continue;
             if (el.matches(PRIOR_STEP) && !el.matches('.is-running, .is-live') && !waiting.has(el)) {
               run.push(el);
             } else {
@@ -13152,7 +14058,7 @@
     dropStepStrips(host);
     const steps = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
-      if (el === pendingEl) continue;
+      if (el.classList.contains('msg-pending')) continue;
       if (!el.matches(TOOL_STEP) || el.matches('.is-running')) break;
       steps.unshift(el);
     }
@@ -13165,7 +14071,7 @@
     dropStepStrips(host);
     const steps = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
-      if (el === pendingEl) continue;
+      if (el.classList.contains('msg-pending')) continue;
       if (!el.matches(STEP) || el.matches('.is-running, .is-live')) break;
       steps.unshift(el);
     }
@@ -13203,6 +14109,7 @@
           if (body) body.style.maxHeight = '';
         }
       }
+      if (slice.length === 1 && slice[0].matches('.thought-fold')) return; // one lone thought needs no redundant "1 step" wrapper
       const total = slice.reduce((sum, el) => sum + stepCountOf(el), 0);
       host.insertBefore(workSummary(`${total} step${total === 1 ? '' : 's'}`, slice, { count: total }), beforeNode);
     };
@@ -13384,12 +14291,28 @@
   const previewWaiting = new Map(); // requestId -> callbacks
   let previewSeq = 0;
   const baseName = (file) => String(file).split(/[\\/]/).pop();
+  function setPreviewImageSource(image, reply) {
+    if (reply.mime === 'image/svg+xml' && reply.path) image.dataset.svgPreviewPath = reply.path;
+    image.src = reply.uri;
+  }
+  function refreshSvgPreview({ path, uri, hash, size, width, height }) {
+    const update = { path, uri, hash, size, width, height };
+    for (const reply of previewCache.values()) if (reply.path === path) Object.assign(reply, update);
+    for (const card of transcriptEl.querySelectorAll('.chat-image-card[data-ext="svg"]')) {
+      if (card._preview?.path === path) Object.assign(card._preview, update);
+    }
+    for (const img of document.querySelectorAll('img[data-svg-preview-path]')) {
+      if (img.dataset.svgPreviewPath === path && img.src !== uri) img.src = uri;
+    }
+    window.dispatchEvent(new CustomEvent('clanker-svg-preview', { detail: update }));
+  }
   function loadPreview(file, opts = false) {
     const officeLayout = typeof opts === 'object' ? Boolean(opts?.officeLayout) : Boolean(opts);
     const transcodeAudio = typeof opts === 'object' ? Boolean(opts?.transcodeAudio) : false;
     const fallbackPaths = typeof opts === 'object' && Array.isArray(opts?.fallbackPaths) ? opts.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
     if (!officeLayout && !transcodeAudio && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
     return new Promise((resolve) => {
+      const chatId = currentChatId;
       const requestId = `peek-${++previewSeq}`;
       const onImageSize = opts?.onImageSize;
       // A video the editor cannot play is converted on the host first (WebM/MKV re-encode): give it time.
@@ -13399,7 +14322,10 @@
         onImageSize,
         finish(reply) {
           clearTimeout(timer);
-          if (!reply.error && !officeLayout) { previewCache.set(file, reply); if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value); }
+          if (!reply.error && !officeLayout && (reply.mime !== 'image/svg+xml' || chatId === currentChatId)) {
+            previewCache.set(file, reply);
+            if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value);
+          }
           resolve(reply);
         },
       });
@@ -13838,6 +14764,7 @@
   // pictures and players, so a run of steps can be read one after another without a click. Once one card has been shown,
   // moving to the next row shows it after a short beat instead of the full wait.
   const HOVER_WAIT = 1000, HOVER_WARM_WAIT = 180, HOVER_WARM_MS = 1200, HOVER_LEAVE_MS = 160;
+  const TOOL_HOVER_ANCHOR = '.tool-card > summary, #transcript .msg-pending.is-tool';
   const toolHover = document.createElement('div');
   toolHover.id = 'tool-hover-card';
   toolHover.className = 'tool-hover';
@@ -13875,8 +14802,11 @@
     const running = card.classList.contains('is-running');
     const status = card.classList.contains('is-error') ? tvChip('Failed', 'is-error') : card.classList.contains('is-cancelled') ? tvChip('Interrupted') : running ? tvChip('Running…', 'is-running') : null;
     const note = card.querySelector('.tool-meta')?.textContent || '';
-    const time = card.querySelector('.tool-time')?.textContent || '';
-    top.append(tvEl('span', 'th-spacer'), ...(status ? [status] : []), ...[note, time].filter(Boolean).map((text) => tvEl('span', 'th-meta', text)));
+    const time = (hoverAnchor === pendingEl ? pendingTime : card.querySelector('.tool-time'))?.textContent;
+    top.append(tvEl('span', 'th-spacer'));
+    if (status) top.append(status);
+    if (note) top.append(tvEl('span', 'th-meta', note));
+    if (time) top.append(tvEl('span', 'th-meta th-time', time));
     frag.append(top);
     const label = card.querySelector('.tool-label');
     if (label?.textContent && info.kind !== 'todo' && (info.kind !== 'shell' || card.classList.contains('has-summary'))) {
@@ -13946,14 +14876,17 @@
     const rect = hoverAnchor.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > innerHeight) { closeToolHover(); return; }
     const gap = 6, edge = 8;
-    const width = Math.min(720, innerWidth - edge * 2);
+    const onPending = hoverAnchor === pendingEl;
+    const right = onPending ? transcriptEl.getBoundingClientRect().right : innerWidth;
+    const bottom = onPending ? composerEl.parentElement.getBoundingClientRect().top : innerHeight;
+    const width = Math.min(720, right - edge * 2);
     toolHover.style.width = `${width}px`;
-    toolHover.style.left = `${Math.max(edge, Math.min(rect.left + 24, innerWidth - width - edge))}px`;
+    toolHover.style.left = `${Math.max(edge, Math.min(rect.left + 24, right - width - edge))}px`;
     toolHover.style.maxHeight = '';
-    const room = { below: innerHeight - rect.bottom - gap - edge, above: rect.top - gap - edge };
+    const room = { below: bottom - rect.bottom - gap - edge, above: rect.top - gap - edge };
     const height = toolHover.offsetHeight;
     let top;
-    if (height <= room.below) top = rect.bottom + gap;
+    if (height <= room.below && (!onPending || height > room.above)) top = rect.bottom + gap;
     else if (height <= room.above) top = rect.top - gap - height;
     else if (room.below >= room.above) { toolHover.style.maxHeight = `${room.below}px`; top = rect.bottom + gap; }
     else { toolHover.style.maxHeight = `${room.above}px`; top = rect.top - gap - toolHover.offsetHeight; }
@@ -13962,9 +14895,10 @@
   }
 
   function showToolHover(card, anchor) {
-    if (!card.isConnected || !anchor.isConnected || card.open) return;
+    if (!card?.isConnected || !anchor.isConnected || (anchor === pendingEl ? card !== pendingHoverTool : card.open)) return;
     const wasShown = !toolHover.hidden;
     hoverCard = card; hoverAnchor = anchor;
+    toolHover.classList.toggle('is-pending-preview', anchor === pendingEl);
     if (!drawToolHover()) { closeToolHover(); return; }
     placeToolHover();
     toolHover.classList.toggle('is-switching', wasShown);
@@ -13984,24 +14918,30 @@
   // Clicking still opens the step under the pointer; the wheel scrolls the card while the pointer is over it.
   document.addEventListener('pointerover', (event) => {
     if (event.pointerType === 'touch' || event.buttons) return;
-    const summary = event.target instanceof Element ? event.target.closest('.tool-card > summary') : null;
-    if (!summary) return;
-    const card = summary.parentElement;
-    if (card.open || card.closest('.image-lightbox')) return;
+    const anchor = event.target instanceof Element ? event.target.closest(TOOL_HOVER_ANCHOR) : null;
+    if (!anchor) return;
+    const card = anchor === pendingEl ? pendingHoverTool : anchor.parentElement;
+    if (!card || (anchor !== pendingEl && (card.open || card.closest('.image-lightbox')))) return;
     clearTimeout(hoverLeaveTimer);
-    if (card === hoverCard) return;
+    if (card === hoverCard && anchor === hoverAnchor) return;
     // The native tooltip would sit on top of this card.
-    card.removeAttribute('title'); summary.querySelector('.tool-label')?.removeAttribute('title');
+    card.removeAttribute('title'); anchor.querySelector('.tool-label')?.removeAttribute('title');
     clearTimeout(hoverTimer);
     const warm = !toolHover.hidden || performance.now() - hoverClosedAt < HOVER_WARM_MS;
-    hoverTimer = setTimeout(() => showToolHover(card, summary), warm ? HOVER_WARM_WAIT : HOVER_WAIT);
+    hoverTimer = setTimeout(() => showToolHover(card, anchor), warm ? HOVER_WARM_WAIT : HOVER_WAIT);
   });
   document.addEventListener('pointerout', (event) => {
-    const summary = event.target instanceof Element ? event.target.closest('.tool-card > summary') : null;
-    if (!summary || summary.contains(event.relatedTarget)) return;
+    const anchor = event.target instanceof Element ? event.target.closest(TOOL_HOVER_ANCHOR) : null;
+    if (!anchor || anchor.contains(event.relatedTarget)) return;
     clearTimeout(hoverTimer);
-    if (hoverAnchor === summary) hoverLeaveTimer = setTimeout(closeToolHover, HOVER_LEAVE_MS);
+    if (hoverAnchor === anchor && !(anchor === pendingEl && anchor.matches(':focus-visible'))) {
+      hoverLeaveTimer = setTimeout(closeToolHover, HOVER_LEAVE_MS);
+    }
   });
+  pendingEl.addEventListener('focus', () => {
+    if (pendingEl.matches(':focus-visible')) showToolHover(pendingHoverTool, pendingEl);
+  });
+  pendingEl.addEventListener('blur', () => { if (hoverAnchor === pendingEl) closeToolHover(); });
   document.addEventListener('pointerdown', closeToolHover, true);
   document.addEventListener('toggle', (event) => { if (event.target === hoverCard) closeToolHover(); }, true);
   document.addEventListener('wheel', (event) => {
@@ -14172,7 +15112,7 @@
       void loadPreview(target.value).then((reply) => {
         thumb.classList.remove('is-loading');
         if (reply.error) { thumb.replaceWith(Object.assign(document.createElement('div'), { className: 'tool-thumb-note', textContent: reply.error })); return; }
-        const img = document.createElement('img'); img.src = reply.uri; img.alt = reply.name || ''; img.draggable = false;
+        const img = document.createElement('img'); setPreviewImageSource(img, reply); img.alt = reply.name || ''; img.draggable = false;
         thumb.append(img);
         thumb.addEventListener('click', () => peek(target, thumb));
       });
@@ -14730,12 +15670,12 @@
   const RETRY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3.5h-3.5"/></svg>';
   const WIFI_OFF_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12"/><path d="M5.7 5.7A7.2 7.2 0 0 0 1.8 7.5"/><path d="M14.2 7.5a7.2 7.2 0 0 0-5.4-2.1"/><path d="M4.2 9.9a4.4 4.4 0 0 1 4.2-1.1"/><path d="M11.8 9.9a4.4 4.4 0 0 0-.6-.5"/><circle cx="8" cy="12.6" r="0.85" fill="currentColor" stroke="none"/></svg>';
 
-  function appendUpstreamErrorCard({ agent, detail, kind, account, url, replaceReply }) {
+  function appendUpstreamErrorCard({ agent, detail, kind, account, url, replaceReply, target = null }) {
     const verify = kind === 'verify';
     const offline = kind === 'offline' || (!verify && navigator.onLine === false);
     const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
     const providerName = AGENT_NAMES[agent] || agent || 'The model';
-    clearEmptyState();
+    if (!target) clearEmptyState();
     const card = document.createElement('div');
     card.className = `setup-card is-upstream${offline ? ' is-offline' : ''}`;
     const head = document.createElement('div');
@@ -14789,12 +15729,16 @@
       verifyBtn.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: url || 'https://support.google.com/accounts?p=al_alert' }));
       actions.append(verifyBtn);
     }
-    actions.append(retryBtn);
-    card.append(head, note, ...(detail ? [raw] : []), actions);
-    const replaced = replaceReply && (turnHost().querySelector(':scope > .msg-assistant:last-of-type') || transcriptEl.querySelector('.turn:last-of-type > .msg-assistant:last-of-type'));
+    if (!target) actions.append(retryBtn);
+    card.append(head, note, ...(detail ? [raw] : []), ...(actions.childElementCount ? [actions] : []));
+    const host = target || turnHost();
+    const replaced = !target && replaceReply && (host.querySelector(':scope > .msg-assistant:last-of-type') || transcriptEl.querySelector('.turn:last-of-type > .msg-assistant:last-of-type'));
     if (replaced) replaced.replaceWith(card);
-    else turnHost().appendChild(card);
-    card.scrollIntoView({ block: 'end', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+    else {
+      const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+      host.insertBefore(card, pending);
+    }
+    if (!target) card.scrollIntoView({ block: 'end', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
   }
 
   window.addEventListener('online', () => {
@@ -15099,19 +16043,68 @@
     scrollTranscriptToEnd();
   }
 
+  function renderApiCapHold(hold) {
+    let card = transcriptEl.querySelector('.auth-hold.cap-hold');
+    if (hold.cleared) { card?.remove(); return; }
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'auth-hold cap-hold';
+      card.setAttribute('role', 'alert');
+      transcriptEl.append(card);
+    }
+    const fmt = (n) => `$${(Math.round((Number(n) || 0) * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+    const make = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
+    const icon = make('span', 'auth-hold-icon');
+    icon.innerHTML = WARN_SVG;
+    const body = make('div', 'auth-hold-body');
+    const title = hold.reason === 'midTurn'
+      ? `Stopped at ${hold.label || 'API key'}’s ${fmt(hold.capUsd)} cap · this turn ${fmt(hold.turnUsd)}`
+      : 'Gemini API keys reached their cap';
+    const resets = hold.resetsAt ? new Date(hold.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+    const detail = hold.nextKey
+      ? `${hold.nextKey.label} still has ${fmt(hold.nextKey.left)} left. Continuing on your subscription uses it for this turn only.`
+      : `${resets ? `Caps reset ${resets}. ` : ''}Your subscription is used for this turn only; the API key switch stays on.`;
+    body.append(make('strong', '', title), make('span', '', detail));
+    const actions = make('div', 'auth-hold-actions');
+    if (hold.nextKey) {
+      const nextBtn = make('button', 'context-compact auth-hold-primary', `Continue on ${hold.nextKey.label} · ${fmt(hold.nextKey.left)} left`);
+      nextBtn.type = 'button';
+      nextBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'key' }));
+      actions.append(nextBtn);
+    }
+    const subBtn = make('button', `context-compact${hold.nextKey ? '' : ' auth-hold-primary'}`, 'Continue on subscription');
+    subBtn.type = 'button';
+    subBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'subscription' }));
+    const manageBtn = make('button', 'context-compact', 'Manage keys');
+    manageBtn.type = 'button';
+    manageBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'settings' }));
+    const dismissBtn = make('button', 'context-compact', 'Dismiss');
+    dismissBtn.type = 'button';
+    dismissBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'dismiss' }));
+    actions.append(subBtn, manageBtn, dismissBtn);
+    card.replaceChildren(icon, body, actions);
+    scrollTranscriptToEnd();
+  }
+
   const NOTICE_INFO_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.3v3.3m0-5.3v.1"/></svg>';
   const NOTICE_MEMORY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4.25" width="12" height="7.5" rx="1.5"/><path d="M5 7v2m3-2v2m3-2v2M5 12v1.5M8 12v1.5M11 12v1.5"/></svg>';
   function appendNotice(text, provider = null, { kind, detail, target } = {}) {
-    const retry = !provider && /^Reconnecting\s*(?:\.{3}|…)?\s*(\d+)\s*\/\s*(\d+)\s*$/i.exec(text);
+    const retry = parseReconnectNotice(text, kind || provider?.kind || '');
     if (retry) {
       kind = 'reconnecting';
-      text = `Reconnecting · Attempt ${retry[1]} of ${retry[2]}`;
+      text = retry.text;
+      if (!detail && retry.detail) detail = retry.detail;
     }
     if (!target) clearEmptyState();
     const host = target || turnHost();
-    const previous = host.lastElementChild === pendingEl ? pendingEl.previousElementSibling : host.lastElementChild;
-    if (retry && previous?.matches('.chat-notice.is-reconnecting')) {
+    const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+    const previous = pending ? pending.previousElementSibling : host.lastElementChild;
+    if (kind === 'reconnecting' && previous?.matches('.chat-notice.is-reconnecting')) {
       previous.querySelector('.chat-notice-text').textContent = text;
+      if (detail) previous.title = detail;
+      else previous.removeAttribute('title');
+      if (provider?.detail) previous.dataset.providerDetail = String(provider.detail);
+      else delete previous.dataset.providerDetail;
       return;
     }
     const note = document.createElement('div');
@@ -15122,7 +16115,7 @@
     if (kind) note.classList.add(`is-${kind}`);
     if (isSchedule) note.classList.add('is-schedule');
     note.innerHTML = icon;
-    if (kind === 'memory' || retry) note.setAttribute('role', 'status');
+    if (kind === 'memory' || kind === 'reconnecting') note.setAttribute('role', 'status');
     if (detail) note.title = detail;
     const label = document.createElement('span');
     label.className = 'chat-notice-text';
@@ -15147,7 +16140,7 @@
         note.append(link);
       }
     }
-    host.appendChild(note);
+    host.insertBefore(note, pending);
     if (!target) scrollTranscriptToEnd();
   }
   function appendUnrenderedFlag({ agent, kind, signature, keys } = {}) {
@@ -15195,8 +16188,8 @@
     if (active) compactVisibility.observe(divider);
     scrollTranscriptToEnd();
   }
-  function appendContextReset(record) {
-    clearEmptyState();
+  function appendContextReset(record, { target = null } = {}) {
+    if (!target) clearEmptyState();
     const divider = document.createElement('div');
     divider.className = 'compact-divider is-auto is-settled';
     divider.dataset.kind = record.kind || '';
@@ -15204,8 +16197,10 @@
     divider.innerHTML = `<span class="compact-status">${COMPACT_SVG}<span class="compact-label"></span></span><small></small>`;
     divider.querySelector('.compact-label').textContent = record.title || 'Context reset';
     divider.querySelector('small').textContent = record.detail || '';
-    turnHost().appendChild(divider);
-    scrollTranscriptToEnd();
+    const host = target || turnHost();
+    const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+    host.insertBefore(divider, pending);
+    if (!target) scrollTranscriptToEnd();
   }
   function finishCompactDivider(outcome = 'complete') {
     if (!activeCompactDivider) return;
@@ -15274,7 +16269,7 @@
     } else {
       flush();
       turnAnchor = null;
-      const lastMessage = messages.findLast((message) => message.role !== 'tool');
+      const lastMessage = messages.findLast((message) => message.role === 'user' || message.role === 'assistant');
       if (lastMessage?.role === 'assistant' && isLimitNotice(lastMessage.text) && (limitActive(lastMessage.text, lastMessage.at) ?? !hasHeadroom(lastMessage.agent))) {
         turnRoutedAgent = lastMessage.agent || null;
         offerContinueAtReset([...transcriptEl.querySelectorAll('.msg-assistant')].pop());
@@ -15318,6 +16313,28 @@
       if (message.event?.livePreview?.url) renderLivePreviewCard(message.event.livePreview, card);
       return card;
     };
+    const storedThought = (message, isLiveTurn = false, isLastOpen = false) => {
+      const raw = String(message.text || '');
+      if (!raw.trim()) return null;
+      foldToolSteps();
+      const liveOpen = Boolean(isLiveTurn && isLastOpen && message.done === false);
+      const state = createThoughtFold({
+        text: raw,
+        durationMs: Number.isFinite(message.durationMs) ? message.durationMs : null,
+        startedAt: Number.isFinite(message.startedAt) ? message.startedAt : Date.now(),
+        live: liveOpen,
+        restored: !liveOpen,
+        truncated: Number.isFinite(message.truncated) ? message.truncated : 0,
+        interrupted: Boolean(message.interrupted),
+      });
+      const host = turnHost();
+      host.insertBefore(state.fold, pendingEl.isConnected && pendingEl.parentNode === host ? pendingEl : null);
+      if (liveOpen) {
+        liveThought = state;
+        syncPriorThoughtFolds(host);
+      }
+      return state.fold;
+    };
     const placed = new Set();
     let hiddenCompactTurn = false;
     restoringHistory = true;
@@ -15345,20 +16362,25 @@
         // text and steps come back in the order they happened (older chats: tools last).
         const text = message.text || '';
         let from = 0;
-        for (let next = index + 1; messages[next]?.role === 'tool' && Number.isFinite(messages[next].offset); next++) {
+        const isLiveTurn = index === live;
+        let lastFollowing = index;
+        for (let scan = index + 1; (messages[scan]?.role === 'tool' || messages[scan]?.role === 'thought') && Number.isFinite(messages[scan].offset); scan++) lastFollowing = scan;
+        for (let next = index + 1; (messages[next]?.role === 'tool' || messages[next]?.role === 'thought') && Number.isFinite(messages[next].offset); next++) {
           appendAssistantDelta(text.slice(from, messages[next].offset), message.agent, message.modelLabel, message.roleName);
-          storedTool(messages[next], next);
+          if (messages[next].role === 'thought') storedThought(messages[next], isLiveTurn, next === lastFollowing);
+          else storedTool(messages[next], next);
           placed.add(next);
           from = messages[next].offset;
         }
         appendAssistantDelta(text.slice(from), message.agent, message.modelLabel, message.roleName);
-        if (index === live) return;
+        if (isLiveTurn) return;
         if (message.interrupted) appendInterruptedPill(message.interruptionReason);
         endAssistantTurn(message.at || null);
         if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
         endedAt = message.at;
       }
       else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
+      else if (message.role === 'thought' && !placed.has(index)) storedThought(message, false, false);
     });
     restoringHistory = false;
     return { anchor, flush };
@@ -16798,6 +17820,8 @@
       if (session.branchCount > 1) {
         entries.push({ icon: CHAT_ICONS.fork, text: `View branches (${session.branchCount})`, action: 'viewBranches', run: () => { closeModal(historyModal.el); openBranchTree(session.id); } });
       }
+      const moveEntry = window.clankerMoveChatEntry?.(session, event.clientX, event.clientY);
+      if (moveEntry) entries.push(moveEntry);
       if (session.state) entries.push({ icon: CHAT_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
       entries.push({ icon: CHAT_ICONS.delete, text: 'Delete', action: 'deleteChat', danger: true, run: requestDeleteChat });
       showContextMenu(event.clientX, event.clientY, `Actions for ${session.title || session.preview || 'chat'}`, entries);
@@ -16944,7 +17968,9 @@
         railProjectsLoaded = true;
         projectList.removeAttribute('aria-busy');
         projectBar.hidden = false;
+        const oldProject = railActiveProject;
         railProjects = message.projects || []; railActiveProject = message.project?.id || null; railChatId = message.chatId || railChatId;
+        if (oldProject !== railActiveProject) typingAssist?.reset();
         if (Array.isArray(message.projectFolders)) railProjectFolders = message.projectFolders;
         railPinnedProjects = (Array.isArray(message.pinnedProjectIds) ? message.pinnedProjectIds : [])
           .filter((id, index, ids) => railProjects.some(project => project.id === id) && ids.indexOf(id) === index).slice(0, 2);
@@ -17015,6 +18041,7 @@
         if (message.type === 'chatSynced' && message.chat?.id !== currentChatId) break;
         isChatSwitching = false;
         if (message.chat?.id !== currentChatId) {
+          for (const [file, reply] of previewCache) if (reply.mime === 'image/svg+xml') previewCache.delete(file);
           Object.values(startWaits).forEach(clearStartWait);
           refreshStartWait();
           resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = ''; dismissedVoiceTerms.clear();
@@ -17030,6 +18057,7 @@
           for (const mention of draft?.mentions || []) mentioned.add(mention);
           workspaceFiles = null; workspaceRoot = '';
           currentChatId = message.chat?.id;
+          typingAssist?.reset();
           closeSlashMenu(); renderAttachments(); renderReplyQuotes(); renderMentions(); autoGrow();
         }
         if (message.chat?.branchCount != null) updateTreeBadge(message.chat.branchCount);
@@ -17077,6 +18105,7 @@
         pending?.finish(message);
         break;
       }
+      case 'svgPreviewChanged': refreshSvgPreview(message); break;
       case 'startWaiting': {
         if (isChatSwitching || (message.chatId && message.chatId !== currentChatId)) break;
         showStartWait(message);
@@ -17235,13 +18264,24 @@
       }
       // Structured selection from VS Code editor, diagnostic Quick Fix, terminal, or Git diff.
       case 'addReplyQuote': {
-        addReplyQuote(message.text, message.source || '', { kind: message.kind || '', path: message.path || '' });
+        addReplyQuote(message.text, message.source || '', { kind: message.kind || '', path: message.path || '', reviewMeta: message.reviewMeta || null });
         if (message.draft && !promptInput.value.trim() && !composerEl.classList.contains('is-voice')) {
           promptInput.value = message.draft;
           autoGrow();
           promptInput.setSelectionRange?.(0, promptInput.value.length);
         }
         promptInput.focus();
+        break;
+      }
+      case 'chatMoved': {
+        if (message.projectId) {
+          railExpandedProjectIds.add(message.projectId);
+          saveRailTreeState();
+        }
+        const label = message.movedCount > 1
+          ? `Moved “${message.title || 'Chat'}” & ${message.movedCount - 1} branch${message.movedCount - 1 === 1 ? '' : 'es'} to ${message.targetName || 'project'}`
+          : `Moved “${message.title || 'Chat'}” to ${message.targetName || 'project'}`;
+        window.ClankerRailDrag?.showUndo(label, () => vscode.postMessage({ type: 'undoChatProjectMove', token: message.token }));
         break;
       }
       case 'attachSkill':
@@ -17423,6 +18463,17 @@
         renderAuthHold(message);
         break;
       }
+      case 'apiCapHold': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        renderApiCapHold(message);
+        break;
+      }
+      case 'openSettingsTab': {
+        if (typeof openSettingsModal === 'function') openSettingsModal();
+        settingsSheet?.showTab?.(message.tab || 'accounts');
+        if (message.focus) requestAnimationFrame(() => document.querySelector(message.focus)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }));
+        break;
+      }
       // Answered in another window showing this chat: the card settles here exactly as it did there.
       case 'cardSettled': {
         const card = pendingCards.get(message.actionId);
@@ -17550,6 +18601,9 @@
       case 'permission': receivePermission(message); break;
       case 'apiValue': chatSettings.apiValue(message); break;
       case 'voice': chatSettings.voice(message.voice); break;
+      case 'hotkeyConflicts': chatSettings.hotkeyConflicts?.(message); break;
+      case 'hotkeyProbeHit': chatSettings.hotkeyProbeHit?.(message); break;
+      case 'hotkeyProbeEnded': chatSettings.hotkeyProbeEnded?.(message); break;
       case 'toolPrefs': TOOL_PREFS.openFailed = message.openFailed === true; break;
       case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
       case 'mediaVolume': applyMediaVolume(message.volume, { persist: false }); break;
@@ -17585,6 +18639,7 @@
         chatSettings.skills(message);
         break;
       }
+      case 'skillEntry': chatSettings.skillEntry(message); break;
       case 'composerLayout': receiveComposerLayout(message.layout); break;
       case 'queueHeight': receiveQueueHeight(message.height); break;
       case 'queueCompressPreview': {
@@ -17667,6 +18722,9 @@
         break;
       }
       case 'skillIconGenerated': chatSettings.skillIconGenerated(message); break;
+      case 'typingPrefs': typingAssist?.prefs(message.prefs); chatSettings.typingPrefs(message); break;
+      case 'typingResult': typingAssist?.result(message); break;
+      case 'dictionaryChanged': typingAssist?.reset({ keepIgnore: true }); break;
       case 'voiceDictionary': chatSettings.voiceDictionary(message); break;
       case 'groqResult': chatSettings.groqResult(message); break;
       case 'localTextModelResult': chatSettings.localTextModelResult(message); break;
@@ -17692,6 +18750,7 @@
         reveal();
         break;
       }
+      case 'geminiApiKeyError': chatSettings.geminiApiKeyError(message.text); break;
       case 'cliConnections':
         chatSettings.cliConnections(message);
         cliSetup.update(message);

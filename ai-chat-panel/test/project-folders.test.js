@@ -104,3 +104,18 @@ test('normalizeFolders repairs bad parent links: unknown parent, self, loop, and
   // Old stores without parentId still load, all at the top level.
   assert.ok(projectFolders.normalizeFolders([{ id: 'x', name: 'Old', projectIds: ['p1'] }]).every(f => f.parentId === null));
 });
+
+test('dissolveIfLonely removes a folder a drag left with one project or none, but keeps pinned and parent folders', () => {
+  const f = (id, projectIds, extra = {}) => ({ id, name: id, projectIds, parentId: null, pinned: false, pinnedAt: null, createdAt: 'x', updatedAt: 'x', ...extra });
+  // One project left: the folder goes and the project moves up a level (here: the parent folder).
+  const nested = [f('top', ['a']), f('kid', ['b'], { parentId: 'top' })];
+  const dissolved = projectFolders.dissolveIfLonely(nested, 'kid', 1000);
+  assert.deepEqual(dissolved.map(x => [x.id, x.projectIds]), [['top', ['a', 'b']]]);
+  // Two projects left, pinned, or holding a subfolder: the folder stays.
+  assert.equal(projectFolders.dissolveIfLonely([f('two', ['a', 'b'])], 'two').length, 1);
+  assert.equal(projectFolders.dissolveIfLonely([f('pin', ['a'], { pinned: true, pinnedAt: 1 })], 'pin').length, 1);
+  assert.equal(projectFolders.dissolveIfLonely(nested, 'top').length, 2);
+  // An empty folder goes too; an unknown id changes nothing.
+  assert.deepEqual(projectFolders.dissolveIfLonely([f('empty', [])], 'empty'), []);
+  assert.equal(projectFolders.dissolveIfLonely([f('x', [])], 'nope').length, 1);
+});
