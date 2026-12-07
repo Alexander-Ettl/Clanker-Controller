@@ -1118,6 +1118,7 @@ class ChatRun {
     this.cadLiveTracker = createCadLiveTracker();
     this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
+    this.ensureCtlEnv();
     // The chat's API value so far (api-cost.js). Chats saved before it was kept, or before the last pricing fix, get theirs rebuilt from their replies.
     if (!Number.isFinite(this.chat.apiCostUsd) || this.chat.apiCostV !== LEDGER_VERSION) {
       this.chat.apiCostUsd = chatTotal(this.chat, deps.getCostMeter?.()?.live?.prices);
@@ -1258,26 +1259,37 @@ class ChatRun {
     // The name `claude --resume` lists the session under in a terminal (Codex gets the same name over thread/name/set).
     this.streamEngine.sessionName = codexThreadTitle(this.chat, this.deps.projects?.get(this.chat.projectId));
     this.streamEngine.knowledgeDirs = this.deps.knowledge?.dirsFor(this.chat.projectId) || [];
-    // Issue a scoped per-turn control-plane token for clanker-ctl & Claude MCP (revoked on turn_complete).
-    const ctlServer = this.deps.chatWindowManager?.ctlServer;
-    if (ctlServer?.server) {
-      if (this.activeCtlToken) ctlServer.revokeTurnToken(this.activeCtlToken);
-      const issued = ctlServer.issueTurnToken({
-        chatId: this.chat.id,
-        projectId: this.chat.projectId || null,
-        repoRoot: this.deps.projectRoot || this.deps.workspaceDir || null,
-        workspaceDir: this.deps.workspaceDir || null,
-        isWorker: Boolean(this.chat.routineRunId),
-      });
-      this.activeCtlToken = issued.token;
-      this.streamEngine.chatEnv = { ...(this.streamEngine.chatEnv || {}), ...issued.env };
-    }
+    // Ensure a scoped ChatRun-lifetime control-plane token is present before spawning warm or fresh CLI processes.
+    this.ensureCtlEnv();
     this.streamEngine.start(run);
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
     const bases = this.streamEngine.turnBases;
     this.turnUndo = bases?.size && !reply.compact ? { bases: [...bases], startedAt: this.streamEngine.turnStartedAt } : null;
     this.deps.notifyHistory();
+  }
+
+  /** Binds one scoped clanker-ctl token to this ChatRun so warm agy / persistent Codex sessions keep valid credentials across turns. */
+  ensureCtlEnv() {
+    if (this.activeCtlToken) return;
+    const ctlServer = this.deps.chatWindowManager?.ctlServer;
+    if (!ctlServer?.server) return;
+    const issued = ctlServer.issueTurnToken({
+      chatId: this.chat.id,
+      projectId: this.chat.projectId || null,
+      repoRoot: this.deps.projectRoot || this.deps.workspaceDir || null,
+      workspaceDir: this.deps.workspaceDir || null,
+      isWorker: Boolean(this.chat.routineRunId),
+    });
+    this.activeCtlToken = issued.token;
+    this.streamEngine.chatEnv = { ...(this.streamEngine.chatEnv || {}), ...issued.env };
+  }
+
+  /** Revokes this ChatRun's scoped control-plane token when the run is torn down. */
+  revokeCtlEnv() {
+    if (!this.activeCtlToken) return;
+    this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(this.activeCtlToken);
+    this.activeCtlToken = null;
   }
 
   /** Turn end: notes on the reply which files the turn changed (nothing is kept when none), and tells the window. */
@@ -2766,10 +2778,6 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
-      if (this.activeCtlToken) {
-        this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(this.activeCtlToken);
-        this.activeCtlToken = null;
-      }
       this.deps.chatWindowManager.pruneWarmSessions?.(this);
       this.deps.chatWindowManager.release(this);
       this.deps.notifyHistory();
@@ -7232,6 +7240,7 @@ class ChatWindowManager {
     });
     await server.start();
     this.ctlServer = server;
+    for (const run of this.runs.values()) run.ensureCtlEnv?.();
     return server;
   }
 
@@ -7676,6 +7685,7 @@ class ChatWindowManager {
     // A chat under Remote Control stays alive with no window: the phone is still driving it.
     // Nor is one whose background agents are still working: disposing the engine would kill them mid-task.
     if (!run.host && !run.turn && !run.starting && !run.titlePending && !run.queue.length && !run.remote && !run.streamEngine.hasBackgroundAgents && this.runs.get(run.chat.id) === run) {
+      run.revokeCtlEnv?.();
       run.streamEngine.dispose();
       this.deps.chatStore.flush(run.chat.id); // persist pending edits; an unchanged chat needs no full snapshot write
       this.runs.delete(run.chat.id);
@@ -7988,7 +7998,7 @@ class ChatWindowManager {
   deleteSingleChatRecord(id) {
     this.evictIdleChat(id);
     const run = this.runs.get(id);
-    if (run && !run.host) { run.streamEngine.dispose(); this.runs.delete(id); }
+    if (run && !run.host) { run.revokeCtlEnv?.(); run.streamEngine.dispose(); this.runs.delete(id); }
     this.releaseWorktree(run?.chat || this.deps.chatStore.load(id));
     this.deps.chatStore.delete(id);
     this.recentSelections.delete(id);
@@ -8365,7 +8375,7 @@ class ChatWindowManager {
     this.hosts.clear();
     if (this.cleanupTimer) { clearTimeout(this.cleanupTimer); this.cleanupTimer = null; }
     this.clearIdleChats();
-    for (const run of this.runs.values()) run.streamEngine.dispose();
+    for (const run of this.runs.values()) { run.revokeCtlEnv?.(); run.streamEngine.dispose(); }
     this.runs.clear();
     this.deps.chatStore.flush();
   }

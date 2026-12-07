@@ -737,6 +737,7 @@ class RustStreamEngine extends EventEmitter {
       this._nodeEngine.keepAgyWarm = this.keepAgyWarm;
       this._nodeEngine.agyIdleMs = this.agyIdleMs;
       this._nodeEngine.codexIdleMs = this.codexIdleMs;
+      this._nodeEngine.chatEnv = { ...(this.chatEnv || {}) };
       return this._nodeEngine;
     }
     const engine = new StreamEngine({
@@ -754,6 +755,7 @@ class RustStreamEngine extends EventEmitter {
     });
     engine.knowledgeDirs = this.knowledgeDirs;
     engine.sessionName = this.sessionName;
+    engine.chatEnv = { ...(this.chatEnv || {}) };
     engine.on('event', (event) => {
       if (event?.type === 'turn_complete') {
         this._activeTurn = false;
