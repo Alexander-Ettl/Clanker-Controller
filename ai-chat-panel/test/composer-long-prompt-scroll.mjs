@@ -184,6 +184,7 @@ try {
     });
     await page.mouse.click(wtMark.x, wtMark.y);
     await page.getByRole('group', { name: 'Text corrections' }).waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
 
     // 4. Chronological history prepend guard: earlier 15:57 turn prepends BEFORE 18:19 turn, and out-of-range page is rejected.
     await page.evaluate(() => {
@@ -242,6 +243,33 @@ try {
     assert.equal(turnTexts.length, 2, `${theme}: both turns present`);
     assert.match(turnTexts[0], /ship-check/, `${theme}: earlier 15:57 turn is strictly FIRST`);
     assert.match(turnTexts[1], /Run phase zero/, `${theme}: later 18:19 turn is strictly SECOND`);
+
+    // 5. Clicking Send clears the typing mirror immediately and shrinks the composer back to 1 line without clicking #promptInput.
+    const beforeSendH = await page.evaluate(() => document.querySelector('.composer-input-scroll').getBoundingClientRect().height);
+    assert.ok(beforeSendH > 120, `${theme}: composer is tall before Send (${beforeSendH}px)`);
+    await page.locator('#sendBtn').click();
+    await page.waitForTimeout(450); // allow 380ms settle animation to complete without touching #promptInput
+    const afterSend = await page.evaluate(() => ({
+      value: document.querySelector('#promptInput').value,
+      mirrorText: (document.querySelector('.typing-mirror-ink')?.textContent || '').replace(/\u200b/g, ''),
+      scrollH: document.querySelector('.composer-input-scroll').getBoundingClientRect().height,
+      mirrorH: document.querySelector('.typing-mirror').getBoundingClientRect().height,
+    }));
+    assert.equal(afterSend.value, '', `${theme}: input cleared on Send`);
+    assert.equal(afterSend.mirrorText, '', `${theme}: typing mirror cleared immediately on Send`);
+    assert.ok(afterSend.scrollH <= 36, `${theme}: composer shrunk back to 1 line after Send without clicking input (got ${afterSend.scrollH}px)`);
+    assert.ok(afterSend.mirrorH <= 36, `${theme}: typing mirror shrunk back to 1 line after Send (got ${afterSend.mirrorH}px)`);
+    const postBox = await page.locator('.composer').boundingBox();
+    await page.screenshot({
+      path: path.join(out, `composer-after-send-${theme}.png`),
+      animations: 'disabled',
+      clip: {
+        x: Math.max(0, Math.floor(postBox.x - 8)),
+        y: Math.max(0, Math.floor(postBox.y - 8)),
+        width: Math.min(680 - Math.max(0, Math.floor(postBox.x - 8)), Math.ceil(postBox.width + 16)),
+        height: Math.min(860 - Math.max(0, Math.floor(postBox.y - 8)), Math.ceil(postBox.height + 16)),
+      },
+    });
 
     assert.deepEqual(problems.filter((p) => p.kind === 'page-error'), [], `${theme}: zero page errors`);
     await page.close();

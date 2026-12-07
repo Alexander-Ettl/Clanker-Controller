@@ -276,6 +276,9 @@
         if (changed) refresh();
       },
       reset: refresh,
+      sync() {
+        if (draft !== input.value) refresh();
+      },
       result(message) {
         if (message.id === suggestionsId && selected && 'suggestions' in message) { renderMenu(message.suggestions); return; }
         if (message.id !== id || draft !== input.value || chat() !== owner) return;

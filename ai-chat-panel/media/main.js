@@ -6584,6 +6584,7 @@
   const promptScrollHost = promptInput.closest('.composer-input-scroll') || promptInput;
   let voiceRowOpen = false;
   function syncComposerShape() {
+    typingAssist?.sync?.();
     if (!promptInput.value) {
       promptInput.style.height = '';
       if (promptScrollHost !== promptInput) promptScrollHost.scrollTop = 0;
@@ -9699,7 +9700,7 @@
     renderAttachments();
     mentioned.clear();
     renderMentions();
-    const typedHeight = promptInput.offsetHeight;
+    const typedHeight = promptScrollHost.offsetHeight;
     promptInput.value = '';
     if (composerDraft) {
       promptInput.value = composerDraft.text;
