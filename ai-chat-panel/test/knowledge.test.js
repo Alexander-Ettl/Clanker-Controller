@@ -55,14 +55,14 @@ test('first sync clones the whole tree, then follows new commits on the remote',
   let s = kb.get(source.id);
   assert.equal(s.status, 'ready', s.message);
   assert.equal(s.resolvedBranch, 'main');
-  assert.equal(fs.readFileSync(path.join(kb.dirOf(s), 'specs', 'api.md'), 'utf8'), 'v1\n');
+  assert.equal(fs.readFileSync(path.join(kb.dirOf(s), 'specs', 'api.md'), 'utf8').replace(/\r\n/g, '\n'), 'v1\n');
   assert.ok(s.sizeBytes > 0);
   const first = s.commit;
   o.commit('specs/api.md', 'v2\n', 'second');
   await kb.sync(source.id);
   s = kb.get(source.id);
   assert.notEqual(s.commit, first);
-  assert.equal(fs.readFileSync(path.join(kb.dirOf(s), 'specs', 'api.md'), 'utf8'), 'v2\n');
+  assert.equal(fs.readFileSync(path.join(kb.dirOf(s), 'specs', 'api.md'), 'utf8').replace(/\r\n/g, '\n'), 'v2\n');
   assert.equal(s.subject, 'second');
 });
 
@@ -77,10 +77,10 @@ test('local edits are never overwritten; discarding them lets the update through
   await kb.sync(id);
   assert.equal(kb.get(id).status, 'local-changes');
   assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), '# edited by an agent\n');
-  assert.equal(fs.readFileSync(path.join(dir, 'specs', 'api.md'), 'utf8'), 'v1\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'specs', 'api.md'), 'utf8').replace(/\r\n/g, '\n'), 'v1\n');
   await kb.discardLocalChanges(id);
   assert.equal(kb.get(id).status, 'ready');
-  assert.equal(fs.readFileSync(path.join(dir, 'specs', 'api.md'), 'utf8'), 'v2\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'specs', 'api.md'), 'utf8').replace(/\r\n/g, '\n'), 'v2\n');
 });
 
 test('offline keeps the last copy and says so; sign-in failures name the gh command for the host', async () => {
