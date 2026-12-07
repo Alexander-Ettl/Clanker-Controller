@@ -12,3 +12,6 @@ node_modules/**
 install-into-antigravity.ps1
 install-into-antigravity.sh
 PROJECTS.md
+rust/**
+# Keep staged clanker-core binaries and bin/manifest.json in the universal VSIX.
+!bin/**

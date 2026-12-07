@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Builds the Marketplace / Open VSX packages for the extensions. See docs/publishing.md.
-//   node scripts/package-marketplace.mjs --publisher <id> [--target win32-x64] [--stage <dir>] [--only chat|usage|theme] [--store ovsx|marketplace]
+//   node scripts/package-marketplace.mjs --publisher <id> [--target win32-x64] [--stage <dir>] [--bin-dir <dir>] [--only chat|usage|theme] [--store ovsx|marketplace]
 //
 // Why a staging copy: the repo keeps `publisher: "local"` so the installed dev junctions keep their extension ID
-// and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, and the
-// root README with absolute image links. All of that is done in a copy, so the repo itself is never rewritten.
+// and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, optional
+// staged `clanker-core` binaries under `bin/`, and the root README with absolute image links. All of that is done
+// in a copy, so the repo itself is never rewritten.
 // The staging folder and the npm cache live outside the synced folders (C:\Dev by default).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { verifyManifestDir } from './build-rust-core.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -23,6 +25,12 @@ if (!publisher || publisher === 'local') {
 }
 const target = opt('target');
 const only = opt('only');
+const binDirArg = opt('bin-dir');
+const binDir = binDirArg ? path.resolve(binDirArg) : null;
+if (binDir && (!fs.existsSync(binDir) || !fs.statSync(binDir).isDirectory())) {
+  console.error(`--bin-dir does not exist or is not a directory: ${binDir}`);
+  process.exit(2);
+}
 const store = opt('store', 'ovsx');
 if (store !== 'ovsx' && store !== 'marketplace') {
   console.error(`Unknown --store "${store}". Expected "ovsx" or "marketplace".`);
@@ -53,12 +61,45 @@ function copyTree(from, to) {
   fs.cpSync(from, to, { recursive: true, filter: (src) => !SKIP.has(path.basename(src)) && !src.endsWith('.vsix') });
 }
 
+function preserveUnixBinPermissions(destBinDir) {
+  if (process.platform === 'win32' || !fs.existsSync(destBinDir)) return;
+  for (const entry of fs.readdirSync(destBinDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('win32-')) continue;
+    const candidate = path.join(destBinDir, entry.name, 'clanker-core');
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      fs.chmodSync(candidate, 0o755);
+    }
+  }
+}
+
+function prepareRustBinaries(dest) {
+  const destBin = path.join(dest, 'bin');
+  if (binDir) {
+    fs.rmSync(destBin, { recursive: true, force: true });
+    copyTree(binDir, destBin);
+  }
+  if (!fs.existsSync(destBin)) return;
+
+  preserveUnixBinPermissions(destBin);
+  const manifestPath = path.join(destBin, 'manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    const result = verifyManifestDir(destBin, {
+      verifyHostBinary: false,
+      checkUnixExecutableBit: true,
+    });
+    console.log(`[package] Verified bin/manifest.json (${result.verified.map((v) => `${v.platformKey}:${v.size}B`).join(', ')})`);
+  } else if (binDir) {
+    throw new Error(`Staged --bin-dir is missing manifest.json: ${manifestPath}`);
+  }
+}
+
 const EXTENSIONS = [
   {
     key: 'chat', dir: 'ai-chat-panel',
     prepare(dest) {
       copyTree(path.join(root, 'voice-router', 'lib'), path.join(dest, 'voice-router', 'lib')); // lib/voice-capture.js prefers this copy
       fs.writeFileSync(path.join(dest, 'README.md'), absolutise(fs.readFileSync(path.join(root, 'README.md'), 'utf8')));
+      prepareRustBinaries(dest);
     },
   },
   // VS Code Marketplace already has an unrelated/retired listing under `antigravity-usage-statusbar`,

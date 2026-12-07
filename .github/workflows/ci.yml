@@ -64,3 +64,90 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  build-rust-core:
+    name: build-rust-core (${{ matrix.platform_key }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            platform_key: linux-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform_key: win32-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: clanker-core-${{ matrix.target }}
+      - name: Build stripped static clanker-core (${{ matrix.target }})
+        run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
+      - name: Upload clanker-core binary (${{ matrix.platform_key }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-clanker-core-${{ matrix.platform_key }}
+          path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker-core*
+          retention-days: 1
+
+  package-vsix:
+    name: package-vsix
+    needs: [build-rust-core]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Download linux-x64 clanker-core
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-clanker-core-linux-x64
+          path: ${{ runner.temp }}/clanker-bin/linux-x64
+      - name: Download win32-x64 clanker-core
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-clanker-core-win32-x64
+          path: ${{ runner.temp }}/clanker-bin/win32-x64
+      - name: Generate and verify bin/manifest.json
+        run: node scripts/build-rust-core.mjs --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+      - name: Stage universal ai-chat-panel VSIX
+        run: node scripts/package-marketplace.mjs --publisher clanker-controller --only chat --bin-dir "${{ runner.temp }}/clanker-bin" --stage "${{ runner.temp }}/clanker-stage"
+      - name: Upload staged ai-chat-panel VSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-ai-chat-panel-vsix
+          path: ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+          retention-days: 1
+
+  vsix-smoke:
+    name: vsix-smoke (${{ matrix.os }})
+    needs: [package-vsix]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Download staged ai-chat-panel VSIX
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-ai-chat-panel-vsix
+          path: ${{ runner.temp }}/vsix
+      - name: Extract VSIX and verify bin/manifest.json + clanker-core --version
+        run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
