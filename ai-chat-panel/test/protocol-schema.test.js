@@ -160,6 +160,9 @@ test('frozen protocol schemas and docs exist and all $refs resolve', () => {
     'envelope.schema.json',
     'events.schema.json',
     'handshake.schema.json',
+    'routine-events.schema.json',
+    'routine-run.schema.json',
+    'routine.schema.json',
   ];
   assert.deepEqual(Object.keys(SCHEMAS), expectedSchemas);
   assert.ok(fs.existsSync(path.join(PROTOCOL_DIR, 'README.md')));
@@ -171,6 +174,14 @@ test('frozen protocol schemas and docs exist and all $refs resolve', () => {
     for (const child of Object.values(node)) checkRefs(child, file);
   };
   for (const [file, doc] of Object.entries(SCHEMAS)) checkRefs(doc, file);
+
+  // Also validate the golden routine fixture against routine.schema.json & routine-run.schema.json.
+  const goldenRoutine = JSON.parse(fs.readFileSync(path.join(PROTOCOL_DIR, 'fixtures', 'routine', 'slice2-sample.expected.json'), 'utf8'));
+  assertValid(goldenRoutine, 'routine.schema.json', 'golden slice2-sample.expected.json');
+  const { createRunState } = require('../lib/routine-reducer.js');
+  const sampleRun = createRunState({ runId: 'rtn_schema_1', routine: goldenRoutine, parentChatId: 'c1', repoRoot: '/repo', now: 1700000000000 });
+  assertValid(sampleRun, 'routine-run.schema.json', 'createRunState output');
+  assertValid({ type: 'routineSnapshot', chatId: 'c1', run: sampleRun }, 'routine-events.schema.json', 'routineSnapshot event');
 });
 
 test('canonical Host -> Core commands, capabilities, responses, and handshake validate', () => {

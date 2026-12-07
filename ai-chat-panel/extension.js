@@ -320,9 +320,10 @@ const QUOTA_POLL_MS = 5000;
 const WATCHDOG_POLL_MS = 15000; // a timer that reaches 0 should not wait up to a minute for the next look
 
 class SchedulerWatchdog {
-  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, chatStore, onHistoryChange, notify, resumeInChat, isChatBusy, getQueueState, isAgentEnabled, projects, authGate, chooseAutoTask }) {
+  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, isAgentEnabled, projects, authGate, chooseAutoTask }) {
     this.projects = projects; this.authGate = authGate || null; this.chooseAutoTask = chooseAutoTask || null;
     this.knowledge = knowledge;
+    this.launchRoutine = launchRoutine || null;
     this.isChatBusy = isChatBusy || (() => false);
     this.getQueueState = getQueueState || (id => chatStore?.load(id)?.turnQueue || {});
     this.isAgentEnabled = isAgentEnabled || (() => true);
@@ -456,6 +457,15 @@ class SchedulerWatchdog {
     const enabled = auto ? autoAgents ?? await this.checkAutoAgents() : null;
     if (auto && !enabled.length) return false;
     if (task.chatId && this.isChatBusy(task.chatId, task)) return;
+    // Typed recurring routine launch (LOOP-05): starts a fresh runId without overlapping active runs.
+    if (task.routinePath && typeof this.launchRoutine === 'function') {
+      const launched = await this.launchRoutine(task);
+      if (launched === 'busy') return false;
+      await this.queue.markDispatched(task.id);
+      await this.queue.markCompleted(task.id, launched ? `Started routine (${launched})` : 'Routine skipped');
+      this.onQueueChange();
+      return;
+    }
     await this.queue.markDispatched(task.id);
     this.onQueueChange();
     // "Continue when the limit resets": the message goes back into the chat it came from, so the
@@ -4804,7 +4814,7 @@ class ChatWindowHost {
     const sub = (parts[0] || '').toLowerCase();
     const rest = raw.slice((parts[0] || '').length).trim();
     const routines = this.deps.chatWindowManager?.ensureRoutines?.();
-    const usage = 'Use /routine run <path/to/routine.md>, /routine status, /routine pause, /routine resume, /routine cancel, or /routine list.';
+    const usage = 'Use /routine run <path/to/routine.md>, /routine schedule <path/to/routine.md>, /routine status, /routine pause, /routine resume, /routine cancel, or /routine list.';
     if (!routines) return notice('Routine engine is unavailable in this host.');
     try {
       if (!sub || sub === 'status') {
@@ -4836,6 +4846,37 @@ class ChatWindowHost {
         if (!active) return notice('No active routine to cancel.');
         routines.cancel(active.runId);
         return notice(`Cancelled routine "${active.title}".`);
+      }
+      if (sub === 'schedule') {
+        if (!rest) return notice('Pass a routine .md file with frontmatter `schedule.everyMinutes` to schedule it.');
+        const base = this.deps.workspaceDir || process.cwd();
+        const filePath = path.isAbsolute(rest) ? rest : path.resolve(base, rest);
+        if (!fs.existsSync(filePath)) return notice(`Routine file not found: ${filePath}`);
+        const parsed = routineParser.parseRoutineMarkdown(fs.readFileSync(filePath, 'utf8'), { sourcePath: filePath, baseDir: path.dirname(filePath) });
+        if (!parsed.ok) return notice(`Could not parse routine:\n${parsed.errors.map((e) => `Line ${e.line}:${e.col} — ${e.message}`).join('\n')}`);
+        if (!parsed.routine.schedule) return notice(`Routine "${parsed.routine.title}" has no \`schedule.everyMinutes\` frontmatter.`);
+        const sched = this.deps.schedulerQueue;
+        if (!sched) return notice('Scheduler queue is unavailable.');
+        const firstAt = new Date(Date.now() + parsed.routine.schedule.everyMinutes * 60_000).toISOString();
+        const task = await sched.enqueue({
+          model: 'auto',
+          modelId: 'auto',
+          prompt: `Routine: ${parsed.routine.title}`,
+          promptTitle: `Routine: ${parsed.routine.title}`.slice(0, 80),
+          chatId: this.chat.id,
+          projectId: this.chat.projectId || undefined,
+          workspaceDir: this.deps.workspaceDir || undefined,
+          routinePath: filePath,
+          dispatchTrigger: 'fixed-time',
+          dispatchTime: firstAt,
+          recurrence: {
+            everyMinutes: parsed.routine.schedule.everyMinutes,
+            maxRuns: parsed.routine.schedule.maxRuns,
+            ...(parsed.routine.schedule.expiresAt ? { expiresAt: parsed.routine.schedule.expiresAt } : {}),
+          },
+        });
+        this.deps.notifySchedulerQueue?.();
+        return notice(`Scheduled recurring routine "${parsed.routine.title}" every ${parsed.routine.schedule.everyMinutes}m (max ${parsed.routine.schedule.maxRuns} runs, task ${task.id}).`);
       }
       if (sub === 'run' || sub === 'start') {
         let filePath = rest;
@@ -10122,7 +10163,26 @@ function activate(context) {
     for (const host of chatWindowManager?.hosts || []) host.postHistory();
   }
   watchdog = new SchedulerWatchdog({
-    knowledge, queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, onQueueWait: (message) => chatWindowManager.runs.get(message.chatId)?.post(message), chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task), isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task), getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || chatStore.load(id)?.turnQueue || {}, authGate,
+    knowledge, queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, onQueueWait: (message) => chatWindowManager.runs.get(message.chatId)?.post(message), chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task),
+    launchRoutine: async (task) => {
+      const routines = chatWindowManager?.ensureRoutines?.();
+      if (!routines || !task?.routinePath || !fs.existsSync(task.routinePath)) return null;
+      const targetChatId = task.chatId || chatStore.save({ ...chatStore.create(), projectId: task.projectId || defaultProjectId, title: task.promptTitle || 'Scheduled Routine' }).id;
+      if (routines.activeRunForChat(targetChatId)) return 'busy';
+      const parsed = routineParser.parseRoutineMarkdown(fs.readFileSync(task.routinePath, 'utf8'), { sourcePath: task.routinePath, baseDir: path.dirname(task.routinePath) });
+      if (!parsed.ok) return null;
+      const host = chatWindowManager.hostFor(targetChatId);
+      const started = host
+        ? host.startCompiledRoutine(parsed.routine)
+        : routines.start({
+            routine: parsed.routine,
+            parentChatId: targetChatId,
+            projectId: task.projectId || defaultProjectId || null,
+            repoRoot: task.workspaceDir || workspaceDir || null,
+          });
+      return started?.runId || null;
+    },
+    isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task), getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || chatStore.load(id)?.turnQueue || {}, authGate,
     chooseAutoTask: async (task, quotas, enabled) => {
       const candidates = MODEL_CATALOG.filter((entry) => enabled.includes(entry.agent));
       if (routing?.router && candidates.length) {

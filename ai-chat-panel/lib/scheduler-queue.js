@@ -148,6 +148,7 @@ class SchedulerQueue {
         ...(task.dispatchTrigger === 'quota-reset' && isAuto && providers.has(task.resetAgent) ? { resetAgent: task.resetAgent } : {}),
         ...(task.projectId ? { projectId: String(task.projectId) } : {}),
         ...(task.workspaceDir ? { workspaceDir: String(task.workspaceDir) } : {}),
+        ...(task.routinePath ? { routinePath: String(task.routinePath) } : {}),
         ...(isAuto ? { modelId: 'auto' } : task.modelId ? { modelId: String(task.modelId) } : {}), // P17-X: exact tier for badges
         prompt: String(task.prompt),
         ...(typeof task.promptTitle === 'string' && task.promptTitle.trim() ? { promptTitle: task.promptTitle.trim().slice(0, 80) } : {}),

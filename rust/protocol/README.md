@@ -14,6 +14,9 @@ One long-lived `clanker-core` sidecar process serves all chats in the VS Code ex
 | [events.schema.json](./schema/events.schema.json) | Core → Host normalized events (exact `StreamEngine` parity + ACP v1 superset) |
 | [capabilities.schema.json](./schema/capabilities.schema.json) | Core → Host capability RPC (`agy_trajectory_read`; `fs/*` & `terminal/*` reserved for v0.5) |
 | [handshake.schema.json](./schema/handshake.schema.json) | `clanker-core --version` capability handshake |
+| [routine.schema.json](./schema/routine.schema.json) | Routine IR v1 compiled from `.md` routines or parallel queue splits (`LOOP-05`) |
+| [routine-run.schema.json](./schema/routine-run.schema.json) | Durable persisted routine run state (`<session>/routines/<runId>.json`) |
+| [routine-events.schema.json](./schema/routine-events.schema.json) | Live routine snapshot, patch, and webview action wire events |
 
 ## Startup Handshake (`--version`)
 
