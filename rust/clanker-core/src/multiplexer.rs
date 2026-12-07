@@ -97,6 +97,7 @@ struct ChatSession {
     warm_state: Option<WarmState>,
     pending_retry: Option<PendingRetry>,
     in_flight_caps: HashSet<String>,
+    paused_actions: VecDeque<DriverAction>,
     paused_stdout: VecDeque<String>,
     pending_finish: Option<DriverFinish>,
 }
@@ -115,6 +116,7 @@ impl ChatSession {
             warm_state: None,
             pending_retry: None,
             in_flight_caps: HashSet::new(),
+            paused_actions: VecDeque::new(),
             paused_stdout: VecDeque::new(),
             pending_finish: None,
         }
@@ -441,6 +443,7 @@ impl<W: Write> Multiplexer<W> {
             session.active_turn_id = turn_id.clone();
             session.warm_state = None;
             session.pending_retry = None;
+            session.paused_actions.clear();
             session.paused_stdout.clear();
             session.pending_finish = None;
             session.driver.start_turn(&req)
@@ -493,6 +496,7 @@ impl<W: Write> Multiplexer<W> {
         self.clear_chat_capabilities(chat_id);
         let actions = if let Some(session) = self.sessions.get_mut(chat_id) {
             session.pending_retry = None;
+            session.paused_actions.clear();
             session.paused_stdout.clear();
             session.pending_finish = None;
             session.warm_state = None;
@@ -680,6 +684,30 @@ impl<W: Write> Multiplexer<W> {
 
     fn drain_paused_stdout(&mut self, chat_id: &str) {
         loop {
+            // First flush any same-batch actions deferred behind completed capability requests
+            // (so e.g. thoughts/usage always land before the step's first delta or tool_start).
+            let deferred_actions = {
+                let Some(session) = self.sessions.get_mut(chat_id) else {
+                    return;
+                };
+                if !session.in_flight_caps.is_empty() {
+                    return;
+                }
+                if !session.paused_actions.is_empty() {
+                    Some(
+                        std::mem::take(&mut session.paused_actions)
+                            .into_iter()
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    None
+                }
+            };
+            if let Some(actions) = deferred_actions {
+                self.execute_actions(chat_id, actions);
+                continue;
+            }
+
             let next_line = {
                 let Some(session) = self.sessions.get_mut(chat_id) else {
                     return;
@@ -857,7 +885,24 @@ impl<W: Write> Multiplexer<W> {
             .any(|a| matches!(a, DriverAction::ArmIdleWarm { .. }));
         let batch_kills_child = actions.iter().any(|a| matches!(a, DriverAction::KillChild));
 
-        for action in actions {
+        let mut paused_on_cap = false;
+        let mut iter = actions.into_iter();
+        while let Some(action) = iter.next() {
+            // Once a batch issues one or more `RequestCapability` RPCs, defer all subsequent
+            // non-capability actions in the same batch until the Host replies so capability-derived
+            // events (e.g. thoughts, context usage) never land in the middle of a streamed step.
+            if paused_on_cap && !matches!(action, DriverAction::RequestCapability { .. }) {
+                if let Some(session) = self.sessions.get_mut(chat_id) {
+                    let mut rest = Vec::with_capacity(1 + iter.len());
+                    rest.push(action);
+                    rest.extend(iter);
+                    for deferred in rest.into_iter().rev() {
+                        session.paused_actions.push_front(deferred);
+                    }
+                }
+                break;
+            }
+
             match action {
                 DriverAction::Emit(mut event) => {
                     let turn_id = self
@@ -935,12 +980,15 @@ impl<W: Write> Multiplexer<W> {
                         method,
                         params,
                     ));
+                    paused_on_cap = true;
                 }
                 DriverAction::KillChild => {
                     if let Some(session) = self.sessions.get_mut(chat_id) {
                         session.child_gen = session.child_gen.wrapping_add(1);
                         session.has_child = false;
                         session.warm_state = None;
+                        session.paused_actions.clear();
+                        session.paused_stdout.clear();
                         if let Some(tx) = session.stdin_tx.take() {
                             let _ = tx.send(StdinMsg::Close);
                         }
@@ -1415,5 +1463,180 @@ mod tests {
                 "multiplexer.rs must stay provider-neutral (found forbidden token `{forbidden}`)"
             );
         }
+    }
+
+    /// Regression: when a driver returns `[RequestCapability(...), RequestCapability(...), Emit(Delta("Everything i"))]`
+    /// from one stdout step, the multiplexer MUST hold `Emit(Delta("Everything i"))` until the Host replies to
+    /// the capability requests so thoughts/usage arrive BEFORE the step's first delta instead of splitting words.
+    #[test]
+    fn capability_requests_defer_same_batch_actions_until_host_replies() {
+        struct CapOrderDriver {
+            active: bool,
+        }
+        impl ProviderDriver for CapOrderDriver {
+            fn id(&self) -> &str {
+                "cap-order-mock"
+            }
+            fn is_active(&self) -> bool {
+                self.active
+            }
+            fn start_turn(
+                &mut self,
+                _req: &DriverTurnRequest,
+            ) -> Result<Vec<DriverAction>, clanker_stream::DriverError> {
+                self.active = true;
+                Ok(Vec::new())
+            }
+            fn feed_stdout(&mut self, line: &str) -> Vec<DriverAction> {
+                if line == "chunk1" {
+                    vec![
+                        DriverAction::RequestCapability {
+                            id: "d-thoughts".to_owned(),
+                            method: "mock_thoughts".to_owned(),
+                            params: json!({}),
+                        },
+                        DriverAction::RequestCapability {
+                            id: "d-context".to_owned(),
+                            method: "mock_context".to_owned(),
+                            params: json!({}),
+                        },
+                        DriverAction::Emit(stream_events::delta("cap-order-mock", "Everything i")),
+                    ]
+                } else {
+                    vec![
+                        DriverAction::Emit(stream_events::delta("cap-order-mock", line)),
+                        DriverAction::Emit(stream_events::turn_complete("cap-order-mock")),
+                    ]
+                }
+            }
+            fn feed_stderr(&mut self, _line: &str) -> Vec<DriverAction> {
+                Vec::new()
+            }
+            fn feed_capability_response(
+                &mut self,
+                id: &str,
+                _ok: bool,
+                _payload: Value,
+            ) -> Vec<DriverAction> {
+                if id == "d-thoughts" {
+                    vec![DriverAction::Emit(stream_events::thought(
+                        "cap-order-mock",
+                        "Thinking before text.",
+                    ))]
+                } else {
+                    vec![DriverAction::Emit(stream_events::usage(
+                        "cap-order-mock",
+                        Some(42_000),
+                        Some(512_000),
+                        None,
+                    ))]
+                }
+            }
+            fn cancel(&mut self, _interrupt: bool) -> Vec<DriverAction> {
+                self.active = false;
+                Vec::new()
+            }
+            fn finish(&mut self, _status: DriverFinish) -> Vec<DriverAction> {
+                self.active = false;
+                Vec::new()
+            }
+        }
+
+        let mut reg = DriverRegistry::new();
+        reg.register("cap-order-mock", || {
+            Box::new(CapOrderDriver { active: false })
+        });
+
+        let (tx, rx) = mpsc::channel();
+        let buf = Vec::<u8>::new();
+        let mut mux = Multiplexer::new(reg, buf, tx, rx);
+
+        let cmd = clanker_protocol::StartTurnCommand {
+            agent: "cap-order-mock".to_owned(),
+            prompt: "hi".to_owned(),
+            cwd: String::new(),
+            attachments: Vec::new(),
+            attachments_dir: None,
+            knowledge_dirs: Vec::new(),
+            model: None,
+            effort: None,
+            resume: None,
+            fresh_prompt: None,
+            permission_mode: None,
+            interactive: Some(true),
+            plan_mode: None,
+            session_name: None,
+            compact: None,
+            auto_compact: None,
+            keep_agy_warm: None,
+            agy_idle_ms: None,
+            codex_idle_ms: None,
+            prompt_reactions: None,
+            codex_command: None,
+            codex_command_args: Vec::new(),
+            attempt: None,
+            account_id: None,
+            env: BTreeMap::new(),
+            binary_path: None,
+            agy_home: None,
+        };
+        mux.handle_start_turn(None, "c1".to_owned(), Some("t1".to_owned()), cmd);
+        let child_gen = mux.sessions.get("c1").unwrap().child_gen;
+
+        // Feed chunk 1 (triggers 2 parallel capability requests + Delta("Everything i"))
+        // and chunk 2 ("s verified") back-to-back before Host replies.
+        mux.handle_child_stdout("c1", child_gen, "chunk1".to_owned());
+        mux.handle_child_stdout("c1", child_gen, "s verified".to_owned());
+
+        // Inspect frames written so far: ONLY the 2 Req frames — zero Deltas yet!
+        let before_reply = String::from_utf8(mux.writer.into_inner()).unwrap();
+        let frames_before: Vec<Envelope> = before_reply
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let req_ids: Vec<String> = frames_before
+            .iter()
+            .filter_map(|f| match f {
+                Envelope::Req { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            req_ids.len(),
+            2,
+            "both capability requests sent in parallel"
+        );
+        assert!(
+            frames_before
+                .iter()
+                .all(|f| matches!(f, Envelope::Req { .. })),
+            "Delta must NOT be emitted before capability replies arrive"
+        );
+
+        // Reset writer to collect frames emitted once Host replies to both capabilities.
+        mux.writer = NdjsonWriter::new(Vec::<u8>::new());
+        mux.handle_capability_response(&req_ids[0], true, Some(json!({})), None);
+        mux.handle_capability_response(&req_ids[1], true, Some(json!({})), None);
+
+        let after_reply = String::from_utf8(mux.writer.into_inner()).unwrap();
+        let events: Vec<StreamEvent> = after_reply
+            .lines()
+            .filter_map(|l| match serde_json::from_str::<Envelope>(l).unwrap() {
+                Envelope::Event { event, .. } => Some(event),
+                _ => None,
+            })
+            .collect();
+
+        // Exact causal order: Thought -> Usage -> Delta("Everything i") -> Delta("s verified") -> TurnComplete.
+        assert_eq!(
+            events.len(),
+            5,
+            "expected 5 ordered events, got: {events:?}"
+        );
+        assert!(matches!(events[0], StreamEvent::Thought { .. }));
+        assert!(matches!(events[1], StreamEvent::Usage { .. }));
+        assert!(matches!(&events[2], StreamEvent::Delta { text, .. } if text == "Everything i"));
+        assert!(matches!(&events[3], StreamEvent::Delta { text, .. } if text == "s verified"));
+        assert!(matches!(events[4], StreamEvent::TurnComplete(_)));
     }
 }
