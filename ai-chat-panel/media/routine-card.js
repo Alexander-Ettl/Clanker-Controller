@@ -1,22 +1,34 @@
-/* Live In-Chat Routine Timeline & Parallel Queue Strip renderer (LOOP-05).
- * Follows Clanker UI rules: flat recessed transcript rows (no glass/glow in transcript),
- * Liquid Glass reserved for floating Split authoring popover outside .compose-row. */
+/* Live In-Chat Book-Spline Routine Flow, Hover Inspector & Floating Split Popover (LOOP-05).
+ * Aligned directly on .turn's 7.75px book-spine; forks into parallel worktree spines and merges back.
+ * Liquid Glass is reserved strictly for floating overlays (.rtn-hover-card, #splitComposerPopover). */
 (() => {
   'use strict';
 
-  const BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const MAIN_SPINE_X = 7.75;
+  const MANIFOLD_H = 26;
+
+  const WORKTREE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
   const SPLIT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V8.5M8 8.5 4 4.5M8 8.5l4-4M4 7V4.5h2.5M12 7V4.5H9.5"/></svg>';
+  const MERGE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M4.5 5v1.5c0 2 3.5 2 3.5 4.5M11.5 5v1.5c0 2-3.5 2-3.5 4.5"/></svg>';
+  const GATE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 13 4.3v3.5c0 3-2.1 5-5 6-2.9-1-5-3-5-6V4.3z"/><path d="m5.8 8.1 1.5 1.5 3-3.1"/></svg>';
+  const AGENTS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="10" height="8" rx="2.5"/><path d="M8 5V2.75M1.75 8.25v2M14.25 8.25v2"/><circle cx="6.1" cy="8.75" r="0.85" fill="currentColor"/><circle cx="9.9" cy="8.75" r="0.85" fill="currentColor"/></svg>';
+
   const TERMINAL_STATUSES = new Set(['done', 'failed', 'cancelled', 'capped']);
 
   const STATUS_LABELS = {
     pending: 'Pending',
-    awaiting_gate_trust: 'Awaiting gate approval',
+    awaiting_gate_trust: 'Awaiting approval',
     running: 'Running',
+    verifying: 'Verifying',
+    queued: 'Queued',
     paused: 'Paused',
     waiting_conflict: 'Merge conflict',
     waiting_quota: 'Waiting for quota',
-    done: 'Completed',
+    done: 'Done',
+    merged: 'Merged',
     failed: 'Failed',
+    conflict: 'Conflict',
     cancelled: 'Cancelled',
     capped: 'Cap reached',
   };
@@ -29,9 +41,27 @@
     return 'muted';
   }
 
+  function inferAgent(model) {
+    const m = String(model || '').toLowerCase();
+    if (!m || m === 'auto') return 'auto';
+    if (m.startsWith('gemini:') || m.includes('gemini')) return 'gemini';
+    if (m.includes('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku') || m.includes('fable')) return 'claude';
+    if (m.includes('gpt') || m.includes('codex') || m.includes('o3') || m.includes('o4')) return 'codex';
+    return 'auto';
+  }
+
   function shortModel(model) {
     if (!model || model === 'auto') return 'Auto';
-    return String(model).replace(/^claude-/, 'Claude ').replace(/^gpt-/, 'GPT-').replace(/^gemini-/, 'Gemini ').slice(0, 22);
+    return String(model)
+      .replace(/^gemini:/, '')
+      .replace(/(\d)-(\d)/g, '$1.$2')
+      .replace(/^claude-/i, 'Claude ')
+      .replace(/^gpt-/i, 'GPT ')
+      .replace(/^gemini-/i, 'Gemini ')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\b([a-z])/g, (ch) => ch.toUpperCase())
+      .replace(/\bGpt\b/g, 'GPT')
+      .slice(0, 26);
   }
 
   function formatDuration(ms) {
@@ -43,15 +73,267 @@
     return `${m}m ${Math.round(s % 60)}s`;
   }
 
-  window.createRoutineUI = function createRoutineUI({ vscode, transcriptEl, onActiveChange }) {
+  /** Splits noisy leading `PATH="..." ` / `export PATH=... && ` prefixes from gate commands for clean display. */
+  function formatGateCommand(raw) {
+    const str = String(raw || '').trim();
+    const m = str.match(/^(?:(?:export\s+)?PATH=(?:"[^"]*"|'[^']*'|[^\s;]+)\s*(?:&&\s*)?)+(.+)$/);
+    if (m && m[1].trim()) {
+      return { envPrefix: str.slice(0, str.length - m[1].length).trim(), cmd: m[1].trim(), raw: str };
+    }
+    return { envPrefix: '', cmd: str, raw: str };
+  }
+
+  function maxInlineColsForWidth(width) {
+    if (width >= 720) return 4;
+    if (width >= 440) return 3;
+    return 2;
+  }
+
+  /** Ranks lanes so active/failed ones always stay visible inline when scaling to 20+ parallel worktrees. */
+  function partitionLanesForScale(laneDefs, run, maxCols) {
+    if (laneDefs.length <= maxCols) return { inline: laneDefs, overflow: [] };
+    const keepCount = Math.max(1, maxCols - 1);
+    const rank = (def) => {
+      const st = run.lanes?.[def.id]?.status || 'pending';
+      if (st === 'failed' || st === 'conflict') return 0;
+      if (st === 'running' || st === 'verifying') return 1;
+      if (st === 'paused') return 2;
+      if (st === 'pending' || st === 'queued') return 3;
+      return 4;
+    };
+    const indexed = laneDefs.map((def, idx) => ({ def, idx, r: rank(def) }));
+    const chosen = new Set(
+      [...indexed]
+        .sort((a, b) => a.r - b.r || a.idx - b.idx)
+        .slice(0, keepCount)
+        .map((x) => x.idx),
+    );
+    const inline = [];
+    const overflow = [];
+    for (const item of indexed) {
+      if (chosen.has(item.idx)) inline.push(item.def);
+      else overflow.push(item.def);
+    }
+    return { inline, overflow };
+  }
+
+  function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  }
+
+  window.createRoutineUI = function createRoutineUI({
+    vscode,
+    transcriptEl,
+    onActiveChange,
+    onRunSnapshot,
+    onOpenAgents,
+    isChatBusy,
+  }) {
     const runs = new Map(); // runId -> RoutineRun
     const expandedLogs = new Set(); // `${runId}:${stepId}:${cmdIdx}`
+    const expandedOverflows = new Set(); // `${runId}:${stepId}`
     let currentChatId = null;
+
+    // Shared ResizeObserver keeps SVG fork/merge manifolds aligned pixel-perfectly to lane spines.
+    const observedCards = new WeakSet();
+    let resizeRaf = null;
+    const resizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver((entries) => {
+          if (resizeRaf !== null) return;
+          resizeRaf = requestAnimationFrame(() => {
+            resizeRaf = null;
+            for (const entry of entries) {
+              const card = entry.target;
+              if (!card?.isConnected) continue;
+              const runId = card.dataset.runId;
+              const nextCap = maxInlineColsForWidth(card.clientWidth || 640);
+              if (Number(card.dataset.inlineCap) !== nextCap && runId && runs.has(runId)) {
+                renderCardContents(card, runs.get(runId));
+              } else {
+                syncCardManifolds(card);
+              }
+            }
+          });
+        })
+      : null;
 
     // Return-to-parent breadcrumb shown when viewing a worker lane chat.
     const breadcrumbEl = document.createElement('div');
     breadcrumbEl.className = 'routine-breadcrumb';
     breadcrumbEl.hidden = true;
+
+    // Shared floating Liquid Glass hover inspector for worktree lanes.
+    const hoverCard = document.createElement('div');
+    hoverCard.className = 'rtn-hover-card';
+    hoverCard.setAttribute('role', 'tooltip');
+    hoverCard.hidden = true;
+    document.body.appendChild(hoverCard);
+
+    let hoverShowTimer = null;
+    let hoverHideTimer = null;
+    let hoverTargetEl = null;
+
+    function hideHoverCard(immediate = false) {
+      clearTimeout(hoverShowTimer);
+      clearTimeout(hoverHideTimer);
+      if (immediate) {
+        hoverCard.hidden = true;
+        hoverTargetEl = null;
+        return;
+      }
+      hoverHideTimer = setTimeout(() => {
+        hoverCard.hidden = true;
+        hoverTargetEl = null;
+      }, 170);
+    }
+
+    hoverCard.addEventListener('mouseenter', () => clearTimeout(hoverHideTimer));
+    hoverCard.addEventListener('mouseleave', () => hideHoverCard(false));
+
+    function positionHoverCard(anchor) {
+      if (!anchor?.isConnected) return;
+      const pad = 10;
+      const rect = anchor.getBoundingClientRect();
+      const w = hoverCard.offsetWidth || 280;
+      const h = hoverCard.offsetHeight || 140;
+      const left = Math.max(pad, Math.min(rect.left, window.innerWidth - w - pad));
+      const spaceBelow = window.innerHeight - rect.bottom - pad;
+      const top = spaceBelow >= h + 8
+        ? rect.bottom + 6
+        : Math.max(pad, rect.top - h - 6);
+      hoverCard.style.left = `${Math.round(left)}px`;
+      hoverCard.style.top = `${Math.round(top)}px`;
+    }
+
+    function showLaneHoverCard(anchor, run, step, laneDef, lane) {
+      clearTimeout(hoverHideTimer);
+      clearTimeout(hoverShowTimer);
+      hoverShowTimer = setTimeout(() => {
+        if (!anchor?.isConnected) return;
+        hoverTargetEl = anchor;
+        hoverCard.replaceChildren();
+
+        const head = document.createElement('div');
+        head.className = 'rtn-hover-head';
+        const dot = document.createElement('span');
+        dot.className = `rtn-dot is-${statusTone(lane.status)}`;
+        const title = document.createElement('span');
+        title.className = 'rtn-hover-title';
+        title.textContent = lane.title || lane.id;
+        const st = document.createElement('span');
+        st.className = `rtn-status is-${statusTone(lane.status)}`;
+        st.textContent = STATUS_LABELS[lane.status] || lane.status;
+        head.append(dot, title, st);
+
+        const meta = document.createElement('div');
+        meta.className = 'rtn-hover-meta';
+        const modelLine = document.createElement('div');
+        modelLine.textContent = `Model: ${shortModel(lane.model || laneDef.model || run.routine?.defaults?.model)}`;
+        meta.appendChild(modelLine);
+        if (lane.currentTool && lane.status === 'running') {
+          const toolLine = document.createElement('div');
+          toolLine.textContent = `Active tool: ${lane.currentTool}`;
+          meta.appendChild(toolLine);
+        }
+        if (lane.worktree?.branch) {
+          const brLine = document.createElement('div');
+          brLine.className = 'rtn-hover-mono';
+          brLine.textContent = `Worktree: ${lane.worktree.branch}`;
+          meta.appendChild(brLine);
+        }
+        if (lane.worktree?.path) {
+          const pLine = document.createElement('div');
+          pLine.className = 'rtn-hover-mono';
+          pLine.textContent = lane.worktree.path;
+          meta.appendChild(pLine);
+        }
+        if (laneDef.allow?.length) {
+          const allowLine = document.createElement('div');
+          allowLine.className = 'rtn-hover-mono';
+          allowLine.textContent = `Scope: ${laneDef.allow.join(', ')}`;
+          meta.appendChild(allowLine);
+        }
+        hoverCard.append(head, meta);
+
+        if (lane.changedFiles?.length) {
+          const filesEl = document.createElement('div');
+          filesEl.className = 'rtn-hover-files';
+          const shown = lane.changedFiles.slice(0, 4);
+          for (const file of shown) {
+            const row = document.createElement('div');
+            row.textContent = file;
+            filesEl.appendChild(row);
+          }
+          if (lane.changedFiles.length > shown.length) {
+            const more = document.createElement('div');
+            more.textContent = `+${lane.changedFiles.length - shown.length} more files`;
+            filesEl.appendChild(more);
+          }
+          hoverCard.appendChild(filesEl);
+        }
+
+        if (lane.violations?.length || lane.error) {
+          const err = document.createElement('div');
+          err.className = 'rtn-lane-err';
+          err.textContent = lane.violations?.length ? lane.violations.join('; ') : lane.error;
+          hoverCard.appendChild(err);
+        }
+
+        const acts = document.createElement('div');
+        acts.className = 'rtn-hover-actions';
+        const chatBtn = document.createElement('button');
+        chatBtn.type = 'button';
+        chatBtn.className = 'rtn-mini is-accent';
+        chatBtn.textContent = 'Open chat';
+        chatBtn.addEventListener('click', () => {
+          hideHoverCard(true);
+          postAction('focusLane', { runId: run.runId, laneId: lane.id });
+        });
+        acts.appendChild(chatBtn);
+
+        if (lane.worktree?.path) {
+          const diffBtn = document.createElement('button');
+          diffBtn.type = 'button';
+          diffBtn.className = 'rtn-mini';
+          diffBtn.textContent = 'Diff';
+          diffBtn.addEventListener('click', () => {
+            hideHoverCard(true);
+            postAction('diffLane', { runId: run.runId, laneId: lane.id });
+          });
+          acts.appendChild(diffBtn);
+        }
+
+        if (typeof onOpenAgents === 'function') {
+          const agBtn = document.createElement('button');
+          agBtn.type = 'button';
+          agBtn.className = 'rtn-mini';
+          agBtn.textContent = 'Agents';
+          agBtn.addEventListener('click', () => {
+            hideHoverCard(true);
+            onOpenAgents(run.runId, lane.id);
+          });
+          acts.appendChild(agBtn);
+        }
+
+        if (lane.status === 'failed' || lane.status === 'paused') {
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'rtn-mini is-accent';
+          retryBtn.textContent = 'Retry';
+          retryBtn.addEventListener('click', () => {
+            hideHoverCard(true);
+            postAction('retry', { runId: run.runId, stepId: step.id, laneId: lane.id });
+          });
+          acts.appendChild(retryBtn);
+        }
+
+        hoverCard.appendChild(acts);
+        hoverCard.hidden = false;
+        positionHoverCard(anchor);
+      }, 150);
+    }
 
     function postAction(action, extra = {}) {
       vscode.postMessage({ type: 'routineAction', action, ...extra });
@@ -94,7 +376,7 @@
       backBtn.addEventListener('click', () => vscode.postMessage({ type: 'restoreChat', id: ctx.run.parentChatId }));
       const meta = document.createElement('span');
       meta.className = 'routine-breadcrumb-meta';
-      meta.textContent = `Lane ${ctx.lane.id} · ${STATUS_LABELS[ctx.lane.status] || ctx.lane.status}`;
+      meta.textContent = `Worktree ${ctx.lane.id} · ${STATUS_LABELS[ctx.lane.status] || ctx.lane.status}`;
       breadcrumbEl.append(backBtn, meta);
       breadcrumbEl.hidden = false;
       if (transcriptEl && transcriptEl.firstChild !== breadcrumbEl) {
@@ -102,37 +384,57 @@
       }
     }
 
-    function buildGateTrustBanner(run) {
+    function buildGateTrustNotice(run) {
       const box = document.createElement('div');
-      box.className = 'rtn-banner is-warn';
+      box.className = 'rtn-spine-notice is-warn';
+
+      const gateCommands = [];
+      for (const step of (run.routine?.steps || []).filter((s) => s.kind === 'gate')) {
+        for (const cmd of step.commands || []) gateCommands.push(cmd);
+      }
+
       const head = document.createElement('div');
-      head.className = 'rtn-banner-title';
-      head.textContent = 'Approve shell gate commands before running';
+      head.className = 'rtn-banner-head';
+      const title = document.createElement('span');
+      title.className = 'rtn-banner-title';
+      title.textContent = 'Approve gate commands';
+      const sub = document.createElement('span');
+      sub.className = 'rtn-banner-sub';
+      sub.textContent = `${gateCommands.length} command${gateCommands.length === 1 ? '' : 's'}`;
+      head.append(title, sub);
 
       const list = document.createElement('div');
       list.className = 'rtn-trust-cmds';
-      for (const step of (run.routine?.steps || []).filter((s) => s.kind === 'gate')) {
-        for (const cmd of step.commands || []) {
-          const code = document.createElement('code');
-          code.className = 'rtn-trust-cmd';
-          code.textContent = `$ ${cmd}`;
-          list.appendChild(code);
+      for (const rawCmd of gateCommands) {
+        const parsed = formatGateCommand(rawCmd);
+        const row = document.createElement('code');
+        row.className = 'rtn-trust-cmd';
+        row.title = parsed.raw;
+        const prompt = document.createElement('span');
+        prompt.className = 'rtn-trust-prompt';
+        prompt.textContent = '$';
+        row.appendChild(prompt);
+        if (parsed.envPrefix) {
+          const envBadge = document.createElement('span');
+          envBadge.className = 'rtn-trust-env';
+          envBadge.textContent = 'PATH';
+          envBadge.title = parsed.envPrefix;
+          row.appendChild(envBadge);
         }
+        const text = document.createElement('span');
+        text.className = 'rtn-trust-text';
+        text.textContent = parsed.cmd;
+        row.appendChild(text);
+        list.appendChild(row);
       }
 
       const controls = document.createElement('div');
       controls.className = 'rtn-banner-actions';
-      const rememberLabel = document.createElement('label');
-      rememberLabel.className = 'rtn-check';
-      const rememberCb = document.createElement('input');
-      rememberCb.type = 'checkbox';
-      rememberLabel.append(rememberCb, document.createTextNode('Always trust these exact commands'));
 
       const approveBtn = document.createElement('button');
       approveBtn.type = 'button';
       approveBtn.className = 'rtn-btn is-accent';
       approveBtn.textContent = 'Approve & Run';
-      approveBtn.addEventListener('click', () => postAction('approveTrust', { runId: run.runId, rememberTrust: rememberCb.checked }));
 
       const rejectBtn = document.createElement('button');
       rejectBtn.type = 'button';
@@ -140,25 +442,42 @@
       rejectBtn.textContent = 'Decline';
       rejectBtn.addEventListener('click', () => postAction('rejectTrust', { runId: run.runId }));
 
-      controls.append(rememberLabel, approveBtn, rejectBtn);
+      const rememberLabel = document.createElement('label');
+      rememberLabel.className = 'rtn-check';
+      const rememberCb = document.createElement('input');
+      rememberCb.type = 'checkbox';
+      rememberLabel.append(rememberCb, document.createTextNode('Always trust'));
+
+      approveBtn.addEventListener('click', () => postAction('approveTrust', { runId: run.runId, rememberTrust: rememberCb.checked }));
+
+      controls.append(approveBtn, rejectBtn, rememberLabel);
       box.append(head, list, controls);
       return box;
     }
 
-    function buildConflictBanner(run) {
+    function buildConflictNotice(run) {
       const c = run.conflict;
       const box = document.createElement('div');
-      box.className = 'rtn-banner is-err';
+      box.className = 'rtn-spine-notice is-err';
+
       const head = document.createElement('div');
       head.className = 'rtn-banner-title';
-      head.textContent = `Merge conflict on lane "${c.laneId}" (${c.branch || 'branch'})`;
+      head.textContent = `Merge conflict on "${c.laneId}" (${c.branch || 'branch'})`;
 
       const detail = document.createElement('div');
       detail.className = 'rtn-banner-detail';
-      detail.textContent = c.files?.length ? `Conflicted files: ${c.files.join(', ')}` : (c.message || 'Resolve the conflict in staging or the lane branch, then retry.');
+      detail.textContent = c.files?.length
+        ? `Conflicted files: ${c.files.join(', ')}`
+        : (c.message || 'Resolve the conflict in staging or the lane branch, then retry.');
 
       const actions = document.createElement('div');
       actions.className = 'rtn-banner-actions';
+      const resolvedBtn = document.createElement('button');
+      resolvedBtn.type = 'button';
+      resolvedBtn.className = 'rtn-btn is-accent';
+      resolvedBtn.textContent = 'Resolved · Retry merge';
+      resolvedBtn.addEventListener('click', () => postAction('conflictResolved', { runId: run.runId }));
+
       const openLane = document.createElement('button');
       openLane.type = 'button';
       openLane.className = 'rtn-btn';
@@ -171,76 +490,113 @@
       openStg.textContent = 'Open staging';
       openStg.addEventListener('click', () => postAction('openStaging', { runId: run.runId }));
 
-      const resolvedBtn = document.createElement('button');
-      resolvedBtn.type = 'button';
-      resolvedBtn.className = 'rtn-btn is-accent';
-      resolvedBtn.textContent = 'Resolved · Retry merge';
-      resolvedBtn.addEventListener('click', () => postAction('conflictResolved', { runId: run.runId }));
-
       const skipBtn = document.createElement('button');
       skipBtn.type = 'button';
-      skipBtn.className = 'rtn-btn';
-      skipBtn.textContent = 'Skip step';
+      skipBtn.className = 'rtn-btn is-danger';
+      skipBtn.textContent = 'Skip';
       skipBtn.addEventListener('click', () => postAction('skip', { runId: run.runId }));
 
-      actions.append(openLane, openStg, resolvedBtn, skipBtn);
+      actions.append(resolvedBtn, openLane, openStg, skipBtn);
       box.append(head, detail, actions);
       return box;
     }
 
-    function buildLaneTile(run, step, laneDef) {
+    /** Renders a single parallel worktree column hanging off its own vertical book-spine. */
+    function buildLaneColumn(run, step, laneDef) {
       const lane = run.lanes?.[laneDef.id] || { id: laneDef.id, title: laneDef.title, status: 'pending' };
-      const tile = document.createElement('div');
-      tile.className = `rtn-lane is-${statusTone(lane.status)}`;
-      tile.dataset.laneId = lane.id;
+      const tone = statusTone(lane.status);
+      const modelId = lane.model || laneDef.model || run.routine?.defaults?.model;
+      const agent = inferAgent(modelId);
 
-      const top = document.createElement('div');
-      top.className = 'rtn-lane-top';
-      const dot = document.createElement('span');
-      dot.className = `rtn-dot is-${statusTone(lane.status)}`;
-      const titleBtn = document.createElement('button');
-      titleBtn.type = 'button';
-      titleBtn.className = 'rtn-lane-title';
-      titleBtn.textContent = lane.title || lane.id;
-      titleBtn.title = `Open worker chat for lane "${lane.id}"`;
-      titleBtn.addEventListener('click', () => postAction('focusLane', { runId: run.runId, laneId: lane.id }));
-      const modelTag = document.createElement('span');
-      modelTag.className = 'rtn-tag';
-      modelTag.textContent = shortModel(lane.model || laneDef.model || run.routine?.defaults?.model);
-      top.append(dot, titleBtn, modelTag);
+      const col = document.createElement('div');
+      col.className = `rtn-lane-col is-${tone}`;
+      col.dataset.laneId = lane.id;
+      col.dataset.agent = agent;
+      col.dataset.tone = tone;
 
-      const meta = document.createElement('div');
-      meta.className = 'rtn-lane-meta';
-      const parts = [];
-      if (lane.currentTool && lane.status === 'running') parts.push(`▸ ${lane.currentTool}`);
-      else parts.push(STATUS_LABELS[lane.status] || lane.status);
-      if (lane.worktree?.branch) parts.push(lane.worktree.branch.replace(/^clanker\//, ''));
-      if (lane.changedFiles?.length) parts.push(`${lane.changedFiles.length} file${lane.changedFiles.length === 1 ? '' : 's'}`);
-      meta.textContent = parts.join(' · ');
+      const spine = document.createElement('span');
+      spine.className = `rtn-lane-spine is-${tone}`;
+      spine.setAttribute('aria-hidden', 'true');
 
-      tile.append(top, meta);
+      const node = document.createElement('span');
+      node.className = 'rtn-lane-node';
+      node.setAttribute('aria-hidden', 'true');
 
-      if (lane.violations?.length) {
-        const viol = document.createElement('div');
-        viol.className = 'rtn-lane-err';
-        viol.textContent = lane.violations.join('; ');
-        tile.appendChild(viol);
-      } else if (lane.error) {
-        const err = document.createElement('div');
-        err.className = 'rtn-lane-err';
-        err.textContent = lane.error;
-        tile.appendChild(err);
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'rtn-lane-trigger';
+      trigger.setAttribute('aria-label', `${lane.title || lane.id} · ${shortModel(modelId)} · ${STATUS_LABELS[lane.status] || lane.status}`);
+      trigger.addEventListener('click', () => {
+        hideHoverCard(true);
+        postAction('focusLane', { runId: run.runId, laneId: lane.id });
+      });
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'rtn-lane-title-row';
+      const wtIcon = document.createElement('span');
+      wtIcon.className = 'rtn-lane-wt-icon';
+      wtIcon.innerHTML = WORKTREE_SVG;
+      const titleEl = document.createElement('span');
+      titleEl.className = 'rtn-lane-title';
+      titleEl.textContent = lane.title || lane.id;
+      titleRow.append(wtIcon, titleEl);
+
+      const modelEl = document.createElement('div');
+      modelEl.className = 'rtn-lane-model';
+      const mDot = document.createElement('span');
+      mDot.className = 'rtn-lane-model-dot';
+      mDot.setAttribute('aria-hidden', 'true');
+      const mName = document.createElement('span');
+      mName.textContent = shortModel(modelId);
+      modelEl.append(mDot, mName);
+
+      const stateEl = document.createElement('div');
+      stateEl.className = 'rtn-lane-state';
+      const stateParts = [];
+      if (lane.currentTool && lane.status === 'running') stateParts.push(lane.currentTool);
+      else stateParts.push(STATUS_LABELS[lane.status] || lane.status);
+      if (lane.changedFiles?.length) stateParts.push(`${lane.changedFiles.length} file${lane.changedFiles.length === 1 ? '' : 's'}`);
+      stateEl.textContent = stateParts.join(' · ');
+
+      trigger.append(titleRow, modelEl, stateEl);
+      col.append(spine, node, trigger);
+
+      // Detail-level 4 & 5 inline metadata
+      if (lane.worktree?.branch || laneDef.allow?.length) {
+        const detail = document.createElement('div');
+        detail.className = 'rtn-lane-detail';
+        if (lane.worktree?.branch) {
+          const br = document.createElement('span');
+          br.className = 'rtn-lane-branch';
+          br.textContent = lane.worktree.branch.replace(/^clanker\//, '');
+          detail.appendChild(br);
+        }
+        if (laneDef.allow?.length) {
+          const al = document.createElement('span');
+          al.className = 'rtn-lane-allow';
+          al.textContent = laneDef.allow.join(', ');
+          detail.appendChild(al);
+        }
+        col.appendChild(detail);
       }
 
+      if (lane.violations?.length || lane.error) {
+        const err = document.createElement('div');
+        err.className = 'rtn-lane-err';
+        err.textContent = lane.violations?.length ? lane.violations.join('; ') : lane.error;
+        col.appendChild(err);
+      }
+
+      // Detail-level 4 & 5 inline quick actions (always reachable on hover popover at levels 1-3 too)
       const acts = document.createElement('div');
       acts.className = 'rtn-lane-actions';
       if (lane.chatId || lane.worktree?.path) {
-        const focusBtn = document.createElement('button');
-        focusBtn.type = 'button';
-        focusBtn.className = 'rtn-mini';
-        focusBtn.textContent = 'Chat';
-        focusBtn.addEventListener('click', () => postAction('focusLane', { runId: run.runId, laneId: lane.id }));
-        acts.appendChild(focusBtn);
+        const chatBtn = document.createElement('button');
+        chatBtn.type = 'button';
+        chatBtn.className = 'rtn-mini';
+        chatBtn.textContent = 'Chat';
+        chatBtn.addEventListener('click', () => postAction('focusLane', { runId: run.runId, laneId: lane.id }));
+        acts.appendChild(chatBtn);
       }
       if (lane.worktree?.path && (lane.changedFiles?.length || lane.status === 'done' || lane.status === 'failed')) {
         const diffBtn = document.createElement('button');
@@ -258,54 +614,296 @@
         retryBtn.addEventListener('click', () => postAction('retry', { runId: run.runId, stepId: step.id, laneId: lane.id }));
         acts.appendChild(retryBtn);
       }
-      if (acts.childElementCount) tile.appendChild(acts);
-      return tile;
+      if (acts.childElementCount) col.appendChild(acts);
+
+      col.addEventListener('mouseenter', () => showLaneHoverCard(col, run, step, laneDef, lane));
+      col.addEventListener('mouseleave', () => hideHoverCard(false));
+      trigger.addEventListener('focus', () => showLaneHoverCard(col, run, step, laneDef, lane));
+      trigger.addEventListener('blur', () => hideHoverCard(false));
+
+      return col;
+    }
+
+    /** Renders the overflow bundle column when scaling beyond maxInlineCols (e.g. 20+ agents). */
+    function buildOverflowBundleColumn(run, step, overflowDefs, card) {
+      const states = overflowDefs.map((d) => run.lanes?.[d.id]?.status || 'pending');
+      const running = states.filter((s) => s === 'running' || s === 'verifying').length;
+      const done = states.filter((s) => s === 'done' || s === 'merged').length;
+      const failed = states.filter((s) => s === 'failed' || s === 'conflict').length;
+      const tone = failed ? 'err' : running ? 'run' : done === overflowDefs.length ? 'ok' : 'muted';
+      const drawerKey = `${run.runId}:${step.id}`;
+      const isOpen = expandedOverflows.has(drawerKey);
+
+      const col = document.createElement('div');
+      col.className = `rtn-lane-col is-bundle is-${tone}`;
+      col.dataset.bundle = '1';
+      col.dataset.laneIds = overflowDefs.map((d) => d.id).join(',');
+      col.dataset.tone = tone;
+
+      const spine = document.createElement('span');
+      spine.className = `rtn-lane-spine is-${tone}`;
+      spine.setAttribute('aria-hidden', 'true');
+      const node = document.createElement('span');
+      node.className = 'rtn-lane-node';
+      node.setAttribute('aria-hidden', 'true');
+
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'rtn-lane-trigger';
+      trigger.setAttribute('aria-expanded', String(isOpen));
+      trigger.addEventListener('click', () => {
+        if (expandedOverflows.has(drawerKey)) expandedOverflows.delete(drawerKey);
+        else expandedOverflows.add(drawerKey);
+        renderCardContents(card, run);
+      });
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'rtn-lane-title-row';
+      const icon = document.createElement('span');
+      icon.className = 'rtn-lane-wt-icon';
+      icon.innerHTML = WORKTREE_SVG;
+      const titleEl = document.createElement('span');
+      titleEl.className = 'rtn-lane-title';
+      titleEl.textContent = `+${overflowDefs.length} worktrees`;
+      titleRow.append(icon, titleEl);
+
+      const summary = document.createElement('div');
+      summary.className = 'rtn-lane-state';
+      const bits = [];
+      if (running) bits.push(`${running} running`);
+      if (done) bits.push(`${done} done`);
+      if (failed) bits.push(`${failed} failed`);
+      if (!bits.length) bits.push(`${overflowDefs.length} pending`);
+      summary.textContent = bits.join(' · ');
+
+      trigger.append(titleRow, summary);
+
+      const acts = document.createElement('div');
+      acts.className = 'rtn-lane-actions';
+      acts.style.display = 'flex'; // always visible on the overflow bundle so Agents jump is 1 click
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'rtn-mini';
+      toggleBtn.textContent = isOpen ? 'Hide list' : 'List';
+      toggleBtn.addEventListener('click', () => {
+        if (expandedOverflows.has(drawerKey)) expandedOverflows.delete(drawerKey);
+        else expandedOverflows.add(drawerKey);
+        renderCardContents(card, run);
+      });
+      acts.appendChild(toggleBtn);
+      if (typeof onOpenAgents === 'function') {
+        const agBtn = document.createElement('button');
+        agBtn.type = 'button';
+        agBtn.className = 'rtn-mini is-accent';
+        agBtn.textContent = 'Agents';
+        agBtn.addEventListener('click', () => onOpenAgents(run.runId, overflowDefs[0]?.id || null));
+        acts.appendChild(agBtn);
+      }
+
+      col.append(spine, node, trigger, acts);
+      return col;
+    }
+
+    function buildOverflowDrawer(run, overflowDefs) {
+      const drawer = document.createElement('div');
+      drawer.className = 'rtn-overflow-drawer';
+      for (const laneDef of overflowDefs) {
+        const lane = run.lanes?.[laneDef.id] || { id: laneDef.id, title: laneDef.title, status: 'pending' };
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'rtn-overflow-row';
+        row.addEventListener('click', () => postAction('focusLane', { runId: run.runId, laneId: lane.id }));
+        const dot = document.createElement('span');
+        dot.className = `rtn-dot is-${statusTone(lane.status)}`;
+        const name = document.createElement('span');
+        name.className = 'rtn-overflow-name';
+        name.textContent = lane.title || lane.id;
+        const meta = document.createElement('span');
+        meta.className = 'rtn-overflow-meta';
+        meta.textContent = `${shortModel(lane.model || laneDef.model)} · ${STATUS_LABELS[lane.status] || lane.status}`;
+        row.append(dot, name, meta);
+        drawer.appendChild(row);
+      }
+      return drawer;
+    }
+
+    function createManifold(kind, meta = {}) {
+      const wrap = document.createElement('div');
+      wrap.className = `rtn-manifold is-${kind}`;
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.dataset.manifoldKind = kind;
+      wrap._manifoldMeta = meta;
+      const svg = svgEl('svg', { height: MANIFOLD_H });
+      wrap.appendChild(svg);
+      return wrap;
+    }
+
+    /** Measures actual .rtn-lane-spine X coordinates and paints pixel-accurate SVG fork/merge curves. */
+    function syncCardManifolds(card) {
+      const manifolds = card.querySelectorAll('.rtn-manifold');
+      for (const wrap of manifolds) {
+        const svg = wrap.querySelector('svg');
+        const meta = wrap._manifoldMeta;
+        if (!svg || !meta) continue;
+        const stage = meta.stageEl;
+        if (!stage?.isConnected) continue;
+
+        const wrapRect = wrap.getBoundingClientRect();
+        const width = Math.max(120, wrapRect.width || card.clientWidth || 500);
+        svg.setAttribute('viewBox', `0 0 ${width.toFixed(1)} ${MANIFOLD_H}`);
+        svg.replaceChildren();
+
+        const cols = [...stage.querySelectorAll(':scope > .rtn-lane-col')];
+        if (!cols.length) continue;
+
+        const targets = cols.map((col, idx) => {
+          const spine = col.querySelector(':scope > .rtn-lane-spine');
+          let cx;
+          if (wrapRect.width > 0 && spine) {
+            const sr = spine.getBoundingClientRect();
+            cx = sr.left - wrapRect.left + sr.width / 2;
+          } else {
+            const colW = (width - 16) / cols.length;
+            cx = 16 + idx * colW + 6.75;
+          }
+          const laneId = col.dataset.laneId || null;
+          const laneIds = col.dataset.laneIds ? col.dataset.laneIds.split(',') : (laneId ? [laneId] : []);
+          const tone = col.dataset.tone || 'muted';
+          const agent = col.dataset.agent || '';
+          const isBundle = col.dataset.bundle === '1';
+          return { cx, laneIds, tone, agent, isBundle };
+        });
+
+        const drawPath = (d, tone, agent, extraClass = '') => {
+          const p = svgEl('path', {
+            d,
+            class: `rtn-manifold-path is-${tone}${extraClass ? ` ${extraClass}` : ''}`,
+          });
+          if (agent === 'claude') p.style.setProperty('--lane-color', 'var(--claude-color)');
+          else if (agent === 'codex') p.style.setProperty('--lane-color', 'var(--codex-color)');
+          else if (agent === 'gemini') p.style.setProperty('--lane-color', 'var(--gemini-color)');
+          else if (agent === 'auto') p.style.setProperty('--lane-color', 'var(--auto-color)');
+          svg.appendChild(p);
+        };
+
+        if (meta.kind === 'fork') {
+          const busY = 12;
+          const maxCx = Math.max(...targets.map((t) => t.cx));
+          // Single clean neutral manifold trunk from main spine across to the rightmost lane elbow
+          if (maxCx > MAIN_SPINE_X + 2) {
+            const r0 = Math.min(7, (maxCx - MAIN_SPINE_X) / 2, busY - 1);
+            const trunkEnd = Math.max(MAIN_SPINE_X + r0, maxCx - r0);
+            drawPath(`M ${MAIN_SPINE_X.toFixed(2)} 0 L ${MAIN_SPINE_X.toFixed(2)} ${(busY - r0).toFixed(2)} Q ${MAIN_SPINE_X.toFixed(2)} ${busY.toFixed(2)} ${(MAIN_SPINE_X + r0).toFixed(2)} ${busY.toFixed(2)} L ${trunkEnd.toFixed(2)} ${busY.toFixed(2)}`, 'muted', '');
+          }
+          // Each lane drops cleanly from the bus in its own provider color without overwriting siblings
+          for (const t of targets) {
+            const dx = t.cx - MAIN_SPINE_X;
+            const r = Math.min(7, Math.abs(dx) / 2, busY - 1, MANIFOLD_H - busY - 1);
+            const d = Math.abs(dx) < 1.5
+              ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`
+              : `M ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${t.cx.toFixed(2)} ${(busY + r).toFixed(2)} L ${t.cx.toFixed(2)} ${MANIFOLD_H}`;
+            drawPath(d, t.tone, t.agent);
+            if (t.isBundle) {
+              const bx1 = Math.min(width - 4, t.cx + 5);
+              const bx2 = Math.min(width - 2, t.cx + 10);
+              drawPath(`M ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} L ${(bx1 - r).toFixed(2)} ${busY.toFixed(2)} Q ${bx1.toFixed(2)} ${busY.toFixed(2)} ${bx1.toFixed(2)} ${(busY + r).toFixed(2)} L ${bx1.toFixed(2)} ${MANIFOLD_H}`, t.tone, t.agent, 'is-ghost');
+              drawPath(`M ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} L ${(bx2 - r).toFixed(2)} ${busY.toFixed(2)} Q ${bx2.toFixed(2)} ${busY.toFixed(2)} ${bx2.toFixed(2)} ${(busY + r).toFixed(2)} L ${bx2.toFixed(2)} ${MANIFOLD_H}`, t.tone, t.agent, 'is-ghost-2');
+            }
+          }
+        } else if (meta.kind === 'merge') {
+          const busY = 14;
+          const mergedSet = meta.mergedSet || null; // null => merge all
+          const mergingTargets = targets.filter((t) => !mergedSet || t.laneIds.some((id) => mergedSet.has(id)));
+          const maxMergeCx = mergingTargets.length ? Math.max(...mergingTargets.map((t) => t.cx)) : MAIN_SPINE_X;
+          if (maxMergeCx > MAIN_SPINE_X + 2) {
+            const r0 = Math.min(7, (maxMergeCx - MAIN_SPINE_X) / 2, MANIFOLD_H - busY - 1);
+            const busStart = Math.max(MAIN_SPINE_X + r0, maxMergeCx - r0);
+            drawPath(`M ${busStart.toFixed(2)} ${busY.toFixed(2)} L ${(MAIN_SPINE_X + r0).toFixed(2)} ${busY.toFixed(2)} Q ${MAIN_SPINE_X.toFixed(2)} ${busY.toFixed(2)} ${MAIN_SPINE_X.toFixed(2)} ${(busY + r0).toFixed(2)} L ${MAIN_SPINE_X.toFixed(2)} ${MANIFOLD_H}`, 'muted', '');
+          }
+          for (const t of targets) {
+            const mergesHere = !mergedSet || t.laneIds.some((id) => mergedSet.has(id));
+            if (mergesHere) {
+              const dx = t.cx - MAIN_SPINE_X;
+              const r = Math.min(7, Math.abs(dx) / 2, busY - 1, MANIFOLD_H - busY - 1);
+              const d = Math.abs(dx) < 1.5
+                ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`
+                : `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${(busY - r).toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)}`;
+              drawPath(d, t.tone, t.agent);
+              if (t.isBundle) {
+                const bx1 = Math.min(width - 4, t.cx + 5);
+                drawPath(`M ${bx1.toFixed(2)} 0 L ${bx1.toFixed(2)} ${(busY - r).toFixed(2)} Q ${bx1.toFixed(2)} ${busY.toFixed(2)} ${(bx1 - r).toFixed(2)} ${busY.toFixed(2)} L ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)}`, t.tone, t.agent, 'is-ghost');
+              }
+            } else {
+              // Continuing lane in a partial merge: passes straight down unbroken!
+              drawPath(`M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`, t.tone, t.agent);
+            }
+          }
+        }
+      }
     }
 
     function renderCardContents(card, run) {
       card.replaceChildren();
       card.dataset.status = run.status;
+      const cardWidth = card.clientWidth || transcriptEl?.clientWidth || 640;
+      const inlineCap = maxInlineColsForWidth(cardWidth);
+      card.dataset.inlineCap = String(inlineCap);
+
       const steps = run.routine?.steps || [];
       const doneCount = steps.filter((s) => ['done', 'skipped'].includes(run.stepStates?.[s.id]?.status)).length;
+      const runTone = statusTone(run.status);
+      const totalLanes = Object.keys(run.lanes || {}).length;
 
-      // 1. Flat header row
+      // 1. Flat header row directly on the 7.75px book-spine
       const head = document.createElement('div');
-      head.className = 'rtn-head';
+      head.className = `rtn-head is-${runTone}`;
+      const headNode = document.createElement('span');
+      headNode.className = `rtn-head-node is-${runTone}`;
+      headNode.setAttribute('aria-hidden', 'true');
+
       const titleGroup = document.createElement('div');
       titleGroup.className = 'rtn-head-main';
-      const dot = document.createElement('span');
-      dot.className = `rtn-dot is-${statusTone(run.status)}`;
       const title = document.createElement('span');
       title.className = 'rtn-title';
       title.textContent = run.title || run.routineId;
       const statusText = document.createElement('span');
-      statusText.className = `rtn-status is-${statusTone(run.status)}`;
+      statusText.className = `rtn-status is-${runTone}`;
       statusText.textContent = `${STATUS_LABELS[run.status] || run.status} · ${doneCount}/${steps.length}`;
-      titleGroup.append(dot, title, statusText);
+      titleGroup.append(title, statusText);
 
       if (run.stagingBranch) {
         const stgBtn = document.createElement('button');
         stgBtn.type = 'button';
-        stgBtn.className = 'rtn-branch-pill';
-        stgBtn.innerHTML = `${BRANCH_SVG}<span>${run.stagingBranch.replace(/^clanker\//, '')}</span>`;
-        stgBtn.title = `Staging branch: ${run.stagingBranch}${run.stagingWorktree?.path ? `\n${run.stagingWorktree.path}` : ''}`;
+        stgBtn.className = 'rtn-branch-chip';
+        stgBtn.innerHTML = `${WORKTREE_SVG}<span>${run.stagingBranch.replace(/^clanker\//, '')}</span>`;
+        stgBtn.title = `Staging worktree: ${run.stagingBranch}${run.stagingWorktree?.path ? `\n${run.stagingWorktree.path}` : ''}`;
         stgBtn.addEventListener('click', () => postAction('openStaging', { runId: run.runId }));
         titleGroup.appendChild(stgBtn);
       }
 
       const controls = document.createElement('div');
       controls.className = 'rtn-controls';
+      if (totalLanes > 0 && typeof onOpenAgents === 'function') {
+        const agBtn = document.createElement('button');
+        agBtn.type = 'button';
+        agBtn.className = 'rtn-ghost-btn';
+        agBtn.innerHTML = `${AGENTS_SVG}<span>${totalLanes}</span>`;
+        agBtn.title = `Open ${totalLanes} worktree agent${totalLanes === 1 ? '' : 's'} in Agents panel`;
+        agBtn.setAttribute('aria-label', `Inspect ${totalLanes} worktree agents`);
+        agBtn.addEventListener('click', () => onOpenAgents(run.runId, null));
+        controls.appendChild(agBtn);
+      }
       if (run.status === 'running') {
         const pauseBtn = document.createElement('button');
         pauseBtn.type = 'button';
-        pauseBtn.className = 'rtn-btn';
+        pauseBtn.className = 'rtn-ghost-btn';
         pauseBtn.textContent = 'Pause';
         pauseBtn.addEventListener('click', () => postAction('pause', { runId: run.runId }));
         controls.appendChild(pauseBtn);
       } else if (run.status === 'paused' || run.status === 'waiting_quota') {
         const resumeBtn = document.createElement('button');
         resumeBtn.type = 'button';
-        resumeBtn.className = 'rtn-btn is-accent';
+        resumeBtn.className = 'rtn-ghost-btn is-accent';
         resumeBtn.textContent = 'Resume';
         resumeBtn.addEventListener('click', () => postAction('resume', { runId: run.runId }));
         controls.appendChild(resumeBtn);
@@ -313,138 +911,275 @@
       if (!TERMINAL_STATUSES.has(run.status) && run.status !== 'awaiting_gate_trust') {
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'rtn-btn is-danger';
+        cancelBtn.className = 'rtn-ghost-btn is-danger';
         cancelBtn.textContent = 'Cancel';
         cancelBtn.addEventListener('click', () => postAction('cancel', { runId: run.runId }));
         controls.appendChild(cancelBtn);
       }
-      head.append(titleGroup, controls);
+
+      head.append(headNode, titleGroup, controls);
       card.appendChild(head);
 
-      // 2. Approval / Conflict / Quota banners
-      if (run.status === 'awaiting_gate_trust') card.appendChild(buildGateTrustBanner(run));
-      if (run.status === 'waiting_conflict' && run.conflict) card.appendChild(buildConflictBanner(run));
+      // 2. Inline spine notices (Gate approval / Conflict / Quota hold)
+      if (run.status === 'awaiting_gate_trust') card.appendChild(buildGateTrustNotice(run));
+      if (run.status === 'waiting_conflict' && run.conflict) card.appendChild(buildConflictNotice(run));
       if (run.status === 'waiting_quota' && run.quotaHold) {
         const qBox = document.createElement('div');
-        qBox.className = 'rtn-banner is-warn';
+        qBox.className = 'rtn-spine-notice is-warn';
         qBox.textContent = `Paused on ${run.quotaHold.agent} quota: ${run.quotaHold.reason}${run.quotaHold.resetsAt ? ` (resets ${run.quotaHold.resetsAt})` : ''}`;
         card.appendChild(qBox);
       }
 
-      // 3. Step rows
-      const body = document.createElement('div');
-      body.className = 'rtn-steps';
-      for (const step of steps) {
-        const ss = run.stepStates?.[step.id] || { id: step.id, kind: step.kind, status: 'pending' };
-        const stepEl = document.createElement('div');
-        stepEl.className = `rtn-step is-${statusTone(ss.status)}`;
-        stepEl.dataset.stepId = step.id;
-        stepEl.dataset.kind = step.kind;
+      // 3. Book-spline flow: tracks open parallel worktree stages, partial merges, and main-spine steps
+      const flow = document.createElement('div');
+      flow.className = 'rtn-flow';
 
-        const rowHead = document.createElement('div');
-        rowHead.className = 'rtn-step-head';
-        const kindBadge = document.createElement('span');
-        kindBadge.className = `rtn-kind is-${step.kind}`;
-        kindBadge.textContent = step.kind.toUpperCase();
-        const sTitle = document.createElement('span');
-        sTitle.className = 'rtn-step-title';
-        sTitle.textContent = step.title || step.id;
-        const sMeta = document.createElement('span');
-        sMeta.className = 'rtn-step-meta';
-        if (step.kind === 'merge') {
-          sMeta.textContent = `${(ss.mergedLanes || []).length}/${(step.from || []).length} merged · ${step.strategy || 'no-ff'}`;
-        } else if (step.kind === 'gate') {
-          const passed = (ss.gateResults || []).filter((r) => r.ok).length;
-          sMeta.textContent = ss.gateResults?.length ? `${passed}/${step.commands.length} passed` : `${step.commands.length} cmd${step.commands.length === 1 ? '' : 's'}`;
-        } else if (step.kind === 'split') {
-          const laneDone = (step.lanes || []).filter((l) => ['done', 'merged'].includes(run.lanes?.[l.id]?.status)).length;
-          sMeta.textContent = `${laneDone}/${step.lanes.length} lanes`;
-        } else {
-          sMeta.textContent = STATUS_LABELS[ss.status] || ss.status;
-        }
-        rowHead.append(kindBadge, sTitle, sMeta);
-        stepEl.appendChild(rowHead);
+      let openStage = null; // { stageEl, laneIds: Set<string>, defs: Map<id, laneDef> }
+
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i];
+        const ss = run.stepStates?.[step.id] || { id: step.id, kind: step.kind, status: 'pending' };
+        const stepTone = statusTone(ss.status);
 
         if (step.kind === 'split') {
-          const grid = document.createElement('div');
-          grid.className = 'rtn-lanes-grid';
-          for (const laneDef of step.lanes || []) grid.appendChild(buildLaneTile(run, step, laneDef));
-          stepEl.appendChild(grid);
-        } else if (step.kind === 'turn') {
-          const grid = document.createElement('div');
-          grid.className = 'rtn-lanes-grid is-single';
-          grid.appendChild(buildLaneTile(run, step, { id: step.id, title: step.title, model: step.model }));
-          stepEl.appendChild(grid);
-        } else if (step.kind === 'gate' && ss.gateResults?.length) {
-          const gList = document.createElement('div');
-          gList.className = 'rtn-gate-list';
-          ss.gateResults.forEach((res, idx) => {
-            const gRow = document.createElement('div');
-            gRow.className = `rtn-gate-row is-${res.ok ? 'ok' : 'err'}`;
-            const gTop = document.createElement('div');
-            gTop.className = 'rtn-gate-top';
-            const gMark = document.createElement('span');
-            gMark.className = 'rtn-gate-mark';
-            gMark.textContent = res.ok ? '✓' : '✕';
-            const gCmd = document.createElement('code');
-            gCmd.className = 'rtn-gate-cmd';
-            gCmd.textContent = res.command;
-            const gDur = document.createElement('span');
-            gDur.className = 'rtn-gate-dur';
-            gDur.textContent = `${res.ok ? '' : `exit ${res.exitCode ?? '?'} · `}${formatDuration(res.durationMs)}`;
-            gTop.append(gMark, gCmd, gDur);
-            if (res.tail) {
-              const logKey = `${run.runId}:${step.id}:${idx}`;
-              const expanded = expandedLogs.has(logKey) || !res.ok;
-              const toggle = document.createElement('button');
-              toggle.type = 'button';
-              toggle.className = 'rtn-mini';
-              toggle.textContent = expanded ? 'Hide log' : 'Log';
-              toggle.addEventListener('click', () => {
-                if (expandedLogs.has(logKey)) expandedLogs.delete(logKey);
-                else expandedLogs.add(logKey);
-                renderCardContents(card, run);
-              });
-              gTop.appendChild(toggle);
-              gRow.appendChild(gTop);
-              if (expanded) {
-                const pre = document.createElement('pre');
-                pre.className = 'rtn-gate-log';
-                pre.textContent = res.tail;
-                gRow.appendChild(pre);
-              }
-            } else {
-              gRow.appendChild(gTop);
-            }
-            gList.appendChild(gRow);
-          });
-          stepEl.appendChild(gList);
-          if (ss.status === 'paused' || ss.status === 'failed') {
-            const gActs = document.createElement('div');
-            gActs.className = 'rtn-lane-actions';
-            const retry = document.createElement('button');
-            retry.type = 'button';
-            retry.className = 'rtn-mini is-accent';
-            retry.textContent = 'Retry gate';
-            retry.addEventListener('click', () => postAction('retry', { runId: run.runId, stepId: step.id }));
-            const skip = document.createElement('button');
-            skip.type = 'button';
-            skip.className = 'rtn-mini';
-            skip.textContent = 'Skip gate';
-            skip.addEventListener('click', () => postAction('skip', { runId: run.runId }));
-            gActs.append(retry, skip);
-            stepEl.appendChild(gActs);
+          const laneDefs = step.lanes || [];
+          const { inline, overflow } = partitionLanesForScale(laneDefs, run, inlineCap);
+          const colCount = inline.length + (overflow.length ? 1 : 0);
+
+          const stageEl = document.createElement('div');
+          stageEl.className = 'rtn-parallel-stage';
+          stageEl.dataset.stepId = step.id;
+          stageEl.style.setProperty('--rtn-cols', String(Math.max(1, colCount)));
+
+          for (const laneDef of inline) stageEl.appendChild(buildLaneColumn(run, step, laneDef));
+          if (overflow.length) stageEl.appendChild(buildOverflowBundleColumn(run, step, overflow, card));
+
+          const forkManifold = createManifold('fork', { kind: 'fork', stageEl });
+          flow.append(forkManifold, stageEl);
+
+          if (overflow.length && expandedOverflows.has(`${run.runId}:${step.id}`)) {
+            flow.appendChild(buildOverflowDrawer(run, overflow));
           }
-        } else if (ss.error) {
-          const err = document.createElement('div');
-          err.className = 'rtn-lane-err';
-          err.textContent = ss.error;
-          stepEl.appendChild(err);
+
+          openStage = {
+            stageEl,
+            step,
+            laneIds: new Set(laneDefs.map((l) => l.id)),
+            defs: new Map(laneDefs.map((l) => [l.id, l])),
+          };
+
+          // If no merge step follows this split, close the fork visually at the end of the flow
+          const hasFollowingMerge = steps.slice(i + 1).some((s) => s.kind === 'merge');
+          if (!hasFollowingMerge) {
+            flow.appendChild(createManifold('merge', { kind: 'merge', stageEl, mergedSet: null }));
+            openStage = null;
+          }
+          continue;
         }
 
-        body.appendChild(stepEl);
+        if (step.kind === 'merge') {
+          const fromIds = step.from || [];
+          const mergedSet = fromIds.length ? new Set(fromIds) : null;
+          const continuingDefs = [];
+          if (openStage) {
+            flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: openStage.stageEl, mergedSet }));
+            if (mergedSet) {
+              for (const [id, def] of openStage.defs.entries()) {
+                if (!mergedSet.has(id)) continuingDefs.push(def);
+              }
+            }
+            openStage = null;
+          }
+
+          // Clean flat merge milestone row on the reunited 7.75px spine
+          const mergeRow = document.createElement('div');
+          mergeRow.className = `rtn-spine-step is-${stepTone}`;
+          mergeRow.dataset.stepId = step.id;
+          mergeRow.dataset.kind = 'merge';
+
+          const mNode = document.createElement('span');
+          mNode.className = 'rtn-step-node';
+          mNode.setAttribute('aria-hidden', 'true');
+
+          const mHead = document.createElement('div');
+          mHead.className = 'rtn-step-head';
+          const mIcon = document.createElement('span');
+          mIcon.className = 'rtn-step-icon';
+          mIcon.innerHTML = MERGE_SVG;
+          const mTitle = document.createElement('span');
+          mTitle.className = 'rtn-step-title';
+          mTitle.textContent = step.title || 'Merge worktrees';
+          const mMeta = document.createElement('span');
+          mMeta.className = 'rtn-step-meta';
+          const mergedCount = (ss.mergedLanes || []).length;
+          const totalFrom = fromIds.length;
+          mMeta.textContent = `${mergedCount}/${totalFrom} merged${continuingDefs.length ? ` · ${continuingDefs.length} continuing` : ''}`;
+          mHead.append(mIcon, mTitle, mMeta);
+          mergeRow.append(mNode, mHead);
+          if (ss.error) {
+            const err = document.createElement('div');
+            err.className = 'rtn-lane-err';
+            err.textContent = ss.error;
+            mergeRow.appendChild(err);
+          }
+          flow.appendChild(mergeRow);
+
+          // Partial merge: render continuing unmerged lanes right below so their splines stay live!
+          if (continuingDefs.length) {
+            const contStage = document.createElement('div');
+            contStage.className = 'rtn-parallel-stage has-left-stem';
+            contStage.style.setProperty('--rtn-cols', String(Math.min(inlineCap, continuingDefs.length)));
+            for (const def of continuingDefs.slice(0, inlineCap)) {
+              contStage.appendChild(buildLaneColumn(run, step, def));
+            }
+            flow.appendChild(contStage);
+            const hasLaterMerge = steps.slice(i + 1).some((s) => s.kind === 'merge');
+            if (hasLaterMerge) {
+              openStage = {
+                stageEl: contStage,
+                step,
+                laneIds: new Set(continuingDefs.map((d) => d.id)),
+                defs: new Map(continuingDefs.map((d) => [d.id, d])),
+              };
+            } else {
+              flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: contStage, mergedSet: null }));
+            }
+          }
+          continue;
+        }
+
+        if (step.kind === 'turn') {
+          const turnRow = document.createElement('div');
+          turnRow.className = `rtn-spine-step is-${stepTone}`;
+          turnRow.dataset.stepId = step.id;
+          turnRow.dataset.kind = 'turn';
+          const lane = run.lanes?.[step.id] || { id: step.id, title: step.title, status: ss.status };
+          const tNode = document.createElement('span');
+          tNode.className = 'rtn-step-node';
+          tNode.setAttribute('aria-hidden', 'true');
+          const tHead = document.createElement('div');
+          tHead.className = 'rtn-step-head';
+          const tTitle = document.createElement('span');
+          tTitle.className = 'rtn-step-title';
+          tTitle.textContent = step.title || step.id;
+          const tMeta = document.createElement('span');
+          tMeta.className = 'rtn-step-meta';
+          tMeta.textContent = `${shortModel(lane.model || step.model)} · ${STATUS_LABELS[lane.status] || lane.status}`;
+          tHead.append(tTitle, tMeta);
+          turnRow.append(tNode, tHead);
+          flow.appendChild(turnRow);
+          continue;
+        }
+
+        if (step.kind === 'gate') {
+          const gateRow = document.createElement('div');
+          gateRow.className = `rtn-spine-step is-${stepTone}`;
+          gateRow.dataset.stepId = step.id;
+          gateRow.dataset.kind = 'gate';
+
+          const gNode = document.createElement('span');
+          gNode.className = 'rtn-step-node';
+          gNode.setAttribute('aria-hidden', 'true');
+
+          const gHead = document.createElement('div');
+          gHead.className = 'rtn-step-head';
+          const gIcon = document.createElement('span');
+          gIcon.className = 'rtn-step-icon';
+          gIcon.innerHTML = GATE_SVG;
+          const gTitle = document.createElement('span');
+          gTitle.className = 'rtn-step-title';
+          gTitle.textContent = step.title || 'Verify';
+          const gMeta = document.createElement('span');
+          gMeta.className = 'rtn-step-meta';
+          const passed = (ss.gateResults || []).filter((r) => r.ok).length;
+          gMeta.textContent = ss.gateResults?.length
+            ? `${passed}/${(step.commands || []).length} passed`
+            : `${(step.commands || []).length} check${(step.commands || []).length === 1 ? '' : 's'}`;
+          gHead.append(gIcon, gTitle, gMeta);
+          gateRow.append(gNode, gHead);
+
+          if (ss.gateResults?.length) {
+            const gList = document.createElement('div');
+            gList.className = 'rtn-gate-list';
+            ss.gateResults.forEach((res, idx) => {
+              const gItem = document.createElement('div');
+              gItem.className = `rtn-gate-row is-${res.ok ? 'ok' : 'err'}`;
+              const gTop = document.createElement('div');
+              gTop.className = 'rtn-gate-top';
+              const gMark = document.createElement('span');
+              gMark.className = 'rtn-gate-mark';
+              gMark.textContent = res.ok ? '✓' : '✕';
+              const gCmd = document.createElement('code');
+              gCmd.className = 'rtn-gate-cmd';
+              const formatted = formatGateCommand(res.command);
+              gCmd.textContent = formatted.cmd;
+              gCmd.title = formatted.raw;
+              const gDur = document.createElement('span');
+              gDur.className = 'rtn-gate-dur';
+              gDur.textContent = `${res.ok ? '' : `exit ${res.exitCode ?? '?'} · `}${formatDuration(res.durationMs)}`;
+              gTop.append(gMark, gCmd, gDur);
+
+              if (res.tail) {
+                const logKey = `${run.runId}:${step.id}:${idx}`;
+                const expanded = expandedLogs.has(logKey) || !res.ok;
+                const toggle = document.createElement('button');
+                toggle.type = 'button';
+                toggle.className = 'rtn-mini';
+                toggle.textContent = expanded ? 'Hide' : 'Log';
+                toggle.addEventListener('click', () => {
+                  if (expandedLogs.has(logKey)) expandedLogs.delete(logKey);
+                  else expandedLogs.add(logKey);
+                  renderCardContents(card, run);
+                });
+                gTop.appendChild(toggle);
+                gItem.appendChild(gTop);
+                if (expanded) {
+                  const pre = document.createElement('pre');
+                  pre.className = 'rtn-gate-log';
+                  pre.textContent = res.tail;
+                  gItem.appendChild(pre);
+                }
+              } else {
+                gItem.appendChild(gTop);
+              }
+              gList.appendChild(gItem);
+            });
+            gateRow.appendChild(gList);
+
+            if (ss.status === 'paused' || ss.status === 'failed') {
+              const gActs = document.createElement('div');
+              gActs.className = 'rtn-lane-actions';
+              gActs.style.display = 'flex';
+              const retry = document.createElement('button');
+              retry.type = 'button';
+              retry.className = 'rtn-mini is-accent';
+              retry.textContent = 'Retry';
+              retry.addEventListener('click', () => postAction('retry', { runId: run.runId, stepId: step.id }));
+              const skip = document.createElement('button');
+              skip.type = 'button';
+              skip.className = 'rtn-mini';
+              skip.textContent = 'Skip';
+              skip.addEventListener('click', () => postAction('skip', { runId: run.runId }));
+              gActs.append(retry, skip);
+              gateRow.appendChild(gActs);
+            }
+          } else if (ss.error) {
+            const err = document.createElement('div');
+            err.className = 'rtn-lane-err';
+            err.textContent = ss.error;
+            gateRow.appendChild(err);
+          }
+
+          flow.appendChild(gateRow);
+        }
       }
-      card.appendChild(body);
+
+      // If any continuing lanes remained open at the end of the routine, close them gracefully
+      if (openStage) {
+        flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: openStage.stageEl, mergedSet: null }));
+      }
+
+      card.appendChild(flow);
 
       if (run.endReason && TERMINAL_STATUSES.has(run.status)) {
         const foot = document.createElement('div');
@@ -452,6 +1187,12 @@
         foot.textContent = run.endReason;
         card.appendChild(foot);
       }
+
+      if (resizeObserver && !observedCards.has(card)) {
+        observedCards.add(card);
+        resizeObserver.observe(card);
+      }
+      requestAnimationFrame(() => syncCardManifolds(card));
     }
 
     function ensureCard(runId, fallbackTitle = 'Routine') {
@@ -469,75 +1210,15 @@
         card.replaceChildren();
         const stub = document.createElement('div');
         stub.className = 'rtn-head';
-        stub.textContent = `${fallbackTitle} · loading…`;
+        const node = document.createElement('span');
+        node.className = 'rtn-head-node';
+        const label = document.createElement('span');
+        label.className = 'rtn-title';
+        label.textContent = `${fallbackTitle} · loading…`;
+        stub.append(node, label);
         card.appendChild(stub);
       }
       return card;
-    }
-
-    /** Renders a compact live parallel-lane strip inside the composer queue strip when a routine is active. */
-    function renderQueueLaneBar(container) {
-      const existing = container.querySelector('.rtn-queue-bar');
-      const active = activeRunFor(currentChatId);
-      if (!active) {
-        if (existing) existing.remove();
-        return false;
-      }
-      const bar = existing || document.createElement('div');
-      bar.className = 'rtn-queue-bar';
-      bar.replaceChildren();
-
-      const step = active.routine?.steps?.[active.currentStepIndex] || active.routine?.steps?.[0];
-      const top = document.createElement('div');
-      top.className = 'rtn-queue-top';
-      const marker = document.createElement('span');
-      marker.className = `rtn-kind is-${step?.kind || 'split'}`;
-      marker.textContent = (step?.kind || 'routine').toUpperCase();
-      const label = document.createElement('span');
-      label.className = 'rtn-queue-title';
-      label.textContent = `${active.title} · ${STATUS_LABELS[active.status] || active.status}`;
-      top.append(marker, label);
-
-      const jumpBtn = document.createElement('button');
-      jumpBtn.type = 'button';
-      jumpBtn.className = 'rtn-mini';
-      jumpBtn.textContent = 'View';
-      jumpBtn.addEventListener('click', () => {
-        transcriptEl?.querySelector(`.routine-block[data-run-id="${CSS.escape(active.runId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
-      top.appendChild(jumpBtn);
-      bar.appendChild(top);
-
-      if (step?.kind === 'split' && step.lanes?.length) {
-        const grid = document.createElement('div');
-        grid.className = 'rtn-queue-lanes';
-        for (const laneDef of step.lanes) {
-          const lane = active.lanes?.[laneDef.id] || { id: laneDef.id, title: laneDef.title, status: 'pending' };
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = `rtn-queue-lane is-${statusTone(lane.status)}`;
-          chip.title = `${lane.title}\n${lane.worktree?.branch || ''} — click to open worker chat`;
-          chip.addEventListener('click', () => postAction('focusLane', { runId: active.runId, laneId: lane.id }));
-          const dot = document.createElement('span');
-          dot.className = `rtn-dot is-${statusTone(lane.status)}`;
-          const txt = document.createElement('span');
-          txt.className = 'rtn-queue-lane-name';
-          txt.textContent = lane.title || lane.id;
-          const tool = document.createElement('span');
-          tool.className = 'rtn-queue-lane-sub';
-          tool.textContent = lane.currentTool && lane.status === 'running' ? lane.currentTool : (STATUS_LABELS[lane.status] || lane.status);
-          chip.append(dot, txt, tool);
-          grid.appendChild(chip);
-        }
-        bar.appendChild(grid);
-      }
-
-      if (!bar.isConnected) {
-        const head = container.querySelector('.turn-queue-head');
-        if (head) head.after(bar);
-        else container.prepend(bar);
-      }
-      return true;
     }
 
     // Floating Liquid Glass Parallel Split authoring popover (lives on document.body, outside .compose-row).
@@ -581,7 +1262,7 @@
       head.className = 'split-pop-head';
       const titleWrap = document.createElement('div');
       titleWrap.className = 'split-pop-title';
-      titleWrap.innerHTML = `${SPLIT_SVG}<span>Parallel Split</span>`;
+      titleWrap.innerHTML = `${SPLIT_SVG}<span>Parallel Worktree Split</span>`;
       const headBtns = document.createElement('div');
       headBtns.className = 'split-pop-head-btns';
       const loadMdBtn = document.createElement('button');
@@ -610,7 +1291,7 @@
         const lHead = document.createElement('div');
         lHead.className = 'split-pop-lane-head';
         const idTag = document.createElement('span');
-        idTag.className = 'rtn-kind is-split';
+        idTag.className = 'split-pop-lane-id';
         idTag.textContent = `W${idx + 1}`;
         const allowInput = document.createElement('input');
         allowInput.type = 'text';
@@ -645,6 +1326,7 @@
       opts.className = 'split-pop-opts';
       const mergeLabel = document.createElement('label');
       mergeLabel.className = 'rtn-check';
+      mergeLabel.style.marginLeft = '0';
       const mergeCb = document.createElement('input');
       mergeCb.type = 'checkbox';
       mergeCb.checked = true;
@@ -655,22 +1337,7 @@
       gateInput.placeholder = 'Optional gate cmd (e.g. npm test)';
       opts.append(mergeLabel, gateInput);
 
-      const foot = document.createElement('div');
-      foot.className = 'split-pop-foot';
-      const addLaneBtn = document.createElement('button');
-      addLaneBtn.type = 'button';
-      addLaneBtn.className = 'rtn-btn';
-      addLaneBtn.textContent = '+ Lane';
-      addLaneBtn.disabled = splitDraftLanes.length >= 6;
-      addLaneBtn.addEventListener('click', () => {
-        splitDraftLanes.push({ prompt: '', allow: '' });
-        renderSplitPopover();
-      });
-      const runBtn = document.createElement('button');
-      runBtn.type = 'button';
-      runBtn.className = 'rtn-btn is-accent';
-      runBtn.textContent = 'Run Parallel';
-      runBtn.addEventListener('click', () => {
+      const submitSplit = (mode) => {
         const lanes = splitDraftLanes
           .map((l, i) => ({
             id: `w${i + 1}`,
@@ -684,15 +1351,44 @@
           return;
         }
         const gateCmd = gateInput.value.trim();
-        postAction('start', {
+        postAction(mode === 'queue' ? 'queue' : 'start', {
           title: `Parallel Split (${lanes.length} lanes)`,
           lanes,
           merge: mergeCb.checked,
           gateCommands: gateCmd ? [gateCmd] : [],
         });
         closeSplitPopover();
+      };
+
+      const foot = document.createElement('div');
+      foot.className = 'split-pop-foot';
+      const addLaneBtn = document.createElement('button');
+      addLaneBtn.type = 'button';
+      addLaneBtn.className = 'rtn-btn';
+      addLaneBtn.textContent = '+ Lane';
+      addLaneBtn.disabled = splitDraftLanes.length >= 20;
+      addLaneBtn.addEventListener('click', () => {
+        splitDraftLanes.push({ prompt: '', allow: '' });
+        renderSplitPopover();
       });
-      foot.append(addLaneBtn, runBtn);
+
+      const footActs = document.createElement('div');
+      footActs.className = 'split-pop-foot-actions';
+      const busy = Boolean(isChatBusy?.() || activeRunFor(currentChatId));
+      const queueBtn = document.createElement('button');
+      queueBtn.type = 'button';
+      queueBtn.className = busy ? 'rtn-btn is-accent' : 'rtn-btn';
+      queueBtn.textContent = 'Queue Parallel';
+      queueBtn.addEventListener('click', () => submitSplit('queue'));
+
+      const runBtn = document.createElement('button');
+      runBtn.type = 'button';
+      runBtn.className = busy ? 'rtn-btn' : 'rtn-btn is-accent';
+      runBtn.textContent = 'Run Parallel';
+      runBtn.addEventListener('click', () => submitSplit('start'));
+
+      footActs.append(queueBtn, runBtn);
+      foot.append(addLaneBtn, footActs);
 
       splitPopover.append(head, list, opts, foot);
       positionSplitPopover();
@@ -705,7 +1401,7 @@
       }
       splitAnchorEl = anchorEl || null;
       splitDraftLanes = seedPrompts.length >= 2
-        ? seedPrompts.slice(0, 6).map((p) => ({ prompt: String(p || ''), allow: '' }))
+        ? seedPrompts.slice(0, 12).map((p) => ({ prompt: String(p || ''), allow: '' }))
         : [{ prompt: String(seedPrompts[0] || ''), allow: '' }, { prompt: '', allow: '' }];
       splitPopover.hidden = false;
       renderSplitPopover();
@@ -713,24 +1409,35 @@
     }
 
     document.addEventListener('pointerdown', (e) => {
+      if (!hoverCard.hidden && !hoverCard.contains(e.target) && (!hoverTargetEl || !hoverTargetEl.contains(e.target))) {
+        hideHoverCard(true);
+      }
       if (splitPopover.hidden) return;
       if (splitPopover.contains(e.target) || (splitAnchorEl && splitAnchorEl.contains(e.target))) return;
       closeSplitPopover();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !splitPopover.hidden) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeSplitPopover({ returnFocus: true });
+      if (e.key === 'Escape') {
+        if (!hoverCard.hidden) hideHoverCard(true);
+        if (!splitPopover.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSplitPopover({ returnFocus: true });
+        }
       }
     });
-    window.addEventListener('resize', () => { if (!splitPopover.hidden) positionSplitPopover(); });
+    window.addEventListener('resize', () => {
+      if (!splitPopover.hidden) positionSplitPopover();
+      if (!hoverCard.hidden && hoverTargetEl) positionHoverCard(hoverTargetEl);
+    });
 
     return {
       SPLIT_SVG,
+      WORKTREE_SVG,
       setChatId(chatId) {
         currentChatId = chatId || null;
         closeSplitPopover();
+        hideHoverCard(true);
         syncBreadcrumb();
         onActiveChange?.();
       },
@@ -751,12 +1458,18 @@
             renderCardContents(card, run);
           }
         }
+        onRunSnapshot?.(run);
         onActiveChange?.();
+      },
+      getRun(runId) {
+        return runs.get(runId) || null;
+      },
+      getRunsForChat(chatId = currentChatId) {
+        return [...runs.values()].filter((r) => r.parentChatId === chatId);
       },
       hasActiveRoutine(chatId = currentChatId) {
         return Boolean(activeRunFor(chatId));
       },
-      renderQueueLaneBar,
       openSplitPopover,
       closeSplitPopover,
     };

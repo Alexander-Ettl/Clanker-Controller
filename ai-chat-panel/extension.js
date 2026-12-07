@@ -2044,6 +2044,40 @@ class ChatRun {
     if (this.usageWait && !priority) return;
     this.queue.splice(this.queue.indexOf(next), 1);
     this.queue.unshift(next);
+    if (next.routineSpec) {
+      this.queue.shift();
+      this.queueOrder = this.queueOrder.filter((key) => key !== `turn:${next.id}`);
+      this.queueChanged();
+      const host = this.deps.chatWindowManager?.hostFor?.(this.chat.id);
+      if (host?.startCompiledRoutine) {
+        host.startCompiledRoutine(next.routineSpec);
+      } else {
+        const manager = this.deps.chatWindowManager;
+        const routines = manager?.ensureRoutines?.();
+        if (routines) {
+          const context = this.chat.projectId ? this.deps.projects?.context(this.chat.projectId, { allowMissing: true }) : null;
+          const repoRoot = context?.project?.root || this.deps.workspaceDir || null;
+          const runState = routines.start({
+            routine: next.routineSpec,
+            parentChatId: this.chat.id,
+            projectId: this.chat.projectId || null,
+            repoRoot,
+          });
+          if (!(this.chat.messages || []).some((m) => m.role === 'routine' && m.runId === runState.runId)) {
+            this.chat.messages.push({
+              role: 'routine',
+              runId: runState.runId,
+              routineId: runState.routineId,
+              title: runState.title,
+              at: runState.createdAt,
+            });
+            this.save();
+          }
+          manager.broadcastRoutine(runState);
+        }
+      }
+      return;
+    }
     if (next.editing || next.scheduling || !next.text.trim()) return;
     const waiting = !next.scheduled && !priority && this.pendingUsageReset(next.modelId);
     if (waiting) {
@@ -4939,7 +4973,8 @@ class ChatWindowHost {
     const runId = String(message.runId || '');
     try {
       switch (message.action) {
-        case 'start': {
+        case 'start':
+        case 'queue': {
           if (message.sourcePath) {
             await this.routineCommand(`run ${message.sourcePath}`);
           } else if (Array.isArray(message.lanes)) {
@@ -4951,7 +4986,20 @@ class ChatWindowHost {
               gateCommands: Array.isArray(message.gateCommands) ? message.gateCommands : [],
               defaults: { model: this.activeModelId || 'auto', maxParallel: message.maxParallel || 3 },
             });
-            this.startCompiledRoutine(ir);
+            const busy = Boolean(this.run.turn || this.run.starting || this.run.queue.length || routines.activeRunForChat(this.chat.id));
+            if (message.action === 'queue' && busy) {
+              this.run.enqueue({
+                id: crypto.randomUUID(),
+                text: ir.title,
+                modelId: this.activeModelId || 'auto',
+                attachments: [],
+                queued: true,
+                routineSpec: ir,
+              });
+              this.postTurnQueue();
+            } else {
+              this.startCompiledRoutine(ir);
+            }
           }
           return;
         }
@@ -7293,6 +7341,9 @@ class ChatWindowManager {
               resolve(payload);
             };
             const observer = (event) => {
+              if (['tool_start', 'tool_progress', 'tool_end', 'delta', 'thought', 'error'].includes(event.type)) {
+                manager.broadcastRoutineLaneEvent(run.parentChatId, run.runId, lane.id, event);
+              }
               if (event.type === 'tool_start') {
                 onTool?.(event.title || event.name || 'tool');
               } else if (event.type === 'limit') {
@@ -7347,6 +7398,16 @@ class ChatWindowManager {
       if (host.panelDisposed) continue;
       if (host.chat?.id === state.parentChatId || laneChatIds.has(host.chat?.id)) {
         host.panel.webview.postMessage({ type: 'routineSnapshot', chatId: state.parentChatId, run: state });
+      }
+    }
+  }
+
+  /** Streams live worker-lane events into the parent chat's Agents panel. */
+  broadcastRoutineLaneEvent(parentChatId, runId, laneId, event) {
+    for (const host of this.hosts) {
+      if (host.panelDisposed) continue;
+      if (host.chat?.id === parentChatId) {
+        host.panel.webview.postMessage({ type: 'routineLaneEvent', chatId: parentChatId, runId, laneId, event, at: Date.now() });
       }
     }
   }

@@ -40,7 +40,14 @@
   polishBtn.disabled = !promptInput.value.trim();
   const transcriptEl = document.getElementById('transcript');
   const routineUI = typeof window.createRoutineUI === 'function'
-    ? window.createRoutineUI({ vscode, transcriptEl, onActiveChange: () => { if (typeof renderTurnQueue === 'function') renderTurnQueue(); } })
+    ? window.createRoutineUI({
+        vscode,
+        transcriptEl,
+        onActiveChange: () => { if (typeof renderTurnQueue === 'function') renderTurnQueue(); },
+        onRunSnapshot: (run) => { if (typeof syncRoutineToAgents === 'function') syncRoutineToAgents(run); },
+        onOpenAgents: (runId, laneId) => { if (typeof openAgentsForRoutine === 'function') openAgentsForRoutine(runId, laneId); },
+        isChatBusy: () => Boolean(busy || turnQueue.length),
+      })
     : null;
 
   let activeModelId = 'auto';
@@ -9168,6 +9175,34 @@
       if (files.length || quotes.length || parsedPrompt.skills.length) row.insertBefore(queuedFilesBadge(files, quotes, parsedPrompt.skills), row.querySelector(':scope > .turn-queue-controls'));
       row.queueFilesKey = filesKey;
     }
+    // Queued parallel split entries render their upcoming worktree lanes cleanly inside the queue row until they start running.
+    const splitStep = !scheduled ? (entry.routineSpec?.steps || []).find((s) => s.kind === 'split') : null;
+    const splitLanes = splitStep?.lanes?.length ? splitStep.lanes : null;
+    const splitKey = splitLanes ? JSON.stringify(splitLanes.map((l) => [l.id, l.title || l.prompt])) : '';
+    if (row.queueSplitKey !== splitKey) {
+      row.querySelector('.turn-queue-split-lanes')?.remove();
+      row.classList.toggle('is-parallel-split', Boolean(splitLanes));
+      if (splitLanes) {
+        const lanesWrap = document.createElement('div');
+        lanesWrap.className = 'turn-queue-split-lanes';
+        for (const lane of splitLanes.slice(0, 6)) {
+          const chip = document.createElement('span');
+          chip.className = 'turn-queue-split-lane';
+          chip.innerHTML = `${routineUI?.WORKTREE_SVG || ''}<span></span>`;
+          chip.querySelector('span').textContent = lane.title || lane.prompt || lane.id;
+          chip.title = lane.prompt || lane.title || lane.id;
+          lanesWrap.appendChild(chip);
+        }
+        if (splitLanes.length > 6) {
+          const more = document.createElement('span');
+          more.className = 'turn-queue-split-lane';
+          more.textContent = `+${splitLanes.length - 6} more`;
+          lanesWrap.appendChild(more);
+        }
+        row.appendChild(lanesWrap);
+      }
+      row.queueSplitKey = splitKey;
+    }
     if (scheduled) {
       const value = scheduledLabel(entry);
       setWhenLabel(row, value);
@@ -9336,8 +9371,7 @@
     const scheduled = isChatSwitching ? [] : scheduledHere();
     const queued = isChatSwitching ? [] : turnQueue;
     const loading = loadingQueueCount();
-    const hasRoutine = !isChatSwitching && Boolean(routineUI?.hasActiveRoutine(currentChatId));
-    const hidden = !(queued.length || scheduled.length || loading || hasRoutine);
+    const hidden = !(queued.length || scheduled.length || loading);
     if (queueStrip.hidden !== hidden) queueStrip.hidden = hidden;
     if (queueGrip.hidden !== hidden) queueGrip.hidden = hidden;
     if (queueStrip.dataset.chatId !== (currentChatId || '') || hidden) {
@@ -9468,7 +9502,6 @@
       head.append(title, selectBar, undoGrouping, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
-    routineUI?.renderQueueLaneBar(queueStrip);
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const compactBtn = head.querySelector('.queue-compact-btn');
@@ -11466,7 +11499,7 @@
   // A finished agent restored after a reload lacks its answer and model; the host finds both in what was saved.
   const agentDetailsAsked = new Set();
   function askAgentDetails(agent) {
-    if (agentWorking(agent) || agentDetailsAsked.has(agent.id) || (agent.model && agent.events.some((e) => e.type === 'result'))) return;
+    if (agent.isWorktreeLane || agentWorking(agent) || agentDetailsAsked.has(agent.id) || (agent.model && agent.events.some((e) => e.type === 'result'))) return;
     agentDetailsAsked.add(agent.id);
     vscode.postMessage({ type: 'requestSubagentDetails', chatId: currentChatId, id: agent.id });
   }
@@ -11607,7 +11640,7 @@
         const state = vscode.getState() || {};
         const saved = { ...(state.agents || {}) };
         delete saved[currentChatId]; // re-added last, so it counts as the most recent
-        saved[currentChatId] = [...subagents.values()].map((agent) => ({ ...agent, events: agent.events.slice(-AGENT_SAVED_EVENTS) }));
+        saved[currentChatId] = [...subagents.values()].filter((agent) => !agent.isWorktreeLane).map((agent) => ({ ...agent, events: agent.events.slice(-AGENT_SAVED_EVENTS) }));
         for (const id of Object.keys(saved).slice(0, -AGENT_SAVED_CHATS)) delete saved[id];
         while (Object.keys(saved).length && JSON.stringify(saved).length * 2 > 2 * 1024 * 1024) delete saved[Object.keys(saved)[0]];
         vscode.setState({ ...state, agents: saved });
@@ -11631,12 +11664,132 @@
     if (subagents.size) refreshAgents();
   }
 
+  function inferLaneProvider(modelId) {
+    const m = String(modelId || '').toLowerCase();
+    if (m.startsWith('gemini:') || m.includes('gemini')) return 'gemini';
+    if (m.includes('gpt') || m.includes('codex') || m.includes('o3') || m.includes('o4')) return 'codex';
+    if (m.includes('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku') || m.includes('fable')) return 'claude';
+    return 'claude';
+  }
+
+  function mapRoutineLaneStatus(status) {
+    if (status === 'running' || status === 'verifying') return 'running';
+    if (status === 'done' || status === 'merged') return 'done';
+    if (status === 'failed' || status === 'conflict') return 'failed';
+    if (status === 'paused' || status === 'pending' || status === 'queued') return 'background';
+    return 'ended';
+  }
+
+  /** Mirrors a chat's routine worktree lanes into the Agents sheet with distinct worktree metadata. */
+  function syncRoutineToAgents(run) {
+    if (!run?.runId || run.parentChatId !== currentChatId) return;
+    const laneDefs = new Map();
+    for (const step of run.routine?.steps || []) {
+      if (step.kind === 'split') {
+        for (const l of step.lanes || []) laneDefs.set(l.id, l);
+      } else if (step.kind === 'turn') {
+        laneDefs.set(step.id, step);
+      }
+    }
+    const createdMs = Date.parse(run.createdAt || '') || Date.now();
+    const updatedMs = Date.parse(run.updatedAt || '') || Date.now();
+    let changed = false;
+    for (const [laneId, lane] of Object.entries(run.lanes || {})) {
+      const id = `routine:${run.runId}:${laneId}`;
+      const def = laneDefs.get(laneId) || {};
+      const modelId = lane.model || def.model || run.routine?.defaults?.model || '';
+      const provider = inferLaneProvider(modelId);
+      const mappedStatus = mapRoutineLaneStatus(lane.status);
+      let agent = subagents.get(id);
+      if (!agent) {
+        agent = {
+          id,
+          provider,
+          model: modelId,
+          description: lane.title || laneId,
+          subagentType: 'worktree',
+          status: mappedStatus,
+          launchedAt: createdMs,
+          lastAt: updatedMs,
+          events: [],
+          eventBytes: 0,
+          isWorktreeLane: true,
+          routineRunId: run.runId,
+          routineTitle: run.title || run.routineId,
+          laneId,
+          laneChatId: lane.chatId || null,
+          worktreeBranch: lane.worktree?.branch || null,
+          worktreePath: lane.worktree?.path || null,
+          changedFiles: lane.changedFiles || [],
+          allow: def.allow || [],
+        };
+        if (def.prompt) pushAgentEvent(agent, { type: 'task', text: def.prompt, at: createdMs });
+        subagents.set(id, agent);
+        changed = true;
+      } else {
+        agent.provider = provider;
+        agent.model = modelId;
+        agent.description = lane.title || laneId;
+        agent.status = mappedStatus;
+        agent.lastAt = Math.max(agent.lastAt || 0, updatedMs);
+        agent.routineTitle = run.title || run.routineId;
+        agent.laneChatId = lane.chatId || agent.laneChatId;
+        agent.worktreeBranch = lane.worktree?.branch || agent.worktreeBranch;
+        agent.worktreePath = lane.worktree?.path || agent.worktreePath;
+        agent.changedFiles = lane.changedFiles || [];
+        agent.allow = def.allow || agent.allow || [];
+        changed = true;
+      }
+      if (lane.summary && (mappedStatus === 'done' || mappedStatus === 'failed')) {
+        addAgentAnswer(agent, lane.summary, mappedStatus === 'failed');
+      } else if (lane.error && mappedStatus === 'failed') {
+        addAgentAnswer(agent, lane.error, true);
+      }
+      if (shownAgentId === id && !agentsModal.el.hidden) {
+        syncAgentLogStatus(agent);
+      }
+    }
+    if (changed) {
+      refreshAgents();
+      if (!agentsModal.el.hidden) renderAgentTabs();
+    }
+  }
+
+  function applyRoutineLaneEvent(message) {
+    if (!message || message.chatId !== currentChatId || !message.runId || !message.laneId || !message.event) return;
+    const id = `routine:${message.runId}:${message.laneId}`;
+    const agent = subagents.get(id);
+    if (!agent) return;
+    const ev = { ...message.event, at: message.at || Date.now() };
+    agent.lastAt = ev.at;
+    pushAgentEvent(agent, ev);
+    if (shownAgentId === id && !agentsModal.el.hidden) {
+      renderAgentEvent(ev, true);
+    }
+    refreshAgents();
+  }
+
+  function openAgentsForRoutine(runId, laneId = null) {
+    const run = routineUI?.getRun?.(runId);
+    if (run) syncRoutineToAgents(run);
+    const prefix = `routine:${runId}:`;
+    const targetId = laneId && subagents.has(`${prefix}${laneId}`)
+      ? `${prefix}${laneId}`
+      : [...subagents.keys()].find((k) => k.startsWith(prefix)) || null;
+    if (targetId) shownAgentId = targetId;
+    openModal(agentsModal);
+    if (shownAgentId && subagents.has(shownAgentId)) showAgent(shownAgentId);
+    refreshAgents();
+  }
+
   function refreshAgents() {
     const all = [...subagents.values()];
     const working = all.filter(agentWorking);
+    const hasWorktrees = all.some((agent) => agent.isWorktreeLane);
     agentsBtn.hidden = !all.length;
     agentsBtn.classList.toggle('is-idle', !working.length);
     agentsBtn.classList.toggle('is-quiet', working.some((agent) => agentState(agent).cls === 'is-quiet'));
+    agentsBtn.classList.toggle('has-worktrees', hasWorktrees);
     setAgentText(agentsBtn.querySelector('.agents-chip-count'), String(working.length || all.length));
     const label = working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
     if (agentsBtn.getAttribute('aria-label') !== label) {
@@ -11700,8 +11853,20 @@
   function agentLaunchGroups() {
     const groups = [];
     const latestByTopic = new Map();
+    const routineGroups = new Map();
     // shortcut: infer a launch burst from recorded start times until launchers expose explicit batch IDs.
     for (const agent of [...subagents.values()].sort((a, b) => (a.launchedAt || 0) - (b.launchedAt || 0))) {
+      if (agent.isWorktreeLane && agent.routineRunId) {
+        let rg = routineGroups.get(agent.routineRunId);
+        if (!rg) {
+          rg = { at: agent.launchedAt, recent: agent.lastAt || 0, council: false, worktree: true, label: agent.routineTitle || 'Worktree Routine', agents: [] };
+          routineGroups.set(agent.routineRunId, rg);
+          groups.push(rg);
+        }
+        rg.agents.push(agent);
+        rg.recent = Math.max(rg.recent, agent.lastAt || 0);
+        continue;
+      }
       const name = agentName(agent);
       const council = /(?:^|[-_ ])council(?:$|[-_ ])/i.test(name);
       const topic = council ? name.replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok)(?:-\d+)?$/i, '').toLowerCase() : '';
@@ -11711,7 +11876,7 @@
         match.agents.push(agent);
         match.recent = Math.max(match.recent, agent.lastAt || 0);
       } else {
-        const group = { at: agent.launchedAt, recent: agent.lastAt || 0, council, agents: [agent] };
+        const group = { at: agent.launchedAt, recent: agent.lastAt || 0, council, worktree: false, agents: [agent] };
         groups.push(group);
         latestByTopic.set(key, group);
       }
@@ -11745,20 +11910,26 @@
   function renderAgentTabs() {
     const groups = agentLaunchGroups();
     const all = groups.flatMap(group => group.agents);
-    const signature = JSON.stringify(groups.map(group => [group.council, group.agents.map(agent => agent.id)]));
+    const signature = JSON.stringify(groups.map(group => [group.council, Boolean(group.worktree), group.agents.map(agent => agent.id)]));
     if (agentTabs.dataset.launchGroups !== signature) {
       const previousTabs = new Map([...agentTabs.querySelectorAll('.agents-tab')].map(tab => [tab.dataset.id, tab]));
       const focused = agentTabs.contains(document.activeElement) ? document.activeElement : null;
       const scrollTop = agentTabs.scrollTop, scrollLeft = agentTabs.scrollLeft;
       const nodes = [];
       for (const [index, group] of groups.entries()) {
-        const grouped = group.agents.length > 1;
+        const grouped = group.agents.length > 1 || Boolean(group.worktree);
         const labelId = 'agents-launch-label-' + index;
         if (grouped) {
           const label = agentTabs.querySelector('#' + labelId) || document.createElement('span');
-          label.className = 'agents-launch-label';
+          label.className = group.worktree ? 'agents-launch-label is-worktree' : 'agents-launch-label';
           label.id = labelId;
-          setAgentText(label, `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`);
+          if (group.worktree) {
+            label.innerHTML = `${routineUI?.WORKTREE_SVG || ''}<span></span>`;
+            label.querySelector('span').textContent = `Worktrees · ${group.agents.length}`;
+            label.title = group.label || 'Worktree Routine';
+          } else {
+            setAgentText(label, `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`);
+          }
           nodes.push(label);
         }
         for (const agent of group.agents) {
@@ -11774,6 +11945,14 @@
           }
           tab.classList.toggle('is-launch-member', grouped);
           tab.classList.toggle('is-launch-last', grouped && agent === group.agents.at(-1));
+          tab.classList.toggle('is-worktree-lane', Boolean(agent.isWorktreeLane));
+          if (agent.isWorktreeLane && !tab.querySelector('.agents-wt-badge')) {
+            const badge = document.createElement('span');
+            badge.className = 'agents-wt-badge';
+            badge.title = agent.worktreeBranch ? `Isolated worktree: ${agent.worktreeBranch}` : 'Isolated git worktree';
+            badge.innerHTML = routineUI?.WORKTREE_SVG || '';
+            tab.querySelector('.agents-tab-name')?.after(badge);
+          }
           if (grouped) tab.setAttribute('aria-describedby', labelId); else tab.removeAttribute('aria-describedby');
           nodes.push(tab);
         }
@@ -11803,14 +11982,18 @@
       }
       if (selected && agentTabs.dataset.shown !== agent.id) { agentTabs.dataset.shown = agent.id; tab.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
       const name = agentName(agent);
-      const title = [name, state.text, agent.lastAt && new Date(agent.lastAt).toLocaleString()].filter(Boolean).join('\n');
+      const wtTag = agent.isWorktreeLane && agent.worktreeBranch ? `Worktree: ${agent.worktreeBranch}` : '';
+      const title = [name, wtTag, state.text, agent.lastAt && new Date(agent.lastAt).toLocaleString()].filter(Boolean).join('\n');
       if (tab.title !== title) tab.title = title;
       paintAgentMark(tab.querySelector('.agents-mark'), agent, state.cls);
       setAgentText(tab.querySelector('.agents-tab-name'), name);
       const st = tab.querySelector('.agents-st');
       if (st.className !== `agents-st ${state.cls}`) st.className = `agents-st ${state.cls}`;
       setAgentText(st, state.short);
-      setAgentText(tab.querySelector('.agents-tab-ago'), state.ago ? ' · ' + state.ago : '');
+      const subText = agent.isWorktreeLane && agent.worktreeBranch
+        ? ` · ${agent.worktreeBranch.replace(/^clanker\//, '')}`
+        : (state.ago ? ' · ' + state.ago : '');
+      setAgentText(tab.querySelector('.agents-tab-ago'), subText);
     });
     const shown = subagents.get(shownAgentId);
     const head = agentPane.querySelector('.agents-head');
@@ -11946,6 +12129,42 @@
     typeEl.hidden = !typeEl.textContent;
     paintAgentModel(head.querySelector('.agents-model'), agent);
     detailHead.append(title, head);
+    if (agent.isWorktreeLane) {
+      const wtBar = document.createElement('div');
+      wtBar.className = 'agents-wt-bar';
+      const brChip = document.createElement('span');
+      brChip.className = 'agents-wt-branch';
+      brChip.innerHTML = `${routineUI?.WORKTREE_SVG || ''}<span></span>`;
+      brChip.querySelector('span').textContent = (agent.worktreeBranch || 'isolated worktree').replace(/^clanker\//, '');
+      if (agent.worktreePath) brChip.title = agent.worktreePath;
+      wtBar.appendChild(brChip);
+      if (agent.changedFiles?.length) {
+        const fc = document.createElement('span');
+        fc.className = 'agents-wt-files';
+        fc.textContent = `${agent.changedFiles.length} file${agent.changedFiles.length === 1 ? '' : 's'} changed`;
+        wtBar.appendChild(fc);
+      }
+      const openChatBtn = document.createElement('button');
+      openChatBtn.type = 'button';
+      openChatBtn.className = 'rtn-mini is-accent';
+      openChatBtn.textContent = 'Open chat';
+      openChatBtn.addEventListener('click', () => {
+        closeModal(agentsModal);
+        vscode.postMessage({ type: 'routineAction', action: 'focusLane', runId: agent.routineRunId, laneId: agent.laneId });
+      });
+      wtBar.appendChild(openChatBtn);
+      if (agent.worktreePath) {
+        const diffBtn = document.createElement('button');
+        diffBtn.type = 'button';
+        diffBtn.className = 'rtn-mini';
+        diffBtn.textContent = 'Diff';
+        diffBtn.addEventListener('click', () => {
+          vscode.postMessage({ type: 'routineAction', action: 'diffLane', runId: agent.routineRunId, laneId: agent.laneId });
+        });
+        wtBar.appendChild(diffBtn);
+      }
+      detailHead.appendChild(wtBar);
+    }
     const log = document.createElement('div');
     log.className = 'agents-log';
     const turn = document.createElement('div');
@@ -19240,6 +19459,10 @@
         }
         break;
       }
+      case 'routineLaneEvent': {
+        applyRoutineLaneEvent(message);
+        break;
+      }
       // Settings changed how many projects and chats the rail lists.
       case 'sidebarControls': if (Array.isArray(message.value)) applySidebarControls(message.value); break;
       case 'feedbackState': showFeedbackReplies(message.reports); feedback.state(message); break;
@@ -19582,6 +19805,7 @@
       case 'subagentReplay': // the host's log is the complete one; it replaces the restored copy
         if (message.events?.length) resetAgents();
         for (const event of message.events || []) applySubagent(event);
+        for (const run of routineUI?.getRunsForChat?.(currentChatId) || []) syncRoutineToAgents(run);
         break;
       case 'delta': {
         if (isCompacting) {
