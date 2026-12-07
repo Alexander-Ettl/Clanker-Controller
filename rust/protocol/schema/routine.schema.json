@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/routine.schema.json",
+  "title": "Clanker Routine IR (v1)",
+  "description": "Frozen intermediate representation compiled from a Markdown routine (.md) or ad-hoc parallel queue split. Shared between Node (v0.4) and Rust clankerd (v0.5 Slice 2).",
+  "type": "object",
+  "required": ["version", "id", "title", "defaults", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "description": { "type": "string" },
+    "sourcePath": { "type": ["string", "null"] },
+    "sourceHash": { "type": "string" },
+    "baseBranch": { "type": ["string", "null"] },
+    "stagingBranch": { "type": ["string", "null"] },
+    "defaults": { "$ref": "#/$defs/RoutineDefaults" },
+    "schedule": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/RoutineSchedule" }
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/Step" }
+    }
+  },
+  "$defs": {
+    "EnvMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "RoutineDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "maxParallel": { "type": "integer", "minimum": 1, "maximum": 6 },
+        "maxTurns": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "maxWallMinutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+        "maxRetries": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "worktreeMode": { "enum": ["isolated", "shared"] },
+        "env": { "$ref": "#/$defs/EnvMap" }
+      }
+    },
+    "RoutineSchedule": {
+      "type": "object",
+      "required": ["everyMinutes"],
+      "additionalProperties": false,
+      "properties": {
+        "everyMinutes": { "type": "number", "minimum": 1, "maximum": 1440 },
+        "maxRuns": { "type": "integer", "minimum": 1, "maximum": 500 },
+        "expiresAt": { "type": ["string", "null"] }
+      }
+    },
+    "Lane": {
+      "type": "object",
+      "required": ["id", "title", "prompt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "model": { "type": ["string", "null"] },
+        "worktree": { "enum": ["isolated", "shared"] },
+        "allow": { "type": "array", "items": { "type": "string" } },
+        "deny": { "type": "array", "items": { "type": "string" } },
+        "env": { "$ref": "#/$defs/EnvMap" },
+        "retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 5 },
+        "timeoutMinutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 240 },
+        "prompt": { "type": "string", "minLength": 1 },
+        "promptFile": { "type": ["string", "null"] }
+      }
+    },
+    "TurnStep": {
+      "type": "object",
+      "required": ["kind", "id", "title", "prompt"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "turn" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "model": { "type": ["string", "null"] },
+        "worktree": { "enum": ["isolated", "shared"] },
+        "allow": { "type": "array", "items": { "type": "string" } },
+        "deny": { "type": "array", "items": { "type": "string" } },
+        "env": { "$ref": "#/$defs/EnvMap" },
+        "retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 5 },
+        "timeoutMinutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 240 },
+        "prompt": { "type": "string", "minLength": 1 },
+        "promptFile": { "type": ["string", "null"] }
+      }
+    },
+    "SplitStep": {
+      "type": "object",
+      "required": ["kind", "id", "title", "lanes"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "split" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "maxParallel": { "type": ["integer", "null"], "minimum": 1, "maximum": 6 },
+        "onFail": { "enum": ["pause", "abort"] },
+        "lanes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/Lane" }
+        }
+      }
+    },
+    "MergeStep": {
+      "type": "object",
+      "required": ["kind", "id", "title", "from"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "merge" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "from": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "strategy": { "enum": ["no-ff", "squash"] },
+        "onConflict": { "enum": ["pause", "abort"] },
+        "prompt": { "type": ["string", "null"] }
+      }
+    },
+    "GateStep": {
+      "type": "object",
+      "required": ["kind", "id", "title", "commands"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "gate" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "env": { "$ref": "#/$defs/EnvMap" },
+        "onFail": { "enum": ["pause", "retry", "abort"] },
+        "retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 5 },
+        "timeoutMinutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 120 }
+      }
+    },
+    "Step": {
+      "oneOf": [
+        { "$ref": "#/$defs/TurnStep" },
+        { "$ref": "#/$defs/SplitStep" },
+        { "$ref": "#/$defs/MergeStep" },
+        { "$ref": "#/$defs/GateStep" }
+      ]
+    }
+  }
+}

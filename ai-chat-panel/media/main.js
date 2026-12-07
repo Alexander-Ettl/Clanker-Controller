@@ -9594,10 +9594,18 @@
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
     }
-    // /worktree new|status|diff|open|remove: this chat's own git worktree (host: ChatWindowHost.worktreeCommand, lib/chat-worktree.js).
+    // /worktree new|status|diff|open|detach|remove: this chat's own git worktree (host: ChatWindowHost.worktreeCommand, lib/chat-worktree.js).
     const worktree = /^\/worktree(?:\s+([\s\S]*))?$/i.exec(text);
     if (worktree) {
       vscode.postMessage({ type: 'worktreeCommand', args: worktree[1] || '' });
+      promptInput.value = '';
+      closeSlashMenu(); autoGrow(); renderComposerState();
+      return;
+    }
+    // /routine run|status|pause|resume|cancel|list: Markdown & parallel routine engine (LOOP-05).
+    const routineCmd = /^\/routine(?:\s+([\s\S]*))?$/i.exec(text);
+    if (routineCmd) {
+      vscode.postMessage({ type: 'routineCommand', args: routineCmd[1] || '' });
       promptInput.value = '';
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;

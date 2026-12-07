@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "id": "slice2-demo",
+  "title": "Slice 2 Parallel Implementation Demo",
+  "description": "",
+  "sourcePath": null,
+  "baseBranch": "main",
+  "stagingBranch": null,
+  "defaults": {
+    "model": "claude-opus-4-6-high",
+    "maxParallel": 3,
+    "maxTurns": 12,
+    "maxWallMinutes": 60,
+    "maxRetries": 2,
+    "worktreeMode": "isolated",
+    "env": {
+      "CARGO_TARGET_DIR": "${HOME}/dev/tools/cargo-target/Clanker-Controller"
+    }
+  },
+  "schedule": null,
+  "steps": [
+    {
+      "kind": "split",
+      "id": "workers",
+      "title": "Parallel crate implementation",
+      "maxParallel": 3,
+      "onFail": "pause",
+      "lanes": [
+        {
+          "id": "w1",
+          "title": "Daemon transport & lifecycle",
+          "model": "claude-opus-4-6-high",
+          "worktree": "isolated",
+          "allow": ["rust/clankerd/**", "rust/protocol/**"],
+          "deny": ["ai-chat-panel/media/**"],
+          "env": {},
+          "retries": null,
+          "timeoutMinutes": null,
+          "prompt": "Implement the Unix socket / named pipe framing loop and parent-death watchdog in `rust/clankerd`.",
+          "promptFile": null
+        },
+        {
+          "id": "w2",
+          "title": "ChatRun state machine",
+          "model": "gpt-6.2-sol-high",
+          "worktree": "isolated",
+          "allow": ["rust/clanker-core/**"],
+          "deny": ["ai-chat-panel/media/**"],
+          "env": {
+            "CARGO_TARGET_DIR": "${CARGO_TARGET_DIR}-${LANE}"
+          },
+          "retries": null,
+          "timeoutMinutes": null,
+          "prompt": "Port the turn queue and event persistence state machine into `rust/clanker-core`.",
+          "promptFile": null
+        }
+      ]
+    },
+    {
+      "kind": "merge",
+      "id": "integrate",
+      "title": "Merge worker branches into staging",
+      "from": ["w1", "w2"],
+      "strategy": "no-ff",
+      "onConflict": "pause",
+      "prompt": null
+    },
+    {
+      "kind": "gate",
+      "id": "verify",
+      "title": "Build & test staging trunk",
+      "commands": ["cargo test --workspace", "npm run check"],
+      "env": {},
+      "onFail": "pause",
+      "retries": null,
+      "timeoutMinutes": 15
+    }
+  ]
+}

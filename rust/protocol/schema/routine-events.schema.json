@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/routine-events.schema.json",
+  "title": "Clanker Routine Wire & Reducer Events (v1)",
+  "description": "Events streamed from the Routine engine to Webview UI cards and clanker-ctl clients, plus pure reducer input events.",
+  "oneOf": [
+    { "$ref": "#/$defs/RoutineSnapshotMessage" },
+    { "$ref": "#/$defs/RoutinePatchMessage" },
+    { "$ref": "#/$defs/RoutineActionMessage" }
+  ],
+  "$defs": {
+    "RoutineSnapshotMessage": {
+      "type": "object",
+      "required": ["type", "run"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "routineSnapshot" },
+        "chatId": { "type": "string" },
+        "run": { "$ref": "routine-run.schema.json" }
+      }
+    },
+    "RoutinePatchMessage": {
+      "type": "object",
+      "required": ["type", "runId", "patch"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "routinePatch" },
+        "chatId": { "type": "string" },
+        "runId": { "type": "string" },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "status": { "type": "string" },
+            "currentStepIndex": { "type": "integer" },
+            "updatedAt": { "type": "string" },
+            "endedAt": { "type": ["string", "null"] },
+            "endReason": { "type": ["string", "null"] },
+            "error": { "type": ["string", "null"] },
+            "conflict": { "type": ["object", "null"] },
+            "step": { "type": "object" },
+            "lane": { "type": "object" }
+          }
+        }
+      }
+    },
+    "RoutineActionMessage": {
+      "type": "object",
+      "required": ["type", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "routineAction" },
+        "action": {
+          "enum": [
+            "start",
+            "approveTrust",
+            "rejectTrust",
+            "pause",
+            "resume",
+            "cancel",
+            "retry",
+            "skip",
+            "focusLane",
+            "diffLane",
+            "openStaging",
+            "conflictResolved"
+          ]
+        },
+        "runId": { "type": "string" },
+        "stepId": { "type": "string" },
+        "laneId": { "type": "string" },
+        "rememberTrust": { "type": "boolean" },
+        "sourcePath": { "type": "string" }
+      }
+    }
+  }
+}

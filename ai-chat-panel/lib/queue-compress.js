@@ -84,6 +84,7 @@ function eligibilityOf(turn, { allowAuto = false } = {}) {
   if (turn.editing) return { ok: false, reason: 'Finish editing this prompt first.' };
   if (turn.priority || turn.fromLimit) return { ok: false, reason: 'Continuation or retry prompts cannot be combined.' };
   if (turn.pipeline) return { ok: false, reason: 'Architect / pipeline prompts cannot be combined.' };
+  if (turn.routineId || turn.routineBarrier) return { ok: false, reason: 'Routine steps cannot be combined.' };
   const modelId = String(turn.modelId || '').trim();
   if (!modelId) return { ok: false, reason: 'Choose a model or Auto for each prompt first.' };
   if (modelId === 'auto' && !allowAuto) return { ok: false, reason: 'Select Auto-routed prompts manually to combine them.' };
@@ -111,7 +112,9 @@ function compatibilityKey(turn) {
 
 function groupingKeys(turns) {
   let segment = 0;
-  return turns.map(turn => turn?.scheduled ? `scheduled:${++segment}` : JSON.stringify([segment, compatibilityKey(turn)]));
+  return turns.map(turn => (turn?.scheduled || turn?.routineId || turn?.routineBarrier)
+    ? `barrier:${++segment}`
+    : JSON.stringify([segment, compatibilityKey(turn)]));
 }
 
 function quoteSignature(turn) {

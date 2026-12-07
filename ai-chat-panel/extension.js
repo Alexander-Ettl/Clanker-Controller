@@ -199,6 +199,9 @@ const lifecycleHooks = require('./lib/lifecycle-hooks.js');
 const customAgents = require('./lib/custom-agents.js');
 const projectMemory = require('./lib/project-memory.js');
 const repoTrust = require('./lib/repo-trust.js');
+const routineParser = require('./lib/routine-parser.js');
+const routineReducer = require('./lib/routine-reducer.js');
+const { RoutineRunner } = require('./lib/routine-runner.js');
 
 const PLAN_MODE_PREFIX = 'PLAN MODE (read-only): Inspect the codebase and propose a concise, step-by-step implementation plan with target files and checks. Do NOT edit files or run mutating commands until the user approves the plan.';
 const repoTrustFile = (dir) => {
@@ -763,9 +766,9 @@ const noteVoiceUse = (text, projectId) => { try { voiceDictionary.recordUse(voic
  * closes. At most one ChatWindowHost watches it at a time; the
  * ChatWindowManager keeps it alive while it runs or is on screen.
  */
-/** A saved strip order: unique "turn:<id>" / "scheduled:<id>" keys, capped. */
+/** A saved strip order: unique "turn:<id>" / "scheduled:<id>" / "routine:<id>" keys, capped. */
 function cleanQueueOrder(order) {
-  return [...new Set(Array.isArray(order) ? order.filter((key) => typeof key === 'string' && /^(turn|scheduled):\S+$/.test(key)) : [])].slice(0, 200);
+  return [...new Set(Array.isArray(order) ? order.filter((key) => typeof key === 'string' && /^(turn|scheduled|routine):\S+$/.test(key)) : [])].slice(0, 200);
 }
 
 function cleanPromptTitle(value) {
@@ -1981,6 +1984,7 @@ class ChatRun {
 
   drain() {
     if (this.disposed || this.turn || this.starting || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
+    if (this.deps.chatWindowManager?.routines?.activeRunForChat(this.chat.id)) return;
     const priority = this.queue[0]?.priority === true;
     if (this.queuePaused && !priority) return;
     const scheduler = this.deps.schedulerQueue;
@@ -2730,6 +2734,11 @@ class ChatRun {
     // The next queued message follows a finished turn; a Stop pauses the queue until the next one arrives.
     if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi) setImmediate(() => this.drain());
     this.syncAwake();
+    if (this.routineObservers?.size) {
+      for (const observer of [...this.routineObservers]) {
+        try { observer(event, this); } catch { /* ignore observer errors */ }
+      }
+    }
     if (event.type === 'turn_complete') {
       this.deps.chatWindowManager.pruneWarmSessions?.(this);
       this.deps.chatWindowManager.release(this);
@@ -3500,6 +3509,8 @@ class ChatWindowHost {
       case 'trustCommand': void this.trustCommand(); break;
       case 'backgroundShellTool': void this.backgroundShellTool(message); break;
       case 'loopCommand': void this.loopCommand(message.args, message.modelId); break;
+      case 'routineCommand': void this.routineCommand(message.args); break;
+      case 'routineAction': void this.handleRoutineAction(message); break;
       case 'worktreeCommand': void this.worktreeCommand(message.args); break;
       case 'requestWorktree': this.pushWorktreeState(); break;
       case 'worktreeMenu': void this.worktreeMenu(); break;
@@ -4009,6 +4020,7 @@ class ChatWindowHost {
     if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
     this.postTurnQueue();
+    this.postRoutineSnapshots();
     this.postActiveEditorFile({ force: true });
     void run.drain();
     const hold = run.authHold && !run.authHold.bannerDismissed && this.deps.authGate?.incident(run.authHold.agent);
@@ -4708,6 +4720,200 @@ class ChatWindowHost {
     // The first run is due now; the queue adds the next one an interval after each run ends.
     const ok = await this.scheduleTask({ task: { model, modelId: isAuto ? 'auto' : option?.id, prompt: parsed.prompt, dispatchTrigger: 'fixed-time', dispatchTime: new Date().toISOString(), recurrence, resumeHere: true }, attachments: [], run });
     if (ok) notice(`Repeating every ${parsed.everyMinutes < 1 ? `${Math.round(parsed.everyMinutes * 60)} seconds` : `${parsed.everyMinutes} minute${parsed.everyMinutes === 1 ? '' : 's'}`}${parsed.maxRuns ? `, at most ${parsed.maxRuns} times` : ''}. "/loop stop" ends it; it also runs with the editor closed when the scheduled runner is enabled.`);
+  }
+
+  /** Posts persisted routine run snapshots referenced by this chat (or active on it). */
+  postRoutineSnapshots() {
+    const routines = this.deps.chatWindowManager?.ensureRoutines?.();
+    if (!routines) return;
+    const seen = new Set();
+    for (const msg of this.chat.messages || []) {
+      if (msg.role === 'routine' && msg.runId && !seen.has(msg.runId)) {
+        seen.add(msg.runId);
+        const state = routines.get(msg.runId);
+        if (state) this.panel.webview.postMessage({ type: 'routineSnapshot', chatId: this.chat.id, run: state });
+      }
+    }
+    for (const run of routines.list({ parentChatId: this.chat.id })) {
+      if (!seen.has(run.runId)) {
+        seen.add(run.runId);
+        this.panel.webview.postMessage({ type: 'routineSnapshot', chatId: this.chat.id, run });
+      }
+    }
+  }
+
+  /** Starts a compiled Routine IR on this chat, inserting its persisted transcript pointer entry. */
+  startCompiledRoutine(routine, { trustApproved = false } = {}) {
+    const manager = this.deps.chatWindowManager;
+    const routines = manager?.ensureRoutines?.();
+    if (!routines) throw new Error('Routine runner is unavailable.');
+    const existing = routines.activeRunForChat(this.chat.id);
+    if (existing) throw new Error(`Routine "${existing.title}" (${existing.status}) is already active on this chat. Pause or cancel it first.`);
+    const context = this.chat.projectId ? this.deps.projects?.context(this.chat.projectId, { allowMissing: true }) : null;
+    const repoRoot = context?.project?.root || this.deps.workspaceDir || null;
+    const runState = routines.start({
+      routine,
+      parentChatId: this.chat.id,
+      projectId: this.chat.projectId || null,
+      repoRoot,
+      trustApproved,
+    });
+    const hasEntry = (this.chat.messages || []).some((m) => m.role === 'routine' && m.runId === runState.runId);
+    if (!hasEntry) {
+      const entry = {
+        role: 'routine',
+        runId: runState.runId,
+        routineId: runState.routineId,
+        title: runState.title,
+        at: runState.createdAt,
+      };
+      this.chat.messages.push(entry);
+      this.run.save();
+    }
+    manager.broadcastRoutine(runState);
+    this.postTurnQueue();
+    return runState;
+  }
+
+  /** /routine [run <file> | status | pause | resume | cancel | list]: drives Markdown & parallel routines (LOOP-05). */
+  async routineCommand(args) {
+    const run = this.run;
+    const notice = (text) => run.post({ type: 'notice', text });
+    const raw = String(args || '').trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    const sub = (parts[0] || '').toLowerCase();
+    const rest = raw.slice((parts[0] || '').length).trim();
+    const routines = this.deps.chatWindowManager?.ensureRoutines?.();
+    const usage = 'Use /routine run <path/to/routine.md>, /routine status, /routine pause, /routine resume, /routine cancel, or /routine list.';
+    if (!routines) return notice('Routine engine is unavailable in this host.');
+    try {
+      if (!sub || sub === 'status') {
+        const active = routines.activeRunForChat(this.chat.id) || routines.list({ parentChatId: this.chat.id })[0];
+        if (!active) return notice(`No routine runs in this chat yet. ${usage}`);
+        const stepsDone = Object.values(active.stepStates || {}).filter((s) => s.status === 'done').length;
+        const stepsTotal = (active.routine?.steps || []).length;
+        return notice(`Routine "${active.title}" (${active.runId}): ${active.status} · ${stepsDone}/${stepsTotal} steps${active.stagingBranch ? ` · staging ${active.stagingBranch}` : ''}${active.endReason ? `\n${active.endReason}` : ''}`);
+      }
+      if (sub === 'list') {
+        const items = routines.list({ projectId: this.chat.projectId || null }).slice(0, 10);
+        if (!items.length) return notice('No routine runs recorded for this project.');
+        return notice(items.map((r) => `• ${r.title} (${r.runId}) — ${r.status}`).join('\n'));
+      }
+      if (sub === 'pause') {
+        const active = routines.activeRunForChat(this.chat.id);
+        if (!active) return notice('No active routine to pause.');
+        routines.pause(active.runId);
+        return notice(`Paused routine "${active.title}".`);
+      }
+      if (sub === 'resume') {
+        const active = routines.activeRunForChat(this.chat.id);
+        if (!active) return notice('No paused routine to resume.');
+        routines.resume(active.runId);
+        return notice(`Resumed routine "${active.title}".`);
+      }
+      if (sub === 'cancel' || sub === 'stop') {
+        const active = routines.activeRunForChat(this.chat.id);
+        if (!active) return notice('No active routine to cancel.');
+        routines.cancel(active.runId);
+        return notice(`Cancelled routine "${active.title}".`);
+      }
+      if (sub === 'run' || sub === 'start') {
+        let filePath = rest;
+        if (!filePath) return void await this.pickAndRunRoutine();
+        const base = this.deps.workspaceDir || process.cwd();
+        filePath = path.isAbsolute(filePath) ? filePath : path.resolve(base, filePath);
+        if (!fs.existsSync(filePath)) return notice(`Routine file not found: ${filePath}`);
+        const markdown = fs.readFileSync(filePath, 'utf8');
+        const parsed = routineParser.parseRoutineMarkdown(markdown, { sourcePath: filePath, baseDir: path.dirname(filePath) });
+        if (!parsed.ok) {
+          return notice(`Could not parse routine "${path.basename(filePath)}":\n${parsed.errors.map((e) => `Line ${e.line}:${e.col} — ${e.message}`).join('\n')}`);
+        }
+        const started = this.startCompiledRoutine(parsed.routine);
+        return notice(started.status === 'awaiting_gate_trust'
+          ? `Routine "${started.title}" is waiting for gate-trust approval before executing shell gate commands.`
+          : `Started routine "${started.title}" (${started.runId}).`);
+      }
+      return notice(`Unknown /routine action "${sub}". ${usage}`);
+    } catch (error) {
+      notice(`/routine: ${String(error?.message || error).split('\n')[0]}`);
+    }
+  }
+
+  /** Prompts for a `.md` routine file in the project and starts it. */
+  async pickAndRunRoutine() {
+    if (typeof vscode.window?.showOpenDialog !== 'function') return;
+    const base = this.deps.workspaceDir;
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: false,
+      defaultUri: base ? vscode.Uri.file(base) : undefined,
+      filters: { 'Markdown Routine': ['md'] },
+      openLabel: 'Run Routine',
+    });
+    if (!picked?.[0]?.fsPath) return;
+    await this.routineCommand(`run ${picked[0].fsPath}`);
+  }
+
+  /** Handles live Routine card & parallel queue strip actions from the webview. */
+  async handleRoutineAction(message) {
+    const routines = this.deps.chatWindowManager?.ensureRoutines?.();
+    if (!routines) return;
+    const runId = String(message.runId || '');
+    try {
+      switch (message.action) {
+        case 'start': {
+          if (message.sourcePath) {
+            await this.routineCommand(`run ${message.sourcePath}`);
+          } else if (Array.isArray(message.lanes)) {
+            const ir = routineParser.compileAdHocSplit({
+              title: message.title || 'Parallel Split',
+              lanes: message.lanes,
+              merge: message.merge !== false,
+              mergeStrategy: message.mergeStrategy || 'no-ff',
+              gateCommands: Array.isArray(message.gateCommands) ? message.gateCommands : [],
+              defaults: { model: this.activeModelId || 'auto', maxParallel: message.maxParallel || 3 },
+            });
+            this.startCompiledRoutine(ir);
+          }
+          return;
+        }
+        case 'approveTrust': routines.approveGateTrust(runId, { remember: Boolean(message.rememberTrust) }); return;
+        case 'rejectTrust': routines.rejectGateTrust(runId); return;
+        case 'pause': routines.pause(runId); return;
+        case 'resume': routines.resume(runId); return;
+        case 'cancel': routines.cancel(runId); return;
+        case 'retry': routines.retryStep(runId, { stepId: message.stepId || null, laneId: message.laneId || null }); return;
+        case 'skip': routines.skipStep(runId); return;
+        case 'conflictResolved': routines.conflictResolved(runId); return;
+        case 'focusLane': {
+          const run = routines.get(runId);
+          const lane = run?.lanes?.[message.laneId];
+          if (lane?.chatId) {
+            await this.restoreChat(lane.chatId);
+            this.postHistory();
+          } else if (lane?.worktree?.path) {
+            await this.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: lane.worktree.path, branch: lane.worktree.branch });
+          }
+          return;
+        }
+        case 'diffLane': {
+          const run = routines.get(runId);
+          const lane = run?.lanes?.[message.laneId];
+          if (lane?.worktree?.path) {
+            await this.handleGitTreeAction({ action: 'diffWorktree', worktreePath: lane.worktree.path });
+          }
+          return;
+        }
+        case 'openStaging': {
+          const run = routines.get(runId);
+          if (run?.stagingWorktree?.path) {
+            await this.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: run.stagingWorktree.path, branch: run.stagingWorktree.branch });
+          }
+          return;
+        }
+      }
+    } catch (error) {
+      if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'notice', text: `Routine action failed: ${String(error?.message || error).split('\n')[0]}` });
+    }
   }
 
   /**
@@ -6789,6 +6995,104 @@ class ChatWindowManager {
     this.cleanupTimer = null;
     this.activeHost = null; // the window used last
     this.recentSelections = new Map(); // sidebar chats left in the last five minutes
+    this.routines = null;
+  }
+
+  /** Lazily creates the RoutineRunner bound to this manager's sessionDir and real child ChatRuns. */
+  ensureRoutines() {
+    if (this.routines) return this.routines;
+    if (!this.deps?.sessionDir) return null;
+    const manager = this;
+    this.routines = new RoutineRunner({
+      sessionDir: this.deps.sessionDir,
+      hostAdapter: {
+        extensionPath: typeof this.extensionUri === 'string' ? this.extensionUri : this.extensionUri?.fsPath || null,
+        runTurn({ run, lane, laneState, workspaceDir, modelId, prompt, env, onStarted, onTool }) {
+          return new Promise((resolve) => {
+            let childChat = laneState.chatId ? manager.deps.chatStore.load(laneState.chatId) : null;
+            if (!childChat) {
+              childChat = manager.deps.chatStore.save({
+                ...manager.deps.chatStore.create(),
+                projectId: run.projectId || null,
+                title: `${run.title} · ${lane.title}`.slice(0, 80),
+                forkedFrom: run.parentChatId,
+                routineRunId: run.runId,
+                routineLaneId: lane.id,
+                ...(laneState.worktree ? { worktree: { ...laneState.worktree }, gitBranch: laneState.worktree.branch } : {}),
+              });
+            }
+            const childRun = manager.runFor(childChat.id, run.projectId || null);
+            if (!childRun) return resolve({ ok: false, error: 'Could not initialize child chat run.' });
+            if (env && Object.keys(env).length) {
+              childRun.streamEngine.chatEnv = { ...(childRun.streamEngine.chatEnv || {}), ...env };
+            }
+            onStarted?.({ chatId: childChat.id });
+            manager.deps.notifyHistory?.();
+
+            let settled = false;
+            const done = (payload) => {
+              if (settled) return;
+              settled = true;
+              childRun.routineObservers?.delete(observer);
+              resolve(payload);
+            };
+            const observer = (event) => {
+              if (event.type === 'tool_start') {
+                onTool?.(event.title || event.name || 'tool');
+              } else if (event.type === 'limit') {
+                done({ ok: false, quotaHold: { agent: event.agent || modelId, resetsAt: event.resetsAt || null, reason: event.text || 'Provider quota reached.' } });
+              } else if (event.type === 'turn_complete') {
+                const lastReply = childRun.chat.messages.findLast((m) => m.role === 'assistant' && !m.compact);
+                if (event.interrupted) {
+                  done({ ok: false, error: 'Turn interrupted.', noRetry: true });
+                } else {
+                  done({ ok: true, summary: String(lastReply?.text || '').trim().slice(0, 240) || 'Turn completed.' });
+                }
+              }
+            };
+            childRun.routineObservers ||= new Set();
+            childRun.routineObservers.add(observer);
+            childRun.enqueue({
+              id: crypto.randomUUID(),
+              text: prompt,
+              modelId: modelId || 'auto',
+              attachments: [],
+              queued: true,
+              routineId: run.routineId,
+              routineRunId: run.runId,
+              routineLaneId: lane.id,
+            });
+          });
+        },
+        stopLane(_run, lane) {
+          if (!lane?.chatId) return;
+          const childRun = manager.runs.get(lane.chatId);
+          if (childRun?.turn || childRun?.starting) childRun.interrupt();
+        },
+        onUpdate(state) {
+          manager.broadcastRoutine(state);
+          if (routineReducer.TERMINAL_RUN_STATUSES.has(state.status)) {
+            const parentRun = manager.runs.get(state.parentChatId);
+            if (parentRun) {
+              parentRun.queueChanged();
+              setImmediate(() => parentRun.drain());
+            }
+          }
+        },
+      },
+    });
+    return this.routines;
+  }
+
+  /** Pushes live routine snapshots to hosts showing the parent chat or any lane chat. */
+  broadcastRoutine(state) {
+    const laneChatIds = new Set(Object.values(state.lanes || {}).map((l) => l.chatId).filter(Boolean));
+    for (const host of this.hosts) {
+      if (host.panelDisposed) continue;
+      if (host.chat?.id === state.parentChatId || laneChatIds.has(host.chat?.id)) {
+        host.panel.webview.postMessage({ type: 'routineSnapshot', chatId: state.parentChatId, run: state });
+      }
+    }
   }
 
   /** True when switching to `chatId` can be served from memory without reading disk. */
@@ -10370,6 +10674,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('aiChatPanel.shareChat', () => chatWindowManager.getOrCreateActive().handleChatShare({ action: 'list' })),
     vscode.commands.registerCommand('aiChatPanel.importChatShare', () => chatWindowManager.getOrCreateActive().handleChatShare({ action: 'import' })),
+    vscode.commands.registerCommand('aiChatPanel.runRoutine', () => void chatWindowManager.getOrCreateActive().pickAndRunRoutine()),
   );
   context.subscriptions.push(vscode.commands.registerCommand('aiChatPanel.investigationsManage', () => launcher.showInChat('openLoops')));
   // The chat itself lives in the secondary sidebar. Kept alive while hidden so a streaming reply survives a toggle.

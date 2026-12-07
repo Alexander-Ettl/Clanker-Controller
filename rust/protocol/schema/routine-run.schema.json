@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/routine-run.schema.json",
+  "title": "Clanker Routine Run State (v1)",
+  "description": "Durable persisted state of one routine execution (<session>/routines/<runId>.json). Purely transitioned by routine-reducer.",
+  "type": "object",
+  "required": [
+    "version",
+    "runId",
+    "routineId",
+    "title",
+    "parentChatId",
+    "status",
+    "currentStepIndex",
+    "routine",
+    "stepStates",
+    "lanes",
+    "caps",
+    "counters",
+    "createdAt",
+    "updatedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "runId": { "type": "string", "minLength": 1 },
+    "routineId": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "parentChatId": { "type": "string", "minLength": 1 },
+    "projectId": { "type": ["string", "null"] },
+    "repoRoot": { "type": ["string", "null"] },
+    "sourcePath": { "type": ["string", "null"] },
+    "sourceHash": { "type": ["string", "null"] },
+    "status": {
+      "enum": [
+        "pending",
+        "awaiting_gate_trust",
+        "running",
+        "paused",
+        "waiting_conflict",
+        "waiting_quota",
+        "done",
+        "failed",
+        "cancelled",
+        "capped"
+      ]
+    },
+    "stagingBranch": { "type": ["string", "null"] },
+    "stagingWorktree": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/WorktreeRef" }
+      ]
+    },
+    "gateTrustHash": { "type": ["string", "null"] },
+    "gateTrustApproved": { "type": "boolean" },
+    "currentStepIndex": { "type": "integer", "minimum": 0 },
+    "routine": { "$ref": "routine.schema.json" },
+    "stepStates": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/StepState" }
+    },
+    "lanes": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/LaneState" }
+    },
+    "caps": {
+      "type": "object",
+      "required": ["maxParallel", "maxTurns", "maxWallMinutes", "maxRetries"],
+      "additionalProperties": false,
+      "properties": {
+        "maxParallel": { "type": "integer", "minimum": 1, "maximum": 6 },
+        "maxTurns": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "maxWallMinutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+        "maxRetries": { "type": "integer", "minimum": 0, "maximum": 10 }
+      }
+    },
+    "counters": {
+      "type": "object",
+      "required": ["turnsDispatched", "retriesUsed", "gatesRun"],
+      "additionalProperties": false,
+      "properties": {
+        "turnsDispatched": { "type": "integer", "minimum": 0 },
+        "retriesUsed": { "type": "integer", "minimum": 0 },
+        "gatesRun": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "createdAt": { "type": "string" },
+    "startedAt": { "type": ["string", "null"] },
+    "updatedAt": { "type": "string" },
+    "endedAt": { "type": ["string", "null"] },
+    "endReason": { "type": ["string", "null"] },
+    "error": { "type": ["string", "null"] },
+    "conflict": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["stepId", "laneId", "branch", "files"],
+          "additionalProperties": false,
+          "properties": {
+            "stepId": { "type": "string" },
+            "laneId": { "type": "string" },
+            "branch": { "type": "string" },
+            "files": { "type": "array", "items": { "type": "string" } },
+            "message": { "type": ["string", "null"] }
+          }
+        }
+      ]
+    },
+    "quotaHold": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "agent": { "type": "string" },
+            "resetsAt": { "type": ["string", "null"] },
+            "reason": { "type": "string" }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "WorktreeRef": {
+      "type": "object",
+      "required": ["path", "branch"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "branch": { "type": "string" },
+        "base": { "type": ["string", "null"] },
+        "baseCommit": { "type": ["string", "null"] },
+        "repoRoot": { "type": ["string", "null"] },
+        "managed": { "type": "boolean" }
+      }
+    },
+    "StepState": {
+      "type": "object",
+      "required": ["id", "kind", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["turn", "split", "merge", "gate"] },
+        "status": { "enum": ["pending", "running", "done", "failed", "paused", "skipped", "cancelled"] },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "startedAt": { "type": ["string", "null"] },
+        "endedAt": { "type": ["string", "null"] },
+        "summary": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] },
+        "gateResults": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["command", "ok", "exitCode"],
+            "additionalProperties": false,
+            "properties": {
+              "command": { "type": "string" },
+              "ok": { "type": "boolean" },
+              "exitCode": { "type": ["integer", "null"] },
+              "durationMs": { "type": "integer", "minimum": 0 },
+              "tail": { "type": "string" },
+              "logPath": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "mergedLanes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "LaneState": {
+      "type": "object",
+      "required": ["id", "stepId", "title", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "stepId": { "type": "string" },
+        "title": { "type": "string" },
+        "model": { "type": ["string", "null"] },
+        "chatId": { "type": ["string", "null"] },
+        "status": { "enum": ["pending", "queued", "running", "verifying", "done", "failed", "paused", "merged", "conflict", "cancelled"] },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "worktree": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/WorktreeRef" }
+          ]
+        },
+        "headCommit": { "type": ["string", "null"] },
+        "changedFiles": { "type": "array", "items": { "type": "string" } },
+        "violations": { "type": "array", "items": { "type": "string" } },
+        "currentTool": { "type": ["string", "null"] },
+        "summary": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] },
+        "startedAt": { "type": ["string", "null"] },
+        "endedAt": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

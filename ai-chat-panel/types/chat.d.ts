@@ -19,7 +19,10 @@ export interface ToolEvent {
 }
 
 export interface ChatMessage {
-  role: 'user' | 'assistant' | 'tool' | 'thought' | (string & {});
+  role: 'user' | 'assistant' | 'tool' | 'thought' | 'routine' | (string & {});
+  runId?: string;
+  routineId?: string;
+  title?: string;
   text?: string;
   agent?: string;
   modelLabel?: string;
@@ -62,7 +65,7 @@ export interface Chat {
   forkedAtCommit?: string | null;
   gitBranch?: string | null;
   gitCommit?: string | null;
-  worktree?: { path: string; branch: string; base?: string; baseCommit?: string; repoRoot?: string; createdAt?: string } | null;
+  worktree?: { path: string; branch: string; base?: string; baseCommit?: string; repoRoot?: string; managed?: boolean; linked?: string[]; createdAt?: string; adoptedAt?: string } | null;
   draft?: string;
   draftAttachments?: string[];
   textEntered?: boolean;
