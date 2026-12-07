@@ -581,6 +581,8 @@ macOS is untested and WSL, SSH and Dev Containers are unsupported; the extension
 
 Use Agent Client Protocol (ACP) to add harnesses through one shared transport. Keep the native Claude Code, Codex, Antigravity, Copilot, and Grok drivers and their existing quota, warm-up, and session integrations where supported.
 
+Target: v0.5, alongside `ChatRun` + `clankerd`. v0.4 (Option A, [docs/plans/v0.4-option-a-prompts.md](docs/plans/v0.4-option-a-prompts.md)) prepares the boundary without shipping ACP: events are a superset of ACP `session/update`, approvals use ACP option kinds, Codex `app-server` runs on a generic JSON-RPC 2.0 peer, providers sit behind one `ProviderDriver` trait, and `rust/protocol/ACP-MAPPING.md` lists the remaining gaps.
+
 - [ ] After the first Rust runner slice proves streaming, cancellation, and transcript restore through the existing webview, add ACP v1 as the next provider adapter. Keep the runner boundary provider-neutral so ACP session and permission messages can map to the same commands and events as native providers. Exercise one ACP harness end to end before expanding the preset list.
 - [ ] Build a generic ACP client over stdio JSON-RPC 2.0 and a lightweight preset registry. Let users add ACP-compatible commands in Settings.
 - [ ] Verify and add presets for OpenCode, Gemini CLI, Cursor Agent, Cline CLI, Goose, Qwen Code, and Kiro CLI. Check each harness's launch command, sign-in or subscription flow, streaming, approvals, cancellation, and session resume where available.
