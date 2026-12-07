@@ -6285,7 +6285,11 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 
   <div class="compose-row">
     <div class="composer glass">
-      <textarea id="promptInput" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
+      <div class="composer-input-scroll">
+        <div class="composer-input-stage">
+          <textarea id="promptInput" rows="1" placeholder="Ask anything, @ to mention, / for actions"></textarea>
+        </div>
+      </div>
       <div class="composer-bar">
       <div class="composer-tools" role="toolbar" aria-label="Pinned tools. Drag, or Alt+Arrow keys, to reorder">
         <button class="model-picker" id="modelPill" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu">

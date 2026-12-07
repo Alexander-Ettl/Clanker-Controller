@@ -9,6 +9,7 @@
   }
 
   window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast }) => {
+    const scrollHost = input.closest('.composer-input-scroll');
     const mirror = element('div', 'typing-mirror');
     mirror.setAttribute('aria-hidden', 'true');
     const ink = element('div', 'typing-mirror-ink');
@@ -24,14 +25,53 @@
     menu.setAttribute('aria-label', 'Text corrections');
     document.body.append(menu);
     let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
-    let skip = new Set(), held = false, dismissed = false, visible = false, owner;
+    let skip = new Set(), held = false, dismissed = false, visible = false, owner, lastWidth = -1;
     const toasted = new Set();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
 
     function syncScroll() {
+      if (scrollHost) return; // shared scroll container moves textarea and mirror on the same compositor layer (0ms lag)
       mirror.style.width = `${input.clientWidth}px`;
       mirror.scrollTop = input.scrollTop;
       mirror.scrollLeft = input.scrollLeft;
+    }
+    function caretRectInInk(offset) {
+      let remaining = Math.max(0, Math.min(offset, input.value.length));
+      const walker = document.createTreeWalker(ink, NodeFilter.SHOW_TEXT);
+      let node, lastText = null;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.classList.contains('typing-ghost')) continue;
+        lastText = node;
+        const len = node.nodeValue.length;
+        if (remaining <= len) {
+          const range = document.createRange();
+          range.setStart(node, remaining);
+          range.setEnd(node, remaining);
+          const rects = range.getClientRects();
+          const rect = rects[rects.length - 1] || range.getBoundingClientRect();
+          if (rect && (rect.height > 0 || rect.top > 0)) return rect;
+        }
+        remaining -= len;
+      }
+      if (lastText) {
+        const range = document.createRange();
+        const pos = lastText.nodeValue.length;
+        range.setStart(lastText, pos);
+        range.setEnd(lastText, pos);
+        const rects = range.getClientRects();
+        return rects[rects.length - 1] || range.getBoundingClientRect();
+      }
+      return null;
+    }
+    function ensureCaretVisible() {
+      if (!scrollHost || document.activeElement !== input) return;
+      if (scrollHost.scrollHeight <= scrollHost.clientHeight + 1) return;
+      const rect = caretRectInInk(input.selectionEnd);
+      if (!rect || rect.height <= 0) return;
+      const view = scrollHost.getBoundingClientRect();
+      const pad = 4;
+      if (rect.top < view.top + pad) scrollHost.scrollTop -= (view.top + pad - rect.top);
+      else if (rect.bottom > view.bottom - pad) scrollHost.scrollTop += (rect.bottom - (view.bottom - pad));
     }
     function issues() {
       return [...grammar, ...spelling].sort((a, b) => a.start - b.start || Boolean(a.word) - Boolean(b.word))
@@ -149,6 +189,10 @@
       if (issue.word) post({ type: 'typingCheck', id: suggestionsId, chatId: chat(), text: draft, cursor: input.selectionStart, suggest: issue.word });
     }
     function markAt(event) {
+      if (scrollHost) {
+        const view = scrollHost.getBoundingClientRect();
+        if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
+      }
       return [...ink.querySelectorAll('span')].find(mark => mark.issue && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
@@ -169,14 +213,14 @@
       }
     }
     input.spellcheck = false;
-    input.addEventListener('input', () => refresh());
+    input.addEventListener('input', () => { refresh(); ensureCaretVisible(); });
     input.addEventListener('compositionstart', () => { composing = true; refresh(); });
-    input.addEventListener('compositionend', () => { composing = false; refresh(); });
+    input.addEventListener('compositionend', () => { composing = false; refresh(); ensureCaretVisible(); });
     input.addEventListener('focus', () => { held = false; paint(); });
     input.addEventListener('blur', () => { held = true; paint(); });
-    input.addEventListener('scroll', syncScroll);
-    input.addEventListener('select', paint);
-    input.addEventListener('keyup', paint);
+    if (!scrollHost) input.addEventListener('scroll', syncScroll);
+    input.addEventListener('select', () => { paint(); ensureCaretVisible(); });
+    input.addEventListener('keyup', () => { paint(); ensureCaretVisible(); });
     input.addEventListener('contextmenu', event => {
       const mark = markAt(event);
       if (mark) {
@@ -217,8 +261,12 @@
     document.addEventListener('pointerdown', event => {
       if (selected && event.target !== input && !menu.contains(event.target)) close();
     }, true);
-    new ResizeObserver(synchronize).observe(input);
-    function synchronize() { paint(); }
+    new ResizeObserver(() => {
+      const width = input.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      paint();
+    }).observe(input);
     return {
       prefs(next) {
         const changed = JSON.stringify(prefs) !== JSON.stringify(next);

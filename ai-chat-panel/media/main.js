@@ -6335,9 +6335,21 @@
   // While dictation runs under existing text, the composer reserves one extra "live row" below it (two lines of the future text)
   // for the meter and then the ghost lines; the written text above stays on screen. See openVoiceRow.
   const VOICE_ROW = 40; // px, matches --voice-row in style.css
+  const promptScrollHost = promptInput.closest('.composer-input-scroll') || promptInput;
   let voiceRowOpen = false;
   function syncComposerShape() {
-    if (!promptInput.value) { promptInput.style.height = ''; return; }
+    if (!promptInput.value) {
+      promptInput.style.height = '';
+      if (promptScrollHost !== promptInput) promptScrollHost.scrollTop = 0;
+      return;
+    }
+    const prevScroll = promptScrollHost.scrollTop;
+    if (promptScrollHost !== promptInput) {
+      promptInput.style.height = '0px';
+      promptInput.style.height = `${Math.max(24, promptInput.scrollHeight)}px`;
+      promptScrollHost.scrollTop = prevScroll;
+      return;
+    }
     promptInput.style.height = 'auto';
     promptInput.style.height = `${Math.min(promptInput.scrollHeight, 140 + (voiceRowOpen ? VOICE_ROW : 0))}px`;
   }
@@ -9502,25 +9514,25 @@
   // The live row: reserved under existing text while dictation runs. The overlay is pinned to the exact spot where the new
   // text will start (--row-top), so the ghost lines stand where the words will appear, even after the box has grown.
   function animateComposerHeight(from) {
-    const to = promptInput.offsetHeight;
+    const to = promptScrollHost.offsetHeight;
     if (REDUCED_MOTION.matches || from === to) return;
-    promptInput.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+    promptScrollHost.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
   }
   function openVoiceRow() {
     if (voiceRowOpen || !promptInput.value.trim()) return;
-    const from = promptInput.offsetHeight;
+    const from = promptScrollHost.offsetHeight;
     voiceRowOpen = true;
     composerEl.classList.add('has-voice-row');
     syncComposerShape();
-    promptInput.scrollTop = promptInput.scrollHeight;
+    promptScrollHost.scrollTop = promptScrollHost.scrollHeight;
     voiceOverlay.dataset.row = '1';
-    voiceOverlay.style.setProperty('--row-top', `${Math.max(0, promptInput.scrollHeight - VOICE_ROW - promptInput.scrollTop)}px`);
+    voiceOverlay.style.setProperty('--row-top', `${Math.max(0, promptScrollHost.scrollHeight - VOICE_ROW - promptScrollHost.scrollTop)}px`);
     animateComposerHeight(from);
   }
   function closeVoiceRow(animate = true) {
     clearTimeout(voiceRowTimer);
     if (!voiceRowOpen) return;
-    const from = promptInput.offsetHeight;
+    const from = promptScrollHost.offsetHeight;
     voiceRowOpen = false;
     composerEl.classList.remove('has-voice-row');
     syncComposerShape();
@@ -9532,14 +9544,14 @@
    * travels top to bottom through a mask, so the words appear line by line where the ghost lines stood.
    */
   function revealFrom(keep) {
-    if (REDUCED_MOTION.matches || !promptInput.animate) return;
-    const start = Math.max(0, keep - promptInput.scrollTop);
-    const distance = promptInput.clientHeight - start;
+    if (REDUCED_MOTION.matches || !promptScrollHost.animate) return;
+    const start = Math.max(0, keep - promptScrollHost.scrollTop);
+    const distance = promptScrollHost.clientHeight - start;
     if (distance <= 0) return;
-    promptInput.style.setProperty('--keep', `${start}px`);
-    promptInput.classList.add('is-revealing');
-    const done = () => { promptInput.classList.remove('is-revealing'); promptInput.style.removeProperty('--keep'); };
-    const wipe = promptInput.animate([{ '--wipe': '0px' }, { '--wipe': `${distance}px` }], { duration: Math.min(1100, 380 + distance * 3.2), easing: 'cubic-bezier(0.33, 1, 0.68, 1)' });
+    promptScrollHost.style.setProperty('--keep', `${start}px`);
+    promptScrollHost.classList.add('is-revealing');
+    const done = () => { promptScrollHost.classList.remove('is-revealing'); promptScrollHost.style.removeProperty('--keep'); };
+    const wipe = promptScrollHost.animate([{ '--wipe': '0px' }, { '--wipe': `${distance}px` }], { duration: Math.min(1100, 380 + distance * 3.2), easing: 'cubic-bezier(0.33, 1, 0.68, 1)' });
     wipe.onfinish = done; wipe.oncancel = done;
   }
   polishBtn.addEventListener('click', () => {
@@ -9952,8 +9964,8 @@
     const had = currentValue.trim();
     const { start, end } = resolveVoiceSelection(currentValue);
     const plan = planVoiceInsertion(currentValue, start, end, text);
-    const from = promptInput.offsetHeight;
-    const keep = had && plan.atEnd ? promptInput.scrollHeight - (voiceRowOpen ? VOICE_ROW : 0) : 0; // where the old text ends
+    const from = promptScrollHost.offsetHeight;
+    const keep = had && plan.atEnd ? promptScrollHost.scrollHeight - (voiceRowOpen ? VOICE_ROW : 0) : 0; // where the old text ends
     voiceRowOpen = false;
     composerEl.classList.remove('has-voice-row');
     promptInput.focus();
@@ -9966,7 +9978,7 @@
     autoGrow(); renderComposerState();
     promptInput.setSelectionRange(plan.cursorAfter, plan.cursorAfter);
     voiceCursor = { start: plan.cursorAfter, end: plan.cursorAfter, value: promptInput.value };
-    if (plan.atEnd) promptInput.scrollTop = promptInput.scrollHeight;
+    if (plan.atEnd) promptScrollHost.scrollTop = promptScrollHost.scrollHeight;
     animateComposerHeight(from);
     if (plan.atEnd) revealFrom(keep);
     return {
@@ -17404,9 +17416,9 @@
   function renderHistoryFragment(records, userStart, start) {
     const mark = document.createComment('history');
     transcriptEl.append(mark);
-    const saved = { currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn };
+    const saved = { currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn, liveThought, lastEndedAssistantBubble, openToolCard, activeCompactDivider };
     const cards = new Map(toolCards);
-    currentTurnEl = null; currentAssistantBubble = null; turnBubbles = []; turnRoutedAgent = null;
+    currentTurnEl = null; currentAssistantBubble = null; turnBubbles = []; turnRoutedAgent = null; liveThought = null; lastEndedAssistantBubble = null; openToolCard = null; activeCompactDivider = null;
     try {
       const { flush } = renderStoredMessages(records, null, userStart, start);
       flush();
@@ -17414,8 +17426,10 @@
       while (mark.nextSibling) fragment.append(mark.nextSibling);
       return fragment;
     } finally {
+      // Remove any half-rendered tail nodes on error so older history can never leak below the newest message.
+      while (mark.nextSibling) mark.nextSibling.remove();
       mark.remove();
-      ({ currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn } = saved);
+      ({ currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn, liveThought, lastEndedAssistantBubble, openToolCard, activeCompactDivider } = saved);
       for (const [id, card] of cards) toolCards.set(id, card);
       restoringHistory = false;
     }
@@ -17470,6 +17484,11 @@
     const wasFindLoad = Boolean(findLoad);
 
     if (rangeStart === 0 && rangeEnd === historyStart) {
+      if (page.historyEnd > historyStart || page.historyStart >= historyStart) {
+        loadingHistory = false;
+        settleFindLoad(false);
+        return;
+      }
       const first = transcriptEl.firstElementChild;
       // The gesture can move the scrollport before its scroll event updates stickToEnd.
       const followTail = stickToEnd && isTranscriptNearBottom(2);
