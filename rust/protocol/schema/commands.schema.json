@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/commands.schema.json",
+  "title": "Clanker Core Host -> Core Commands (v1)",
+  "description": "Command payloads carried inside `kind: \"cmd\"` envelopes. Discriminated by `type`.",
+  "oneOf": [
+    { "$ref": "#/$defs/StartTurnCommand" },
+    { "$ref": "#/$defs/StopTurnCommand" },
+    { "$ref": "#/$defs/RespondApprovalCommand" },
+    { "$ref": "#/$defs/RespondQuestionCommand" },
+    { "$ref": "#/$defs/ReleaseIdleWarmCommand" },
+    { "$ref": "#/$defs/ActivePidsCommand" },
+    { "$ref": "#/$defs/DisposeChatCommand" },
+    { "$ref": "#/$defs/ShutdownCommand" }
+  ],
+  "$defs": {
+    "PermissionMode": {
+      "type": "string",
+      "enum": ["ask", "auto", "fullAccess"]
+    },
+    "StartTurnCommand": {
+      "type": "object",
+      "description": "Starts a streaming CLI turn for the envelope's `chatId` (and optional `turnId`). Cancels any prior running turn for the same `chatId`.",
+      "required": ["type", "agent", "prompt", "cwd"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "start_turn" },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Provider driver ID. v0.4 ships `claude`, `codex`, `copilot`, and `gemini`; open string so v0.5 ACP drivers negotiate without schema breaks."
+        },
+        "prompt": { "type": "string" },
+        "cwd": { "type": "string", "minLength": 1 },
+        "attachments": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "attachmentsDir": { "type": ["string", "null"] },
+        "knowledgeDirs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "model": { "type": ["string", "null"] },
+        "effort": { "type": ["string", "null"] },
+        "resume": { "type": ["string", "null"] },
+        "freshPrompt": { "type": ["string", "null"] },
+        "permissionMode": {
+          "anyOf": [{ "$ref": "#/$defs/PermissionMode" }, { "type": "null" }]
+        },
+        "interactive": { "type": "boolean", "default": false },
+        "planMode": { "type": "boolean", "default": false },
+        "sessionName": { "type": ["string", "null"] },
+        "compact": { "type": "boolean", "default": false },
+        "autoCompact": { "type": "boolean", "default": false },
+        "keepAgyWarm": { "type": "boolean", "default": true },
+        "agyIdleMs": { "type": "integer", "minimum": 0 },
+        "codexIdleMs": { "type": "integer", "minimum": 0 },
+        "promptReactions": { "type": "boolean", "default": false },
+        "codexCommand": { "type": ["string", "null"] },
+        "codexCommandArgs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "attempt": { "type": "integer", "minimum": 0, "default": 0 },
+        "accountId": { "type": ["string", "null"] },
+        "env": {
+          "type": "object",
+          "description": "Additional environment variables scoped to this turn's CLI child (account env, telemetry opt-out, chat ID, etc.).",
+          "additionalProperties": { "type": "string" }
+        },
+        "binaryPath": {
+          "type": ["string", "null"],
+          "description": "Optional pre-resolved CLI executable path from the Host's binary locator (also used by fake-CLI differential tests)."
+        },
+        "agyHome": {
+          "type": ["string", "null"],
+          "description": "Optional override for `~/.gemini` root when reading agy step/subagent files."
+        }
+      }
+    },
+    "StopTurnCommand": {
+      "type": "object",
+      "description": "Interrupts or cancels the active turn for `chatId` and reaps its child process tree.",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "stop_turn" },
+        "mode": {
+          "type": "string",
+          "enum": ["interrupt", "cancel"],
+          "default": "interrupt",
+          "description": "`interrupt` emits `turn_complete { interrupted: true }`; `cancel` aborts silently."
+        }
+      }
+    },
+    "RespondApprovalCommand": {
+      "type": "object",
+      "description": "Answers a pending `approval_required` prompt. Primary ACP-ready form selects an `optionId` (or `outcome: \"cancelled\"`); legacy `approved`/`always` booleans remain accepted for v0.4 compatibility.",
+      "required": ["type", "actionId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "respond_approval" },
+        "actionId": { "type": "string", "minLength": 1 },
+        "optionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Selected option ID from `approval_required.options` (e.g. `allow_once`, `allow_always`, `reject_once`, `reject_always`, or an agent-supplied option ID)."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["selected", "cancelled"],
+          "default": "selected",
+          "description": "ACP-compatible permission outcome (`selected` with `optionId`, or `cancelled`)."
+        },
+        "approved": {
+          "type": "boolean",
+          "description": "Optional compatibility shorthand mapped to `allow_once`/`allow_always` or `reject_once` when `optionId` is omitted."
+        },
+        "always": {
+          "type": "boolean",
+          "default": false,
+          "description": "Optional compatibility shorthand paired with `approved: true`."
+        }
+      },
+      "anyOf": [
+        { "required": ["optionId"] },
+        { "properties": { "outcome": { "const": "cancelled" } }, "required": ["outcome"] },
+        { "required": ["approved"] }
+      ]
+    },
+    "RespondQuestionCommand": {
+      "type": "object",
+      "description": "Answers a pending interactive `question_required` prompt.",
+      "required": ["type", "actionId", "answers"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "respond_question" },
+        "actionId": { "type": "string", "minLength": 1 },
+        "answers": {
+          "type": "object",
+          "description": "Map from question text or question ID to selected label(s).",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string" },
+              { "type": "array", "items": { "type": "string" } }
+            ]
+          }
+        }
+      }
+    },
+    "ReleaseIdleWarmCommand": {
+      "type": "object",
+      "description": "Closes idle warm `agy` and idle Codex `app-server` processes under memory pressure (`oom-guard`). Replies with `res.result = { closed: boolean, released: integer }` when `id` is set.",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "release_idle_warm" },
+        "chatId": {
+          "type": ["string", "null"],
+          "description": "Optional filter to release warm processes for one chat only; omit or null for all chats."
+        }
+      }
+    },
+    "ActivePidsCommand": {
+      "type": "object",
+      "description": "Returns OS PIDs of active child processes owned by `clanker-core` (for `oom-guard`). Replies with `res.result = { pids: integer[] }`.",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "active_pids" },
+        "chatId": {
+          "type": ["string", "null"],
+          "description": "Optional filter for one chat's child PIDs; omit or null for all chats."
+        }
+      }
+    },
+    "DisposeChatCommand": {
+      "type": "object",
+      "description": "Disposes all process/session state held for a closed chat without shutting down `clanker-core`.",
+      "required": ["type", "chatId"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "dispose_chat" },
+        "chatId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ShutdownCommand": {
+      "type": "object",
+      "description": "Gracefully terminates all child processes, flushes pending frames, replies with `res.result = { ok: true }` (when `id` is set), and exits 0.",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "shutdown" },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

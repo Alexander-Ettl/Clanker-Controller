@@ -26,5 +26,17 @@ jobs:
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Cache TS_TOOLS
+        id: ts-tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ts-tools
+          key: ts-tools-${{ runner.os }}-node24-ts5-types22-vscode1.85
+      - name: Provision TS_TOOLS
+        if: steps.ts-tools-cache.outputs.cache-hit != 'true'
+        run: npm install --no-audit --no-fund --prefix "${{ runner.temp }}/ts-tools" "typescript@5" "@types/node@22" "@types/vscode@1.85"
       - run: npm run check
+      - run: npm run typecheck
+        env:
+          TS_TOOLS: ${{ runner.temp }}/ts-tools
       - run: npm test

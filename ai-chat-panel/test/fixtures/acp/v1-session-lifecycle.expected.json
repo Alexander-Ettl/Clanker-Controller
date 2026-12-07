@@ -1,0 +1,393 @@
+{
+  "fixture": "v1-session-lifecycle.jsonl",
+  "agent": "acp-synthetic",
+  "wireMapping": [
+    {
+      "line": 1,
+      "direction": "client_to_agent",
+      "acpMethod": "initialize",
+      "mappedKind": "handshake",
+      "frozenType": "handshake",
+      "notes": "Driver startup handshake; capability negotiation mirrors handshake.schema.json."
+    },
+    {
+      "line": 2,
+      "direction": "agent_to_client",
+      "acpMethod": "initialize",
+      "mappedKind": "handshake",
+      "frozenType": "handshake",
+      "notes": "Agent capability response cached inside the v0.5 ACP ProviderDriver."
+    },
+    {
+      "line": 3,
+      "direction": "client_to_agent",
+      "acpMethod": "session/new",
+      "mappedKind": "cmd",
+      "frozenType": "start_turn",
+      "frozenFrames": [
+        {
+          "v": 1,
+          "kind": "cmd",
+          "chatId": "chat-acp-1",
+          "turnId": "turn-acp-1",
+          "command": {
+            "type": "start_turn",
+            "agent": "acp-synthetic",
+            "prompt": "Update hello.txt and verify it.",
+            "cwd": "/home/user/workspace",
+            "interactive": true
+          }
+        }
+      ]
+    },
+    {
+      "line": 4,
+      "direction": "agent_to_client",
+      "acpMethod": "session/new",
+      "mappedKind": "event",
+      "frozenType": "session",
+      "eventIndices": [0, 1]
+    },
+    {
+      "line": 5,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "available_commands_update",
+      "mappedKind": "event",
+      "frozenType": "available_commands",
+      "eventIndices": [2]
+    },
+    {
+      "line": 6,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "current_mode_update",
+      "mappedKind": "event",
+      "frozenType": "mode_change",
+      "eventIndices": [3]
+    },
+    {
+      "line": 7,
+      "direction": "client_to_agent",
+      "acpMethod": "session/prompt",
+      "mappedKind": "cmd",
+      "frozenType": "start_turn",
+      "frozenFrames": [
+        {
+          "v": 1,
+          "kind": "cmd",
+          "chatId": "chat-acp-1",
+          "turnId": "turn-acp-1",
+          "command": {
+            "type": "start_turn",
+            "agent": "acp-synthetic",
+            "prompt": "Update hello.txt and verify it.",
+            "cwd": "/home/user/workspace",
+            "resume": "acp-sess-0001",
+            "interactive": true
+          }
+        }
+      ]
+    },
+    {
+      "line": 8,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "agent_thought_chunk",
+      "mappedKind": "event",
+      "frozenType": "thought",
+      "eventIndices": [4]
+    },
+    {
+      "line": 9,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "plan",
+      "mappedKind": "event",
+      "frozenType": "plan",
+      "eventIndices": [5]
+    },
+    {
+      "line": 10,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "tool_call",
+      "mappedKind": "event",
+      "frozenType": "tool_start",
+      "eventIndices": [6]
+    },
+    {
+      "line": 11,
+      "direction": "agent_to_client",
+      "acpMethod": "session/request_permission",
+      "mappedKind": "event",
+      "frozenType": "approval_required",
+      "eventIndices": [7]
+    },
+    {
+      "line": 12,
+      "direction": "client_to_agent",
+      "acpMethod": "session/request_permission",
+      "mappedKind": "cmd",
+      "frozenType": "respond_approval",
+      "frozenFrames": [
+        {
+          "v": 1,
+          "kind": "cmd",
+          "chatId": "chat-acp-1",
+          "turnId": "turn-acp-1",
+          "command": {
+            "type": "respond_approval",
+            "actionId": "101",
+            "outcome": "selected",
+            "optionId": "allow-once"
+          }
+        }
+      ]
+    },
+    {
+      "line": 13,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "tool_call_update",
+      "mappedKind": "event",
+      "frozenType": "tool_progress",
+      "eventIndices": [8]
+    },
+    {
+      "line": 14,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "tool_call_update",
+      "mappedKind": "event",
+      "frozenType": "tool_end",
+      "eventIndices": [9]
+    },
+    {
+      "line": 15,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "plan",
+      "mappedKind": "event",
+      "frozenType": "plan",
+      "eventIndices": [10]
+    },
+    {
+      "line": 16,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "agent_message_chunk",
+      "mappedKind": "event",
+      "frozenType": "delta",
+      "eventIndices": [11]
+    },
+    {
+      "line": 17,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "agent_message_chunk",
+      "mappedKind": "event",
+      "frozenType": "delta",
+      "eventIndices": [12]
+    },
+    {
+      "line": 18,
+      "direction": "agent_to_client",
+      "acpMethod": "session/prompt",
+      "mappedKind": "event",
+      "frozenType": "turn_complete",
+      "eventIndices": [13]
+    },
+    {
+      "line": 19,
+      "direction": "client_to_agent",
+      "acpMethod": "session/prompt",
+      "mappedKind": "cmd",
+      "frozenType": "start_turn",
+      "frozenFrames": [
+        {
+          "v": 1,
+          "kind": "cmd",
+          "chatId": "chat-acp-1",
+          "turnId": "turn-acp-2",
+          "command": {
+            "type": "start_turn",
+            "agent": "acp-synthetic",
+            "prompt": "Run a full exhaustive audit.",
+            "cwd": "/home/user/workspace",
+            "resume": "acp-sess-0001",
+            "interactive": true
+          }
+        }
+      ]
+    },
+    {
+      "line": 20,
+      "direction": "agent_to_client",
+      "acpMethod": "session/update",
+      "acpVariant": "agent_thought_chunk",
+      "mappedKind": "event",
+      "frozenType": "thought",
+      "eventIndices": [14]
+    },
+    {
+      "line": 21,
+      "direction": "client_to_agent",
+      "acpMethod": "session/cancel",
+      "mappedKind": "cmd",
+      "frozenType": "stop_turn",
+      "frozenFrames": [
+        {
+          "v": 1,
+          "kind": "cmd",
+          "chatId": "chat-acp-1",
+          "turnId": "turn-acp-2",
+          "command": {
+            "type": "stop_turn",
+            "mode": "interrupt"
+          }
+        }
+      ]
+    },
+    {
+      "line": 22,
+      "direction": "agent_to_client",
+      "acpMethod": "session/prompt",
+      "mappedKind": "event",
+      "frozenType": "turn_complete",
+      "eventIndices": [15]
+    }
+  ],
+  "events": [
+    {
+      "type": "session",
+      "sessionId": "acp-sess-0001",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "mode_change",
+      "modeId": "code",
+      "availableModes": [
+        { "id": "code", "name": "Code", "description": "Edit files and run tools" },
+        { "id": "plan", "name": "Plan", "description": "Read-only planning" }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "available_commands",
+      "commands": [
+        { "name": "review", "description": "Review uncommitted changes", "input": { "hint": "optional focus area" } },
+        { "name": "test", "description": "Run project tests", "input": null }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "mode_change",
+      "modeId": "code",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "thought",
+      "text": "I will update hello.txt and check the diff.",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "plan",
+      "entries": [
+        { "content": "Update hello.txt", "priority": "high", "status": "in_progress" },
+        { "content": "Verify output", "priority": "medium", "status": "pending" }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "tool_start",
+      "toolId": "acp-call-1",
+      "name": "edit",
+      "title": "Edit hello.txt",
+      "command": "hello.txt",
+      "file": "hello.txt",
+      "kind": "edit",
+      "status": "pending",
+      "locations": [{ "path": "/home/user/workspace/hello.txt", "line": 1 }],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "approval_required",
+      "actionId": "101",
+      "tool": "edit",
+      "toolId": "acp-call-1",
+      "description": "Edit hello.txt",
+      "file": "hello.txt",
+      "kind": "edit",
+      "locations": [{ "path": "/home/user/workspace/hello.txt", "line": 1 }],
+      "canAlwaysAllow": true,
+      "options": [
+        { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+        { "optionId": "allow-always", "name": "Always allow edits", "kind": "allow_always" },
+        { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" },
+        { "optionId": "reject-always", "name": "Always reject", "kind": "reject_always" }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "tool_progress",
+      "toolId": "acp-call-1",
+      "status": "in_progress",
+      "output": "Writing hello.txt...",
+      "content": [
+        { "type": "content", "content": { "type": "text", "text": "Writing hello.txt..." } }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "tool_end",
+      "toolId": "acp-call-1",
+      "status": "completed",
+      "error": false,
+      "output": "Updated hello.txt",
+      "diff": "-hello\n+hello world",
+      "locations": [{ "path": "/home/user/workspace/hello.txt", "line": 1 }],
+      "content": [
+        { "type": "diff", "path": "/home/user/workspace/hello.txt", "oldText": "hello\n", "newText": "hello world\n" },
+        { "type": "content", "content": { "type": "text", "text": "Updated hello.txt" } }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "plan",
+      "entries": [
+        { "content": "Update hello.txt", "priority": "high", "status": "completed" },
+        { "content": "Verify output", "priority": "medium", "status": "completed" }
+      ],
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "delta",
+      "text": "Updated ",
+      "model": "acp-synthetic",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "delta",
+      "text": "hello.txt.",
+      "model": "acp-synthetic",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "turn_complete",
+      "stopReason": "end_turn",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "thought",
+      "text": "Starting full repository audit...",
+      "agent": "acp-synthetic"
+    },
+    {
+      "type": "turn_complete",
+      "interrupted": true,
+      "stopReason": "cancelled",
+      "agent": "acp-synthetic"
+    }
+  ]
+}

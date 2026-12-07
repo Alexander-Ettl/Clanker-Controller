@@ -1,0 +1,144 @@
+{
+  "name": "retired-turn-filtering",
+  "description": "Verifies that late deltas, approval requests, and turn/completed notifications from an interrupted retired turn (or another thread) are ignored/rejected and cannot settle the replacement turn.",
+  "engineOptions": {
+    "interactive": true,
+    "permissionMode": "ask"
+  },
+  "steps": [
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Old prompt.",
+        "model": "gpt-6.1-sol"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "initialize",
+      "reply": { "userAgent": "codex-app-server/0.174.0-fixture" }
+    },
+    {
+      "action": "expect_notification",
+      "method": "initialized"
+    },
+    {
+      "action": "expect_request",
+      "method": "thread/start",
+      "reply": { "thread": { "id": "thread-0004" } }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "reply": { "turn": { "id": "turn-old" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/started",
+      "params": { "threadId": "thread-0004", "turn": { "id": "turn-old" } }
+    },
+    {
+      "action": "interrupt"
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/interrupt",
+      "paramsMatch": { "threadId": "thread-0004", "turnId": "turn-old" },
+      "reply": {}
+    },
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Replacement prompt.",
+        "model": "gpt-6.1-sol",
+        "resume": "thread-0004"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "paramsMatch": {
+        "threadId": "thread-0004",
+        "input": [{ "type": "text", "text": "Replacement prompt." }]
+      },
+      "reply": { "turn": { "id": "turn-new" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0004", "turnId": "turn-old", "delta": "STALE DELTA MUST BE DROPPED" }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-other", "turnId": "turn-new", "delta": "OTHER THREAD MUST BE DROPPED" }
+    },
+    {
+      "action": "server_request",
+      "id": 202,
+      "method": "item/commandExecution/requestApproval",
+      "params": { "threadId": "thread-0004", "turnId": "turn-old", "command": "rm -rf stale" }
+    },
+    {
+      "action": "expect_response",
+      "id": 202,
+      "errorMessageMatch": "no longer active"
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": { "threadId": "thread-0004", "turn": { "id": "turn-old", "status": "completed" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0004", "turnId": "turn-new", "delta": "Replacement answer." }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": { "threadId": "thread-0004", "turn": { "id": "turn-new", "status": "completed" } }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-new" }
+    }
+  ],
+  "expectedRequestOrder": [
+    "initialize",
+    "initialized",
+    "thread/start",
+    "turn/start",
+    "turn/interrupt",
+    "turn/start"
+  ],
+  "expectedEvents": [
+    {
+      "type": "session",
+      "sessionId": "thread-0004",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "interrupted": true,
+      "agent": "codex"
+    },
+    {
+      "type": "session",
+      "sessionId": "thread-0004",
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "Replacement answer.",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-new"
+    }
+  ]
+}

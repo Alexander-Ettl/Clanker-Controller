@@ -1,0 +1,242 @@
+{
+  "name": "tool-approval-and-question",
+  "description": "Exercises bidirectional server->client approval requests (acceptForSession and decline), requestUserInput question cards, and turn/plan/updated checklist cards.",
+  "engineOptions": {
+    "interactive": true,
+    "permissionMode": "ask"
+  },
+  "steps": [
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Check and update config.",
+        "model": "gpt-6.1-sol"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "initialize",
+      "reply": { "userAgent": "codex-app-server/0.174.0-fixture" }
+    },
+    {
+      "action": "expect_notification",
+      "method": "initialized"
+    },
+    {
+      "action": "expect_request",
+      "method": "thread/start",
+      "paramsMatch": {
+        "sandbox": "workspace-write",
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user"
+      },
+      "reply": { "thread": { "id": "thread-0002" } }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "paramsMatch": {
+        "threadId": "thread-0002",
+        "approvalPolicy": "on-request",
+        "approvalsReviewer": "user"
+      },
+      "reply": { "turn": { "id": "turn-0001" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/started",
+      "params": { "threadId": "thread-0002", "turn": { "id": "turn-0001" } }
+    },
+    {
+      "action": "server_request",
+      "id": 101,
+      "method": "item/commandExecution/requestApproval",
+      "params": {
+        "threadId": "thread-0002",
+        "turnId": "turn-0001",
+        "command": "npm test",
+        "reason": "Run unit tests"
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "approval_required",
+      "match": { "actionId": "101" }
+    },
+    {
+      "action": "respond_approval",
+      "actionId": "101",
+      "approved": true,
+      "always": true
+    },
+    {
+      "action": "expect_response",
+      "id": 101,
+      "result": { "decision": "acceptForSession" }
+    },
+    {
+      "action": "server_request",
+      "id": 102,
+      "method": "item/fileChange/requestApproval",
+      "params": {
+        "threadId": "thread-0002",
+        "turnId": "turn-0001",
+        "reason": "Edit package.json",
+        "grantRoot": "package.json"
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "approval_required",
+      "match": { "actionId": "102" }
+    },
+    {
+      "action": "respond_approval",
+      "actionId": "102",
+      "approved": false
+    },
+    {
+      "action": "expect_response",
+      "id": 102,
+      "result": { "decision": "decline" }
+    },
+    {
+      "action": "server_request",
+      "id": 103,
+      "method": "item/tool/requestUserInput",
+      "params": {
+        "threadId": "thread-0002",
+        "turnId": "turn-0001",
+        "questions": [
+          {
+            "id": "target",
+            "header": "Target",
+            "question": "Which test target?",
+            "options": [
+              { "label": "Unit tests", "description": "Fast unit suite" },
+              { "label": "All tests", "description": "Full suite" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "question_required",
+      "match": { "actionId": "103" }
+    },
+    {
+      "action": "respond_question",
+      "actionId": "103",
+      "answers": { "Which test target?": "Unit tests" }
+    },
+    {
+      "action": "expect_response",
+      "id": 103,
+      "result": { "answers": { "target": { "answers": ["Unit tests"] } } }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/plan/updated",
+      "params": {
+        "threadId": "thread-0002",
+        "turnId": "turn-0001",
+        "explanation": "Verify change",
+        "plan": [
+          { "step": "Run unit tests", "status": "completed" },
+          { "step": "Report results", "status": "in_progress" }
+        ]
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0002", "turnId": "turn-0001", "delta": "Kept package.json untouched and ran unit tests." }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": {
+        "threadId": "thread-0002",
+        "turn": { "id": "turn-0001", "status": "completed" }
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-0001" }
+    }
+  ],
+  "expectedRequestOrder": [
+    "initialize",
+    "initialized",
+    "thread/start",
+    "turn/start"
+  ],
+  "expectedEvents": [
+    {
+      "type": "session",
+      "sessionId": "thread-0002",
+      "agent": "codex"
+    },
+    {
+      "type": "approval_required",
+      "actionId": "101",
+      "tool": "bash",
+      "description": "Run unit tests",
+      "command": "npm test",
+      "file": "",
+      "preview": "",
+      "canAlwaysAllow": true,
+      "agent": "codex"
+    },
+    {
+      "type": "approval_required",
+      "actionId": "102",
+      "tool": "edit",
+      "description": "Edit package.json",
+      "command": "",
+      "file": "package.json",
+      "preview": "",
+      "canAlwaysAllow": true,
+      "agent": "codex"
+    },
+    {
+      "type": "question_required",
+      "actionId": "103",
+      "questions": [
+        {
+          "id": "target",
+          "header": "Target",
+          "question": "Which test target?",
+          "options": [
+            { "label": "Unit tests", "description": "Fast unit suite" },
+            { "label": "All tests", "description": "Full suite" }
+          ]
+        }
+      ],
+      "agent": "codex"
+    },
+    {
+      "type": "tool_start",
+      "toolId": "codex-plan-turn-0001",
+      "name": "update_plan",
+      "command": "Report results (2/2)",
+      "output": "✓ Run unit tests\n▸ Report results",
+      "done": true,
+      "update": true,
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "Kept package.json untouched and ran unit tests.",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-0001"
+    }
+  ]
+}

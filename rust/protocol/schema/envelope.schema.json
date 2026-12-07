@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/envelope.schema.json",
+  "title": "Clanker Core Stdio NDJSON Envelope (v1)",
+  "description": "Top-level newline-delimited JSON frame exchanged over stdio between the Node extension host and the Rust clanker-core sidecar. Payload objects are nested under `command`, `event`, or `method`/`params` so inner event fields (`kind`, `id`, `type`) never collide with envelope metadata.",
+  "oneOf": [
+    { "$ref": "#/$defs/CommandFrame" },
+    { "$ref": "#/$defs/EventFrame" },
+    { "$ref": "#/$defs/CapabilityRequestFrame" },
+    { "$ref": "#/$defs/ResponseFrame" }
+  ],
+  "$defs": {
+    "ProtocolVersion": {
+      "const": 1,
+      "description": "Wire protocol version (1 for Option A v0.4.0)."
+    },
+    "CommandFrame": {
+      "type": "object",
+      "description": "Host -> Core command frame.",
+      "required": ["v", "kind", "command"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/ProtocolVersion" },
+        "kind": { "const": "cmd" },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional correlation ID. Required for query/ack commands (`active_pids`, `release_idle_warm`, `dispose_chat`, `shutdown`) that expect a `res` frame."
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Chat identifier for multiplexed per-chat commands. Optional for global commands (`active_pids`, `release_idle_warm`, `shutdown`)."
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional host-assigned turn identifier echoed on Core -> Host events for this turn."
+        },
+        "command": { "$ref": "commands.schema.json" }
+      }
+    },
+    "EventFrame": {
+      "type": "object",
+      "description": "Core -> Host event frame.",
+      "required": ["v", "kind", "chatId", "event"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/ProtocolVersion" },
+        "kind": { "const": "event" },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Chat identifier this event belongs to."
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional turn identifier associated with this event."
+        },
+        "event": { "$ref": "events.schema.json" }
+      }
+    },
+    "CapabilityRequestFrame": {
+      "type": "object",
+      "description": "Core -> Host capability RPC request frame (generic named `{method, params}` RPC).",
+      "required": ["v", "kind", "id", "method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/ProtocolVersion" },
+        "kind": { "const": "req" },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique request correlation ID matched by the Host's `res` frame."
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional chat identifier that triggered the capability request."
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional turn identifier that triggered the capability request."
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Named host capability method (e.g. `agy_trajectory_read`, or reserved v0.5 names `fs/*` and `terminal/*`)."
+        },
+        "params": {
+          "type": "object",
+          "description": "Method-specific parameters object."
+        }
+      }
+    },
+    "ResponseFrame": {
+      "type": "object",
+      "description": "Bidirectional response frame: Host -> Core in reply to `req`, or Core -> Host in reply to `cmd` with an `id`.",
+      "required": ["v", "kind", "id", "ok"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "$ref": "#/$defs/ProtocolVersion" },
+        "kind": { "const": "res" },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Correlation ID from the matching `req` or `cmd` frame."
+        },
+        "ok": { "type": "boolean" },
+        "result": {
+          "description": "Present when `ok` is `true`."
+        },
+        "error": {
+          "type": "object",
+          "description": "Present when `ok` is `false`.",
+          "required": ["code", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Machine-readable error code (e.g. `METHOD_NOT_IMPLEMENTED`, `INVALID_PARAMS`, `INTERNAL_ERROR`, `UNKNOWN_CHAT`)."
+            },
+            "message": { "type": "string" },
+            "data": {}
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": { "ok": { "const": true } },
+          "required": ["result"],
+          "not": { "required": ["error"] }
+        },
+        {
+          "properties": { "ok": { "const": false } },
+          "required": ["error"],
+          "not": { "required": ["result"] }
+        }
+      ]
+    }
+  }
+}

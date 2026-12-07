@@ -1,0 +1,185 @@
+{
+  "name": "reused-turn-and-errors",
+  "description": "Covers Codex folding a follow-up prompt into an interrupted turn ID (un-retiring it), reconnect notice (`willRetry: true`), and deduplicated terminal turn failure.",
+  "engineOptions": {
+    "interactive": true,
+    "permissionMode": "fullAccess"
+  },
+  "steps": [
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Draft layout.",
+        "model": "gpt-6.1-sol"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "initialize",
+      "reply": { "userAgent": "codex-app-server/0.174.0-fixture" }
+    },
+    {
+      "action": "expect_notification",
+      "method": "initialized"
+    },
+    {
+      "action": "expect_request",
+      "method": "thread/start",
+      "reply": { "thread": { "id": "thread-0005" } }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "reply": { "turn": { "id": "turn-shared" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/started",
+      "params": { "threadId": "thread-0005", "turn": { "id": "turn-shared" } }
+    },
+    {
+      "action": "interrupt"
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/interrupt",
+      "paramsMatch": { "threadId": "thread-0005", "turnId": "turn-shared" },
+      "reply": {}
+    },
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Include pricing.",
+        "model": "gpt-6.1-sol",
+        "resume": "thread-0005"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "reply": { "turn": { "id": "turn-shared" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "error",
+      "params": {
+        "threadId": "thread-0005",
+        "turnId": "turn-shared",
+        "error": { "message": "Reconnecting... 1/5" },
+        "willRetry": true
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0005", "turnId": "turn-shared", "delta": "Pricing added." }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": { "threadId": "thread-0005", "turn": { "id": "turn-shared", "status": "completed" } }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-shared" }
+    },
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Trigger permission error.",
+        "model": "gpt-6.1-sol",
+        "resume": "thread-0005"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "reply": { "turn": { "id": "turn-fail-1" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "error",
+      "params": {
+        "threadId": "thread-0005",
+        "turnId": "turn-fail-1",
+        "error": { "message": "Permission denied" }
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": {
+        "threadId": "thread-0005",
+        "turn": {
+          "id": "turn-fail-1",
+          "status": "failed",
+          "error": { "message": "Permission denied" }
+        }
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-fail-1" }
+    }
+  ],
+  "expectedRequestOrder": [
+    "initialize",
+    "initialized",
+    "thread/start",
+    "turn/start",
+    "turn/interrupt",
+    "turn/start",
+    "turn/start"
+  ],
+  "expectedEvents": [
+    {
+      "type": "session",
+      "sessionId": "thread-0005",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "interrupted": true,
+      "agent": "codex"
+    },
+    {
+      "type": "session",
+      "sessionId": "thread-0005",
+      "agent": "codex"
+    },
+    {
+      "type": "notice",
+      "agent": "codex",
+      "text": "Reconnecting... 1/5"
+    },
+    {
+      "type": "delta",
+      "text": "Pricing added.",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-shared"
+    },
+    {
+      "type": "session",
+      "sessionId": "thread-0005",
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "Codex error: Permission denied",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-fail-1"
+    }
+  ]
+}

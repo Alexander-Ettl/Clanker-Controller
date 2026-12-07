@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/capabilities.schema.json",
+  "title": "Clanker Core Host Capability RPC Contract (v1)",
+  "description": "Generic named RPC `{method, params}` sent from Core -> Host (`kind: \"req\"`) and answered by Host -> Core (`kind: \"res\"`). v0.4 implements `agy_trajectory_read` so `clanker-core` needs zero SQLite/C dependencies. ACP host capability names (`fs/read_text_file`, `fs/write_text_file`, `terminal/*`) are reserved for v0.5 and return `METHOD_NOT_IMPLEMENTED` in v0.4.",
+  "x-implemented-methods": [
+    "agy_trajectory_read"
+  ],
+  "x-reserved-v05-methods": [
+    "fs/read_text_file",
+    "fs/write_text_file",
+    "terminal/create",
+    "terminal/output",
+    "terminal/wait_for_exit",
+    "terminal/kill",
+    "terminal/release"
+  ],
+  "oneOf": [
+    { "$ref": "#/$defs/AgyTrajectoryReadRequest" },
+    { "$ref": "#/$defs/ReservedAcpCapabilityRequest" },
+    { "$ref": "#/$defs/GenericCapabilityRequest" }
+  ],
+  "$defs": {
+    "AgyTrajectoryReadRequest": {
+      "type": "object",
+      "description": "Reads Antigravity (`agy`) local SQLite trajectory DB via Node's `agy-question.js` (`node:sqlite`).",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "const": "agy_trajectory_read" },
+        "params": {
+          "oneOf": [
+            { "$ref": "#/$defs/AgyQuestionParams" },
+            { "$ref": "#/$defs/AgyThoughtsParams" },
+            { "$ref": "#/$defs/AgyContextParams" },
+            { "$ref": "#/$defs/AgyCallUsageParams" },
+            { "$ref": "#/$defs/AgyLatestIdxParams" }
+          ]
+        }
+      }
+    },
+    "AgyQuestionParams": {
+      "type": "object",
+      "required": ["mode", "conversationId", "stepIndex"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "const": "question" },
+        "conversationId": { "type": "string", "minLength": 1 },
+        "stepIndex": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "AgyThoughtsParams": {
+      "type": "object",
+      "required": ["mode", "conversationId", "after", "before"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "const": "thoughts" },
+        "conversationId": { "type": "string", "minLength": 1 },
+        "after": { "type": "integer" },
+        "before": { "type": "integer" }
+      }
+    },
+    "AgyContextParams": {
+      "type": "object",
+      "required": ["mode", "conversationId"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "const": "context" },
+        "conversationId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "AgyCallUsageParams": {
+      "type": "object",
+      "required": ["mode", "conversationId"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "const": "call_usage" },
+        "conversationId": { "type": "string", "minLength": 1 },
+        "afterIdx": { "type": "integer", "default": -1 }
+      }
+    },
+    "AgyLatestIdxParams": {
+      "type": "object",
+      "required": ["mode", "conversationId"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "const": "latest_idx" },
+        "conversationId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "AgyTrajectoryReadResult": {
+      "description": "Mode-matched `res.result` returned by the Host for `agy_trajectory_read`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["found", "questions"],
+          "additionalProperties": false,
+          "properties": {
+            "found": {
+              "type": "boolean",
+              "description": "`false` when the step row has not landed in SQLite yet (triggers retry in Rust); `true` when decoded (even if `questions` is null for a non-question step)."
+            },
+            "questions": {
+              "anyOf": [
+                { "type": "null" },
+                { "type": "array", "items": { "type": "object" } }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["thoughts"],
+          "additionalProperties": false,
+          "properties": {
+            "thoughts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["idx", "text"],
+                "additionalProperties": false,
+                "properties": {
+                  "idx": { "type": "integer" },
+                  "text": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["context"],
+          "additionalProperties": false,
+          "properties": {
+            "context": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["tokens"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "tokens": { "type": "integer", "minimum": 0 },
+                    "limit": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["usage"],
+          "additionalProperties": false,
+          "properties": {
+            "usage": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "required": ["calls", "lastIdx", "fresh", "cachedInput", "output", "peakPrompt", "lastCall"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "calls": { "type": "integer", "minimum": 0 },
+                    "lastIdx": { "type": "integer" },
+                    "fresh": { "type": "integer", "minimum": 0 },
+                    "cachedInput": { "type": "integer", "minimum": 0 },
+                    "output": { "type": "integer", "minimum": 0 },
+                    "peakPrompt": { "type": "integer", "minimum": 0 },
+                    "lastCall": {
+                      "anyOf": [
+                        { "type": "null" },
+                        {
+                          "type": "object",
+                          "required": ["fresh", "cachedInput", "output"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "fresh": { "type": "integer", "minimum": 0 },
+                            "cachedInput": { "type": "integer", "minimum": 0 },
+                            "output": { "type": "integer", "minimum": 0 }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["idx"],
+          "additionalProperties": false,
+          "properties": {
+            "idx": { "type": "integer" }
+          }
+        }
+      ]
+    },
+    "ReservedAcpCapabilityRequest": {
+      "type": "object",
+      "description": "ACP v1 host-proxied filesystem and terminal RPC names reserved for v0.5. Not implemented in v0.4 (`ok: false`, `error.code: \"METHOD_NOT_IMPLEMENTED\"`).",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "fs/read_text_file",
+            "fs/write_text_file",
+            "terminal/create",
+            "terminal/output",
+            "terminal/wait_for_exit",
+            "terminal/kill",
+            "terminal/release"
+          ]
+        },
+        "params": { "type": "object" }
+      }
+    },
+    "GenericCapabilityRequest": {
+      "type": "object",
+      "description": "Extensible catch-all for future named Host Capabilities.",
+      "required": ["method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "enum": [
+              "agy_trajectory_read",
+              "fs/read_text_file",
+              "fs/write_text_file",
+              "terminal/create",
+              "terminal/output",
+              "terminal/wait_for_exit",
+              "terminal/kill",
+              "terminal/release"
+            ]
+          }
+        },
+        "params": { "type": "object" }
+      }
+    }
+  }
+}

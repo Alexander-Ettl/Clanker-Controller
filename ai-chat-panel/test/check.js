@@ -9,7 +9,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
-const files = ['extension.js', ...['lib', 'media', 'test'].flatMap((dir) => fs.readdirSync(path.join(root, dir)).filter((name) => /\.js$/.test(name)).map((name) => `${dir}/${name}`))];
+const dirs = ['lib', 'media', 'test', 'test/fake-cli', 'test/fake-cli/scripts'];
+const files = ['extension.js', ...dirs.flatMap((dir) => {
+  const full = path.join(root, dir);
+  if (!fs.existsSync(full)) return [];
+  return fs.readdirSync(full).filter((name) => /\.js$/.test(name)).map((name) => `${dir}/${name}`);
+})];
 
 let failed = 0;
 for (const file of files) {

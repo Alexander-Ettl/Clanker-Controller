@@ -1,0 +1,745 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/events.schema.json",
+  "title": "Clanker Core -> Host Events (v1, ACP-Ready Superset)",
+  "description": "Normalized events emitted by `StreamEngine` and `clanker-core`. Event `type` names match the frozen Node `StreamEngine` contract (`delta` for assistant text, `thought` for thinking/reasoning, `tool_start`/`tool_progress`/`tool_end`, etc.) while adding ACP v1 superset event variants (`plan`, `mode_change`, `available_commands`) and optional ACP fields on tools and approvals. Every variant permits additional forward-compatible properties (`additionalProperties: true`) so unknown optional fields round-trip without loss.",
+  "oneOf": [
+    { "$ref": "#/$defs/DeltaEvent" },
+    { "$ref": "#/$defs/ThoughtEvent" },
+    { "$ref": "#/$defs/UserMessageEvent" },
+    { "$ref": "#/$defs/ToolStartEvent" },
+    { "$ref": "#/$defs/ToolProgressEvent" },
+    { "$ref": "#/$defs/ToolEndEvent" },
+    { "$ref": "#/$defs/PlanEvent" },
+    { "$ref": "#/$defs/ModeChangeEvent" },
+    { "$ref": "#/$defs/AvailableCommandsEvent" },
+    { "$ref": "#/$defs/ApprovalRequiredEvent" },
+    { "$ref": "#/$defs/ApprovalCancelledEvent" },
+    { "$ref": "#/$defs/QuestionRequiredEvent" },
+    { "$ref": "#/$defs/SessionEvent" },
+    { "$ref": "#/$defs/UsageEvent" },
+    { "$ref": "#/$defs/TokenUsageEvent" },
+    { "$ref": "#/$defs/RateLimitsEvent" },
+    { "$ref": "#/$defs/ContextResetEvent" },
+    { "$ref": "#/$defs/NoticeEvent" },
+    { "$ref": "#/$defs/ProviderNoticeEvent" },
+    { "$ref": "#/$defs/UpstreamErrorEvent" },
+    { "$ref": "#/$defs/BinaryMissingEvent" },
+    { "$ref": "#/$defs/ReactionEvent" },
+    { "$ref": "#/$defs/SubagentStartEvent" },
+    { "$ref": "#/$defs/SubagentEvent" },
+    { "$ref": "#/$defs/SubagentEndEvent" },
+    { "$ref": "#/$defs/SubagentStatusEvent" },
+    { "$ref": "#/$defs/RemotePromptEvent" },
+    { "$ref": "#/$defs/RemoteStateEvent" },
+    { "$ref": "#/$defs/ApiKeySpendEvent" },
+    { "$ref": "#/$defs/ApiCapEvent" },
+    { "$ref": "#/$defs/UnrenderedEvent" },
+    { "$ref": "#/$defs/DiagnosticEvent" },
+    { "$ref": "#/$defs/TurnBasesEvent" },
+    { "$ref": "#/$defs/ErrorEvent" },
+    { "$ref": "#/$defs/TurnCompleteEvent" }
+  ],
+  "$defs": {
+    "ToolKind": {
+      "type": "string",
+      "enum": ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"]
+    },
+    "ToolStatus": {
+      "type": "string",
+      "enum": ["pending", "in_progress", "completed", "failed"]
+    },
+    "ToolLocation": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": true,
+      "properties": {
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ToolContentBlock": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "content"],
+          "additionalProperties": true,
+          "properties": {
+            "type": { "const": "content" },
+            "content": {
+              "type": "object",
+              "required": ["type"],
+              "additionalProperties": true,
+              "properties": {
+                "type": { "type": "string" },
+                "text": { "type": "string" },
+                "mimeType": { "type": "string" },
+                "data": { "type": "string" },
+                "uri": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "path", "newText"],
+          "additionalProperties": true,
+          "properties": {
+            "type": { "const": "diff" },
+            "path": { "type": "string" },
+            "oldText": { "type": ["string", "null"] },
+            "newText": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "terminalId"],
+          "additionalProperties": true,
+          "properties": {
+            "type": { "const": "terminal" },
+            "terminalId": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "ApprovalOptionKind": {
+      "type": "string",
+      "enum": ["allow_once", "allow_always", "reject_once", "reject_always"]
+    },
+    "ApprovalOption": {
+      "type": "object",
+      "required": ["optionId", "name", "kind"],
+      "additionalProperties": true,
+      "properties": {
+        "optionId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/ApprovalOptionKind" }
+      }
+    },
+    "PlanEntry": {
+      "type": "object",
+      "required": ["content", "status"],
+      "additionalProperties": true,
+      "properties": {
+        "content": { "type": "string" },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] }
+      }
+    },
+    "ModeInfo": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "description": { "type": "string" }
+      }
+    },
+    "AvailableCommand": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "input": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["hint"],
+              "additionalProperties": true,
+              "properties": {
+                "hint": { "type": "string" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "InlineImage": {
+      "type": "object",
+      "required": ["data"],
+      "additionalProperties": true,
+      "properties": {
+        "mime": { "type": "string" },
+        "mediaType": { "type": "string" },
+        "data": { "type": "string" }
+      }
+    },
+    "QuestionItem": {
+      "type": "object",
+      "required": ["question"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string" },
+        "header": { "type": "string" },
+        "question": { "type": "string" },
+        "multiSelect": { "type": "boolean" },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label"],
+            "additionalProperties": true,
+            "properties": {
+              "label": { "type": "string" },
+              "description": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "UsageDetail": {
+      "type": "object",
+      "required": ["fresh", "cachedInput", "cacheWrite", "output"],
+      "additionalProperties": true,
+      "properties": {
+        "fresh": { "type": "number", "minimum": 0 },
+        "cachedInput": { "type": "number", "minimum": 0 },
+        "cacheWrite": { "type": "number", "minimum": 0 },
+        "cacheWrite1h": { "type": "number", "minimum": 0 },
+        "output": { "type": "number", "minimum": 0 },
+        "peakPrompt": { "type": "number", "minimum": 0 }
+      }
+    },
+    "RateLimitWindow": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["used"],
+          "additionalProperties": true,
+          "properties": {
+            "used": { "type": "number", "minimum": 0 },
+            "resetsAt": { "type": ["number", "string", "null"] }
+          }
+        }
+      ]
+    },
+    "StopReason": {
+      "type": "string",
+      "enum": ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]
+    },
+    "DeltaEvent": {
+      "type": "object",
+      "description": "Assistant text output chunk (maps from existing providers and ACP `agent_message_chunk`).",
+      "required": ["type", "text"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "delta" },
+        "text": { "type": "string" },
+        "model": { "type": "string" },
+        "agent": { "type": "string" },
+        "agyQuotaError": { "type": "string" }
+      }
+    },
+    "ThoughtEvent": {
+      "type": "object",
+      "description": "Assistant thinking/reasoning chunk (maps from existing providers and ACP `agent_thought_chunk`).",
+      "required": ["type", "text"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "thought" },
+        "text": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "UserMessageEvent": {
+      "type": "object",
+      "description": "Replayed user message chunk (Claude `--replay-user-messages`, ACP `user_message_chunk` during `session/load`).",
+      "required": ["type", "text"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "user_message" },
+        "text": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "ToolStartEvent": {
+      "type": "object",
+      "description": "Tool invocation started (or one-shot completed edit/plan card when `done: true`). Superset of ACP `tool_call`.",
+      "required": ["type", "name"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "tool_start" },
+        "toolId": { "type": "string" },
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "command": { "type": "string" },
+        "file": { "type": "string" },
+        "diff": { "type": "string" },
+        "output": { "type": "string" },
+        "summary": { "type": "string" },
+        "done": { "type": "boolean" },
+        "update": { "type": "boolean" },
+        "imageGen": { "type": "boolean" },
+        "kind": { "$ref": "#/$defs/ToolKind" },
+        "status": { "$ref": "#/$defs/ToolStatus" },
+        "locations": { "type": "array", "items": { "$ref": "#/$defs/ToolLocation" } },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/ToolContentBlock" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "ToolProgressEvent": {
+      "type": "object",
+      "description": "Incremental output or mid-flight status/location/content update for a running tool call. Superset of non-terminal ACP `tool_call_update`.",
+      "required": ["type", "toolId"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "tool_progress" },
+        "toolId": { "type": "string" },
+        "title": { "type": "string" },
+        "output": { "type": "string" },
+        "append": { "type": "boolean" },
+        "sequence": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/ToolKind" },
+        "status": { "$ref": "#/$defs/ToolStatus" },
+        "locations": { "type": "array", "items": { "$ref": "#/$defs/ToolLocation" } },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/ToolContentBlock" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "ToolEndEvent": {
+      "type": "object",
+      "description": "Tool invocation completed or failed. Superset of terminal ACP `tool_call_update`.",
+      "required": ["type"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "tool_end" },
+        "toolId": { "type": "string" },
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "command": { "type": "string" },
+        "output": { "type": "string" },
+        "error": { "type": "boolean" },
+        "exitCode": { "type": "integer" },
+        "diff": { "type": "string" },
+        "file": { "type": "string" },
+        "generatedImage": { "type": "string" },
+        "imageGen": { "type": "boolean" },
+        "images": { "type": "array", "items": { "$ref": "#/$defs/InlineImage" } },
+        "kind": { "$ref": "#/$defs/ToolKind" },
+        "status": { "$ref": "#/$defs/ToolStatus" },
+        "locations": { "type": "array", "items": { "$ref": "#/$defs/ToolLocation" } },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/ToolContentBlock" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "PlanEvent": {
+      "type": "object",
+      "description": "ACP-ready structured execution plan update (maps from ACP `session/update` variant `plan`).",
+      "required": ["type", "entries"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "plan" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/PlanEntry" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "ModeChangeEvent": {
+      "type": "object",
+      "description": "ACP-ready session mode transition (maps from ACP `current_mode_update` or `session/new` initial modes).",
+      "required": ["type", "modeId"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "mode_change" },
+        "modeId": { "type": "string", "minLength": 1 },
+        "availableModes": { "type": "array", "items": { "$ref": "#/$defs/ModeInfo" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "AvailableCommandsEvent": {
+      "type": "object",
+      "description": "ACP-ready slash-command advertisement (maps from ACP `available_commands_update`).",
+      "required": ["type", "commands"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "available_commands" },
+        "commands": { "type": "array", "items": { "$ref": "#/$defs/AvailableCommand" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "ApprovalRequiredEvent": {
+      "type": "object",
+      "description": "Interactive permission prompt awaiting `respond_approval`. Carries optional ACP-compatible `options` list.",
+      "required": ["type", "actionId"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "approval_required" },
+        "actionId": { "type": "string", "minLength": 1 },
+        "tool": { "type": "string" },
+        "toolId": { "type": "string" },
+        "description": { "type": "string" },
+        "command": { "type": "string" },
+        "file": { "type": "string" },
+        "preview": { "type": "string" },
+        "canAlwaysAllow": { "type": "boolean" },
+        "kind": { "$ref": "#/$defs/ToolKind" },
+        "locations": { "type": "array", "items": { "$ref": "#/$defs/ToolLocation" } },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/ApprovalOption" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "ApprovalCancelledEvent": {
+      "type": "object",
+      "required": ["type", "actionId"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "approval_cancelled" },
+        "actionId": { "type": "string", "minLength": 1 },
+        "agent": { "type": "string" }
+      }
+    },
+    "QuestionRequiredEvent": {
+      "type": "object",
+      "required": ["type", "actionId", "questions"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "question_required" },
+        "actionId": { "type": "string", "minLength": 1 },
+        "questions": { "type": "array", "items": { "$ref": "#/$defs/QuestionItem" } },
+        "deferred": { "type": "boolean" },
+        "agent": { "type": "string" }
+      }
+    },
+    "SessionEvent": {
+      "type": "object",
+      "required": ["type", "sessionId"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "session" },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "agent": { "type": "string" },
+        "slashCommands": { "type": "array", "items": { "type": "string" } },
+        "claudeExtensions": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "plugins": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "status"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "status": { "type": "string" }
+                }
+              }
+            },
+            "mcps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "status"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "status": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "UsageEvent": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "usage" },
+        "agent": { "type": "string" },
+        "contextTokens": { "type": "number", "minimum": 0 },
+        "contextWindow": { "type": "number", "minimum": 0 },
+        "contextGrowth": { "type": "number", "minimum": 0 }
+      }
+    },
+    "TokenUsageEvent": {
+      "type": "object",
+      "required": ["type", "inputTokens", "outputTokens", "totalTokens"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "token_usage" },
+        "agent": { "type": "string" },
+        "inputTokens": { "type": "number", "minimum": 0 },
+        "outputTokens": { "type": "number", "minimum": 0 },
+        "totalTokens": { "type": "number", "minimum": 0 }
+      }
+    },
+    "RateLimitsEvent": {
+      "type": "object",
+      "required": ["type", "windows"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "rate_limits" },
+        "agent": { "type": "string" },
+        "windows": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "fiveHour": { "$ref": "#/$defs/RateLimitWindow" },
+            "sevenDay": { "$ref": "#/$defs/RateLimitWindow" }
+          }
+        }
+      }
+    },
+    "ContextResetEvent": {
+      "type": "object",
+      "required": ["type", "kind"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "context_reset" },
+        "kind": { "type": "string", "enum": ["native", "resume"] },
+        "agent": { "type": "string" },
+        "trigger": { "type": "string" },
+        "preTokens": { "type": "number", "minimum": 0 }
+      }
+    },
+    "NoticeEvent": {
+      "type": "object",
+      "required": ["type", "text"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "notice" },
+        "text": { "type": "string" },
+        "kind": { "type": "string" },
+        "detail": { "type": "number" },
+        "agent": { "type": "string" }
+      }
+    },
+    "ProviderNoticeEvent": {
+      "type": "object",
+      "required": ["type", "text"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "provider_notice" },
+        "text": { "type": "string" },
+        "kind": { "type": "string" },
+        "detail": { "type": "number" },
+        "warning": { "type": "boolean" },
+        "url": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "UpstreamErrorEvent": {
+      "type": "object",
+      "required": ["type", "detail"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "upstream_error" },
+        "detail": { "type": "string" },
+        "kind": { "type": "string" },
+        "account": { "type": ["string", "null"] },
+        "url": { "type": ["string", "null"] },
+        "agent": { "type": "string" }
+      }
+    },
+    "BinaryMissingEvent": {
+      "type": "object",
+      "required": ["type", "agent", "checked"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "binary_missing" },
+        "agent": { "type": "string" },
+        "checked": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ReactionEvent": {
+      "type": "object",
+      "required": ["type", "emoji"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "reaction" },
+        "toolId": { "type": "string" },
+        "emoji": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "SubagentStartEvent": {
+      "type": "object",
+      "required": ["type", "id"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "subagent_start" },
+        "id": { "type": "string" },
+        "description": { "type": "string" },
+        "subagentType": { "type": "string" },
+        "prompt": { "type": "string" },
+        "background": { "type": "boolean" },
+        "model": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "SubagentEvent": {
+      "type": "object",
+      "required": ["type", "id", "event"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "subagent_event" },
+        "id": { "type": "string" },
+        "event": { "type": "object" },
+        "model": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "SubagentEndEvent": {
+      "type": "object",
+      "required": ["type", "id"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "subagent_end" },
+        "id": { "type": "string" },
+        "output": { "type": "string" },
+        "error": { "type": "boolean" },
+        "launched": { "type": "boolean" },
+        "model": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "SubagentStatusEvent": {
+      "type": "object",
+      "required": ["type", "id", "status"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "subagent_status" },
+        "id": { "type": "string" },
+        "status": { "type": "string" },
+        "summary": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "RemotePromptEvent": {
+      "type": "object",
+      "required": ["type", "text"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "remote_prompt" },
+        "text": { "type": "string" },
+        "background": { "type": "boolean" },
+        "agent": { "type": "string" }
+      }
+    },
+    "RemoteStateEvent": {
+      "type": "object",
+      "required": ["type", "state"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "remote_state" },
+        "state": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "ApiKeySpendEvent": {
+      "type": "object",
+      "required": ["type", "keyId", "usd"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "api_key_spend" },
+        "keyId": { "type": "string" },
+        "label": { "type": "string" },
+        "usd": { "type": "number", "minimum": 0 },
+        "estimated": { "type": "boolean" },
+        "agent": { "type": "string" }
+      }
+    },
+    "ApiCapEvent": {
+      "type": "object",
+      "required": ["type", "reason"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "api_cap" },
+        "reason": { "type": "string", "enum": ["start", "midTurn"] },
+        "text": { "type": "string" },
+        "keyId": { "type": "string" },
+        "label": { "type": "string" },
+        "hint": { "type": "string" },
+        "turnUsd": { "type": "number" },
+        "spentUsd": { "type": "number" },
+        "capUsd": { "type": "number" },
+        "period": { "type": "string" },
+        "resetsAt": { "type": ["string", "null"] },
+        "autoSwitch": { "type": "boolean" },
+        "nextKey": { "type": ["object", "null"] },
+        "agent": { "type": "string" }
+      }
+    },
+    "UnrenderedEvent": {
+      "type": "object",
+      "required": ["type", "kind", "signature", "keys"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "unrendered" },
+        "kind": { "type": "string" },
+        "signature": { "type": "string" },
+        "keys": { "type": "array", "items": { "type": "string" } },
+        "agent": { "type": "string" }
+      }
+    },
+    "DiagnosticEvent": {
+      "type": "object",
+      "description": "Isolated stderr / parser diagnostic line routed to `StreamEngine`'s `diagnostic` event channel.",
+      "required": ["type", "text", "timestamp"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "diagnostic" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "agent": { "type": "string" }
+      }
+    },
+    "TurnBasesEvent": {
+      "type": "object",
+      "description": "Git repo snapshots taken at turn start so Node `ChatRun` can power Turn Undo without computing git snapshots twice.",
+      "required": ["type", "bases", "startedAt"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "turn_bases" },
+        "bases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["root", "ref"],
+            "properties": {
+              "root": { "type": "string" },
+              "ref": { "type": "string" }
+            }
+          }
+        },
+        "startedAt": { "type": "integer", "minimum": 0 },
+        "agent": { "type": "string" }
+      }
+    },
+    "ErrorEvent": {
+      "type": "object",
+      "description": "Core/protocol/driver error event (e.g. spawn failure or fatal protocol error).",
+      "required": ["type", "message"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "fatal": { "type": "boolean" },
+        "agent": { "type": "string" }
+      }
+    },
+    "TurnCompleteEvent": {
+      "type": "object",
+      "description": "Terminal event for a turn. Optional `stopReason` carries ACP `session/prompt` completion reasons.",
+      "required": ["type"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "const": "turn_complete" },
+        "agent": { "type": "string" },
+        "interrupted": { "type": "boolean" },
+        "capStop": { "type": "boolean" },
+        "capBlocked": { "type": "boolean" },
+        "costUsd": { "type": "number", "minimum": 0 },
+        "totalTokens": { "type": "number", "minimum": 0 },
+        "usage": { "$ref": "#/$defs/UsageDetail" },
+        "codexTurnId": { "type": "string" },
+        "stopReason": { "$ref": "#/$defs/StopReason" }
+      }
+    }
+  }
+}

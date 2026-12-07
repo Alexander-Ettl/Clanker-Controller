@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clanker-controller.local/schemas/v1/handshake.schema.json",
+  "title": "Clanker Core --version Handshake (v1)",
+  "description": "JSON object printed to stdout by `clanker-core --version` so the Node host verifies binary compatibility and negotiates providers and host capabilities without hard-coding.",
+  "type": "object",
+  "required": ["name", "version", "protocolVersion", "providers", "capabilities"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "const": "clanker-core" },
+    "version": { "type": "string", "minLength": 1 },
+    "protocolVersion": { "const": 1 },
+    "providers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Provider driver IDs compiled into this binary (v0.4: `claude`, `codex`, `copilot`, `gemini`)."
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["hostRpc", "reservedHostRpc", "acpEvents", "acpClient"],
+      "additionalProperties": true,
+      "properties": {
+        "hostRpc": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Host Capability RPC methods this binary may invoke (v0.4: `[\"agy_trajectory_read\"]`)."
+        },
+        "reservedHostRpc": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Reserved Host Capability names declared for v0.5 (`fs/*`, `terminal/*`)."
+        },
+        "acpEvents": {
+          "type": "boolean",
+          "description": "True when the protocol event types support the ACP v1 superset (`plan`, `mode_change`, `available_commands`, tool metadata, approval options)."
+        },
+        "acpClient": {
+          "type": "boolean",
+          "description": "False in v0.4 (ACP client ships in v0.5)."
+        }
+      }
+    }
+  }
+}

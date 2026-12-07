@@ -1,6 +1,7 @@
 // Type-checks the files that start with `// @ts-check` (TS-01 pilot). TypeScript is installed outside the synced folder:
 //   npm.cmd install --prefix C:\Dev\tools\ts typescript@5 @types/node@22 @types/vscode@1.85   (Linux: npm install --prefix ~/dev/tools/ts ...)
-// Set TS_TOOLS to use another location. Prints a hint and exits 0 when it is not installed, so a fresh checkout still passes `check`.
+// Set TS_TOOLS to use another location. Prints a hint and exits 0 when not installed locally,
+// but fails loudly (exit 1) when running in CI or when TS_TOOLS is explicitly set.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,8 +12,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tools = process.env.TS_TOOLS || path.join(process.platform === 'win32' ? 'C:/Dev' : path.join(os.homedir(), 'dev'), 'tools', 'ts');
 const tsc = path.join(tools, 'node_modules', 'typescript', 'bin', 'tsc');
 if (!fs.existsSync(tsc)) {
-  console.log(`typecheck skipped: TypeScript is not installed at ${tools} (see the header of scripts/typecheck.mjs).`);
-  process.exit(0);
+  const strict = Boolean(process.env.CI || process.env.TS_TOOLS);
+  const msg = `typecheck ${strict ? 'failed' : 'skipped'}: TypeScript is not installed at ${tools} (see the header of scripts/typecheck.mjs).`;
+  console[strict ? 'error' : 'log'](msg);
+  process.exit(strict ? 1 : 0);
 }
 const run = spawnSync(process.execPath, [tsc, '-p', path.join(root, 'tsconfig.json'), '--typeRoots', path.join(tools, 'node_modules', '@types')], { cwd: root, stdio: 'inherit' });
 process.exit(run.status ?? 1);

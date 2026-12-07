@@ -1,0 +1,149 @@
+{
+  "name": "interrupt-barrier",
+  "description": "Verifies that interrupting an active turn creates an interrupt barrier: a follow-up turn started immediately does not send turn/start until turn/interrupt resolves.",
+  "engineOptions": {
+    "interactive": true,
+    "permissionMode": "fullAccess"
+  },
+  "steps": [
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Start long analysis.",
+        "model": "gpt-6.1-sol"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "initialize",
+      "reply": { "userAgent": "codex-app-server/0.174.0-fixture" }
+    },
+    {
+      "action": "expect_notification",
+      "method": "initialized"
+    },
+    {
+      "action": "expect_request",
+      "method": "thread/start",
+      "reply": { "thread": { "id": "thread-0003" } }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "reply": { "turn": { "id": "turn-barrier-1" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/started",
+      "params": { "threadId": "thread-0003", "turn": { "id": "turn-barrier-1" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0003", "turnId": "turn-barrier-1", "delta": "Starting..." }
+    },
+    {
+      "action": "wait_event",
+      "type": "delta",
+      "match": { "text": "Starting..." }
+    },
+    {
+      "action": "interrupt"
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/interrupt",
+      "paramsMatch": {
+        "threadId": "thread-0003",
+        "turnId": "turn-barrier-1"
+      },
+      "holdAs": "interrupt_req"
+    },
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Switch direction.",
+        "model": "gpt-6.1-sol",
+        "resume": "thread-0003"
+      }
+    },
+    {
+      "action": "assert_no_request",
+      "method": "turn/start"
+    },
+    {
+      "action": "reply_held",
+      "key": "interrupt_req",
+      "reply": {}
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "paramsMatch": {
+        "threadId": "thread-0003",
+        "input": [{ "type": "text", "text": "Switch direction." }]
+      },
+      "reply": { "turn": { "id": "turn-barrier-2" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0003", "turnId": "turn-barrier-2", "delta": "Switched cleanly." }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": {
+        "threadId": "thread-0003",
+        "turn": { "id": "turn-barrier-2", "status": "completed" }
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-barrier-2" }
+    }
+  ],
+  "expectedRequestOrder": [
+    "initialize",
+    "initialized",
+    "thread/start",
+    "turn/start",
+    "turn/interrupt",
+    "turn/start"
+  ],
+  "expectedEvents": [
+    {
+      "type": "session",
+      "sessionId": "thread-0003",
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "Starting...",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "interrupted": true,
+      "agent": "codex"
+    },
+    {
+      "type": "session",
+      "sessionId": "thread-0003",
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "Switched cleanly.",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-barrier-2"
+    }
+  ]
+}

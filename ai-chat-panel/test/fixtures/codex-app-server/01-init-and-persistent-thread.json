@@ -1,0 +1,265 @@
+{
+  "name": "init-and-persistent-thread",
+  "description": "Initializes Codex App Server once, runs turn 1 with reasoning, command execution output delta, token usage, and reuses the persistent thread on turn 2 without re-initializing or calling thread/start again.",
+  "engineOptions": {
+    "interactive": true,
+    "permissionMode": "fullAccess"
+  },
+  "steps": [
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Run the unit tests.",
+        "model": "gpt-6.1-sol",
+        "effort": "high"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "initialize",
+      "paramsMatch": {
+        "clientInfo": { "name": "clanker-controller" },
+        "capabilities": { "experimentalApi": true }
+      },
+      "reply": { "userAgent": "codex-app-server/0.174.0-fixture" }
+    },
+    {
+      "action": "expect_notification",
+      "method": "initialized"
+    },
+    {
+      "action": "expect_request",
+      "method": "thread/start",
+      "paramsMatch": {
+        "model": "gpt-6.1-sol",
+        "sandbox": "danger-full-access",
+        "approvalPolicy": "never"
+      },
+      "reply": { "thread": { "id": "thread-0001" } }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "paramsMatch": {
+        "threadId": "thread-0001",
+        "model": "gpt-6.1-sol",
+        "effort": "high",
+        "input": [{ "type": "text", "text": "Run the unit tests." }]
+      },
+      "reply": { "turn": { "id": "turn-0001" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/started",
+      "params": { "threadId": "thread-0001", "turn": { "id": "turn-0001" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/reasoning/summaryTextDelta",
+      "params": { "threadId": "thread-0001", "turnId": "turn-0001", "delta": "Running test suite." }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/started",
+      "params": {
+        "threadId": "thread-0001",
+        "turnId": "turn-0001",
+        "item": { "type": "commandExecution", "id": "cmd-1", "command": "npm test" }
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/commandExecution/outputDelta",
+      "params": {
+        "threadId": "thread-0001",
+        "turnId": "turn-0001",
+        "itemId": "cmd-1",
+        "delta": "PASS 1/1\n"
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/completed",
+      "params": {
+        "threadId": "thread-0001",
+        "turnId": "turn-0001",
+        "item": {
+          "type": "commandExecution",
+          "id": "cmd-1",
+          "command": "npm test",
+          "aggregatedOutput": "PASS 1/1\n",
+          "exitCode": 0
+        }
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0001", "turnId": "turn-0001", "delta": "All tests passed." }
+    },
+    {
+      "action": "server_notify",
+      "method": "thread/tokenUsage/updated",
+      "params": {
+        "threadId": "thread-0001",
+        "turnId": "turn-0001",
+        "tokenUsage": {
+          "modelContextWindow": 200000,
+          "total": {
+            "inputTokens": 1200,
+            "cachedInputTokens": 400,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 80,
+            "totalTokens": 1280
+          },
+          "last": {
+            "inputTokens": 1200,
+            "cachedInputTokens": 400,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 80,
+            "totalTokens": 1280
+          }
+        }
+      }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": {
+        "threadId": "thread-0001",
+        "turn": { "id": "turn-0001", "status": "completed" }
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-0001" }
+    },
+    {
+      "action": "start_turn",
+      "turn": {
+        "prompt": "Summarize the result.",
+        "model": "gpt-6.1-sol",
+        "resume": "thread-0001"
+      }
+    },
+    {
+      "action": "expect_request",
+      "method": "turn/start",
+      "paramsMatch": {
+        "threadId": "thread-0001",
+        "input": [{ "type": "text", "text": "Summarize the result." }]
+      },
+      "reply": { "turn": { "id": "turn-0002" } }
+    },
+    {
+      "action": "server_notify",
+      "method": "item/agentMessage/delta",
+      "params": { "threadId": "thread-0001", "turnId": "turn-0002", "delta": "One test passed." }
+    },
+    {
+      "action": "server_notify",
+      "method": "turn/completed",
+      "params": {
+        "threadId": "thread-0001",
+        "turn": { "id": "turn-0002", "status": "completed" }
+      }
+    },
+    {
+      "action": "wait_event",
+      "type": "turn_complete",
+      "match": { "codexTurnId": "turn-0002" }
+    }
+  ],
+  "expectedRequestOrder": [
+    "initialize",
+    "initialized",
+    "thread/start",
+    "turn/start",
+    "turn/start"
+  ],
+  "expectedEvents": [
+    {
+      "type": "session",
+      "sessionId": "thread-0001",
+      "agent": "codex"
+    },
+    {
+      "type": "thought",
+      "text": "Running test suite.",
+      "agent": "codex"
+    },
+    {
+      "type": "tool_start",
+      "toolId": "cmd-1",
+      "name": "bash",
+      "command": "npm test",
+      "file": "",
+      "agent": "codex"
+    },
+    {
+      "type": "tool_progress",
+      "toolId": "cmd-1",
+      "output": "PASS 1/1\n",
+      "append": true,
+      "agent": "codex"
+    },
+    {
+      "type": "tool_end",
+      "toolId": "cmd-1",
+      "output": "PASS 1/1\n",
+      "error": false,
+      "exitCode": 0,
+      "diff": "",
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "All tests passed.",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "usage",
+      "agent": "codex",
+      "contextTokens": 1280,
+      "contextWindow": 200000
+    },
+    {
+      "type": "token_usage",
+      "agent": "codex",
+      "inputTokens": 1200,
+      "outputTokens": 80,
+      "totalTokens": 1280
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-0001",
+      "totalTokens": 1280,
+      "usage": {
+        "fresh": 800,
+        "cachedInput": 400,
+        "cacheWrite": 0,
+        "output": 80,
+        "peakPrompt": 1200
+      }
+    },
+    {
+      "type": "session",
+      "sessionId": "thread-0001",
+      "agent": "codex"
+    },
+    {
+      "type": "delta",
+      "text": "One test passed.",
+      "model": "codex",
+      "agent": "codex"
+    },
+    {
+      "type": "turn_complete",
+      "agent": "codex",
+      "codexTurnId": "turn-0002"
+    }
+  ]
+}
