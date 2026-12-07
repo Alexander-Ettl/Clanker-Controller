@@ -72,6 +72,8 @@ const ROUTING_LINKS = {
 const COMPLIANCE_SETTINGS = { scout: 'complianceScout', redact: 'complianceRedact' };
 const { execFile, spawn } = require('node:child_process');
 const { StreamEngine } = require('./lib/stream-engine.js');
+const { RustStreamEngine, isRustCoreEnabled, isRealStreamEngine } = require('./lib/rust-engine.js');
+const makeStreamEngine = (opts) => (isRealStreamEngine(StreamEngine) && isRustCoreEnabled(() => vscode.workspace.getConfiguration('aiChatPanel').get('experimentalRustCore', false)) ? new RustStreamEngine(opts) : new StreamEngine(opts));
 const { OomGuard } = require('./lib/oom-guard.js');
 const { locate, refresh: refreshBinaries, resolveShim, terminalCommand } = require('./lib/binary-locator.js');
 const { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');
@@ -327,7 +329,7 @@ class SchedulerWatchdog {
     this.onQueueWait = onQueueWait;
     this.chatStore = chatStore || null; this.onHistoryChange = onHistoryChange || (() => {});
     this.timer = null; this.running = false; this.activeTaskId = null; this.activeAgent = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null; this.activeThought = null;
-    this.engine = new StreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'fullAccess' });
+    this.engine = makeStreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'fullAccess' });
     this.engine.on('event', (event) => void this.handleEvent(event));
   }
   enabledAgents() { return providers.ids().filter((agent) => this.isAgentEnabled(agent)); }
@@ -478,7 +480,7 @@ class SchedulerWatchdog {
     this.activeTaskId = task.id; this.activeAgent = agent; this.output = ''; this.failed = ''; this.engine.models = this.getModels();
     if (context) {
       this.engine.dispose(); // Native server sessions must not carry over between project directories.
-      this.engine = new StreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
+      this.engine = makeStreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
       this.engine.on('event', event => void this.handleEvent(event));
     }
     this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'fullAccess';
@@ -1099,7 +1101,7 @@ class ChatRun {
     this.subagentLogBytes = 0;
     this.previewTracker = createPreviewTracker();
     this.cadLiveTracker = createCadLiveTracker();
-    this.streamEngine = new StreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null });
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     // The chat's API value so far (api-cost.js). Chats saved before it was kept, or before the last pricing fix, get theirs rebuilt from their replies.
     if (!Number.isFinite(this.chat.apiCostUsd) || this.chat.apiCostV !== LEDGER_VERSION) {

@@ -136,4 +136,9 @@ pub trait ProviderDriver: Send {
 
     /// Called when the underlying child process exits.
     fn finish(&mut self, status: DriverFinish) -> Vec<DriverAction>;
+
+    /// Periodic housekeeping hook (e.g. polling subagent transcripts). Default no-op.
+    fn poll(&mut self) -> Vec<DriverAction> {
+        Vec::new()
+    }
 }

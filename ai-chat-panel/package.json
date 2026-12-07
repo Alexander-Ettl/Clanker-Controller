@@ -694,6 +694,11 @@
                     "type": "string",
                     "default": "",
                     "markdownDescription": "Optional override for Clanker Controller's shared system prompt. Empty uses the built-in default."
+                },
+                "aiChatPanel.experimentalRustCore": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Experimental (v0.4 preview): run the CLI streaming engine through the native Rust `clanker-core` sidecar instead of Node. Falls back to Node when no matching binary is bundled."
                 }
             }
         }

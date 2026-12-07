@@ -388,6 +388,66 @@ enum PendingCapability {
     Context,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WarmKey {
+    account_id: String,
+    model: String,
+    effort: Option<String>,
+    permission_mode: PermissionMode,
+    cwd: PathBuf,
+    add_dirs: BTreeSet<String>,
+}
+
+impl WarmKey {
+    fn from_cmd(cmd: &StartTurnCommand) -> Self {
+        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let model = cmd.model.as_deref().unwrap_or("").trim().to_owned();
+        let effort = agy_effort_flag(cmd.model.as_deref(), cmd.effort.as_deref());
+        let permission_mode = effective_permission_mode(cmd.permission_mode);
+        let cwd = resolve_lexical(&base, Path::new(&cmd.cwd));
+        let dirs = agy_add_dirs(
+            &cmd.cwd,
+            cmd.attachments_dir.as_deref(),
+            &cmd.knowledge_dirs,
+            &cmd.attachments,
+        );
+        let add_dirs = dirs
+            .iter()
+            .map(|d| dir_dedup_key(&resolve_lexical(&base, Path::new(d))))
+            .collect();
+        Self {
+            account_id: cmd.account_id.clone().unwrap_or_default(),
+            model,
+            effort,
+            permission_mode,
+            cwd,
+            add_dirs,
+        }
+    }
+
+    fn can_reuse(
+        &self,
+        next: &Self,
+        current_conv: Option<&str>,
+        requested_resume: Option<&str>,
+    ) -> bool {
+        if self.account_id != next.account_id
+            || self.model != next.model
+            || self.effort != next.effort
+            || self.permission_mode != next.permission_mode
+            || self.cwd != next.cwd
+        {
+            return false;
+        }
+        if let Some(resume) = requested_resume.filter(|s| !s.is_empty()) {
+            if current_conv != Some(resume) {
+                return false;
+            }
+        }
+        next.add_dirs.is_subset(&self.add_dirs)
+    }
+}
+
 /// Stateful `ProviderDriver` for Gemini / Antigravity (`agy`).
 #[derive(Debug)]
 pub struct GeminiDriver {
@@ -427,6 +487,8 @@ pub struct GeminiDriver {
     sign_in_diagnostic: String,
     resume_retry: Option<Box<DriverTurnRequest>>,
     active_request: Option<Box<DriverTurnRequest>>,
+    warm_alive: bool,
+    warm_config: Option<WarmKey>,
 }
 
 /// Unit-style constant constructor preserving `Box::new(GeminiDriver)` ergonomics alongside
@@ -479,6 +541,8 @@ impl GeminiDriver {
             sign_in_diagnostic: String::new(),
             resume_retry: None,
             active_request: None,
+            warm_alive: false,
+            warm_config: None,
         }
     }
 
@@ -1241,6 +1305,8 @@ impl GeminiDriver {
         )));
         // Retire warm process and terminate the turn so the user's answer becomes the next turn.
         self.keep_stdin_open = false;
+        self.warm_alive = false;
+        self.warm_config = None;
         self.buffered_stdout.clear();
         self.finish_result_turn("", false, None, None, actions);
         actions.push(DriverAction::KillChild);
@@ -1364,11 +1430,16 @@ impl GeminiDriver {
         if self.keep_stdin_open {
             if errored {
                 self.keep_stdin_open = false;
+                self.warm_alive = false;
+                self.warm_config = None;
                 actions.push(DriverAction::CloseStdin);
-            } else if self.agy_idle_ms > 0 {
-                actions.push(DriverAction::ArmIdleWarm {
-                    idle_ms: self.agy_idle_ms,
-                });
+            } else {
+                self.warm_alive = true;
+                if self.agy_idle_ms > 0 {
+                    actions.push(DriverAction::ArmIdleWarm {
+                        idle_ms: self.agy_idle_ms,
+                    });
+                }
             }
         }
     }
@@ -1376,6 +1447,8 @@ impl GeminiDriver {
     fn handle_transient_upstream(&mut self, detail: &str, actions: &mut Vec<DriverAction>) {
         self.active = false;
         self.keep_stdin_open = false;
+        self.warm_alive = false;
+        self.warm_config = None;
         actions.push(DriverAction::KillChild);
 
         if let Some(req) = self.active_request.take() {
@@ -1421,8 +1494,38 @@ impl ProviderDriver for GeminiDriver {
 
     fn start_turn(&mut self, req: &DriverTurnRequest) -> Result<Vec<DriverAction>, DriverError> {
         let spec = command_for(&req.cmd)?;
+        let next_key = WarmKey::from_cmd(&req.cmd);
+        let allow_warm = req.cmd.keep_agy_warm.unwrap_or(true)
+            && !req.cmd.compact.unwrap_or(false)
+            && !req.cmd.auto_compact.unwrap_or(false);
+
+        if allow_warm
+            && self.warm_alive
+            && self.warm_config.as_ref().is_some_and(|w| {
+                w.can_reuse(
+                    &next_key,
+                    self.conversation_id.as_deref(),
+                    req.cmd.resume.as_deref(),
+                )
+            })
+        {
+            self.reset_for_turn(req, spec.keep_stdin_open);
+            return Ok(vec![DriverAction::WriteStdin(spec.input)]);
+        }
+
+        let was_warm = self.warm_alive;
+        self.warm_alive = false;
+        self.warm_config = if spec.keep_stdin_open {
+            Some(next_key)
+        } else {
+            None
+        };
         self.reset_for_turn(req, spec.keep_stdin_open);
-        Ok(vec![DriverAction::Spawn(spec)])
+        if was_warm {
+            Ok(vec![DriverAction::KillChild, DriverAction::Spawn(spec)])
+        } else {
+            Ok(vec![DriverAction::Spawn(spec)])
+        }
     }
 
     fn feed_stdout(&mut self, line: &str) -> Vec<DriverAction> {
@@ -1606,6 +1709,8 @@ impl ProviderDriver for GeminiDriver {
         let mut actions = Vec::new();
         self.active = false;
         self.keep_stdin_open = false;
+        self.warm_alive = false;
+        self.warm_config = None;
         self.pending_question_cap_id = None;
         self.buffered_stdout.clear();
         for ev in self.subagents.end_all("stopped", SystemTime::now()) {
@@ -1625,6 +1730,8 @@ impl ProviderDriver for GeminiDriver {
     fn finish(&mut self, status: DriverFinish) -> Vec<DriverAction> {
         let mut actions = Vec::new();
         self.active = false;
+        self.warm_alive = false;
+        self.warm_config = None;
         self.pending_question_cap_id = None;
 
         // Drain any remaining buffered lines if the process exited while waiting.
@@ -1669,6 +1776,13 @@ impl ProviderDriver for GeminiDriver {
         }
 
         actions
+    }
+
+    fn poll(&mut self) -> Vec<DriverAction> {
+        self.poll_subagents()
+            .into_iter()
+            .map(DriverAction::Emit)
+            .collect()
     }
 }
 

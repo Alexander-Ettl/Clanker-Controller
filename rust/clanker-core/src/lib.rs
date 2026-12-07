@@ -1,13 +1,16 @@
-//! `clanker-core` sidecar library: Codex `app-server` driver and cross-platform
-//! process/kill-tree/warm-`agy` supervision (implemented in Phase 2 · W2 & W3,
-//! wired into `main.rs` multiplexer in Phase 3).
+//! `clanker-core` sidecar library: provider-neutral stdio NDJSON multiplexer,
+//! Codex `app-server` driver, and cross-platform process/kill-tree/warm-`agy` supervision.
 
 pub mod codex_server;
+pub mod drivers;
+pub mod multiplexer;
 pub mod process;
 
 pub use clanker_stream::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver,
 };
+pub use drivers::DriverRegistry;
+pub use multiplexer::Multiplexer;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
