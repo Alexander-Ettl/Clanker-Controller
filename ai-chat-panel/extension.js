@@ -2684,18 +2684,28 @@ class ChatRun {
       const replyIndex = reply ? this.chat.messages.indexOf(reply) : -1;
       const replyUser = replyIndex > 0 && this.chat.messages[replyIndex - 1]?.role === 'user' ? this.chat.messages[replyIndex - 1] : null;
       const spillSource = replyUser?.scheduled ? 'scheduled' : replyUser?.queued ? 'queued' : this.autoTurn(reply) ? 'auto' : 'manual';
-      const canSpillToApi = Boolean(!event.interrupted && reply && !reply.compact && limitNotice && reply.agent === 'gemini' && !paidKey
+      // If an API-key turn itself hit an upstream Google 429 / project spending cap, cool that key down so the next key can take over.
+      const apiKeyExhausted = Boolean(!event.interrupted && reply && !reply.compact && limitNotice && reply.agent === 'gemini' && paidKey?.keyId && apiPool);
+      if (apiKeyExhausted) void apiPool.markExhausted?.(paidKey.keyId, { reason: limitNotice });
+      const canSpillToApi = Boolean(!event.interrupted && reply && !reply.compact && limitNotice && reply.agent === 'gemini'
         && apiPool?.autoSwitch && apiPool.hasAvailableBudget(limitModel?.model || limitModel?.id, { source: spillSource }));
-      const spillKey = canSpillToApi ? apiPool.pick() : null;
+      const spillKey = canSpillToApi ? apiPool.pick({ excludeId: paidKey?.keyId || null }) : null;
       if (spillKey) {
         spilledToApi = true;
-        void this.recordLimit(reply.agent, limitModel, limitNotice);
+        if (!paidKey) void this.recordLimit(reply.agent, limitModel, limitNotice);
         const unrun = this.unrunPrompt(reply);
         const nextPrompt = unrun?.text || 'continue';
         const tag = spillKey.hint ? `…${spillKey.hint}` : (spillKey.label || 'API key');
+        const oldKey = paidKey ? apiPool?.keys?.find((k) => k.id === paidKey.keyId) : null;
+        const oldTag = oldKey?.hint ? `…${oldKey.hint}` : (oldKey?.label || 'API key');
         const spillVersion = this.startVersion;
         const nextAttachments = safeAttachmentPaths(this.deps, unrun?.attachments);
-        this.post({ type: 'notice', text: `Antigravity subscription quota reached — continuing on Gemini API key (${tag}).` });
+        this.post({
+          type: 'notice',
+          text: paidKey
+            ? `Gemini API key (${oldTag}) hit its Google rate/spend limit — continuing on Gemini API key (${tag}).`
+            : `Antigravity subscription quota reached — continuing on Gemini API key (${tag}).`,
+        });
         setImmediate(() => {
           if (this.disposed || this.startVersion !== spillVersion || this.turn || this.starting) return;
           void this.startTurn({

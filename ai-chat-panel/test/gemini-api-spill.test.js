@@ -159,6 +159,33 @@ test('subscription limit spill preserves attachments and does not let queued tur
   assert.equal(run.queue.length, 1, 'queued follow-up stayed queued behind the spill turn');
 });
 
+test('API-key upstream RESOURCE_EXHAUSTED cools down that key and fails over to the next API key instead of subscription reset', async (t) => {
+  quotaImpl = async () => ({ gemini: { remaining: 0 } });
+  const KEY_B = 'AIzaSyB' + 'b'.repeat(32);
+  const keys = await makePool({ allowAutomation: true, autoSwitch: true });
+  await keys.add('Backup', KEY_B);
+  setCurrent(keys);
+  const [keyA, keyB] = keys.snapshot().keys;
+  const { run } = makeRun(t, { geminiApiKeys: keys });
+  const notices = [];
+  const origPost = run.post.bind(run);
+  run.post = (m) => { if (m?.type === 'notice') notices.push(m.text); return origPost(m); };
+
+  await run.startTurn({ text: 'Run work', modelId: NEON, apiKeyId: keyA.id });
+  assert.equal(run.streamEngine.runs.length, 1);
+
+  // Turn ran on Key A, spent $2.14, then hit Google Cloud monthly spending cap (RESOURCE_EXHAUSTED).
+  run.streamEngine.emitStep({ type: 'api_key_spend', agent: 'gemini', keyId: keyA.id, label: 'Primary', usd: 2.14, estimated: false });
+  run.streamEngine.emitStep({ type: 'delta', agent: 'gemini', text: 'Gemini error: RESOURCE_EXHAUSTED, Details: []' });
+  run.streamEngine.complete(false);
+
+  await waitFor(() => run.streamEngine.runs.length === 2);
+  assert.equal(run.streamEngine.runs.length, 2, 'immediately failed over to backup API key');
+  assert.equal(keys.isCooledDown(keyA.id), true, 'exhausted key is cooled down so it will not be re-picked');
+  assert.equal(run.streamEngine.runs[1].billing.keyId, keyB.id, 'backup key takes over');
+  assert.match(notices.at(-1), /hit its Google rate\/spend limit — continuing on Gemini API key/);
+});
+
 test('queued/scheduled Gemini Neon limit does not spill to paid API key when allowAutomation is off', async (t) => {
   quotaImpl = async () => ({ gemini: { remaining: 100 } });
   const keys = await makePool({ allowAutomation: false, autoSwitch: true });

@@ -97,6 +97,22 @@ class GeminiApiKeys {
 
   spent(id) { return this.row(id).usd; }
 
+  /** True while a key is cooling down after an upstream Google 429 / monthly spend-cap rejection. */
+  isCooledDown(id) {
+    const until = Number(this.row(id).cooldownUntil) || 0;
+    return until > this.now();
+  }
+
+  /** Marks a key temporarily unavailable after an upstream Google rate/spend-cap 429 so other keys take over. */
+  async markExhausted(id, { cooldownMs = 6 * 3600_000, reason = '' } = {}) {
+    if (!this.keys.some((k) => k.id === id)) return false;
+    const ms = Math.max(60_000, Math.min(7 * 86400_000, Number(cooldownMs) || 6 * 3600_000));
+    const row = { ...this.row(id), cooldownUntil: this.now() + ms, ...(reason ? { cooldownReason: String(reason).slice(0, 200) } : {}) };
+    this.ledger[id] = row;
+    await this.save();
+    return true;
+  }
+
   /** Total live in-flight spend reserved on `id`, optionally excluding one turnId (the caller's own turn). */
   inflightForKey(id, excludeTurnId = null) {
     let sum = 0;
@@ -207,7 +223,7 @@ class GeminiApiKeys {
     if (!this.hasAvailableBudget(model, { source })) return null;
     const total = this.capUsd * this.keys.length;
     if (!(total > 0)) return null;
-    const left = this.keys.reduce((sum, k) => sum + this.remaining(k.id), 0);
+    const left = this.keys.reduce((sum, k) => sum + (this.isCooledDown(k.id) ? 0 : this.remaining(k.id)), 0);
     return Math.max(1, Math.min(100, Math.round((left / total) * 100)));
   }
 
@@ -217,6 +233,7 @@ class GeminiApiKeys {
     let best = null;
     for (const { id, label, hint } of this.keys) {
       if (excludeId && id === excludeId) continue;
+      if (this.isCooledDown(id)) continue;
       const key = this.secretsCache.get(id);
       const left = this.remaining(id);
       if (key && left >= floor && (!best || left > best.left)) best = { id, label, hint: hint || '', key, left };
@@ -243,7 +260,7 @@ class GeminiApiKeys {
       const secret = target && this.secretsCache.get(keyId);
       const left = target ? this.remaining(keyId) : 0;
       const floor = Math.min(MIN_START_USD, this.capUsd);
-      if (target && secret && left >= floor) {
+      if (target && secret && left >= floor && !this.isCooledDown(keyId)) {
         return { use: true, id: target.id, label: target.label, hint: target.hint || '', key: secret, left, capUsd: this.capUsd };
       }
     }
@@ -347,7 +364,8 @@ class GeminiApiKeys {
       const spentUsd = this.spent(id);
       const remainingUsd = this.remaining(id, { includeInflight: false });
       const ratio = spentUsd / this.capUsd;
-      const state = remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
+      const cooledDown = this.isCooledDown(id);
+      const state = cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
       if (accountId) {
         const cur = byAccount[accountId] || { remainingUsd: 0, spentUsd: 0, capUsd: 0, count: 0, state: 'ok' };
         cur.remainingUsd = round(cur.remainingUsd + remainingUsd);
