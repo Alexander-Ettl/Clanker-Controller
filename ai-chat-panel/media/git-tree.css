@@ -279,6 +279,20 @@ body.vscode-light .gt-root {
   border-radius: 8px;
 }
 
+.gt-row-wrap.is-merged {
+  opacity: 0.72;
+}
+.gt-row-wrap.is-merged:hover {
+  opacity: 1;
+}
+
+.gt-merged-tag {
+  color: var(--fg-green, #34d399);
+}
+body.vscode-light .gt-merged-tag {
+  color: #0f766e;
+}
+
 .gt-row {
   display: grid;
   grid-template-columns: var(--gt-graph-w, 72px) minmax(0, 1fr) 142px;

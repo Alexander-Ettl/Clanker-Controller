@@ -593,6 +593,8 @@ class ChatStore {
       recoveryPending: messages.some(message => message.role === 'assistant' && message.inProgress === true)
         || chat.turnQueue?.turns?.some(turn => turn.restartRecovery === true) || false,
       ...(chat.forkedFrom ? { forkedFrom: chat.forkedFrom } : {}),
+      ...(chat.mergedInto ? { mergedInto: chat.mergedInto } : {}),
+      ...(chat.mergedAt ? { mergedAt: chat.mergedAt } : {}),
       ...(Number.isInteger(chat.forkedAtIndex) ? { forkedAtIndex: chat.forkedAtIndex } : {}),
       ...(chat.forkedAtCommit ? { forkedAtCommit: chat.forkedAtCommit } : {}),
       ...(chat.gitBranch ? { gitBranch: chat.gitBranch } : {}),

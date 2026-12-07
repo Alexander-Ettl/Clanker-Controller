@@ -670,6 +670,17 @@ class RoutineRunner {
         return;
       }
       mergedNow.push(laneId);
+      // Clean up temporary managed lane worktree directory once its branch is safely merged into staging.
+      if (lane.worktree?.managed && lane.worktree?.path) {
+        try {
+          await gitTree.withRepoLock(run.repoRoot, async () => {
+            const st = await chatWorktree.worktreeStatusAsync({ path: lane.worktree.path, baseCommit: lane.worktree.baseCommit, env: this.gitEnv() });
+            if (st.dirty === 0) {
+              await chatWorktree.removeWorktreeAsync({ ...lane.worktree, repoRoot: run.repoRoot, force: false, env: this.gitEnv() });
+            }
+          });
+        } catch { /* non-fatal cleanup */ }
+      }
     }
 
     this.dispatch(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: mergedNow });

@@ -6135,7 +6135,7 @@ class ChatWindowHost {
     const page = historyPage(chat.messages);
     const scheduledPending = this.scheduledPendingCount(chat.id);
     const allStored = this.deps.chatStore?.list ? this.deps.chatStore.list() : [];
-    const branchCount = Math.max(1, chatFamilies.familyMembers(allStored, chat.id).length);
+    const branchCount = chatFamilies.activeBranchCount(chatFamilies.familyMembers(allStored, chat.id));
     return { ...chat, branchCount, ...(chat.draftAttachments?.length ? { draftFiles: this.webviewFiles(chat.draftAttachments) } : {}), ...(apiCostUsd > 0 ? { apiCostUsd } : {}), ...(scheduledPending !== 0 ? { scheduledPending } : {}), ...page, messages: this.webviewMessages(page.messages) };
   }
   webviewMessages(messages) {
@@ -7383,6 +7383,7 @@ class ChatWindowManager {
           if (childRun?.turn || childRun?.starting) childRun.interrupt();
         },
         onUpdate(state) {
+          manager.reconcileMergedRoutineLanes(state);
           manager.broadcastRoutine(state);
           manager.deps.onActivityChanged?.();
           if (routineReducer.TERMINAL_RUN_STATUSES.has(state.status)) {
@@ -7395,7 +7396,37 @@ class ChatWindowManager {
         },
       },
     });
+    for (const existing of this.routines.list()) {
+      this.reconcileMergedRoutineLanes(existing);
+    }
     return this.routines;
+  }
+
+  /** Marks merged routine lane chats with `mergedInto` so #treeBtn and Versions & History drop merged worktrees from the active count. */
+  reconcileMergedRoutineLanes(state) {
+    if (!state?.parentChatId || !state.lanes) return;
+    let changed = false;
+    for (const lane of Object.values(state.lanes)) {
+      if (lane?.status !== 'merged' || !lane.chatId) continue;
+      const child = this.deps.chatStore.load(lane.chatId);
+      if (!child || child.mergedInto) continue;
+      child.mergedInto = state.parentChatId;
+      child.mergedAt = state.updatedAt || new Date().toISOString();
+      if (child.worktree?.managed && (!child.worktree.path || !fs.existsSync(child.worktree.path))) {
+        delete child.worktree;
+      }
+      this.deps.chatStore.save(child);
+      const liveChild = this.runs.get(child.id);
+      if (liveChild) {
+        liveChild.chat.mergedInto = child.mergedInto;
+        liveChild.chat.mergedAt = child.mergedAt;
+        if (!child.worktree) delete liveChild.chat.worktree;
+      }
+      changed = true;
+    }
+    if (changed) {
+      this.deps.notifyHistory?.();
+    }
   }
 
   /** Pushes live routine snapshots to hosts showing the parent chat or any lane chat. */

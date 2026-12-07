@@ -145,3 +145,21 @@ test('ChatWindowManager.deleteChat supports branch-only deletion (re-parenting +
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('collapseForkFamilies and activeBranchCount exclude merged routine lanes from active branchCount', () => {
+  const { collapseForkFamilies, activeBranchCount } = require('../lib/chat-families.js');
+  const sessions = [
+    { id: 'main', title: 'Main chat', updatedAt: '2026-12-08T00:32:00Z', selected: true },
+    { id: 'w1', title: 'Slice 2 · w1', forkedFrom: 'main', mergedInto: 'main', updatedAt: '2026-12-08T00:09:00Z' },
+    { id: 'w2', title: 'Slice 2 · w2', forkedFrom: 'main', mergedInto: 'main', updatedAt: '2026-12-08T00:04:00Z' },
+    { id: 'w3', title: 'Slice 2 · w3', forkedFrom: 'main', mergedInto: 'main', updatedAt: '2026-12-08T00:01:00Z' },
+  ];
+  assert.equal(activeBranchCount(sessions), 1, 'all 3 merged lanes collapse back to 1 active branch');
+  const collapsed = collapseForkFamilies(sessions);
+  assert.equal(collapsed.length, 1);
+  assert.equal(collapsed[0].branchCount, 1, 'family branchCount returns to 1 after lanes merge');
+
+  // When 1 of the 3 lanes is still unmerged, active branchCount is 2 (Main + 1 open lane)
+  const partial = sessions.map((s) => (s.id === 'w3' ? { ...s, mergedInto: null } : s));
+  assert.equal(activeBranchCount(partial), 2);
+});

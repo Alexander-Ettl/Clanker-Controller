@@ -50,11 +50,20 @@ function familyMembers(sessions, targetId) {
   return [...(families.get(rootId) || [])].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
 
-/** Picks the single representative for a fork family: selected branch if open, else latest updated branch. */
+/** Counts unmerged active branches in a fork family (minimum 1 so the root always counts). */
+function activeBranchCount(members) {
+  const list = Array.isArray(members) ? members : [];
+  if (!list.length) return 1;
+  return Math.max(1, list.filter((m) => !m?.mergedInto).length);
+}
+
+/** Picks the single representative for a fork family: selected branch if open, else latest unmerged updated branch. */
 function pickRepresentative(members) {
   const selected = members.find((m) => m.selected);
   if (selected) return selected;
-  const sorted = [...members].sort((a, b) => {
+  const unmerged = members.filter((m) => !m.mergedInto);
+  const pool = unmerged.length ? unmerged : members;
+  const sorted = [...pool].sort((a, b) => {
     const byTime = String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
     if (byTime !== 0) return byTime;
     const rank = (m) => (m.state === 'waiting' ? 2 : m.state === 'running' ? 1 : 0);
@@ -101,7 +110,7 @@ function collapseForkFamilies(sessions, now = Date.now()) {
       updatedAt,
       recentUntil,
       models,
-      branchCount: members.length,
+      branchCount: activeBranchCount(members),
       familyRootId: rootId,
       branchIds: ordered.map((m) => m.id),
       branchTitles,
@@ -140,6 +149,7 @@ module.exports = {
   familyRootId,
   groupForkFamilies,
   familyMembers,
+  activeBranchCount,
   pickRepresentative,
   collapseForkFamilies,
   remapFoldersToFamilies,

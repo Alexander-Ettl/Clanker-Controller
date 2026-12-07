@@ -332,6 +332,8 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
     messageCount: c.messageCount || 0,
     latestAgent: c.latestAgent || null,
     forkedFrom: c.forkedFrom || null,
+    mergedInto: c.mergedInto || null,
+    mergedAt: c.mergedAt || null,
     forkedAtIndex: Number.isInteger(c.forkedAtIndex) ? c.forkedAtIndex : null,
     forkedAtCommit: c.forkedAtCommit || null,
     gitBranch: c.gitBranch || null,

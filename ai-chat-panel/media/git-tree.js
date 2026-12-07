@@ -120,7 +120,7 @@
       return lanes.length - 1;
     };
 
-    const rows = sorted.map((chat) => {
+    const rows = sorted.map((chat, rowIdx) => {
       const incoming = [];
       for (let i = 0; i < lanes.length; i++) if (lanes[i] === chat.id) incoming.push({ lane: i, colorIndex: laneColors[i] });
       let lane;
@@ -141,8 +141,21 @@
         if (s.lane !== lane) { lanes[s.lane] = null; laneColors[s.lane] = 0; }
         return { fromLane: s.lane, toLane: lane, colorIndex: s.colorIndex };
       });
-      lanes[lane] = null;
+      if (!inEdges.length && chat.mergedInto && byId.has(chat.mergedInto)) {
+        const mergeLane = lanes.indexOf(chat.mergedInto);
+        inEdges.push({ fromLane: mergeLane >= 0 ? mergeLane : 0, toLane: lane, colorIndex });
+      }
+      const referencedBelow = sorted.slice(rowIdx + 1).some((c) => c.mergedInto === chat.id || c.forkedFrom === chat.id);
+      if (referencedBelow) {
+        lanes[lane] = chat.id;
+        laneColors[lane] = colorIndex;
+      } else {
+        lanes[lane] = null;
+      }
       const outEdges = [];
+      if (referencedBelow) {
+        outEdges.push({ fromLane: lane, toLane: lane, colorIndex });
+      }
       if (chat.forkedFrom && byId.has(chat.forkedFrom)) {
         const existing = lanes.indexOf(chat.forkedFrom);
         const target = existing >= 0 ? existing : lane;
@@ -478,7 +491,7 @@
       for (const item of rows) {
         const { chat, lane, colorIndex, inEdges, outEdges, passingLanes } = item;
         const rowWrap = document.createElement('div');
-        rowWrap.className = `gt-row-wrap${chat.active ? ' is-active' : ''}`;
+        rowWrap.className = `gt-row-wrap${chat.active ? ' is-active' : ''}${chat.mergedInto ? ' is-merged' : ''}`;
 
         const row = document.createElement('div');
         row.className = 'gt-row';
@@ -523,7 +536,12 @@
           titleLine.appendChild(cur);
         }
 
-        if (chat.forkedFrom) {
+        if (chat.mergedInto) {
+          const sha = document.createElement('span');
+          sha.className = 'gt-sha gt-merged-tag';
+          sha.textContent = 'merged';
+          titleLine.appendChild(sha);
+        } else if (chat.forkedFrom) {
           const sha = document.createElement('span');
           sha.className = 'gt-sha';
           sha.textContent = Number.isInteger(chat.forkedAtIndex) ? `fork · turn #${chat.forkedAtIndex + 1}` : 'fork';
@@ -583,11 +601,13 @@
     function render() {
       const data = state.data;
       const familyChats = getFamilyChats(data);
+      const activeFamilyCount = Math.max(1, familyChats.filter((c) => !c.mergedInto).length);
+      const mergedFamilyCount = familyChats.filter((c) => Boolean(c.mergedInto)).length;
       const showFamilyTab = familyChats.length > 1 || state.tab === 'family';
       const familyTabBtn = tabButtons.get('family');
       if (familyTabBtn) {
         familyTabBtn.hidden = !showFamilyTab;
-        familyTabBtn.textContent = familyChats.length > 1 ? `This chat (${familyChats.length})` : 'This chat';
+        familyTabBtn.textContent = activeFamilyCount > 1 ? `This chat (${activeFamilyCount})` : 'This chat';
       }
       syncTabs();
       const isGit = data?.mode === 'git';
@@ -598,8 +618,8 @@
       commitToggleBtn.disabled = dirtyCount === 0;
       if (onSummary && data) {
         if (state.tab === 'family') {
-          const n = familyChats.length;
-          onSummary(`${n} branch${n === 1 ? '' : 'es'}`);
+          const base = `${activeFamilyCount} branch${activeFamilyCount === 1 ? '' : 'es'}`;
+          onSummary(mergedFamilyCount > 0 ? `${base} · ${mergedFamilyCount} merged` : base);
         } else if (data.mode === 'git' && state.tab !== 'chats') {
           const localBranches = (data.branches || []).filter((b) => !b.isRemote).length;
           const secondaryWts = (data.worktrees || []).filter((w) => !w.isMain && !w.bare).length;

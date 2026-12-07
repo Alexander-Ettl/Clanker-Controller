@@ -133,6 +133,33 @@ try {
     await page.locator('#treeModal .gt-btn', { hasText: 'Commit (3)' }).click();
     assert.equal(await page.locator('#treeModal .gt-composer').isVisible(), true, 'Commit drawer opens inline');
 
+    // Test merged routine lanes in "This chat": active badge drops to hidden (1 branch) and header reads "1 branch · 3 merged"
+    const dispatch = (d) => page.evaluate((payload) => window.dispatchEvent(new MessageEvent('message', { data: payload })), d);
+    await dispatch({ type: 'chatLoaded', chat: { id: 'c1', branchCount: 1, messages: [] } });
+    assert.equal(await page.locator('#treeBadge').isHidden(), true, '#treeBadge hides when merged lanes drop active branchCount back to 1');
+    if (await page.locator('#treeModal').isHidden()) await treeBtn.click();
+    await page.waitForTimeout(80);
+    await dispatch({
+      type: 'gitTreeData',
+      tree: {
+        ...mockTree,
+        focusChatId: 'c1',
+        familyChatIds: ['c1', 'w1', 'w2', 'w3'],
+        chats: [
+          { id: 'c1', title: 'Clef Model Selector Benchmarks', active: true, latestAgent: 'gemini', updatedAt: '2026-12-08T00:32:00Z' },
+          { id: 'w1', title: 'Slice 2 · clankerd IPC daemon', forkedFrom: 'c1', mergedInto: 'c1', worktreeBranch: 'clanker/rtn-ca67c0-w1', latestAgent: 'claude', updatedAt: '2026-12-08T00:09:00Z' },
+          { id: 'w2', title: 'Slice 2 · ChatRun state machine', forkedFrom: 'c1', mergedInto: 'c1', worktreeBranch: 'clanker/rtn-ca67c0-w2', latestAgent: 'codex', updatedAt: '2026-12-08T00:04:00Z' },
+          { id: 'w3', title: 'Slice 2 · ACP v1 client adapter', forkedFrom: 'c1', mergedInto: 'c1', worktreeBranch: 'clanker/rtn-ca67c0-w3', latestAgent: 'gemini', updatedAt: '2026-12-08T00:01:00Z' },
+        ],
+      },
+    });
+    await page.locator('#treeModal .gt-tab', { hasText: 'This chat' }).click();
+    await page.waitForTimeout(120);
+    assert.equal((await page.locator('#treeModal .gt-tab', { hasText: 'This chat' }).innerText()).trim(), 'This chat', 'no (4) count on This chat tab once merged');
+    assert.equal((await page.locator('#treeModal .fs-modal-count').innerText()).trim(), '1 branch · 3 merged');
+    assert.equal(await page.locator('#treeModal .gt-row-wrap.is-merged .gt-merged-tag').count(), 3, 'all 3 merged lanes display merged tag');
+    await sheet.screenshot({ path: path.join(out, `tree-merged-family-${theme}.png`) });
+
     assert.deepEqual(problems, [], `No browser errors in ${theme} theme`);
     await page.close();
   }
