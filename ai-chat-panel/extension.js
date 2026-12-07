@@ -202,6 +202,8 @@ const repoTrust = require('./lib/repo-trust.js');
 const routineParser = require('./lib/routine-parser.js');
 const routineReducer = require('./lib/routine-reducer.js');
 const { RoutineRunner } = require('./lib/routine-runner.js');
+const { CtlSocketServer } = require('./lib/ctl-socket.js');
+const clankerCtl = require('./lib/clanker-ctl.js');
 
 const PLAN_MODE_PREFIX = 'PLAN MODE (read-only): Inspect the codebase and propose a concise, step-by-step implementation plan with target files and checks. Do NOT edit files or run mutating commands until the user approves the plan.';
 const repoTrustFile = (dir) => {
@@ -1246,6 +1248,20 @@ class ChatRun {
     // The name `claude --resume` lists the session under in a terminal (Codex gets the same name over thread/name/set).
     this.streamEngine.sessionName = codexThreadTitle(this.chat, this.deps.projects?.get(this.chat.projectId));
     this.streamEngine.knowledgeDirs = this.deps.knowledge?.dirsFor(this.chat.projectId) || [];
+    // Issue a scoped per-turn control-plane token for clanker-ctl & Claude MCP (revoked on turn_complete).
+    const ctlServer = this.deps.chatWindowManager?.ctlServer;
+    if (ctlServer?.server) {
+      if (this.activeCtlToken) ctlServer.revokeTurnToken(this.activeCtlToken);
+      const issued = ctlServer.issueTurnToken({
+        chatId: this.chat.id,
+        projectId: this.chat.projectId || null,
+        repoRoot: this.deps.projectRoot || this.deps.workspaceDir || null,
+        workspaceDir: this.deps.workspaceDir || null,
+        isWorker: Boolean(this.chat.routineRunId),
+      });
+      this.activeCtlToken = issued.token;
+      this.streamEngine.chatEnv = { ...(this.streamEngine.chatEnv || {}), ...issued.env };
+    }
     this.streamEngine.start(run);
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
@@ -2740,6 +2756,10 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
+      if (this.activeCtlToken) {
+        this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(this.activeCtlToken);
+        this.activeCtlToken = null;
+      }
       this.deps.chatWindowManager.pruneWarmSessions?.(this);
       this.deps.chatWindowManager.release(this);
       this.deps.notifyHistory();
@@ -7000,6 +7020,178 @@ class ChatWindowManager {
     this.activeHost = null; // the window used last
     this.recentSelections = new Map(); // sidebar chats left in the last five minutes
     this.routines = null;
+    this.ctlServer = null;
+  }
+
+  /** Starts the authenticated local clanker-ctl socket + mailbox server once per extension host. */
+  async ensureCtlServer() {
+    if (this.ctlServer) return this.ctlServer;
+    const manager = this;
+    const summarizeRun = (run) => {
+      if (!run) return null;
+      const steps = run.routine?.steps || [];
+      const stepsDone = steps.filter((s) => ['done', 'skipped'].includes(run.stepStates?.[s.id]?.status)).length;
+      const curStep = steps[run.currentStepIndex] || null;
+      return {
+        runId: run.runId,
+        title: run.title,
+        status: run.status,
+        step: curStep ? `${curStep.kind}:${curStep.id}` : null,
+        stepsDone,
+        stepsTotal: steps.length,
+        stagingBranch: run.stagingBranch || null,
+        lanes: Object.values(run.lanes || {}).map((l) => ({
+          id: l.id,
+          status: l.status,
+          ...(l.currentTool ? { tool: l.currentTool } : {}),
+          ...(l.worktree?.branch ? { branch: l.worktree.branch } : {}),
+          ...(l.changedFiles?.length ? { files: l.changedFiles.length } : {}),
+          ...(l.error ? { error: l.error } : {}),
+        })),
+        ...(run.conflict ? { conflict: { laneId: run.conflict.laneId, files: run.conflict.files } } : {}),
+        ...(run.error ? { error: run.error } : {}),
+        ...(run.endReason ? { endReason: run.endReason } : {}),
+      };
+    };
+
+    const server = new CtlSocketServer({
+      async handler(op, params, ctx) {
+        const routines = manager.ensureRoutines();
+        const repoRoot = ctx.repoRoot || ctx.workspaceDir || null;
+        switch (op) {
+          case 'routine.start':
+          case 'queue.split': {
+            if (!routines) throw new Error('Routine engine unavailable.');
+            let ir;
+            if (params.sourcePath) {
+              const baseRoot = path.resolve(ctx.workspaceDir || repoRoot || process.cwd());
+              const filePath = path.isAbsolute(params.sourcePath) ? path.resolve(params.sourcePath) : path.resolve(baseRoot, params.sourcePath);
+              const repoResolved = repoRoot ? path.resolve(repoRoot) : baseRoot;
+              const inBase = filePath === baseRoot || filePath.startsWith(baseRoot + path.sep);
+              const inRepo = filePath === repoResolved || filePath.startsWith(repoResolved + path.sep);
+              if (!inBase && !inRepo) throw new Error('Routine file path must stay inside the current project.');
+              const parsed = routineParser.parseRoutineMarkdown(fs.readFileSync(filePath, 'utf8'), { sourcePath: filePath, baseDir: path.dirname(filePath) });
+              if (!parsed.ok) throw new Error(parsed.errors.map((e) => `L${e.line}:${e.col} ${e.message}`).join('; '));
+              ir = parsed.routine;
+            } else {
+              ir = routineParser.compileAdHocSplit({
+                title: params.title || 'Parallel Split',
+                lanes: Array.isArray(params.lanes) ? params.lanes : [],
+                merge: params.merge !== false,
+                mergeStrategy: params.mergeStrategy || 'no-ff',
+                gateCommands: Array.isArray(params.gateCommands) ? params.gateCommands : [],
+                defaults: params.defaults || {},
+              });
+            }
+            const host = manager.hostFor(ctx.chatId);
+            const run = host
+              ? host.startCompiledRoutine(ir)
+              : routines.start({ routine: ir, parentChatId: ctx.chatId, projectId: ctx.projectId, repoRoot });
+            return summarizeRun(run);
+          }
+          case 'routine.status': {
+            if (!routines) return { active: null };
+            const target = params.runId ? routines.get(params.runId) : (routines.activeRunForChat(ctx.chatId) || routines.list({ parentChatId: ctx.chatId })[0]);
+            if (target && ctx.projectId && target.projectId && target.projectId !== ctx.projectId) {
+              throw new Error('Cannot access routine from another project.');
+            }
+            return summarizeRun(target) || { active: null };
+          }
+          case 'routine.wait': {
+            if (!routines) throw new Error('Routine engine unavailable.');
+            const target = params.runId ? routines.get(params.runId) : routines.activeRunForChat(ctx.chatId);
+            if (!target) throw new Error('No active routine to wait on.');
+            if (ctx.projectId && target.projectId && target.projectId !== ctx.projectId) {
+              throw new Error('Cannot access routine from another project.');
+            }
+            const timeoutMs = Math.min(3600, Math.max(1, Number(params.timeoutSec) || 600)) * 1000;
+            const settled = await routines.waitForSettled(target.runId, { timeoutMs });
+            return summarizeRun(settled);
+          }
+          case 'routine.control': {
+            if (!routines) throw new Error('Routine engine unavailable.');
+            const target = params.runId ? routines.get(params.runId) : routines.activeRunForChat(ctx.chatId);
+            if (!target) throw new Error('No active routine found.');
+            if (ctx.projectId && target.projectId && target.projectId !== ctx.projectId) {
+              throw new Error('Cannot access routine from another project.');
+            }
+            const act = String(params.action || '');
+            if (act === 'pause') return summarizeRun(routines.pause(target.runId));
+            if (act === 'resume') return summarizeRun(routines.resume(target.runId));
+            if (act === 'cancel') return summarizeRun(routines.cancel(target.runId));
+            if (act === 'retry') return summarizeRun(routines.retryStep(target.runId, { stepId: params.stepId || null, laneId: params.laneId || null }));
+            if (act === 'skip') return summarizeRun(routines.skipStep(target.runId));
+            if (act === 'conflictResolved') return summarizeRun(routines.conflictResolved(target.runId));
+            throw new Error(`Unknown routine.control action "${act}".`);
+          }
+          case 'queue.inspect': {
+            const chatRun = manager.runs.get(ctx.chatId);
+            const active = routines?.activeRunForChat(ctx.chatId) || null;
+            return {
+              paused: Boolean(chatRun?.queuePaused),
+              count: chatRun?.queue?.length || 0,
+              items: (chatRun?.queue || []).slice(0, 20).map((t, idx) => ({
+                id: t.id,
+                idx: idx + 1,
+                model: t.modelId || 'auto',
+                title: t.promptTitle || String(t.text || '').slice(0, 60),
+              })),
+              activeRoutine: summarizeRun(active),
+            };
+          }
+          case 'wt.list': {
+            if (!repoRoot) return { worktrees: [] };
+            const all = await chatWorktree.listAllWorktreesAsync(repoRoot);
+            return {
+              worktrees: all.map((w) => ({
+                branch: w.branch || (w.detached ? `detached@${(w.head || '').slice(0, 7)}` : path.basename(w.path)),
+                path: w.path,
+                isMain: w.isMain,
+                managed: w.managed,
+                missing: w.missing,
+              })),
+            };
+          }
+          case 'wt.status': {
+            const dir = ctx.workspaceDir || repoRoot;
+            if (!dir) return { dirty: 0, ahead: 0, branch: null };
+            const st = await chatWorktree.worktreeStatusAsync({ path: dir, baseCommit: 'HEAD' });
+            return { branch: st.branch, dirty: st.dirty, ahead: st.ahead, files: st.files.slice(0, 25) };
+          }
+          case 'wt.create': {
+            if (!repoRoot) throw new Error('No git repository for this chat.');
+            const all = await chatWorktree.listAllWorktreesAsync(repoRoot);
+            const mainRoot = all[0]?.path || repoRoot;
+            const made = await gitTree.withRepoLock(mainRoot, () => chatWorktree.createWorktreeAsync({
+              repoRoot: mainRoot,
+              title: params.name || 'agent-worktree',
+              chatId: ctx.chatId,
+              base: params.base || 'HEAD',
+            }));
+            return { branch: made.branch, path: made.path, baseCommit: made.baseCommit, managed: true };
+          }
+          case 'tree.summary': {
+            if (!repoRoot) return { mode: 'non-git' };
+            const head = await gitTree.readHead(ctx.workspaceDir || repoRoot);
+            if (!head.isGit) return { mode: 'non-git' };
+            const wts = await chatWorktree.listAllWorktreesAsync(head.repoRoot);
+            const dirtyOut = await gitTree.execGit(head.repoRoot, ['status', '--porcelain=v1', '-uall', '-z']).catch(() => '');
+            const dirtyCount = gitTree.parsePorcelainZ(dirtyOut).length;
+            return {
+              branch: head.branch,
+              sha: head.sha?.slice(0, 7) || null,
+              dirtyCount,
+              worktrees: wts.map((w) => ({ branch: w.branch || 'detached', managed: w.managed, isMain: w.isMain })),
+            };
+          }
+          default:
+            throw new Error(`Unknown operation "${op}".`);
+        }
+      },
+    });
+    await server.start();
+    this.ctlServer = server;
+    return server;
   }
 
   /** Lazily creates the RoutineRunner bound to this manager's sessionDir and real child ChatRuns. */
@@ -9467,6 +9659,7 @@ function activate(context) {
     log: (...parts) => log.warn('feedback', ...parts),
   });
   context.subscriptions.push({ dispose: () => feedbackService?.dispose() });
+  try { clankerCtl.publishLauncher(); } catch (error) { log.warn('ctl', 'Could not publish clanker-ctl launcher:', error?.message || error); }
   feedbackService.watchReplies();
   const recovery = new ChatRecovery(SESSION_DIR);
   const chatStore = new ChatStore(SESSION_DIR, recovery);
@@ -9781,6 +9974,8 @@ function activate(context) {
     chatPinStore: { get: () => context.globalState.get('pinnedChatIds'), set: ids => context.globalState.update('pinnedChatIds', ids) },
     chatFolderStore: { get: () => context.globalState.get('chatFolders'), set: folders => context.globalState.update('chatFolders', folders) },
   });
+  void chatWindowManager.ensureCtlServer().catch((error) => log.warn('ctl', 'Could not start clanker-ctl socket server:', error?.message || error));
+  context.subscriptions.push({ dispose: () => chatWindowManager?.ctlServer?.close() });
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(event => {
     void workspaceSync.handleWorkspaceChange(event);
   }));

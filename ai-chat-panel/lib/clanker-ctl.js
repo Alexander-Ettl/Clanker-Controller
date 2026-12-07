@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+'use strict';
+
+// Minimal-token CLI & client library for controlling Clanker Controller from any AI agent (Claude, Codex, Gemini).
+// Publishes ~/.clanker/clanker-ctl (+ .js + .cmd on Windows) on extension activation.
+// Uses authenticated Unix socket / Windows named pipe first, with automatic atomic file-mailbox fallback.
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+
+const HOME_DIR = () => path.join(os.homedir(), '.clanker');
+
+function sendViaSocket(socketPath, payload, timeoutMs = 600_000) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(socketPath);
+    let data = '';
+    let settled = false;
+    const done = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { socket.destroy(); } catch { /* ignore */ }
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => done(new Error(`Timed out waiting for clanker-ctl response (${timeoutMs}ms).`)), timeoutMs);
+    timer.unref?.();
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.write(`${JSON.stringify(payload)}\n`));
+    socket.on('data', (chunk) => {
+      data += chunk;
+      const nl = data.indexOf('\n');
+      if (nl >= 0) {
+        try { done(null, JSON.parse(data.slice(0, nl))); }
+        catch (err) { done(new Error(`Invalid JSON reply: ${err.message}`)); }
+      }
+    });
+    socket.on('end', () => {
+      if (!settled && data.trim()) {
+        try { done(null, JSON.parse(data.trim())); }
+        catch (err) { done(new Error(`Invalid JSON reply: ${err.message}`)); }
+      } else if (!settled) {
+        done(new Error('Control socket closed without a response.'));
+      }
+    });
+    socket.on('error', (err) => done(err));
+  });
+}
+
+function sendViaMailbox(mailboxDir, payload, timeoutMs = 600_000) {
+  return new Promise((resolve, reject) => {
+    const id = `${process.pid}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    fs.mkdirSync(mailboxDir, { recursive: true });
+    const reqTmp = path.join(mailboxDir, `req-${id}.json.tmp`);
+    const reqPath = path.join(mailboxDir, `req-${id}.json`);
+    const resPath = path.join(mailboxDir, `res-${id}.json`);
+    fs.writeFileSync(reqTmp, `${JSON.stringify(payload)}\n`, 'utf8');
+    fs.renameSync(reqTmp, reqPath);
+
+    const deadline = Date.now() + timeoutMs;
+    const poll = setInterval(() => {
+      if (fs.existsSync(resPath)) {
+        clearInterval(poll);
+        try {
+          const text = fs.readFileSync(resPath, 'utf8');
+          try { fs.unlinkSync(resPath); } catch { /* ignore */ }
+          resolve(JSON.parse(text));
+        } catch (err) {
+          reject(err);
+        }
+      } else if (Date.now() > deadline) {
+        clearInterval(poll);
+        try { fs.unlinkSync(reqPath); } catch { /* ignore */ }
+        reject(new Error(`Timed out waiting for mailbox response (${timeoutMs}ms).`));
+      }
+    }, 60);
+    poll.unref?.();
+  });
+}
+
+/** Sends one authenticated request over socket, falling back to mailbox when socket is unreachable. */
+async function ctlRequest(op, params = {}, { env = process.env, timeoutMs = 600_000 } = {}) {
+  const token = env.CLANKER_CTL_TOKEN || '';
+  const socketPath = env.CLANKER_CTL_SOCKET || '';
+  const mailboxDir = env.CLANKER_CTL_MAILBOX || '';
+  if (!token) return { ok: false, error: 'CLANKER_CTL_TOKEN is not set (run from inside a Clanker Controller chat).' };
+  const payload = { token, op, params };
+  if (socketPath) {
+    try {
+      return await sendViaSocket(socketPath, payload, timeoutMs);
+    } catch (err) {
+      if (!mailboxDir) return { ok: false, error: `Control socket unavailable: ${err.message}` };
+    }
+  }
+  if (mailboxDir) {
+    try {
+      return await sendViaMailbox(mailboxDir, payload, timeoutMs);
+    } catch (err) {
+      return { ok: false, error: `Control mailbox unavailable: ${err.message}` };
+    }
+  }
+  return { ok: false, error: 'Neither CLANKER_CTL_SOCKET nor CLANKER_CTL_MAILBOX is set.' };
+}
+
+function parseCliArgs(argv) {
+  const args = [...argv];
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      if (eq > 0) {
+        flags[a.slice(2, eq)] = a.slice(eq + 1);
+      } else if (i + 1 < args.length && !args[i + 1].startsWith('--')) {
+        flags[a.slice(2)] = args[++i];
+      } else {
+        flags[a.slice(2)] = true;
+      }
+    } else {
+      pos.push(a);
+    }
+  }
+  return { pos, flags };
+}
+
+async function runCli(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
+  const { pos, flags } = parseCliArgs(argv);
+  const [group = '', sub = '', arg1 = ''] = pos;
+  const print = (obj) => stdout.write(`${JSON.stringify(obj)}\n`);
+
+  if (!group || group === 'help' || flags.help) {
+    print({
+      ok: true,
+      usage: [
+        'clanker-ctl routine start <file.md>',
+        'clanker-ctl routine status [runId]',
+        'clanker-ctl routine wait [runId] [--timeout 600]',
+        'clanker-ctl routine pause|resume|cancel|retry|skip [runId]',
+        'clanker-ctl queue list',
+        'clanker-ctl queue split --lanes-json \'[{"id":"w1","prompt":"..."}]\' [--title "..."] [--no-merge] [--gate "npm test"]',
+        'clanker-ctl wt list | new <name> | status',
+        'clanker-ctl tree',
+      ],
+    });
+    return 0;
+  }
+
+  let op = '';
+  let params = {};
+  if (group === 'routine') {
+    if (sub === 'start' || sub === 'run') {
+      op = 'routine.start';
+      if (flags['lanes-json']) {
+        params = { title: flags.title || 'Parallel Split', lanes: JSON.parse(String(flags['lanes-json'])), merge: !flags['no-merge'], gateCommands: flags.gate ? [String(flags.gate)] : [] };
+      } else {
+        params = { sourcePath: arg1 || flags.file || '' };
+      }
+    } else if (sub === 'status' || !sub) {
+      op = 'routine.status';
+      if (arg1) params.runId = arg1;
+    } else if (sub === 'wait') {
+      op = 'routine.wait';
+      if (arg1) params.runId = arg1;
+      if (flags.timeout) params.timeoutSec = Number(flags.timeout);
+    } else if (['pause', 'resume', 'cancel', 'retry', 'skip', 'conflictResolved'].includes(sub)) {
+      op = 'routine.control';
+      params = { action: sub, ...(arg1 ? { runId: arg1 } : {}), ...(flags.step ? { stepId: String(flags.step) } : {}), ...(flags.lane ? { laneId: String(flags.lane) } : {}) };
+    } else {
+      stderr.write(`Unknown routine verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'queue') {
+    if (sub === 'list' || sub === 'inspect' || !sub) {
+      op = 'queue.inspect';
+    } else if (sub === 'split') {
+      op = 'queue.split';
+      params = {
+        title: flags.title || 'Parallel Split',
+        lanes: flags['lanes-json'] ? JSON.parse(String(flags['lanes-json'])) : [],
+        merge: !flags['no-merge'],
+        gateCommands: flags.gate ? [String(flags.gate)] : [],
+      };
+    } else {
+      stderr.write(`Unknown queue verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'wt' || group === 'worktree') {
+    if (sub === 'list' || !sub) op = 'wt.list';
+    else if (sub === 'new' || sub === 'create') { op = 'wt.create'; params = { name: arg1 || flags.name || '' }; }
+    else if (sub === 'status') op = 'wt.status';
+    else { stderr.write(`Unknown wt verb "${sub}".\n`); return 2; }
+  } else if (group === 'tree') {
+    op = 'tree.summary';
+  } else {
+    stderr.write(`Unknown command "${group}". Run "clanker-ctl help".\n`);
+    return 2;
+  }
+
+  const res = await ctlRequest(op, params, { env });
+  print(res);
+  return res.ok ? 0 : 1;
+}
+
+function writeIfChanged(filePath, content, mode = null) {
+  try {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === content) {
+      if (mode !== null && process.platform !== 'win32') fs.chmodSync(filePath, mode);
+      return;
+    }
+  } catch { /* rewrite */ }
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, 'utf8');
+  if (mode !== null && process.platform !== 'win32') {
+    try { fs.chmodSync(filePath, mode); } catch { /* ignore */ }
+  }
+}
+
+/** Publishes ~/.clanker/clanker-ctl (+ .js + .cmd) so every CLI agent can invoke it reliably. */
+function publishLauncher({ home = HOME_DIR(), sourceFile = __filename } = {}) {
+  const jsContent = `#!/usr/bin/env node\n'use strict';\nrequire(${JSON.stringify(path.resolve(sourceFile))}).main();\n`;
+  writeIfChanged(path.join(home, 'clanker-ctl.js'), jsContent, 0o755);
+
+  const posix = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+    'NODE_BIN="$(command -v node || true)"',
+    'if [ -z "$NODE_BIN" ]; then',
+    '  for c in "$HOME/.nvm/versions/node"/*/bin/node /usr/local/bin/node /usr/bin/node; do',
+    '    if [ -x "$c" ]; then NODE_BIN="$c"; break; fi',
+    '  done',
+    'fi',
+    'exec "$NODE_BIN" "$SCRIPT_DIR/clanker-ctl.js" "$@"',
+    '',
+  ].join('\n');
+  writeIfChanged(path.join(home, 'clanker-ctl'), posix, 0o755);
+
+  const cmd = [
+    '@echo off',
+    'setlocal',
+    'node "%~dp0clanker-ctl.js" %*',
+    '',
+  ].join('\r\n');
+  writeIfChanged(path.join(home, 'clanker-ctl.cmd'), cmd);
+  return path.join(home, process.platform === 'win32' ? 'clanker-ctl.cmd' : 'clanker-ctl');
+}
+
+function main() {
+  void runCli(process.argv.slice(2)).then((code) => process.exit(code), (err) => {
+    process.stderr.write(`${JSON.stringify({ ok: false, error: String(err?.message || err) })}\n`);
+    process.exit(1);
+  });
+}
+
+if (require.main === module) main();
+
+module.exports = {
+  ctlRequest,
+  runCli,
+  parseCliArgs,
+  publishLauncher,
+  main,
+};

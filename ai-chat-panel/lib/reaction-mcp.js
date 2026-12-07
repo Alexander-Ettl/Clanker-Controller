@@ -7,9 +7,41 @@
 
 const SERVER_NAME = 'clanker';
 const TOOL_NAME = 'react';
+const INSPECT_TOOL_NAME = 'clanker_inspect';
+const APPLY_TOOL_NAME = 'clanker_apply';
 /** Claude Code names the tool `mcp__<server>__<tool>`. Channel servers use the same `__react` / `__add_reaction` suffixes. */
 const REACTION_TOOL_RE = /__(?:react|add_reaction)$/;
 const QUALIFIED_TOOL = `mcp__${SERVER_NAME}__${TOOL_NAME}`;
+
+const INSPECT_TOOL = {
+  name: INSPECT_TOOL_NAME,
+  description: 'Inspect Clanker Controller routine status, prompt queue, git worktrees, or branch tree (terse JSON).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      target: { type: 'string', enum: ['routine', 'queue', 'wt', 'tree'] },
+      runId: { type: 'string' },
+    },
+    required: ['target'],
+    additionalProperties: false,
+  },
+  annotations: { title: 'Inspect Clanker state', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
+const APPLY_TOOL = {
+  name: APPLY_TOOL_NAME,
+  description: 'Control Clanker routines, parallel queue splits, or worktrees (updates live in-chat UI automatically).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      op: { type: 'string', enum: ['routine.start', 'routine.wait', 'routine.control', 'queue.split', 'wt.create'] },
+      params: { type: 'object' },
+    },
+    required: ['op'],
+    additionalProperties: false,
+  },
+  annotations: { title: 'Control Clanker workflow', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+};
 
 const TOOL = {
   name: TOOL_NAME,
@@ -39,25 +71,49 @@ function cleanEmoji(value) {
   return graphemes.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(first) ? first : '';
 }
 
-function handle(message) {
+function hasCtlEnv(env = process.env) {
+  return Boolean(env?.CLANKER_CTL_TOKEN && (env?.CLANKER_CTL_SOCKET || env?.CLANKER_CTL_MAILBOX));
+}
+
+function handle(message, env = process.env) {
   const { id, method, params } = message || {};
   if (method === 'initialize') {
     return { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: SERVER_NAME, version: '1.0.0' } };
   }
   if (method === 'ping') return {};
-  if (method === 'tools/list') return { tools: [TOOL] };
+  if (method === 'tools/list') {
+    return { tools: hasCtlEnv(env) ? [TOOL, INSPECT_TOOL, APPLY_TOOL] : [TOOL] };
+  }
   if (method === 'tools/call') {
-    if (params?.name !== TOOL_NAME) throw Object.assign(new Error(`Unknown tool: ${params?.name}`), { code: -32602 });
-    const emoji = cleanEmoji(params?.arguments?.emoji);
-    return emoji
-      ? { content: [{ type: 'text', text: `Reacted ${emoji}` }] }
-      : { content: [{ type: 'text', text: 'Pass exactly one emoji, e.g. "👍".' }], isError: true };
+    const name = params?.name;
+    if (name === TOOL_NAME) {
+      const emoji = cleanEmoji(params?.arguments?.emoji);
+      return emoji
+        ? { content: [{ type: 'text', text: `Reacted ${emoji}` }] }
+        : { content: [{ type: 'text', text: 'Pass exactly one emoji, e.g. "👍".' }], isError: true };
+    }
+    if (name === INSPECT_TOOL_NAME || name === APPLY_TOOL_NAME) {
+      const { ctlRequest } = require('./clanker-ctl.js');
+      const args = params?.arguments || {};
+      const op = name === INSPECT_TOOL_NAME
+        ? ({ routine: 'routine.status', queue: 'queue.inspect', wt: 'wt.list', tree: 'tree.summary' }[args.target] || '')
+        : String(args.op || '');
+      const opParams = name === INSPECT_TOOL_NAME
+        ? (args.runId ? { runId: args.runId } : {})
+        : (args.params && typeof args.params === 'object' ? args.params : {});
+      if (!op) return { content: [{ type: 'text', text: 'Invalid target or op.' }], isError: true };
+      return ctlRequest(op, opParams, { env }).then((res) => ({
+        content: [{ type: 'text', text: JSON.stringify(res.ok ? res.result : { error: res.error }) }],
+        ...(res.ok ? {} : { isError: true }),
+      }));
+    }
+    throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
   }
   if (id === undefined) return undefined; // notifications (initialized, cancelled) need no answer
   throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 });
 }
 
-function serve(input = process.stdin, output = process.stdout) {
+function serve(input = process.stdin, output = process.stdout, env = process.env) {
   let buffer = '';
   input.setEncoding('utf8');
   input.on('data', (chunk) => {
@@ -69,16 +125,16 @@ function serve(input = process.stdin, output = process.stdout) {
       if (!line) continue;
       let message;
       try { message = JSON.parse(line); } catch { continue; }
-      let reply;
-      try {
-        const result = handle(message);
-        if (result === undefined || message.id === undefined) continue;
-        reply = { jsonrpc: '2.0', id: message.id, result };
-      } catch (error) {
-        if (message.id === undefined) continue;
-        reply = { jsonrpc: '2.0', id: message.id, error: { code: error.code || -32603, message: error.message } };
-      }
-      output.write(`${JSON.stringify(reply)}\n`);
+      Promise.resolve()
+        .then(() => handle(message, env))
+        .then((result) => {
+          if (result === undefined || message.id === undefined) return;
+          output.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result })}\n`);
+        })
+        .catch((error) => {
+          if (message.id === undefined) return;
+          output.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: error.code || -32603, message: error.message } })}\n`);
+        });
     }
   });
   input.on('end', () => process.exit(0));
@@ -110,4 +166,4 @@ function reactionMcpConfigFile({ dir = require('node:os').tmpdir() } = {}) {
 
 if (require.main === module) serve();
 
-module.exports = { REACTION_TOOL_RE, QUALIFIED_TOOL, TOOL, cleanEmoji, handle, serve, reactionMcpConfig, reactionMcpConfigFile };
+module.exports = { REACTION_TOOL_RE, QUALIFIED_TOOL, TOOL, INSPECT_TOOL, APPLY_TOOL, cleanEmoji, handle, serve, reactionMcpConfig, reactionMcpConfigFile };
