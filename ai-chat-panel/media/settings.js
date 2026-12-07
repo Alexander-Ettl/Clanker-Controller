@@ -458,6 +458,7 @@
       <button class="cs-tab" role="tab" data-tab="typing" aria-selected="false" aria-label="Typing" title="Typing" type="button"><span class="cs-tab-icon" data-tint="typing">${ICON.keyboard}</span><span class="cs-tab-copy"><span class="cs-tab-name">Typing</span><span class="cs-tab-meta" data-role="tabMetaTyping"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="voice" aria-selected="false" aria-label="Voice" title="Voice" type="button"><span class="cs-tab-icon" data-tint="voice">${ICON.mic}</span><span class="cs-tab-copy"><span class="cs-tab-name">Voice</span><span class="cs-tab-meta" data-role="tabMetaVoice"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="usage" aria-selected="false" aria-label="Usage &amp; Limits" title="Usage &amp; Limits" type="button"><span class="cs-tab-icon" data-tint="usage">${ICON.gauge}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage &amp; Limits</span><span class="cs-tab-meta" data-role="tabMetaUsage"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="usageHistory" aria-selected="false" aria-label="Usage History" title="Usage History" type="button"><span class="cs-tab-icon" data-tint="usageHistory">${ICON.chart}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage History</span><span class="cs-tab-meta" data-role="tabMetaUsageHistory"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="safety" aria-selected="false" aria-label="Safety &amp; Privacy" title="Safety &amp; Privacy" type="button"><span class="cs-tab-icon" data-tint="safety">${ICON.shield}</span><span class="cs-tab-copy"><span class="cs-tab-name">Safety &amp; Privacy</span><span class="cs-tab-meta" data-role="tabMetaSafety"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="remote" aria-selected="false" aria-label="Remote" title="Remote" type="button"><span class="cs-tab-icon" data-tint="remote">${ICON.tunnel}</span><span class="cs-tab-copy"><span class="cs-tab-name">Remote</span><span class="cs-tab-meta" data-role="tabMetaRemote"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="developer" aria-selected="false" aria-label="Developer" title="Developer" type="button"><span class="cs-tab-icon" data-tint="developer">${ICON.terminal}</span><span class="cs-tab-copy"><span class="cs-tab-name">Developer</span><span class="cs-tab-meta" data-role="tabMetaDeveloper"></span></span></button>
@@ -728,6 +729,98 @@
           </div>
         </details>
       </div>
+    </div>
+
+    <div class="cs-pane" data-pane="usageHistory" role="tabpanel" hidden>
+      <div class="cs-pane-head cs-uh-pane-head">
+        <div>
+          <h3 class="cs-pane-title">Usage History</h3>
+          <p class="cs-pane-sub">Tokens spent across models, providers, and project components with equivalent pay-per-token API cost.</p>
+        </div>
+        <div class="cs-uh-head-tools">
+          <div class="cs-uh-seg" role="group" aria-label="Time range" data-role="uhRangeGroup">
+            <button type="button" class="cs-uh-seg-btn" data-uh-range="7d" aria-pressed="false">7D</button>
+            <button type="button" class="cs-uh-seg-btn" data-uh-range="30d" aria-pressed="true">30D</button>
+            <button type="button" class="cs-uh-seg-btn" data-uh-range="all" aria-pressed="false">All</button>
+          </div>
+          <button type="button" class="cs-btn is-quiet cs-uh-refresh" data-role="uhRefresh" title="Refresh usage history" aria-label="Refresh usage history">${ICON.refresh}</button>
+        </div>
+      </div>
+
+      <div class="cs-uh-kpis" data-role="uhKpis">
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Total tokens</span>
+          <div class="cs-uh-kpi-val" data-role="uhTotalTokens">—</div>
+          <div class="cs-uh-kpi-sub" data-role="uhTotalTurns">Loading history…</div>
+        </div>
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Input · Output · Cache</span>
+          <div class="cs-uh-split-bar" data-role="uhSplitBar" aria-hidden="true"></div>
+          <div class="cs-uh-kpi-sub" data-role="uhSplitText">—</div>
+        </div>
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Equivalent API cost</span>
+          <div class="cs-uh-kpi-val" data-role="uhTotalUsd">—</div>
+          <div class="cs-uh-kpi-sub" data-role="uhUsdSub">At pay-per-token API rates</div>
+        </div>
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Cache savings</span>
+          <div class="cs-uh-kpi-val is-savings" data-role="uhCacheSavings">—</div>
+          <div class="cs-uh-kpi-sub" data-role="uhCacheRate">Saved vs. uncached input</div>
+        </div>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-chart-card">
+          <div class="cs-uh-card-head">
+            <div class="cs-uh-card-title-wrap">
+              <span class="cs-uh-card-title" data-role="uhChartTitle">Token usage over time</span>
+              <span class="cs-uh-readout" data-role="uhReadout"></span>
+            </div>
+            <div class="cs-uh-card-controls">
+              <div class="cs-uh-seg" role="group" aria-label="Chart metric" data-role="uhMetricGroup">
+                <button type="button" class="cs-uh-seg-btn" data-uh-metric="tokens" aria-pressed="true">Tokens</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-metric="cost" aria-pressed="false">API cost</button>
+              </div>
+              <div class="cs-uh-seg" role="group" aria-label="Chart stacking" data-role="uhStackGroup">
+                <button type="button" class="cs-uh-seg-btn" data-uh-stack="provider" aria-pressed="true">Provider</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-stack="type" aria-pressed="false">In / Out / Cache</button>
+              </div>
+            </div>
+          </div>
+          <div class="cs-uh-chart-wrap" data-role="uhChartWrap"></div>
+          <div class="cs-uh-legend" data-role="uhLegend"></div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-table-card">
+          <div class="cs-uh-card-head">
+            <span class="cs-uh-card-title">Breakdown by model &amp; provider</span>
+            <div class="cs-uh-seg" role="group" aria-label="Breakdown grouping" data-role="uhGroupBy">
+              <button type="button" class="cs-uh-seg-btn" data-uh-group="model" aria-pressed="true">Models</button>
+              <button type="button" class="cs-uh-seg-btn" data-uh-group="provider" aria-pressed="false">Providers</button>
+            </div>
+          </div>
+          <div class="cs-uh-table" data-role="uhTable"></div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <details class="cs-card cs-group cs-uh-comp-card" data-role="uhCompDetails" open>
+          <summary class="cs-row">
+            <span class="cs-icon">${ICON.layers}</span>
+            <div class="cs-info">
+              <span class="cs-title">By project component</span>
+              <span class="cs-desc" data-role="uhCompSub">Categorized by chat work context (Interface, Backend, Research, Testing, CAD…).</span>
+            </div>
+            ${ICON.chevron}
+          </summary>
+          <div class="cs-uh-comp-body" data-role="uhCompTable"></div>
+        </details>
+      </div>
+
+      <p class="cs-note cs-uh-foot" data-role="uhFoot"></p>
     </div>
 
     <div class="cs-pane" data-pane="safety" role="tabpanel" hidden>
@@ -1995,6 +2088,7 @@
       onSidebarTab?.(target === 'sidebar' && !settingsModal?.hidden);
       if (target === 'look') vscode.postMessage({ type: 'requestProjectIcons' });
       if (target === 'usage') vscode.postMessage({ type: 'requestResets' });
+      if (target === 'usageHistory') vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
       if (target === 'skills') vscode.postMessage({ type: 'requestSkills' });
       if (target === 'knowledge') vscode.postMessage({ type: 'requestKnowledge' });
       if (target === 'voice') { // devices come and go and an AI may have edited the dictionary, so look each time the tab opens
@@ -4777,6 +4871,370 @@
       $('apiValueFoot').textContent = [`This month ≈ ${fmt(subMonth)}${paidMonth > 0 ? ` · Paid API ${money(paidMonth)}` : ''}`, value.since ? `since ${day(value.since)}` : '', prices, value.unpriced ? `${value.unpriced} turn${value.unpriced === 1 ? '' : 's'} of unlisted models not counted` : ''].filter(Boolean).join(' · ');
     }
 
+    // ---------- Usage History tab (tokens by provider/model/component + equivalent API cost) ----------
+    const UH_PROVIDER_COLORS = {
+      claude: 'var(--claude-color, #f97316)',
+      codex: 'var(--codex-color, #8b5cf6)',
+      gemini: 'var(--gemini-color, #0ea5e9)',
+      copilot: '#10b981',
+      grok: '#f59e0b',
+    };
+    const UH_PROVIDER_NAMES = {
+      claude: 'Claude Code',
+      codex: 'Codex',
+      gemini: 'Antigravity',
+      copilot: 'Copilot',
+      grok: 'Grok',
+    };
+    const UH_TYPE_COLORS = {
+      input: '#0ea5e9',
+      output: '#f97316',
+      cache: '#8b5cf6',
+    };
+    const uhState = {
+      range: '30d',
+      metric: 'tokens', // 'tokens' | 'cost'
+      stack: 'provider', // 'provider' | 'type'
+      groupBy: 'model', // 'model' | 'provider'
+      data: null,
+    };
+
+    function fmtTokens(n) {
+      const v = Number(n) || 0;
+      if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+      if (v >= 1e6) return `${(v / 1e6).toFixed(v >= 1e8 ? 0 : 1)}M`;
+      if (v >= 1e3) return `${(v / 1e3).toFixed(v >= 1e5 ? 0 : 1)}k`;
+      return String(Math.round(v));
+    }
+    function fmtCost(usd) {
+      const v = Number(usd) || 0;
+      if (v === 0) return '$0';
+      if (v < 0.01) return '<$0.01';
+      if (v < 10) return `$${v.toFixed(2)}`;
+      if (v < 1000) return `$${v.toFixed(1)}`;
+      return `$${Math.round(v).toLocaleString()}`;
+    }
+
+    function syncUhButtons() {
+      body.querySelectorAll('[data-uh-range]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhRange === uhState.range)));
+      body.querySelectorAll('[data-uh-metric]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhMetric === uhState.metric)));
+      body.querySelectorAll('[data-uh-stack]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.dataset.uhStack === uhState.stack));
+        b.disabled = uhState.metric === 'cost' && b.dataset.uhStack === 'type';
+      });
+      body.querySelectorAll('[data-uh-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhGroup === uhState.groupBy)));
+    }
+
+    function renderUhChart(data) {
+      const wrap = $('uhChartWrap');
+      const legend = $('uhLegend');
+      const readout = $('uhReadout');
+      const title = $('uhChartTitle');
+      wrap.replaceChildren();
+      legend.replaceChildren();
+
+      const series = data?.series || [];
+      const isCost = uhState.metric === 'cost';
+      const byType = !isCost && uhState.stack === 'type';
+      title.textContent = isCost ? 'Equivalent API cost over time' : 'Token usage over time';
+
+      if (!series.length || series.every((b) => (isCost ? b.usd : b.total) <= 0)) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = 'No token usage recorded in this period yet.';
+        wrap.append(empty);
+        readout.textContent = '';
+        return;
+      }
+
+      const activeProviders = [...new Set(series.flatMap((b) => Object.keys(b.byProvider || {})))]
+        .filter((p) => series.some((b) => (isCost ? b.byProvider?.[p]?.usd : b.byProvider?.[p]?.total) > 0));
+      const keys = byType ? ['cache', 'input', 'output'] : activeProviders;
+
+      const maxVal = Math.max(...series.map((b) => (isCost ? b.usd : b.total)), 1e-6);
+      const W = 560;
+      const H = 166;
+      const padL = 44;
+      const padR = 10;
+      const padT = 10;
+      const padB = 24;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const NS = 'http://www.w3.org/2000/svg';
+      const el = (tag, attrs = {}) => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+      };
+
+      const chartSvg = el('svg', { class: 'cs-uh-svg', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': title.textContent });
+
+      // Horizontal gridlines & Y ticks (0, 50%, 100%)
+      for (const frac of [0, 0.5, 1]) {
+        const y = padT + plotH * (1 - frac);
+        chartSvg.append(el('line', { class: 'cs-uh-grid', x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1) }));
+        const lbl = el('text', { class: 'cs-uh-axis', x: padL - 6, y: (y + 3.5).toFixed(1), 'text-anchor': 'end' });
+        lbl.textContent = frac === 0 ? '0' : (isCost ? fmtCost(maxVal * frac) : fmtTokens(maxVal * frac));
+        chartSvg.append(lbl);
+      }
+
+      const step = plotW / series.length;
+      const barW = Math.max(4, Math.min(28, step * 0.68));
+      const labelEvery = series.length <= 8 ? 1 : series.length <= 16 ? 2 : Math.ceil(series.length / 7);
+
+      const describeBucket = (b) => {
+        const base = `${b.label} · ${fmtTokens(b.total)} tokens (In ${fmtTokens(b.input)} · Out ${fmtTokens(b.output)} · Cache ${fmtTokens(b.cache)})`;
+        return b.usd > 0 ? `${base} · ≈ ${fmtCost(b.usd)}` : base;
+      };
+
+      const peakBucket = series.reduce((best, cur) => ((isCost ? cur.usd : cur.total) > (isCost ? best.usd : best.total) ? cur : best), series[0]);
+      readout.textContent = peakBucket ? `Peak: ${describeBucket(peakBucket)}` : '';
+
+      series.forEach((bucket, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const bx = cx - barW / 2;
+        const g = el('g', { class: 'cs-uh-bar-col', tabindex: '0' });
+        const hit = el('rect', { class: 'cs-uh-hit', x: (padL + idx * step).toFixed(1), y: padT, width: step.toFixed(1), height: plotH });
+        g.append(hit);
+
+        let yCursor = padT + plotH;
+        const segs = keys.map((k) => {
+          const val = byType
+            ? (k === 'input' ? bucket.input : k === 'output' ? bucket.output : bucket.cache)
+            : (isCost ? (bucket.byProvider?.[k]?.usd || 0) : (bucket.byProvider?.[k]?.total || 0));
+          return { k, val };
+        }).filter((s) => s.val > 0);
+
+        segs.forEach((seg, sIdx) => {
+          const segH = Math.max(1.5, (seg.val / maxVal) * plotH);
+          const y = Math.max(padT, yCursor - segH);
+          const drawH = Math.max(1, yCursor - y);
+          const rect = el('rect', {
+            class: 'cs-uh-bar-seg',
+            x: bx.toFixed(1),
+            y: y.toFixed(1),
+            width: barW.toFixed(1),
+            height: drawH.toFixed(1),
+            rx: sIdx === segs.length - 1 ? 2.5 : 0,
+            fill: byType ? UH_TYPE_COLORS[seg.k] : (UH_PROVIDER_COLORS[seg.k] || 'var(--accent)'),
+          });
+          g.append(rect);
+          yCursor = y;
+        });
+
+        const showTip = () => { readout.textContent = describeBucket(bucket); };
+        g.addEventListener('mouseenter', showTip);
+        g.addEventListener('focus', showTip);
+        chartSvg.append(g);
+
+        if (idx % labelEvery === 0 || idx === series.length - 1) {
+          const xLbl = el('text', { class: 'cs-uh-axis', x: cx.toFixed(1), y: H - 6, 'text-anchor': 'middle' });
+          xLbl.textContent = bucket.label;
+          chartSvg.append(xLbl);
+        }
+      });
+
+      wrap.append(chartSvg);
+
+      // Legend items
+      const legendItems = byType
+        ? [
+            { label: 'Input', color: UH_TYPE_COLORS.input },
+            { label: 'Output', color: UH_TYPE_COLORS.output },
+            { label: 'Cache', color: UH_TYPE_COLORS.cache },
+          ]
+        : keys.map((p) => ({ label: UH_PROVIDER_NAMES[p] || p, color: UH_PROVIDER_COLORS[p] || 'var(--accent)' }));
+      for (const item of legendItems) {
+        const chip = document.createElement('span');
+        chip.className = 'cs-uh-leg-item';
+        const dot = document.createElement('i');
+        dot.style.background = item.color;
+        chip.append(dot, document.createTextNode(item.label));
+        legend.append(chip);
+      }
+    }
+
+    function renderUhRows(container, rows, { emptyText, showProviderDot = true, showChats = false } = {}) {
+      container.replaceChildren();
+      if (!rows?.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = emptyText || 'No usage recorded yet.';
+        container.append(empty);
+        return;
+      }
+      const maxTotal = Math.max(...rows.map((r) => r.total || 0), 1);
+
+      const header = document.createElement('div');
+      header.className = 'cs-uh-row is-head';
+      header.innerHTML = '<span>Name</span><span class="is-num">Input</span><span class="is-num">Output</span><span class="is-num">Cache</span><span class="is-num">Total</span><span class="is-num">API cost</span>';
+      container.append(header);
+
+      for (const item of rows) {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-row';
+
+        const nameCol = document.createElement('div');
+        nameCol.className = 'cs-uh-name-col';
+        const nameTop = document.createElement('div');
+        nameTop.className = 'cs-uh-name-top';
+        if (showProviderDot) {
+          const dot = document.createElement('i');
+          dot.className = 'cs-uh-dot';
+          dot.style.background = UH_PROVIDER_COLORS[item.provider] || 'var(--accent)';
+          nameTop.append(dot);
+        }
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-uh-name';
+        lbl.textContent = item.label || item.id;
+        lbl.title = lbl.textContent;
+        nameTop.append(lbl);
+        if (showChats && item.chats) {
+          const meta = document.createElement('span');
+          meta.className = 'cs-uh-sub';
+          meta.textContent = `${item.chats} chat${item.chats === 1 ? '' : 's'}`;
+          nameTop.append(meta);
+        } else if (item.turns) {
+          const meta = document.createElement('span');
+          meta.className = 'cs-uh-sub';
+          meta.textContent = `${item.turns}t`;
+          nameTop.append(meta);
+        }
+
+        const barTrack = document.createElement('div');
+        barTrack.className = 'cs-uh-micro-bar';
+        const widthPct = Math.max(2, (item.total / maxTotal) * 100);
+        const total = Math.max(1, item.total);
+        const inPct = (item.input / total) * widthPct;
+        const outPct = (item.output / total) * widthPct;
+        const cachePct = (item.cache / total) * widthPct;
+        for (const [pct, color] of [[inPct, UH_TYPE_COLORS.input], [outPct, UH_TYPE_COLORS.output], [cachePct, UH_TYPE_COLORS.cache]]) {
+          if (pct <= 0) continue;
+          const seg = document.createElement('span');
+          seg.style.width = `${pct.toFixed(2)}%`;
+          seg.style.background = color;
+          barTrack.append(seg);
+        }
+        nameCol.append(nameTop, barTrack);
+
+        const cell = (txt, extra = '') => {
+          const s = document.createElement('span');
+          s.className = `is-num${extra ? ` ${extra}` : ''}`;
+          s.textContent = txt;
+          return s;
+        };
+
+        row.append(
+          nameCol,
+          cell(fmtTokens(item.input), 'is-in'),
+          cell(fmtTokens(item.output), 'is-out'),
+          cell(fmtTokens(item.cache), 'is-cache'),
+          cell(fmtTokens(item.total), 'is-total'),
+          cell(item.usd > 0 ? `≈ ${fmtCost(item.usd)}` : '—', 'is-cost'),
+        );
+        container.append(row);
+      }
+    }
+
+    function renderUsageHistory() {
+      syncUhButtons();
+      const data = uhState.data;
+      if (!data) return;
+      const t = data.totals || {};
+
+      $('uhTotalTokens').textContent = fmtTokens(t.total);
+      $('uhTotalTurns').textContent = `${(t.turns || 0).toLocaleString()} turns · ${(t.chats || 0).toLocaleString()} chats`;
+
+      const splitBar = $('uhSplitBar');
+      splitBar.replaceChildren();
+      const tot = Math.max(1, t.total || 0);
+      for (const [val, color, label] of [
+        [t.input || 0, UH_TYPE_COLORS.input, 'Input'],
+        [t.output || 0, UH_TYPE_COLORS.output, 'Output'],
+        [t.cache || 0, UH_TYPE_COLORS.cache, 'Cache'],
+      ]) {
+        if (val <= 0) continue;
+        const seg = document.createElement('span');
+        seg.style.width = `${Math.max(2, (val / tot) * 100).toFixed(2)}%`;
+        seg.style.background = color;
+        seg.title = `${label}: ${fmtTokens(val)}`;
+        splitBar.append(seg);
+      }
+      const cacheHitPct = (t.input + t.cache) > 0 ? Math.round(((t.cacheRead || 0) / (t.input + (t.cache || 0))) * 100) : 0;
+      $('uhSplitText').textContent = `In ${fmtTokens(t.input)} · Out ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cache)} (${cacheHitPct}% hit)`;
+
+      $('uhTotalUsd').textContent = `≈ ${fmtCost(t.usd)}`;
+      const low = fmtCost((t.usd || 0) * 0.8);
+      const high = fmtCost((t.usd || 0) * 1.2);
+      $('uhUsdSub').textContent = t.apiKeyUsd > 0
+        ? `Sub ≈ ${fmtCost(t.subscriptionUsd)} · Paid API ${fmtCost(t.apiKeyUsd)}`
+        : (t.usd > 0 ? `${low}–${high} (±20% API eq.)` : 'No priced turns yet');
+
+      $('uhCacheSavings').textContent = t.cacheSavingsUsd > 0 ? `≈ ${fmtCost(t.cacheSavingsUsd)}` : '$0';
+      $('uhCacheRate').textContent = t.cacheRead > 0 ? `${fmtTokens(t.cacheRead)} cached reads` : 'Prompt cache discount';
+
+      setTabMeta('tabMetaUsageHistory', t.total > 0 ? `${fmtTokens(t.total)} · ${fmtCost(t.usd)}` : '');
+
+      renderUhChart(data);
+
+      const tableRows = uhState.groupBy === 'provider' ? data.byProvider : data.byModel;
+      renderUhRows($('uhTable'), tableRows, { emptyText: 'No model usage in this time range.', showProviderDot: true });
+
+      const comps = data.byComponent || [];
+      $('uhCompSub').textContent = comps.length
+        ? `${comps.length} active component${comps.length === 1 ? '' : 's'} categorized from chat work context.`
+        : 'Enable work-context icons to categorize token spend by project component.';
+      renderUhRows($('uhCompTable'), comps, { emptyText: 'No categorized chats yet.', showProviderDot: false, showChats: true });
+
+      const footParts = [];
+      if (data.since) {
+        const sinceDate = new Date(data.since).toLocaleDateString(window.TIME_PREFS?.locale, { month: 'short', day: 'numeric', year: 'numeric' });
+        footParts.push(`Data since ${sinceDate}`);
+      }
+      if (data.prices?.verified) footParts.push(`Bundled rates verified ${data.prices.verified}`);
+      if (t.estimatedTurns > 0) footParts.push(`${t.estimatedTurns} legacy turn${t.estimatedTurns === 1 ? '' : 's'} used estimated cache/input split`);
+      if (t.unpricedTurns > 0) footParts.push(`${t.unpricedTurns} unlisted-model turn${t.unpricedTurns === 1 ? '' : 's'} unpriced`);
+      footParts.push('Equivalent API cost compares flat-rate subscription usage to pay-per-token API pricing — not a bill.');
+      $('uhFoot').textContent = footParts.join(' · ');
+    }
+
+    function usageHistory(data) {
+      if (!data) return;
+      uhState.data = data;
+      if (data.range) uhState.range = data.range;
+      renderUsageHistory();
+    }
+
+    body.querySelectorAll('[data-uh-range]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.range = btn.dataset.uhRange;
+        syncUhButtons();
+        vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
+      });
+    });
+    body.querySelectorAll('[data-uh-metric]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.metric = btn.dataset.uhMetric;
+        if (uhState.metric === 'cost' && uhState.stack === 'type') uhState.stack = 'provider';
+        renderUsageHistory();
+      });
+    });
+    body.querySelectorAll('[data-uh-stack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.stack = btn.dataset.uhStack;
+        renderUsageHistory();
+      });
+    });
+    body.querySelectorAll('[data-uh-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.groupBy = btn.dataset.uhGroup;
+        renderUsageHistory();
+      });
+    });
+    $('uhRefresh')?.addEventListener('click', () => {
+      vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range, force: true });
+    });
+
     function copyText(text, onDone) {
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(onDone, () => {});
       else {
@@ -5897,7 +6355,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

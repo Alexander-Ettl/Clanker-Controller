@@ -319,4 +319,4 @@ class CostMeter {
   }
 }
 
-module.exports = { LEDGER_VERSION, FEED_URL, normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyTurnUsage, usageRise };
+module.exports = { LEDGER_VERSION, FEED_URL, VERIFIED, CLI_FIGURE_FACTOR, normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyRiser, agyTurnUsage, usageRise };

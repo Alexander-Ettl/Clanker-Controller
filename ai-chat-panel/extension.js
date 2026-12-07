@@ -86,6 +86,7 @@ const { historyPage, historyPageForward } = require('./lib/chat-history.js');
 const { subagentDetails } = require('./lib/subagent-details.js');
 const { ChatFind, historyWindow } = require('./lib/chat-find.js');
 const { summarizeActivity, createTaskbarBridge } = require('./lib/taskbar-status.js');
+const { UsageHistoryAggregator } = require('./lib/usage-history.js');
 const { lazyOutputRef } = require('./lib/tool-output-store.js');
 const chatFind = new ChatFind(); // find in chat: one cache of normalised message text, keyed by the message objects
 const TOOL_PREVIEW_MAX = 2000, TOOL_PREVIEW_CHARS = 1200; // longer outputs and diffs are sent in full only when the card is opened
@@ -8862,6 +8863,19 @@ class LauncherViewProvider {
         break;
       }
       case 'requestResets': this.view?.webview.postMessage({ type: 'resets', credits: this.deps.resetCredits.list() }); break;
+      case 'requestUsageHistory': {
+        this.usageHistory ||= new UsageHistoryAggregator();
+        if (message.force) this.usageHistory.cache.clear();
+        const meter = this.deps.getCostMeter?.();
+        const data = this.usageHistory.computeFromStore({
+          chatStore: this.deps.chatStore,
+          livePrices: meter?.live?.prices || {},
+          liveAt: meter?.live?.fetchedAt || null,
+          range: message.range || '30d',
+        });
+        this.view?.webview.postMessage({ type: 'usageHistory', data });
+        break;
+      }
       case 'addReset': this.deps.resetCredits.addManual({ provider: String(message.provider), title: message.title, expiresAt: Number(message.expiresAt) }); this.deps.broadcastResets(); break;
       case 'removeReset': if (this.deps.resetCredits.remove(String(message.id))) this.deps.broadcastResets(); break;
       case 'setResetNotifications': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('resetNotifications', message.enabled, vscode.ConfigurationTarget.Global); break;

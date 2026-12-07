@@ -20081,6 +20081,7 @@
       case 'fleet': chatSettings.fleet(message); cliSetup.preferences(message.services); receivePermission({ mode: message.services?.permissionMode }); break;
       case 'permission': receivePermission(message); break;
       case 'apiValue': chatSettings.apiValue(message); break;
+      case 'usageHistory': chatSettings.usageHistory(message.data); break;
       case 'voice': chatSettings.voice(message.voice); break;
       case 'hotkeyConflicts': chatSettings.hotkeyConflicts?.(message); break;
       case 'hotkeyProbeHit': chatSettings.hotkeyProbeHit?.(message); break;
