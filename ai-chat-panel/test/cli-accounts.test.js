@@ -543,3 +543,81 @@ test('sign out runs the CLI sign-out command, or deletes a file token, or types 
   f.accounts.dispose();
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test('signing into a non-active account runs in its isolated profile without switching or touching active auth', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { GeminiAccounts } = require('../lib/gemini-accounts');
+  const { CodexAccounts } = require('../lib/provider-accounts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-bg-signin-'));
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const geminiProfiles = new GeminiAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(dir, 'gemini'), home });
+  const altGemini = await geminiProfiles.add('Alt');
+  await geminiProfiles.use('default');
+
+  const codexProfiles = new CodexAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(dir, 'codex'), home });
+  const altCodex = await codexProfiles.add('Work');
+  await codexProfiles.use('default');
+
+  const f = fixture({ enabled: ['gemini', 'codex'], completed: true });
+  f.paths.gemini = '/usr/local/bin/agy';
+  f.accounts.profiles = { gemini: geminiProfiles, codex: codexProfiles };
+  f.accounts.auth = { gemini: 'ready', codex: 'connected' };
+
+  const signedInEvents = [];
+  f.accounts.onSignedIn = (agent, accountId, opts) => signedInEvents.push({ agent, accountId, opts });
+
+  // 1. Background paste login on Antigravity (gemini)
+  let capturedEnv = null;
+  f.accounts.loginWithCode = async ({ env, askCode }) => {
+    capturedEnv = env;
+    const code = await askCode('https://accounts.google.com/o/oauth2/auth?bg=1');
+    return { ok: code === 'ok-code' };
+  };
+  await f.accounts.connect('gemini', { force: true, accountId: altGemini });
+  assert.equal(geminiProfiles.active, 'default', 'active Antigravity account stays default');
+  assert.equal(f.accounts.auth.gemini, 'ready', 'active auth stays ready');
+  assert.equal(f.checks.length, 0, 'active auth is not re-probed when already ready');
+  assert.equal(capturedEnv.HOME, geminiProfiles.homeOf(altGemini), 'paste login uses target account HOME');
+  assert.equal(capturedEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
+  const snap = f.accounts.snapshot().providers.gemini;
+  assert.deepEqual(snap.login, {
+    stage: 'waiting',
+    url: 'https://accounts.google.com/o/oauth2/auth?bg=1',
+    error: '',
+    accountId: altGemini,
+    accountLabel: 'Alt',
+    background: true,
+  });
+  assert.equal(f.accounts.submitLoginCode('gemini', 'ok-code'), true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(f.accounts.snapshot().providers.gemini.login, null);
+  assert.equal(f.accounts.auth.gemini, 'ready');
+  assert.equal(f.checks.length, 0, 'completing background login does not trigger active check');
+  assert.deepEqual(signedInEvents, [{ agent: 'gemini', accountId: altGemini, opts: { background: true } }]);
+
+  // 2. Background terminal login on Codex
+  await f.accounts.connect('codex', { force: true, accountId: altCodex });
+  assert.equal(codexProfiles.active, 'default', 'active Codex account stays default');
+  assert.equal(f.accounts.auth.codex, 'connected');
+  const term = f.accounts.terminals.get('codex');
+  assert.ok(term, 'opens setup terminal for Codex background account');
+  assert.match(term.options.name, /\(Work\)/);
+  assert.equal(term.options.env.CODEX_HOME, codexProfiles.dirOf(altCodex));
+  f.accounts.terminalClosed(term);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(f.accounts.auth.codex, 'connected', 'closing background terminal leaves active auth untouched');
+  assert.equal(f.checks.length, 0, 'closing background terminal does not run active check');
+  assert.deepEqual(signedInEvents[1], { agent: 'codex', accountId: altCodex, opts: { background: true } });
+
+  // 3. Background signOut (used when a background sign-in turns out to be a duplicate)
+  const altToken = path.join(geminiProfiles.homeOf(altGemini), '.gemini/antigravity-cli/antigravity-oauth-token');
+  fs.mkdirSync(path.dirname(altToken), { recursive: true });
+  fs.writeFileSync(altToken, '{"id_token_email":"dup@example.com"}');
+  assert.deepEqual(await f.accounts.signOut('gemini', { accountId: altGemini }), { ok: true });
+  assert.equal(fs.existsSync(altToken), false, 'removes only the target background account token');
+  assert.equal(f.accounts.auth.gemini, 'ready', 'active account remains signed in');
+  f.accounts.dispose();
+});

@@ -28,11 +28,31 @@ test('a file badge offers open, reveal in file manager, path, file and name, and
   const badge = node('main.js', {}, {});
   badge.dataset = { path: 'media/main.js', line: '12' };
   const entries = targetsAt(node('main.js', { '.file-badge': badge, '.msg': node('whole message') }), { revealLabel: 'Reveal in Dolphin' });
-  assert.deepEqual(labels(entries), ['Open', 'Reveal in Dolphin', 'Copy path', 'Copy file', 'Copy name']);
-  assert.equal(entries[0].line, 12);
-  assert.equal(entries[1].kind, 'revealFile');
-  assert.equal(entries[1].path, 'media/main.js');
-  assert.equal(entries[4].text, 'main.js');
+  assert.deepEqual(labels(entries), ['Answer', 'Open', 'Reveal in Dolphin', 'Copy path', 'Copy file', 'Copy name']);
+  assert.deepEqual({ ...entries[0], mediaKind: undefined }, { kind: 'answerPreview', label: 'Answer', path: 'media/main.js', name: 'main.js', mediaKind: undefined, ext: 'js', line: 12 });
+  assert.equal(entries[1].line, 12);
+  assert.equal(entries[2].kind, 'revealFile');
+  assert.equal(entries[2].path, 'media/main.js');
+  assert.equal(entries[5].text, 'main.js');
+  // A selection on the badge answers the selected words; the file is not offered as a second Answer.
+  assert.deepEqual(labels(targetsAt(node('main.js', { '.file-badge': badge, '.msg': node('whole message') }), { selection: 'main', revealLabel: 'Reveal in Dolphin' })).filter((l) => l === 'Answer'), ['Answer']);
+});
+
+test('a link in a message can be answered with its words and address', () => {
+  const link = node('the docs', {}, { href: 'https://example.com/docs' });
+  const entries = targetsAt(node('the docs', { 'a[href]': link, '.msg': node('whole message') }));
+  assert.deepEqual(labels(entries), ['Answer', 'Copy link', 'Open link', 'Copy link text']);
+  assert.equal(entries[0].text, 'the docs (https://example.com/docs)');
+});
+
+test('approval, question and notice cards in the chat can be answered; a toast only copies', () => {
+  const card = node('Allow npm test?', { '.turn': node('turn') });
+  const entries = targetsAt(node('Allow', { '.approval-card': card }));
+  assert.deepEqual(labels(entries), ['Answer', 'Copy']);
+  assert.equal(entries[0].text, 'Allow npm test?');
+  const toast = node('Copied.', {});
+  toast.closest = (selector) => (selector.includes('.toast') ? toast : null);
+  assert.deepEqual(labels(targetsAt(node('Copied.', { '.toast': toast }))), ['Copy']);
 });
 
 test('a folder badge and tool-card file rows also offer reveal in the OS file manager', () => {

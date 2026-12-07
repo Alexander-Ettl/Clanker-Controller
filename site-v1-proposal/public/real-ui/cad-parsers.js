@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const CAD_3D_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf']);
+  const CAD_3D_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend']);
   const GERBER_EXTS = new Set(['gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr']);
   const EXCELLON_EXTS = new Set(['drl', 'xln']);
   const CPL_EXTS = new Set(['pos']);
@@ -68,6 +68,7 @@
     if (e === 'stp' || e === 'step') return 'STEP';
     if (e === 'igs' || e === 'iges') return 'IGES';
     if (e === 'gltf' || e === 'glb') return e.toUpperCase();
+    if (e === 'blend') return 'BLEND';
     if (e === 'gtp' || e === 'gbp') return 'PASTE';
     if (e === 'gko' || e === 'gm1' || e === 'gm2') return 'OUTLINE';
     if (e === 'gto' || e === 'gbo') return 'SILK';

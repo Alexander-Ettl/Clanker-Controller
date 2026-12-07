@@ -125,10 +125,11 @@
 
       let dropzone = null, fileList = null;
       if (!editing) {
-        dropzone = h('div', 'fb-drop', `<span class="fb-drop-icon">${ICON.image}</span><span class="fb-drop-copy"><b>Add screenshots or files</b><span>Drop them here, paste an image, or <button type="button" class="fb-browse">browse</button></span></span>`);
+        dropzone = h('button', 'fb-drop', `<span class="fb-drop-icon">${ICON.image}</span><span class="fb-drop-copy"><b>Add screenshots or files</b><span>Drop them here, paste an image, or <span class="fb-browse">browse</span></span></span>`);
+        dropzone.type = 'button';
         const picker = h('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
         picker.addEventListener('change', () => { void addFiles([...picker.files]); picker.value = ''; });
-        dropzone.querySelector('.fb-browse').addEventListener('click', () => picker.click());
+        dropzone.addEventListener('click', () => picker.click());
         // The whole form takes the drop (and keeps it from the composer's window-wide attach zone behind this popup).
         const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
         const over = (event) => { if (!hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; dropzone.classList.add('is-over'); };
@@ -272,7 +273,8 @@
         const top = h('div', 'fb-report-top', `<span class="fb-kind is-${report.type}">${report.type === 'feature' ? ICON.idea : ICON.bug}</span><div class="fb-report-copy"><b></b><span class="fb-report-meta"></span></div><span class="fb-status ${tone}"></span>`);
         top.querySelector('b').textContent = report.title;
         top.querySelector('.fb-status').textContent = reason;
-        const meta = [report.number ? `#${report.number}` : 'Not linked yet', ago(report.created), report.comments ? `${report.comments} comment${report.comments === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+        const unread = report.lastReplyId > (report.seenReplyId || 0);
+        const meta = [report.number ? `#${report.number}` : 'Not linked yet', ago(report.created), unread ? 'New reply' : '', report.comments ? `${report.comments} comment${report.comments === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
         top.querySelector('.fb-report-meta').textContent = meta;
         card.append(top);
         const row = h('div', 'fb-report-actions');
@@ -299,12 +301,17 @@
     return {
       show(next) {
         if (next === 'bug' || next === 'feature') kind = next;
-        outcome = null; editing = null; setTab('new');
+        outcome = null; editing = null; setTab(next === 'reports' ? 'list' : 'new');
         vscode.postMessage({ type: 'feedbackInit' });
       },
       state(message) {
         gh = message.gh || { available: false }; diagnostics = message.diagnostics || ''; reports = message.reports || reports; loaded = true;
         render();
+      },
+      inbox(message) {
+        if (!Array.isArray(message.reports)) return;
+        reports = message.reports;
+        if (tab === 'list' && !busy) render();
       },
       done(message) {
         busy = false;

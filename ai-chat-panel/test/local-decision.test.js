@@ -264,7 +264,7 @@ test('Router and WorkContextClassifier use local-decision with zero cloud reques
       }
       return {
         answers: {
-          pick: { choice: 'coder', probabilities: { coder: 0.88, fast: 0.12 }, confidence: 0.88 },
+          focus: { choice: 'backend', probabilities: { backend: 0.88, general: 0.12 }, confidence: 0.88 },
           complexity: { score: 2.2 },
           needs_vision: { noul: 0.9 },
           needs_long_context: { noul: 0.1 },
@@ -301,7 +301,7 @@ test('Router and WorkContextClassifier use local-decision with zero cloud reques
   const decision = await router.route({ prompt: 'Fix this broken layout screenshot', screenshot: true }, models);
   assert.equal(decision.tier, 'local-decision');
   assert.equal(decision.pick, 'coder');
-  assert.equal(decision.task_hint, null, 'local-decision classifies from full benchmarks like Clef');
+  assert.equal(decision.task_hint, null, 'local-decision classifies the work like Clef');
   assert.equal(calls[0].images[0].base64, 'c2NyZWVuc2hvdA==');
   assert.equal(router.usage().neurons, 0);
 

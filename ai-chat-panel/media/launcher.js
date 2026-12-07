@@ -739,22 +739,35 @@
     target.querySelectorAll('.history-peek-shape path').forEach((path) => path.setAttribute('d', outline));
   }));
 
-  // Each chat sits beneath its project in the rail, so the tile leads directly with its provider logo (Claude, Codex,
-  // Antigravity, Copilot) and uses an open dashed slot for a brand-new chat with no turn yet.
-  function tileMark(_session, agent) {
+  // Whether each sidebar chat tile shows its agent vendor logo ('agent') or its Clef work-context symbol ('context').
+  // Never both at once: when 'context' is selected and a chat has a classified category, the symbol replaces the vendor
+  // logo at full tile size; unclassified chats fall back to the agent logo (or the open dashed slot before the first turn).
+  const CONTEXT = window.CONTEXT_ASSETS || { categories: [], icons: {} };
+  const chatIconMode = () => (window.RAIL_LIMITS?.chatIcon === 'context' ? 'context' : 'agent');
+  function contextOf(session) {
+    if (chatIconMode() !== 'context') return null;
+    const id = session.workContext?.categoryId;
+    const category = CONTEXT.categories.find((entry) => entry.id === id);
+    return category && CONTEXT.icons[id] ? { id, label: category.label, svg: CONTEXT.icons[id] } : null;
+  }
+
+  function contextMark(context) {
+    const mark = document.createElement('span');
+    mark.className = 'context-mark';
+    mark.dataset.context = context.id;
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = context.svg;
+    return mark;
+  }
+
+  function tileMark(session, agent) {
+    const context = contextOf(session);
+    if (context) return contextMark(context);
     if (agent) { const logo = modelMark(agent); logo.removeAttribute('title'); return logo; }
     const slot = document.createElement('span');
     slot.className = 'slot-mark';
     slot.setAttribute('aria-hidden', 'true'); // no turn yet: an open slot, not a blank tile
     return slot;
-  }
-
-  // What the chat is working on right now (lib/work-context.js): a bundled icon and its name, or null (no category yet, or no icon file).
-  const CONTEXT = window.CONTEXT_ASSETS || { categories: [], icons: {} };
-  function contextOf(session) {
-    const id = session.workContext?.categoryId;
-    const category = CONTEXT.categories.find((entry) => entry.id === id);
-    return category && CONTEXT.icons[id] ? { label: category.label, svg: CONTEXT.icons[id] } : null;
   }
 
   function historyPeek(session, rowClasses, agent, title, context, options = {}) {
@@ -767,8 +780,7 @@
     if (context) {
       const chip = peek.querySelector('.history-peek-context');
       chip.hidden = false;
-      chip.innerHTML = context.svg;
-      chip.append(context.label);
+      chip.textContent = context.label;
     }
     if (session.branchCount > 1) {
       const branchTag = document.createElement('span');
@@ -987,6 +999,7 @@
   // The project list arrives separately from the chats (main.js); the previews pick up its icons when it does.
   window.addEventListener('rail-projects', () => lastSessions && renderHistory(lastSessions, lastFolders));
   window.addEventListener('rail-limits', () => lastSessions && renderHistory(lastSessions, lastFolders));
+  window.addEventListener('rail-chat-icon-changed', () => lastSessions && renderHistory(lastSessions, lastFolders));
 
   function folderMiniGrid(members) {
     if (!members.length) {
@@ -1085,6 +1098,7 @@
         { icon: MENU_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => startRailRename(item, title, 'Chat title', (next) => vscode.postMessage({ type: 'renameChat', id: session.id, title: next })) },
         { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
         { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
+        { icon: MENU_ICONS.fork, text: 'Share chat…', action: 'shareChat', run: () => vscode.postMessage({ type: 'chatShare', action: 'list', id: session.id }) },
       ];
       if (session.branchCount > 1) {
         entries.push({
@@ -1136,14 +1150,6 @@
     });
     if (agent) item.dataset.agent = agent; // the provider's colour for the orb
     item.append(row, time, wideTitle, historyPeek(session, row.className, agent, title, context, options));
-    if (context) {
-      // The work icon sits on the tile's lower-left corner, on the item (the tile itself is clipped to the bubble).
-      const badge = document.createElement('span');
-      badge.className = 'history-context';
-      badge.setAttribute('aria-hidden', 'true');
-      badge.innerHTML = context.svg;
-      item.append(badge);
-    }
     if (session.pinned) {
       // A pushpin on the tile's top-left corner (the same glyph as the project pins); pinned chats lead the list.
       const pin = document.createElement('span');

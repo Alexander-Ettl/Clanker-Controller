@@ -206,6 +206,29 @@
         post(ATLAS_SKILLS_PAYLOAD);
         return;
       }
+      if (m.type === 'requestKnowledge') {
+        queueMicrotask(sendKnowledgeSample);
+        return;
+      }
+      if (m.type === 'chatShare') {
+        const rid = m.requestId;
+        const bundle = ATLAS_SHARE_BUNDLE;
+        if (m.action === 'list') {
+          queueMicrotask(() => post({ type: 'chatShare', state: 'select', requestId: rid, id: 'atlas-share', turns: [
+            { id: 0, label: 'Can you check the launch checklist?' },
+            { id: 2, label: 'Prepare the release notes for [email].' },
+          ] }));
+        } else if (m.action === 'review') {
+          queueMicrotask(() => post({ type: 'chatShare', state: 'review', requestId: rid, bundle, token: 'atlas-reviewed' }));
+        } else if (m.action === 'copy' || m.action === 'save') {
+          queueMicrotask(() => post({ type: 'chatShare', state: m.action === 'copy' ? 'copied' : 'saved', requestId: rid }));
+        } else if (m.action === 'import') {
+          queueMicrotask(() => post({ type: 'chatShare', state: 'imported', requestId: rid, bundle, token: 'atlas-imported' }));
+        } else if (m.action === 'fork') {
+          queueMicrotask(() => post({ type: 'chatShare', state: 'forked', requestId: rid }));
+        }
+        return;
+      }
       return origPost(m);
     };
   }
@@ -239,6 +262,29 @@
     const plusMenu = document.getElementById('plusMenu');
     if (plusMenu) { plusMenu.classList.remove('is-open'); plusMenu.removeAttribute('hidden'); }
     document.querySelector('.chat-find:not([hidden]) [data-find="close"]')?.click();
+  }
+
+  const ATLAS_SHARE_BUNDLE = {
+    format: 'clanker-share', version: 1, title: 'Release notes',
+    turns: [[
+      { role: 'user', text: 'Prepare the release notes for [email].' },
+      { role: 'assistant', text: 'The release notes are ready. I removed the staging password from the example.' },
+      { role: 'tool', label: 'Search', text: 'STAGING_PASSWORD=[secret]; release notes found' },
+    ]],
+  };
+
+  function sendKnowledgeSample() {
+    const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+    post({
+      type: 'knowledge', syncMinutes: 30, root: '/home/user/.clanker/knowledge', currentProjectId: 'p1',
+      projects: [{ id: 'p1', name: 'Clanker Controller' }, { id: 'p2', name: 'Design System' }, { id: 'p3', name: 'Website' }],
+      sources: [
+        { id: 's1', host: 'github.com', owner: 'acme', repo: 'ai-context', branch: '', resolvedBranch: 'main', scope: 'all', projects: [], status: 'ready', message: '', lastSync: minutesAgo(5), commit: 'a1b2c3d', subject: 'Add API spec v3', sizeBytes: 182 * 1024 ** 2, sizeApproximate: false, usesLfs: true, lfsMissing: false, syncing: false, deferred: false, dir: '/home/user/.clanker/knowledge/github.com/acme/ai-context@default', skillsTrust: 'trusted' },
+        { id: 's2', host: 'ghe.acme-corp.com', owner: 'platform', repo: 'engineering-specs', branch: 'release', resolvedBranch: '', scope: 'projects', projects: ['p1', 'p2'], status: 'auth', message: 'Sign-in needed. Run `gh auth login --hostname ghe.acme-corp.com` in a terminal, then Sync now.', lastSync: null, commit: '', subject: '', sizeBytes: null, syncing: false, deferred: false, dir: '' },
+        { id: 's3', host: 'github.com', owner: 'acme', repo: 'design-system-docs', branch: '', resolvedBranch: 'main', scope: 'projects', projects: ['p3'], status: 'offline', message: 'Offline. Using the last downloaded copy.', lastSync: minutesAgo(190), commit: '9f8e7d6', subject: 'Tokens', sizeBytes: 12.4 * 1024 ** 2, lfsMissing: true, syncing: false, deferred: false, dir: '' },
+        { id: 's4', host: 'github.com', owner: 'acme', repo: 'agent-skills', skillsTrust: 'changed', branch: '', resolvedBranch: 'main', scope: 'all', projects: [], status: 'local-changes', message: '2 local changes. Updates wait until they are pushed or discarded.', lastSync: minutesAgo(60 * 26), commit: '4c5d6e7', sizeBytes: 3.1 * 1024 ** 2, syncing: false, deferred: false, dir: '' },
+      ],
+    });
   }
 
   function sendLoopsSample() {
@@ -290,6 +336,35 @@
 
     if (activeState === 'active') {
       showLatestSteps();
+      return;
+    }
+
+    if (activeState === 'running') {
+      const turnStartedAt = Date.now() - (5 * 60 + 43) * 1000;
+      const cmdStartedAt = Date.now() - 18 * 1000;
+      post({
+        type: 'chatLoaded',
+        running: { agentId: 'gemini', modelLabel: 'Gemini 4 Neon High', startedAt: turnStartedAt },
+        chat: {
+          id: 'atlas-running', modelId: 'gemini-4-neon-high',
+          messages: [
+            { role: 'user', text: 'Render two live 4:5 Blender 5.0.1 editorial test shots and run the AI pass.' },
+            { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', inProgress: true, text: 'Upgraded the studio lighting and CMF presets. Rendering two live 4:5 Blender 5.0.1 editorial shots now.' },
+          ],
+          turnQueue: { paused: false, turns: [] },
+        },
+      });
+      post({ type: 'detailLevel', level: 3 });
+      post({ type: 'tool_start', name: 'shell', toolId: 'atlas-cmd', command: 'blender -b scene.blend --python scripts/render_editorial.py -- --aspect 4:5', startedAt: cmdStartedAt });
+      return;
+    }
+
+    if (activeState === 'share') {
+      post({ type: 'chatShare', state: 'select', id: 'atlas-share', turns: [
+        { id: 0, label: 'Can you check the launch checklist?' },
+        { id: 2, label: 'Prepare the release notes for [email].' },
+      ] });
+      post({ type: 'chatShare', state: 'review', bundle: ATLAS_SHARE_BUNDLE, token: 'atlas-reviewed' });
       return;
     }
 
@@ -568,6 +643,12 @@
       return;
     }
 
+    if (activeState === 'settings-knowledge') {
+      post({ type: 'openSettings', tab: 'knowledge' });
+      queueMicrotask(sendKnowledgeSample);
+      return;
+    }
+
     if (activeState === 'settings-models') {
       sendConnections();
       post({ type: 'openSettings', tab: 'models' });
@@ -638,6 +719,7 @@
     window.removeEventListener('message', afterDeckChat);
     queueMicrotask(() => {
       post(ATLAS_SKILLS_PAYLOAD);
+      post({ type: 'typingPrefs', prefs: { spelling: true, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' }, local: { ready: false } });
       applyState(activeState);
     });
   }

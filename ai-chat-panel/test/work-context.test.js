@@ -53,10 +53,15 @@ test('a manual category skips automatic classification', async () => {
 });
 
 test('every category has a bundled, allowlisted icon file', () => {
-  assert.equal(ids.length, 24);
-  assert.equal(new Set(ids).size, 24);
+  assert.equal(ids.length, 40);
+  const iconIds = wc.CHAT_ICON_OPTIONS.map(({ id }) => id);
+  assert.equal(new Set(iconIds).size, iconIds.length);
+  assert.equal(new Set(wc.CHAT_ICON_OPTIONS.map(({ label }) => label)).size, iconIds.length);
   const assets = wc.contextAssets(path.join(__dirname, '..', 'media'));
-  assert.deepEqual(Object.keys(assets.icons).sort(), [...ids].sort());
+  assert.deepEqual(Object.keys(assets.icons).sort(), [...iconIds].sort());
+  assert.ok(ids.includes('print3d'));
+  assert.ok(iconIds.includes('camera'));
+  assert.equal(wc.readStored({ version: 1, categoryId: 'camera', manual: true }).categoryId, 'camera');
   assert.equal(wc.isCategoryId('../evil'), false);
   assert.equal(wc.readStored({ version: 1, categoryId: 'nope' }), null);
   assert.deepEqual(wc.readStored({ version: 1, categoryId: 'auth', updatedAt: 'x', junk: 1 }), { categoryId: 'auth', updatedAt: 'x' });
@@ -87,7 +92,7 @@ test('initial icons use the last substantive request, while acknowledgements kee
   assert.equal(established.chat.workContext.categoryId, 'auth');
 });
 
-test('the request is one choice question over all 24 ids, bounded and redacted', () => {
+test('the request is one choice question over all automatic categories, bounded and redacted', () => {
   const secrets = ['sk-supersecretvalue1234'];
   const long = 'x'.repeat(5000);
   const run = chatRun('c', [long, long, long, long, long, long, `use key sk-supersecretvalue1234 and gsk_abcdefghijk now to ${long}`]);
@@ -100,7 +105,7 @@ test('the request is one choice question over all 24 ids, bounded and redacted',
   assert.equal(payload.questions.context.type, 'choice');
   assert.deepEqual(Object.keys(payload.questions.context.criteria), ids);
   const text = JSON.stringify(payload);
-  assert.ok(Math.ceil(Buffer.byteLength(text) / 3) <= 2000 - 256, 'inside the token target');
+  assert.ok(Math.ceil(Buffer.byteLength(text) / 3) <= wc.LIMITS.inputTokens - 256, 'inside the token target');
   assert.doesNotMatch(text, /sk-supersecret|gsk_abcdef|TOOL OUTPUT|shot\.png/);
   assert.equal(payload.state.current_category, null);
   assert.equal(payload.images, undefined);
@@ -109,6 +114,8 @@ test('the request is one choice question over all 24 ids, bounded and redacted',
 
 test('Clef answers are validated before anything is stored', () => {
   const result = (context) => ({ answers: { context } });
+  assert.equal(wc.readChoice(result({ probabilities: odds('print3d') })).id, 'print3d');
+  assert.equal(wc.readChoice(result({ probabilities: { camera: 1 } })), null, 'manual-only icons are outside the classifier choices');
   assert.deepEqual(wc.readChoice(result({ choice: 'design', probabilities: odds('design', 0.8, 'frontend', 0.1) })), { id: 'design', probability: 0.8, runnerUp: 0.1 });
   assert.equal(wc.readChoice({ result: result({ value: 'auth', probs: odds('auth') }) }).id, 'auth', 'result-wrapped and alternative field names');
   assert.equal(wc.readChoice(result({ probabilities: odds('voice', 0.7, 'general', 0.1) })).id, 'voice', 'the top probability when no choice is named');

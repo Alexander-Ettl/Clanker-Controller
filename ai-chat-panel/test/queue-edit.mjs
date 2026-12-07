@@ -286,6 +286,13 @@ try {
   const autoQueuedRow = page.locator('.turn-queue-item[data-id="auto-queued"]');
   assert.equal(await autoQueuedRow.locator('.model-pill').getAttribute('data-brand'), 'auto');
   assert.equal(await autoQueuedRow.locator('.model-pill-label').textContent(), 'Auto');
+  const pillStyle = await page.evaluate(() => {
+    const label = document.querySelector('.turn-queue-item[data-id="auto-queued"] .model-pill-label');
+    const picker = document.querySelector('.model-picker');
+    const ls = getComputedStyle(label), ps = getComputedStyle(picker);
+    return { label: { weight: ls.fontWeight, size: ls.fontSize, color: ls.color }, picker: { weight: ps.fontWeight, size: ps.fontSize, color: ps.color } };
+  });
+  assert.deepEqual(pillStyle.label, pillStyle.picker, 'queued model label matches composer model picker typography and neutral color');
   await page.waitForTimeout(260);
   await page.locator('.turn-queue-strip').screenshot({ path: 'out/ui-review/auto-queue-strip.png', animations: 'disabled' });
 

@@ -22,35 +22,36 @@ const fleet = [
 const project = { project: '~/dev/clanker-controller', project_name: 'Clanker Controller', stack: ['JavaScript', 'VS Code extension'], language: 'en' };
 const byId = (id) => fleet.find((m) => m.id === id);
 const left = (pct) => ({ remaining: pct });
-const decision = (pick, confidence, complexity, probabilities, extra = {}) => ({ pick, confidence, complexity, probabilities, needs_vision: false, needs_long_context: false, continuation: true, ...extra });
+// Clef answers what kind of work it is (one of the benchmark focuses) and how demanding; Clanker picks the model.
+const decision = (focus, confidence, complexity, focus_probabilities, extra = {}) => ({ focus, confidence, complexity, focus_probabilities, needs_vision: false, needs_long_context: false, continuation: true, ...extra });
 
 const cases = [
   {
     id: 'email', title: 'Routine writing', sent: 'Draft an email to the client about the delay',
     quotas: { claude: left(72), gemini: left(88), codex: left(64) },
-    clef: decision('claude-sonnet-5-5-high', 0.86, 0.3, { 'claude-sonnet-5-5-high': 0.52, 'claude-opus-5-5-high': 0.18, 'gemini-4-neon-high': 0.16, 'gemini-3.8-flash-high': 0.09, 'gpt-6.2-sol-high': 0.05 }),
-    notes: ['Clef reads the request as routine writing, so it ignores the most expensive models.', 'Sonnet scores close to the leaders at about two thirds of Opus\'s price.'],
+    clef: decision('writing', 0.86, 0.33, { writing: 0.86, language: 0.05, general: 0.04 }),
+    notes: ['Clef only answers what kind of work this is (writing) and how demanding it is (routine). It never sees model names, scores or prices.', 'Routine work lets every model within 20 points of the best writing score count as good enough, so Clanker takes the cheapest of them: Flash.'],
   },
   {
     id: 'race', title: 'Expert debugging', sent: 'Find the race condition that loses queued turns',
     previous: 'claude-sonnet-5-5-high', recent: [{ role: 'user', text: 'Two prompts sent while a run is active sometimes vanish' }, { role: 'assistant', text: 'I can reproduce it with three queued turns. The queue drains before the new turn is saved.' }],
     quotas: { claude: left(72), gemini: left(88), codex: left(64) },
-    clef: decision('claude-opus-5-5-high', 0.91, 0.88, { 'claude-opus-5-5-high': 0.5, 'gemini-4-neon-high': 0.3, 'gpt-6.2-sol-high': 0.12, 'claude-sonnet-5-5-high': 0.06, 'gemini-3.8-flash-high': 0.02 }),
-    notes: ['Hard debugging is expert work, so the extra cost of the top tier is worth paying.', 'recent_work supplies context for the vague words in the request; it is not the task.'],
+    clef: decision('backend', 0.91, 1, { backend: 0.91, build: 0.04, devops: 0.02 }),
+    notes: ['Clef rates hard debugging as expert backend work, where only models within 5 points of the leader count, so price matters less. Neon leads.', 'The chat already runs on Claude and Opus is almost as good, so Clanker keeps the Claude session instead of a full handoff.', 'recent_work supplies context for the vague words in the request; it is not the task.'],
   },
   {
     id: 'continue', title: 'Continue after the limit', sent: 'continue',
     previous: 'claude-opus-5-5-high', chat: [{ role: 'user', text: 'Build the settings page with a Models tab and a usage chart' }, { role: 'assistant', text: 'Usage limit reached. Resets at 18:40.' }],
     quotas: { claude: left(0), gemini: left(64), codex: left(41) },
-    clef: decision('gemini-4-neon-high', 0.82, 0.7, { 'gemini-4-neon-high': 0.46, 'gpt-6.2-sol-high': 0.34, 'gemini-3.8-flash-high': 0.14 }, { }),
-    notes: ['The prompt was only "continue", so Auto routes on your last real prompt. The CLI still receives "continue".', 'Claude is out of usage and is dropped before Clef sees the candidates.', 'Gemini is a different CLI than the chat\'s Claude session, so Clanker starts a new session with a briefing.'],
+    clef: decision('build', 0.82, 0.67, { build: 0.82, visual: 0.09, backend: 0.05 }),
+    notes: ['The prompt was only "continue", so Auto routes on your last real prompt. The CLI still receives "continue".', 'Claude is out of usage and is dropped before Clanker compares the models.', 'Sol is a different CLI than the chat\'s Claude session, so Clanker starts a new session with a briefing.'],
   },
   {
     id: 'screenshot', title: 'Screenshot attached', sent: 'The send button is misaligned in this screenshot',
     screenshot: true,
     quotas: { claude: left(72), gemini: left(88), codex: left(64) },
-    clef: decision('gemini-4-neon-high', 0.8, 0.45, { 'gemini-4-neon-high': 0.4, 'claude-sonnet-5-5-high': 0.3, 'claude-opus-5-5-high': 0.15, 'gpt-6.2-sol-high': 0.1, 'gemini-3.8-flash-high': 0.05 }, { needs_vision: true }),
-    notes: ['Clef also receives the image, shrunk to a JPEG. Only models that can see images stay in.', 'A screenshot of a bug is judged by the bug, not as a visual-design task.'],
+    clef: decision('visual', 0.8, 0.33, { visual: 0.8, backend: 0.12, general: 0.03 }, { needs_vision: true }),
+    notes: ['Clef also receives the image, shrunk to a JPEG. Only models that can see images stay in.', 'A misaligned button is UI work, so Clef answers visual. A screenshot alone would not make a task visual design.'],
   },
 ];
 
@@ -64,7 +65,7 @@ async function run(c) {
   const messages = c.chat || c.recent || [];
   const prompt = c.chat ? continuedPrompt(c.chat, c.sent) : c.sent;
   const result = await router.route({ prompt, ...project, recent_work: messages, previous: c.previous && byId(c.previous), screenshot: !!c.screenshot, turns_since_switch: 0 }, fleet, c.quotas);
-  const clefSees = { ...sent, state: { ...sent.state, task_profiles: '(your editable task profiles, collapsed here)' } };
+  const clefSees = sent;
   return { id: c.id, title: c.title, sent: c.sent, routedOn: prompt, notes: c.notes, clefSees, clefAnswers: c.clef, clankerDecides: (({ latency_ms, ...rest }) => rest)(JSON.parse(JSON.stringify(result))) };
 }
 

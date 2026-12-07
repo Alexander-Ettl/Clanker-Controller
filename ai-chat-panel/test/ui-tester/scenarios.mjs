@@ -140,7 +140,9 @@ export const scenarios = [
     await status.waitFor();
     assert.equal(await status.locator('.pending-label').innerText(), 'Running command');
     assert.match(await status.locator('.pending-time').innerText(), /^27m/);
-    assert.equal(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+    assert.match(await status.locator('.pending-total-time').innerText(), /^27m.* total$/);
+    assert.equal(await status.locator('.pending-tool-icon svg').count(), 1);
+    assert.notEqual(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none');
   } },
   { id: 'transcript-notices', focus: '.turn:has(.chat-notice.is-memory)', setup: async page => {
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -704,6 +706,35 @@ export const scenarios = [
     });
     assert.equal(office, 'Word preview');
   } },
+  ...['light', 'dark'].map(theme => ({
+    id: `sent-attachment-grid-${theme}`, focus: '.msg-attachments', setup: async page => {
+      const files = [
+        'KT_II_-_V06_Gestaltungselemente.pdf', 'KT_II_-_V05_Gestaltungsgrundlagen.pdf',
+        'KT_II_-__05_Aufgabenstellung.pdf', 'KT_II_-__05_Folien.pdf',
+        'KT_II_-__04_Aufgabenstellung.pdf', 'KT_II_-__04_Folien__inkl._Beispielen.pdf',
+      ].map((name, index) => ({ name, path: name, mime: 'application/pdf', size: 944000 + index * 202000, uri: samplePdf() }));
+      await page.evaluate(({ files, theme }) => {
+        document.body.classList.remove('vscode-light', 'vscode-dark');
+        document.body.classList.add(`vscode-${theme}`);
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'userMessage', text: 'Bitte aktualisiere den Bestand mit diesen Vorlesungsunterlagen.', files } }));
+      }, { files, theme });
+      await page.waitForFunction(count => document.querySelectorAll('.msg-attachments .attachment-pdf:not([hidden])').length === count, files.length);
+      const cards = await page.locator('.msg-attachments .attachment-chip').evaluateAll(chips => chips.map(chip => {
+        const { x, y, width, right } = chip.getBoundingClientRect();
+        const downloadInset = right - chip.querySelector('.attachment-download').getBoundingClientRect().right;
+        return { x, y, width, downloadInset };
+      }));
+      assert.ok(cards.every(card => Math.abs(card.width - cards[0].width) < 1));
+      assert.ok(cards.every(card => Math.abs(card.downloadInset - cards[0].downloadInset) < 1));
+      if (page.viewportSize().width === 900) {
+        assert.equal(cards[0].y, cards[1].y, 'wide panes keep the two-column layout');
+        assert.equal(cards[1].x, cards[3].x, 'the shorter filename keeps the same column edge');
+      } else {
+        assert.equal(cards[0].x, cards[1].x, 'narrow panes wrap into one column');
+        assert.ok(cards[1].y > cards[0].y);
+      }
+    },
+  })),
   { id: 'attachment-carousel', focus: '.image-lightbox', setup: async page => {
     await page.evaluate(() => {
       const image = color => {
@@ -1468,20 +1499,24 @@ export const scenarios = [
     },
   }))),
   { id: 'recent-context-hover', sidebar: true, height: 1100, focus: '.history-item', setup: async page => {
-    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'history', sessions: [{
-      id: 'hover-context', title: 'Conditional Hide Comment Button', models: ['claude'], latestAgent: 'claude',
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const project = { id: 'visor', name: 'Visor', root: 'C:/projects/visor' };
+    await post({ type: 'railLimits', value: { projects: 3, chats: 3, projectFolders: true, chatIcon: 'context' } });
+    await post({ type: 'project', project, projects: [project], chatId: 'hover-context' });
+    await post({ type: 'history', sessions: [{
+      id: 'hover-context', projectId: 'visor', title: 'Conditional Hide Comment Button', models: ['claude'], latestAgent: 'claude',
       projectName: 'Visor', updatedAt: '2026-10-29T12:00:00Z',
       workContext: { version: 1, categoryId: 'frontend' },
       lastMessage: { role: 'assistant', agent: 'claude', text: 'Markup and logic are in place.' },
-    }] } })));
+    }] });
     const item = page.locator('.history-item');
-    const badge = item.locator('.history-context');
-    await badge.waitFor({ state: 'visible' });
+    await item.locator('.history-lead .context-mark svg').waitFor({ state: 'visible' });
+    assert.equal(await item.locator('.history-lead .agent-mark').count(), 0, 'topic symbol replaces agent logo');
+    assert.equal(await item.locator('.history-context').count(), 0, 'no corner badge');
     await item.hover();
-    await badge.waitFor({ state: 'hidden' });
     await page.waitForTimeout(750);
     assert.equal(await item.locator('.history-peek-context').innerText(), 'Interface');
-    assert.equal(await item.locator('.history-peek-context svg').isVisible(), true);
+    assert.equal(await item.locator('.history-peek-mark .context-mark svg').isVisible(), true);
   } },
   { id: 'project-rail-three', sidebar: true, height: 1050, focus: '.project-pill', scope: '.project-pill', setup: async page => {
     const projects = ['a', 'b', 'c', 'd'].map(id => ({ id, name: `Project ${id.toUpperCase()}`, root: `C:/projects/${id}` }));

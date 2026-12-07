@@ -23,6 +23,7 @@
     sidebar: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.2"/><path d="M10 2.5v11m2-7.5h.2M12 8h.2m-.2 2h.2"/></svg>',
     globe: svg('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.7 1.6 2.5 3.4 2.5 5.5S9.7 11.9 8 13.5M8 2.5C6.3 4.1 5.5 5.9 5.5 8s.8 3.9 2.5 5.5"/>'),
     folder: svg('<path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/>'),
+    openBook: svg('<path d="M8 4.2C6.6 3.1 4.7 2.8 2.5 3.4v9.3c2.2-.6 4.1-.3 5.5.8 1.4-1.1 3.3-1.4 5.5-.8V3.4c-2.2-.6-4.1-.3-5.5.8zM8 4.2v9.3"/>'),
     loop: svg('<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.5 2l2.5 2.5-2.5 2.5M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.5 9 3 11.5 5.5 14"/>'),
     clock: svg('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.3"/>'),
     terminal: svg('<path d="M3 4.5 6.5 8 3 11.5M8 11.5h5"/>'),
@@ -37,6 +38,7 @@
     search: svg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
     star: svg('<path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3 4.3 13.3l.8-4.1L2 6.3l4.2-.5z"/>'),
     close: svg('<path d="m4.5 4.5 7 7m0-7-7 7"/>'),
+    keyboard: svg('<rect x="1.8" y="4" width="12.4" height="8" rx="1.8"/><path d="M4.5 6.6h.01M6.8 6.6h.01M9.2 6.6h.01M11.5 6.6h.01M5.5 9.4h5"/>'),
     mic: svg('<rect x="6" y="2" width="4" height="7" rx="2"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2"/>'),
     key: svg('<circle cx="5.5" cy="10.5" r="2.5"/><path d="m7.3 8.7 6.2-6.2M11 5l1.8 1.8M9.5 6.5l1.5 1.5"/>'),
     chart: svg('<path d="M3 13V8M8 13V3M13 13V6"/>'),
@@ -93,10 +95,13 @@
     panel.className = `cs-login is-${login.stage}`;
     panel.dataset.agent = agent;
     const busy = login.stage === 'starting' || login.stage === 'verifying';
+    const bgLabel = login.background && login.accountLabel ? login.accountLabel : '';
     const text = {
-      starting: 'Opening Google sign-in in your browser…',
-      waiting: 'Sign in in your browser, then paste the code Google shows (or the address of the page you land on).',
-      verifying: 'Checking the code…',
+      starting: bgLabel ? `Opening Google sign-in for ${bgLabel} (active account stays unchanged)…` : 'Opening Google sign-in in your browser…',
+      waiting: bgLabel
+        ? `Sign in ${bgLabel} in your browser (active account stays unchanged), then paste the code Google shows (or the address of the page you land on).`
+        : 'Sign in in your browser, then paste the code Google shows (or the address of the page you land on).',
+      verifying: bgLabel ? `Checking the code for ${bgLabel}…` : 'Checking the code…',
       failed: login.error || 'The sign-in did not finish.',
     }[login.stage] || '';
     panel.innerHTML = `<p class="cs-login-text${busy ? ' is-busy' : ''}"></p>`;
@@ -136,7 +141,16 @@
       links.append(button('Open the page again', 'cs-link', () => vscode.postMessage({ type: 'openLoginLink', agent })));
       links.append(button('Copy link', 'cs-link', (event) => { vscode.postMessage({ type: 'copyLoginLink', agent }); event.currentTarget.textContent = 'Copied'; }));
     }
-    if (login.stage === 'failed') links.append(button('Try again', 'cs-btn is-small is-primary', () => vscode.postMessage({ type: 'connectCli', agent })));
+    if (login.stage === 'failed') {
+      const retry = () => {
+        if (login.background && login.accountId) {
+          vscode.postMessage(agent === 'gemini'
+            ? { type: 'geminiAccount', op: 'signIn', id: login.accountId }
+            : { type: 'providerAccount', agent, op: 'signIn', id: login.accountId });
+        } else vscode.postMessage({ type: 'connectCli', agent });
+      };
+      links.append(button('Try again', 'cs-btn is-small is-primary', retry));
+    }
     if (login.stage !== 'verifying') links.append(button(login.stage === 'failed' ? 'Dismiss' : 'Cancel', 'cs-link', () => { loginDraft[agent] = ''; vscode.postMessage({ type: 'cancelLogin', agent }); }));
     panel.append(links);
     return panel;
@@ -437,9 +451,11 @@
       <button class="cs-tab" role="tab" data-tab="models" aria-selected="false" aria-label="Models" title="Models" type="button"><span class="cs-tab-icon" data-tint="models">${ICON.cube}</span><span class="cs-tab-copy"><span class="cs-tab-name">Models</span><span class="cs-tab-meta" data-role="tabMetaModels"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="routing" aria-selected="false" aria-label="Auto-Routing" title="Auto-Routing" type="button"><span class="cs-tab-icon" data-tint="routing">${autoGlyph()}</span><span class="cs-tab-copy"><span class="cs-tab-name">Auto-Routing</span><span class="cs-tab-meta" data-role="tabMetaRouting"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="skills" aria-selected="false" aria-label="Skills" title="Skills" type="button"><span class="cs-tab-icon" data-tint="skills">${ICON.spark}</span><span class="cs-tab-copy"><span class="cs-tab-name">Skills</span><span class="cs-tab-meta" data-role="tabMetaSkills"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="knowledge" aria-selected="false" aria-label="Knowledge" title="Knowledge" type="button"><span class="cs-tab-icon" data-tint="knowledge">${ICON.openBook}</span><span class="cs-tab-copy"><span class="cs-tab-name">Knowledge</span><span class="cs-tab-meta" data-role="tabMetaKnowledge"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="look" aria-selected="false" aria-label="Appearance" title="Appearance" type="button"><span class="cs-tab-icon" data-tint="look">${ICON.layers}</span><span class="cs-tab-copy"><span class="cs-tab-name">Appearance</span><span class="cs-tab-meta" data-role="tabMetaLook"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="sidebar" aria-selected="false" aria-label="Sidebar" title="Sidebar" type="button"><span class="cs-tab-icon" data-tint="sidebar">${ICON.sidebar}</span><span class="cs-tab-copy"><span class="cs-tab-name">Sidebar</span></span></button>
       <button class="cs-tab" role="tab" data-tab="chats" aria-selected="false" aria-label="Chats &amp; Sound" title="Chats &amp; Sound" type="button"><span class="cs-tab-icon" data-tint="chats">${ICON.chat}</span><span class="cs-tab-copy"><span class="cs-tab-name">Chats &amp; Sound</span><span class="cs-tab-meta" data-role="tabMetaChats"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="typing" aria-selected="false" aria-label="Typing" title="Typing" type="button"><span class="cs-tab-icon" data-tint="typing">${ICON.keyboard}</span><span class="cs-tab-copy"><span class="cs-tab-name">Typing</span><span class="cs-tab-meta" data-role="tabMetaTyping"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="voice" aria-selected="false" aria-label="Voice" title="Voice" type="button"><span class="cs-tab-icon" data-tint="voice">${ICON.mic}</span><span class="cs-tab-copy"><span class="cs-tab-name">Voice</span><span class="cs-tab-meta" data-role="tabMetaVoice"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="usage" aria-selected="false" aria-label="Usage &amp; Limits" title="Usage &amp; Limits" type="button"><span class="cs-tab-icon" data-tint="usage">${ICON.gauge}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage &amp; Limits</span><span class="cs-tab-meta" data-role="tabMetaUsage"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="safety" aria-selected="false" aria-label="Safety &amp; Privacy" title="Safety &amp; Privacy" type="button"><span class="cs-tab-icon" data-tint="safety">${ICON.shield}</span><span class="cs-tab-copy"><span class="cs-tab-name">Safety &amp; Privacy</span><span class="cs-tab-meta" data-role="tabMetaSafety"></span></span></button>
@@ -548,8 +564,11 @@
             <select class="cs-select" data-role="railChats" aria-label="Chats per project in the sidebar"><option value="3" selected>3 (default)</option><option value="5">5</option><option value="8">8</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="0">All</option></select>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Work-context icons</span><span class="cs-desc">Classify prompts with the configured free routing service and show category icons beside chats.</span></div>
-            <button class="cs-switch" data-role="workContextIcons" role="switch" aria-checked="false" aria-label="Work-context icons" type="button"></button>
+            <div class="cs-info"><span class="cs-title">Chat icon</span><span class="cs-desc">Show the agent logo or a Clef topic symbol on sidebar chats. Topic symbols use your configured routing service; unclassified chats show the agent.</span></div>
+            <div class="chat-icon-picker pill-track" data-role="workContextIcons" role="radiogroup" aria-label="Sidebar chat icon">
+              <button class="chat-icon-pill active" data-chat-icon="agent" type="button" role="radio" aria-checked="true" title="Show each chat’s agent vendor logo">Agent</button>
+              <button class="chat-icon-pill" data-chat-icon="context" type="button" role="radio" aria-checked="false" title="Classify prompts and show the topic symbol instead of the agent logo">Topic symbol</button>
+            </div>
           </div>
         </section>
       </div>
@@ -819,50 +838,104 @@
       </div>
     </div>
 
+    <div class="cs-pane" data-pane="typing" role="tabpanel" hidden>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Typing</h3><p class="cs-pane-sub">Suggestions, spelling, and grammar while you write a prompt.</p></div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Suggestions</span></div>
+        <section class="cs-card cs-typing">
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Typing suggestions</span><span class="cs-desc">Uses your project vocabulary and recent prompts. Tab accepts the first suggestion.</span></div>
+            <select class="cs-select" data-role="typingPrediction" aria-label="Typing suggestions"><option value="off">Off</option><option value="pills">Pills</option><option value="ghost">Ghost text</option><option value="both">Both</option></select>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Local phrase model</span><span class="cs-desc">Optional model that runs on your CPU and suggests longer phrases.</span><span class="cs-typing-model" data-role="typingModelActions" hidden><span class="cs-tag" data-role="typingModelStatus" role="status"></span><button type="button" class="cs-btn is-small" data-role="typingInstall">Download</button></span></div>
+            <select class="cs-select" data-role="typingModel" aria-label="Local phrase model"><option value="off">Off</option><option value="qwen3-0.6b">Qwen3 0.6B · Recommended</option><option value="qwen3-1.7b">Qwen3 1.7B</option></select>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Cloud fallback</span><span class="cs-desc">Sends the end of your draft when the local model has no phrase. Private projects stay local.</span></div>
+            <select class="cs-select" data-role="typingFallback" aria-label="Cloud fallback"><option value="off">Off</option><option value="groq">Groq</option><option value="cloudflare-chat">Workers AI</option></select>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Checks</span></div>
+        <section class="cs-card cs-typing">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Spelling</span><span class="cs-desc">Checks English and German locally. Dictionaries download on first use. Words in your dictionary are never flagged.</span></div>
+            <button class="cs-switch" data-role="typingSpelling" role="switch" aria-checked="false" aria-label="Spelling" type="button"></button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Grammar</span><span class="cs-desc">Checks finished sentences with your local LanguageTool server on port 8081.</span></div>
+            <button class="cs-switch" data-role="typingGrammar" role="switch" aria-checked="false" aria-label="Grammar" type="button"></button>
+          </div>
+          <div class="cs-row cs-row-wrap" data-role="typingLanguageRow" hidden>
+            <div class="cs-info"><span class="cs-title">Grammar language</span></div>
+            <select class="cs-select" data-role="typingGrammarLanguage" aria-label="Grammar language"><option value="auto">Detect automatically</option><option value="en-US">English</option><option value="de-DE">German</option></select>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Dictionary</span><span class="cs-desc">Shared with dictation. Add names and project terms in Voice.</span></div>
+            <button class="cs-btn is-small" data-role="typingOpenDictionary" type="button">Open</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
     <div class="cs-pane" data-pane="voice" role="tabpanel" hidden>
       <div class="cs-pane-head"><h3 class="cs-pane-title">Voice</h3><p class="cs-pane-sub">Dictation hotkey, microphone, transcription, and dictionary.</p></div>
       <div class="cs-pane-body">
       <div class="cs-grp">
-        <section class="cs-card">
+        <div class="cs-grp-head"><span class="cs-grp-title">Hotkey</span></div>
+        <section class="cs-card cs-hotkey-card">
           <div class="cs-row cs-row-wrap cs-hotkey-row">
             <div class="cs-info">
-              <div class="cs-hotkey-head">
-                <span class="cs-title">Dictation hotkey</span>
-                <span class="cs-hotkey-layer" data-role="hotkeyLayer"></span>
-              </div>
+              <span class="cs-title-line"><span class="cs-title">Dictation hotkey</span><span class="cs-hotkey-layer" data-role="hotkeyLayer"></span></span>
               <span class="cs-desc" data-role="hotkeyDesc">Dictate from anywhere, without the mic button.</span>
+              <span class="cs-hotkey-status" data-role="hotkeyStatus" role="status" aria-live="polite" hidden></span>
             </div>
             <div class="cs-ractions cs-hotkey-actions">
               <button class="cs-btn cs-keycap" data-role="hotkeyBtn" type="button">Set hotkey</button>
               <button class="cs-btn is-small" data-role="hotkeyTest" type="button">Test</button>
-              <button class="cs-btn is-quiet" data-role="hotkeyClear" type="button" hidden>Clear</button>
+              <button class="cs-btn is-quiet is-small" data-role="hotkeyClear" type="button" hidden>Clear</button>
             </div>
           </div>
           <div class="cs-hotkey-diag" data-role="hotkeyDiag">
-            <div class="cs-hotkey-status" data-role="hotkeyStatus" role="status" aria-live="polite" hidden></div>
             <div class="cs-hotkey-probe" data-role="hotkeyProbe" hidden></div>
             <div class="cs-hotkey-conflicts" data-role="hotkeyConflicts" hidden></div>
-            <div class="cs-hotkey-linux" data-role="hotkeyLinux" hidden>
-              <div class="cs-hotkey-linux-bar">
-                <span class="cs-hotkey-linux-text" data-role="hotkeyLinuxText"></span>
-                <div class="cs-ractions">
-                  <button class="cs-btn is-small is-primary" data-role="hotkeyPortalSetup" type="button" hidden>Set up global shortcut</button>
-                  <button class="cs-btn is-small" data-role="hotkeyPortalChange" type="button" hidden>Change…</button>
-                  <button class="cs-btn is-small" data-role="hotkeyCopyScript" type="button">Copy script path</button>
-                  <button class="cs-btn is-quiet" data-role="hotkeyEditorLink" type="button">Editor shortcut…</button>
-                </div>
-              </div>
-              <details class="cs-hotkey-steps" data-role="hotkeyLinuxSteps">
-                <summary>KDE / GNOME manual shortcut steps</summary>
-                <p class="cs-desc" data-role="hotkeyLinuxStepsText"></p>
-              </details>
+          </div>
+          <div class="cs-hotkey-linux" data-role="hotkeyLinux" hidden>
+            <div class="cs-info">
+              <span class="cs-title">Global shortcut</span>
+              <span class="cs-desc" data-role="hotkeyLinuxText"></span>
             </div>
+            <div class="cs-hotkey-linux-actions">
+              <button class="cs-btn is-small is-primary" data-role="hotkeyPortalSetup" type="button" hidden>Set up global shortcut</button>
+              <button class="cs-btn is-small" data-role="hotkeyPortalChange" type="button" hidden>Change…</button>
+              <button class="cs-btn is-small" data-role="hotkeyCopyScript" type="button">Copy script path</button>
+              <button class="cs-btn is-small is-quiet" data-role="hotkeyEditorLink" type="button">Editor shortcut…</button>
+            </div>
+            <details class="cs-hotkey-steps" data-role="hotkeyLinuxSteps">
+              <summary>${ICON.chevron}<span>Set it up by hand in KDE or GNOME</span></summary>
+              <p class="cs-desc" data-role="hotkeyLinuxStepsText"></p>
+            </details>
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Hotkey behavior</span><span class="cs-desc" data-role="modeDesc"></span></div>
             <div class="voice-mode-picker pill-track" role="radiogroup" aria-label="Hotkey behavior">
               <button class="mode-pill" data-mode="toggle" type="button">Press to talk</button>
               <button class="mode-pill" data-mode="hold" type="button">Hold to talk</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Recording</span></div>
+        <section class="cs-card">
+          <div class="cs-row cs-row-wrap cs-mic-row">
+            <div class="cs-info"><span class="cs-title">Microphone</span><span class="cs-desc" data-role="micDesc">Used for dictation. A change applies to the next recording.</span></div>
+            <div class="cs-dd" data-role="micSelect">
+              <button class="cs-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Microphone"><span class="cs-dd-value"></span>${ICON.chevron}</button>
+              <div class="cs-dd-menu" role="listbox" aria-label="Microphone" hidden></div>
             </div>
           </div>
           <div class="cs-row">
@@ -872,13 +945,6 @@
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Pause background media</span><span class="cs-desc">Pause music and videos while you talk, then resume when recording ends. Works with Windows media controls and Linux MPRIS players.</span></div>
             <button class="cs-switch" data-role="voicePauseMedia" role="switch" aria-checked="true" aria-label="Pause background media" type="button"></button>
-          </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Microphone</span><span class="cs-desc" data-role="micDesc">Used for dictation. A change applies to the next recording.</span></div>
-            <div class="cs-dd" data-role="micSelect">
-              <button class="cs-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Microphone"><span class="cs-dd-value"></span>${ICON.chevron}</button>
-              <div class="cs-dd-menu" role="listbox" aria-label="Microphone" hidden></div>
-            </div>
           </div>
         </section>
       </div>
@@ -924,26 +990,6 @@
 
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Dictionary</span></div>
-        <section class="cs-card cs-typing" aria-label="Typing assistance">
-          <label class="cs-row"><span class="cs-info"><span class="cs-title">Spelling</span><span class="cs-desc">Check English and German locally. Downloads dictionaries on first use.</span></span><input type="checkbox" data-role="typingSpelling"></label>
-          <label class="cs-row"><span class="cs-info"><span class="cs-title">Typing suggestions</span><span class="cs-desc">Uses your project vocabulary and recent prompts. Tab accepts the first suggestion.</span></span>
-            <select class="cs-select" data-role="typingPrediction"><option value="pills">Pills</option><option value="ghost">Ghost text</option><option value="both">Both</option><option value="off">Off</option></select>
-          </label>
-          <label class="cs-row"><span class="cs-info"><span class="cs-title">Local phrase model</span><span class="cs-desc">Optional CPU model for longer suggestions.</span></span>
-            <select class="cs-select" data-role="typingModel"><option value="off">Off</option><option value="qwen3-0.6b">Qwen3 0.6B (recommended)</option><option value="qwen3-1.7b">Qwen3 1.7B</option></select>
-          </label>
-          <div class="cs-row" data-role="typingModelActions" hidden>
-            <span class="cs-info"><span class="cs-status" data-role="typingModelStatus" role="status"></span></span>
-            <button type="button" class="cs-btn is-small" data-role="typingInstall">Download</button>
-          </div>
-          <label class="cs-row"><span class="cs-info"><span class="cs-title">Cloud fallback</span><span class="cs-desc">Sends the draft ending when the local model yields no phrase. Private projects stay local.</span></span>
-            <select class="cs-select" data-role="typingFallback"><option value="off">Off</option><option value="groq">Groq</option><option value="cloudflare-chat">Workers AI</option></select>
-          </label>
-          <label class="cs-row"><span class="cs-info"><span class="cs-title">Grammar</span><span class="cs-desc">Checks completed sentences with your local LanguageTool server on port 8081.</span></span><input type="checkbox" data-role="typingGrammar"></label>
-          <label class="cs-row" data-role="typingLanguageRow" hidden><span class="cs-title">Grammar language</span>
-            <select class="cs-select" data-role="typingGrammarLanguage"><option value="auto">Detect automatically</option><option value="en-US">English</option><option value="de-DE">German</option></select>
-          </label>
-        </section>
         <section class="cs-card cs-dict" data-role="dictionary">
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Dictionary</span><span class="cs-desc" data-role="dictDesc">Shared by dictation and typing. Add words for one project or for all projects.</span></div>
@@ -1028,6 +1074,56 @@
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Status bar item</span><span class="cs-desc">Show the tunnel state at the bottom of the window.</span></div>
             <button class="cs-switch" data-role="statusBar" role="switch" aria-checked="false" aria-label="Status bar item" type="button"></button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="cs-pane" data-pane="knowledge" role="tabpanel" hidden>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Knowledge</h3><p class="cs-pane-sub">GitHub repos your agents read for reference, such as specs, skills and Markdown docs. They are kept on this computer, so they work offline.</p></div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Add a GitHub repo</span></div>
+        <section class="cs-card">
+          <form class="cs-kb-add" data-role="kbAddForm" novalidate>
+            <div class="cs-kb-fields">
+              <input class="cs-field" data-role="kbUrl" aria-label="GitHub repo" placeholder="owner/name or repo address" maxlength="400" autocomplete="off" spellcheck="false">
+              <input class="cs-field cs-kb-branch" data-role="kbBranch" aria-label="Branch, optional" placeholder="Branch (optional)" maxlength="200" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="cs-kb-scope">
+              <span class="cs-kb-label" id="kb-add-scope">Use in</span>
+              <div class="time-format-picker pill-track" role="radiogroup" aria-labelledby="kb-add-scope" data-role="kbAddScope">
+                <button class="format-pill active" type="button" role="radio" aria-checked="true" data-scope="all">All projects</button>
+                <button class="format-pill" type="button" role="radio" aria-checked="false" data-scope="projects">Chosen projects</button>
+              </div>
+            </div>
+            <div class="cs-kb-chips" role="group" aria-label="Projects for this repo" data-role="kbAddProjects" hidden></div>
+            <div class="cs-kb-foot">
+              <p class="cs-note">Uses your GitHub CLI sign-in. For GitHub Enterprise, sign in once with <code>gh auth login --hostname your.host</code>.</p>
+              <button class="cs-btn is-primary" type="submit">Add</button>
+            </div>
+            <p class="cs-kb-error" role="alert" data-role="kbAddError" hidden></p>
+          </form>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Linked repos</span><button class="cs-btn is-small is-quiet" data-role="kbSyncAll" type="button" hidden>${ICON.refresh}<span>Sync all</span></button></div>
+        <section class="cs-card" data-role="kbList"></section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Updates</span></div>
+        <section class="cs-card">
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Check for updates</span><span class="cs-desc">Only repos that changed download again. A download waits while an agent works in a linked project.</span></div>
+            <div class="time-format-picker pill-track" role="radiogroup" aria-label="Check for updates" data-role="kbInterval">
+              <button class="format-pill" type="button" role="radio" data-minutes="15">15 min</button>
+              <button class="format-pill" type="button" role="radio" data-minutes="30">30 min</button>
+              <button class="format-pill" type="button" role="radio" data-minutes="60">1 h</button>
+              <button class="format-pill" type="button" role="radio" data-minutes="240">4 h</button>
+              <button class="format-pill" type="button" role="radio" data-minutes="0">Manual</button>
+            </div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Stored in</span><span class="cs-desc cs-kb-path" data-role="kbRoot"></span></div>
           </div>
         </section>
       </div>
@@ -1625,7 +1721,7 @@
           const assigned=el('div');
           for(const [id,p] of Object.entries(profiles)){const label=el('label','cs-set');const check=el('input');check.type='checkbox';check.checked=(own.tasks||[]).includes(id);check.addEventListener('change',()=>patch('tasks',check.checked?[...new Set([...(own.tasks||[]),id])]:(own.tasks||[]).filter(x=>x!==id)));label.append(check,document.createTextNode(p.label));assigned.append(label);}
           node.append(summary,
-            setting('Preferred tasks','Used by Clef and the local fallback. No assignments means general capacity ranking.',assigned,true),
+            setting('Preferred tasks','Breaks ties between equally priced good-enough models in Auto, and guides the offline fallback. No assignments means general capacity ranking.',assigned,true),
             setting('Avoid tasks','Comma-separated profile IDs.',textField((own.avoid_tasks||[]).join(', '),'Avoid tasks '+model.id,v=>patch('avoid_tasks',v.split(',').map(x=>x.trim()).filter(Boolean))),true),
             setting('Use this model', 'Off keeps the router from choosing it.', sw(own.enabled !== false, (v) => patch('enabled', v), 'Enabled')),
             setting('Use in Auto', 'Off keeps this model available for manual selection only.', sw(own.auto_enabled !== false, (v) => patch('auto_enabled', v), 'Use in Auto')),
@@ -1805,6 +1901,16 @@
     const ringPills = body.querySelectorAll('.ring-source-pill');
     const namesPills = body.querySelectorAll('.names-pill');
     const cadUpPills = body.querySelectorAll('.cad-up-pill');
+    const chatIconPills = body.querySelectorAll('.chat-icon-pill');
+    const showChatIconMode = (mode) => {
+      const value = mode === 'context' || mode === true ? 'context' : 'agent';
+      for (const pill of chatIconPills) {
+        const on = pill.dataset.chatIcon === value;
+        pill.classList.toggle('active', on);
+        pill.setAttribute('aria-checked', String(on));
+      }
+    };
+    showChatIconMode(window.RAIL_LIMITS?.chatIcon);
     const showCadUpAxis = (axis) => {
       const value = axis === 'x' || axis === 'y' || axis === 'z' ? axis : 'z';
       for (const pill of cadUpPills) {
@@ -1890,6 +1996,7 @@
       if (target === 'look') vscode.postMessage({ type: 'requestProjectIcons' });
       if (target === 'usage') vscode.postMessage({ type: 'requestResets' });
       if (target === 'skills') vscode.postMessage({ type: 'requestSkills' });
+      if (target === 'knowledge') vscode.postMessage({ type: 'requestKnowledge' });
       if (target === 'voice') { // devices come and go and an AI may have edited the dictionary, so look each time the tab opens
         vscode.postMessage({ type: 'requestMicDevices' });
         vscode.postMessage({ type: 'requestVoiceDictionary' });
@@ -2090,6 +2197,225 @@
       el.querySelector('button').focus({ preventScroll: true });
       vscode.postMessage({ type: 'accountUsage', agent, id: account.id });
     }
+    // Settings > Knowledge (lib/knowledge.js): GitHub repos agents read, cloned on this computer and kept up to date.
+    const knowledgeUi = (() => {
+      let state = { sources: [], projects: [], syncMinutes: 30, root: '', currentProjectId: null };
+      let addScope = 'all';
+      let addProjects = new Set();
+      const send = (payload) => vscode.postMessage({ type: 'knowledge', ...payload });
+      const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+      const bytes = (n) => (n == null ? '' : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`);
+      const ago = (iso) => {
+        if (!iso) return '';
+        const minutes = Math.round((Date.now() - Date.parse(iso)) / 60000);
+        if (minutes < 1) return 'just now';
+        if (minutes < 60) return `${minutes} min ago`;
+        const hours = Math.round(minutes / 60);
+        if (hours < 24) return `${hours} h ago`;
+        const days = Math.round(hours / 24);
+        return `${days} day${days === 1 ? '' : 's'} ago`;
+      };
+      const projectName = (id) => state.projects.find((p) => p.id === id)?.name || 'Removed project';
+      const STATUS = {
+        pending: ['waiting', 'Waiting to download.'],
+        offline: ['warn', ''], 'local-changes': ['warn', ''], auth: ['error', ''], missing: ['error', ''], error: ['error', ''],
+      };
+      function chip(label, pressed, onClick, aria) {
+        const button = el('button', 'cs-skill-chip', label);
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(Boolean(pressed)));
+        if (aria) button.setAttribute('aria-label', aria);
+        button.addEventListener('click', onClick);
+        return button;
+      }
+      function iconButton(icon, label, onClick) {
+        const button = el('button', 'cs-btn is-quiet cs-kb-icon-btn');
+        button.type = 'button';
+        button.innerHTML = icon;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.addEventListener('click', onClick);
+        return button;
+      }
+      function statusLine(source) {
+        if (source.syncing) return ['busy', source.commit ? 'Checking for updates…' : 'Downloading…'];
+        if (source.deferred) return ['waiting', 'Waits until the running turn in a linked project finishes.'];
+        const known = STATUS[source.status];
+        if (!known) return null;
+        return [known[0], source.message || known[1]];
+      }
+      function renderMessage(target, text) {
+        // `code` spans in host messages (the gh sign-in command) render as code.
+        for (const [i, part] of String(text).split('`').entries()) target.append(i % 2 ? el('code', '', part) : document.createTextNode(part));
+      }
+      function linksFor(source) {
+        const wrap = el('div', 'cs-kb-chips');
+        wrap.setAttribute('role', 'group');
+        wrap.setAttribute('aria-label', `Projects that use ${source.owner}/${source.repo}`);
+        wrap.append(el('span', 'cs-kb-label', 'Used in'));
+        const all = source.scope === 'all';
+        wrap.append(chip('All projects', all, () => {
+          if (all) send({ action: 'links', id: source.id, scope: 'projects', projects: state.currentProjectId ? [state.currentProjectId] : [] });
+          else send({ action: 'links', id: source.id, scope: 'all' });
+        }));
+        if (!all) {
+          const linked = new Set(source.projects);
+          for (const project of state.projects) {
+            wrap.append(chip(project.name, linked.has(project.id), () => {
+              const next = new Set(linked);
+              if (next.has(project.id)) next.delete(project.id); else next.add(project.id);
+              send({ action: 'links', id: source.id, scope: 'projects', projects: [...next] });
+            }));
+          }
+          if (!source.projects.length) wrap.append(el('span', 'cs-kb-hint', 'Not used in any project yet.'));
+        }
+        return wrap;
+      }
+      function row(source) {
+        const item = el('div', 'cs-row cs-kb-row');
+        item.dataset.id = source.id;
+        const icon = el('span', 'cs-icon cs-kb-icon');
+        icon.innerHTML = ICON.openBook;
+        const info = el('div', 'cs-info');
+        const title = el('span', 'cs-title cs-kb-title', `${source.owner}/${source.repo}`);
+        if (source.host !== 'github.com') title.append(el('span', 'cs-kb-host', source.host));
+        const branch = source.resolvedBranch || source.branch;
+        const facts = [branch, source.commit, source.lastSync ? `synced ${ago(source.lastSync)}` : '', source.sizeBytes != null ? `${source.sizeApproximate ? 'over ' : ''}${bytes(source.sizeBytes)}` : ''].filter(Boolean);
+        const desc = el('span', 'cs-desc', facts.length ? facts.join(' · ') : 'Not downloaded yet');
+        if (source.subject) desc.title = `Latest commit: ${source.subject}`;
+        info.append(title, desc);
+        const status = statusLine(source);
+        if (status) {
+          const line = el('span', 'cs-kb-status');
+          line.dataset.state = status[0];
+          renderMessage(line, status[1]);
+          info.append(line);
+        }
+        if (source.lfsMissing) {
+          const lfs = el('span', 'cs-kb-status');
+          lfs.dataset.state = 'warn';
+          renderMessage(lfs, 'Large files stored with Git LFS were not downloaded. Install `git-lfs`, then sync again.');
+          info.append(lfs);
+        }
+        if (source.status === 'local-changes') {
+          const discard = el('button', 'cs-btn is-small is-danger cs-kb-discard', 'Discard changes…');
+          discard.type = 'button';
+          discard.addEventListener('click', () => send({ action: 'discard', id: source.id }));
+          info.append(discard);
+        }
+        info.append(linksFor(source));
+        if (source.commit && source.skillsTrust) {
+          const controls = el('div', 'cs-kb-team');
+          const header = el('span', 'cs-kb-team-meta');
+          header.append(el('span', 'cs-kb-label', 'Team skills'));
+          const trusted = source.skillsTrust === 'trusted';
+          const changed = source.skillsTrust === 'changed';
+          if (trusted || changed) {
+            const badge = el('span', 'cs-kb-trust-state', trusted ? 'Trusted' : 'Review required');
+            badge.dataset.state = trusted ? 'trusted' : 'warn';
+            header.append(badge);
+          }
+          const btnGroup = el('span', 'cs-kb-team-actions');
+          const trust = el('button', 'cs-btn is-small', trusted ? 'Revoke trust' : 'Review skills…');
+          trust.type = 'button';
+          trust.disabled = source.syncing;
+          trust.addEventListener('click', () => {
+            state.actionError = null;
+            send({ action: trusted ? 'revokeTeamSkills' : 'reviewTeamSkills', id: source.id });
+          });
+          btnGroup.append(trust);
+          if (changed) {
+            const revoke = el('button', 'cs-btn is-small is-quiet cs-kb-clear-trust', 'Clear trust');
+            revoke.type = 'button';
+            revoke.addEventListener('click', () => send({ action: 'revokeTeamSkills', id: source.id }));
+            btnGroup.append(revoke);
+          }
+          controls.append(header, btnGroup);
+          info.append(controls);
+          if (state.actionError?.id === source.id) {
+            const error = el('p', 'cs-kb-error', state.actionError.text);
+            error.setAttribute('role', 'alert');
+            info.append(error);
+          }
+        }
+
+        const actions = el('div', 'cs-kb-actions');
+        const sync = iconButton(ICON.refresh, `Sync ${source.owner}/${source.repo} now`, () => send({ action: 'sync', id: source.id }));
+        sync.disabled = source.syncing;
+        sync.classList.toggle('is-spinning', Boolean(source.syncing));
+        const reveal = iconButton(ICON.folder, 'Show the local copy', () => send({ action: 'reveal', id: source.id }));
+        reveal.disabled = !source.commit;
+        actions.append(sync, reveal, iconButton(ICON.trash, `Remove ${source.owner}/${source.repo}`, () => send({ action: 'remove', id: source.id })));
+        item.append(icon, info, actions);
+        return item;
+      }
+      function renderAddProjects() {
+        const box = $('kbAddProjects');
+        box.hidden = addScope !== 'projects';
+        box.replaceChildren();
+        if (!state.projects.length) { box.append(el('span', 'cs-kb-hint', 'Add a project first, or use All projects.')); return; }
+        for (const project of state.projects) {
+          box.append(chip(project.name, addProjects.has(project.id), () => {
+            if (addProjects.has(project.id)) addProjects.delete(project.id); else addProjects.add(project.id);
+            renderAddProjects();
+          }));
+        }
+      }
+      function setAddScope(scope) {
+        addScope = scope;
+        for (const pill of $('kbAddScope').querySelectorAll('[data-scope]')) {
+          const on = pill.dataset.scope === scope;
+          pill.classList.toggle('active', on);
+          pill.setAttribute('aria-checked', String(on));
+        }
+        if (scope === 'projects' && !addProjects.size && state.currentProjectId) addProjects.add(state.currentProjectId);
+        renderAddProjects();
+      }
+      function render() {
+        const list = $('kbList');
+        list.replaceChildren();
+        if (!state.sources.length) {
+          const empty = el('div', 'cs-row cs-kb-empty');
+          empty.append(el('div', 'cs-info'));
+          empty.firstChild.append(el('span', 'cs-title', 'No repos yet'), el('span', 'cs-desc', 'Add one above. It downloads in the background and is ready for the next prompt.'));
+          list.append(empty);
+        } else for (const source of state.sources) list.append(row(source));
+        $('kbSyncAll').hidden = state.sources.length < 2;
+        for (const pill of $('kbInterval').querySelectorAll('[data-minutes]')) {
+          const on = Number(pill.dataset.minutes) === state.syncMinutes;
+          pill.classList.toggle('active', on);
+          pill.setAttribute('aria-checked', String(on));
+        }
+        $('kbRoot').textContent = state.root;
+        const problems = state.sources.filter((s) => ['auth', 'missing', 'error'].includes(s.status)).length;
+        $('tabMetaKnowledge').textContent = state.sources.length ? `${state.sources.length} repo${state.sources.length === 1 ? '' : 's'}${problems ? ` · ${problems} need${problems === 1 ? 's' : ''} attention` : ''}` : '';
+        renderAddProjects();
+      }
+      $('kbAddScope').addEventListener('click', (event) => { const pill = event.target.closest('[data-scope]'); if (pill) setAddScope(pill.dataset.scope); });
+      $('kbInterval').addEventListener('click', (event) => { const pill = event.target.closest('[data-minutes]'); if (pill) send({ action: 'interval', minutes: Number(pill.dataset.minutes) }); });
+      $('kbSyncAll').addEventListener('click', () => send({ action: 'sync' }));
+      $('kbAddForm').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const url = $('kbUrl').value.trim();
+        const error = $('kbAddError');
+        if (!url) { error.textContent = 'Enter a repo, for example acme/ai-context.'; error.hidden = false; $('kbUrl').focus(); return; }
+        if (addScope === 'projects' && !addProjects.size) { error.textContent = 'Choose at least one project, or use All projects.'; error.hidden = false; return; }
+        error.hidden = true;
+        send({ action: 'add', url, branch: $('kbBranch').value.trim(), scope: addScope, projects: [...addProjects] });
+        $('kbUrl').value = ''; $('kbBranch').value = '';
+      });
+      window.addEventListener('message', (event) => {
+        const message = event.data;
+        if (message?.type === 'knowledge') { state = { ...state, ...message }; render(); }
+        else if (message?.type === 'knowledgeError') {
+          if (['reviewTeamSkills', 'revokeTeamSkills'].includes(message.action)) { state.actionError = message; render(); }
+          else { const error = $('kbAddError'); error.textContent = message.text; error.hidden = false; }
+        }
+      });
+      render();
+      return { render };
+    })();
+    void knowledgeUi;
     window.addEventListener('message', (event) => {
       const message = event.data;
       if (message?.type !== 'accountUsage' || !usagePop || usagePop.agent !== message.agent || usagePop.id !== message.id) return;
@@ -2209,7 +2535,7 @@
       }
       const form = document.createElement('form');
       form.className = 'cs-account-form cs-apikeys-add';
-      form.innerHTML = '<input class="cs-field" data-field="label" type="text" maxlength="40" placeholder="Name" aria-label="Key name" autocomplete="off"><input class="cs-field" data-field="key" type="password" placeholder="AIza… API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
+      form.innerHTML = '<input class="cs-field" data-field="label" type="text" maxlength="40" placeholder="Name" aria-label="Key name" autocomplete="off"><input class="cs-field" data-field="key" type="password" placeholder="API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
       if (accounts.length) {
         const acctSelect = document.createElement('select');
         acctSelect.className = 'cs-field cs-apikeys-acct';
@@ -2302,7 +2628,10 @@
       const rename = (account) => { ui.renaming = account.id; ui.adding = false; ui.removeArmed = null; ui.draft = account.label; ui.selectDraft = true; draw(); };
       const armRemove = (account) => { ui.removeArmed = account.id; ui.adding = false; ui.renaming = null; draw(); };
       const signOut = (account) => { ui.removeArmed = null; send({ op: 'signOut', id: account.id }); };
-      const signIn = () => { ui.removeArmed = null; send({ op: 'signIn' }); };
+      const signIn = (account = null) => {
+        ui.removeArmed = null;
+        send(account && account.id !== active ? { op: 'signIn', id: account.id } : { op: 'signIn' });
+      };
       const menu = (account, event) => {
         if (typeof window.showClankerContextMenu !== 'function') return;
         event.preventDefault();
@@ -2312,8 +2641,18 @@
         if (!isActive) entries.push({ icon: ICON.swap, text: 'Use this account', action: 'use', run: () => { active = account.id; ui.shown = active; draw(); send({ op: 'use', id: account.id }); } });
         const pill = event.currentTarget;
         if (USAGE_AGENTS.has(agent)) entries.push({ icon: ICON.gauge, text: 'Show usage', action: 'usage', run: () => showAccountUsage(agent, account, pill, isActive) });
+        if (!isActive) {
+          entries.push({
+            icon: ICON.signIn,
+            text: 'Sign in without switching',
+            action: 'signIn',
+            disabled: signingIn,
+            title: `Sign ${account.label} in without switching the active account or interrupting running prompts`,
+            run: () => signIn(account),
+          });
+        }
         entries.push({ icon: ICON.pencil, text: 'Rename', action: 'rename', run: () => rename(account) });
-        if (isActive && !signedIn) entries.push({ icon: ICON.signIn, text: 'Sign in', action: 'signIn', disabled: signingIn, run: signIn });
+        if (isActive && !signedIn) entries.push({ icon: ICON.signIn, text: 'Sign in', action: 'signIn', disabled: signingIn, run: () => signIn() });
         else entries.push({ icon: ICON.signOut, text: 'Sign out', action: 'signOut', run: () => signOut(account) });
         if (removable) entries.push({ icon: ICON.trash, text: 'Remove', action: 'remove', danger: true, run: () => armRemove(account) });
         window.showClankerContextMenu(event.clientX, event.clientY, `${account.label} account`, entries);
@@ -2436,9 +2775,9 @@
       // [dot / text colour, text]: the one thing that most needs your attention comes first.
       const switching = Boolean(connection?.enabled && connections.profiles?.[agent]?.switching);
       const [tone, text] = !cli.path ? ['', 'Not installed']
-        : connection?.login?.stage === 'waiting' ? ['busy', 'Waiting for the code']
+        : connection?.login?.stage === 'waiting' ? ['busy', connection.login.background && connection.login.accountLabel ? `Waiting for ${connection.login.accountLabel} code` : 'Waiting for the code']
         : connection?.login?.stage === 'failed' ? ['warn', 'Sign-in failed']
-        : connection?.login ? ['busy', 'Signing in…']
+        : connection?.login ? ['busy', connection.login.background && connection.login.accountLabel ? `Signing in ${connection.login.accountLabel}…` : 'Signing in…']
         : switching ? ['busy', 'Checking account…']
         : connection?.usagePending ? ['busy', 'Loading usage…']
         : unavailable ? ['warn', 'Not available']
@@ -2936,7 +3275,7 @@
       $('completionSound').setAttribute('aria-checked', String(services.completionSound !== false));
       syncMediaVolumeSetting(services.mediaVolume ?? window.CLANKER_VOLUME ?? 100);
       $('resetNotifications').setAttribute('aria-checked', String(services.resetNotifications !== false));
-      $('workContextIcons').setAttribute('aria-checked', String(services.workContextIcons === true));
+      showChatIconMode(services.workContextIcons === true);
       $('chatFolders').setAttribute('aria-checked', String(services.chatFolders !== false));
       $('openFailedToolCards').setAttribute('aria-checked', String(services.openFailedToolCards === true));
       $('suggestActiveFile').setAttribute('aria-checked', String(services.suggestActiveFile !== false));
@@ -3203,11 +3542,17 @@
       setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : '');
       vscode.postMessage({ type: 'setFlagUnrenderedEvents', enabled });
     });
-    $('workContextIcons').addEventListener('click', () => {
-      const enabled = $('workContextIcons').getAttribute('aria-checked') !== 'true';
-      $('workContextIcons').setAttribute('aria-checked', String(enabled));
-      vscode.postMessage({ type: 'setWorkContextIcons', enabled });
-    });
+    for (const pill of chatIconPills) {
+      pill.addEventListener('click', () => {
+        const mode = pill.dataset.chatIcon === 'context' ? 'context' : 'agent';
+        const enabled = mode === 'context';
+        showChatIconMode(mode);
+        window.RAIL_LIMITS = { ...(window.RAIL_LIMITS || {}), chatIcon: mode };
+        window.dispatchEvent(new Event('rail-chat-icon-changed'));
+        vscode.postMessage({ type: 'setWorkContextIcons', enabled });
+      });
+    }
+    window.addEventListener('rail-limits', () => showChatIconMode(window.RAIL_LIMITS?.chatIcon));
     $('chatFolders').addEventListener('click', () => {
       const enabled = $('chatFolders').getAttribute('aria-checked') !== 'true';
       $('chatFolders').setAttribute('aria-checked', String(enabled));
@@ -3658,9 +4003,10 @@
       const layerEl = $('hotkeyLayer');
       if (layerEl) {
         const layerLabel = isWin ? (state.hotkeyActive ? 'Windows global' : 'Windows')
-          : isLinux ? (portalActive ? 'Global · desktop portal' : layers.socket?.listening ? 'In-editor + KDE/GNOME script' : 'In-editor only')
+          : isLinux ? (portalActive ? 'Global' : layers.socket?.listening ? 'Editor + script' : 'Editor only')
             : 'In-editor';
         layerEl.textContent = layerLabel;
+        layerEl.title = isLinux && !portalActive ? (layers.socket?.listening ? 'Works in the editor, and through a KDE/GNOME shortcut that runs the dictate script' : 'Works while the editor has focus') : '';
         layerEl.className = `cs-hotkey-layer${(isWin && state.hotkeyActive) || portalActive ? ' is-global' : ''}`;
       }
 
@@ -3670,7 +4016,7 @@
             : 'Saved, but not listening. Reload the window to retry.')
           : isLinux ? (portalActive
             ? `Works with VS Code unfocused via desktop portal${portal.trigger ? ` (${portal.trigger})` : ''}.`
-            : 'Press any key to check conflicts and suggest a global portal trigger, or bind ~/.clanker/clanker-dictate.')
+            : 'Works while VS Code has focus. Click the key to change it.')
             : 'Bind “Clanker Controller: Dictate” in Keyboard Shortcuts to dictate inside the editor.';
 
       // Status line (usability / capture feedback)
@@ -3680,15 +4026,15 @@
           statusEl.hidden = false;
           statusEl.className = `cs-hotkey-status is-${hotkeyCaptureMsg.ok ? (hotkeyCaptureMsg.altGr ? 'warn' : 'ok') : 'error'}`;
           statusEl.textContent = hotkeyCaptureMsg.ok
-            ? (hotkeyCaptureMsg.altGr ? `● Usable · Note: Ctrl+Alt combinations can type AltGr characters on some layouts.` : `● Usable`)
-            : `✕ ${hotkeyCaptureMsg.message}`;
+            ? (hotkeyCaptureMsg.altGr ? `Usable · Ctrl+Alt combinations can type AltGr characters on some layouts` : `Usable`)
+            : hotkeyCaptureMsg.message;
         } else if (state.hotkey) {
           const warnCount = (hotkeyConflictsState || state.conflicts)?.conflicts?.filter((c) => c.severity === 'warn').length || 0;
           statusEl.hidden = false;
           statusEl.className = `cs-hotkey-status is-${warnCount ? 'warn' : 'ok'}`;
           statusEl.textContent = warnCount
-            ? `▲ ${warnCount} conflict warning${warnCount === 1 ? '' : 's'} below (warns only, does not block)`
-            : '● Usable · no conflicts detected';
+            ? `${warnCount} possible conflict${warnCount === 1 ? '' : 's'} below · the hotkey still works`
+            : 'Usable · no conflicts found';
         } else {
           statusEl.hidden = true;
           statusEl.textContent = '';
@@ -3713,7 +4059,7 @@
           $('hotkeyLinuxText').textContent = portalActive
             ? `Desktop portal active (${portal.trigger || 'bound'}).${portal.release === 'seen' ? ' Hold to talk supported.' : ''}`
             : portal.state === 'binding' ? 'Waiting for desktop shortcut dialog…'
-              : portalReasons[portal.reason] || `Global shortcut on Wayland: set up the desktop portal, or bind a KDE/GNOME shortcut to ${scriptPath}.`;
+              : portalReasons[portal.reason] || 'Dictate while VS Code is in the background. Let the desktop portal assign the key, or bind a KDE or GNOME shortcut to the dictate script.';
           $('hotkeyPortalSetup').hidden = portalActive || portal.reason === 'no-interface' || portal.reason === 'no-portal' || portal.reason === 'python-gi-missing';
           $('hotkeyPortalSetup').textContent = portal.reason === 'cancelled' ? 'Ask desktop again' : 'Set up global shortcut';
           $('hotkeyPortalChange').hidden = !(portalActive || portal.state === 'unbound') || !(portal.portalVersion >= 2);
@@ -4240,17 +4586,26 @@
     });
     const typingControls = { spelling: 'typingSpelling', prediction: 'typingPrediction', model: 'typingModel',
       fallback: 'typingFallback', grammar: 'typingGrammar', grammarLanguage: 'typingGrammarLanguage' };
+    const isSwitch = input => input.getAttribute('role') === 'switch';
     for (const [key, role] of Object.entries(typingControls)) {
-      $(role).addEventListener('change', event => {
-        const input = event.target;
-        vscode.postMessage({ type: 'typingPreference', key, value: input.type === 'checkbox' ? input.checked : input.value });
+      const input = $(role);
+      if (isSwitch(input)) input.addEventListener('click', () => {
+        const on = input.getAttribute('aria-checked') !== 'true';
+        input.setAttribute('aria-checked', String(on));
+        if (key === 'grammar') $('typingLanguageRow').hidden = !on;
+        vscode.postMessage({ type: 'typingPreference', key, value: on });
+      });
+      else input.addEventListener('change', () => {
+        if (key === 'model') $('typingModelActions').hidden = input.value === 'off';
+        vscode.postMessage({ type: 'typingPreference', key, value: input.value });
       });
     }
+    $('typingOpenDictionary').addEventListener('click', () => showTab('voice'));
     $('typingInstall').addEventListener('click', () => vscode.postMessage({ type: 'typingInstall' }));
     function typingPrefs({ prefs, local }) {
       for (const [key, role] of Object.entries(typingControls)) {
         const input = $(role);
-        if (input.type === 'checkbox') input.checked = prefs[key];
+        if (isSwitch(input)) input.setAttribute('aria-checked', String(Boolean(prefs[key])));
         else input.value = prefs[key];
       }
       $('typingLanguageRow').hidden = !prefs.grammar;
@@ -4258,7 +4613,9 @@
       const ready = Boolean(local?.ready);
       $('typingInstall').disabled = Boolean(local?.busy);
       $('typingInstall').hidden = ready;
-      $('typingModelStatus').textContent = local?.error || (local?.busy ? local.progress?.message || 'Downloading…' : ready ? 'Installed' : 'Download required');
+      $('typingModelStatus').textContent = local?.error || (local?.busy ? local.progress?.message || 'Downloading…' : ready ? 'Installed' : 'Not downloaded');
+      $('typingModelStatus').className = `cs-tag${local?.error ? ' is-warn' : ready ? ' is-ok' : ''}`;
+      setTabMeta('tabMetaTyping', prefs.prediction === 'off' ? 'Suggestions off' : prefs.spelling ? 'Suggestions · spelling' : 'Suggestions');
     }
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
@@ -4951,7 +5308,7 @@
     let skillsData = null;
     let skillScope = 'all';
     let skillQuery = '';
-    const ORIGIN_LABELS = { workspace: 'Workspace', user: 'Personal', builtin: 'Built-in', bundled: 'Bundled' };
+    const ORIGIN_LABELS = { team: 'Team', workspace: 'Workspace', user: 'Personal', builtin: 'Built-in', bundled: 'Bundled' };
     function skillGroupHead(iconHtml, title, count, agent = '') {
       const head = document.createElement('div');
       head.className = 'cs-model-head';

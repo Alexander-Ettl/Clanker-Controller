@@ -38,6 +38,7 @@
     eye: cadSvg('<path d="M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4-6.4-4-6.4-4z"/><circle cx="8" cy="8" r="1.8"/>'),
     eyeOff: cadSvg('<path d="M2.2 2.2l11.6 11.6M6.5 4.2A6.8 6.8 0 0 1 8 4c4 0 6.4 4 6.4 4a11 11 0 0 1-2.2 2.5M4.1 5.6A11 11 0 0 0 1.6 8s2.4 4 6.4 4c1 0 2-.2 2.8-.6"/>'),
     isolate: cadSvg('<circle cx="8" cy="8" r="5.4" stroke-dasharray="2.4 2"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/>'),
+    blender: cadSvg('<circle cx="9.2" cy="9.2" r="4.1"/><circle cx="9.2" cy="9.2" r="1.5" fill="currentColor" stroke="none"/><path d="M5.6 7.4 2.2 5.4M6.6 5.8 5.2 2.4M5.4 10.6 2.6 12.6"/>'),
     settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>',
   };
   const VIEWCUBE_FACES = [
@@ -4590,6 +4591,34 @@
       }
     }
 
+    const review = state.reviewPoint;
+    if (review && !state.hiddenParts.has(review.partIndex)) {
+      const at = projectToScreen(toDisplay(state, review.point, review.group), cam, cssW, cssH);
+      if (at) {
+        // Same shape as the 2D .preview-review-pin: white ring with dark hairlines, amber core.
+        ctx.save();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(24,18,6,0.5)';
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, 8.25, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffb938';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(24,18,6,0.45)';
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#fff';
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Active 3D measurements (Bambu Studio / Onshape callouts); points follow exploded groups.
     const displayUnit = state.measureUnit || scene.unit || 'mm';
     const lineInk = light ? '#0f172a' : '#f8fafc';
@@ -6248,9 +6277,21 @@
     return { view: res.view };
   }
 
+  const BLENDER_RENDER_EXT_RE = /\.(blend|glb|gltf|stl|obj|ply|fbx|usd|usda|usdc|usdz)$/i;
+  const BLENDER_STYLE_LABELS = {
+    scene: 'Scene',
+    daylight_editorial: 'Daylight',
+    keyshot_clean: 'KeyShot',
+    obsidian_macro: 'Obsidian',
+    warm_tabletop: 'Tabletop',
+  };
+
   // ---------- Viewport Widget ----------
-  function createViewport({ uri, name, formatOverride = '', size, compact = false, onMarkup, onAttachView, onAnswerSelection }) {
-    const hooks = { onMarkup, onAttachView, onAnswerSelection };
+  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, onMarkup, onAttachView, onAnswerSelection, onBlenderRender }) {
+    const hooks = { onMarkup, onAttachView, onAnswerSelection, onBlenderRender };
+    const sourcePath = filePath || '';
+    const isBlendFile = /\.blend$/i.test(sourcePath || name || '');
+    const canBlenderRender = () => Boolean(hooks.onBlenderRender && sourcePath && BLENDER_RENDER_EXT_RE.test(sourcePath));
     const root = el('div', `cad-viewport is-loading${compact ? ' is-compact' : ''}`);
     const stage = el('div', 'cad-stage is-loading');
     const canvas = document.createElement('canvas');
@@ -6291,7 +6332,29 @@
     clearBtn.type = 'button';
     selActions.append(attachViewBtn, askBtn, clearBtn);
 
-    stage.append(canvas, overlay, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions);
+    const blenderLayer = el('div', 'cad-blender-layer');
+    blenderLayer.hidden = true;
+    const blenderImg = document.createElement('img');
+    blenderImg.className = 'cad-blender-img';
+    blenderImg.alt = `Blender Cycles render of ${name}`;
+    blenderImg.draggable = false;
+    const blenderDivider = el('div', 'cad-blender-divider');
+    blenderDivider.hidden = true;
+    blenderDivider.setAttribute('role', 'slider');
+    blenderDivider.setAttribute('aria-label', 'Compare 3D viewport and Blender Cycles render');
+    blenderDivider.setAttribute('aria-valuemin', '5');
+    blenderDivider.setAttribute('aria-valuemax', '95');
+    blenderDivider.setAttribute('aria-valuenow', '50');
+    blenderDivider.tabIndex = 0;
+    blenderDivider.innerHTML = '<span class="cad-blender-handle" aria-hidden="true"></span>';
+    const blenderBadgeLeft = el('span', 'cad-blender-tag is-left', '3D');
+    const blenderBadgeRight = el('span', 'cad-blender-tag is-right', 'Cycles');
+    blenderLayer.append(blenderImg, blenderDivider, blenderBadgeLeft, blenderBadgeRight);
+
+    const blenderBar = el('div', 'cad-blender-bar');
+    blenderBar.hidden = true;
+
+    stage.append(canvas, overlay, blenderLayer, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions, blenderBar);
     root.tabIndex = 0;
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', `CAD preview of ${name}. Arrow keys move the view, plus and minus zoom, Home resets.`);
@@ -6300,13 +6363,13 @@
     root.addEventListener('focusin', () => { activeKeyboardViewport = root; });
 
     const state = {
-      yaw: PRESET_VIEWS.iso.yaw,
-      pitch: PRESET_VIEWS.iso.pitch,
-      zoom: 1,
-      panX: 0,
-      panY: 0,
-      renderMode: 'studio',
-      upAxis: defaultUpAxis(),
+      yaw: Number.isFinite(initialCamera?.yaw) ? initialCamera.yaw : PRESET_VIEWS.iso.yaw,
+      pitch: Number.isFinite(initialCamera?.pitch) ? initialCamera.pitch : PRESET_VIEWS.iso.pitch,
+      zoom: Number.isFinite(initialCamera?.zoom) && initialCamera.zoom > 0 ? initialCamera.zoom : 1,
+      panX: Number.isFinite(initialCamera?.panX) ? initialCamera.panX : 0,
+      panY: Number.isFinite(initialCamera?.panY) ? initialCamera.panY : 0,
+      renderMode: typeof initialCamera?.renderMode === 'string' && initialCamera.renderMode ? initialCamera.renderMode : 'studio',
+      upAxis: initialCamera?.upAxis ? normUpAxis(initialCamera.upAxis) : defaultUpAxis(),
       tool: 'orbit', // 'orbit' | 'brush' | 'fill' | 'eraser' | 'measure'
       regionTool: false,
       dragging: false,
@@ -6335,6 +6398,17 @@
       explodeVersion: 0,
       explodeShadows: null,
       frame: null,
+      blender: {
+        style: isBlendFile ? 'scene' : 'daylight_editorial',
+        quality: 'draft',
+        busy: false,
+        uri: '',
+        meta: null,
+        error: '',
+        view: 'render', // 'render' | 'split' | '3d'
+        splitPct: 50,
+        controller: null,
+      },
     };
 
     let scene = null;
@@ -6878,7 +6952,19 @@
     const caps = () => glRenderer?.caps || { section: true, explode: true };
 
     const syncViewButtons = () => {
-      const sec = viewBtns.section, exp = viewBtns.explode, cfg = viewBtns.settings;
+      const sec = viewBtns.section, exp = viewBtns.explode, cfg = viewBtns.settings, bl = viewBtns.blender;
+      if (bl) {
+        const active = state.panel === 'blender' || state.blender.busy || Boolean(state.blender.uri && state.blender.view !== '3d');
+        bl.setAttribute('aria-pressed', String(active));
+        bl.classList.toggle('is-busy', state.blender.busy);
+        const tip = state.blender.busy
+          ? 'Rendering in Blender Cycles…'
+          : state.blender.uri
+            ? `Blender Cycles (${BLENDER_STYLE_LABELS[state.blender.style] || state.blender.style}) — click for render options`
+            : 'Blender Cycles 3D render preview';
+        bl.title = tip;
+        bl.setAttribute('aria-label', tip);
+      }
       if (sec) {
         const ok = caps().section;
         sec.disabled = !ok;
@@ -7011,8 +7097,8 @@
 
     // Off → on with controls; on but hidden → show controls; on with controls → off.
     const toggleView = (kind) => {
-      if (kind === 'settings') {
-        state.panel = state.panel === 'settings' ? null : 'settings';
+      if (kind === 'settings' || kind === 'blender') {
+        state.panel = state.panel === kind ? null : kind;
         syncViewButtons();
         buildToolDrawer();
         schedule();
@@ -7084,8 +7170,299 @@
       return row;
     };
 
+    const cancelBlenderRender = () => {
+      if (state.blender.controller) {
+        try { state.blender.controller.abort(); } catch {}
+        state.blender.controller = null;
+      }
+      state.blender.busy = false;
+      syncBlenderUi();
+      syncViewButtons();
+      if (state.panel === 'blender') buildToolDrawer();
+    };
+
+    const setBlenderSplit = (pct) => {
+      const clamped = Math.max(5, Math.min(95, Math.round(pct)));
+      state.blender.splitPct = clamped;
+      blenderImg.style.clipPath = state.blender.view === 'split' ? `inset(0 0 0 ${clamped}%)` : '';
+      blenderDivider.style.left = `${clamped}%`;
+      blenderDivider.setAttribute('aria-valuenow', String(clamped));
+    };
+
+    const syncBlenderUi = () => {
+      const b = state.blender;
+      const showRender = Boolean(b.uri && b.view !== '3d');
+      blenderLayer.hidden = !showRender;
+      blenderLayer.classList.toggle('is-split', showRender && b.view === 'split');
+      stage.classList.toggle('has-blender-render', showRender);
+      if (showRender) {
+        if (blenderImg.src !== b.uri) blenderImg.src = b.uri;
+        blenderDivider.hidden = b.view !== 'split';
+        const showTags = b.view === 'split';
+        blenderBadgeLeft.hidden = !showTags;
+        blenderBadgeRight.hidden = !showTags;
+        if (showTags) {
+          const tagTop = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 8)}px`;
+          blenderBadgeLeft.style.top = tagTop;
+          blenderBadgeRight.style.top = tagTop;
+        }
+        setBlenderSplit(b.splitPct);
+      } else {
+        blenderImg.style.clipPath = '';
+        blenderDivider.hidden = true;
+      }
+
+      const showBar = b.busy || Boolean(b.error) || Boolean(b.uri);
+      blenderBar.hidden = !showBar;
+      if (!showBar) return;
+      blenderBar.replaceChildren();
+
+      if (b.busy) {
+        const spin = el('span', 'cad-blender-spinner');
+        spin.setAttribute('aria-hidden', 'true');
+        const label = el('span', 'cad-blender-status', `Rendering in Blender Cycles · ${BLENDER_STYLE_LABELS[b.style] || b.style}…`);
+        const cancel = el('button', 'cad-blender-btn', 'Cancel');
+        cancel.type = 'button';
+        cancel.addEventListener('click', (e) => { e.stopPropagation(); cancelBlenderRender(); });
+        blenderBar.append(spin, label, cancel);
+        return;
+      }
+
+      if (b.error) {
+        const err = el('span', 'cad-blender-status is-error', b.error);
+        const retry = el('button', 'cad-blender-btn', 'Retry');
+        retry.type = 'button';
+        retry.addEventListener('click', (e) => { e.stopPropagation(); void runBlenderRender(); });
+        const close = el('button', 'cad-blender-btn is-icon', '\u00d7');
+        close.type = 'button';
+        close.title = 'Dismiss';
+        close.setAttribute('aria-label', 'Dismiss error');
+        close.addEventListener('click', (e) => { e.stopPropagation(); b.error = ''; syncBlenderUi(); syncViewButtons(); });
+        blenderBar.append(err, retry, close);
+        return;
+      }
+
+      const seg = el('div', 'cad-blender-seg');
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', 'Blender render comparison mode');
+      for (const [id, label] of [['render', 'Render'], ['split', 'Split'], ['3d', '3D']]) {
+        const btn = el('button', 'cad-blender-seg-btn', label);
+        btn.type = 'button';
+        btn.dataset.blenderView = id;
+        btn.setAttribute('aria-pressed', String(b.view === id));
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          b.view = id;
+          syncBlenderUi();
+          syncViewButtons();
+        });
+        seg.append(btn);
+      }
+      blenderBar.append(seg);
+
+      const metaBits = [BLENDER_STYLE_LABELS[b.meta?.style || b.style] || 'Cycles'];
+      if (b.meta?.samples) metaBits.push(`${b.meta.samples}s`);
+      if (Number.isFinite(b.meta?.elapsedMs) && !b.meta?.cached) metaBits.push(`${(b.meta.elapsedMs / 1000).toFixed(1)}s`);
+      else if (b.meta?.cached) metaBits.push('cached');
+      blenderBar.append(el('span', 'cad-blender-meta', metaBits.join(' · ')));
+
+      const makeSnap = () => ({
+        dataUrl: b.uri,
+        width: b.meta?.width || blenderImg.naturalWidth || 1000,
+        height: b.meta?.height || blenderImg.naturalHeight || 750,
+        metadata: {
+          ...metadata(),
+          renderMode: `blender:${b.style}`,
+          blender: b.meta || undefined,
+        },
+      });
+      if (hooks.onAttachView) {
+        const attach = el('button', 'cad-blender-btn is-primary', 'Attach');
+        attach.type = 'button';
+        attach.title = 'Attach this Blender render to chat';
+        attach.addEventListener('click', (e) => { e.stopPropagation(); hooks.onAttachView?.(makeSnap()); });
+        blenderBar.append(attach);
+      }
+      if (hooks.onMarkup) {
+        const mark = el('button', 'cad-blender-btn', 'Mark up');
+        mark.type = 'button';
+        mark.title = 'Annotate this Blender render';
+        mark.addEventListener('click', (e) => { e.stopPropagation(); hooks.onMarkup?.(makeSnap()); });
+        blenderBar.append(mark);
+      }
+      const close = el('button', 'cad-blender-btn is-icon', '\u00d7');
+      close.type = 'button';
+      close.title = 'Close Blender render overlay';
+      close.setAttribute('aria-label', 'Close Blender render');
+      close.addEventListener('click', (e) => {
+        e.stopPropagation();
+        b.uri = '';
+        b.meta = null;
+        b.error = '';
+        b.view = 'render';
+        syncBlenderUi();
+        syncViewButtons();
+      });
+      blenderBar.append(close);
+    };
+
+    const runBlenderRender = async () => {
+      if (!canBlenderRender()) return;
+      if (state.blender.controller) {
+        try { state.blender.controller.abort(); } catch {}
+      }
+      const controller = new AbortController();
+      state.blender.controller = controller;
+      state.blender.busy = true;
+      state.blender.error = '';
+      syncBlenderUi();
+      syncViewButtons();
+      if (state.panel === 'blender') buildToolDrawer();
+      const rect = stage.getBoundingClientRect();
+      const stageW = rect.width > 40 ? rect.width : 640;
+      const stageH = rect.height > 40 ? rect.height : 480;
+      const aspect = stageW / stageH;
+      const cam = computeCamera(scene, state, stageW, stageH);
+      const rNorm = Math.max(1e-6, scene.bounds.radius);
+      const bc = scene.bounds.center;
+      const camera = {
+        azimuthDeg: (state.yaw * 180) / Math.PI,
+        elevationDeg: (state.pitch * 180) / Math.PI,
+        zoom: state.zoom,
+        upAxis: state.upAxis,
+        lens: 110,
+        fovDeg: (cam.fov * 180) / Math.PI,
+        relEye: [
+          (cam.eye[0] - bc[0]) / rNorm,
+          (cam.eye[1] - bc[1]) / rNorm,
+          (cam.eye[2] - bc[2]) / rNorm,
+        ],
+        relTarget: [
+          (cam.target[0] - bc[0]) / rNorm,
+          (cam.target[1] - bc[1]) / rNorm,
+          (cam.target[2] - bc[2]) / rNorm,
+        ],
+        up: [cam.up[0], cam.up[1], cam.up[2]],
+      };
+      try {
+        const reply = await hooks.onBlenderRender({
+          path: sourcePath,
+          style: state.blender.style,
+          quality: state.blender.quality,
+          aspect,
+          camera,
+          signal: controller.signal,
+        });
+        if (disposed || state.blender.controller !== controller) return;
+        state.blender.controller = null;
+        state.blender.busy = false;
+        if (reply?.cancelled) {
+          syncBlenderUi();
+          syncViewButtons();
+          if (state.panel === 'blender') buildToolDrawer();
+          return;
+        }
+        if (reply?.error || !reply?.uri) {
+          state.blender.error = reply?.error || 'Blender render failed.';
+          syncBlenderUi();
+          syncViewButtons();
+          if (state.panel === 'blender') buildToolDrawer();
+          return;
+        }
+        state.blender.uri = reply.uri;
+        state.blender.meta = reply.meta || null;
+        state.blender.error = '';
+        state.blender.view = 'render';
+        if (state.panel === 'blender') state.panel = null;
+        syncBlenderUi();
+        syncViewButtons();
+        buildToolDrawer();
+      } catch (err) {
+        if (disposed || state.blender.controller !== controller) return;
+        state.blender.controller = null;
+        state.blender.busy = false;
+        state.blender.error = err?.message || 'Blender render failed.';
+        syncBlenderUi();
+        syncViewButtons();
+        if (state.panel === 'blender') buildToolDrawer();
+      }
+    };
+
+    const onDividerPointerDown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = blenderLayer.getBoundingClientRect();
+      if (!rect.width) return;
+      const move = (ev) => {
+        setBlenderSplit(((ev.clientX - rect.left) / rect.width) * 100);
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    };
+    blenderDivider.addEventListener('pointerdown', onDividerPointerDown);
+    blenderDivider.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); setBlenderSplit(state.blender.splitPct - 5); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); setBlenderSplit(state.blender.splitPct + 5); }
+    });
+
     const buildViewPanel = () => {
       const unit = scene.unit || 'mm';
+      if (state.panel === 'blender') {
+        toolDrawer.append(drawerHead('Blender Cycles'));
+        toolDrawer.append(el('div', 'cad-drawer-label', 'Studio lighting'));
+        const styles = isBlendFile
+          ? [['scene', 'Scene'], ['daylight_editorial', 'Daylight'], ['keyshot_clean', 'KeyShot'], ['obsidian_macro', 'Obsidian'], ['warm_tabletop', 'Tabletop']]
+          : [['daylight_editorial', 'Daylight'], ['keyshot_clean', 'KeyShot'], ['obsidian_macro', 'Obsidian'], ['warm_tabletop', 'Tabletop']];
+        const styleGrid = el('div', 'cad-drawer-pills is-3');
+        styleGrid.setAttribute('role', 'group');
+        styleGrid.setAttribute('aria-label', 'Blender studio lighting');
+        for (const [id, label] of styles) {
+          const b = drawerPill(label, `${label} studio lighting`, () => {
+            state.blender.style = id;
+            buildToolDrawer();
+            toolDrawer.querySelector(`[data-blender-style="${id}"]`)?.focus();
+          });
+          b.dataset.blenderStyle = id;
+          b.setAttribute('aria-pressed', String(state.blender.style === id));
+          styleGrid.append(b);
+        }
+        toolDrawer.append(styleGrid);
+        toolDrawer.append(el('div', 'cad-drawer-label', 'Quality'));
+        const qGrid = el('div', 'cad-drawer-pills');
+        qGrid.setAttribute('role', 'group');
+        qGrid.setAttribute('aria-label', 'Render quality');
+        for (const [id, label, tip] of [['draft', 'Draft (24s)', 'Fast Cycles preview (24 samples)'], ['editorial', 'Editorial (64s)', 'Higher-res Cycles render (64 samples)']]) {
+          const b = drawerPill(label, tip, () => {
+            state.blender.quality = id;
+            buildToolDrawer();
+            toolDrawer.querySelector(`[data-blender-quality="${id}"]`)?.focus();
+          });
+          b.dataset.blenderQuality = id;
+          b.setAttribute('aria-pressed', String(state.blender.quality === id));
+          qGrid.append(b);
+        }
+        toolDrawer.append(qGrid);
+        const runRow = el('div', 'cad-drawer-pills is-1');
+        const go = drawerPill(
+          state.blender.busy ? 'Cancel render' : (state.blender.uri ? 'Re-render view' : 'Render view'),
+          state.blender.busy ? 'Stop the active Blender render' : 'Render this 3D view with Blender Cycles',
+          () => { if (state.blender.busy) cancelBlenderRender(); else void runBlenderRender(); },
+        );
+        go.classList.add('is-primary');
+        go.dataset.action = 'run-blender-render';
+        runRow.append(go);
+        toolDrawer.append(runRow);
+        toolDrawer.append(el('div', 'cad-drawer-hint', state.blender.style === 'scene'
+          ? 'Uses the .blend scene’s own camera, lights, and materials.'
+          : 'Matches your current 3D orbit angle with editorial Cycles lighting.'));
+        return;
+      }
       if (state.panel === 'settings') {
         const saved = defaultUpAxis();
         toolDrawer.append(drawerHead('Viewer settings'));
@@ -7455,6 +7832,13 @@
           viewSeg.append(b);
         }
         hudRight.append(viewSeg);
+        if (canBlenderRender()) {
+          const blBtn = hudBtn(CAD_ICONS.blender, 'Blender Cycles 3D render preview', () => toggleView('blender'));
+          blBtn.classList.add('cad-view-btn', 'cad-blender-toggle');
+          blBtn.dataset.action = 'blender';
+          viewBtns.blender = blBtn;
+          hudRight.append(blBtn);
+        }
         const settingsBtn = hudBtn(CAD_ICONS.settings, 'Viewer settings', () => toggleView('settings'));
         settingsBtn.classList.add('cad-view-btn');
         settingsBtn.dataset.action = 'settings';
@@ -8649,6 +9033,7 @@
 
     const dispose = () => {
       disposed = true;
+      if (state.blender.controller) { try { state.blender.controller.abort(); } catch {} state.blender.controller = null; }
       fillPreviewScratch = null;
       fillHover = null;
       state.fillPreview = null;
@@ -8678,10 +9063,15 @@
       if ('onMarkup' in next) hooks.onMarkup = next.onMarkup;
       if ('onAttachView' in next) hooks.onAttachView = next.onAttachView;
       if ('onAnswerSelection' in next) hooks.onAnswerSelection = next.onAnswerSelection;
+      if ('onBlenderRender' in next) hooks.onBlenderRender = next.onBlenderRender;
+      if (scene) { buildHud(); syncBlenderUi(); }
       syncSelectionUi();
       return () => {
         Object.assign(hooks, prev);
-        if (!disposed) syncSelectionUi();
+        if (!disposed) {
+          if (scene) { buildHud(); syncBlenderUi(); }
+          syncSelectionUi();
+        }
       };
     };
 
@@ -8692,11 +9082,43 @@
       clip: sectionPlane(scene, state),
     }) : null);
     const getAutoView = () => (scene && scene.mode === '3d' ? computeAutoView(scene, state) : null);
+    const pickReviewPoint = (clientX, clientY) => {
+      if (!scene) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left, y = clientY - rect.top;
+      if (!(x >= 0 && x <= rect.width && y >= 0 && y <= rect.height) || inGizmoZone(x, y)) return null;
+      const unit = scene.unit || 'mm';
+      if (scene.mode === '2d') {
+        const view = compute2DView(scene, state, rect.width, rect.height);
+        return { point: view.toWorld(x, y), unit, part: scene.parts[pick2DPartAt(scene, state, view, x, y)]?.name };
+      }
+      if (!lastCam) return null;
+      const hit = pick(x, y, rect.width, rect.height);
+      if (!hit) return null;
+      state.reviewPoint = { point: hit.point, group: hit.group, partIndex: hit.part };
+      schedule();
+      return { point: hit.point, unit, part: scene.parts[hit.part]?.name };
+    };
+    const clearReviewPoint = () => {
+      if (!state.reviewPoint) return;
+      state.reviewPoint = null;
+      schedule();
+    };
+    const getCamera = () => ({
+      yaw: state.yaw,
+      pitch: state.pitch,
+      zoom: state.zoom,
+      panX: state.panX,
+      panY: state.panY,
+      renderMode: state.renderMode,
+      upAxis: state.upAxis,
+    });
     const api = {
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
+      pickReviewPoint, clearReviewPoint,
       setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, setCompact, setHooks, resize: schedule,
       undo: performUndo, redo: performRedo,
-      getVisibleBounds, getAutoView,
+      getVisibleBounds, getAutoView, getCamera,
       get2DStats, state,
     };
     activeViewports.add(api);

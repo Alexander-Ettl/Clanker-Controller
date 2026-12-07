@@ -295,7 +295,38 @@
     return oneLine(fallback);
   }
 
-  const api = { langFor, splitPath, normalize, hasAnsi, parseAnsi, stripAnsi, parseNumbered, parseGrep, pathLine, parseFileList, parseSearch, hostOf, unwrapCommand, lineTone, looksLikeDiff, diffTone, looksLikeJson, parseStatusList, stopTarget };
+  /**
+   * An Antigravity `manage_task` call, read for its card. The host sends "<action> <what it runs> (task-140)" (or just
+   * "<action> task-140"), and agy answers "Task: …\nStatus: RUNNING" or, for a kill that came too late,
+   * "cannot kill task …: task is not running (status: DONE)". That last one is not a failure: there was nothing left to stop.
+   */
+  function taskCall(command, output = '') {
+    const text = String(command || '').replace(/\s+/g, ' ').trim();
+    const m = /^([a-z_]+)\s*(.*?)\s*(?:\((task-\d+)\))?$/i.exec(text);
+    if (!m) return null;
+    let [, action, label, id = ''] = m;
+    if (!id && /^task-\d+$/.test(label)) { id = label; label = ''; }
+    const verb = action.toLowerCase().replace(/_/g, '');
+    const title = verb === 'status' ? 'Check task' : verb === 'kill' || verb === 'stop' || verb === 'cancel' ? 'Stop task'
+      : /^(output|logs?|readoutput|tail)$/.test(verb) ? 'Task output' : verb === 'wait' ? 'Wait for task'
+        : /^(sendinput|input|stdin|write)$/.test(verb) ? 'Task input' : `${action[0].toUpperCase()}${action.slice(1).toLowerCase()} task`;
+    const out = String(output || '');
+    const named = (raw) => {
+      const v = String(raw || '').toUpperCase();
+      if (v === 'RUNNING' || v === 'ACTIVE' || v === 'PENDING') return { state: 'Running', tone: 'run' };
+      if (v === 'DONE' || v === 'COMPLETED' || v === 'SUCCEEDED' || v === 'SUCCESS') return { state: 'Finished', tone: 'ok' };
+      if (v === 'FAILED' || v === 'ERROR' || v === 'ERRORED') return { state: 'Failed', tone: 'err' };
+      if (v === 'KILLED' || v === 'CANCELLED' || v === 'CANCELED' || v === 'STOPPED') return { state: 'Stopped', tone: 'idle' };
+      return v ? { state: v[0] + v.slice(1).toLowerCase(), tone: 'idle' } : { state: '', tone: '' };
+    };
+    const late = /not running\s*\(status:\s*(\w+)\)/i.exec(out);
+    let result = named(/^\s*Status:\s*(\w+)/im.exec(out)?.[1]);
+    if (late) result = { ...named(late[1]), state: `Already ${named(late[1]).state.toLowerCase() || 'ended'}`, tone: 'idle' };
+    else if (title === 'Stop task' && out && !/error|cannot|fail/i.test(out)) result = { state: 'Stopped', tone: 'idle' };
+    return { title, stop: title === 'Stop task', label, id, ...result, benign: Boolean(late) };
+  }
+
+  const api = { langFor, splitPath, normalize, hasAnsi, parseAnsi, stripAnsi, parseNumbered, parseGrep, pathLine, parseFileList, parseSearch, hostOf, unwrapCommand, lineTone, looksLikeDiff, diffTone, looksLikeJson, parseStatusList, stopTarget, taskCall };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.toolFormat = api;
 })();

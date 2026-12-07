@@ -217,6 +217,32 @@ try {
     assert.equal(await page.locator('.msg-user blockquote').count(), 1, 'sent user bubble renders styled blockquote');
 
     assert.match(sentPrompt.text, /\(#reply-0-1\)/, 'selection records the exact source bubble');
+    const imagePath = 'out/hero-card.png';
+    const imageSource = { role: 'assistant', agent: 'gemini', text: `![Hero Mockup](${imagePath})` };
+    const imageQuote = { role: 'user', text: `> [hero-card.png]${theme === 'dark' ? '(#reply-0-1)' : ''}\n> Image: ${imagePath}\n\nUse this render.` };
+    await page.setViewportSize({ width: theme === 'light' ? 380 : 760, height: 860 });
+    await send({ type: 'chatLoaded', chat: { id: `image-quote-${theme}`, messages: [
+      { role: 'user', text: 'Show me the render.' }, imageSource, imageQuote, imageQuote,
+    ] } });
+    const imageChip = page.locator('.msg-quotes .is-previewable').last();
+    const menu = page.getByRole('menu', { name: 'Quote actions' });
+    await imageChip.locator('.quote-media-img').click({ button: 'right' });
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Preview', 'Jump to message', 'Answer', 'Copy message']);
+    if (theme === 'light') {
+      const { x, y, width, height } = await menu.boundingBox();
+      await page.screenshot({ path: path.join(outDir, 'quote-actions.png'), clip: {
+        x: Math.floor(x) - 6, y: Math.floor(y) - 6, width: Math.ceil(width) + 12, height: Math.ceil(height) + 12,
+      } });
+    }
+    await menu.getByRole('menuitem', { name: 'Preview', exact: true }).press('Enter');
+    const quotePreview = page.locator('.image-lightbox.is-open');
+    await quotePreview.locator('.image-zoom-viewport img').waitFor();
+    await quotePreview.getByRole('button', { name: 'Close preview' }).click();
+    await imageChip.locator('.quote-card-name').click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Jump to message' }).click();
+    await page.waitForFunction(() => document.activeElement.matches('.msg-assistant.quote-jump-target'));
+    await page.setViewportSize({ width: 760, height: 860 });
+
     const original = { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', text: 'The login listener is waiting for the browser callback.' };
     const prompt = { role: 'user', text: 'Check my sync.' };
     const recent = Array.from({ length: 12 }, () => [prompt, { ...original, text: 'Checking the sync status.' }]).flat();

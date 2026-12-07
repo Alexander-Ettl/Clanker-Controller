@@ -2,7 +2,7 @@
   "//": "The command-line flags Clanker passes to each CLI (ai-chat-panel/lib/stream-engine.js buildCommand, lib/providers/*). scripts/verify-cli-flags.mjs checks each one still appears in that CLI's own --help, so a rename is caught by the weekly job instead of by a chat that quietly stops answering. Add a flag here when the code starts passing it.",
   "claude": {
     "help": [["--help"]],
-    "flags": ["--print", "--output-format", "--input-format", "--verbose", "--dangerously-skip-permissions", "--model", "--effort", "--resume", "--name", "--permission-mode", "--permission-prompt-tool"]
+    "flags": ["--print", "--output-format", "--input-format", "--verbose", "--dangerously-skip-permissions", "--model", "--effort", "--resume", "--name", "--permission-mode", "--permission-prompt-tool", "--add-dir"]
   },
   "codex": {
     "help": [["exec", "--help"], ["exec", "resume", "--help"]],

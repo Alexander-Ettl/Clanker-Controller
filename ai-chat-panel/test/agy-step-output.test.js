@@ -76,6 +76,13 @@ test('a task is called by the first line of what it runs, shortened', () => {
   assert.equal(out.taskLabel('', 'compiling\nlinking'), 'compiling');
   assert.equal(out.taskLabel('x'.repeat(200), '').length, 90);
   assert.equal(out.taskLabel('', ''), '');
+  assert.equal(out.taskLabel('export PATH="/x/bin:$PATH"\ncd /home/user/dev\nnode --input-type=module - <<\'EOF\'\nimport x', 'Node.js crash'), 'node --input-type=module -', 'setup lines and the heredoc marker are skipped');
+});
+
+test('a still-running background task is named by the step that started it, not by its first line of output', () => {
+  const home = brain({ transcript: [{ step_index: 140, type: 'GENERIC', status: 'RUNNING', content: BACKGROUND }], logs: { 'task-262': 'node:internal/modules/run_main:107\n' } });
+  assert.match(out.findTaskDescription(CONVERSATION, `${CONVERSATION}/task-262`, { home }), /^LD_LIBRARY_PATH=/);
+  assert.equal(out.findTaskDescription(CONVERSATION, `${CONVERSATION}/task-9`, { home }), '');
 });
 
 // ---- in the engine ----

@@ -1,7 +1,8 @@
 ---
 name: cad-design
 description: Use when designing or reviewing a physical product, enclosure, housing, bracket, handle, fixture or mechanism in CAD and it must look and feel professional - industrial design quality, intuitive to use, manufacturable. Wraps the SolidCraft (solidcraft-*) and build123d modeling skills with a design brief, Dieter Rams' ten principles, form-language and ergonomics rules, and a render-and-critique loop. Also use to critique or improve an AI-generated CAD model that works but looks crude.
-author: Clanker Controller
+metadata:
+  author: Clanker Controller
 ---
 
 # CAD design
@@ -39,6 +40,13 @@ Before the first call write, in plain words: the silhouette (what shape from 3 m
 Then the parameter block, all dimensions named: envelope, wall, the **radius family** (`R_OUT`, `R_IN = R_OUT - wall`, `R_EDGE`), gap and shadow-line width, button size and pitch, screw boss sizes, clearances. Derive instead of retyping: inner radii come from outer radii and wall, so a change stays coherent. SolidCraft: parameters with ranges in the comment; build123d: top-level named numbers (`design_audit` then shows which are brittle).
 
 Look up human dimensions in `reference/ergonomics.md` rather than guessing.
+
+For a revision against a preferred reference, identify the few visible geometry
+decisions that define it, such as a continuous corner rollover, an inset control
+surface, or the way an opening blends into the shell. Compare those features
+in matched untextured or neutral studio views before adding detail. Specify
+which dimensions and interfaces govern the revision when the reference differs
+from the brief.
 
 ## 3. Build
 

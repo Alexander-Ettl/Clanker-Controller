@@ -1,12 +1,13 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');
-const {Router,config,redact,continuity,GROQ_MODEL}=require('../lib/routing');
+const {Router,config,redact,continuity,GROQ_MODEL}=require('../lib/routing');const {FOCUS}=require('../lib/model-benchmarks');
 const fast={id:'fast',agent:'codex',effort:'low',context:10000,vision:true,complexity:.25};
 const deep={id:'deep',agent:'codex',effort:'high',context:20000,vision:true,complexity:.85};
 const other={id:'other',agent:'claude',context:40000,vision:false,complexity:.5};
 const models=[fast,deep,other];
-function make(settings={},fetchImpl) {const logs=[],calls=[];let usage={};const secrets={get:async k=>k==='routingCloudflareAccount'?'a'.repeat(32):'test-secret-value'};const router=new Router({getConfig:()=>({router_mode:'auto',...settings}),secrets,store:{get:()=>usage,set:u=>usage=u},fetchImpl:async(url,req)=>{calls.push({url,body:JSON.parse(req.body)});return fetchImpl?fetchImpl(url,req):cf('deep');},log:r=>logs.push(r)});return {router,logs,calls};}
-const cf=(pick='deep',confidence=.9)=>({ok:true,status:200,json:async()=>({result:{answers:{pick:{choice:pick,confidence,probabilities:{fast:1-confidence,deep:confidence}},complexity:{score:2.55},needs_vision:{noul:0},needs_long_context:{noul:0},continuation:{noul:1}}}})});
+function make(settings={},fetchImpl) {const logs=[],calls=[];let usage={};const secrets={get:async k=>k==='routingCloudflareAccount'?'a'.repeat(32):'test-secret-value'};const router=new Router({getConfig:()=>({router_mode:'auto',...settings}),secrets,store:{get:()=>usage,set:u=>usage=u},fetchImpl:async(url,req)=>{calls.push({url,body:JSON.parse(req.body)});return fetchImpl?fetchImpl(url,req):cf('backend');},log:r=>logs.push(r)});return {router,logs,calls};}
+// Clef classifies the work; the router picks the model. `focus` is one of the FOCUS ids, complexity a 0..3 score.
+const cf=(focus='backend',confidence=.9,complexity=2.55)=>({ok:true,status:200,json:async()=>({result:{answers:{focus:{choice:focus,confidence,probabilities:{[focus]:confidence,general:1-confidence}},complexity:{score:complexity},needs_vision:{noul:0},needs_long_context:{noul:0},continuation:{noul:1}}}})});
 const groq=()=>({ok:true,status:200,json:async()=>({choices:[{message:{content:JSON.stringify({pick:'fast',confidence:.9,complexity:.2,needs_vision:false,needs_long_context:false,continuation:true})}}]})});
 
 test('feedback task purposes guide low-confidence fallback without treating screenshots as visual design',async()=>{
@@ -27,12 +28,15 @@ test('Visor routing inspects actual quoted requests instead of review boilerplat
   await router.route({prompt:'Visor client review: site review. Match the local project before editing.\n<client-comment>Make the heading and icons beautiful</client-comment>\nOwner instruction: Apply the visual changes'},models);
   assert.match(calls[0].body.state.latest_request,/heading and icons/);assert.doesNotMatch(calls[0].body.state.latest_request,/Match the local project/);assert.equal('task_hint' in calls[0].body.state,false);
 });
-test('Clef choice focuses on task fit and omits invented numerical capacity from descriptions',async()=>{
-  const {router,calls}=make();await router.route({prompt:'Debug selected model'},models);
-  const pick=calls[0].body.questions.pick;
-  assert.match(pick.instructions,/not model names mentioned/);
-  assert.match(pick.instructions,/Ignore provider shares/);
-  assert.doesNotMatch(Object.values(pick.criteria).join(' '),/capacity/);
+test('Clef only classifies the work: no model names, benchmarks, quotas, provider shares or project path',async()=>{
+  const {router,calls}=make();router.recordDestination('codex');
+  await router.route({prompt:'Debug selected model',project:'/home/me/secret-project',project_name:'Editor',previous:fast},models,{codex:{remaining:50}});
+  const {state,questions}=calls[0].body;
+  assert.deepEqual(Object.keys(questions),['focus','complexity','needs_vision','needs_long_context','continuation']);
+  assert.deepEqual(Object.keys(questions.focus.criteria),Object.keys(FOCUS));
+  assert.match(questions.focus.instructions,/not model names mentioned/);
+  for(const key of ['benchmarks','quota','previous_model','project','provider_usage','task_profiles'])assert.equal(key in state,false,key);
+  assert.doesNotMatch(JSON.stringify(calls[0].body),/\b(?:fast|deep|other)\b|secret-project/);
 });
 test('provider balance only changes an accepted proposal among close probability options',async()=>{
   const {router}=make();router.recordDestination('codex');
@@ -87,19 +91,19 @@ test('balance respects manual choices, exhausted quotas, explicit defaults and d
   const disabled=make({tiers:['deterministic'],balance_providers:false}).router;
   disabled.recordDestination('codex');
   assert.equal((await disabled.route({prompt:'Simple edit'},equal)).pick,'codex');
-  const configured=make({default_model:'fast'},async()=>cf('deep',.2)).router;
+  const configured=make({default_model:'fast'},async()=>cf('backend',.2)).router;
   configured.recordDestination('codex');
   assert.equal((await configured.route({prompt:'Investigate'},models)).pick,'fast');
   assert.throws(()=>config({balance_providers:'yes'}),/Invalid balance_providers/);
 });
 
-test('classification receives provider shares but decisions and benchmarks never increment task counters', async () => {
+test('Clef never sees provider shares, and decisions and benchmarks never increment task counters', async () => {
   const {router,calls}=make();
   router.recordDestination('codex');router.recordDestination('codex');router.recordDestination('claude');
   await router.route({prompt:'Debug',benchmark:true},models);
-  assert.deepEqual(calls[0].body.state.provider_usage,{codex:{turns:2,share:2/3,target:.5},claude:{turns:1,share:1/3,target:.5}});
+  assert.equal(calls[0].body.state.provider_usage,undefined);
   assert.deepEqual(router.usage().destination_turns,{codex:2,claude:1});
-  assert.equal((await router.route({prompt:'Debug'},models)).pick,'deep','an accepted semantic choice stays authoritative');
+  assert.equal((await router.route({prompt:'Debug'},models)).pick,'deep','an accepted classification picks the model');
   assert.deepEqual(router.usage().destination_turns,{codex:2,claude:1});
 });
 
@@ -123,21 +127,20 @@ test('Sol High is excluded from Auto but remains available for manual selection'
   assert.equal((await enabled.route({prompt:'Debug backend'},[high])).pick,high.id);
 });
 
-test('routing preserves the latest request and redacts recent work while differentiating reasoning choices',async()=>{
+test('routing preserves the latest request and redacts recent work',async()=>{
   const {router,calls}=make();
   await router.route({prompt:'old context '.repeat(900)+'LATEST REQUEST: inspect keyboard focus',project:'p',project_name:'Editor',stack:'React, TypeScript',language:'English',recent_work:[{role:'assistant',text:'token=test-secret-value worked on focus'}],previous:fast},models);
   const state=calls[0].body.state;
   assert.ok(state.latest_request.endsWith('LATEST REQUEST: inspect keyboard focus'));assert.ok(state.latest_request.length<=6000);
-  assert.equal(state.stack,'React, TypeScript');assert.equal(state.project_name,'Editor');assert.equal(state.previous_model,'fast');
+  assert.equal(state.stack,'React, TypeScript');assert.equal(state.project_name,'Editor');assert.equal(state.previous_model,undefined);
   assert.ok(!JSON.stringify(state).includes('test-secret-value'));
-  assert.match(calls[0].body.questions.pick.criteria.fast,/Reasoning: low/);
-  assert.match(calls[0].body.questions.pick.criteria.deep,/Reasoning: high/);
 });
 
-test('low-confidence results preserve Clef proposal and probabilities separately from the default',async()=>{
-  const {router}=make({default_model:'fast'},async()=>cf('deep',.2));
+test('an unclear category falls back to the keyword focus, keeps Clef\'s difficulty and honours the default model',async()=>{
+  const {router}=make({default_model:'fast'},async()=>cf('backend',.2));
   const r=await router.route({prompt:'Investigate'},models);
-  assert.equal(r.pick,'fast');assert.equal(r.semantic_pick,'deep');assert.equal(r.used_default,true);assert.equal(r.candidate_probabilities.deep,.2);
+  assert.equal(r.pick,'fast');assert.equal(r.semantic_pick,'deep');assert.equal(r.used_default,true);
+  assert.equal(r.focus_source,'keywords');assert.equal(r.initial_decision.focus,'backend');assert.equal(r.initial_decision.confidence,.2);
 });
 
 test('Clef and Groq receive a separate current request and redacted prior-task background', async () => {
@@ -190,17 +193,17 @@ test('GIF and WebP count as images; the routing copy reads them through ffmpeg',
 
 test('calibrated gate accepts 40 percent and retains fallback below it without changing reported confidence',async()=>{
   for(const [confidence,accepted] of [[.4,true],[.3999,false]]) {
-    const {router,calls}=make({},async()=>cf('deep',confidence));
+    const {router,calls}=make({},async()=>cf('backend',confidence));
     const result=await router.route({prompt:'Task'},models);
     assert.equal(result.used_default,!accepted);assert.equal(result.confidence,confidence);
     assert.equal(calls.length,accepted?1:2);
   }
 });
-test('first Clef response remains observable when retry changes the proposal',async()=>{
-  let count=0;const {router}=make({},async()=>++count===1?cf('fast',.2):cf('deep',.6));
+test('first Clef response remains observable when retry changes the classification',async()=>{
+  let count=0;const {router}=make({},async()=>++count===1?cf('writing',.2,.75):cf('backend',.6));
   const r=await router.route({prompt:'Task'},models);
-  assert.equal(r.initial_decision.pick,'fast');assert.equal(r.initial_decision.confidence,.2);
-  assert.equal(r.semantic_pick,'deep');assert.equal(r.confidence,.6);assert.equal(r.retries,1);
+  assert.equal(r.initial_decision.focus,'writing');assert.equal(r.initial_decision.confidence,.2);
+  assert.equal(r.benchmark_focus,'backend');assert.equal(r.focus_source,'clef');assert.equal(r.semantic_pick,'deep');assert.equal(r.confidence,.6);assert.equal(r.retries,1);
 });
 test('runtime migrates the old default once, preserving custom and subsequent thresholds',()=>{
   const {runtime}=require('../lib/routing-runtime');
@@ -365,11 +368,11 @@ test('Clef sends several typed questions, redacts credentials, and parses the pu
 test('429 and 3036 fall to Groq; exhausted primary is skipped on subsequent calls',async()=>{for(const status of [429,400]){const {router,calls}=make({},async url=>url.includes('cloudflare')?{ok:false,status,json:async()=>({errors:[{code:3036,message:'allocation used'}]})}:groq());assert.equal((await router.route({prompt:'Rename field',project:'p'},models)).tier,'groq');assert.equal((await router.route({prompt:'Rename field',project:'p'},models)).tier,'groq');assert.equal(calls.filter(c=>c.url.includes('cloudflare')).length,1);}});
 test('timeout or two unavailable services fall through without blocking',async()=>{const {router}=make({},async()=>{throw Error('timeout');});assert.equal((await router.route({prompt:'Fix a typo'},models)).tier,'deterministic');});
 test('disabled tiers and private projects make no external requests',async()=>{for(const settings of [{tiers:['deterministic']},{never_send:['private']},{primary:'deterministic'}]){const {router,calls}=make(settings);assert.equal((await router.route({prompt:'Investigate',project:'private'},models)).tier,'deterministic');assert.equal(calls.length,0);}});
-test('low confidence retries exactly once on regular Clef then uses configured default',async()=>{const {router,calls}=make({default_model:'fast'},async()=>cf('deep',.2));const r=await router.route({prompt:'Investigate'},models);assert.equal(r.pick,'fast');assert.equal(r.retries,1);assert.deepEqual(calls.map(c=>c.body.model),['clef-flash','clef']);});
-test('vision is enforced even for a bad semantic pick, caps swap to a ranked usable model',async()=>{const {router}=make({},async()=>cf('other'));assert.notEqual((await router.route({prompt:'Inspect image',screenshot:true},models)).pick,'other');const r=await router.route({prompt:'Debug'},models,{codex:{remaining:0}});assert.equal(r.pick,'other');});
+test('low confidence retries exactly once on regular Clef then uses configured default',async()=>{const {router,calls}=make({default_model:'fast'},async()=>cf('backend',.2));const r=await router.route({prompt:'Investigate'},models);assert.equal(r.pick,'fast');assert.equal(r.retries,1);assert.deepEqual(calls.map(c=>c.body.model),['clef-flash','clef']);});
+test('vision is enforced even for a bad semantic pick, caps swap to a ranked usable model',async()=>{const {router}=make({},async()=>cf('general',.9,1.5));assert.notEqual((await router.route({prompt:'Inspect image',screenshot:true},models)).pick,'other');const r=await router.route({prompt:'Debug'},models,{codex:{remaining:0}});assert.equal(r.pick,'other');});
 test('screenshot uses regular Clef with JPEG copy, original attachment remains intact',async()=>{const {router,calls}=make();router.image=async()=> 'smallJPEG';const state={prompt:'Inspect screenshot',screenshot:true,attachments:['original.png']};await router.route(state,models);assert.equal(calls[0].body.model,'clef');assert.deepEqual(calls[0].body.images,[{content_type:'image/jpeg',base64:'smallJPEG'}]);assert.deepEqual(state.attachments,['original.png']);});
 test('continuity preserves native sessions at the context limit and keeps other routing triggers',()=>{const c=config();const s={prompt:'a'.repeat(400),context_tokens:10000,previous:deep};assert.equal(continuity(s,fast,{continuation:true},c).action,'continue');assert.equal(continuity(s,deep,{continuation:true},c).action,'continue');assert.equal(continuity(s,other,{},c).reason,'provider changed');assert.equal(continuity({...s,new_chat:true},deep,{},c).reason,'user requested');assert.equal(continuity(s,deep,{continuation:false},c).reason,'unrelated task');assert.equal(continuity(s,deep,{},config({session_mode:'always_new'})).reason,'always new');});
-test('same-provider models are re-picked every turn; caps permit switching',async()=>{const {router}=make({hysteresis:.3},async()=>cf('deep'));const near={...fast,complexity:.7};assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep])).pick,'deep');assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep],{codex:{remaining:0}})).exhausted,true);assert.equal((await make({switching:false},async()=>cf('deep')).router.route({prompt:'Debug',previous:near},[near,deep])).pick,'fast');});
+test('same-provider models are re-picked every turn; caps permit switching',async()=>{const {router}=make({hysteresis:.3},async()=>cf('backend'));const near={...fast,complexity:.7};assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep])).pick,'deep');assert.equal((await router.route({prompt:'Debug',previous:near},[near,deep],{codex:{remaining:0}})).exhausted,true);assert.equal((await make({switching:false},async()=>cf('backend')).router.route({prompt:'Debug',previous:near},[near,deep])).pick,'fast');});
 test('legacy shadow settings migrate to manual without classifier calls; benchmarks still classify',async()=>{
   const {router,calls}=make({router_mode:'shadow'});
   assert.equal(config({router_mode:'shadow'}).router_mode,'manual');
@@ -392,8 +395,8 @@ test('invalid retry confidence or complexity falls through to Groq',async()=>{
     let cfCalls=0;
     const {router}=make({},async url=>{
       if(!url.includes('cloudflare'))return groq();
-      const response=cf('deep',++cfCalls===1?.2:.9);
-      if(cfCalls===2){const read=response.json;response.json=async()=>{const data=await read();if(bad.confidence!=null)data.result.answers.pick.confidence=bad.confidence;if(bad.complexity!=null)data.result.answers.complexity.score=bad.complexity;return data;};}
+      const response=cf('backend',++cfCalls===1?.2:.9);
+      if(cfCalls===2){const read=response.json;response.json=async()=>{const data=await read();if(bad.confidence!=null)data.result.answers.focus.confidence=bad.confidence;if(bad.complexity!=null)data.result.answers.complexity.score=bad.complexity;return data;};}
       return response;
     });
     const r=await router.route({prompt:'Investigate'},models);
@@ -457,15 +460,12 @@ test('Claude, Gemini and Codex with missing metadata remain screenshot candidate
     {id:'gemini-3.8-flash-high',model:'gemini-3.8-flash-high',agent:'gemini'},
     {id:'gpt-6.1-sol-medium',model:'gpt-6.1-sol',agent:'codex'},
   ];
-  for(const target of imageModels){
-    const {router,calls}=make({},async()=>cf(target.id));router.image=async()=>'routing-only-JPEG';
-    const attachments=['original screenshot.png'];
-    const r=await router.route({prompt:'Inspect screenshot',screenshot:true,attachments},imageModels);
-    assert.equal(r.pick,target.id);
-    assert.deepEqual(Object.keys(calls[0].body.questions.pick.criteria),imageModels.map(m=>m.id));
-    assert.ok(Object.values(calls[0].body.questions.pick.criteria).every(v=>v.includes('vision true')));
-    assert.deepEqual(attachments,['original screenshot.png']);
-  }
+  const {router}=make({},async()=>cf('visual'));router.image=async()=>'routing-only-JPEG';
+  const attachments=['original screenshot.png'];
+  const r=await router.route({prompt:'Inspect screenshot',screenshot:true,attachments},imageModels);
+  assert.deepEqual(r.eligible_models,imageModels.map(m=>m.id));
+  assert.ok(imageModels.some(m=>m.id===r.pick));
+  assert.deepEqual(attachments,['original screenshot.png']);
 });
 
 test('explicit no-vision overrides and unknown text models stay excluded',async()=>{
@@ -495,7 +495,7 @@ test('an incompatible, capped, disabled or missing manual pick fails instead of 
 
 test('manual selections skip classifier-inferred vision or context requirements',async()=>{
   const {router,calls}=make({router_mode:'auto'},async()=>{
-    const response=cf('deep');const read=response.json;
+    const response=cf('backend');const read=response.json;
     response.json=async()=>{const data=await read();data.result.answers.needs_long_context.noul=1;return data;};
     return response;
   });
@@ -577,20 +577,21 @@ test('with every model spent the decision says what it waits for and when the fi
   assert.equal(r.exhausted,true);assert.deepEqual(r.waiting_on,[astra.id,neon.id]);assert.ok(Math.abs(r.retry_at-(now+1800)*1000)<1000);
 });
 
-test('Clef weighs cost itself: it sees each candidate\'s relative price and is told to pick the cheapest that does the work well', async () => {
+test('code picks the cheapest model within the difficulty margin of the leader for Clef\'s focus', async () => {
   const opus={id:'claude-opus-5-5-max',model:'claude-opus-5-5',effort:'max',agent:'claude',context:200000};
   const sonnet={id:'claude-sonnet-5-5-medium',model:'claude-sonnet-5-5',effort:'medium',agent:'claude',context:200000};
   const haiku={id:'claude-haiku-4-5',model:'claude-haiku-4-5',agent:'claude',context:200000};
-  const {router,calls}=make({},async()=>cf('claude-sonnet-5-5-medium'));
-  const r=await router.route({prompt:'Make the layout nicer'},[opus,sonnet,haiku]);
-  assert.equal(r.pick,'claude-sonnet-5-5-medium','the router takes Clef\'s pick as is');
-  const {state,questions}=calls[0].body;
-  assert.match(questions.pick.instructions,/cheapest candidate that will do this request well/);
-  const rows=Object.fromEntries(state.benchmarks.table.split('\n').map(line=>line.split(' | ')).map(cells=>[cells[0],cells]));
-  const col=rows.Model.indexOf('Cost');
-  assert.ok(col>0);
-  assert.deepEqual([rows[haiku.id][col],rows[sonnet.id][col],rows[opus.id][col]],['x1','x3','x5.8']);
-  assert.match(questions.pick.criteria[sonnet.id],/cost x3;/);
+  const fleet=[opus,sonnet,haiku];
+  // Bundled visual fit: Opus 85, Sonnet 79, Haiku 48. Routine work allows 20 points, expert work 5.
+  const route=async(focus,complexity,prompt='Make the layout nicer')=>(await make({},async()=>cf(focus,.9,complexity)).router.route({prompt},fleet));
+  const routine=await route('visual',1);
+  assert.equal(routine.pick,sonnet.id);
+  assert.equal((await route('visual',3)).pick,opus.id,'expert work goes to the leader');
+  // Writing: Sonnet 82, Haiku 67, Opus 54; trivial work allows 30 points, so the cheapest good-enough model is Haiku.
+  assert.equal((await route('writing',0,'Fix a typo')).pick,haiku.id);
+  assert.equal((await route('writing',2,'Rewrite the README')).pick,sonnet.id);
+  const tight=await make({policy:{margin_routine:.05}},async()=>cf('visual',.9,1)).router.route({prompt:'Make the layout nicer'},fleet);
+  assert.equal(tight.pick,opus.id,'policy margins are configurable');
 });
 test('a bare "continue" is routed on the last real prompt', () => {
   const { continuedPrompt } = require('../lib/routing-runtime');
@@ -602,7 +603,7 @@ test('a bare "continue" is routed on the last real prompt', () => {
 });
 
 test('screenshot turns already run full Clef and never send a duplicate image retry on low confidence', async () => {
-  const { router, calls } = make({ default_model: 'fast' }, async () => cf('deep', .15));
+  const { router, calls } = make({ default_model: 'fast' }, async () => cf('backend', .15));
   router.image = async () => 'smallJPEG';
   const r = await router.route({ prompt: 'Inspect screenshot', screenshot: true, attachments: ['shot.png'] }, models);
   assert.equal(calls.length, 1);
@@ -635,36 +636,14 @@ test('timed-out, network-failed, and HTTP-error routing calls refund their reser
   assert.equal(groqRouter.usage().minutes.length, 0);
 });
 
-test('Clef confidence gate scales with large candidate catalogs and stops unhelpful full-Clef retries', async () => {
-  const many = Array.from({ length: 12 }, (_, i) => ({
-    id: `model-${i}`,
-    agent: ['codex', 'claude', 'gemini'][i % 3],
-    effort: i % 2 ? 'high' : 'low',
-    context: 200000,
-    vision: true,
-    complexity: .2 + (i % 5) * .15,
-  }));
-  // With 12 candidates (uniform = 0.083), a 0.14 pick (1.68x uniform) is accepted on clef-flash with zero retry.
-  const { router: accepted, calls: acceptedCalls } = make({}, async () => ({
-    ok: true, status: 200,
-    json: async () => ({ result: { answers: { pick: { choice: 'model-4', confidence: .14, probabilities: Object.fromEntries(many.map((m) => [m.id, m.id === 'model-4' ? .14 : .078])) }, complexity: { score: 1.5 }, needs_vision: { noul: 0 }, needs_long_context: { noul: 0 }, continuation: { noul: 1 } } } }),
-  }));
-  const good = await accepted.route({ prompt: 'Update the header' }, many);
-  assert.equal(acceptedCalls.length, 1);
-  assert.equal(acceptedCalls[0].body.model, 'clef-flash');
-  assert.equal(good.retries, 0);
-  assert.equal(good.used_default, false);
-  assert.equal(good.pick, 'model-4');
-
-  // If retries repeatedly fail to cross the gate (3 straight misses -> 0% win rate), further turns skip full-Clef retry.
-  const { router: breaker, calls: breakerCalls } = make({ default_model: 'model-0' }, async () => ({
-    ok: true, status: 200,
-    json: async () => ({ result: { answers: { pick: { choice: 'model-4', confidence: .085, probabilities: Object.fromEntries(many.map((m) => [m.id, .083])) }, complexity: { score: 1.5 }, needs_vision: { noul: 0 }, needs_long_context: { noul: 0 }, continuation: { noul: 1 } } } }),
-  }));
+test('unhelpful full-Clef retries stop for the day after three misses', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, agent: ['codex', 'claude', 'gemini'][i % 3], effort: i % 2 ? 'high' : 'low', context: 200000, vision: true, complexity: .2 + (i % 5) * .15 }));
+  const { router: breaker, calls: breakerCalls } = make({ default_model: 'model-0' }, async () => cf('general', .085, 1.5));
   for (let i = 0; i < 3; i++) {
     const res = await breaker.route({ prompt: `Turn ${i}` }, many);
     assert.equal(res.retries, 1);
     assert.equal(res.used_default, true);
+    assert.equal(res.pick, 'model-0');
   }
   assert.equal(breakerCalls.length, 6);
   // 4th turn: circuit breaker suppresses the 6.3x-pricier full Clef retry.

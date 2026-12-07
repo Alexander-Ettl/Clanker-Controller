@@ -434,11 +434,13 @@ function skillWatchDirs({ workspaceDir = '', home = os.homedir(), env = process.
 
 function discoverSkills({
   workspaceDir = '',
+  teamSkillRoots = [],
   home = os.homedir(),
   env = process.env,
   bundledDir = path.resolve(__dirname, '..', 'skills'),
 } = {}) {
   const roots = skillRoots({ workspaceDir, home, env, bundledDir });
+  roots.push(...teamSkillRoots.map(dir => ({ dir, origin: 'team', shared: true })));
 
   const byKey = new Map();
   for (const root of roots) {
@@ -447,6 +449,7 @@ function discoverSkills({
       const name = meta.name || entry.dirName;
       const key = name.toLowerCase();
       let record = byKey.get(key);
+      if (record && root.origin === 'team') continue;
       if (!record) {
         record = {
           name,
@@ -454,7 +457,7 @@ function discoverSkills({
           author: meta.author || '',
           authorUrl: meta.authorUrl || '',
           argumentHint: meta.argumentHint || '',
-          disableSlashCommand: Boolean(meta.disableSlashCommand),
+          disableSlashCommand: root.origin === 'team' || Boolean(meta.disableSlashCommand),
           disableModelInvocation: Boolean(meta.disableModelInvocation),
           file: entry.file,
           origin: root.origin,
@@ -592,7 +595,7 @@ function resolveAttachedSkillNotes(text, agent, discoverOpts = {}) {
   for (const name of attached) {
     const skill = byKey.get(name.toLowerCase());
     if (!skill?.file) continue;
-    if (agent && Array.isArray(skill.providers) && skill.providers.includes(agent)) continue;
+    if (skill.origin !== 'team' && agent && Array.isArray(skill.providers) && skill.providers.includes(agent)) continue;
     lines.push(`Attached skill "${skill.name}": read and follow its instructions at ${skill.file} (skill folder: ${path.dirname(skill.file)}).`);
   }
   return lines.join('\n');

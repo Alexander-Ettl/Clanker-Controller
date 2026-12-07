@@ -125,6 +125,10 @@
   const statusLine = updatesBtn.querySelector('.upd-status');
   const rowsBox = updatesBtn.querySelector('.upd-rows');
   updatesBtn.addEventListener('click', () => {
+    if (!updatesBtn.classList.contains('has-update-list')) {
+      window.CLANKER_OPEN_SETTINGS?.('accounts');
+      return;
+    }
     if (updateDue.size || updatesBtn.classList.contains('is-updating')) {
       manualUpdate = true;
       if (updatesBtn.classList.contains('is-updating')) updatesBtn.classList.add('is-peek');
@@ -148,13 +152,16 @@
       Object.assign(entry, { row, bar: row.querySelector('.upd-bar b'), pct: row.querySelector('.upd-pct'), ver: row.querySelector('.upd-ver') });
       rowsBox.append(row);
     }
-    const progress = entry.state === 'running' ? paced(entry) : entry.state === 'done' ? 1 : (entry.frozen || 0);
+    const hasRealProgress = typeof entry.progress === 'number';
+    const progress = entry.state === 'running'
+      ? (entry.queued ? 0 : hasRealProgress ? Math.max(0, Math.min(1, entry.progress)) : paced(entry))
+      : entry.state === 'done' ? 1 : (entry.frozen || 0);
     entry.row.classList.toggle('is-pending', entry.state === 'pending');
     entry.row.classList.toggle('is-done', entry.state === 'done');
     entry.row.classList.toggle('is-failed', entry.state === 'failed');
     entry.row.querySelector('.upd-name').textContent = entry.state === 'done' ? `${name}: update is done` : name;
     entry.bar.style.setProperty('--p', progress.toFixed(3));
-    entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : progress >= 0.93 ? '…' : `${Math.round(progress * 100)}%`;
+    entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : entry.queued ? '…' : (!hasRealProgress && progress >= 0.93) ? '…' : `${Math.round(progress * 100)}%`;
     entry.ver.textContent = versionText(entry);
     entry.row.title = entry.state === 'failed' ? entry.text || 'Update failed' : '';
   }
@@ -175,7 +182,7 @@
     const noun = running.some(entry => entry.app) ? 'update' : 'CLI';
     statusLine.textContent = state === 'updating' ? `Updating ${running.length} ${noun}${running.length === 1 ? '' : 's'}…`
       : state === 'failed' ? (done.length ? 'Update finished with errors' : 'Update failed') : state === 'done' ? 'Update is done' : '';
-    updatesBtn.hidden = !entries.length;
+    updatesBtn.hidden = !entries.length && !updatesBtn.closest('.launcher-actions');
     updatesBtn.setAttribute('aria-label', state === 'done' ? `${done.map(entry => entry.name).join(' and ')}: update is done`
       : statusLine.textContent || (entries.length ? `Update ${entries.map(entry => `${entry.name} ${versionText(entry)}`.trim()).join(', ')}` : 'CLI updates'));
     clearInterval(updateTick);
@@ -234,7 +241,7 @@
     }
     for (const [key, info] of active) {
       const entry = updateRows.get(key);
-      if (entry?.state === 'running') Object.assign(entry, { startedAt: info.startedAt, estimateMs: info.estimateMs || 20000 });
+      if (entry?.state === 'running') Object.assign(entry, { startedAt: info.startedAt, estimateMs: info.estimateMs || 20000, progress: info.progress, queued: Boolean(info.queued) });
       else updateRows.set(key, { ...entry, ...info, state: 'running', estimateMs: info.estimateMs || 20000 });
     }
     let ended = false;
@@ -242,7 +249,8 @@
       if (entry.state !== 'running' || active.has(key)) continue;
       const note = (entry.app ? appNotes : notes)[entry.agent];
       const version = (entry.app ? apps : versions)[entry.agent]?.version;
-      Object.assign(entry, { state: note?.ok === false ? 'failed' : 'done', frozen: paced(entry), text: note?.text, to: version || entry.to });
+      const finalProgress = typeof entry.progress === 'number' ? entry.progress : entry.queued ? 0 : paced(entry);
+      Object.assign(entry, { state: note?.ok === false ? 'failed' : 'done', frozen: finalProgress, text: note?.text, to: version || entry.to });
       ended = true;
     }
     renderUpdates();
@@ -581,8 +589,8 @@
       const who = agent === 'gemini' && activeAccount() ? activeAccount() : names[agent] || agent;
       if (connection?.enabled && connection.login) {
         const stage = connection.login.stage;
-        list.push(stage === 'failed' ? { tone: 'error', key: `${agent}:login:${connection.login.error || ''}`, title: `Signing in ${who} did not finish`, detail: connection.login.error || 'Try again in Settings > General.' }
-          : { tone: 'busy', title: stage === 'waiting' ? `Signing in ${who}…` : stage === 'verifying' ? `Checking the code for ${who}…` : `Opening sign-in for ${who}…`, detail: stage === 'waiting' ? 'Paste the code from your browser in Settings > General.' : 'One moment.' });
+        list.push(stage === 'failed' ? { tone: 'error', key: `${agent}:login:${connection.login.error || ''}`, title: `Signing in ${who} did not finish`, detail: connection.login.error || 'Try again in Settings > Accounts.' }
+          : { tone: 'busy', title: stage === 'waiting' ? `Signing in ${who}…` : stage === 'verifying' ? `Checking the code for ${who}…` : `Opening sign-in for ${who}…`, detail: stage === 'waiting' ? 'Paste the code from your browser in Settings > Accounts.' : 'One moment.' });
         continue;
       }
       if (connection?.enabled && connection.usagePending && !connection.fault) { list.push({ tone: 'busy', title: `${who} is signed in`, detail: 'Loading usage…' }); continue; }
@@ -731,22 +739,35 @@
     target.querySelectorAll('.history-peek-shape path').forEach((path) => path.setAttribute('d', outline));
   }));
 
-  // Each chat sits beneath its project in the rail, so the tile leads directly with its provider logo (Claude, Codex,
-  // Antigravity, Copilot) and uses an open dashed slot for a brand-new chat with no turn yet.
-  function tileMark(_session, agent) {
+  // Whether each sidebar chat tile shows its agent vendor logo ('agent') or its Clef work-context symbol ('context').
+  // Never both at once: when 'context' is selected and a chat has a classified category, the symbol replaces the vendor
+  // logo at full tile size; unclassified chats fall back to the agent logo (or the open dashed slot before the first turn).
+  const CONTEXT = window.CONTEXT_ASSETS || { categories: [], icons: {} };
+  const chatIconMode = () => (window.RAIL_LIMITS?.chatIcon === 'context' ? 'context' : 'agent');
+  function contextOf(session) {
+    if (chatIconMode() !== 'context') return null;
+    const id = session.workContext?.categoryId;
+    const category = CONTEXT.categories.find((entry) => entry.id === id);
+    return category && CONTEXT.icons[id] ? { id, label: category.label, svg: CONTEXT.icons[id] } : null;
+  }
+
+  function contextMark(context) {
+    const mark = document.createElement('span');
+    mark.className = 'context-mark';
+    mark.dataset.context = context.id;
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = context.svg;
+    return mark;
+  }
+
+  function tileMark(session, agent) {
+    const context = contextOf(session);
+    if (context) return contextMark(context);
     if (agent) { const logo = modelMark(agent); logo.removeAttribute('title'); return logo; }
     const slot = document.createElement('span');
     slot.className = 'slot-mark';
     slot.setAttribute('aria-hidden', 'true'); // no turn yet: an open slot, not a blank tile
     return slot;
-  }
-
-  // What the chat is working on right now (lib/work-context.js): a bundled icon and its name, or null (no category yet, or no icon file).
-  const CONTEXT = window.CONTEXT_ASSETS || { categories: [], icons: {} };
-  function contextOf(session) {
-    const id = session.workContext?.categoryId;
-    const category = CONTEXT.categories.find((entry) => entry.id === id);
-    return category && CONTEXT.icons[id] ? { label: category.label, svg: CONTEXT.icons[id] } : null;
   }
 
   function historyPeek(session, rowClasses, agent, title, context, options = {}) {
@@ -759,8 +780,7 @@
     if (context) {
       const chip = peek.querySelector('.history-peek-context');
       chip.hidden = false;
-      chip.innerHTML = context.svg;
-      chip.append(context.label);
+      chip.textContent = context.label;
     }
     if (session.branchCount > 1) {
       const branchTag = document.createElement('span');
@@ -979,6 +999,7 @@
   // The project list arrives separately from the chats (main.js); the previews pick up its icons when it does.
   window.addEventListener('rail-projects', () => lastSessions && renderHistory(lastSessions, lastFolders));
   window.addEventListener('rail-limits', () => lastSessions && renderHistory(lastSessions, lastFolders));
+  window.addEventListener('rail-chat-icon-changed', () => lastSessions && renderHistory(lastSessions, lastFolders));
 
   function folderMiniGrid(members) {
     if (!members.length) {
@@ -1051,7 +1072,7 @@
     const wideTitle = document.createElement('span');
     wideTitle.className = 'history-wide-title';
     wideTitle.textContent = title;
-    row.append(lead, wideTitle);
+    row.append(lead);
     const time = document.createElement('span');
     time.className = 'history-time';
     time.dataset.at = session.updatedAt || '';
@@ -1063,6 +1084,7 @@
     item.setAttribute('role', 'button');
     item.setAttribute('aria-label', row.getAttribute('aria-label'));
     wideTitle.title = title;
+    wideTitle.setAttribute('aria-hidden', 'true');
     if (session.selected) item.setAttribute('aria-current', 'true');
     item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) vscode.postMessage({ type: 'restoreChat', id: session.id }); });
     item.addEventListener('keydown', event => {
@@ -1076,6 +1098,7 @@
         { icon: MENU_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => startRailRename(item, title, 'Chat title', (next) => vscode.postMessage({ type: 'renameChat', id: session.id, title: next })) },
         { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
         { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
+        { icon: MENU_ICONS.fork, text: 'Share chat…', action: 'shareChat', run: () => vscode.postMessage({ type: 'chatShare', action: 'list', id: session.id }) },
       ];
       if (session.branchCount > 1) {
         entries.push({
@@ -1087,6 +1110,10 @@
             else vscode.postMessage({ type: 'openBranchTree', chatId: session.id });
           },
         });
+      }
+      if (typeof window.clankerMoveChatEntry === 'function') {
+        const moveEntry = window.clankerMoveChatEntry(session, event.clientX, event.clientY);
+        if (moveEntry) entries.push(moveEntry);
       }
       if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
       entries.push({
@@ -1122,15 +1149,7 @@
       showRailMenu(event.clientX, event.clientY, `Actions for ${title}`, entries);
     });
     if (agent) item.dataset.agent = agent; // the provider's colour for the orb
-    item.append(row, time, historyPeek(session, row.className, agent, title, context, options));
-    if (context) {
-      // The work icon sits on the tile's lower-left corner, on the item (the tile itself is clipped to the bubble).
-      const badge = document.createElement('span');
-      badge.className = 'history-context';
-      badge.setAttribute('aria-hidden', 'true');
-      badge.innerHTML = context.svg;
-      item.append(badge);
-    }
+    item.append(row, time, wideTitle, historyPeek(session, row.className, agent, title, context, options));
     if (session.pinned) {
       // A pushpin on the tile's top-left corner (the same glyph as the project pins); pinned chats lead the list.
       const pin = document.createElement('span');

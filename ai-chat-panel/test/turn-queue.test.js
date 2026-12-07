@@ -1292,7 +1292,13 @@ test('AGY deferred questions survive completion and reload, and settlements are 
   assert.deepEqual(stored.event.questions, event.questions);
   assert.equal(stored.event.modelId, 'gemini-3.8-flash-high');
   await host.handleMessage({ type: 'deferredQuestionSettled', actionId: 'step-2', answers: { 'Pick A or B?': 'B' }, settled: { text: 'B', tone: 'allowed' } });
-  assert.deepEqual(f.deps.chatStore.load(run.chat.id).messages.find(entry => entry.event?.type === 'question_required').event.settled, { text: 'B', tone: 'allowed' });
+  const reloaded = f.deps.chatStore.load(run.chat.id);
+  const settledCard = reloaded.messages.find(entry => entry.event?.type === 'question_required').event;
+  assert.deepEqual(settledCard.settled, { text: 'B', tone: 'allowed' });
+  assert.deepEqual(settledCard.answers, { 'Pick A or B?': 'B' });
+  await settle();
+  const answerUser = run.chat.messages.findLast(m => m.role === 'user');
+  assert.equal(answerUser.questionAnswer, 'step-2', 'deferred answer continuation is tagged so the UI keeps one unbroken turn spine');
 });
 
 test('deferred questions block queued and scheduled work across reload and prioritize their answers', async t => {
@@ -3408,7 +3414,8 @@ test('renaming a queued prompt only changes metadata for the matching text', asy
   const text = 'Inspect the original dimensions in panel.step.';
   const id = 'prompt-title-test';
   run.enqueue({ id, text, queued: true, modelId: 'auto', attachments: [] });
-  vscodeStub.window = { showInputBox: async () => 'Inspect panel dimensions' };
+  let nextRename = 'Inspect panel dimensions';
+  vscodeStub.window = { showInputBox: async () => nextRename };
   t.after(() => { delete vscodeStub.window; });
   const action = { type: 'nameQueuedPrompt', chatId: run.chat.id, id, action: 'rename', text };
   await host.handleMessage(action);
@@ -3417,8 +3424,10 @@ test('renaming a queued prompt only changes metadata for the matching text', asy
   f.deps.chatStore.flush();
   assert.equal(f.deps.chatStore.load(run.chat.id).turnQueue.turns[0].promptTitle, 'Inspect panel dimensions');
   run.editQueuedTurn({ turn: { id, text: text + ' Include the flange.', modelId: 'auto', attachments: [] } });
+  nextRename = 'Stale rename should be ignored';
   await host.handleMessage(action);
-  assert.equal(run.queue[0].promptTitle, undefined);
+  assert.equal(run.queue[0].promptTitle, 'Inspect panel dimensions');
+  assert.equal(run.queue[0].promptTitleStale, true);
   assert.equal(run.queue[0].text, text + ' Include the flange.');
 });
 
@@ -3444,4 +3453,98 @@ test('queued prompts auto-name in Model fallback mode, strip skill prefixes, and
   assert.equal(run.queue.find(x => x.id === 'q-short').promptTitle, undefined);
   assert.equal(run.queue.find(x => x.id === 'q-long').promptTitle, 'Skill viewer grid modal');
   assert.deepEqual(asked, ['make it so i can click on a skill to view its content as a grid']);
+});
+
+test('editing a queued prompt keeps its title while updating and refreshes it immediately on save', async t => {
+  const { setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
+  const asked = [];
+  let response = 'Fix queue badge spacing';
+  let releaseSecond;
+  setChatSpill({
+    callChat: async (body) => {
+      asked.push(body.messages[1].content);
+      if (asked.length === 2) await new Promise(r => { releaseSecond = r; });
+      return response;
+    },
+  });
+  chatNames = 'groq';
+  t.after(() => { chatNames = undefined; setChatSpill({ callChat: null }); });
+
+  const f = fixture(t), run = f.chat();
+  run.deps.routing = {
+    getConfig: () => ({ never_send: [] }),
+    connected: async () => ({ groq: true, cloudflare: false, local: false }),
+  };
+  run.queuePaused = true;
+
+  const id = 'q-edit';
+  const original = 'Fix the queue badge spacing when the sidebar is narrow.';
+  const updated = 'Fix the queue badge spacing and add hover tooltips in narrow mode.';
+  run.enqueue({ id, text: original, queued: true, modelId: 'auto', attachments: [] });
+  for (let i = 0; i < 25 && run.queue[0].promptTitle !== 'Fix queue badge spacing'; i++) await new Promise(r => setTimeout(r, 15));
+  assert.equal(run.queue[0].promptTitle, 'Fix queue badge spacing');
+
+  // Interactive typing: clear text mid-edit, type new prompt, then save (editing: false)
+  response = 'Queue badge spacing and tooltips';
+  run.editQueuedTurn({ turn: { id, text: original, promptTitle: 'Fix queue badge spacing', modelId: 'auto', attachments: [] }, editing: true });
+  run.editQueuedTurn({ turn: { id, text: '', modelId: 'auto', attachments: [] }, editing: true });
+  assert.equal(run.queue[0].promptTitle, 'Fix queue badge spacing', 'title survives transient empty text while editing');
+  run.editQueuedTurn({ turn: { id, text: updated, modelId: 'auto', attachments: [] }, editing: true });
+  run.editQueuedTurn({ turn: { id, text: updated, modelId: 'auto', attachments: [] }, editing: false });
+
+  // While the refreshed title is in flight, the previous title stays visible (no raw-text flash)
+  assert.equal(run.queue[0].promptTitle, 'Fix queue badge spacing');
+  assert.equal(run.queue[0].promptTitleStale, true);
+  for (let i = 0; i < 25 && !releaseSecond; i++) await new Promise(r => setTimeout(r, 15));
+  assert.equal(typeof releaseSecond, 'function', 'edit save triggers auto-naming immediately without another enqueue');
+  releaseSecond();
+  for (let i = 0; i < 25 && run.queue[0].promptTitle !== 'Queue badge spacing and tooltips'; i++) await new Promise(r => setTimeout(r, 15));
+
+  assert.equal(run.queue[0].promptTitle, 'Queue badge spacing and tooltips');
+  assert.equal(run.queue[0].promptTitleStale, undefined);
+  assert.deepEqual(asked, [original, updated]);
+});
+
+test('editing a queued prompt keeps its title when usage is exhausted and drops stale titles on short edits', async t => {
+  const { setChatSpill } = await import('../../voice-router/lib/groq-client.mjs');
+  let failTransient = true;
+  let calls = 0;
+  setChatSpill({
+    callChat: async () => {
+      calls++;
+      if (failTransient) throw new Error('Groq local budget exhausted');
+      return 'Refreshed title after reset';
+    },
+  });
+  chatNames = 'groq';
+  t.after(() => { chatNames = undefined; setChatSpill({ callChat: null }); });
+
+  const f = fixture(t), run = f.chat();
+  run.deps.routing = {
+    getConfig: () => ({ never_send: [] }),
+    connected: async () => ({ groq: true, cloudflare: false, local: false }),
+  };
+  run.queuePaused = true;
+
+  const id = 'q-budget';
+  const original = 'Investigate the slow queue refresh after switching chats.';
+  const updated = 'Investigate the slow queue refresh after switching chats and projects.';
+  run.enqueue({ id, text: original, promptTitle: 'Slow queue refresh', queued: true, modelId: 'auto', attachments: [] });
+  run.editQueuedTurn({ turn: { id, text: updated, modelId: 'auto', attachments: [] }, editing: false });
+  for (let i = 0; i < 25 && calls < 1; i++) await new Promise(r => setTimeout(r, 15));
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(run.queue[0].promptTitle, 'Slow queue refresh', 'existing title stays when naming provider is out of usage');
+  assert.equal(run.queue[0].promptTitleStale, true);
+
+  // Once usage returns, retrying auto-naming refreshes the stale title
+  failTransient = false;
+  await run.autoNameQueuedTurns();
+  assert.equal(run.queue[0].promptTitle, 'Refreshed title after reset');
+  assert.equal(run.queue[0].promptTitleStale, undefined);
+
+  // Shortening to a trivial one-line prompt drops the stale title on save
+  run.editQueuedTurn({ turn: { id, text: 'fix typo', modelId: 'auto', attachments: [] }, editing: false });
+  assert.equal(run.queue[0].promptTitle, undefined);
+  assert.equal(run.queue[0].promptTitleStale, undefined);
 });

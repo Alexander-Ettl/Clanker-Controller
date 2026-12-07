@@ -23,17 +23,7 @@ const MARKER = /<!--\s*clanker-report:([\w-]+)\s+type:(bug|feature)\s*-->/;
 const LIMITS = { title: 140, description: 8000, files: 10, fileBytes: 10 * 1024 * 1024, urlChars: 7000, reports: 50 };
 const IMAGE = /^image\//;
 
-/** Removes what must not leave this computer: the home folder, tokens and keys, and e-mail addresses. */
-function scrub(value) {
-  let text = String(value ?? '');
-  const home = os.homedir();
-  if (home && home.length > 2) text = text.split(home).join('~');
-  return text
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|gsk_[A-Za-z0-9]{20,})\b/g, '[secret]')
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 [secret]')
-    .replace(/((?:api[_-]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, '$1[secret]')
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]');
-}
+const { scrub } = require('./share-redact');
 
 /** Validates what the form sent; the same rules run again here because the webview is not trusted. */
 function cleanReport(input = {}) {

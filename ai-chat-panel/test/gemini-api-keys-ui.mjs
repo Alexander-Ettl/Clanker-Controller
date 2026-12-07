@@ -69,10 +69,13 @@ try {
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'allowAutomation', on: true });
 
     // Adding sends the key once (with selected accountId) and clears the field.
+    const addForm = box.locator('form');
+    await addForm.screenshot({ path: path.join(outDir, `add-key-${theme}-${width}.png`) });
+    const authKey = 'AQ.' + 'example_-'.repeat(5);
     await box.locator('[data-field="label"]').fill('Account 5');
-    await box.locator('[data-field="key"]').fill('AIzaSyE' + 'e'.repeat(32));
+    await box.locator('[data-field="key"]').fill(authKey);
     await box.locator('button[type="submit"]').click();
-    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Account 5', key: 'AIzaSyE' + 'e'.repeat(32), accountId: 'default' });
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Account 5', key: authKey, accountId: 'default' });
     assert.equal(await box.locator('[data-field="key"]').inputValue(), '');
 
     await box.locator('.cs-apikeys-head input[type="checkbox"]').uncheck();

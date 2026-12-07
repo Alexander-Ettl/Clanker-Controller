@@ -93,6 +93,16 @@ try {
     assert.ok(await rows.nth(4).evaluate((el) => el.classList.contains('is-selected')));
     assert.equal(await page.locator('#promptInput').evaluate((el) => el.value || ''), '');
     await rows.nth(4).screenshot({ path: path.join(outDir, `queue-row-highlight-${theme}.png`) });
+    // Clicking anywhere outside the prompt queue (transcript message or composer) clears the selection like a file list.
+    await page.locator('#transcript .msg').first().click();
+    assert.equal(await selectedRows().count(), 0, 'clicking the transcript clears queue selection');
+    if (theme === 'light') await rows.nth(4).screenshot({ path: path.join(outDir, 'queue-row-unselected-light.png') });
+    await rows.nth(2).click();
+    assert.equal(await selectedRows().count(), 1);
+    await page.locator('#promptInput').click();
+    assert.equal(await selectedRows().count(), 0, 'clicking the composer clears queue selection');
+    await rows.nth(4).click();
+    assert.equal(await selectedRows().count(), 1);
     await page.keyboard.press('Escape');
     assert.equal(await selectedRows().count(), 0);
 

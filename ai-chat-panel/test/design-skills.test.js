@@ -12,7 +12,7 @@ const { lintSource } = require('../skills/onshape-featurescript/scripts/fs-lint.
 const cli = require('../skills/onshape-featurescript/scripts/onshape-fs.js');
 
 const SKILLS = path.join(__dirname, '..', 'skills');
-const NAMES = ['cad-design', 'electrical-engineering', 'onshape-featurescript'];
+const NAMES = ['cad-design', 'electrical-engineering', 'onshape-featurescript', 'blender'];
 
 test('bundled engineering skills are discovered with their descriptions', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-home-'));
@@ -195,4 +195,104 @@ test('ee-calc computes the documented examples', { skip: spawnSync('python3', ['
   assert.match(run('i2c', '--vdd', '3.3', '--cbus', '1n', '--mode', 'fast').stdout, /NO VALID PULL-UP/);
   assert.match(run('buck', '--vin', '12', '--vout', '3.3', '--iout', '2', '--fsw', '500k').stdout, /L = .* 6\.836 uH/);
   assert.equal(run('divider', '--vin', 'abc', '--vout', '3').status, 2);
+});
+
+test('blender skill scripts: pure math, offline asset ledger, zip-slip guard, and AI-photo dry-run', { skip: spawnSync('python3', ['--version']).status !== 0 }, () => {
+  const scriptsDir = path.join(SKILLS, 'blender', 'scripts');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'blender-skill-'));
+  const py = (code, env = {}) => spawnSync('python3', ['-I', '-B', '-c', code], {
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', ...env },
+  });
+
+  // 1. blender_kit pure helpers (Blender 4.x and 5.x look resolution, framing distance, AABB overlap)
+  const kitCheck = py(`
+import sys, json
+sys.path.insert(0, ${JSON.stringify(scriptsDir)})
+import blender_kit as bk
+assert bk.mm(85) == 0.085
+assert bk.cm(12) == 0.12
+d = bk.compute_camera_distance((0.1, 0.1, 0.2), lens_mm=85.0, res_x=1536, res_y=1024, margin=1.2)
+assert 0.5 < d < 2.0, d
+assert bk.resolve_look_name(['None', 'High Contrast', 'Medium High Contrast'], 'AgX - Medium High Contrast') == 'Medium High Contrast'
+assert bk.resolve_look_name(['None', 'AgX - Punchy', 'AgX - Medium High Contrast'], 'Medium High Contrast') == 'AgX - Medium High Contrast'
+assert bk.aabb_overlap_mm(((0,0,0),(0.1,0.1,0.1)), ((0.09,0,0),(0.2,0.1,0.1))) == (10.0, 100.0, 100.0)
+assert bk.aabb_overlap_mm(((0,0,0),(0.1,0.1,0.1)), ((0.1,0,0),(0.2,0.1,0.1))) is None
+for p in ('raw_aluminum', 'gunmetal_anodized', 'obsidian_anodized', 'international_orange', 'matte_chalk', 'sage_olive', 'frosted_polycarb'):
+    assert p in bk.MATERIAL_PRESETS, p
+print('KIT_OK')
+`);
+  assert.equal(kitCheck.status, 0, kitCheck.stderr);
+  assert.match(kitCheck.stdout, /KIT_OK/);
+
+  // 2. asset-fetch offline search ranking, zip-slip protection, and attribution ledger
+  const cacheDir = path.join(tmp, 'cache');
+  const outDir = path.join(tmp, 'assets');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(cacheDir, 'polyhaven_models.json'), JSON.stringify({
+    ArmChair_01: { name: 'Midcentury Walnut Armchair', categories: ['furniture'], tags: ['chair', 'walnut'], dimensions: [700.0, 720.0, 820.0], polycount: 14000, download_count: 85000 },
+    Stone_01: { name: 'Mossy Boulder', categories: ['nature'], tags: ['rock'], download_count: 12000 },
+  }));
+  const fetchCheck = py(`
+import sys, zipfile
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(scriptsDir)})
+import importlib.util
+spec = importlib.util.spec_from_file_location('asset_fetch', Path(${JSON.stringify(scriptsDir)}) / 'asset-fetch.py')
+af = importlib.util.module_from_spec(spec); spec.loader.exec_module(af)
+hits = af.search_polyhaven('walnut chair', 'model', 5, Path(${JSON.stringify(cacheDir)}))
+assert len(hits) == 1 and hits[0]['id'] == 'polyhaven:ArmChair_01'
+assert hits[0]['dimensions_mm'] == [700.0, 720.0, 820.0]
+bad_zip = Path(${JSON.stringify(tmp)}) / 'bad.zip'
+with zipfile.ZipFile(bad_zip, 'w') as zf:
+    zf.writestr('../escape.txt', 'nope')
+try:
+    af.safe_extract_zip(bad_zip, Path(${JSON.stringify(outDir)}))
+    raise AssertionError('should have rejected zip-slip')
+except RuntimeError as e:
+    assert 'unsafe zip member' in str(e)
+af.record_download(Path(${JSON.stringify(outDir)}), {
+    'id': 'polyhaven:ArmChair_01', 'source': 'polyhaven', 'type': 'model',
+    'license': 'CC0 1.0 Public Domain', 'author': 'Poly Haven',
+    'url': 'https://polyhaven.com/a/ArmChair_01', 'primary_path': '/tmp/ArmChair_01.gltf', 'files': []
+})
+attr = (Path(${JSON.stringify(outDir)}) / 'ATTRIBUTIONS.md').read_text(encoding='utf-8')
+assert 'polyhaven:ArmChair_01' in attr and 'CC0' in attr
+print('FETCH_OK')
+`);
+  assert.equal(fetchCheck.status, 0, fetchCheck.stderr);
+  assert.match(fetchCheck.stdout, /FETCH_OK/);
+
+  // 3. ai-photo dry-run CLI with real-world metadata
+  const refImg = path.join(tmp, 'blockout.png');
+  fs.writeFileSync(refImg, Buffer.from('89504e470d0a1a0a', 'hex'));
+  const metaFile = path.join(tmp, 'meta.json');
+  fs.writeFileSync(metaFile, JSON.stringify({
+    resolution: [1536, 1024],
+    camera: { lens_mm: 85.0, dof_fstop: 4.0 },
+    subjects: [{ name: 'Espresso_Tamper', dims_mm: [58, 58, 92] }],
+  }));
+  const photoOut = path.join(tmp, 'hero_photo.png');
+  const photoRun = spawnSync('python3', [
+    '-I', '-B', path.join(scriptsDir, 'ai-photo.py'), 'generate',
+    '--ref', refImg,
+    '--ref-role', '3D Blender geometry & proportions lock',
+    '--meta', metaFile,
+    '--style', 'daylight-editorial',
+    '--prompt', 'Bead-blasted matte black aluminum on travertine stone, morning window light.',
+    '--provider', 'dry-run',
+    '--out', photoOut,
+    '--json',
+  ], { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  assert.equal(photoRun.status, 0, photoRun.stderr);
+  const manifest = JSON.parse(photoRun.stdout);
+  assert.equal(manifest.provider, 'dry-run');
+  assert.equal(manifest.style, 'daylight-editorial');
+  assert.equal(manifest.aspect, '3:2');
+  assert.match(manifest.prompt, /LeManoosh|Hasselblad/i);
+  assert.match(manifest.prompt, /Espresso_Tamper \(58x58x92 mm\)/);
+  assert.match(manifest.prompt, /85(?:\.0)?mm lens at f\/4(?:\.0)?/);
+  assert.ok(fs.existsSync(path.join(tmp, 'hero_photo.prompt.txt')));
+  assert.ok(fs.existsSync(path.join(tmp, 'hero_photo.manifest.json')));
 });

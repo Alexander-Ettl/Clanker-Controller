@@ -78,7 +78,20 @@ try {
     assert.equal(await ghost.count(), 0);
     assert.equal(await input.inputValue(), phrase);
     if (!light) {
-      await page.evaluate(() => window.CLANKER_OPEN_SETTINGS('voice'));
+      // A repeated LanguageTool failure toasts once, not on every new prompt after clearing the composer.
+      await send({ type: 'typingPrefs', prefs: { spelling: false, prediction: 'off', grammar: true, grammarLanguage: 'auto' } });
+      await input.fill('First sentence.');
+      const first = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === 'First sentence.')).then(handle => handle.jsonValue());
+      await send({ type: 'typingResult', id: first.id, grammar: [], grammarError: 'LanguageTool is unavailable on 127.0.0.1:8081.' });
+      await page.locator('.toast').waitFor();
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(node => node.remove()));
+      await input.fill('');
+      await input.fill('Second sentence.');
+      const second = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === 'Second sentence.')).then(handle => handle.jsonValue());
+      await send({ type: 'typingResult', id: second.id, grammar: [], grammarError: 'LanguageTool is unavailable on 127.0.0.1:8081.' });
+      assert.equal(await page.locator('.toast').count(), 0, 'grammar unavailability should not re-toast after clearing the composer');
+
+      await page.evaluate(() => window.CLANKER_OPEN_SETTINGS('typing'));
       const style = page.locator('[data-role="typingPrediction"]');
       await style.selectOption('ghost');
       assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingPreference' && msg.key === 'prediction' && msg.value === 'ghost')));

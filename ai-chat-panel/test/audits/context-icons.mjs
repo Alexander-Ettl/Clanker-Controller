@@ -1,4 +1,4 @@
-// Checks the 24 bundled work-context icons against the asset contract (docs/plans/recent-chat-context-icons.md),
+// Checks the bundled work-context icons against the asset contract (docs/plans/recent-chat-context-icons.md),
 // writes the static contact sheet for review, and renders it at 48, 20 and 16px in both themes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,14 +8,14 @@ import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
-const { CATEGORIES } = require('../../lib/work-context.js');
+const { CATEGORIES, CHAT_ICON_OPTIONS } = require('../../lib/work-context.js');
 const iconDir = fileURLToPath(new URL('../../media/context-icons/', import.meta.url));
 const sheetFile = fileURLToPath(new URL('../../../docs/plans/recent-chat-context-icons-sheet.html', import.meta.url));
 const shotDir = fileURLToPath(new URL('../../../out/screenshots/', import.meta.url));
 fs.mkdirSync(shotDir, { recursive: true });
 
 const svgs = {};
-for (const { id } of CATEGORIES) {
+for (const { id } of CHAT_ICON_OPTIONS) {
   const file = path.join(iconDir, `${id}.svg`);
   assert.ok(fs.existsSync(file), `${id}.svg is missing`);
   const svg = fs.readFileSync(file, 'utf8').trim();
@@ -25,7 +25,7 @@ for (const { id } of CATEGORIES) {
   assert.doesNotMatch(svg, /<(script|image|text|filter|foreignObject|style|use)\b|href=|url\(|on\w+=|#[0-9a-f]{3,6}\b/i, `${id}: no scripts, rasters, text, filters, references or fixed colours`);
   svgs[id] = svg;
 }
-assert.equal(fs.readdirSync(iconDir).filter(name => name.endsWith('.svg')).length, CATEGORIES.length, 'no stray SVGs beside the 24 categories');
+assert.equal(fs.readdirSync(iconDir).filter(name => name.endsWith('.svg')).length, CHAT_ICON_OPTIONS.length, 'every bundled icon is available for chats');
 
 const sizes = [48, 20, 16];
 const theme = (name, bg, fg, mute) => `<section class="${name}" style="background:${bg};color:${fg};--mute:${mute}"><h2>${name}</h2><div class="grid">${CATEGORIES.map(({ id, label, symbol }) =>

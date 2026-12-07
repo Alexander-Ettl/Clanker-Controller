@@ -125,10 +125,11 @@
 
       let dropzone = null, fileList = null;
       if (!editing) {
-        dropzone = h('div', 'fb-drop', `<span class="fb-drop-icon">${ICON.image}</span><span class="fb-drop-copy"><b>Add screenshots or files</b><span>Drop them here, paste an image, or <button type="button" class="fb-browse">browse</button></span></span>`);
+        dropzone = h('button', 'fb-drop', `<span class="fb-drop-icon">${ICON.image}</span><span class="fb-drop-copy"><b>Add screenshots or files</b><span>Drop them here, paste an image, or <span class="fb-browse">browse</span></span></span>`);
+        dropzone.type = 'button';
         const picker = h('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
         picker.addEventListener('change', () => { void addFiles([...picker.files]); picker.value = ''; });
-        dropzone.querySelector('.fb-browse').addEventListener('click', () => picker.click());
+        dropzone.addEventListener('click', () => picker.click());
         // The whole form takes the drop (and keeps it from the composer's window-wide attach zone behind this popup).
         const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
         const over = (event) => { if (!hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; dropzone.classList.add('is-over'); };

@@ -14,7 +14,7 @@ const WARN_AT = 0.7;
 const MAX_KEYS = 8;
 const MAX_LABEL = 40;
 const UNPRICED_TURN_USD = 0.8; // charged when a turn reports no usable usage (median Neon turn, 2026-12-04), so a key never goes uncounted
-const KEY_SHAPE = /^[A-Za-z0-9_-]{30,}$/;
+const KEY_SHAPE = /^(?:AQ\.[A-Za-z0-9_-]{27,}|[A-Za-z0-9_-]{30,})$/;
 const NEON = /^(?:gemini:)?gemini-4-neon(?:-|$)/i;
 
 const round = (n) => Math.round(n * 10000) / 10000;
@@ -115,7 +115,7 @@ class GeminiApiKeys {
 
   async add(label, key, accountId = null) {
     const secret = String(key || '').trim();
-    if (!KEY_SHAPE.test(secret)) return { ok: false, error: 'That does not look like a Google AI Studio API key (it starts with AIza and has no spaces).' };
+    if (!KEY_SHAPE.test(secret)) return { ok: false, error: 'Enter the full Google AI Studio API key without spaces (AQ. or AIza).' };
     if (this.keys.length >= MAX_KEYS) return { ok: false, error: `At most ${MAX_KEYS} keys.` };
     const twin = [...this.secretsCache].find(([, value]) => value === secret);
     if (twin) return { ok: false, error: `This key is already in the pool as ${this.keys.find((k) => k.id === twin[0])?.label}.` };

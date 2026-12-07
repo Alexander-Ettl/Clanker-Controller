@@ -854,6 +854,7 @@ class StreamEngine extends EventEmitter {
     this.limitShown = false; // ... and whether the reply already says so
     this.cwd = cwd || process.cwd();
     this.attachmentsDir = attachmentsDir || null;
+    this.knowledgeDirs = []; // knowledge-base clones linked to the chat's project (lib/knowledge.js), set before each turn
     this.keepAgyWarm = keepAgyWarm !== false;
     // Gives Claude the built-in `react` tool (lib/reaction-mcp.js); a function so a settings change applies to the next turn.
     this.promptReactions = typeof promptReactions === 'function' ? promptReactions : () => promptReactions === true;
@@ -926,7 +927,7 @@ class StreamEngine extends EventEmitter {
     return level;
   }
 
-  /** Directories agy needs workspace access to: the project cwd plus external attachment folders. */
+  /** Directories agy needs workspace access to: the project cwd, external attachment folders and linked knowledge bases. */
   agyAddDirs(attachments = []) {
     const dirs = [];
     const seen = new Set();
@@ -940,6 +941,7 @@ class StreamEngine extends EventEmitter {
     };
     add(this.cwd);
     if (this.attachmentsDir && !isInsideDir(this.attachmentsDir, this.cwd)) add(this.attachmentsDir);
+    for (const dir of this.knowledgeDirs || []) add(dir);
     for (const file of attachments || []) {
       if (typeof file !== 'string' || !file.trim()) continue;
       const parent = path.dirname(path.resolve(this.cwd, file));
@@ -1021,7 +1023,10 @@ class StreamEngine extends EventEmitter {
       const name = String(this.sessionName || '').replace(/[\r\n"%^&|<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
       // Both flags take several values: they come before --model so they never swallow another argument.
       const reactionArgs = this.promptReactions() ? ['--mcp-config', reactionMcpConfigFile(), '--allowedTools', QUALIFIED_REACTION_TOOL] : [];
-      const modelArgs = [...reactionArgs, ...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
+      // Knowledge bases (lib/knowledge.js) are readable without a permission prompt; --add-dir takes several values, so it
+      // also comes before --model.
+      const knowledgeArgs = this.knowledgeDirs?.length ? ['--add-dir', ...this.knowledgeDirs] : [];
+      const modelArgs = [...reactionArgs, ...knowledgeArgs, ...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
       if (permMode === 'fullAccess' && !choice.planMode) {
         if (this.interactive) {
           return {
@@ -2075,7 +2080,9 @@ class StreamEngine extends EventEmitter {
         if (typeof params.toolSummary === 'string') summaries.set(step.step_index, params.toolSummary);
         if (String(step.tool_name).toLowerCase().replace(/[-_]/g, '') !== 'managetask' || typeof params.TaskId !== 'string') return undefined;
         const known = tasks.get(params.TaskId.split('/').pop());
-        const label = known || agyStepOutput.taskLabel('', agyStepOutput.readTaskLog(conversationId, params.TaskId, { home: this.agyHome, lines: 1, head: true }));
+        const label = known || agyStepOutput.taskLabel(agyStepOutput.findTaskDescription(conversationId, params.TaskId, { home: this.agyHome }),
+          agyStepOutput.readTaskLog(conversationId, params.TaskId, { home: this.agyHome, lines: 1, head: true }));
+        if (label && !known) tasks.set(params.TaskId.split('/').pop(), label);
         if (!label) return undefined;
         return JSON.stringify({ ...raw, step_update: { ...step, tool_info: { ...step.tool_info, parameters: { ...params, TaskLabel: label } } } });
       }

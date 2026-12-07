@@ -164,3 +164,15 @@ test('tool cards in main.js map Antigravity, Claude, and Codex tools to clean la
   assert.equal(toolDisplayName('ask_question', toolKind('ask_question')), 'Question');
   assert.equal(toolKind('ask_question'), 'question');
 });
+
+test('taskCall reads a ManageTask card: what it does, which task, and its state', () => {
+  assert.deepEqual(f.taskCall('status npm run check (task-140)', 'Task: c/task-140\nStatus: RUNNING\nLog: file:///x'),
+    { title: 'Check task', stop: false, label: 'npm run check', id: 'task-140', state: 'Running', tone: 'run', benign: false });
+  const late = f.taskCall('kill npm run check (task-140)', 'cannot kill task "c/task-140": task is not running (status: DONE)');
+  assert.equal(late.title, 'Stop task');
+  assert.equal(late.state, 'Already finished');
+  assert.equal(late.benign, true, 'a stop after the task ended is not a failure');
+  assert.deepEqual([f.taskCall('status task-7').id, f.taskCall('status task-7').label], ['task-7', '']);
+  assert.equal(f.taskCall('status x', 'Status: DONE').state, 'Finished');
+  assert.equal(f.taskCall(''), null);
+});

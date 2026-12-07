@@ -1,12 +1,12 @@
 # Atlas screens and walkthroughs
 
-Run `npm run ui:atlas` and open the local address it prints. The Atlas shows Clanker Controller 0.3 in one frame: the chat renderer the extension ships, fed with fixture data and no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../tools/ui-atlas/index.html#L438-L467) · [Screen selection](../../../tools/ui-atlas/index.html#L518-L544)
+Run `npm run ui:atlas` and open the local address it prints. The Atlas shows Clanker Controller 0.3 in one frame: the chat renderer the extension ships, fed with fixture data and no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../tools/ui-atlas/index.html#L438-L473) · [Screen selection](../../../tools/ui-atlas/index.html#L524-L550)
 
 Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **In other apps**, **Walkthrough**, **Style guide**, **Compare** and **Auto routing**.
 
 ## Screens
 
-**Screens** lists one interaction per entry: starting a chat, an active chat, the composer, media and files, Find in chat, agents and loops, voice, chats and folders, Settings, and Reset and repair. The frame is panel-sized, so it shows the layout the editor sidebar and a popped-out chat use. Narrow the window to see the compact layout.
+**Screens** lists one interaction per entry: starting a chat, an active chat, the running command pill with pulsating tool icon and dual timers, the composer, media and files, Find in chat, agents and loops, voice, chats and folders, chat share and redaction review, knowledge bases and team skills, Settings, and Reset and repair. The frame is panel-sized, so it shows the layout the editor sidebar and a popped-out chat use. Narrow the window to see the compact layout.
 
 Choose **Dictation with reduced effects** to see how dictation signals microphone input when **Reduce visual effects** is on. The screen shows a steady **Listening…** label and an input-level indicator with simulated input. Press the microphone button to see **Transcribing…**, then press it again after processing finishes to restart the demo. [Recording feedback](../voice/dictation-and-recovery.md#recording-feedback)
 
@@ -16,7 +16,7 @@ Follow the ten-turn radio chat from an industrial design sketch to a board layou
 
 ## Consultant brief
 
-Select **Consultant brief** to follow a six-turn office workflow with pricing research, a financial workbook, a document redline and a presentation. The scenario supplies the conversation and example deliverables. [Scenario descriptions](../../../tools/ui-atlas/index.html#L449-L452) · [Consultant fixture](../../../tools/ui-atlas/scenarios/consultant.json#L1-L38)
+Select **Consultant brief** to follow a six-turn office workflow with pricing research, a financial workbook, a document redline and a presentation. The scenario supplies the conversation and example deliverables. [Scenario descriptions](../../../tools/ui-atlas/index.html#L451-L454) · [Consultant fixture](../../../tools/ui-atlas/scenarios/consultant.json#L1-L38)
 
 ## Compare and inspect
 
@@ -26,4 +26,4 @@ Use **Style guide** to inspect the Liquid Glass tokens, type scale, radii, icons
 
 ## Feature coverage
 
-The frame and the extension share one renderer, so every screen follows what the product does. **Settings** has all of its tabs, including **Skills**, **Sidebar** and **Developer** (agent terminal, settings file, and **Reset & repair** with a confirm and a backup). Favorite models open reasoning, permissions and instructions. The composer has Plan mode, the Auto router uses the Prism mark, and **Media and files** opens a `.md` file formatted with a **Source** toggle.
+The frame and the extension share one renderer, so every screen follows what the product does. **Settings** has all of its tabs, including **Skills**, **Knowledge** (with team skills trust review), **Typing**, **Sidebar** and **Developer** (agent terminal, settings file, and **Reset & repair** with a confirm and a backup). Favorite models open reasoning, permissions and instructions. The composer has Plan mode, the Auto router uses the Prism mark, **Share and import chat** previews highlighted redactions, **Running command pill** shows the frosted tool pill with dual timers, and **Media and files** opens a `.md` file formatted with a **Source** toggle.

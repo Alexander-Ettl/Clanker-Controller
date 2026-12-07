@@ -10,60 +10,12 @@
 //
 // These are indicators for a human to judge, not legal conclusions. Findings are suggestions: never changed automatically.
 
-const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|spec|e2e|fixtures?|docs?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const { redactPersonalData, validIban, TEST_PATH } = require('./share-redact');
 const MARKUP = /\.(?:html?|astro|vue|svelte|[jt]sx|php|ejs|hbs|njk|liquid|mdx?|css|scss|less)$/i;
 const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|php|py|rb|go|java|kt|cs|swift)$/i;
 const PAGE = /\.(?:html?|astro|vue|svelte|php|ejs|hbs|njk|liquid)$/i;
 
 // ---- personal data in the text sent to cloud models -------------------------------------------------------------------------
-
-const FILE_ENDING = /^(?:png|jpe?g|gif|svg|webp|avif|ico|css|scss|js|mjs|cjs|jsx|tsx?|json|html?|woff2?|ttf|otf|map|mp[34]|webm|pdf)$/i;
-const SAFE_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|localhost|invalid|test|local|users\.noreply\.github\.com)$/i;
-const EMAIL = /[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,24}))\b/g;
-const IBAN = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g;
-const PHONE = /(?:\+|00)[1-9]\d{0,2}[ -]?\(?\d{1,5}\)?(?:[ -]?\d{2,}){2,}|\b0[1-9]\d{1,4}[ /-]\d{4,}(?:[ -]\d{1,5})?\b/g;
-const ANY = new RegExp(`(${EMAIL.source})|(${IBAN.source})|${PHONE.source}`, 'g');
-// Documentation examples are not real accounts.
-const EXAMPLE_IBAN = new Set(['DE89370400440532013000', 'GB82WEST12345698765432', 'FR1420041010050500013M02606']);
-
-/** ISO 7064 mod 97-10, so ordinary words and ids shaped like an IBAN are not mistaken for one. */
-function validIban(raw) {
-  const text = raw.replace(/ /g, '');
-  if (text.length < 15 || text.length > 34 || EXAMPLE_IBAN.has(text)) return false;
-  let remainder = 0;
-  for (const char of `${text.slice(4)}${text.slice(0, 4)}`) {
-    const value = char >= 'A' ? char.charCodeAt(0) - 55 : Number(char);
-    remainder = Number(`${remainder}${value}`) % 97;
-  }
-  return remainder === 1;
-}
-const realEmail = (domain, ending) => !SAFE_DOMAIN.test(domain) && !FILE_ENDING.test(ending) && !/^\d+x$/i.test(domain.split('.')[0]);
-const digits = text => text.replace(/\D/g, '').length;
-
-/** `Map(file -> text)` with personal data replaced by [email], [iban] and [phone], plus what was found. Pure: the input is not changed. */
-function redactPersonalData(contents) {
-  const counts = { email: 0, iban: 0, phone: 0 };
-  const found = [];
-  const out = new Map();
-  for (const [file, body] of contents) {
-    if (TEST_PATH.test(file) && !/\.(?:html?|astro)$/i.test(file)) { out.set(file, body); continue; }
-    let changed = false;
-    const lines = body.split('\n').map((line, index) => {
-      if (line.length > 4000) return line;
-      let next = line;
-      const note = kind => { counts[kind]++; changed = true; if (found.length < 40) found.push({ file, line: index + 1, kind }); };
-      // One pass, so a text taken as an IBAN (even a documentation example) is never read again as a phone number.
-      next = next.replace(ANY, (match, email, domain, ending, iban) => {
-        if (email) return realEmail(domain, ending) ? (note('email'), '[email]') : match;
-        if (iban) return validIban(match) ? (note('iban'), '[iban]') : match;
-        return digits(match) >= 8 && digits(match) <= 15 && !/^\d{4}-\d{2}-\d{2}/.test(match) ? (note('phone'), '[phone]') : match;
-      });
-      return next;
-    });
-    out.set(file, changed ? lines.join('\n') : body);
-  }
-  return { contents: out, counts, found, total: counts.email + counts.iban + counts.phone };
-}
 
 // ---- indicators --------------------------------------------------------------------------------------------------------------
 
@@ -149,13 +101,20 @@ function scanCompliance(contents, redacted = null) {
     observed: `${forms.length} form${forms.length === 1 ? '' : 's'} ask for contact details and the file has no privacy wording. A shared component could supply it, so check before changing anything.`,
     fixPrompt: `Next to the submit button of each form listed, add a short note that links to the privacy page, using a placeholder for the exact wording. ${HANDOFF}` }));
 
-  if (redacted?.total) {
-    const kinds = Object.entries(redacted.counts).filter(([, n]) => n).map(([kind, n]) => `${n} ${kind}${n === 1 ? '' : 's'}`).join(', ');
+  if (redacted?.total > (redacted?.counts?.secret || 0)) {
+    const kinds = Object.entries(redacted.counts).filter(([kind, n]) => kind !== 'secret' && n).map(([kind, n]) => `${n} ${kind}${n === 1 ? '' : 's'}`).join(', ');
     findings.push(item({ title: 'Real-looking personal data is stored in the source', severity: 'low', status: 'suspected', confidence: 7,
-      evidence: redacted.found.slice(0, 6).map(entry => ({ file: entry.file, line: entry.line, detail: `${entry.kind} address or number (value not shown)` })),
+      evidence: redacted.found.filter(entry => entry.kind !== 'secret').slice(0, 6).map(entry => ({ file: entry.file, line: entry.line, detail: `${entry.kind} address or number (value not shown)` })),
       expected: 'Source code and fixtures hold no real people’s contact or bank details (Art. 5(1)(c) GDPR), and anything that must stay is covered by a legal basis.',
       observed: `Found ${kinds}. They were replaced with placeholders before the text went to the cloud models, so the models never saw them. Check that they belong in the repository at all.`,
       fixPrompt: `Replace the real-looking contact or bank details at the listed locations with obviously fake test values (for example name@example.com). ${HANDOFF}` }));
+  }
+  if (redacted?.counts?.secret) {
+    findings.push(item({ title: 'Credentials may be stored in the source', severity: 'high', status: 'suspected', confidence: 7,
+      evidence: redacted.found.filter(entry => entry.kind === 'secret').slice(0, 6).map(entry => ({ file: entry.file, line: entry.line, detail: 'Credential pattern (value removed)' })),
+      expected: 'Keep credentials in environment variables or a secret store.',
+      observed: `Redacted ${redacted.counts.secret} credential pattern(s) before preparing model context.`,
+      fixPrompt: 'Check the listed locations and replace any hardcoded credential with a lookup from the project’s configured secret store.' }));
   }
   const rank = { high: 0, medium: 1, low: 2 };
   return findings.sort((a, b) => rank[a.severity] - rank[b.severity]);

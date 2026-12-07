@@ -74,9 +74,15 @@ try {
     await modal.getByRole('radio', { name: /Report a bug/ }).click();
     assert.match(await modal.getByRole('textbox', { name: /Summary/ }).inputValue(), /Chat freezes/);
 
+    // Clicking anywhere on "Add screenshots or files" opens the file chooser like a button.
+    const dropBtn = modal.getByRole('button', { name: /Add screenshots or files/ });
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      dropBtn.locator('b').click(),
+    ]);
     // A file switches the flow to the browser and shows a thumbnail with a remove button.
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
-    await modal.locator('input[type=file]').setInputFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: png });
+    await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: png });
     await modal.locator('.fb-file').waitFor();
     assert.match(await submit.innerText(), /Continue on GitHub/);
     assert.match(await modal.locator('.fb-via').innerText(), /folder to drag/);

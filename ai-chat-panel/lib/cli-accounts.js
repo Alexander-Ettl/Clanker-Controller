@@ -57,7 +57,7 @@ class CliAccounts {
     // Added but unusable: the plan ended, credits ran out, the sign-in was rejected. agent -> { kind, reason, detail, at }
     this.unavailable = Object.fromEntries(Object.entries(saved?.unavailable || {}).filter(([agent]) => this.enabled.has(agent)));
     this.completed = saved?.completed === true || (!saved && existingUser);
-    this.auth = {}; this.codes = {}; this.damage = {}; this.notes = {}; this.terminals = new Map(); this.checking = false; this.pendingCheck = null;
+    this.auth = {}; this.codes = {}; this.damage = {}; this.notes = {}; this.terminals = new Map(); this.terminalMeta = new WeakMap(); this.checking = false; this.pendingCheck = null;
     // Sign-in ended while Clanker was working: the status command may still say "logged in" for a token the server dropped, so
     // this stays until a sign-in is seen (agent -> { detail, sawBad }). checkedAt: when each CLI's status was last read.
     this.expired = {}; this.checkedAt = {}; this.looking = new Map(); this.signingIn = new Set();
@@ -119,7 +119,10 @@ class CliAccounts {
       profiles: Object.fromEntries(Object.entries(this.profiles).map(([agent, profile]) => [agent, profile.snapshot()])),
       geminiApi: require('./gemini-api-keys.js').getCurrent()?.snapshot() || null,
       providers: Object.fromEntries(providers.ids().map(agent => [agent, { enabled: this.enabled.has(agent), unavailable: this.unavailable[agent] || null, installed: Boolean(this.find(agent).path) && this.auth[agent] !== 'missing', auth: this.auth[agent] || 'unknown', settingUp: this.terminals.has(agent) || this.signingIn.has(agent), note: this.notes[agent] || '', fault: this.fault(agent),
-        login: this.logins.has(agent) ? (({ stage, url, error }) => ({ stage, url, error }))(this.logins.get(agent)) : null, usagePending: this.usagePending.has(agent) }])) };
+        login: this.logins.has(agent) ? (({ stage, url, error, accountId, accountLabel, background }) => ({
+          stage, url, error,
+          ...(accountId ? { accountId, accountLabel: accountLabel || '', background: Boolean(background) } : {}),
+        }))(this.logins.get(agent)) : null, usagePending: this.usagePending.has(agent) }])) };
   }
   push() { this.broadcast(this.snapshot()); }
   async save() { await this.store.set({ enabled: this.connectedAgents(), unavailable: this.unavailable, completed: this.completed }); this.onChange?.(); this.push(); }
@@ -134,35 +137,78 @@ class CliAccounts {
     await this.save();
     await this.check();
   }
+  profileTarget(agent, accountId = null) {
+    const manager = this.profiles[agent] || null;
+    if (accountId && manager?.has(accountId)) {
+      return {
+        id: accountId,
+        label: manager.labelOf(accountId) || '',
+        background: accountId !== manager.active,
+        env: manager.envOf(accountId),
+        manager,
+      };
+    }
+    return {
+      id: manager?.active || null,
+      label: manager?.labelOf?.() || '',
+      background: false,
+      env: manager ? manager.env() : accountEnv(agent),
+      manager,
+    };
+  }
   async complete() { this.completed = true; await this.save(); }
   // `force`: open the setup terminal even if the status check says signed in (an ended sign-in the check cannot see).
-  async connect(agent, { force = false } = {}) {
+  // `accountId`: sign into a specific profile without switching the active account when it differs from `manager.active`.
+  async connect(agent, { force = false, accountId = null } = {}) {
     if (!providers.has(agent)) return;
-    this.enabled.add(agent);
-    delete this.unavailable[agent]; // signing in again is how an account gets fixed; the next failed turn would flag it anew
-    await this.save();
-    if (!force && ['connected', 'ready'].includes(this.auth[agent])) return;
+    const target = this.profileTarget(agent, accountId);
+    if (!target.background) {
+      this.enabled.add(agent);
+      delete this.unavailable[agent]; // signing in again is how an account gets fixed; the next failed turn would flag it anew
+      await this.save();
+      if (!force && ['connected', 'ready'].includes(this.auth[agent])) return;
+    } else if (!this.enabled.has(agent)) {
+      this.enabled.add(agent);
+      await this.save();
+    }
     const login = this.logins.get(agent);
-    if (login && login.stage !== 'failed') { this.onLoginShown?.(agent); return; } // the code field is already waiting: show it again
+    if (login && login.stage !== 'failed') {
+      if (!target.id || login.accountId === target.id) { this.onLoginShown?.(agent); return; } // the code field is already waiting: show it again
+      this.cancelLogin(agent, { quiet: true });
+    }
     const previous = this.terminals.get(agent);
-    if (previous && this.vscode.window.terminals.includes(previous)) { previous.show(true); return; }
+    if (previous && this.vscode.window.terminals.includes(previous)) {
+      const prevMeta = this.terminalMeta.get(previous);
+      if (!target.id || prevMeta?.accountId === target.id) { previous.show(true); return; }
+      this.terminals.delete(agent);
+      this.terminalMeta.delete(previous);
+      previous.dispose();
+    }
     // A damaged install cannot sign in: the CLI dies before it asks anything. Show why, and run the install line to repair it.
     const file = this.find(agent).path;
-    // Just found signed out (not broken): no second status run, which is seconds the sign-in link would wait for.
-    const damage = file && this.auth[agent] !== 'signin' ? await this.probe(agent, file) : '';
+    // Just found signed out (not broken), or signing into another account while active is ready: skip second status run.
+    const skipProbe = this.auth[agent] === 'signin' || (target.background && ['connected', 'ready'].includes(this.auth[agent]));
+    const damage = file && !skipProbe ? await this.probe(agent, file) : '';
     // A CLI that prints its sign-in link and reads the code back signs in without a terminal; one that does not falls through.
     // This returns once the link is up: the code is waited for in the background (an account switch must not wait on you).
-    if (!damage && file && providers.get(agent).pasteLogin && !(await this.pasteSignIn(agent, file)).noLink) return;
+    if (!damage && file && providers.get(agent).pasteLogin && !(await this.pasteSignIn(agent, file, target)).noLink) return;
     try {
-      const env = accountEnv(agent);
-      const terminal = this.vscode.window.createTerminal({ name: `Clanker setup · ${providers.get(agent).accountName}`, cwd: this.cwd, ...this.spec(agent, damage ? null : file), ...(Object.keys(env).length ? { env } : {}) });
+      const env = target.env;
+      const title = target.background && target.label
+        ? `Clanker sign-in · ${providers.get(agent).accountName} (${target.label})`
+        : `Clanker setup · ${providers.get(agent).accountName}`;
+      const terminal = this.vscode.window.createTerminal({ name: title, cwd: this.cwd, ...this.spec(agent, damage ? null : file), ...(Object.keys(env).length ? { env } : {}) });
+      const initialKey = target.background && target.manager ? (target.manager.identity(target.id, { fresh: true })?.key || null) : null;
       this.terminals.set(agent, terminal);
-      this.notes[agent] = damage ? `${providers.get(agent).accountName} cannot start: ${damage} Repairing it in the setup terminal, then signing in.` : 'Finish sign-in in your browser or setup terminal, then check connections.';
+      this.terminalMeta.set(terminal, { agent, accountId: target.id, label: target.label, background: target.background, env, manager: target.manager, initialKey });
+      if (!target.background) {
+        this.notes[agent] = damage ? `${providers.get(agent).accountName} cannot start: ${damage} Repairing it in the setup terminal, then signing in.` : 'Finish sign-in in your browser or setup terminal, then check connections.';
+      }
       terminal.show(true);
-      if (!damage && file) this.autoSelectLogin(agent, terminal);
+      if (!damage && file) this.autoSelectLogin(agent, terminal, { ...target, initialKey });
     } catch {
       this.terminals.delete(agent);
-      if (!damage) this.notes[agent] = 'Setup could not open. Try again, or install the CLI from its official website.';
+      if (!damage && !target.background) this.notes[agent] = 'Setup could not open. Try again, or install the CLI from its official website.';
     }
     this.push();
   }
@@ -172,29 +218,39 @@ class CliAccounts {
    * the provider's card (`logins`), and the CLI stores the token as it always does. Resolves once the link is up ({ started })
    * or the attempt ended before it ({ noLink } for a CLI without this, { cancelled }, { ok: false, error }).
    */
-  pasteSignIn(agent, file) {
+  pasteSignIn(agent, file, target = this.profileTarget(agent)) {
     const provider = providers.get(agent);
     return new Promise((resolveStart) => {
       void (async () => {
         if (this.confirmOpen && !(await this.confirmOpen(agent))) { resolveStart({ cancelled: true }); return; }
-        const login = { stage: 'starting', url: '', error: '', resolve: null };
-        this.logins.set(agent, login); this.signingIn.add(agent); this.notes[agent] = ''; this.push();
+        const login = {
+          stage: 'starting', url: '', error: '', resolve: null,
+          accountId: target.id || null, accountLabel: target.label || '', background: Boolean(target.background),
+        };
+        this.logins.set(agent, login); this.signingIn.add(agent);
+        if (!target.background) this.notes[agent] = '';
+        this.push();
         const askCode = (url) => new Promise((resolve) => {
           if (this.logins.get(agent) !== login) { resolve(''); return; }
           Object.assign(login, { stage: 'waiting', url, resolve });
           this.push(); this.onLoginShown?.(agent); resolveStart({ started: true });
         });
         let result;
-        try { result = await this.loginWithCode({ file, args: provider.pasteLogin, cwd: this.cwd, env: { ...process.env, ...accountEnv(agent) }, askCode }); }
+        try { result = await this.loginWithCode({ file, args: provider.pasteLogin, cwd: this.cwd, env: { ...process.env, ...target.env }, askCode }); }
         catch (error) { result = { ok: false, error: String(error?.message || error) }; }
         if (this.logins.get(agent) !== login) { resolveStart(result); return; } // cancelled, or the account changed meanwhile
         this.signingIn.delete(agent);
         if (result.ok) {
           this.logins.delete(agent);
-          if (this.auth[agent] === 'signin' || !this.auth[agent]) this.auth[agent] = 'ready';
-          this.trustSignIn(agent); this.waitForUsage(agent); this.push();
-          this.onSignedIn?.(agent);
-          await this.verify(agent).catch(() => {}); await this.check();
+          if (target.id) target.manager?.identities?.delete(target.id);
+          if (target.background) {
+            await Promise.resolve(this.onSignedIn?.(agent, target.id, { background: true })).catch(() => {});
+          } else {
+            if (this.auth[agent] === 'signin' || !this.auth[agent]) this.auth[agent] = 'ready';
+            this.trustSignIn(agent); this.waitForUsage(agent); this.push();
+            this.onSignedIn?.(agent, target.id, { background: false });
+            await this.verify(agent).catch(() => {}); await this.check();
+          }
         } else if (result.noLink || result.cancelled) this.logins.delete(agent);
         else Object.assign(login, { stage: 'failed', error: result.error || 'The sign-in did not finish.', resolve: null });
         this.push();
@@ -231,23 +287,50 @@ class CliAccounts {
   }
   // A CLI whose bare start asks for a login method: press Enter on the default (browser sign-in) once it is up, then watch the
   // CLI's own status and close the terminal when the account works, so you never have to find the terminal at all.
-  autoSelectLogin(agent, terminal) {
+  autoSelectLogin(agent, terminal, target = null) {
     const provider = providers.get(agent);
-    if (provider.autoSelectLogin && !provider.login.length && !['connected', 'ready'].includes(this.auth[agent])) {
+    if (provider.autoSelectLogin && !provider.login.length && (target?.background || !['connected', 'ready'].includes(this.auth[agent]))) {
       const timer = setTimeout(() => { if (this.vscode.window.terminals.includes(terminal)) terminal.sendText('', true); }, provider.autoSelectLogin);
       timer.unref?.();
     }
-    if (provider.watchSignIn) this.watchSignIn(agent, terminal);
+    if (provider.watchSignIn) this.watchSignIn(agent, terminal, { target });
   }
-  watchSignIn(agent, terminal, { everyMs = 4000, forMs = 10 * 60 * 1000 } = {}) {
+  watchSignIn(agent, terminal, { everyMs = 4000, forMs = 10 * 60 * 1000, target = null } = {}) {
     const until = this.now() + forMs;
     const step = async () => {
       if (this.disposed || this.terminals.get(agent) !== terminal) return;
       if (this.now() > until) return;
+      if (target?.background) {
+        let ready = false;
+        const freshKey = target.manager?.identity(target.id, { fresh: true })?.key || null;
+        if (target.initialKey) {
+          ready = Boolean(freshKey && freshKey !== target.initialKey);
+        } else {
+          const file = this.find(agent).path;
+          const { authStatus } = providers.get(agent);
+          if (file && authStatus) {
+            const res = await this.run(file, authStatus.args, 8000, undefined, '', agent, undefined, target.env).catch(() => null);
+            ready = Boolean(res && ['connected', 'ready'].includes(authStatus.interpret(res)));
+          }
+        }
+        if (this.disposed || this.terminals.get(agent) !== terminal) return;
+        if (ready) {
+          this.terminals.delete(agent);
+          this.terminalMeta.delete(terminal);
+          terminal.dispose();
+          target.manager?.identities?.delete(target.id);
+          await Promise.resolve(this.onSignedIn?.(agent, target.id, { background: true })).catch(() => {});
+          this.push();
+          return;
+        }
+        const timer = setTimeout(step, everyMs); timer.unref?.();
+        return;
+      }
       const state = await this.verify(agent).catch(() => 'unknown');
       if (this.disposed || this.terminals.get(agent) !== terminal) return;
       if (['connected', 'ready'].includes(state)) {
         this.trustSignIn(agent); this.notes[agent] = ''; this.terminals.delete(agent);
+        this.terminalMeta.delete(terminal);
         terminal.dispose(); await this.check(); return;
       }
       const timer = setTimeout(step, everyMs); timer.unref?.();
@@ -281,14 +364,26 @@ class CliAccounts {
     await this.save();
   }
   /**
-   * Signs the active account of a CLI out, the CLI's own way (provider `logout`): `files` it keeps the token in under the account's
+   * Signs the active (or explicit `accountId`) account of a CLI out, the CLI's own way (provider `logout`): `files` it keeps the token in under the account's
    * home, `args` for a sign-out command, or `command`, typed into the CLI's own session in a terminal when the token lives somewhere
    * Clanker cannot reach (the system keyring). The card then offers "Sign in" again. { ok } once the CLI reports signed out.
    */
-  async signOut(agent) {
+  async signOut(agent, { accountId = null } = {}) {
     const out = providers.get(agent)?.logout;
     const file = this.find(agent).path;
     if (!out || !file) return { ok: false };
+    const target = this.profileTarget(agent, accountId);
+    if (target.background) {
+      const home = target.env.HOME || this.home;
+      for (const rel of out.files || []) {
+        const at = path.join(home, rel);
+        try { if (!fs.lstatSync(at).isSymbolicLink()) fs.unlinkSync(at); } catch {}
+      }
+      if (out.args) await this.run(file, out.args, 15000, undefined, '', agent, undefined, target.env);
+      target.manager?.identities?.delete(target.id);
+      this.push();
+      return { ok: true };
+    }
     this.cancelLogin(agent, { quiet: true });
     this.usageArrived(agent, { quiet: true });
     delete this.expired[agent];
@@ -449,9 +544,16 @@ class CliAccounts {
     await this.onChecked?.();
   }
   terminalClosed(terminal) {
+    const meta = this.terminalMeta.get(terminal);
+    this.terminalMeta.delete(terminal);
     for (const [agent, current] of this.terminals) {
       if (current !== terminal) continue;
       this.terminals.delete(agent);
+      if (meta?.background) {
+        meta.manager?.identities?.delete(meta.accountId);
+        void Promise.resolve(this.onSignedIn?.(agent, meta.accountId, { background: true })).catch(() => {}).finally(() => this.push());
+        continue;
+      }
       // Copilot's status check (`--version`) cannot see a signed-out account, so the terminal sign-in finishing is what ends "expired".
       if (providers.get(agent)?.terminalLogin) delete this.expired[agent];
       void this.check();

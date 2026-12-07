@@ -7,7 +7,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 | Owning workflow | Editor command IDs |
 | --- | --- |
 | [Composer and editor input](../chat/composer-and-editor-input.md) | `aiChatPanel.open`, `aiChatPanel.newChatWindow`, `aiChatPanel.addToChat`, `aiChatPanel.addSelectionToChat`, `aiChatPanel.fixDiagnostic`, `aiChatPanel.sendTerminalToChat`, `aiChatPanel.reviewGitDiff`, `aiChatPanel.sendFeedback` |
-| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects` |
+| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects`, `aiChatPanel.shareChat`, `aiChatPanel.importChatShare` |
 | [Atlas Compare pairing](../integrations/remote-and-editor-bridges.md#live-atlas-pairing) | `aiChatPanel.connectCompare` |
 | [CLI connections](../providers/connections-and-usage.md) | `aiChatPanel.switchGeminiAccount`, `aiChatPanel.switchProviderAccount` |
 | [Native provider sessions](../providers/turns-and-handoffs.md) | `aiChatPanel.focusClaude`, `aiChatPanel.focusCodex`, `aiChatPanel.focusGemini`, `aiChatPanel.focusOpus` |
@@ -23,7 +23,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 
 ### Chat, rail and history settings
 
-- [Composer and navigation](../chat/composer-and-editor-input.md) owns `aiChatPanel.reducedEffects`, `aiChatPanel.glassRendering`, `aiChatPanel.timeFormat`, `aiChatPanel.detailLevel`, `aiChatPanel.openFailedToolCards`, `aiChatPanel.suggestActiveFile`, `aiChatPanel.sidebarControls`, `aiChatPanel.railProjects`, `aiChatPanel.railChats`, `aiChatPanel.cadUpAxis`, `aiChatPanel.openChatOnStartup`, `aiChatPanel.enableEditorShortcuts` and `aiChatPanel.confirmExternalLinks`.
+- [Composer and navigation](../chat/composer-and-editor-input.md) owns `aiChatPanel.reducedEffects`, `aiChatPanel.glassRendering`, `aiChatPanel.timeFormat`, `aiChatPanel.detailLevel`, `aiChatPanel.openFailedToolCards`, `aiChatPanel.suggestActiveFile`, `aiChatPanel.typingAssist`, `aiChatPanel.sidebarControls`, `aiChatPanel.railProjects`, `aiChatPanel.railChats`, `aiChatPanel.cadUpAxis`, `aiChatPanel.openChatOnStartup`, `aiChatPanel.enableEditorShortcuts` and `aiChatPanel.confirmExternalLinks`.
 - [History](../chat/history-and-recovery.md) owns `aiChatPanel.chatNames`, `aiChatPanel.chatFolders`, `aiChatPanel.workContextIcons`, `aiChatPanel.promptReactions` and `aiChatPanel.continueAfterCrash`.
 
 ### Models, permissions and usage settings
@@ -39,7 +39,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 - [Dictation](../voice/dictation-and-recovery.md) owns `aiChatPanel.voiceAutoStopSeconds`, `aiChatPanel.voiceHotkey`, `aiChatPanel.voiceHotkeyMode`, `aiChatPanel.voiceSounds`, `aiChatPanel.voicePauseMedia`, `aiChatPanel.voiceMicDevice`, `aiChatPanel.voiceProvider`, `aiChatPanel.voiceGroqModel`, `aiChatPanel.voiceLocalModel` and `aiChatPanel.voiceDictionaryAutoScan`.
 - [Investigations](investigations.md) owns `aiChatPanel.investigationsMaxParallel`, `aiChatPanel.investigationsMaxAgents`, `aiChatPanel.investigationsModels`, `aiChatPanel.investigationsVisualAgent`, `aiChatPanel.investigationsBackendAgent`, `aiChatPanel.complianceScout` and `aiChatPanel.complianceRedact`.
 
-[Chat, scheduling and maintenance settings](../../../ai-chat-panel/package.json#L278-L452) · [Loops, voice and model settings](../../../ai-chat-panel/package.json#L453-L565)
+[Chat, scheduling and maintenance settings](../../../ai-chat-panel/package.json#L278-L452) · [Loops, voice, typing and model settings](../../../ai-chat-panel/package.json#L453-L700)
 
 ## Runtime entry points
 

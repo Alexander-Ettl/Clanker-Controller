@@ -31,8 +31,8 @@ test('benchmarks above ten remain locked before reading history or calling a rou
   assert.equal(called, false);
 });
 
-test('report distinguishes a low-confidence proposal from the selected default',()=>{
-  const html=report([{prompt:'Investigate',pick:'fast',semantic_pick:'deep',used_default:true,confidence:.3,tier:'cloudflare',candidate_probabilities:{deep:.3,fast:.7}}],[{id:'fast'},{id:'deep'}]);
-  assert.ok(html.includes('proposal deep, using default/ranking'));
-  assert.ok(html.includes('deep: 30.00%'));
+test('report shows the classified work and an unclear category that fell back',()=>{
+  const html=report([{prompt:'Investigate',pick:'fast',semantic_pick:'deep',used_default:true,confidence:.3,complexity:.85,tier:'cloudflare',benchmark_focus:'backend',focus_source:'keywords',initial_decision:{focus:'research',confidence:.3}}],[{id:'fast'},{id:'deep'}]);
+  assert.ok(html.includes('Work: backend (keywords), difficulty 85%'));
+  assert.ok(html.includes('Unclear category (Clef said research): keyword focus or default model used'));
 });

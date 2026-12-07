@@ -20,12 +20,17 @@ This edition describes Clanker Controller 0.3. [Product inventory](../capabiliti
 | Fix a broken install | **Settings → Developer → Reset & repair**. **Repair** clears crash leftovers and sets damaged state files aside. **Reset…** returns every setting to its default after you confirm. Chats, projects and accounts stay. [Reset and repair](operations/host-and-background-services.md#reset-and-repair) |
 | Read a Markdown file | A `.md` file opens formatted in the preview, with a **Source** toggle for the numbered lines. [Markdown preview](chat/composer-and-editor-input.md#preview-markdown-files) |
 | Play a video | WebM, MKV and phone clips play from a cached MP4 copy made with ffmpeg. [Open files and media](chat/composer-and-editor-input.md#open-files-and-media-from-a-reply) |
-| Follow a long task | At the default detail level the current steps are one line with a bar per step. Thoughts show as gray text under a brain icon. [Thoughts and steps](chat/history-and-recovery.md#read-thoughts-and-steps) |
+| Follow a long task | At the default detail level the current steps are one line with a bar per step. Thoughts show as gray text under a brain icon, and a running command keeps the frosted Thinking pill with a softly pulsating tool icon and both command and total prompt timers. [Thoughts and steps](chat/history-and-recovery.md#read-thoughts-and-steps) |
+| Watch 3D and CAD models build live | When an agent builds or renders in Blender, SolidCraft, build123d, CadQuery, OpenSCAD or FreeCAD, an interactive 3D preview card hot-swaps revisions (`v1 → v2…`) while keeping your camera angle, with Cycles studio renders and a **3D \| Render** toggle. [Open files and media](chat/composer-and-editor-input.md#open-files-and-media-from-a-reply) |
+| Share or import a chat locally | **Manage Chats → Share chat…** selects completed turns, highlights scrubbed secrets and personal data, blocks private projects, and saves `.clanker-share` or copies Markdown. **Open shared chat** opens received files read-only with **Fork into new chat**. [Share a chat](chat/projects-and-worktrees.md#share-a-chat) |
+| Sign into another account without switching | Right-click a non-active account pill and choose **Sign in without switching** to authenticate in its isolated profile and inspect usage while active prompts keep running. [Sign-in and accounts](providers/connections-and-usage.md#sign-in-setup-and-account-changes) |
 | See Claude's reaction to a prompt | Claude can answer with one emoji, shown on your message like a tapback. [Prompt reactions](chat/history-and-recovery.md#prompt-reactions) |
 | Find an answer in a long chat | Use **Ctrl+F → Replies** to skip prompts and tool output, including in older turns. [Chat history and search](chat/history-and-recovery.md) |
 | Reuse a skill or attach a file | Pin controls and skills on either side of the composer, or use the Explorer’s **Add to Clanker Controller** action. [Composer and editor input](chat/composer-and-editor-input.md) |
 | Connect Groq and Cloudflare once | Set the Groq key and the Cloudflare token in **Settings → Accounts** for dictation, routing and skill icons. **Auto-Routing** links back to the same accounts. [Groq setup](providers/connections-and-usage.md#groq-key-and-background-usage) |
-| Understand an Auto pick | Auto spots the kind of work and compares only the benchmarks that matter for it, for the models you can use. LMArena and Epoch AI refresh daily without a key. See the [flowchart](/atlas/#auto) and [Auto routing and benchmark refresh](providers/turns-and-handoffs.md#routing-benchmark-feed). |
+| Use company docs and team skills offline | **Settings → Knowledge** links GitHub or GitHub Enterprise repos to all projects or chosen ones, clones them offline and gates `skills/` and `.agents/skills/` behind a per-repo diff and script review. [Knowledge bases](chat/projects-and-worktrees.md#knowledge-bases) |
+| Check spelling and grammar while typing | **Settings → Typing** enables local English/German spelling and optional loopback LanguageTool grammar; next-word suggestions are opt-in (off by default). [Typing assistance](chat/composer-and-editor-input.md#typing-assistance) |
+| Understand an Auto pick | Clef says what kind of work a prompt is and how hard. Clanker then takes the cheapest of your models whose benchmarks for that work are close enough to the leader; harder work allows a smaller gap. LMArena and Epoch AI refresh daily without a key. See the [flowchart](/atlas/#auto) and [Auto routing and benchmark refresh](providers/turns-and-handoffs.md#routing-benchmark-feed). |
 | Switch Settings or Agents tabs | The active tab marker glides to the next tab and the pane slides in the direction you moved. Reduced-motion settings turn both off. [Appearance](chat/composer-and-editor-input.md#appearance-and-navigation) |
 | Use light mode | Liquid Glass has a lighter rim and softer shadows in light themes, and sliders and switches keep the accent bright. [Appearance](chat/composer-and-editor-input.md#appearance-and-navigation) |
 
@@ -44,7 +49,7 @@ Closing the editor and closing the laptop lid are separate operations. The optio
 
 ## Find a setting
 
-Open **Chat Settings** to choose Accounts, Models, Auto-Routing, Skills, Appearance, Sidebar, Chats & Sound, Voice, Usage & Limits, Safety & Privacy, Remote or Developer. At 600 px of sheet width the categories move into a sidebar beside the selected pane. Narrower sheets put the tabs above the settings. Search for a control across categories and select a result to open its pane and highlight the row. [Settings tabs](../../ai-chat-panel/media/settings.js#L428-L449) · [Responsive layout](../../ai-chat-panel/media/settings.css#L355-L372) · [Search results](../../ai-chat-panel/media/settings.js#L1856-L1912)
+Open **Chat Settings** to choose Accounts, Models, Auto-Routing, Skills, Knowledge, Appearance, Sidebar, Chats & Sound, Typing, Voice, Usage & Limits, Safety & Privacy, Remote or Developer. At 600 px of sheet width the categories move into a sidebar beside the selected pane. Narrower sheets put the tabs above the settings. Search for a control across categories and select a result to open its pane and highlight the row. [Settings tabs](../../ai-chat-panel/media/settings.js#L428-L449) · [Responsive layout](../../ai-chat-panel/media/settings.css#L355-L372) · [Search results](../../ai-chat-panel/media/settings.js#L1856-L1912)
 
 ## Evidence limits
 
@@ -59,7 +64,7 @@ The checks below ran on Ubuntu 26.04, Linux x64, Node 24.22.3. They use temporar
 | Check | Result |
 | --- | --- |
 | `npm run check`, `npm run typecheck`, `npm run verify:models` | Passed. |
-| `npm test` | 1,507 passed, 0 failed, 3 skipped. |
+| `npm test` | 1,583 passed, 0 failed, 3 skipped. |
 | `node ai-chat-panel/test/atlas-wiki.mjs` | Passed workflow navigation, section and identifier search, keyboard use, source excerpts, raw Markdown, the reduced-effects dictation screen and narrow layouts. |
 | `node ai-chat-panel/test/atlas-stories.mjs` | Passed the radio and consultant walkthroughs in the single chat frame: DXF, OBJ, STL and STEP previews, the OBJ part list, the **+** and model menus and a 390 px layout. |
 | `node ai-chat-panel/test/atlas-compare.mjs`, `node ai-chat-panel/test/atlas-alarm-clock.mjs` | Passed the 36-row provider matrix with its filters and Live Composer, and the five Takt 01 design stages in dark and light themes. |

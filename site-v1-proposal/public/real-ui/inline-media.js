@@ -9,7 +9,7 @@
   const PDF_EXTS = new Set(['pdf']);
   const TABLE_EXTS = new Set(['csv', 'tsv']);
   const CAD_EXTS = new Set([
-    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg',
+    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg',
     'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr',
     'drl', 'xln', 'pos',
   ]);
@@ -1074,7 +1074,7 @@
     return true;
   }
 
-  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad }) {
+  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender }) {
     if (!window.cadViewer?.createViewport) return false;
     const ext = card.dataset.ext || '';
     const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
@@ -1092,12 +1092,14 @@
     const viewport = window.cadViewer.createViewport({
       uri: reply.uri,
       name,
+      filePath,
       formatOverride: reply.convertedFormat || ext,
       size: reply.size,
       compact: true,
       onMarkup: onMarkupCad ? (snap) => onMarkupCad({ path: filePath, name, snap }) : null,
       onAttachView: onAttachCad ? (snap) => onAttachCad({ path: filePath, name, snap }) : null,
       onAnswerSelection: onAnswerCad ? (cad) => onAnswerCad({ path: filePath, name, cad }) : null,
+      onBlenderRender: onBlenderRender ? (opts) => onBlenderRender({ ...opts, path: filePath, name }) : null,
     });
 
     if (onDownload) {

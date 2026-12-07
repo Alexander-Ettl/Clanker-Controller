@@ -5,7 +5,7 @@
   const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
   const MAX_LINES = 3000, MAX_ROWS = 200, MAX_COLS = 40, MAX_BLOCKS = 600;
 
-  const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
+  const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|blend|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
   const LARGE_CAD_THUMBNAIL = 16 * 1024 * 1024;
 
   /** What kind of preview an attachment gets, or null (images and PDFs have their own viewers). */
@@ -1076,12 +1076,14 @@
       vp = window.cadViewer.createViewport({
         uri: attachment.uri,
         name,
+        filePath: attachment.path || '',
         formatOverride: attachment.convertedFormat || (attachment.name || attachment.path || '').split('.').at(-1) || '',
         size: attachment.size,
         compact: false,
         onMarkup: hooks.onMarkup || null,
         onAttachView: hooks.onAttachView || null,
         onAnswerSelection: hooks.onAnswerSelection || null,
+        onBlenderRender: hooks.onBlenderRender || null,
       });
       view.body.classList.add('is-cad-body');
       view.body.replaceChildren(vp.element);

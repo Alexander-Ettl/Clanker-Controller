@@ -44,7 +44,7 @@ test('a CLI that lists every flag passes, one that renamed a flag is reported as
   const all = manifest.claude.flags;
   const ok = verify('claude', '--bin', `claude=${fakeCli(all)}`);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.match(ok.stdout, /ok\s+claude fakecli 9\.9\.9: all 11 flags/);
+  assert.match(ok.stdout, new RegExp(`ok\\s+claude fakecli 9\\.9\\.9: all ${all.length} flags`));
   const drift = verify('claude', '--bin', `claude=${fakeCli(all.map((flag) => (flag === '--output-format' ? '--format' : flag)))}`);
   assert.equal(drift.status, 1);
   assert.match(drift.stdout, /DRIFT\s+claude.*--output-format/);

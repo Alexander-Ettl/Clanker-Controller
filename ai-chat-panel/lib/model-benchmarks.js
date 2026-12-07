@@ -497,11 +497,13 @@ function categoryFitScore(model, { purpose = 'unspecified', focus = null, diffic
   const id = focusOf(focus, purpose);
   let weighted = 0;
   let totalWeight = 0;
+  let measured = false;
   for (const [axis, w] of Object.entries(focusWeights(id, { screenshot, difficulty }))) {
     const r = w > 0 ? resolveAxis(b, axis) : null;
-    if (r) { weighted += r.score * w; totalWeight += w; }
+    if (r) { weighted += r.score * w; totalWeight += w; measured ||= axis !== 'speed'; }
   }
-  if (!totalWeight) return null;
+  // Speed alone says nothing about quality: without a benchmark result for this focus the model has no fit score.
+  if (!measured) return null;
   let score = weighted / totalWeight;
 
   // Quota health modulation: keep high-capability models ahead when healthy, gently steer away as quota gets tight.

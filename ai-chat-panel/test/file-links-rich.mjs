@@ -90,10 +90,27 @@ try {
   await page.screenshot({ path: path.join(outDir, 'file-links-reveal-menu.png') });
 
   await revealBtn.click();
+  // Folder-scoped links: report.pdf listed next to dual-reader/ resolves there first, with the bare name as fallback.
   assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'revealFile')), {
     type: 'revealFile',
-    path: 'report.pdf',
+    path: 'dual-reader/report.pdf',
+    fallbackPaths: ['report.pdf'],
   });
+  // Right-click a source file badge -> "Answer" comes first and quotes the file into the reply bud.
+  const sourceBadge = page.locator('.msg-assistant .file-badge', { hasText: 'hud_main.c' });
+  await sourceBadge.click({ button: 'right' });
+  await menu.waitFor({ state: 'visible' });
+  const actions = await menu.locator('button').evaluateAll((els) => els.map((el) => el.dataset.action));
+  assert.equal(actions[0], 'answer', `Answer leads the file menu; got ${actions.join(', ')}`);
+  const box = await menu.boundingBox();
+  const badgeBox = await sourceBadge.boundingBox();
+  const left = Math.max(0, Math.min(box.x, badgeBox.x) - 12), top = Math.max(0, Math.min(box.y, badgeBox.y) - 12);
+  await page.screenshot({ path: path.join(outDir, 'file-links-answer-menu.png'), clip: { x: left, y: top, width: Math.max(box.x + box.width, badgeBox.x + badgeBox.width) + 12 - left, height: Math.max(box.y + box.height, badgeBox.y + badgeBox.height) + 12 - top } });
+  await menu.locator('button[data-action="answer"]').click();
+  const chip = page.locator('.reply-quote-chip').first();
+  await chip.waitFor({ state: 'visible' });
+  assert.match(await chip.innerText(), /hud_main\.c/);
+
   assert.deepEqual(errors, []);
   console.log('file-links-rich browser test: ok');
 } finally {

@@ -41,6 +41,8 @@ and transitions one near-instant cycle, so controls that settle on end events st
 and backdrop filters. `media/liquid-glass.js` starts the decorative renderer only when the policy allows it and disconnects
 its observers, frames and listeners when the mode changes.
 
+The composer menus (model picker, permissions, @ and / lists) fuse into the composer only through the goo filter or the island glass, so with the policy on they float as ordinary rounded popovers 8px above the composer, without fillets or a clipped foot ([check](../ai-chat-panel/test/model-menu-reduced.mjs)).
+
 New CSS effects inherit this policy automatically. For a JavaScript-only visual effect, use
 `window.ClankerEffects.motion` for the shared motion preference. Subscribe to its change event if the effect runs continuously.
 Keep functional input, layout and status updates independent of motion.

@@ -52,7 +52,7 @@ try {
     const card = page.locator('[data-pane="voice"] .cs-card').first();
     assert.equal(await card.locator('[data-role="hotkeyBtn"]').isVisible(), true, 'hotkey button visible on Linux');
     assert.equal(await card.locator('[data-role="hotkeyBtn"]').textContent(), 'Ctrl+Alt+Space');
-    assert.match(await card.locator('[data-role="hotkeyLayer"]').textContent(), /In-editor \+ KDE\/GNOME script/);
+    assert.match(await card.locator('[data-role="hotkeyLayer"]').textContent(), /Editor \+ script/);
     assert.equal(await card.locator('.cs-conflict-row').count(), 3, 'caps visible conflicts to 3 initially');
     assert.match(await card.locator('.cs-conflict-more').textContent(), /Show 1 more/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no horizontal overflow at ${width}`);

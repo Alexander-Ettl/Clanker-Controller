@@ -36,13 +36,14 @@ test('normalizeBenchmarkId strips provider prefixes, effort suffixes and handles
   assert.ok(neon && neon.coding >= 90 && neon.intelligence >= 60);
 });
 
-test('Clef receives all available benchmark columns without local task pre-classification', async () => {
+test('Clef classifies the work and the router picks the cheapest good-enough model from live benchmarks', async () => {
   const cfCalls = [];
   const secrets = { get: async (k) => (k === 'routingCloudflareAccount' ? 'a'.repeat(32) : 'secret') };
   const liveBenchmarks = {
     'gemini-4-neon': { metrics: { writing: { v: 1521, s: 80 }, science: { v: 96.3, s: 100 } } },
     'claude-opus-5-5': { metrics: { writing: { v: 1532, s: 100 } } },
   };
+  let complexity = 1;
   const router = new Router({
     getConfig: () => ({ router_mode: 'auto' }),
     getBenchmarks: () => liveBenchmarks,
@@ -56,8 +57,8 @@ test('Clef receives all available benchmark columns without local task pre-class
         json: async () => ({
           result: {
             answers: {
-              pick: { choice: 'gemini-4-neon-high', confidence: 0.92, probabilities: { 'gemini-4-neon-high': 0.92, 'claude-opus-5-5-max': 0.08 } },
-              complexity: { score: 2.6 },
+              focus: { choice: 'writing', confidence: 0.92, probabilities: { writing: 0.92, general: 0.08 } },
+              complexity: { score: complexity },
               needs_vision: { noul: 0 },
               needs_long_context: { noul: 0 },
               continuation: { noul: 1 },
@@ -69,21 +70,20 @@ test('Clef receives all available benchmark columns without local task pre-class
   });
 
   const quotas = { gemini: { remaining: 88 }, claude: { remaining: 72 }, opus: { remaining: 65 }, codex: { remaining: 64 } };
+  // Writing fit: Sol 84, Neon 83, Sonnet 83, Opus 79, Flash 70. Routine work allows 20 points, so the cheapest (Flash) is good enough.
   const result = await router.route({ prompt: 'Draft an email to the client about the delay' }, FLEET, quotas);
-  assert.equal(result.pick, 'gemini-4-neon-high');
+  assert.equal(result.pick, 'gemini-3.8-flash-high');
+  assert.equal(result.benchmark_focus, 'writing');
+  assert.equal(result.focus_source, 'clef');
   assert.equal(result.task_hint, null);
-  assert.equal(result.benchmark_focus, null);
   assert.equal(cfCalls.length, 1);
   const { state, questions } = cfCalls[0];
   assert.equal('task_hint' in state, false, 'Clef does not receive a local keyword task_hint');
-  assert.equal('task_hint_note' in state, false);
-  assert.ok(state.benchmarks && typeof state.benchmarks.table === 'string');
-  assert.equal('focus' in state.benchmarks, false, 'Clef does not receive a keyword-guessed benchmark focus');
-  assert.match(state.benchmarks.table, /^Model \| AA-Intelligence \| Coding \| Terminal-Bench \| WebDev-Arena \| Arena-CreativeWriting \| GPQA-Diamond \| Speed \| Cost \| Quota-Left/);
-  assert.match(state.benchmarks.table, /gemini-4-neon-high \| .* \| 1521 \| 96\.3% \| fast \| x5.3 \| 88%/);
-  assert.match(state.benchmarks.table, /claude-opus-5-5-max \| .* \| 1532 \| - \| slow \| x5.8 \| 65%/);
-  assert.match(questions.pick.criteria['gemini-4-neon-high'], /Benchmarks: AA-Intelligence .* Coding .* Terminal-Bench .* WebDev-Arena .* quota 88% left/);
-  assert.doesNotMatch(Object.values(questions.pick.criteria).join(' '), /capacity/i);
+  assert.equal('benchmarks' in state, false, 'Clef never compares models');
+  assert.equal(questions.pick, undefined);
+  // Expert work allows 5 points: Flash and Opus drop out, and Sonnet or Sol (same price) beat the pricier Neon.
+  complexity = 3;
+  assert.ok(['claude-sonnet-5-5-high', 'gpt-6.2-sol-high'].includes((await router.route({ prompt: 'Draft an email to the client about the delay' }, FLEET, quotas)).pick));
 });
 
 test('categoryFitScore and deterministic routing match categories to relevant benchmarks and respect quota health', async () => {
@@ -441,4 +441,10 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   assert.equal(refreshed.sources.benchcad.stale, false);
   assert.equal(refreshed.sources.benchcad.models['gpt-6.2-astra'].metrics.cad.v, 82.5);
   assert.equal(refreshed.sources.benchleader.stale, true);
+});
+
+test('a speed label alone gives no fit score, so an unmeasured model never leads', () => {
+  const overrides = { 'mystery-model': { speed: 'fast' } };
+  for (const focus of ['writing', 'backend', 'general']) assert.equal(categoryFitScore({ id: 'mystery-model' }, { focus, overrides }), null);
+  assert.ok(categoryFitScore({ id: 'claude-opus-5-5-high' }, { focus: 'backend' }) > 0);
 });

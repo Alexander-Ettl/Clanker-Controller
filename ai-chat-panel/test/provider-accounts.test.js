@@ -311,14 +311,22 @@ test('the default account can be removed while another is left, and the first on
 test('sign out chooses the account and hands it to the sign-out hook; sign in acts on the chosen one', async () => {
   const { base, home } = tmpFixture();
   const calls = [];
+  const switches = [];
   const accounts = new CodexAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(base, 'codex-accounts'), home,
+    onSwitch: async (kind, id) => switches.push([kind, id]),
     onSignOut: async (id) => calls.push(['out', id]), onSignIn: async (id) => calls.push(['in', id]) });
   const work = await accounts.add('Work');
   await accounts.act({ op: 'signOut', id: DEFAULT });
   assert.equal(accounts.active, DEFAULT);
   await accounts.act({ op: 'signIn' });
   await accounts.act({ op: 'signOut', id: 'missing' });
-  assert.deepEqual(calls, [['out', DEFAULT], ['in', DEFAULT]]);
+  // Signing into a non-active account by id must NOT switch active or trigger onSwitch.
+  const switchesBefore = switches.length;
+  await accounts.act({ op: 'signIn', id: work });
+  assert.equal(accounts.active, DEFAULT, 'active account stays unchanged when signing into another account');
+  assert.equal(switches.length, switchesBefore, 'signing into another account does not trigger onSwitch');
+  await accounts.act({ op: 'signIn', id: 'missing' });
+  assert.deepEqual(calls, [['out', DEFAULT], ['in', DEFAULT], ['in', work]]);
   assert.ok(work);
   fs.rmSync(base, { recursive: true, force: true });
 });

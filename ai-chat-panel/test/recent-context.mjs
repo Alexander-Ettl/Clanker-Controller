@@ -1,5 +1,5 @@
-// The Recent rail with work-context icons: the project is the main mark, the work icon sits on its corner in the latest agent's colour,
-// the hover preview spells the category out. Offline: no provider is called. SHOT_RECENT / SHOT_HOVER write screenshots.
+// Sidebar chat icon mode: choose between each chat's agent vendor logo or its Clef topic symbol (never both at once).
+// Offline: no provider is called. Saves dark/light review crops under out/ui-review/chat-icon-mode/.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -11,8 +11,14 @@ const require = createRequire(import.meta.url);
 require('./model-fixture').seedModels();
 const uri = file => ({ fsPath: file, toString: () => file });
 const originalLoad = Module._load;
+let categoryPick = 'camera';
+let categoryOptions;
+const windowApi = { showQuickPick: async choices => {
+  categoryOptions = choices;
+  return choices.find(({ id }) => id === categoryPick);
+} };
 Module._load = function (request, parent, isMain) {
-  if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
+  if (request === 'vscode') return { window: windowApi, env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
 const { ChatWindowHost, ChatWindowManager } = require('../extension');
@@ -22,7 +28,7 @@ Module._load = originalLoad;
   const chats = Array.from({ length: 7 }, (_, i) => ({ id: `restore-${i}`, messages: [{ role: 'user', text: 'Improve the sidebar spacing and colours.' }] }));
   const calls = [];
   const manager = Object.assign(Object.create(ChatWindowManager.prototype), {
-    runs: new Map(), deps: { workspaceDir: process.cwd(), getModels: () => ({}), chatStore: { load: id => chats.find(chat => chat.id === id), list: () => chats } },
+    runs: new Map(), idleChats: new Map(), deps: { workspaceDir: process.cwd(), getModels: () => ({}), chatStore: { load: id => chats.find(chat => chat.id === id), list: () => chats } },
   });
   const restored = manager.runFor(chats[0].id);
   assert.equal(restored.deps.routing, undefined);
@@ -59,9 +65,27 @@ Module._load = originalLoad;
   assert.ok(!events.some(event => event.startsWith('consider')), 'a finished turn does not ask');
   for (const run of manager.runs.values()) run.streamEngine.dispose();
 }
+const manualChat = { id: 'manual-chat' };
+const manualHost = Object.assign(Object.create(ChatWindowHost.prototype), {
+  deps: {
+    chatWindowManager: { runs: new Map() },
+    chatStore: { load: () => manualChat, save: chat => assert.equal(chat, manualChat) },
+    notifyHistory() {},
+  },
+});
+await manualHost.handleMessage({ type: 'setChatCategory', id: manualChat.id });
+assert.equal(categoryOptions[0].label, 'Automatic');
+assert.equal(categoryOptions.length, 97);
+assert.equal(manualChat.workContext.categoryId, 'camera');
+assert.equal(manualChat.workContext.manual, true);
+const manualContext = manualChat.workContext;
+categoryPick = null;
+await manualHost.handleMessage({ type: 'setChatCategory', id: manualChat.id });
+assert.equal(manualChat.workContext, undefined);
+
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
-const shotDir = fileURLToPath(new URL('../../out/screenshots/', import.meta.url));
-fs.mkdirSync(shotDir, { recursive: true });
+const outDir = fileURLToPath(new URL('../../out/ui-review/chat-icon-mode/', import.meta.url));
+fs.mkdirSync(outDir, { recursive: true });
 const origin = 'http://127.0.0.1';
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar: true }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
 const html = host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
@@ -69,118 +93,170 @@ const ago = minutes => new Date(Date.now() - minutes * 60000).toISOString();
 const context = categoryId => ({ version: 1, categoryId, sourceRevision: 3, updatedAt: ago(1) });
 const svgUri = (fill, shape) => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${shape.replace('FILL', fill)}</svg>`).toString('base64')}`;
 const projects = [
-  { id: 'cc', name: 'Clanker Controller', root: 'D:/Code/Clanker', iconUri: svgUri('#fbbf24', '<path d="M4 6h24v14H18l-6 6v-6H4z" fill="FILL"/>') },
-  { id: 'home', name: 'Home', root: 'D:/Home' },
+  { id: 'cc', name: 'Clanker Controller', root: '/workspace/Clanker', iconUri: svgUri('#111827', '<rect width="32" height="32" rx="8" fill="FILL"/><path d="M8 12h16v8H8z" fill="#fff"/>') },
+  { id: 'st', name: 'Studio', root: '/workspace/Studio' },
+  { id: 'bi', name: 'Billing', root: '/workspace/Billing' },
 ];
 const sessions = [
-  // Claude, then Codex, then Claude again: the rail shows Claude, though `models` lists Codex last.
-  { id: 'c1', projectId: 'cc', selected: true, title: 'Rail icons for recent chats', projectName: 'Clanker Controller', models: ['claude', 'codex'], latestAgent: 'claude', workContext: context('design'), updatedAt: ago(0), state: null, lastMessage: { role: 'assistant', agent: 'claude', text: 'The badge sits on the tile corner now.' } },
-  { id: 'c2', projectId: 'cc', title: 'Context classifier against Cloudflare', projectName: 'Clanker Controller', models: ['codex'], latestAgent: 'codex', workContext: context('backend'), updatedAt: ago(4), state: 'running', recentUntil: Date.now() + 60000 },
-  { id: 'c3', projectId: 'cc', title: 'Why does the quota ring jump?', projectName: 'Clanker Controller', models: ['codex', 'claude'], latestAgent: 'codex', workContext: context('debugging'), updatedAt: ago(35), state: 'waiting', lastMessage: { role: 'assistant', agent: 'codex', text: 'Do you want the reset time rounded up?' } },
-  { id: 'c4', projectId: 'home', title: 'Find the Alexa skill setup docs', projectName: 'Home', models: ['gemini'], latestAgent: 'gemini', workContext: context('research'), updatedAt: ago(180), state: null },
-  { id: 'c5', projectId: 'cc', title: 'Fresh chat, nothing classified yet', projectName: 'Clanker Controller', models: ['claude'], latestAgent: 'claude', workContext: null, updatedAt: ago(1500), state: null },
+  { id: 'c1', projectId: 'cc', selected: true, title: 'Rail icons for recent chats', projectName: 'Clanker Controller', models: ['claude', 'codex'], latestAgent: 'claude', workContext: context('design'), updatedAt: ago(0), state: 'running', recentUntil: Date.now() + 60000, lastMessage: { role: 'assistant', agent: 'claude', text: 'Topic symbol sits cleanly in the tile.' } },
+  { id: 'c2', projectId: 'cc', title: 'Context classifier against Cloudflare', projectName: 'Clanker Controller', models: ['codex'], latestAgent: 'codex', workContext: context('backend'), updatedAt: ago(4), state: null, lastMessage: { role: 'assistant', agent: 'codex', text: 'Updated the worker endpoint.' } },
+  { id: 'c3', projectId: 'cc', title: 'Auth key rotation flow', projectName: 'Clanker Controller', models: ['claude'], latestAgent: 'claude', workContext: context('auth'), updatedAt: ago(35), state: null, lastMessage: { role: 'assistant', agent: 'claude', text: 'Rotated the signing secret.' } },
+  { id: 'c4', projectId: 'cc', title: 'Fresh chat, nothing classified yet', projectName: 'Clanker Controller', models: ['gemini'], latestAgent: 'gemini', workContext: null, updatedAt: ago(90), state: null },
 ];
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
-  const page = await browser.newPage({ viewport: { width: 560, height: 1300 }, deviceScaleFactor: 3 });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.route(`${origin}/**`, route => {
-    const pathname = new URL(route.request().url()).pathname;
-    const file = path.resolve(media, '.' + pathname);
-    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-    if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-    return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
-  });
-  await page.addInitScript(() => { window.acquireVsCodeApi = () => ({ postMessage() {}, getState: () => ({}), setState() {} }); });
-  await page.goto(origin);
-  await page.locator('#historyList').waitFor({ state: 'attached' });
-  const send = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
-  assert.equal(await page.evaluate(() => window.CONTEXT_ASSETS.categories.length), 24, 'the page carries all 24 categories');
-  assert.equal(await page.evaluate(() => Object.keys(window.CONTEXT_ASSETS.icons).length), 24, 'and their icons');
-  await send({ type: 'project', project: projects[0], projects, chatId: 'c1' });
-  await send({ type: 'history', sessions });
+  for (const theme of ['dark', 'light']) {
+    const page = await browser.newPage({ viewport: { width: 900, height: 860 }, deviceScaleFactor: 2 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route(`${origin}/**`, route => {
+      const pathname = new URL(route.request().url()).pathname;
+      const file = path.resolve(media, '.' + pathname);
+      if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
+      if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
+      return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
+    });
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.acquireVsCodeApi = () => ({ postMessage(msg) { window.sent.push(msg); }, getState: () => ({}), setState() {} });
+    });
+    await page.goto(origin);
+    await page.locator('#stopBtn').waitFor({ state: 'attached' });
+    await page.evaluate((t) => {
+      document.body.classList.toggle('vscode-light', t === 'light');
+      document.body.classList.toggle('vscode-dark', t === 'dark');
+    }, theme);
+    const send = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
+    assert.equal(await page.evaluate(() => window.CONTEXT_ASSETS.categories.length), 96, 'the page carries the full icon catalog');
+    assert.equal(await page.evaluate(() => Object.keys(window.CONTEXT_ASSETS.icons).length), 96, 'and their icons');
+    await send({ type: 'railLimits', value: { projects: 3, chats: 5, projectFolders: true, chatIcon: 'agent' } });
+    await send({ type: 'project', project: projects[0], projects, pinnedProjectIds: ['cc'], chatId: 'c1' });
+    await send({ type: 'history', sessions });
+    await page.waitForTimeout(200);
 
-  const items = page.locator('.history-item');
-  assert.equal(await items.count(), 5);
-  assert.equal(await page.locator('.history-context').count(), 4, 'a chat with no category shows its agent alone');
-  // The tile's main mark is the chat's project; the provider is told by the colour of the work icon (and named in the label).
-  assert.equal(await page.locator('.history-lead .agent-mark').count(), 0, 'no provider logo on a tile that has a project');
-  assert.equal(await items.nth(0).locator('.history-lead .history-project-icon.is-tile .project-icon').count(), 1, 'the project favicon leads the tile');
-  assert.equal(await items.nth(3).locator('.history-lead .project-mark').innerText(), 'Ho', 'a project without an icon keeps its initials');
-  assert.equal(await items.nth(0).getAttribute('data-agent'), 'claude', 'Claude, Codex, Claude: the latest agent is Claude');
-  assert.equal(await items.nth(2).getAttribute('data-agent'), 'codex', 'the latest agent wins over the first');
-  const tints = await Promise.all([0, 1, 3].map(i => items.nth(i).locator('.history-context').evaluate(el => getComputedStyle(el).boxShadow)));
-  assert.equal(new Set(tints).size, 3, 'the work icon\'s ring wears each chat\'s provider colour (Claude, Codex, Gemini)');
-  const iconColor = await items.nth(0).locator('.history-context').evaluate(el => getComputedStyle(el).color);
-  assert.ok(/^rgb\((24\d|25\d), (24\d|25\d), (24\d|25\d)\)$/.test(iconColor), `the icon itself is (near) white for contrast, got ${iconColor}`);
-  assert.match(await items.nth(0).locator('.history-row').getAttribute('aria-label'), /Clanker Controller · Claude Code/, 'project and provider are in the accessible name');
-  assert.equal(await items.nth(0).locator('.history-peek-mark .history-project-icon').count(), 1, 'the preview keeps the same mark at its right end');
-  // A chat with no project keeps the provider's logo; before the project list loads, the mark stays blank rather than flashing it.
-  await send({ type: 'history', sessions: [{ ...sessions[0], projectId: null }] });
-  assert.equal(await page.locator('.history-lead .agent-mark').count(), 1, 'no project: the provider logo');
-  await send({ type: 'history', sessions });
-  assert.equal(await items.nth(4).locator('.history-context').count(), 0);
-  assert.match(await items.nth(0).locator('.history-row').getAttribute('aria-label'), /Visual design/, 'the category is in the accessible name, not only the icon');
-  assert.equal(await items.nth(0).locator('.history-peek-context').innerText(), 'Visual design');
-  assert.equal(await items.nth(4).locator('.history-peek-context').isHidden(), true);
+    const tray = page.locator('.project-branch[data-id="cc"] .project-chats-tray');
+    const items = tray.locator('.history-item');
+    assert.equal(await items.count(), 4);
 
-  // The badge stays on the tile's corner and inside the rail pill.
-  const pill = await page.locator('#historyList').boundingBox();
-  for (let i = 0; i < 4; i++) {
-    const tile = await items.nth(i).locator('.history-row').boundingBox();
-    const badge = await items.nth(i).locator('.history-context').boundingBox();
-    assert.ok(badge.x >= pill.x + 1 && badge.x + badge.width <= pill.x + pill.width - 1, 'badge inside the pill');
-    assert.ok(badge.y >= tile.y && badge.y + badge.height <= tile.y + tile.height + 4, 'badge on the tile, above the time label');
+    // 1. Agent mode: every chat shows only its agent vendor logo, never a topic symbol or corner badge.
+    assert.equal(await tray.locator('.history-lead .agent-mark').count(), 4, 'agent mode shows all 4 vendor logos');
+    assert.equal(await tray.locator('.history-lead .context-mark').count(), 0, 'agent mode shows zero topic symbols');
+    assert.equal(await page.locator('.history-context').count(), 0, 'corner mini-badge is removed');
+    assert.equal(await items.nth(0).locator('.history-peek-context').isHidden(), true, 'agent mode hides context chip in peek');
+    assert.equal(await items.nth(0).locator('.history-peek-mark .agent-mark').count(), 1);
+
+    const pillBox = await page.locator('.project-pill').boundingBox();
+    const pillClip = { x: Math.max(0, Math.floor(pillBox.x - 10)), y: Math.max(0, Math.floor(pillBox.y - 10)), width: Math.ceil(pillBox.width + 20), height: Math.ceil(pillBox.height + 20) };
+    await page.screenshot({ path: path.join(outDir, `rail-agent-${theme}.png`), clip: pillClip });
+
+    // 2. Switch via Settings > Sidebar > Chat icon picker to Topic symbol.
+    await page.locator('#settingsBtn').click();
+    await page.locator('#settingsModal .cs-tab[data-tab="sidebar"]').click();
+    await send({ type: 'fleet', clis: [], accounts: {}, services: { workContextIcons: false, rail: { projects: 3, chats: 5, projectFolders: true, chatIcon: 'agent' } } });
+    const picker = page.locator('#settingsModal [data-role="workContextIcons"]');
+    const agentPill = picker.locator('[data-chat-icon="agent"]');
+    const contextPill = picker.locator('[data-chat-icon="context"]');
+    assert.equal(await agentPill.getAttribute('aria-checked'), 'true');
+    assert.equal(await contextPill.getAttribute('aria-checked'), 'false');
+    await contextPill.click();
+    assert.equal(await contextPill.getAttribute('aria-checked'), 'true');
+    assert.equal(await agentPill.getAttribute('aria-checked'), 'false');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setWorkContextIcons')), { type: 'setWorkContextIcons', enabled: true });
+
+    // Capture Settings > Sidebar row crop (dark desktop + light narrow).
+    const card = page.locator('#settingsModal [data-pane="sidebar"] .cs-card:has([data-role="workContextIcons"])');
+    await card.scrollIntoViewIfNeeded();
+    if (theme === 'dark') {
+      await card.screenshot({ path: path.join(outDir, 'settings-sidebar-dark.png') });
+    } else {
+      await page.setViewportSize({ width: 420, height: 860 });
+      await card.scrollIntoViewIfNeeded();
+      await card.screenshot({ path: path.join(outDir, 'settings-sidebar-light-narrow.png') });
+      await page.setViewportSize({ width: 900, height: 860 });
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // 3. Topic symbol mode: classified chats replace the agent logo with a full-size topic symbol; unclassified falls back to agent logo.
+    assert.equal(await tray.locator('.history-lead .context-mark svg').count(), 3, 'classified chats show topic symbols');
+    assert.equal(await tray.locator('.history-lead .agent-mark').count(), 1, 'unclassified chat falls back to agent logo');
+    assert.equal(await page.locator('.history-context').count(), 0, 'never both at once: no corner badge');
+    assert.equal(await items.nth(0).locator('.history-lead .context-mark').getAttribute('data-context'), 'design');
+    assert.equal(await items.nth(1).locator('.history-lead .context-mark').getAttribute('data-context'), 'backend');
+    assert.equal(await items.nth(2).locator('.history-lead .context-mark').getAttribute('data-context'), 'auth');
+    assert.equal(await items.nth(3).locator('.history-lead .agent-mark').count(), 1, 'unclassified fallback');
+    assert.match(await items.nth(0).locator('.history-row').getAttribute('aria-label'), /Claude Code · Visual design/, 'accessible label keeps both provider and category');
+    assert.equal(await items.nth(0).locator('.history-peek-context').innerText(), 'Visual design');
+    assert.equal(await items.nth(0).locator('.history-peek-mark .context-mark svg').count(), 1);
+    assert.equal(await items.nth(3).locator('.history-peek-context').isHidden(), true);
+
+    const iconBox = await items.nth(1).locator('.history-lead .context-mark svg').boundingBox();
+    assert.ok(iconBox.width >= 15 && iconBox.height >= 15, `topic symbol is full tile size, got ${iconBox.width}x${iconBox.height}`);
+
+    const pillBox2 = await page.locator('.project-pill').boundingBox();
+    const pillClip2 = { x: Math.max(0, Math.floor(pillBox2.x - 10)), y: Math.max(0, Math.floor(pillBox2.y - 10)), width: Math.ceil(pillBox2.width + 20), height: Math.ceil(pillBox2.height + 20) };
+    await page.screenshot({ path: path.join(outDir, `rail-context-${theme}.png`), clip: pillClip2 });
+
+    // Hover peek in dark theme: shows full-size symbol on the right and category label in header.
+    if (theme === 'dark') {
+      await items.nth(1).hover();
+      await page.waitForTimeout(450);
+      assert.equal(await items.nth(1).locator('.history-peek-context').innerText(), 'Backend');
+      assert.equal(await items.nth(1).locator('.history-peek-mark .context-mark svg').isVisible(), true);
+      const peekBox = await items.nth(1).locator('.history-peek').boundingBox();
+      await page.screenshot({
+        path: path.join(outDir, 'rail-context-hover-dark.png'),
+        clip: { x: Math.max(0, Math.floor(peekBox.x - 12)), y: Math.max(0, Math.floor(peekBox.y - 16)), width: Math.ceil(pillBox2.x + pillBox2.width - peekBox.x + 24), height: Math.ceil(peekBox.height + 32) },
+      });
+      await page.mouse.move(5, 5);
+    }
+
+    const newIcons = [
+      ['print3d', 'Print the mount'],
+      ['slides', 'Review the pitch deck'],
+      ['robot', 'Tune the robot arm'],
+      ['camera', 'Pick a camera lens'],
+    ];
+    await page.setViewportSize({ width: 360, height: 860 });
+    await send({ type: 'history', sessions: sessions.map((session, index) => {
+      const [id, title] = newIcons[index];
+      return { ...session, title, workContext: id === 'camera' ? manualContext : context(id) };
+    }) });
+    for (const [id] of newIcons) {
+      assert.equal(await tray.locator(`.history-lead [data-context="${id}"] svg`).isVisible(), true);
+    }
+    await tray.screenshot({ path: path.join(outDir, `expanded-icons-${theme}.png`) });
+    await page.setViewportSize({ width: 900, height: 860 });
+
+    // 4. Unknown category ID degrades cleanly to the agent logo (allowlist enforced).
+    await send({ type: 'history', sessions: [{ ...sessions[0], workContext: { version: 1, categoryId: '../../evil' } }] });
+    assert.equal(await tray.locator('.history-lead .context-mark').count(), 0, 'only allowlisted ids render');
+    assert.equal(await tray.locator('.history-lead .agent-mark').count(), 1, 'unknown id falls back to agent logo');
+
+    // 5. Switching back to Agent via Settings immediately restores agent logos.
+    await send({ type: 'history', sessions });
+    await page.locator('#settingsBtn').click();
+    await page.locator('#settingsModal .cs-tab[data-tab="sidebar"]').click();
+    await agentPill.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'setWorkContextIcons')), { type: 'setWorkContextIcons', enabled: false });
+    await page.keyboard.press('Escape');
+    assert.equal(await tray.locator('.history-lead .agent-mark').count(), 4);
+    assert.equal(await tray.locator('.history-lead .context-mark').count(), 0);
+
+    await page.locator('body').evaluate(body => body.style.setProperty('--vscode-sideBar-border', '#333'));
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body, '::after').content), 'none');
+    if (theme === 'light') {
+      await page.setViewportSize({ width: 360, height: 500 });
+      await send({ type: 'chatLoaded', chat: { id: 'c1', messages: [
+        { role: 'user', text: 'Can you review the layout?' },
+        { role: 'assistant', agent: 'claude', text: 'The chat edge now follows the editor theme.' },
+      ] } });
+      await page.getByText('The chat edge now follows the editor theme.').waitFor();
+      await page.screenshot({ path: path.join(outDir, 'chat-edge-light.png'), clip: { x: 0, y: 0, width: 210, height: 58 } });
+    }
+
+    assert.deepEqual(errors, []);
+    await page.close();
   }
-
-  // An unknown or missing category degrades to the agent alone.
-  await send({ type: 'history', sessions: [{ ...sessions[0], workContext: { version: 1, categoryId: '../../evil' } }] });
-  assert.equal(await page.locator('.history-context').count(), 0, 'only allowlisted ids render');
-  await send({ type: 'history', sessions });
-
-  await page.mouse.move(5, 5);
-  await page.waitForTimeout(300);
-  const railBox = await page.locator('.rail').boundingBox();
-  const clip = { x: railBox.x - 20, y: pill.y - 30, width: railBox.width + 20, height: pill.height + 60 };
-  await page.screenshot({ path: process.env.SHOT_RECENT || path.join(shotDir, 'recent-context.png'), clip });
-  const badge = items.nth(1).locator('.history-context');
-  await items.nth(1).hover();
-  await badge.waitFor({ state: 'hidden' });
-  await page.waitForTimeout(750);
-  assert.equal(await items.nth(1).locator('.history-peek-context svg').isVisible(), true);
-  await page.screenshot({ path: path.join(shotDir, 'recent-context-hover-motion.png'), clip: { x: 0, y: pill.y - 30, width: 560, height: pill.height + 60 } });
-  await page.mouse.move(5, 5);
-  await page.waitForTimeout(150);
-  // The badge comes back at once and fades in while the preview fades out (cross-fade, no bare moment; launcher.css .history-context).
-  await badge.waitFor({ state: 'visible' });
-  await items.nth(1).focus();
-  await badge.waitFor({ state: 'hidden' });
-  await page.waitForTimeout(750);
-  assert.equal(await items.nth(1).locator('.history-peek-context svg').isVisible(), true, 'keyboard focus preserves the category in the preview');
-  await page.locator('#promptInput').focus();
-  await badge.waitFor({ state: 'visible' });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await items.nth(1).hover();
-  await badge.waitFor({ state: 'hidden' });
-  await page.waitForTimeout(900);
-  const peek = await items.nth(1).locator('.history-peek').boundingBox();
-  assert.ok(peek.x >= 0 && peek.width > 300, 'the preview opens over the chat');
-  assert.equal(await items.nth(1).locator('.history-peek-context').innerText(), 'Backend');
-  await page.screenshot({ path: process.env.SHOT_HOVER || path.join(shotDir, 'recent-context-hover.png'), clip: { x: peek.x - 20, y: pill.y - 30, width: 560 - peek.x + 20, height: pill.height + 60 } });
-  // The non-coding categories sit on the same tiles (the rail shows five chats, so two batches).
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.mouse.move(5, 5);
-  const plain = [['study', 'Studying', 'claude'], ['notes', 'Notes and minutes', 'codex'], ['organizing', 'Organizing', 'gemini'], ['schedule', 'Schedule and tasks', 'claude'], ['math', 'Math and numbers', 'codex'],
-    ['language', 'Language', 'gemini'], ['ideas', 'Ideas', 'claude'], ['life', 'Everyday life', 'codex']];
-  for (const [part, batch] of [plain.slice(0, 4), plain.slice(4)].entries()) {
-    await send({ type: 'history', sessions: batch.map(([id, , agent], i) => ({ id: `n${part}${i}`, projectId: i % 2 ? 'cc' : 'home', title: `Chat ${i}`, projectName: 'Home', models: [agent], latestAgent: agent, workContext: context(id), updatedAt: ago(i * 7), state: null })) });
-    await page.waitForTimeout(300);
-    for (const [i, [, label]] of batch.entries()) assert.match(await items.nth(i).locator('.history-row').getAttribute('aria-label'), new RegExp(label), `${label} is named on its tile`);
-    assert.equal(await page.locator('.history-context svg').count(), batch.length, 'every non-coding category has its icon');
-    const box = await page.locator('#historyList').boundingBox();
-    await page.screenshot({ path: path.join(shotDir, `recent-context-plain-${part + 1}.png`), clip: { x: Math.max(0, box.x - 20), y: Math.max(0, box.y - 20), width: box.width + 40, height: box.height + 40 } });
-  }
-  assert.deepEqual(errors, []);
   console.log('recent context ok');
 } finally { await browser.close(); }

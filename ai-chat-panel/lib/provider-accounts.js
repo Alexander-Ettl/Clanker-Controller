@@ -61,15 +61,16 @@ class ProviderAccounts {
    * A sign-in made in Clanker (a new account, or Sign in on an existing one) that turned out to be an account already on the
    * list: { id, text, existing, added, previous }, once. Null while it is not signed in yet, or when it is a new account.
    */
-  duplicateSignIn() {
-    const pending = this.pending.get(this.active);
+  duplicateSignIn(targetId = null) {
+    const id = targetId || this.active;
+    const pending = this.pending.get(id);
     if (!pending) return null;
-    const mine = this.identity(this.active, { fresh: true });
+    const mine = this.identity(id, { fresh: true });
     if (!mine) return null;
-    this.pending.delete(this.active);
+    this.pending.delete(id);
     if (!mine.key) return null;
-    const twin = this.list().find((a) => a.id !== this.active && this.identity(a.id, { fresh: true })?.key === mine.key);
-    return twin ? { id: this.active, text: mine.text, existing: twin.label, ...pending } : null;
+    const twin = this.list().find((a) => a.id !== id && this.identity(a.id, { fresh: true })?.key === mine.key);
+    return twin ? { id, text: mine.text, existing: twin.label, ...pending } : null;
   }
 
   has(id) { return id === DEFAULT ? !this.defaultHidden : this.accounts.some((a) => a.id === id); }
@@ -164,7 +165,11 @@ class ProviderAccounts {
     else if (op === 'remove') await this.remove(id);
     else if (op === 'rename') await this.rename(id, label);
     else if (op === 'signOut' && this.has(id)) { await this.use(id); await this.onSignOut(this.active); } // signed out, it stays chosen for the next sign-in
-    else if (op === 'signIn') { this.pending.set(this.active, { previous: null, added: false }); await this.onSignIn(this.active); }
+    else if (op === 'signIn' && (!id || this.has(id))) {
+      const target = id || this.active;
+      this.pending.set(target, { previous: null, added: false });
+      await this.onSignIn(target);
+    }
     const done = () => { if (this.switching === switching) { this.switching = null; this.onChange(); } };
     if (this.active !== before) {
       const active = this.active;

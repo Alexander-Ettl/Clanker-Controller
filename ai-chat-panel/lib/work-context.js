@@ -1,21 +1,27 @@
 'use strict';
-// The work-context icon of a chat in the Recent rail: what the chat is working on NOW, one of 24 categories
+// The work-context icon of a chat in the Recent rail: what the chat is working on NOW, one of the automatic categories
 // (work-context-categories.json), chosen by Cloudflare's Clef Flash through Router.callTier('cloudflare').
 // Free only: the feature has its own daily Neuron cap, shares the router's counters under a lower ceiling, and every failure keeps the
 // last icon. See docs/plans/recent-chat-context-icons.md for the contract.
 const fs = require('node:fs');
 const path = require('node:path');
+const { PRESET_LIST } = require('./skill-prefs');
 const { redact, privateProject, config: routingConfig } = require('./routing');
 
 const MANIFEST = require('./work-context-categories.json');
 const CATEGORIES = Object.freeze(MANIFEST.categories.map((category) => Object.freeze({ ...category })));
 const CATEGORY_IDS = new Set(CATEGORIES.map((category) => category.id));
-const isCategoryId = (id) => typeof id === 'string' && CATEGORY_IDS.has(id);
+const CHAT_ICON_OPTIONS = Object.freeze([
+  ...CATEGORIES.map(({ id, label }) => ({ id, label })),
+  ...PRESET_LIST.filter(([id]) => !CATEGORY_IDS.has(id)).map(([id, label]) => ({ id, label: id === 'writing' ? 'Writing pen' : label })),
+].sort((a, b) => a.label.localeCompare(b.label)));
+const CHAT_ICON_IDS = new Set(CHAT_ICON_OPTIONS.map(({ id }) => id));
+const isCategoryId = (id) => CHAT_ICON_IDS.has(id);
 
 const LIMITS = Object.freeze({
   featureNeurons: 1000, // this feature's own share of the day
   sharedNeurons: 8000, // stop here whatever else spent today (the allowance is 10,000)
-  inputTokens: 2000, // the 24 category descriptions alone take about 1,300 of it
+  inputTokens: 2700, // includes the automatic category descriptions and the latest prompt
   concurrent: 2,
   minProbability: 0.7,
   minMargin: 0.2,
@@ -62,7 +68,7 @@ function buildPayload(chat, { redaction = true, secrets = [], initial = false } 
   let recent = before.slice(-LIMITS.recentMessages).map((message) => clean(message.text, LIMITS.recentChars));
   let chars = LIMITS.requestChars;
   const budget = LIMITS.inputTokens - 256;
-  const build = () => ({ state: { current_category: isCategoryId(chat.workContext?.categoryId) ? chat.workContext.categoryId : null, latest_request: clean(latest.text, chars), recent_conversation: recent }, questions: questions() });
+  const build = () => ({ state: { current_category: CATEGORY_IDS.has(chat.workContext?.categoryId) ? chat.workContext.categoryId : null, latest_request: clean(latest.text, chars), recent_conversation: recent }, questions: questions() });
   let payload = build();
   while (estimate(payload) > budget && recent.length) { recent = recent.slice(1); payload = build(); }
   while (estimate(payload) > budget && chars > 200) { chars = Math.floor(chars / 2); payload = build(); }
@@ -76,11 +82,11 @@ function readChoice(result) {
   const table = [answer.probabilities, answer.probs, answer].find((candidate) => candidate && typeof candidate === 'object' && Object.values(candidate).some((value) => typeof value === 'number'));
   if (!table) return null;
   const odds = Object.entries(table).filter(([, value]) => typeof value === 'number');
-  if (!odds.length || odds.some(([id, value]) => !isCategoryId(id) || !Number.isFinite(value) || value < 0 || value > 1)) return null;
+  if (!odds.length || odds.some(([id, value]) => !CATEGORY_IDS.has(id) || !Number.isFinite(value) || value < 0 || value > 1)) return null;
   odds.sort((a, b) => b[1] - a[1]);
   const id = typeof (answer.choice ?? answer.value ?? answer.pick) === 'string' ? answer.choice ?? answer.value ?? answer.pick : odds[0][0];
   const probability = Object.fromEntries(odds)[id];
-  if (!isCategoryId(id) || !Number.isFinite(probability)) return null;
+  if (!CATEGORY_IDS.has(id) || !Number.isFinite(probability)) return null;
   return { id, probability, runnerUp: odds.find(([other]) => other !== id)?.[1] ?? 0 };
 }
 
@@ -211,10 +217,10 @@ class WorkContextClassifier {
 /** The categories and their SVGs for the webview: only allowlisted ids, only bundled files. A missing file just has no icon. */
 function contextAssets(mediaDir) {
   const icons = {};
-  for (const { id } of CATEGORIES) {
+  for (const { id } of CHAT_ICON_OPTIONS) {
     try { const svg = fs.readFileSync(path.join(mediaDir, 'context-icons', `${id}.svg`), 'utf8').trim(); if (svg.startsWith('<svg')) icons[id] = svg; } catch { /* the rail shows the agent alone */ }
   }
-  return { categories: CATEGORIES.map(({ id, label }) => ({ id, label })), icons };
+  return { categories: CHAT_ICON_OPTIONS, icons };
 }
 
-module.exports = { CATEGORIES, LIMITS, isCategoryId, isSubstantive, buildPayload, readChoice, decide, readStored, revisionOf, NeuronLedger, WorkContextClassifier, contextAssets };
+module.exports = { CATEGORIES, CHAT_ICON_OPTIONS, LIMITS, isCategoryId, isSubstantive, buildPayload, readChoice, decide, readStored, revisionOf, NeuronLedger, WorkContextClassifier, contextAssets };

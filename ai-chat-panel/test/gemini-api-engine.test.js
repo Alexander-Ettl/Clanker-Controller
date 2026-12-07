@@ -11,7 +11,7 @@ const { GeminiApiKeys, setCurrent } = require('../lib/gemini-api-keys.js');
 const { subscriptionBilled } = require('../lib/billing-mode.js');
 
 const KEY_A = 'AIzaSyA' + 'a'.repeat(32);
-const KEY_B = 'AIzaSyB' + 'b'.repeat(32);
+const KEY_B = 'AQ.' + 'b'.repeat(46);
 
 async function pool() {
   let saved;

@@ -71,13 +71,13 @@ const parseAgyLatest = (text) => providers.get('gemini').parseLatest(text);
  * Runs a CLI (npm .cmd shims included) headless; never rejects. stdin is closed at once: `codex update` and
  * `agy update` wait on an open stdin pipe and would sit there until the timeout. `onLine` hears each output line.
  */
-function runCli(file, args, timeout, onLine, input = '', agent, cwd) {
+function runCli(file, args, timeout, onLine, input = '', agent, cwd, envOverride = null) {
   const telemetry = cliTelemetry(agent);
   const isCmd = /\.cmd$/i.test(file);
   const shim = isCmd ? resolveShim(file) : null;
   const shell = isCmd && !shim;
   return new Promise((resolve) => {
-    const child = execFile(shim ? shim.command : shell ? `"${file}"` : file, [...(shim ? shim.args : []), ...telemetry.args, ...args], { cwd, windowsHide: true, timeout, shell, maxBuffer: 16 << 20, env: { ...process.env, ...headlessEnv(file), ...telemetry.env, ...accountEnv(agent) } },
+    const child = execFile(shim ? shim.command : shell ? `"${file}"` : file, [...(shim ? shim.args : []), ...telemetry.args, ...args], { cwd, windowsHide: true, timeout, shell, maxBuffer: 16 << 20, env: { ...process.env, ...headlessEnv(file), ...telemetry.env, ...(envOverride || accountEnv(agent)) } },
       (error, stdout, stderr) => resolve({ ok: !error, code: error ? (Number.isInteger(error.code) ? error.code : null) : 0, stdout: String(stdout), stderr: String(stderr || error?.message || ''), timedOut: Boolean(error?.killed), signal: error?.signal || null, spawnError: error && typeof error.code === 'string' ? error.code : null }));
     child.stdin?.on('error', () => {}); // a CLI may exit before it reads initialization
     child.stdin?.end(input);

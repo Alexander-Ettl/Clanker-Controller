@@ -94,10 +94,36 @@ function readTaskLog(conversationId, taskId, { home, lines = 12, head = false } 
   } catch { return ''; }
 }
 
-/** One line to call a task by: the first line of what it runs, else of what it has printed. */
+// Setup lines a command opens with that say nothing about what it does: PATH exports, cd, shell options, comments.
+const PREAMBLE = /^(export\s+\w+=|\$env:\w+\s*=|set\s+-|cd\s|pushd\s|source\s|\.\s|#|unset\s)/i;
+
+/** One line to call a task by: the first real line of what it runs, else of what it has printed. */
 function taskLabel(description, log) {
-  const line = (at(description) || at(log)).split('\n').map((l) => l.trim()).find(Boolean) || '';
+  const lines = (at(description) || at(log)).split('\n').map((l) => l.trim()).filter(Boolean);
+  const line = (lines.find((l) => !PREAMBLE.test(l)) || lines[0] || '').replace(/\s*<<-?\s*['"]?\w+['"]?\s*$/, '');
   return line.length > 90 ? `${line.slice(0, 89)}…` : line;
 }
 
-module.exports = { brainDir, readStepResult, readTaskLog, taskLabel, parseBackgroundTask, cleanResult, shortTaskId };
+/**
+ * What a background task runs, from the step that started it. That step stays RUNNING in agy's transcript while the task lives,
+ * so its result never arrives as a finished step; without this the card fell back to the task's first line of output.
+ */
+function findTaskDescription(conversationId, taskId, { home } = {}) {
+  const dir = brainDir(conversationId, home);
+  if (!dir || !at(taskId)) return '';
+  try {
+    const { text: tail, whole } = readPart(path.join(dir, 'logs', 'transcript_full.jsonl'), TRANSCRIPT_TAIL, true);
+    const lines = tail.split('\n');
+    if (!whole) lines.shift();
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes(`task id: ${taskId}`)) continue;
+      let entry;
+      try { entry = JSON.parse(lines[i]); } catch { continue; }
+      const task = parseBackgroundTask(at(entry?.content));
+      if (task?.id === taskId) return task.description;
+    }
+  } catch { /* no transcript */ }
+  return '';
+}
+
+module.exports = { brainDir, readStepResult, readTaskLog, taskLabel, findTaskDescription, parseBackgroundTask, cleanResult, shortTaskId };

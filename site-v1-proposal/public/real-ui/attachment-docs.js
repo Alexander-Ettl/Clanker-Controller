@@ -1,11 +1,11 @@
-/* Read-only attachment viewers. Office page layouts are rendered by the extension host. */
+/* Attachment viewers. Office and text page layouts are rendered by the extension host. */
 (() => {
   const TEXT_EXT = /\.(jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
   const TEXT_LIMIT = 256 * 1024, THUMB_LIMIT = 64 * 1024, OFFICE_LIMIT = 25 * 1024 * 1024, PART_LIMIT = 16 * 1024 * 1024;
   const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
   const MAX_LINES = 3000, MAX_ROWS = 200, MAX_COLS = 40, MAX_BLOCKS = 600;
 
-  const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
+  const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|blend|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
   const LARGE_CAD_THUMBNAIL = 16 * 1024 * 1024;
 
   /** What kind of preview an attachment gets, or null (images and PDFs have their own viewers). */
@@ -1076,12 +1076,14 @@
       vp = window.cadViewer.createViewport({
         uri: attachment.uri,
         name,
+        filePath: attachment.path || '',
         formatOverride: attachment.convertedFormat || (attachment.name || attachment.path || '').split('.').at(-1) || '',
         size: attachment.size,
         compact: false,
         onMarkup: hooks.onMarkup || null,
         onAttachView: hooks.onAttachView || null,
         onAnswerSelection: hooks.onAnswerSelection || null,
+        onBlenderRender: hooks.onBlenderRender || null,
       });
       view.body.classList.add('is-cad-body');
       view.body.replaceChildren(vp.element);
@@ -1096,12 +1098,13 @@
       if (attachment.size) parts.push(fmt(attachment.size));
       view.meta.textContent = parts.join(' · ');
     });
-    return { element: view.root, captureView: vp.captureView, dispose };
+    return { element: view.root, captureView: vp.captureView, pickReviewPoint: vp.pickReviewPoint, clearReviewPoint: vp.clearReviewPoint, dispose };
   }
 
-  function officeViewer(attachment, name, fmt, loadPreview, nativeView) {
-    const shell = frame(name, 'Read-only');
+  function officeViewer(attachment, name, fmt, loadPreview, nativeView, hooks) {
     const type = kind(attachment);
+    const onSaveReview = ['doc', 'docx', 'text'].includes(type) ? hooks.onSaveReview : null;
+    const shell = frame(name, onSaveReview ? '' : 'Read-only');
     const slides = type === 'pptx' || type === 'key';
     const nativeLabel = type === 'xlsx' || type === 'xls' || type === 'numbers' ? 'Sheet view' : slides ? 'Slide view' : 'Document view';
     shell.root.classList.add('office-preview');
@@ -1127,7 +1130,9 @@
       const result = await loadPreview(attachment.path, true);
       if (ticket !== revision) return;
       if (!result.uri) { shell.status(result.error || 'Preview unavailable'); return; }
-      current = window.attachmentPdf.viewer(result.uri, name, slides ? 'slide' : 'page');
+      current = window.attachmentPdf.viewer(result.uri, name, slides ? 'slide' : 'page', {
+        onSave: onSaveReview ? review => onSaveReview(review, result.revision) : null,
+      });
       shell.body.replaceChildren(current.element);
     }
     if (nativeView) {
@@ -1150,7 +1155,8 @@
         view.status(message);
         return { element: view.root, dispose() {} };
       }
-      case 'text': return textViewer(attachment, name, fmt);
+      case 'text': return attachment.path && loadPreview && hooks.onSaveReview
+        ? officeViewer(attachment, name, fmt, loadPreview, textViewer, hooks) : textViewer(attachment, name, fmt);
       case 'table': return tableViewer(attachment, name, fmt);
       case 'docx':
       case 'doc':
@@ -1167,7 +1173,7 @@
                 : type === 'pptx' ? pptxViewer
                   : (type === 'pages' || type === 'numbers' || type === 'key') ? iworkViewer
                     : docxViewer;
-        return attachment.path && loadPreview ? officeViewer(attachment, name, fmt, loadPreview, nativeView) : nativeView(attachment, name, fmt);
+        return attachment.path && loadPreview ? officeViewer(attachment, name, fmt, loadPreview, nativeView, hooks) : nativeView(attachment, name, fmt);
       }
       case 'video': return mediaViewer(attachment, name, fmt, true, hooks);
       case 'audio': return mediaViewer(attachment, name, fmt, false, hooks);

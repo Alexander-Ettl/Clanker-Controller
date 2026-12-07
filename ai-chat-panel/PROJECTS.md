@@ -21,4 +21,6 @@ Older conversations ask you to choose their project once. Select the folder thos
 
 Projects are stored locally for each extension user. Names and paths come from their choices; no shared parent directory or cloud account is required. Registration and separate histories aren't a filesystem sandbox: CLI access still follows the permission mode you select.
 
+**Knowledge bases.** **Settings → Knowledge** links GitHub repos (github.com or GitHub Enterprise, through your `gh` sign-in) to every project or to chosen ones. They are cloned to `~/.clanker/knowledge`, kept up to date in the background and read by agents as reference, also offline. The links are stored in `knowledge.json` in Clanker's session folder.
+
 See [Chat storage and recovery](../docs/chat-recovery.md) for automatic backup and restoration of chat history and project settings.

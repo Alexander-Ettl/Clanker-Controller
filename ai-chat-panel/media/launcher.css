@@ -26,20 +26,6 @@ body.has-rail > .compose-row { grid-area: 2 / 1; }
 body.has-rail > .rail { grid-area: 1 / 2 / -1 / 3; }
 .rail [data-rail-disabled] { display: none !important; }
 
-/* The sidebar's left edge: one 1px full-height line between the editor and the chat, like the line the IDE draws between the
-   Explorer and the editor. It takes the IDE's own sideBar.border, so it follows the colour theme (Clanker Paper's ink rule,
-   a light or dark default); themes that set no border get the divider tokens, then a hairline of the foreground colour.
-   The webview draws it itself because the IDE doesn't draw one for a chat in the secondary side bar. */
-body.has-rail::after {
-  content: '';
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: 1px;
-  z-index: 60;
-  pointer-events: none;
-  background: var(--vscode-sideBar-border, var(--vscode-panel-border, var(--vscode-editorGroup-border, rgb(var(--ink) / 0.2))));
-}
-
 /* Popups (Settings, Scheduled, Manage Chats) cover the chat only: the rail is a menu of its own. */
 body.has-rail > .fs-modal { right: var(--rail-w, 58px); transition: right 0.22s var(--eo-ease); }
 body.has-rail.rail-resizing > .fs-modal { transition: none; }
@@ -661,10 +647,9 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-chats-tray .history-row.is-waiting { background: #ffd60a; }
 .project-chats-tray .history-row.is-waiting::before { background: color-mix(in srgb, rgba(255, 214, 10, 0.16), var(--eo-surface-raised)); }
 .project-chats-tray .history-row .agent-logo { width: 15px; height: 15px; }
+.project-chats-tray .history-row .context-mark svg { width: 16px; height: 16px; }
 .project-chats-tray .slot-mark { width: 15px; height: 15px; }
 .project-chats-tray .history-time { display: none; }
-.project-chats-tray .history-item .history-context { left: -3px; top: 14px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.55) calc(var(--dock-pad, 0px) * 0.25); }
-.project-chats-tray .history-item .history-context svg { width: 7px; height: 7px; }
 .project-chats-tray .history-item .history-pin { left: -2px; top: -2px; width: 10px; height: 10px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.65) calc(var(--dock-pad, 0px) * -0.9); }
 .project-chats-tray .history-item .history-pin svg { width: 6px; height: 6px; }
 .project-chats-tray .history-item .history-spinner { top: -1px; right: -1px; width: 9px; height: 9px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); }
@@ -679,6 +664,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-chats-tray .history-peek-text { height: 38px; right: 40px; }
 .project-chats-tray .history-peek-mark { width: 38px; height: 38px; }
 .project-chats-tray .history-peek .agent-logo { width: 20px; height: 20px; }
+.project-chats-tray .history-peek .context-mark svg { width: 19px; height: 19px; }
 
 .project-chats-add {
   position: relative;
@@ -788,6 +774,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 .rail-drag-chip::before { content: ''; position: absolute; inset: 1.5px; background: var(--rail-tile-hover); clip-path: url(#squircle); }
 .rail-drag-chip > * { position: relative; z-index: 1; }
 .rail-drag-chip .agent-logo { width: 18px; height: 18px; display: block; }
+.rail-drag-chip .context-mark svg { width: 18px; height: 18px; display: block; }
 .rail-drag-chip .slot-mark { width: 18px; height: 18px; }
 .rail-drag-ghost[data-kind='chat'] .rail-drag-chip {
   border-radius: 10px;
@@ -1673,40 +1660,8 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   pointer-events: none;
 }
 
-/* What the chat is working on now (a bundled icon from media/context-icons, chosen in lib/work-context.js): a small glass disc on
-   the tile's lower-left corner, in the provider's colour so the pair reads as one mark. The agent stays the main mark. It lives
-   on the item (the tile is clipped to the bubble), under the hover preview, which covers it while open. The shape carries the
-   meaning; the colour only ties it to its provider. */
-.history-context {
-  position: absolute;
-  z-index: 1;
-  left: -6px;
-  top: 28px;
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  background: var(--charcoal);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent) 38%, rgb(var(--ink) / 0.1)), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k)));
-  color: var(--text-primary);
-  pointer-events: none;
-  /* Un-hover: back at once and fading in, as the preview (which fades out over 0.12s) lets go of it, so the two cross-fade with no bare moment. */
-  transition: transform 0.25s var(--eo-ease), box-shadow 0.25s var(--eo-ease), opacity 0.12s var(--eo-ease);
-}
-.history-context svg { width: 12px; height: 12px; display: block; }
-.history-item:has(.is-selected) .history-context { box-shadow: 0 0 0 1px rgb(var(--ink) / 0.7), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k))); }
-.history-item:is(:hover, :focus-within) .history-context {
-  transform: scale(0.85);
-  opacity: 0;
-  visibility: hidden;
-  /* Hover: stays until the preview (opacity 0.1s) is opaque over it, then fades out under it and is dropped. */
-  transition: transform 0.25s var(--eo-ease), box-shadow 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s;
-}
-
 /* A pinned chat: a small glass disc with a filled pushpin on the tile's top-left corner, in the blue the project pins use.
-   Like the work icon it sits on the item, and gives way to the hover preview. */
+   It sits on the item, and gives way to the hover preview. */
 .history-pin {
   position: absolute;
   z-index: 2;
@@ -1765,7 +1720,9 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .history-peek-branches svg { width: 10px; height: 10px; flex-shrink: 0; }
 
 .history-lead { position: relative; z-index: 2; display: flex; }
-.agent-mark { display: inline-grid; place-items: center; vertical-align: middle; }
+.agent-mark, .context-mark { display: inline-grid; place-items: center; vertical-align: middle; }
+.context-mark { color: var(--text-primary); }
+.context-mark svg { width: 20px; height: 20px; display: block; }
 .history-row .agent-logo { width: 22px; height: 22px; }
 /* A chat with no turn yet: a dashed ring around a dot, the size of a provider mark. It reads as an open slot waiting for
    its first provider; selecting it brightens the ring. */
@@ -1895,8 +1852,9 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .history-peek-last b { font-weight: 600; color: var(--text-primary); opacity: 0.9; }
 .history-peek-mark { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; }
 .history-peek .agent-logo { width: 22px; height: 22px; }
+.history-peek .context-mark svg { width: 20px; height: 20px; }
 @media (prefers-reduced-motion: reduce) {
-  .history-peek, .history-peek-text, .history-context { transition: none !important; }
+  .history-peek, .history-peek-text { transition: none !important; }
 }
 
 .history-empty { display: none; }
@@ -1952,7 +1910,8 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .folder-mini-cell .history-project-icon.is-tile .project-mark { font-size: 6px; line-height: 1; }
 .folder-mini-cell .history-project-icon.is-tile .project-icon { width: 10px; height: 10px; border-radius: 2px; padding: 0; }
 .folder-mini-cell .agent-logo,
-.folder-mini-cell .agent-mark svg { width: 10px; height: 10px; }
+.folder-mini-cell .agent-mark svg,
+.folder-mini-cell .context-mark svg { width: 10px; height: 10px; }
 .folder-mini-cell .slot-mark { width: 10px; height: 10px; border-width: 1px; }
 .folder-mini-cell .slot-mark::before { width: 2.5px; height: 2.5px; }
 .folder-empty-mark,

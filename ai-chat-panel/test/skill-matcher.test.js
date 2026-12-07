@@ -147,7 +147,7 @@ test('Router.route piggybacks questions.skill into a single System-One forward p
       capturedQuestions = Object.keys(payload.questions);
       return {
         answers: {
-          pick: { choice: 'claude:sonnet', probabilities: { 'claude:sonnet': 0.86, 'codex:gpt': 0.14 } },
+          focus: { choice: 'visual', probabilities: { visual: 0.86, general: 0.14 }, confidence: 0.8 },
           complexity: { score: 1.5 },
           needs_vision: { noul: 0.05 },
           needs_long_context: { noul: 0.1 },
@@ -173,7 +173,8 @@ test('Router.route piggybacks questions.skill into a single System-One forward p
 
   assert.equal(calls, 1, 'piggybacks in a single System-One forward pass');
   assert.ok(capturedQuestions.includes('skill'));
-  assert.equal(decision.pick, 'claude:sonnet');
+  assert.equal(decision.benchmark_focus, 'visual');
+  assert.ok(models.some((m) => m.id === decision.pick));
   const matched = resolvePiggybackedSkill(decision.skill_answer, eligible);
   assert.deepEqual(matched, { name: '2d-visual-design', confidence: 0.91 });
 });

@@ -1356,6 +1356,7 @@
   });
   window.addEventListener('rail-chat-renderer-ready', () => renderProjectList());
   window.addEventListener('rail-rename-done', () => renderProjectList());
+  window.addEventListener('rail-chat-icon-changed', () => renderProjectList());
 
   const topbar = document.querySelector('.topbar');
   let setSidebarPreview = () => {};
@@ -2107,9 +2108,9 @@
     edit: { label: 'Edit', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3.1 2.4 2.4M3.2 12.8l.7-2.8 6.9-6.9 2.1 2.1-6.9 6.9z"/></svg>' },
     tool: { label: 'Step', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 5 3 3-3 3M8 11h4.5"/></svg>' },
   };
-  function answerPreview({ path: filePath = '', name = '', mediaKind = '', ext = '', bubble = null } = {}) {
+  function answerPreview({ path: filePath = '', name = '', mediaKind = '', ext = '', bubble = null, line = null } = {}) {
     const shown = shownName(name) || baseName(filePath) || 'preview';
-    const ref = filePath || shown;
+    const ref = `${filePath || shown}${Number(line) > 0 ? `:${Number(line)}` : ''}`;
     const cleanExt = String(ext || (ref.includes('.') ? ref.split('.').pop() : '')).replace(/^\./, '').toLowerCase();
     const kind = mediaKind || (window.inlineMedia?.kindForExt?.(cleanExt)) || (CHAT_IMAGE_EXTS.has(cleanExt) ? 'image' : 'file');
     if (kind === 'cad') {
@@ -3164,6 +3165,141 @@
 
   // Manage Chats: chats with an agent running (or run in the last five minutes) on top, history below.
   const historyModal = createModal('historyModal', 'Manage Chats');
+  const shareModal = createModal('chatShareModal', 'Share chat');
+  shareModal.el.classList.add('qc-modal');
+  let shareView;
+  let shareRequest = 0;
+  function sendChatShare(action, fields = {}) {
+    vscode.postMessage({ type: 'chatShare', action, requestId: ++shareRequest, ...fields });
+  }
+  function showChatShare(message) {
+    if (message.requestId != null && message.requestId !== shareRequest) return;
+    if (message.state === 'error') {
+      if (shareModal.el.hidden) showToast(message.text, { error: true });
+      else {
+        shareView.busy = false;
+        shareModal.body.querySelector('.share-status').textContent = message.text;
+        shareModal.body.querySelectorAll('button[data-share-busy], input').forEach(control => { control.disabled = false; });
+      }
+      return;
+    }
+    if (['saved', 'copied', 'forked', 'cancelled'].includes(message.state)) {
+      if (message.state === 'cancelled') {
+        if (shareView) shareView.busy = false;
+        shareModal.body.querySelectorAll('button[data-share-busy], input').forEach(control => { control.disabled = false; });
+        return;
+      }
+      closeModal(shareModal.el);
+      shareModal.body.replaceChildren();
+      shareView = null;
+      if (message.state !== 'forked') showToast(message.state === 'copied' ? 'Markdown copied.' : 'Chat share saved.');
+      return;
+    }
+    if (message.state === 'select') shareView = { ...message, selected: new Set(message.turns.slice(-1).map(turn => turn.id)), options: {} };
+    if (message.state === 'review') {
+      if (!shareView || shareModal.el.hidden) return;
+      Object.assign(shareView, message, { busy: false });
+    }
+    if (message.state === 'imported') shareView = { ...message };
+    renderChatShare();
+    openModal(shareModal);
+  }
+  function renderChatShare() {
+    const view = shareView;
+    if (!view) return;
+    const selecting = view.state === 'select';
+    const imported = view.state === 'imported';
+    const title = imported ? 'Shared chat' : 'Share chat';
+    shareModal.el.setAttribute('aria-label', title);
+    shareModal.el.querySelector('h2').textContent = title;
+    const count = view.bundle?.turns.length || view.selected?.size || 0;
+    shareModal.count.textContent = selecting ? `${count} selected` : (count ? `${count} ${count === 1 ? 'turn' : 'turns'}` : '');
+    shareModal.body.innerHTML = '<div class="qc-scroll share-scroll"></div><footer class="qc-footer"><span class="share-status qc-footer-hint" role="status"></span><div class="qc-footer-actions"></div></footer>';
+    const scroll = shareModal.body.querySelector('.share-scroll');
+    const actions = shareModal.body.querySelector('.qc-footer-actions');
+    const status = shareModal.body.querySelector('.share-status');
+    const copy = (tag, text, className = '') => {
+      const node = document.createElement(tag); node.textContent = text; node.className = className; return node;
+    };
+    const button = (text, run, primary = false, busy = false) => {
+      const node = copy('button', text, primary ? 'qc-apply-btn' : 'qc-cancel-btn');
+      node.type = 'button';
+      if (busy) node.dataset.shareBusy = '';
+      node.addEventListener('click', run);
+      actions.append(node);
+      return node;
+    };
+    const submit = (action, fields) => {
+      if (view.busy) return;
+      view.busy = true;
+      shareModal.body.querySelectorAll('button[data-share-busy], input').forEach(node => { node.disabled = true; });
+      status.textContent = '';
+      sendChatShare(action, fields);
+    };
+    if (selecting) {
+      scroll.append(copy('h3', 'Select completed turns'));
+      const turns = document.createElement('div');
+      turns.className = 'share-turn-picker';
+      const options = document.createElement('div');
+      options.className = 'share-options';
+      const check = (target, text, checked, onChange) => {
+        const label = copy('label', text);
+        const input = document.createElement('input');
+        input.type = 'checkbox'; input.checked = checked;
+        input.addEventListener('change', () => onChange(input.checked));
+        label.prepend(input);
+        target.append(label);
+      };
+      for (const turn of view.turns) check(turns, turn.label, view.selected.has(turn.id), checked => {
+        if (checked) view.selected.add(turn.id); else view.selected.delete(turn.id);
+        shareModal.count.textContent = `${view.selected.size} selected`;
+        review.disabled = !view.selected.size || view.busy;
+      });
+      if (!view.turns.length) turns.append(copy('p', 'This chat has no completed turns.'));
+      for (const [key, label] of [['tools', 'Tool output'], ['thoughts', 'Thoughts'], ['attachments', 'Text attachments']]) {
+        check(options, label, Boolean(view.options[key]), checked => { view.options[key] = checked; });
+      }
+      scroll.append(turns, copy('h3', 'Include'), options);
+      const review = button('Review share', () => submit('review', { id: view.id, turns: [...view.selected], ...view.options }), true, true);
+      review.disabled = !view.selected.size;
+      return;
+    }
+    const labels = { user: 'You', assistant: 'Assistant', tool: 'Tool output', thought: 'Thought', attachment: 'Text attachment' };
+    const appendText = (node, text) => {
+      for (const [i, part] of text.split(/(\[(?:secret|email|iban|phone|workspace)\])/g).entries()) {
+        node.append(!imported && i % 2 ? copy('mark', part) : document.createTextNode(part));
+      }
+    };
+    scroll.append(copy('h3', imported ? view.bundle.title : 'Review redactions'));
+    if (!imported) {
+      const name = copy('p', '', 'share-note');
+      appendText(name, view.bundle.title);
+      scroll.append(name);
+    }
+    scroll.append(copy('p', imported ? 'Read-only transcript' : 'Review the exact content below before sharing. Automatic redactions are highlighted.', 'share-note'));
+    if (view.omittedAttachments) scroll.append(copy('p', `${view.omittedAttachments} attachment(s) skipped. Only local UTF-8 text files up to 128 KiB can be included.`, 'share-note'));
+    for (const [index, turn] of view.bundle.turns.entries()) {
+      const section = document.createElement('section');
+      section.className = 'share-turn';
+      section.append(copy('h4', `Turn ${index + 1}`));
+      for (const item of turn) {
+        const label = copy('div', labels[item.role], 'share-role');
+        if (item.label) { label.append(' · '); appendText(label, item.label); }
+        const text = copy('p', '', 'share-text');
+        appendText(text, item.text);
+        section.append(label, text);
+      }
+      scroll.append(section);
+    }
+    if (imported) button('Fork into new chat', () => submit('fork', { token: view.token }), true, true);
+    else {
+      button('Back', () => { view.state = 'select'; view.bundle = null; view.token = null; renderChatShare(); shareModal.body.querySelector('input, button')?.focus(); }, false, true);
+      button('Copy Markdown', () => submit('copy', { token: view.token }), false, true);
+      button('Save share…', () => submit('save', { token: view.token }), true, true);
+    }
+  }
+
+
   for (const [body, selector] of [
     [historyModal.body, '.history-card[tabindex="0"], .history-folder-head'],
     [projectModal.body, '.project-gallery-open'],
@@ -6492,7 +6628,10 @@
       dropQueueEdit();
       return;
     }
-    const turn = { ...editingQueue.turn, text: fullText, promptTitle: draftQueueTitle(fullText, editingQueue.turn), modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice() };
+    const explicitTitle = draftQueueTitle(fullText, editingQueue.turn);
+    const turn = { ...editingQueue.turn, text: fullText, modelId: pendingModelId || activeModelId, attachments: attachments.map(file => file.path), files: attachments.slice() };
+    if (explicitTitle) turn.promptTitle = explicitTitle;
+    else delete turn.promptTitle;
     if (!editingQueue.taskId) {
       const original = turnQueue.find(item => item.id === turn.id);
       if (original) Object.assign(original, turn);
@@ -6611,7 +6750,7 @@
     const el = document.createElement('div');
     el.className = 'msg-pending';
     el.setAttribute('role', 'status');
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-label">Thinking</span><span class="pending-detail" role="status"></span><span class="pending-time" aria-hidden="true"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail" role="status"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span>';
     return el;
   }
   const pendingEl = createPendingIndicator();
@@ -6619,6 +6758,7 @@
   const pendingLabel = pendingEl.querySelector('.pending-label');
   const pendingDetail = pendingEl.querySelector('.pending-detail');
   const pendingTime = pendingEl.querySelector('.pending-time');
+  const pendingTotalTime = pendingEl.querySelector('.pending-total-time');
   const pendingTokens = pendingEl.querySelector('.pending-tokens');
   const pendingProgress = pendingEl.querySelector('.pending-progress');
   let pendingHoverTool = null;
@@ -6645,6 +6785,7 @@
     const wait = activeTool?.hasAttribute('data-wait-start') ? activeTool : null;
     const tool = activeTool && !wait ? toolInfo.get(activeTool) : null;
     const kind = tool?.kind || '';
+    const wasTool = pendingEl.classList.contains('is-tool');
     pendingEl.classList.toggle('is-waiting', Boolean(preparing));
     pendingEl.classList.toggle('is-timer', Boolean(wait));
     pendingEl.classList.toggle('is-tool', Boolean(tool));
@@ -6652,6 +6793,11 @@
       pendingToolIcon.dataset.kind = kind;
       pendingToolIcon.innerHTML = kind ? TOOL_ICONS[kind] || TOOL_ICONS.other : '';
       pendingToolIcon.hidden = !kind;
+    }
+    if (Boolean(tool) !== wasTool && pendingEl.isConnected) {
+      for (const anim of pendingEl.getAnimations({ subtree: true })) {
+        if (anim.animationName?.startsWith('pending-') && anim.animationName !== 'pending-in') anim.startTime = 0;
+      }
     }
     if (preparing) {
       if (pendingEl.dataset.stage !== preparing.stage) pendingEl.dataset.stage = preparing.stage;
@@ -6688,12 +6834,15 @@
       pendingProgress.removeAttribute('aria-valuenow');
     }
     let ms = preparing ? Math.max(0, now - preparing.since) : turnStartedAt ? now - turnStartedAt : 0;
+    let totalClock = '';
     if (wait) {
       ms = now - Number(wait.dataset.waitStart);
       const total = Number(wait.dataset.waitSecs) * 1000;
       if (total > ms) ms = total - ms;
     } else if (tool) {
-      ms = now - Number(activeTool.dataset.startedAt);
+      ms = Math.max(0, now - Number(activeTool.dataset.startedAt));
+      const totalMs = Math.max(turnStartedAt ? now - turnStartedAt : 0, ms);
+      if (totalMs >= 1000) totalClock = `${formatDuration(totalMs)} total`;
     }
     if (liveThought) { const t = now - liveThought.startedAt >= 1000 ? formatDuration(now - liveThought.startedAt) : ''; if (liveThought.time.textContent !== t) liveThought.time.textContent = t; }
     const clock = (preparing || activeTool || turnStartedAt) && ms >= 1000 ? formatDuration(ms) : '';
@@ -6702,6 +6851,11 @@
       const hoverTime = hoverAnchor === pendingEl && toolHoverHead.querySelector('.th-time');
       if (hoverTime) hoverTime.textContent = clock;
     }
+    if (pendingTotalTime.textContent !== totalClock) pendingTotalTime.textContent = totalClock;
+    const timeTip = tool && clock ? (kind === 'shell' ? 'Command elapsed time' : 'Tool elapsed time') : '';
+    if (pendingTime.title !== timeTip) pendingTime.title = timeTip;
+    const totalTip = totalClock ? 'Total prompt elapsed time' : '';
+    if (pendingTotalTime.title !== totalTip) pendingTotalTime.title = totalTip;
   }
   let pendingClockTick = 0;
   function syncPendingClockTick() {
@@ -7316,8 +7470,33 @@
   // a time label), so the slots come from each row's own measured box, not one shared pitch.
   // The whole row is the handle: anything that is not a control (the prompt text, empty space, the file badge) drags it.
   function startQueueDrag(event, row) {
-    if (event.pointerType === 'touch') return;
     if (event.button !== 0 || event.target.closest('button, a, input, textarea, [role="button"]')) return;
+    if (event.pointerType === 'touch') {
+      const startX = event.clientX, startY = event.clientY, pointerId = event.pointerId;
+      const onEnd = (e) => {
+        if (e.pointerId !== pointerId) return;
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        if (e.type === 'pointerup' && Math.hypot(e.clientX - startX, e.clientY - startY) <= 10) {
+          const key = row.dataset.queueKey;
+          if (key && !row.queueEntry?.editing && !(selectedQueueKeys.size === 1 && selectedQueueKeys.has(key))) {
+            selectedQueueKeys.clear();
+            selectedQueueKeys.add(key);
+            lastSelectedQueueKey = key;
+            syncQueueSelectionUi();
+          }
+          const now = performance.now();
+          const prev = row._lastTap;
+          if (prev && now - prev.at <= 380 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 18) editQueueRow(row);
+          else row._lastTap = { at: now, x: e.clientX, y: e.clientY };
+        } else {
+          row._lastTap = null;
+        }
+      };
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.shiftKey) {
       event.preventDefault();
       handleQueueModifierClick(event, row);
@@ -7888,6 +8067,17 @@
     event.preventDefault();
     clearQueueSelection();
   });
+
+  // Clicking anywhere outside the prompt queue clears the selection (like clicking outside a file list),
+  // while keeping selection alive for context menus, the queue model picker, and the combine modal.
+  document.addEventListener('pointerdown', (event) => {
+    if (!selectedQueueKeys.size) return;
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!target) return;
+    if (queueStrip.contains(target)) return;
+    if (target.closest('.image-context-menu, .qc-modal')) return;
+    clearQueueSelection();
+  }, true);
 
   const QC_WARN_SVG = queueSvg('<path d="M8 2.6 14 13H2Z"/><path d="M8 6.6v3"/><path d="M8 11.4v.1"/>');
   const queueCompressModal = createModal('queueCompressModal', 'Combine prompts');
@@ -9956,7 +10146,7 @@
     ...['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma', 'aiff'].map((ext) => [ext, 'audio']),
     ...['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'ogv'].map((ext) => [ext, 'video']),
     ...['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'deb', 'rpm', 'dmg', 'apk', 'vsix', 'iso'].map((ext) => [ext, 'archive']),
-    ...['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos'].map((ext) => [ext, 'cad']),
+    ...['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos'].map((ext) => [ext, 'cad']),
     ['dir', 'folder'],
   ]);
   const KNOWN_FILE_EXTENSIONS = new Set([
@@ -9965,7 +10155,7 @@
     'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pages', 'numbers', 'key', 'odt', 'ods', 'odp', 'rtf', 'epub',
     'sqlite', 'db', 'lock', 'map', 'patch', 'diff', 'wasm', 'so', 'dll', 'dylib', 'exe', 'msi',
     'ics',
-    'ttf', 'otf', 'woff', 'woff2', 'stl', 'obj', 'glb', 'gltf', '3mf', 'ply', 'off', 'amf', 'step', 'stp', 'igs', 'iges', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'plist', 'sln', 'csproj', 'pbtxt',
+    'ttf', 'otf', 'woff', 'woff2', 'stl', 'obj', 'glb', 'gltf', '3mf', 'ply', 'off', 'amf', 'blend', 'step', 'stp', 'igs', 'iges', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'plist', 'sln', 'csproj', 'pbtxt',
   ]);
   const CHAT_IMAGE_CAP = 4; // sweet spot: 1 featured, 2 side-by-side before/after, or up to 2x2 grid; extra fold behind a pill
   const STANDALONE_IMAGE_RE = /^\s*!\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|([^\r\n)]+))\)\s*$/;
@@ -10270,7 +10460,7 @@
     const { path: file, ext, label } = card.dataset;
     if (!file) return;
     const originFallbacks = parseFallbackPaths(card.dataset.fallbackPaths);
-    const msg = card.closest('.msg-assistant');
+    const msg = card.closest('.msg');
     const origin = { kind: 'chat', file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview, card, fallbackPaths: originFallbacks, msg };
     openTranscriptGallery(origin);
   }
@@ -11316,6 +11506,10 @@
     const clock = ms >= 1000 ? formatDuration(ms) : '';
     const timeEl = pending.querySelector('.pending-time');
     if (timeEl.textContent !== clock) timeEl.textContent = clock;
+    const totalEl = pending.querySelector('.pending-total-time');
+    const agentTotalMs = tool ? Math.max(agent.launchedAt ? now - agent.launchedAt : 0, ms) : 0;
+    const totalClock = tool && agentTotalMs >= 1000 ? `${formatDuration(agentTotalMs)} total` : '';
+    if (totalEl && totalEl.textContent !== totalClock) totalEl.textContent = totalClock;
     if (pending.parentNode !== turn || turn.lastElementChild !== pending) turn.appendChild(pending);
   }
   function paintAgentModel(el, agent) {
@@ -11755,7 +11949,7 @@
 
   transcriptEl.addEventListener('contextmenu', (event) => {
     const img = event.target.closest('img:not(.attachment-pdf)');
-    if (!img || img.closest('.attachment-chip')) return;
+    if (!img || img.closest('.attachment-chip, .quote-card.is-previewable')) return;
     event.preventDefault();
     event.stopPropagation();
     const card = img.closest('.chat-image-card');
@@ -11795,7 +11989,6 @@
     if (event.target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     const targets = window.copyTargets.targetsAt(event.target, { selection: selectionUnderPointer(event) });
     event.preventDefault(); // never the generic Cut/Copy/Paste, which copies nothing unless something is selected
-    if (!targets.length) { closeImageMenu?.(); return; }
     const badge = event.target.closest?.('#transcript .file-badge');
     const badgeFallbackPaths = parseFallbackPaths(event.target.closest?.('.file-badge')?.dataset?.fallbackPaths);
     const fbOpt = badgeFallbackPaths.length ? { fallbackPaths: badgeFallbackPaths } : {};
@@ -11803,7 +11996,7 @@
       switch (target.kind) {
         case 'answer': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => addReplyQuote(target.text, target.source, { kind: target.quoteKind || '', bubble: event.target.closest('.msg') }) };
         case 'answerTool': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerToolCard({ card: target.card, selection: target.selection, rowLine: target.rowLine, rowPath: target.rowPath }) };
-        case 'answerPreview': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerPreview({ path: target.path, name: target.name, mediaKind: target.mediaKind, ext: target.ext, bubble: event.target.closest('.msg') }) };
+        case 'answerPreview': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerPreview({ path: target.path, name: target.name, mediaKind: target.mediaKind, ext: target.ext, line: target.line, bubble: event.target.closest('.msg') }) };
         case 'markupImage': return { icon: MARKUP_ICON, text: target.label, action: 'markup-image', run: () => openChatImageMarkup(target.path, target.labelText) };
         case 'openFile': return { icon: OPEN_ICON, text: target.label, action: 'open', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, ...fbOpt }) };
         case 'editFile': return { icon: MARKUP_ICON, text: target.label, action: 'edit', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, edit: true, ...fbOpt }) };
@@ -11819,7 +12012,14 @@
       || ['text', 'doc', 'docx'].includes(window.attachmentDocs?.kind({ name: badge.dataset.path })))) {
       entries.unshift({ icon: MARKUP_ICON, text: 'Review in preview', action: 'review-preview', run: () => openChatAttachmentGallery(badge) });
     }
-    showContextMenu(event.clientX, event.clientY, 'Copy actions', entries);
+    const quoteCard = event.target.closest('.msg-quotes > .quote-card');
+    const jump = quoteCard?.querySelector('button.quote-card-eyebrow');
+    if (jump) entries.unshift({ icon: OPEN_ICON, text: 'Jump to message', action: 'jump-to-message', run: () => jump.click() });
+    if (quoteCard?.matches('.is-previewable')) {
+      entries.unshift({ icon: QUOTE_KIND_META[quoteCard.dataset.mediaKind].icon, text: 'Preview', action: 'preview-quote', run: () => quoteCard.click() });
+    }
+    if (!entries.length) { closeImageMenu?.(); return; }
+    showContextMenu(event.clientX, event.clientY, quoteCard ? 'Quote actions' : 'Copy actions', entries);
   });
 
   function formatTime(at) {
@@ -12499,8 +12699,15 @@
       const findTurn = index => transcriptEl.querySelector(`.msg-group-user[data-user-index="${index}"]`)?.closest('.turn');
       const bubbles = turn => [...turn.querySelectorAll('.msg-user, .msg-assistant')];
       const normalize = value => (value || '').replace(/\s+/g, ' ').trim();
-      const excerpt = normalize(quote.text);
+      const filePath = card.classList.contains('is-media') ? card.dataset.path : '';
+      const excerpt = normalize(filePath || quote.text);
       const legacyMatch = turn => bubbles(turn).reverse().find(el => {
+        if (filePath) {
+          const raw = el.matches('.msg-user') ? extractLeadingQuotes(el.dataset.raw, { attachmentsOnly: true }).body : el.dataset.raw;
+          return normalize(raw).includes(excerpt)
+            || [...el.querySelectorAll('.attachment-chip')].some(item => item._attachment?.path === filePath)
+            || [...el.querySelectorAll('[data-path]')].some(item => item.dataset.path === filePath && !item.closest('.msg-quotes > .quote-card'));
+        }
         if (el.matches('.msg-user') !== (quote.source === 'You')) return false;
         const source = turn.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent.trim().split(/\s*[·•]\s*/)[0];
         if (el.matches('.msg-assistant') && source && source !== quote.source && quote.source !== 'AI') return false;
@@ -12528,7 +12735,7 @@
             const finish = rows => { clearTimeout(timer); pendingQuoteSearch = null; resolve(rows); };
             const timer = setTimeout(() => finish([]), 8000);
             pendingQuoteSearch = { requestId, finish };
-            vscode.postMessage({ type: 'findInChat', chatId: currentChatId, requestId, query: excerpt.slice(0, 500), repliesOnly: quote.source !== 'You' });
+            vscode.postMessage({ type: 'findInChat', chatId: currentChatId, requestId, query: excerpt.slice(0, 500), repliesOnly: !filePath && quote.source !== 'You' });
           });
           for (const [index] of turns.slice().reverse()) {
             if (!card.isConnected || ticket !== quoteJumpId) return;
@@ -12597,7 +12804,11 @@
     const meta = typeof autoSkill === 'object' && autoSkill ? autoSkill : { name };
     strip.append(skillChip(name, false, { auto: meta }));
   }
-  function appendUserMessage(text, at = new Date().toISOString(), files = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff, reaction = null, autoSkill = null } = {}) {
+  function appendUserMessage(text, at = new Date().toISOString(), files = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff, reaction = null, autoSkill = null, importedShare = false } = {}) {
+    for (const waiting of transcriptEl.querySelectorAll('.turn.is-waiting-question')) {
+      waiting.classList.remove('is-waiting-question');
+      waiting.classList.add('is-done');
+    }
     const existing = clientTurnId && [...transcriptEl.querySelectorAll('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId);
     if (existing) {
       if (reaction) setPromptReaction(existing, reaction);
@@ -12632,10 +12843,11 @@
     const bubble = document.createElement('div');
     bubble.className = 'msg msg-user';
     bubble.dataset.raw = text; // right-click "Copy message" copies exactly what was sent
-    const { skills, quotes, body: messageBody } = extractLeadingQuotes(text, { attachmentsOnly: true });
+    const { skills, quotes, body: messageBody } = importedShare ? { skills: [], quotes: [], body: text } : extractLeadingQuotes(text, { attachmentsOnly: true });
     const body = document.createElement('div');
     body.className = 'msg-user-text';
-    body.appendChild(buildMessageBody(messageBody));
+    if (importedShare) { body.classList.add('shared-plain-text'); body.textContent = messageBody; }
+    else body.appendChild(buildMessageBody(messageBody));
     const quoteCards = quotes.map(quote => {
       const wrapper = document.createElement('div');
       const lines = quote.text.split('\n');
@@ -12666,12 +12878,14 @@
           if (mediaKind === 'image' && filePath) hydrateQuoteThumbnail(thumb, filePath, metaEl, 'Image');
           if (filePath) {
             card.classList.add('is-previewable');
+            card.dataset.ext = parseQuoteFileRef(filePath).ext;
+            card.dataset.label = card.dataset.name;
             card.addEventListener('click', (event) => {
               if (event.target.closest('button.quote-card-eyebrow')) return;
-              if (window.getSelection?.()?.toString()) return;
+              if (event.detail && window.getSelection?.()?.toString()) return;
               event.preventDefault();
               event.stopImmediatePropagation();
-              peek({ type: mediaKind === 'image' ? 'image' : mediaKind === 'video' ? 'video' : 'file', value: filePath }, card);
+              openChatAttachmentGallery(card);
             });
           }
         }
@@ -12766,7 +12980,7 @@
     return true;
   }
 
-  function appendAssistantDelta(textChunk, model, label = null, roleName = null) {
+  function appendAssistantDelta(textChunk, model, label = null, roleName = null, importedShare = false) {
     if (!textChunk) return;
     if (textChunk.trim()) settleTransientMarkers(restoringHistory ? currentTurnEl : null);
     clearEmptyState();
@@ -12794,9 +13008,14 @@
       turnHost().appendChild(currentAssistantBubble);
       turnBubbles.push(currentAssistantBubble);
       floatLiveImageGenGrid(turnHost());
+      floatLiveCadCard(turnHost());
     }
     currentAssistantBubble.dataset.raw += textChunk;
-    if (restoringHistory) renderAssistantBody(currentAssistantBubble);
+    if (importedShare) {
+      const body = currentAssistantBubble.querySelector('.msg-body');
+      body.classList.add('shared-plain-text');
+      body.textContent = currentAssistantBubble.dataset.raw;
+    } else if (restoringHistory) renderAssistantBody(currentAssistantBubble);
     else {
       pendingAssistantBodies.add(currentAssistantBubble);
       if (!assistantRenderFrame) assistantRenderFrame = requestAnimationFrame(() => {
@@ -13376,6 +13595,370 @@
     if (imageGenTick && ![...liveImageGens.values()].some((e) => !e.settled)) { clearInterval(imageGenTick); imageGenTick = null; }
   }
 
+  // ---------- Live 3D / CAD modeling preview while the AI builds or renders ----------
+  const LIVE_CAD_CUBE_SVG = '<svg class="live-cad-cube-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6 13.8 4.8v6.4L8 14.4 2.2 11.2V4.8z"/><path d="M2.2 4.8 8 8l5.8-3.2M8 8v6.4"/></svg>';
+  const LIVE_CAD_CHEVRON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>';
+  const LIVE_CAD_EXPAND_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 2.5h3.7v3.7M6.2 13.5H2.5V9.8M13.5 2.5 9.2 6.8M2.5 13.5l4.3-4.3"/></svg>';
+  const LIVE_CAD_OPEN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5H3.5v9h9v-3M9.5 2.5h4v4M13.5 2.5 7 9"/></svg>';
+  const liveCadSessions = new Map(); // turnEl -> session state
+  let liveCadTick = null;
+
+  function liveCadBadgeLabel(ext, engine) {
+    if (ext) {
+      if (window.cadParsers?.formatLabel) return window.cadParsers.formatLabel(ext);
+      return String(ext).toUpperCase();
+    }
+    if (engine === 'blender') return 'BLEND';
+    if (engine === 'solidcraft') return 'CAD';
+    if (engine === 'build123d') return 'CAD';
+    return '3D';
+  }
+  function ensureLiveCadTimer() {
+    if (liveCadTick) return;
+    liveCadTick = setInterval(() => {
+      let active = 0;
+      for (const entry of liveCadSessions.values()) {
+        if (!entry.card.isConnected) { disposeLiveCadEntry(entry); continue; }
+        if (!entry.busy || entry.settled) continue;
+        active += 1;
+        const sec = Math.max(0, Math.floor((Date.now() - entry.stepStartedAt) / 1000));
+        if (entry.timeEl) entry.timeEl.textContent = sec > 0 ? `${sec}s` : '';
+      }
+      if (!active) { clearInterval(liveCadTick); liveCadTick = null; }
+    }, 1000);
+  }
+  function disposeLiveCadEntry(entry) {
+    if (!entry) return;
+    try { entry.viewport?.dispose?.(); } catch {}
+    entry.viewport = null;
+    if (entry.host && liveCadSessions.get(entry.host) === entry) liveCadSessions.delete(entry.host);
+  }
+  function disposeLiveCadCards() {
+    for (const entry of [...liveCadSessions.values()]) {
+      disposeLiveCadEntry(entry);
+      entry.card?.remove();
+    }
+    liveCadSessions.clear();
+    if (liveCadTick) { clearInterval(liveCadTick); liveCadTick = null; }
+  }
+  function floatLiveCadCard(host) {
+    if (!host) return;
+    const entry = liveCadSessions.get(host);
+    if (!entry || entry.settled || !entry.card.isConnected) return;
+    host.append(entry.card);
+    if (pendingEl.parentElement === host) host.append(pendingEl);
+  }
+  function syncLiveCadHeader(entry) {
+    const activeTab = entry.viewMode === 'render' && entry.render ? 'render' : (entry.model ? '3d' : (entry.render ? 'render' : 'none'));
+    const current = activeTab === 'render' ? entry.render : entry.model;
+    const badgeText = activeTab === 'render' && !entry.model
+      ? (entry.engine === 'blender' ? 'CYCLES' : 'RENDER')
+      : liveCadBadgeLabel(current?.ext || entry.model?.ext || '', entry.engine);
+    entry.badgeEl.textContent = badgeText;
+    const title = current?.name
+      || (entry.engine === 'blender' ? 'Building 3D scene…' : 'Building CAD model…');
+    entry.titleEl.textContent = title;
+    entry.titleEl.title = current?.filePath || title;
+    if (entry.revision > 0) {
+      entry.revEl.hidden = false;
+      entry.revEl.textContent = `v${entry.revision}`;
+    } else {
+      entry.revEl.hidden = true;
+    }
+    const hasBoth = Boolean(entry.model && entry.render);
+    entry.switcherEl.hidden = !hasBoth;
+    if (hasBoth) {
+      entry.tab3dBtn.setAttribute('aria-pressed', String(activeTab === '3d'));
+      entry.tabRenderBtn.setAttribute('aria-pressed', String(activeTab === 'render'));
+    }
+    const targetPath = current?.filePath || entry.model?.filePath || entry.render?.filePath || '';
+    const canExpand = Boolean((activeTab === '3d' && entry.model?.reply) || (activeTab === 'render' && (entry.render?.uri || entry.render?.reply?.uri)));
+    entry.expandBtn.hidden = !canExpand;
+    entry.openBtn.hidden = !targetPath;
+    entry.card.classList.toggle('is-busy', Boolean(entry.busy && !entry.settled));
+    entry.card.classList.toggle('has-content', activeTab !== 'none');
+    entry.card.classList.toggle('is-error', Boolean(entry.error && activeTab === 'none'));
+    entry.pillEl.hidden = !entry.busy || entry.settled;
+    if (entry.busy && !entry.settled) {
+      entry.statusEl.textContent = entry.stepLabel || 'Modeling…';
+    }
+    entry.stageEl.setAttribute('aria-busy', String(Boolean(entry.busy && !entry.settled)));
+    entry.canvasEl.hidden = activeTab !== 'none';
+    entry.viewportWrapEl.hidden = activeTab !== '3d';
+    entry.renderWrapEl.hidden = activeTab !== 'render';
+    if (activeTab === '3d') entry.viewport?.resize?.();
+  }
+  function pulseLiveCadRevision(entry) {
+    entry.revEl.classList.remove('is-updated');
+    void entry.revEl.offsetWidth;
+    entry.revEl.classList.add('is-updated');
+  }
+  function ensureLiveCadCard(host, { engine = 'cad', stepLabel = 'Building CAD model' } = {}) {
+    if (!host) return null;
+    const existing = liveCadSessions.get(host);
+    if (existing && existing.card.isConnected) return existing;
+    clearEmptyState();
+    const card = document.createElement('section');
+    card.className = 'live-cad-card is-busy';
+    card.setAttribute('aria-label', 'Live 3D and CAD preview');
+    card.dataset.engine = engine;
+    card.innerHTML = `
+      <header class="live-cad-head">
+        <div class="live-cad-ident">
+          <span class="live-cad-dot" aria-hidden="true"></span>
+          <span class="cad-format-badge live-cad-badge">${escapeHtml(liveCadBadgeLabel('', engine))}</span>
+          <span class="live-cad-title">Building CAD model…</span>
+          <span class="live-cad-rev" hidden></span>
+        </div>
+        <div class="live-cad-actions">
+          <div class="live-cad-switch" role="group" aria-label="Preview mode" hidden>
+            <button type="button" class="live-cad-switch-btn" data-mode="3d" aria-pressed="true">3D</button>
+            <button type="button" class="live-cad-switch-btn" data-mode="render" aria-pressed="false">Render</button>
+          </div>
+          <button type="button" class="live-cad-icon-btn" data-action="expand" title="Expand preview" aria-label="Expand preview" hidden>${LIVE_CAD_EXPAND_SVG}</button>
+          <button type="button" class="live-cad-icon-btn" data-action="open" title="Open in VS Code" aria-label="Open file in VS Code" hidden>${LIVE_CAD_OPEN_SVG}</button>
+          <button type="button" class="live-cad-icon-btn live-cad-collapse" data-action="collapse" title="Collapse live preview" aria-label="Collapse live preview" aria-expanded="true">${LIVE_CAD_CHEVRON_SVG}</button>
+        </div>
+      </header>
+      <div class="live-cad-stage" aria-busy="true">
+        <div class="live-cad-canvas" aria-hidden="true">
+          <div class="live-cad-bloom"></div>
+          <div class="live-cad-dots-wrap"><div class="live-cad-dots"></div></div>
+          <div class="live-cad-wire-emblem">
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M32 7 54 19.5v25L32 57 10 44.5v-25z"/>
+              <path d="M10 19.5 32 32l22-12.5M32 32v25"/>
+              <path class="live-cad-wire-inner" d="M32 19 43 25.5v13L32 45 21 38.5v-13z" stroke-dasharray="3 3"/>
+            </svg>
+          </div>
+        </div>
+        <div class="live-cad-viewport-wrap" hidden></div>
+        <div class="live-cad-render-wrap" hidden>
+          <button type="button" class="live-cad-render-btn" aria-label="Inspect rendered preview">
+            <img class="live-cad-render-img" alt="Live 3D render preview" draggable="false">
+          </button>
+        </div>
+        <span class="live-cad-pill" role="status" aria-live="polite">
+          ${LIVE_CAD_CUBE_SVG}
+          <span class="live-cad-status">${escapeHtml(stepLabel || 'Modeling…')}</span>
+          <span class="live-cad-time"></span>
+        </span>
+      </div>`;
+
+    const before = pendingEl.parentElement === host ? pendingEl : null;
+    if (before) host.insertBefore(card, before);
+    else host.append(card);
+
+    const entry = {
+      host,
+      card,
+      engine,
+      stepLabel,
+      busy: true,
+      settled: false,
+      error: false,
+      revision: 0,
+      loadSeq: 0,
+      stepStartedAt: Date.now(),
+      viewMode: '3d', // '3d' | 'render'
+      userLockedMode: false,
+      model: null, // { filePath, name, ext, size, mtimeMs, reply }
+      render: null, // { filePath, name, ext, uri, reply }
+      viewport: null,
+      badgeEl: card.querySelector('.live-cad-badge'),
+      titleEl: card.querySelector('.live-cad-title'),
+      revEl: card.querySelector('.live-cad-rev'),
+      switcherEl: card.querySelector('.live-cad-switch'),
+      tab3dBtn: card.querySelector('[data-mode="3d"]'),
+      tabRenderBtn: card.querySelector('[data-mode="render"]'),
+      expandBtn: card.querySelector('[data-action="expand"]'),
+      openBtn: card.querySelector('[data-action="open"]'),
+      collapseBtn: card.querySelector('[data-action="collapse"]'),
+      stageEl: card.querySelector('.live-cad-stage'),
+      canvasEl: card.querySelector('.live-cad-canvas'),
+      viewportWrapEl: card.querySelector('.live-cad-viewport-wrap'),
+      renderWrapEl: card.querySelector('.live-cad-render-wrap'),
+      renderBtnEl: card.querySelector('.live-cad-render-btn'),
+      renderImgEl: card.querySelector('.live-cad-render-img'),
+      pillEl: card.querySelector('.live-cad-pill'),
+      statusEl: card.querySelector('.live-cad-status'),
+      timeEl: card.querySelector('.live-cad-time'),
+    };
+
+    entry.tab3dBtn.addEventListener('click', () => {
+      entry.viewMode = '3d';
+      entry.userLockedMode = true;
+      syncLiveCadHeader(entry);
+    });
+    entry.tabRenderBtn.addEventListener('click', () => {
+      entry.viewMode = 'render';
+      entry.userLockedMode = true;
+      syncLiveCadHeader(entry);
+    });
+    entry.collapseBtn.addEventListener('click', () => {
+      const collapsed = card.classList.toggle('is-collapsed');
+      entry.stageEl.hidden = collapsed;
+      entry.collapseBtn.setAttribute('aria-expanded', String(!collapsed));
+      entry.collapseBtn.title = collapsed ? 'Expand live preview' : 'Collapse live preview';
+      if (!collapsed && entry.viewMode === '3d') entry.viewport?.resize?.();
+    });
+    entry.openBtn.addEventListener('click', () => {
+      const target = (entry.viewMode === 'render' ? entry.render?.filePath : entry.model?.filePath) || entry.model?.filePath || entry.render?.filePath;
+      if (target) vscode.postMessage({ type: 'openFile', path: target });
+    });
+    entry.expandBtn.addEventListener('click', () => {
+      if (entry.viewMode === 'render' && entry.render) {
+        const uri = entry.render.uri || entry.render.reply?.uri;
+        if (uri) openImageLightbox(uri, entry.render.name || 'Live render', entry.render.filePath || '');
+        return;
+      }
+      if (entry.model?.reply) {
+        const proxy = document.createElement('div');
+        proxy.dataset.path = entry.model.filePath;
+        proxy.dataset.ext = entry.model.ext;
+        proxy.dataset.label = entry.model.name;
+        proxy.dataset.mediaKind = 'cad';
+        openChatAttachmentGallery(proxy, entry.model.reply);
+      }
+    });
+    entry.renderBtnEl.addEventListener('click', () => {
+      const uri = entry.render?.uri || entry.render?.reply?.uri;
+      if (uri) openImageLightbox(uri, entry.render?.name || 'Live render', entry.render?.filePath || '');
+    });
+
+    liveCadSessions.set(host, entry);
+    syncLiveCadHeader(entry);
+    ensureLiveCadTimer();
+    scrollTranscriptToEnd();
+    return entry;
+  }
+  function handleLiveCadProgress(message) {
+    if (restoringHistory || isCompacting) return;
+    if (message.chatId && currentChatId && message.chatId !== currentChatId) return;
+    const host = turnHost();
+    if (!host) return;
+    if (message.active) {
+      const entry = ensureLiveCadCard(host, { engine: message.engine || 'cad', stepLabel: message.stepLabel || 'Modeling…' });
+      if (!entry) return;
+      if (message.engine) { entry.engine = message.engine; entry.card.dataset.engine = message.engine; }
+      entry.stepLabel = message.stepLabel || entry.stepLabel || 'Modeling…';
+      entry.busy = true;
+      entry.settled = false;
+      entry.error = false;
+      entry.stepStartedAt = Date.now();
+      entry.timeEl.textContent = '';
+      syncLiveCadHeader(entry);
+      ensureLiveCadTimer();
+      return;
+    }
+    const entry = liveCadSessions.get(host);
+    if (!entry) return;
+    entry.busy = false;
+    if (message.settled) {
+      entry.settled = true;
+      if (!entry.model && !entry.render && (!entry.error || message.interrupted)) {
+        disposeLiveCadEntry(entry);
+        entry.card.remove();
+        return;
+      }
+    } else if (message.error && !entry.model && !entry.render) {
+      entry.error = true;
+      entry.stepLabel = 'Build failed';
+    }
+    syncLiveCadHeader(entry);
+  }
+  async function mountLiveCadModel(entry, update) {
+    if (!window.cadViewer?.createViewport || !update.filePath) return;
+    const seq = ++entry.loadSeq;
+    const prevCamera = entry.viewport && entry.model?.filePath === update.filePath
+      ? entry.viewport.getCamera?.()
+      : null;
+    const reply = await loadPreview(update.filePath, { fresh: true });
+    if (!entry.card.isConnected || seq !== entry.loadSeq) return;
+    if (!reply || reply.error || !reply.uri) return;
+
+    const ext = update.ext || reply.convertedFormat || '';
+    const name = update.name || reply.name || baseName(update.filePath) || 'Model';
+    const filePath = reply.path || update.filePath;
+    const nextViewport = window.cadViewer.createViewport({
+      uri: reply.uri,
+      name,
+      filePath,
+      formatOverride: reply.convertedFormat || ext,
+      size: reply.size || update.size,
+      compact: true,
+      initialCamera: prevCamera,
+      onMarkup: window.attachmentMarkup ? (snap) => openCadMarkup({ path: filePath, name, snap, source: 'chat' }) : null,
+      onAttachView: (snap) => attachCadView({ path: filePath, name, snap, source: 'chat' }),
+      onAnswerSelection: (cad) => answerCadSelection({ path: filePath, name, cad }),
+      onBlenderRender: (opts) => requestBlenderRender({ ...opts, path: filePath, name }),
+    });
+    const prevViewport = entry.viewport;
+    entry.viewportWrapEl.replaceChildren(nextViewport.element);
+    entry.viewport = nextViewport;
+    try { prevViewport?.dispose?.(); } catch {}
+    entry.model = { filePath, name, ext, size: reply.size || update.size, mtimeMs: update.mtimeMs, reply };
+    if (!entry.userLockedMode || !entry.render) entry.viewMode = '3d';
+    syncLiveCadHeader(entry);
+    pulseLiveCadRevision(entry);
+    scrollTranscriptToEnd();
+  }
+  async function mountLiveCadRender(entry, update) {
+    let uri = update.imageDataUri || '';
+    let reply = null;
+    if (!uri && update.filePath) {
+      const seq = ++entry.loadSeq;
+      reply = await loadPreview(update.filePath, { fresh: true });
+      if (!entry.card.isConnected || seq !== entry.loadSeq) return;
+      if (!reply || reply.error || !reply.uri) return;
+      uri = reply.uri;
+    }
+    if (!uri || !entry.card.isConnected) return;
+    entry.renderImgEl.classList.remove('is-revealing');
+    void entry.renderImgEl.offsetWidth;
+    entry.renderImgEl.src = uri;
+    entry.renderImgEl.alt = update.name || 'Live 3D render preview';
+    entry.renderImgEl.classList.add('is-revealing');
+    entry.render = { filePath: update.filePath || '', name: update.name || 'Render', ext: update.ext || 'png', uri, reply };
+    if (!entry.userLockedMode || !entry.model) entry.viewMode = 'render';
+    syncLiveCadHeader(entry);
+    pulseLiveCadRevision(entry);
+    scrollTranscriptToEnd();
+  }
+  function handleLiveCadUpdate(update) {
+    if (restoringHistory || isCompacting) return;
+    if (update.chatId && currentChatId && update.chatId !== currentChatId) return;
+    const host = turnHost();
+    if (!host) return;
+    const entry = ensureLiveCadCard(host, { engine: update.engine || 'cad', stepLabel: update.stepLabel || 'Updated model' });
+    if (!entry) return;
+    if (update.engine) { entry.engine = update.engine; entry.card.dataset.engine = update.engine; }
+    entry.revision = Number(update.revision) || (entry.revision + 1);
+    entry.stepLabel = update.stepLabel || entry.stepLabel;
+    entry.busy = false;
+    entry.error = false;
+    if (update.kind === 'image') void mountLiveCadRender(entry, update);
+    else void mountLiveCadModel(entry, update);
+  }
+  function settleLiveCadCards(interrupted = false) {
+    for (const [host, entry] of [...liveCadSessions]) {
+      if (!entry.card.isConnected) { disposeLiveCadEntry(entry); continue; }
+      entry.busy = false;
+      entry.settled = true;
+      if (!entry.model && !entry.render && (!entry.error || interrupted)) {
+        disposeLiveCadEntry(entry);
+        entry.card.remove();
+        continue;
+      }
+      syncLiveCadHeader(entry);
+      liveCadSessions.delete(host);
+    }
+    if (liveCadTick && ![...liveCadSessions.values()].some((e) => e.busy && !e.settled)) {
+      clearInterval(liveCadTick);
+      liveCadTick = null;
+    }
+  }
+
   function hydrateChatImages(bubble) {
     if (!bubble?.isConnected) return;
     const body = bubble.querySelector('.msg-body');
@@ -13561,6 +14144,7 @@
   function cadPreviewHooks({ path: filePath, name, source = 'chat', close } = {}) {
     return {
       ...(filePath && { onSaveReview: (review, revision) => savePreviewReview(filePath, revision, review) }),
+      ...(filePath && { onBlenderRender: (opts) => requestBlenderRender({ ...opts, path: opts?.path || filePath }) }),
       onAnswerSelection: (cad) => {
         close?.({ restoreFocus: false });
         answerCadSelection({ path: filePath, name, cad });
@@ -13591,6 +14175,7 @@
       onMarkupCad: (opts) => openCadMarkup(opts),
       onAttachCad: (opts) => attachCadView(opts),
       onAnswerCad: (opts) => answerCadSelection(opts),
+      onBlenderRender: (opts) => requestBlenderRender(opts),
       onTranscode: (filePath) => loadPreview(filePath, { transcodeAudio: true }),
     };
   }
@@ -13948,9 +14533,9 @@
     return block;
   }
 
-  const TOOL_STEP = '.tool-card:not(.tool-todo), .approval-card, .question-card';
+  const TOOL_STEP = '.tool-card:not(.tool-todo), .approval-card';
   const CHECKPOINT = '.thought-fold, .tool-todo';
-  const STEP = '.tool-card, .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card, .question-card';
+  const STEP = '.tool-card, .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
   function effectiveDetailLevel() { return Number(document.body.dataset.detailLevel) || currentDetailLevel; }
   function stepCountOf(el) {
     return el.matches('.work-summary.is-thought-steps, .work-summary.is-prior-steps')
@@ -13982,7 +14567,7 @@
       unwrapPriorThoughtFolds(root);
       return;
     }
-    const PRIOR_STEP = '.tool-card:not(.tool-todo), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card, .question-card';
+    const PRIOR_STEP = '.tool-card:not(.tool-todo), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
     const hosts = root === transcriptEl ? [...transcriptEl.querySelectorAll('.turn'), transcriptEl] : [root];
     const waiting = new Set(pendingCards.values());
     for (const host of hosts) {
@@ -14137,7 +14722,15 @@
   function collapseTurn(anchor, ms) {
     if (!anchor?.isConnected) return;
     const turn = anchor.closest('.turn');
+    if (turn?.querySelector('.question-card[data-deferred="true"]:not(.resolved)')) {
+      turn.classList.add('is-waiting-question');
+      turn.dataset.agent ||= turn.querySelector('.msg-role')?.dataset.agent || '';
+      foldSteps(anchor.parentElement);
+      openTodo = null;
+      return;
+    }
     if (turn) {
+      turn.classList.remove('is-waiting-question');
       turn.classList.add('is-done');
       turn.dataset.agent ||= turn.querySelector('.msg-role')?.dataset.agent || '';
       if (turn === currentTurnEl) currentTurnEl = null;
@@ -14309,15 +14902,17 @@
   function loadPreview(file, opts = false) {
     const officeLayout = typeof opts === 'object' ? Boolean(opts?.officeLayout) : Boolean(opts);
     const transcodeAudio = typeof opts === 'object' ? Boolean(opts?.transcodeAudio) : false;
+    const fresh = typeof opts === 'object' ? Boolean(opts?.fresh) : false;
     const fallbackPaths = typeof opts === 'object' && Array.isArray(opts?.fallbackPaths) ? opts.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
-    if (!officeLayout && !transcodeAudio && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
+    if (!officeLayout && !transcodeAudio && !fresh && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
     return new Promise((resolve) => {
       const chatId = currentChatId;
       const requestId = `peek-${++previewSeq}`;
       const onImageSize = opts?.onImageSize;
       // A video the editor cannot play is converted on the host first (WebM/MKV re-encode): give it time.
       const isVideo = /\.(?:webm|mkv|avi|wmv|flv|mov|mp4|m4v|ogv|3gp)$/i.test(String(file));
-      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : isVideo ? 300000 : 15000);
+      const isBlend = /\.blend$/i.test(String(file));
+      const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : isVideo ? 300000 : isBlend ? 65000 : 15000);
       previewWaiting.set(requestId, {
         onImageSize,
         finish(reply) {
@@ -14330,6 +14925,32 @@
         },
       });
       vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
+    });
+  }
+  const blenderRenderWaiting = new Map();
+  let blenderRenderSeq = 0;
+  function requestBlenderRender({ path: filePath, style, quality, aspect, camera, signal } = {}) {
+    if (!filePath) return Promise.resolve({ error: 'No 3D file path available for Blender render.' });
+    const requestId = `br-${++blenderRenderSeq}`;
+    return new Promise((resolve) => {
+      if (signal?.aborted) { resolve({ cancelled: true }); return; }
+      const cleanup = () => {
+        clearTimeout(timer);
+        blenderRenderWaiting.delete(requestId);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      };
+      const finish = (reply) => { cleanup(); resolve(reply); };
+      const onAbort = () => {
+        vscode.postMessage({ type: 'cancelBlenderRender', requestId });
+        finish({ cancelled: true });
+      };
+      const timer = setTimeout(() => {
+        vscode.postMessage({ type: 'cancelBlenderRender', requestId });
+        finish({ error: 'Blender render timed out.' });
+      }, 190000);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      blenderRenderWaiting.set(requestId, { finish });
+      vscode.postMessage({ type: 'blenderRender', requestId, path: filePath, style, quality, aspect, camera });
     });
   }
   // Composer attachments point at the original file; a clip the editor cannot decode gets the host's playable copy.
@@ -15245,6 +15866,7 @@
     chevron.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>';
     summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), trail, chevron);
     details.appendChild(summary);
+    if (kind === 'task' && decorateTaskCard(details, command, [typeof error === 'string' ? error : '', output?.text || ''].join('\n'))) details.classList.remove('is-error');
 
     const body = document.createElement('div');
     body.className = 'tool-body';
@@ -15549,6 +16171,23 @@
     if (data.submit === true) sendPrompt();
   });
 
+  // A ManageTask card reads as what it does ("Stop task"), names the command it means with its id dimmed after it, and shows the
+  // task's state on the right. A stop that came after the task had ended is not an error.
+  function decorateTaskCard(card, command, output) {
+    const call = window.toolFormat?.taskCall?.(command, output);
+    if (!call || !card.classList.contains('tool-task')) return false;
+    card.querySelector('.tool-name').textContent = call.title;
+    if (call.stop) card.querySelector('.tool-icon').innerHTML = TOOL_ICONS.stop;
+    const label = card.querySelector('.tool-label');
+    const parts = [];
+    if (call.label) parts.push(Object.assign(document.createElement('span'), { className: 'tool-task-what', textContent: call.label }));
+    if (call.id) parts.push(Object.assign(document.createElement('span'), { className: 'tool-task-id', textContent: call.id }));
+    if (parts.length) label.replaceChildren(...parts);
+    const meta = card.querySelector('.tool-meta');
+    if (meta) { meta.textContent = call.state; if (call.tone) meta.dataset.tone = call.tone; else delete meta.dataset.tone; }
+    return call.benign;
+  }
+
   function finishToolCard(card, { name, command, output, error, durationMs, images }) {
     if (!card) return;
     const startedAt = Number(card.dataset.startedAt);
@@ -15559,10 +16198,12 @@
     card.dataset.durationMs = String(Math.round(elapsed));
     card.classList.remove('is-running');
     if (pendingEl.isConnected) renderPendingClock();
-    card.classList.toggle('is-error', Boolean(error));
     const body = card.querySelector('.tool-body');
     const info = toolInfo.get(card);
     output ||= info?.progressOutput;
+    const taskOutput = [typeof error === 'string' ? error : '', typeof output === 'string' ? output : ''].join('\n');
+    const benign = info?.kind === 'task' && decorateTaskCard(card, info.command, taskOutput);
+    card.classList.toggle('is-error', Boolean(error) && !benign);
     if (info?.kind === 'web' && name) {
       info.name = name;
       card.querySelector('.tool-name').textContent = toolDisplayName(name, info.kind);
@@ -15772,13 +16413,78 @@
 
   const AGENT_TITLES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
   const pendingCards = new Map(); // actionId -> card, for expiry
-  function settleCard(card, text, tone) {
+  const stripRecommendedTag = (value) => String(value || '')
+    .split(',')
+    .map((part) => part.replace(/^\s*\(Recommended\)\s*/i, '').replace(/\s*\(Recommended\)\s*$/i, '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const cleanQuestionSummaryText = (text, answersMap = null) => {
+    if (answersMap && typeof answersMap === 'object') {
+      const vals = Object.values(answersMap).map(stripRecommendedTag).filter(Boolean);
+      if (vals.length) return vals.join(' \u00b7 ');
+    }
+    return String(text || '')
+      .split(' \u00b7 ')
+      .map(stripRecommendedTag)
+      .filter(Boolean)
+      .join(' \u00b7 ') || String(text || '');
+  };
+  function renderResolvedQuestionBody(card, text, tone, answersMap = null) {
+    const body = card.querySelector('.question-body');
+    const questions = Array.isArray(card._questions) ? card._questions : [];
+    if (!body || !questions.length) return;
+    let list = body.querySelector('.question-resolved-list');
+    if (!list) {
+      list = document.createElement('div');
+      list.className = 'question-resolved-list';
+      body.appendChild(list);
+    }
+    list.innerHTML = '';
+    const fallbackParts = String(text || '').split(' \u00b7 ');
+    questions.forEach((q, idx) => {
+      const item = document.createElement('div');
+      item.className = 'question-resolved-item';
+      if (q.header) {
+        const chip = document.createElement('span');
+        chip.className = 'question-chip';
+        chip.textContent = q.header;
+        item.appendChild(chip);
+      }
+      const qEl = document.createElement('div');
+      qEl.className = 'question-resolved-q';
+      qEl.appendChild(buildMessageBody(q.question || ''));
+      item.appendChild(qEl);
+      const rawAnswer = (answersMap && typeof answersMap === 'object' && Object.hasOwn(answersMap, q.question))
+        ? answersMap[q.question]
+        : (tone === 'denied' ? (text || 'Skipped') : (fallbackParts[idx] ?? (questions.length === 1 ? text : '')));
+      const cleanAnswer = stripRecommendedTag(rawAnswer) || String(rawAnswer || '').trim() || (tone === 'denied' ? 'Skipped' : '');
+      if (cleanAnswer) {
+        const aEl = document.createElement('div');
+        aEl.className = 'question-resolved-a';
+        const mark = document.createElement('span');
+        mark.className = 'question-resolved-mark';
+        mark.setAttribute('aria-hidden', 'true');
+        mark.innerHTML = tone === 'denied'
+          ? '<svg viewBox="0 0 12 12" fill="none"><path d="M3 6h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
+          : '<svg viewBox="0 0 12 12" fill="none"><path d="m2.5 6.3 2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const ansText = document.createElement('span');
+        ansText.className = 'question-resolved-text';
+        ansText.textContent = cleanAnswer;
+        aEl.append(mark, ansText);
+        item.appendChild(aEl);
+      }
+      list.appendChild(item);
+    });
+  }
+  function settleCard(card, text, tone, answersMap = null) {
     card.classList.add('resolved', `is-${tone}`);
     card.querySelectorAll('button, input').forEach((el) => { el.disabled = true; });
     if (card.matches('.question-card')) {
-      // Folds to one row: the question's tag and the answer; click it to see everything again.
+      // Folds to one row: the question's tag and the answer; click it to see the Q&A cleanly inside the Question tool.
+      const summaryText = cleanQuestionSummaryText(text, answersMap);
       card.querySelector('.question-title').textContent = card.dataset.label;
-      card.querySelector('.question-answer').textContent = text;
+      card.querySelector('.question-answer').textContent = summaryText;
+      renderResolvedQuestionBody(card, text, tone, answersMap);
       card.open = false;
       return;
     }
@@ -15789,6 +16495,68 @@
       card.appendChild(status);
     }
     status.textContent = text;
+  }
+  function parseLegacyQuestionAnswers(questions, userText) {
+    const raw = String(userText || '').trim();
+    if (!raw || !Array.isArray(questions) || !questions.length) return null;
+    if (questions.length === 1) {
+      const q = String(questions[0]?.question || '');
+      if (q && raw.startsWith(`${q}\n`)) {
+        return { [q]: raw.slice(q.length + 1).trim() };
+      }
+      return null;
+    }
+    const answers = {};
+    let cursor = 0;
+    for (let i = 0; i < questions.length; i++) {
+      const q = String(questions[i]?.question || '');
+      const prefix = `${q}\n`;
+      const pos = raw.indexOf(prefix, cursor);
+      if (pos < 0 || (i === 0 && pos !== 0)) return null;
+      const ansStart = pos + prefix.length;
+      const nextQ = questions[i + 1]?.question ? `\n\n${questions[i + 1].question}\n` : null;
+      const ansEnd = nextQ ? raw.indexOf(nextQ, ansStart) : raw.length;
+      if (ansEnd < 0) return null;
+      answers[q] = raw.slice(ansStart, ansEnd).trim();
+      cursor = ansEnd;
+    }
+    return answers;
+  }
+  function matchLegacyQuestionAnswer(messages, index) {
+    const msg = messages[index];
+    if (!msg || msg.role !== 'user' || !msg.text) return null;
+    for (let i = index - 1; i >= 0; i--) {
+      const prev = messages[i];
+      if (prev.role === 'user') break;
+      const ev = prev.role === 'tool' ? prev.event : null;
+      if (ev?.type === 'question_required' && ev.deferred && ev.settled?.tone === 'allowed') {
+        const parsed = parseLegacyQuestionAnswers(ev.questions, msg.text);
+        if (parsed) return { actionId: ev.actionId, answers: parsed };
+      }
+    }
+    return null;
+  }
+  function continueTurnForQuestionAnswer(actionId, { contextHandoff = null, answers = null } = {}) {
+    nextUserIndex++; // keep user-message revert indices aligned with chat.messages
+    const card = actionId
+      ? [...transcriptEl.querySelectorAll('.question-card')].find((el) => el.dataset.actionId === actionId)
+      : null;
+    const turn = card?.closest('.turn') || (currentTurnEl?.isConnected ? currentTurnEl : [...transcriptEl.children].findLast((el) => el.classList.contains('turn')));
+    if (card && answers) {
+      renderResolvedQuestionBody(card, card.querySelector('.question-answer')?.textContent || '', 'allowed', answers);
+      card.querySelector('.question-answer').textContent = cleanQuestionSummaryText('', answers);
+    }
+    if (!turn) return false;
+    turn.classList.remove('is-done', 'is-waiting-question');
+    // Remove any premature "Worked for ..." summary from before the question was answered.
+    for (const summary of turn.querySelectorAll(':scope > .work-summary:not(.is-thought-steps):not(.is-prior-steps)')) {
+      if (!summary.querySelector('.work-steps') && /^Worked for /i.test(summary.textContent?.trim() || '')) summary.remove();
+    }
+    currentTurnEl = turn;
+    turnAnchor = turn.querySelector(':scope > .msg-group-user') || turnAnchor;
+    currentAssistantBubble = null;
+    if (contextHandoff) insertContextHandoff(turn, contextHandoff);
+    return true;
   }
 
   // Permission request: what, exactly, the agent wants to do, with the
@@ -15863,7 +16631,7 @@
 
   // AskUserQuestion: one block per question, options as tappable pills
   // (radio or multi-select), plus a free "Other" answer.
-  function appendQuestionCard({ agent, actionId, questions, deferred = false, modelId, settled: storedSettlement }) {
+  function appendQuestionCard({ agent, actionId, questions, deferred = false, modelId, settled: storedSettlement, answers: storedAnswers = null }) {
     clearEmptyState();
     // A <details> like the tool steps: open while it waits, one summary row once answered, click to read it again.
     const card = document.createElement('details');
@@ -15872,6 +16640,7 @@
     card.dataset.actionId = actionId;
     card.dataset.deferred = String(deferred);
     card.dataset.label = questions[0]?.header || 'Question';
+    card._questions = questions;
     const answers = new Map();
     const submit = document.createElement('button');
     submit.type = 'button';
@@ -15990,7 +16759,7 @@
         vscode.postMessage({ type: 'questionResponse', actionId, answers: payload, settled });
         pendingCards.delete(actionId);
       }
-      settleCard(card, settled.text, settled.tone);
+      settleCard(card, settled.text, settled.tone, payload);
       promptInput.focus();
     });
     skip.addEventListener('click', () => {
@@ -16003,10 +16772,17 @@
         pendingCards.delete(actionId);
       }
       settleCard(card, 'Skipped', 'denied');
+      if (deferred) {
+        const turn = card.closest('.turn');
+        if (turn?.classList.contains('is-waiting-question')) {
+          turn.classList.remove('is-waiting-question');
+          collapseTurn(turn.querySelector(':scope > .msg-group-user') || card, turnStartedAt ? Date.now() - turnStartedAt : null);
+        }
+      }
     });
     refresh();
     turnHost().appendChild(card);
-    if (storedSettlement) settleCard(card, storedSettlement.text, storedSettlement.tone);
+    if (storedSettlement) settleCard(card, storedSettlement.text, storedSettlement.tone, storedAnswers);
     else pendingCards.set(actionId, card);
     scrollTranscriptToEnd();
   }
@@ -16248,6 +17024,7 @@
     toolCards.clear(); pendingCards.clear(); openToolCard = null;
     for (const key of [...liveImageGens.keys()]) removeImageGen(key);
     if (imageGenTick) { clearInterval(imageGenTick); imageGenTick = null; }
+    disposeLiveCadCards();
     currentTurnEl = null;
     const { anchor, flush } = renderStoredMessages(messages, running, chat.historyUserStart || 0, chat.historyStart || 0);
     const latest = messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact);
@@ -16270,7 +17047,7 @@
       flush();
       turnAnchor = null;
       const lastMessage = messages.findLast((message) => message.role === 'user' || message.role === 'assistant');
-      if (lastMessage?.role === 'assistant' && isLimitNotice(lastMessage.text) && (limitActive(lastMessage.text, lastMessage.at) ?? !hasHeadroom(lastMessage.agent))) {
+      if (lastMessage?.role === 'assistant' && !lastMessage.importedShare && isLimitNotice(lastMessage.text) && (limitActive(lastMessage.text, lastMessage.at) ?? !hasHeadroom(lastMessage.agent))) {
         turnRoutedAgent = lastMessage.agent || null;
         offerContinueAtReset([...transcriptEl.querySelectorAll('.msg-assistant')].pop());
       }
@@ -16340,6 +17117,14 @@
     restoringHistory = true;
     messages.forEach((message, index) => {
       if (message.role === 'user') {
+        const qaMatch = message.importedShare ? null : message.questionAnswer
+          ? { actionId: message.questionAnswer, answers: null }
+          : matchLegacyQuestionAnswer(messages, index);
+        if (qaMatch && currentTurnEl?.isConnected && continueTurnForQuestionAnswer(qaMatch.actionId, { contextHandoff: message.contextHandoff, answers: qaMatch.answers })) {
+          hiddenCompactTurn = false;
+          endedAt = null;
+          return;
+        }
         flush();
         hiddenCompactTurn = Boolean(message.compact);
         if (hiddenCompactTurn) {
@@ -16351,7 +17136,7 @@
           if (active) { currentTurnEl = null; currentAssistantBubble = null; }
           return;
         }
-        appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, reaction: message.reaction, autoSkill: message.autoSkill });
+        appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare });
         anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
       }
       else if (hiddenCompactTurn) return;
@@ -16372,7 +17157,7 @@
           placed.add(next);
           from = messages[next].offset;
         }
-        appendAssistantDelta(text.slice(from), message.agent, message.modelLabel, message.roleName);
+        appendAssistantDelta(text.slice(from), message.agent, message.modelLabel, message.roleName, message.importedShare);
         if (isLiveTurn) return;
         if (message.interrupted) appendInterruptedPill(message.interruptionReason);
         endAssistantTurn(message.at || null);
@@ -16652,6 +17437,8 @@
   filterBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></svg><span>Filter</span><b class="history-filter-badge" hidden></b>';
   const FOLDER_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/></svg>';
   const FOLDER_PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/><path d="M8 7.1v3.4M6.3 8.8h3.4"/></svg>';
+  const IMPORT_SHARE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7m0 0-2.5-2.5M8 9.5l2.5-2.5M3 10.5v1.8A1.2 1.2 0 0 0 4.2 13.5h7.6a1.2 1.2 0 0 0 1.2-1.2v-1.8"/></svg>';
+  const SHARE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9.5v-7m0 0L5.5 5M8 2.5 10.5 5M3 10.5v1.8A1.2 1.2 0 0 0 4.2 13.5h7.6a1.2 1.2 0 0 0 1.2-1.2v-1.8"/></svg>';
   const CHEVRON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
   const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
   const RESTORE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5"/><path d="M6 4 3.5 6.5 6 9"/></svg>';
@@ -16679,7 +17466,14 @@
   folderCreator.className = 'history-folder-creator';
   folderCreator.id = 'historyFolderCreator';
   folderCreator.hidden = true;
-  historyTools.append(historySearch, filterBtn, newFolderBtn, trashBtn);
+  const openShareBtn = document.createElement('button');
+  openShareBtn.type = 'button';
+  openShareBtn.className = 'history-open-share-btn';
+  openShareBtn.title = 'Open shared chat';
+  openShareBtn.setAttribute('aria-label', openShareBtn.title);
+  openShareBtn.innerHTML = IMPORT_SHARE_SVG;
+  openShareBtn.addEventListener('click', () => sendChatShare('import'));
+  historyTools.append(historySearch, filterBtn, newFolderBtn, openShareBtn, trashBtn);
   historyModal.body.before(historyTools, filterPanel, folderCreator);
   let historySessions = [];
   let historyDeletedSessions = [];
@@ -17087,6 +17881,7 @@
     const working = all.filter((session) => session.state).length;
     historyBtn.title = working ? `${working} chat${working === 1 ? '' : 's'} running` : 'Manage chats';
     filterBtn.hidden = historyViewTrash;
+    openShareBtn.hidden = historyViewTrash;
     newFolderBtn.hidden = !chatFoldersEnabled || historyViewTrash;
     if (!chatFoldersEnabled) { closeFolderCreator(); closeFolderMenu(); editingFolderChatsId = null; }
     if (historyModal.el.hidden || document.hidden || historyModal.body.querySelector('input.title-edit')) return;
@@ -17816,6 +18611,7 @@
         { icon: CHAT_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => editTitle(titleEl, session.title || session.preview || '', (title) => vscode.postMessage({ type: 'renameChat', id: session.id, title })) },
         { icon: CHAT_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
         { icon: CHAT_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => { vscode.postMessage({ type: 'forkChat', id: session.id }); closeModal(historyModal.el); } },
+        { icon: SHARE_SVG, text: 'Share chat…', action: 'shareChat', run: () => sendChatShare('list', { id: session.id }) },
       ];
       if (session.branchCount > 1) {
         entries.push({ icon: CHAT_ICONS.fork, text: `View branches (${session.branchCount})`, action: 'viewBranches', run: () => { closeModal(historyModal.el); openBranchTree(session.id); } });
@@ -18102,6 +18898,12 @@
       case 'filePreview': {
         const pending = previewWaiting.get(message.requestId);
         previewWaiting.delete(message.requestId);
+        pending?.finish(message);
+        break;
+      }
+      case 'blenderRenderResult': {
+        const pending = blenderRenderWaiting.get(message.requestId);
+        blenderRenderWaiting.delete(message.requestId);
         pending?.finish(message);
         break;
       }
@@ -18393,6 +19195,14 @@
         renderLivePreviewCard(message, currentTurnEl);
         break;
       }
+      case 'liveCadProgress': {
+        handleLiveCadProgress(message);
+        break;
+      }
+      case 'liveCadUpdate': {
+        handleLiveCadUpdate(message);
+        break;
+      }
       case 'tool_end': {
         if (isCompacting) break;
         const card = message.toolId ? toolCards.get(message.toolId) : openToolCard;
@@ -18477,7 +19287,7 @@
       // Answered in another window showing this chat: the card settles here exactly as it did there.
       case 'cardSettled': {
         const card = pendingCards.get(message.actionId);
-        if (card) { settleCard(card, message.text, message.tone); pendingCards.delete(message.actionId); }
+        if (card) { settleCard(card, message.text, message.tone, message.answers || null); pendingCards.delete(message.actionId); }
         break;
       }
       case 'binary_missing': {
@@ -18553,6 +19363,7 @@
           if (message.interrupted) appendInterruptedPill(); // interrupted host-side (a voice turn)
           endAssistantTurn(undefined);
           settleLiveImageGens(Boolean(message.interrupted));
+          settleLiveCadCards(Boolean(message.interrupted));
           collapseTurn(turnAnchor, Date.now() - turnStartedAt);
         } else resetThought();
         turnAnchor = null;
@@ -18577,6 +19388,7 @@
         if (!queueModal.el.hidden) closeModal(queueModal.el);
         else { queuePinned = true; renderQueue(); openModal(queueModal); }
         break;
+      case 'chatShare': showChatShare(message); break;
       case 'openHistory': if (toggleModal(historyModal)) vscode.postMessage({ type: 'requestHistory' }); break;
       case 'openBranchTree': openBranchTree(message.chatId || currentChatId); break;
       case 'openSettings':
@@ -18793,6 +19605,9 @@
         break;
       }
       case 'userMessage': {
+        if (message.questionAnswer && continueTurnForQuestionAnswer(message.questionAnswer, { contextHandoff: message.contextHandoff })) {
+          break;
+        }
         if (/^\s*continue\s*[.!]?\s*$/i.test(message.text || '')) {
           continueSentAfterLimit = true;
           transcriptEl.querySelectorAll('.continue-at-reset').forEach(button => button.remove());

@@ -23,6 +23,7 @@
     ['p', 'Copy paragraph'],
   ];
   const MARKUP_IMAGE_EXT = /^(?:png|jpe?g|webp|avif|bmp)$/i;
+  const mediaKindFor = (ext) => (typeof window !== 'undefined' && window.inlineMedia?.kindForExt?.(ext)) || 'file';
 
   function turnSource(el) {
     const turn = el.closest?.('.turn');
@@ -78,6 +79,12 @@
 
     const badge = el.closest('.file-badge');
     if (badge?.dataset.path) {
+      if (inMessage && !selection.trim()) { // answer about the file itself, with its line when the link names one
+        const file = badge.dataset.path;
+        const isDir = badge.dataset.dir === '1';
+        const ext = isDir ? '' : (String(file).split(/[\\/]/).pop().split('.').slice(1).pop() || '').toLowerCase();
+        add({ kind: 'answerPreview', label: 'Answer', path: file, name: String(file).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || file, mediaKind: isDir ? 'file' : mediaKindFor(ext), ext, line: Number(badge.dataset.line) || null });
+      }
       addFileEntries(badge.dataset.path, { line: Number(badge.dataset.line) || null, isDir: badge.dataset.dir === '1' });
     }
 
@@ -102,8 +109,7 @@
       const name = chip.querySelector('.attachment-name')?.textContent || '';
       if (chip._attachment.path && chip.closest('.msg')) {
         const ext = (String(name || chip._attachment.path).split('.').pop() || '').toLowerCase();
-        const mediaKind = (typeof window !== 'undefined' && window.inlineMedia?.kindForExt?.(ext)) || 'file';
-        add({ kind: 'answerPreview', label: 'Answer', path: chip._attachment.path, name, mediaKind, ext });
+        add({ kind: 'answerPreview', label: 'Answer', path: chip._attachment.path, name, mediaKind: mediaKindFor(ext), ext });
       }
       if (chip._attachment.path) {
         add({ kind: 'revealFile', label: revealText, path: chip._attachment.path });
@@ -120,6 +126,11 @@
       const recipient = mail ? href.slice(7).split('?')[0] : '';
       let address = recipient;
       try { address = decodeURIComponent(recipient); } catch { /* copy the original recipient */ }
+      if (inMessage && !selection.trim()) { // answer about the link: its words and where it goes
+        const words = tidy(link.textContent);
+        const target = mail ? address : href;
+        add({ kind: 'answer', label: 'Answer', text: words && words !== target ? `${words} (${target})` : target, source });
+      }
       add({ kind: 'copy', label: mail ? 'Copy email address' : 'Copy link', text: mail ? address : href, noun: mail ? 'email address' : 'link' });
       add({ kind: 'openUrl', label: mail ? 'Compose email' : 'Open link', url: href });
       if (link.textContent.trim() && link.textContent.trim() !== (mail ? address : href)) add({ kind: 'copy', label: 'Copy link text', text: link.textContent, noun: 'link text' });
@@ -199,7 +210,10 @@
 
     if (!out.length) { // tool cards, thoughts, approvals, notices: their visible text
       const card = el.closest('.tool-card, .thought-fold, .approval-card, .question-card, .notice, .toast');
-      if (card) copy('Copy', tidy(card.innerText ?? card.textContent), 'text');
+      const text = card ? tidy(card.innerText ?? card.textContent) : '';
+      // Cards in the chat can be answered like a message; a toast is gone in a moment, so it only copies.
+      if (text && !card.closest('.toast') && card.closest('#transcript, .turn')) add({ kind: 'answer', label: 'Answer', text, source: '' });
+      if (card) copy('Copy', text, 'text');
     }
     return out;
   }

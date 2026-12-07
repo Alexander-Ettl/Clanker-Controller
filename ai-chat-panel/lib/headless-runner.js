@@ -20,6 +20,7 @@ const { modelOption, quotaFor, defaultModel, setModelCatalog, setFavoriteModels,
 const providers = require('./providers');
 const { promptFor, permissionFor, resolveSystemPrompt, appendInstructions } = require('../media/model-prompts.js');
 const { resolveAttachedSkillNotes } = require('./skills-catalog.js');
+const { KnowledgeStore } = require('./knowledge.js');
 const { accessFailure } = require('./provider-access.js');
 const { providerBriefing } = require('./chat-handoff.js');
 const { route, favoriteAgents } = require('./auto-router.js');
@@ -130,6 +131,7 @@ async function runDue({ settings = readSettings(), sessionDir = settings?.sessio
     if ([sessionDir, archive].some(dir => fs.existsSync(path.join(dir, 'snapshot.key')))) recovery = new ChatRecovery(sessionDir, archive);
     const chatStore = new ChatStore(sessionDir, recovery);
     const projects = new ProjectRegistry(sessionDir, recovery);
+    const knowledge = new KnowledgeStore({ file: path.join(sessionDir, 'knowledge.json') });
     await queue.load();
     const enabled = Array.isArray(settings?.enabledAgents) ? new Set(settings.enabledAgents) : null;
     // The editor's model picker (discovered models, which CLIs are on) is what task.modelId refers to.
@@ -169,7 +171,7 @@ async function runDue({ settings = readSettings(), sessionDir = settings?.sessio
       const next = candidates.find(task => (task.model !== 'auto' || autoAgents.length)
         && quotaAvailable(quotas, task, task.model === 'auto' ? autoAgents : enabledList) && (isDue(task, Date.now()) || resetReady(task)));
       if (!next) break; // everything due is waiting for usage; the next timer tick looks again
-      const status = await runTask({ task: next, queue, chatStore, projects, settings, createEngine, notify, signal, log, lock, quotas, autoAgents });
+      const status = await runTask({ task: next, queue, chatStore, projects, knowledge, settings, createEngine, notify, signal, log, lock, quotas, autoAgents });
       if (status === 'ownership-lost') return { skipped: status, ran };
       ran.push({ id: next.id, status });
       if (status === 'busy') break;
@@ -179,7 +181,7 @@ async function runDue({ settings = readSettings(), sessionDir = settings?.sessio
 }
 
 /** @returns {Promise<'done' | 'failed' | 'busy' | 'ownership-lost'>} */
-async function runTask({ task, queue, chatStore, projects, settings, createEngine, notify, signal, log, lock, quotas = {}, autoAgents }) {
+async function runTask({ task, queue, chatStore, projects, knowledge, settings, createEngine, notify, signal, log, lock, quotas = {}, autoAgents }) {
   const existing = task.chatId ? chatStore.load(task.chatId) : null;
   // A chat whose reply is still being written by some process is not ours to touch.
   if (task.chatId && scheduledChatHeld(existing)) return 'busy';
@@ -201,6 +203,7 @@ async function runTask({ task, queue, chatStore, projects, settings, createEngin
   }
   const permissionMode = permissionFor(settings?.modelSettings, option, settings?.permissionMode || 'fullAccess');
   const engine = createEngine({ cwd: workspaceDir, models: settings?.models || {}, permissionMode });
+  engine.knowledgeDirs = knowledge?.dirsFor(projectId) || [];
 
   const reply = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
   const user = { role: 'user', text: task.prompt, at: new Date().toISOString(), agent, ...(task.modelId ? { modelId: task.modelId } : {}), scheduled: true };
@@ -211,8 +214,9 @@ async function runTask({ task, queue, chatStore, projects, settings, createEngin
   chat = chatStore.save(chat);
   // The turn the agent sees: its own session when the chat has one; otherwise the chat so far, so it still knows what "continue" means.
   const systemPrompt = resolveSystemPrompt({ enabled: settings?.systemPromptEnabled !== false, text: settings?.systemPrompt || '' });
-  const skillNotes = resolveAttachedSkillNotes(task.prompt, agent, { workspaceDir: task.workspaceDir || workspaceDir, bundledDir: path.resolve(__dirname, '..', 'skills') });
-  const text = [skillNotes, appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) })].filter(Boolean).join('\n\n');
+  const skillNotes = resolveAttachedSkillNotes(task.prompt, agent, { workspaceDir: task.workspaceDir || workspaceDir, bundledDir: path.resolve(__dirname, '..', 'skills'), teamSkillRoots: knowledge?.skillRootsFor(projectId) });
+  const knowledgeNote = knowledge?.promptNote(projectId, { fresh: !session?.id });
+  const text = [skillNotes, knowledgeNote, appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) })].filter(Boolean).join('\n\n');
   let transcript;
   const transcriptFile = () => transcript ??= chatStore.transcript(chat);
   const compose = from => [providerBriefing(history, agent, from, project.name || workspaceDir, transcriptFile), text].join('\n\n');

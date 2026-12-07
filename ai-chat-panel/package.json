@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -59,6 +59,8 @@
             ]
         },
         "commands": [
+            { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
+            { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
             {
@@ -440,7 +442,7 @@
                 "aiChatPanel.workContextIcons": {
                     "type": "boolean",
                     "default": false,
-                    "markdownDescription": "Show what each Recent chat is working on as a small icon, chosen by Cloudflare's Clef Flash or your local decision model (`aiChatPanel.decisionBackend: \"local\"`). **When using Cloudflare, turn on only if the account connected in Settings > Auto-Routing is on the Workers Free plan.** Clanker cannot check your plan. On Cloudflare it spends at most 1,000 of the 10,000 free Neurons a day and stops at 8,000; in local mode it runs offline with zero Neurons."
+                    "markdownDescription": "Choose what icon each sidebar chat tile shows: `false` (default) shows the agent vendor logo; `true` classifies chats with Cloudflare's Clef Flash or your local decision model (`aiChatPanel.decisionBackend: \"local\"`) and shows the topic symbol instead of the agent logo (never both at once; unclassified chats fall back to the agent logo). **When using Cloudflare, turn on only if the account connected in Settings > Auto-Routing is on the Workers Free plan.** Clanker cannot check your plan. On Cloudflare it spends at most 1,000 of the 10,000 free Neurons a day and stops at 8,000; in local mode it runs offline with zero Neurons."
                 },
                 "aiChatPanel.chatFolders": {
                     "type": "boolean",
@@ -661,7 +663,7 @@
                 },
                 "aiChatPanel.typingAssist": {
                     "type": "object",
-                    "default": { "spelling": false, "prediction": "pills", "model": "off", "fallback": "off", "grammar": false, "grammarLanguage": "auto" },
+                    "default": { "spelling": false, "prediction": "off", "model": "off", "fallback": "off", "grammar": false, "grammarLanguage": "auto" },
                     "description": "Composer spelling, local typing suggestions, and optional LanguageTool grammar.",
                     "properties": {
                         "spelling": { "type": "boolean" },

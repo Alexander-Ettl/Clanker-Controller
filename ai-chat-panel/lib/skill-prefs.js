@@ -429,6 +429,7 @@ const DEFAULT_SKILL_ICONS = {
   'run-workflow': 'planning',
   'swarm': 'agents',
   'cad-design': 'cad',
+  'blender': 'cad',
   'electrical-engineering': 'bolt',
   'dataviz': 'chart',
   'text-to-cad:pcb': 'chip',

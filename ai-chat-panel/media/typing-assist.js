@@ -25,6 +25,7 @@
     document.body.append(menu);
     let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
     let skip = new Set(), held = false, dismissed = false, visible = false, owner;
+    const toasted = new Set();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
 
     function syncScroll() {
@@ -221,6 +222,8 @@
     return {
       prefs(next) {
         const changed = JSON.stringify(prefs) !== JSON.stringify(next);
+        if (next?.spelling && !prefs.spelling) toasted.delete('spelling');
+        if (next?.grammar && !prefs.grammar) toasted.delete('grammar');
         prefs = next;
         if (changed) refresh();
       },
@@ -231,7 +234,11 @@
         if (message.spelling) spelling = message.spelling;
         if (message.grammar) grammar = message.grammar;
         if (message.completions) { options = message.completions; target = message.target; }
-        for (const error of [message.spellingError, message.grammarError]) if (error && !skip.has(error)) { skip.add(error); toast(error); }
+        for (const [key, field] of [['spelling', 'spellingError'], ['grammar', 'grammarError']]) {
+          if (!(field in message)) continue;
+          if (!message[field]) toasted.delete(key);
+          else if (!toasted.has(key)) { toasted.add(key); toast(message[field]); }
+        }
         paint();
       },
     };

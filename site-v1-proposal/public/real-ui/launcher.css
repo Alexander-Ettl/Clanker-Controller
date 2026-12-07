@@ -26,20 +26,6 @@ body.has-rail > .compose-row { grid-area: 2 / 1; }
 body.has-rail > .rail { grid-area: 1 / 2 / -1 / 3; }
 .rail [data-rail-disabled] { display: none !important; }
 
-/* The sidebar's left edge: one 1px full-height line between the editor and the chat, like the line the IDE draws between the
-   Explorer and the editor. It takes the IDE's own sideBar.border, so it follows the colour theme (Clanker Paper's ink rule,
-   a light or dark default); themes that set no border get the divider tokens, then a hairline of the foreground colour.
-   The webview draws it itself because the IDE doesn't draw one for a chat in the secondary side bar. */
-body.has-rail::after {
-  content: '';
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: 1px;
-  z-index: 60;
-  pointer-events: none;
-  background: var(--vscode-sideBar-border, var(--vscode-panel-border, var(--vscode-editorGroup-border, rgb(var(--ink) / 0.2))));
-}
-
 /* Popups (Settings, Scheduled, Manage Chats) cover the chat only: the rail is a menu of its own. */
 body.has-rail > .fs-modal { right: var(--rail-w, 58px); transition: right 0.22s var(--eo-ease); }
 body.has-rail.rail-resizing > .fs-modal { transition: none; }
@@ -482,6 +468,19 @@ body.lg-on.vscode-light:not(.vscode-high-contrast-light) .rail :is(.ring-pill, .
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.project-peek-fill, .history-peek-fill) { fill: var(--rail-hover-fill); }
 /* A shared-page backdrop sits above chat/modal content and below the rail's labels.
    Keep the material light enough to see the lens bending the layer underneath. */
+/* UI-06: a hover label that reaches past the divider is fused to it by two concave fillets (liquid-glass.js drawNeck), the way a
+   dock bud is fused to the composer. Each fillet springs out of the divider (spec "Emerge") and drops back quicker, without
+   overshoot. Reduced motion: no movement, the fillets just appear. High contrast keeps the plain pill. */
+.rail-neck { position: fixed; z-index: 56; overflow: visible; pointer-events: none; opacity: 0; transition: opacity 0.1s var(--eo-ease); }
+.rail-neck.is-open { opacity: 1; transition: opacity 0.1s var(--eo-ease) 0.04s; }
+.rail-neck-arm { transform: scale(0.15); transition: transform 0.12s var(--eo-ease); transform-box: fill-box; }
+.rail-neck-arm.is-top { transform-origin: 100% 100%; }
+.rail-neck-arm.is-bottom { transform-origin: 100% 0; }
+.rail-neck.is-open .rail-neck-arm { transform: none; transition: transform 0.3s cubic-bezier(0.34, 1.36, 0.64, 1) 0.04s; }
+.rail-neck-fill { fill: var(--neck-fill, var(--popup-surface)); stroke: none; }
+.rail-neck-rim { fill: none; stroke: var(--neck-rim, rgb(var(--ink) / 0.14)); stroke-width: 1; }
+body.vscode-high-contrast .rail-neck, body.vscode-high-contrast-light .rail-neck { display: none; }
+@media (prefers-reduced-motion: reduce) { .rail-neck-arm, .rail-neck.is-open .rail-neck-arm { transform: none; transition: none; } }
 .rail-glass { position: fixed; z-index: 54; pointer-events: none; }
 .rail-glass[hidden] { display: none; }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail-glass {
@@ -648,10 +647,9 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-chats-tray .history-row.is-waiting { background: #ffd60a; }
 .project-chats-tray .history-row.is-waiting::before { background: color-mix(in srgb, rgba(255, 214, 10, 0.16), var(--eo-surface-raised)); }
 .project-chats-tray .history-row .agent-logo { width: 15px; height: 15px; }
+.project-chats-tray .history-row .context-mark svg { width: 16px; height: 16px; }
 .project-chats-tray .slot-mark { width: 15px; height: 15px; }
 .project-chats-tray .history-time { display: none; }
-.project-chats-tray .history-item .history-context { left: -3px; top: 14px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.55) calc(var(--dock-pad, 0px) * 0.25); }
-.project-chats-tray .history-item .history-context svg { width: 7px; height: 7px; }
 .project-chats-tray .history-item .history-pin { left: -2px; top: -2px; width: 10px; height: 10px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.65) calc(var(--dock-pad, 0px) * -0.9); }
 .project-chats-tray .history-item .history-pin svg { width: 6px; height: 6px; }
 .project-chats-tray .history-item .history-spinner { top: -1px; right: -1px; width: 9px; height: 9px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); }
@@ -666,6 +664,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-chats-tray .history-peek-text { height: 38px; right: 40px; }
 .project-chats-tray .history-peek-mark { width: 38px; height: 38px; }
 .project-chats-tray .history-peek .agent-logo { width: 20px; height: 20px; }
+.project-chats-tray .history-peek .context-mark svg { width: 19px; height: 19px; }
 
 .project-chats-add {
   position: relative;
@@ -745,12 +744,98 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-folder-empty-mark svg,
 .project-folder-open-mark svg { width: 15px; height: 15px; display: block; }
 
-/* Drag-and-drop states in the rail: hide hover peeks while dragging so drop targets stay clear. */
+/* Rail drag (media/rail-drag.js): the pressed tile lifts and follows the pointer with a caption saying what releasing does;
+   the target answers in the rail. Hover peeks stay away so every tile is visible while dragging. */
 .rail.is-dragging :is(.project-peek, .history-peek) { display: none !important; }
-.project-item.is-drag-source { opacity: 0.45; }
-.project-item.is-drop-target .project-tile { --rim: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
-.project-folder-group.is-drop-target { box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: 14px; }
-.project-pill.is-ungroup-drop { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), var(--passive-shadow, none); }
+.rail.is-dragging .project-item > .project-tile { opacity: 1 !important; }
+html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; user-select: none !important; }
+.project-item.is-drag-source, .history-item.is-drag-source { opacity: 0.28; transition: opacity 0.15s var(--eo-ease); }
+.rail.is-dragging .project-tile { transition: background 0.15s var(--eo-ease), scale 0.26s cubic-bezier(0.34, 1.36, 0.64, 1); }
+/* Into a folder, or a new folder with this one: the accent rim thickens and the tile swells. */
+.project-item:is(.is-drop-into, .is-drop-group, .is-drop-chat) > .project-tile { --rim: var(--accent); scale: 1.12; }
+.project-item:is(.is-drop-into, .is-drop-group, .is-drop-chat) > .project-tile::before { inset: 2px; background: linear-gradient(color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent) 22%, transparent)), var(--rail-tile); }
+/* Counting down to "make a folder": a softer rim. Beside: the dragged one lands on this tile's level. */
+.project-item.is-drop-hold > .project-tile { --rim: color-mix(in srgb, var(--accent) 60%, transparent); scale: 1.05; }
+.project-item.is-drop-beside > .project-tile { --rim: color-mix(in srgb, var(--accent) 45%, rgb(var(--ink) / 0.2)); }
+/* The open folder taking the drop is tinted; the one being left gets a dashed outline. */
+.project-folder-group.is-drop-into { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 14px; }
+.project-folder-group.is-drop-leaving { outline: 1.5px dashed rgb(var(--ink) / 0.32); outline-offset: -1.5px; border-radius: 14px; }
+.project-pill.is-drop-top { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent), var(--passive-shadow, none); }
+
+.rail-drag-ghost { position: fixed; left: 0; top: 0; z-index: 10000; width: 34px; height: 34px; pointer-events: none; will-change: transform; }
+.rail-drag-chip {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
+  clip-path: url(#squircle);
+  rotate: -5deg; scale: 1.06;
+  color: var(--text-primary);
+}
+.rail-drag-ghost::before { content: ''; position: absolute; inset: 3px; border-radius: 11px; box-shadow: 0 10px 22px rgb(0 0 0 / calc(0.38 * var(--shadow-k, 1))); rotate: -5deg; }
+.rail-drag-chip::before { content: ''; position: absolute; inset: 1.5px; background: var(--rail-tile-hover); clip-path: url(#squircle); }
+.rail-drag-chip > * { position: relative; z-index: 1; }
+.rail-drag-chip .agent-logo { width: 18px; height: 18px; display: block; }
+.rail-drag-chip .context-mark svg { width: 18px; height: 18px; display: block; }
+.rail-drag-chip .slot-mark { width: 18px; height: 18px; }
+.rail-drag-ghost[data-kind='chat'] .rail-drag-chip {
+  border-radius: 10px;
+  clip-path: none;
+  rotate: -3deg;
+  scale: 1.02;
+}
+.rail-drag-ghost[data-kind='chat'] .rail-drag-chip::before {
+  border-radius: 8.5px;
+  clip-path: none;
+}
+.rail-drag-ghost[data-tone='none'] .rail-drag-chip { background: rgb(var(--ink) / 0.3); }
+.rail-drag-ghost[data-tone='blocked'] .rail-drag-chip { background: color-mix(in srgb, var(--error, #f14c4c) 72%, transparent); }
+.rail-drag-caption {
+  position: absolute; left: 44px; top: 50%; translate: 0 -50%;
+  display: flex; align-items: center; gap: 8px;
+  max-width: 270px; padding: 7px 12px 7px 9px;
+  border-radius: 13px;
+  color: var(--text-primary);
+  font: 600 12px/1.3 var(--font-text);
+}
+.rail-drag-ghost.is-flipped .rail-drag-caption { left: auto; right: 44px; }
+.rail-drag-icon { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.rail-drag-icon svg { width: 15px; height: 15px; display: block; }
+.rail-drag-caption[data-tone='none'] .rail-drag-icon { color: var(--text-secondary); background: rgb(var(--ink) / 0.08); }
+.rail-drag-caption[data-tone='none'] .rail-drag-title { color: var(--text-secondary); }
+.rail-drag-caption[data-tone='blocked'] .rail-drag-icon { color: var(--error, #f14c4c); background: color-mix(in srgb, var(--error, #f14c4c) 16%, transparent); }
+.rail-drag-caption[data-tone='blocked'] .rail-drag-title { color: var(--text-primary); }
+.rail-drag-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rail-drag-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-drag-note { max-width: 210px; white-space: pre-line; font: 500 11px/1.3 var(--font-text); color: var(--text-secondary); }
+@property --rail-hold { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@keyframes rail-hold-fill { to { --rail-hold: 100%; } }
+.rail-drag-hold {
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--rail-hold), rgb(var(--ink) / 0.16) 0);
+  mask: radial-gradient(circle, transparent 4.2px, #000 4.8px);
+  animation: rail-hold-fill 520ms linear forwards;
+}
+.rail-drag-hold[hidden] { display: none; }
+
+.rail-undo-toast {
+  position: fixed; left: 50%; bottom: 22px; z-index: 10001;
+  display: flex; align-items: center; gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--pill);
+  color: var(--text-primary);
+  font: 500 12px var(--font-text);
+  opacity: 0; transform: translate(-50%, 10px);
+  transition: opacity 0.2s var(--eo-ease), transform 0.28s cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+.rail-undo-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+.rail-undo-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-undo-toast > button { flex: none; padding: 4px 12px; border: 0; border-radius: var(--pill); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font: 600 12px var(--font-text); cursor: pointer; }
+.rail-undo-toast > button:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.rail-undo-toast > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .rail.is-dragging .project-tile { transition: background 0.15s var(--eo-ease); }
+  .rail-undo-toast { transition: opacity 0.2s var(--eo-ease); }
+}
 
 /* All Projects modal: folder creator and folder sections. */
 .cs-btn.project-folder-add-btn { height: 34px; padding: 0 12px; gap: 6px; white-space: nowrap; border: 1px solid var(--eo-border); border-radius: var(--pill); background: rgb(var(--ink) / 0.04); color: var(--text-primary); }
@@ -874,13 +959,13 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
   gap: 5px;
 }
 .launcher-actions .round-btn {
-  --rail-button-size: clamp(30px, calc(30px + (var(--rail-w, 58px) - 58px) * 0.035), 36px);
+  --rail-button-size: 30px;
   width: var(--rail-button-size);
   height: var(--rail-button-size);
 }
 .launcher-actions .round-btn svg { width: 15px; height: 15px; }
 .launcher-actions .round-btn > svg { width: calc(var(--rail-button-size) / 2); height: calc(var(--rail-button-size) / 2); }
-/* Each button paints its own glass layer; lift the hovered one so its tooltip clears the buttons below it. */
+/* Lift the hovered action so its tooltip clears the buttons below it. */
 .launcher-actions .round-btn:is(:hover, :focus-visible) { z-index: 5; } /* its tip paints over the next button */
 .round-btn-refresh.is-refreshing { color: var(--accent); }
 .round-btn-refresh.is-refreshing .refresh-icon { transform-box: view-box; transform-origin: center; animation: upd-turn 0.85s linear infinite; }
@@ -1082,7 +1167,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 
 /* Expand the glass lens itself as horizontal space becomes available. */
 .ring {
-  --ring-size: clamp(30px, calc(34px + (var(--rail-w, 58px) - 58px) * 0.22), 58px);
+  --ring-size: clamp(30px, calc(var(--rail-w, 58px) - 24px), 34px);
   position: relative;
   flex-shrink: 0;
   width: var(--ring-size);
@@ -1443,8 +1528,6 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .model-card.is-empty .model-card-5h { color: var(--text-tertiary); }
 .model-card-7d { display: none; }
 .model-card-reset { font-size: 8.5px; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
-.rail.is-wide :is(.model-card-5h, .split-pct) { font-size: 11px; }
-.rail.is-wide .model-card-reset { font-size: 9px; }
 .model-card-reset:empty { display: none; }
 
 /* Loading (first quotas, an account switch): the tracks stay, the fills step aside, and one arc per ring sweeps its track,
@@ -1577,40 +1660,8 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   pointer-events: none;
 }
 
-/* What the chat is working on now (a bundled icon from media/context-icons, chosen in lib/work-context.js): a small glass disc on
-   the tile's lower-left corner, in the provider's colour so the pair reads as one mark. The agent stays the main mark. It lives
-   on the item (the tile is clipped to the bubble), under the hover preview, which covers it while open. The shape carries the
-   meaning; the colour only ties it to its provider. */
-.history-context {
-  position: absolute;
-  z-index: 1;
-  left: -6px;
-  top: 28px;
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  background: var(--charcoal);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent) 38%, rgb(var(--ink) / 0.1)), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k)));
-  color: var(--text-primary);
-  pointer-events: none;
-  /* Un-hover: back at once and fading in, as the preview (which fades out over 0.12s) lets go of it, so the two cross-fade with no bare moment. */
-  transition: transform 0.25s var(--eo-ease), box-shadow 0.25s var(--eo-ease), opacity 0.12s var(--eo-ease);
-}
-.history-context svg { width: 12px; height: 12px; display: block; }
-.history-item:has(.is-selected) .history-context { box-shadow: 0 0 0 1px rgb(var(--ink) / 0.7), 0 2px 5px rgb(0 0 0 / calc(0.4 * var(--shadow-k))); }
-.history-item:is(:hover, :focus-within) .history-context {
-  transform: scale(0.85);
-  opacity: 0;
-  visibility: hidden;
-  /* Hover: stays until the preview (opacity 0.1s) is opaque over it, then fades out under it and is dropped. */
-  transition: transform 0.25s var(--eo-ease), box-shadow 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s;
-}
-
 /* A pinned chat: a small glass disc with a filled pushpin on the tile's top-left corner, in the blue the project pins use.
-   Like the work icon it sits on the item, and gives way to the hover preview. */
+   It sits on the item, and gives way to the hover preview. */
 .history-pin {
   position: absolute;
   z-index: 2;
@@ -1669,7 +1720,9 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .history-peek-branches svg { width: 10px; height: 10px; flex-shrink: 0; }
 
 .history-lead { position: relative; z-index: 2; display: flex; }
-.agent-mark { display: inline-grid; place-items: center; vertical-align: middle; }
+.agent-mark, .context-mark { display: inline-grid; place-items: center; vertical-align: middle; }
+.context-mark { color: var(--text-primary); }
+.context-mark svg { width: 20px; height: 20px; display: block; }
 .history-row .agent-logo { width: 22px; height: 22px; }
 /* A chat with no turn yet: a dashed ring around a dot, the size of a provider mark. It reads as an open slot waiting for
    its first provider; selecting it brightens the ring. */
@@ -1799,8 +1852,9 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .history-peek-last b { font-weight: 600; color: var(--text-primary); opacity: 0.9; }
 .history-peek-mark { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; }
 .history-peek .agent-logo { width: 22px; height: 22px; }
+.history-peek .context-mark svg { width: 20px; height: 20px; }
 @media (prefers-reduced-motion: reduce) {
-  .history-peek, .history-peek-text, .history-context { transition: none !important; }
+  .history-peek, .history-peek-text { transition: none !important; }
 }
 
 .history-empty { display: none; }
@@ -1856,7 +1910,8 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .folder-mini-cell .history-project-icon.is-tile .project-mark { font-size: 6px; line-height: 1; }
 .folder-mini-cell .history-project-icon.is-tile .project-icon { width: 10px; height: 10px; border-radius: 2px; padding: 0; }
 .folder-mini-cell .agent-logo,
-.folder-mini-cell .agent-mark svg { width: 10px; height: 10px; }
+.folder-mini-cell .agent-mark svg,
+.folder-mini-cell .context-mark svg { width: 10px; height: 10px; }
 .folder-mini-cell .slot-mark { width: 10px; height: 10px; border-width: 1px; }
 .folder-mini-cell .slot-mark::before { width: 2.5px; height: 2.5px; }
 .folder-empty-mark,
@@ -1984,8 +2039,7 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .api-value-card-foot { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--eo-border); color: var(--text-tertiary); font-size: 10.5px; }
 @media (prefers-reduced-motion: reduce) { .api-value-figure, .api-value-card, .api-value-card > *, .api-value-amount, .api-value-note, .api-value-bar b { transition: none !important; } }
 
-/* Nested tiles keep the slim dock's layered trays. The expanded dock uses the same icons in labeled rows. */
-.project-tree-chevron { display: none; }
+/* Nested tiles keep the compact dock's layered trays. */
 .project-folder-group.is-nested.is-expanded {
   width: 100%;
   margin: 0;
@@ -1998,115 +2052,40 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 
 .project-folder-open-mark svg:nth-child(2) { display: none; }
 
-.rail.is-wide .rail-top {
-  flex-flow: row wrap;
-  justify-content: center;
-  gap: 12px;
+/* Keep the icon dock on the right. Only label space grows with the sidebar. */
+.rail {
+  --rail-label-space: max(0px, calc(var(--rail-w) - 66px));
 }
-.rail.is-wide .launcher-actions {
-  width: min(100%, 160px);
-  flex-flow: row wrap;
-  justify-content: center;
-}
-.rail.is-wide .rail-scroll { padding-right: 7px; padding-left: 347px; }
-.rail.is-wide .project-toolbar.is-rail .project-pill {
-  align-self: stretch;
-  align-items: stretch;
-  padding: 4px;
-  gap: 2px;
-}
-.rail.is-wide :is(.project-item, .project-branch, .project-folder-group, .project-chats-tray .history-item) {
+.rail > :is(.rail-top, .rail-bottom) {
+  align-self: flex-end;
   box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
+  width: min(58px, 100%);
 }
-.rail.is-wide :is(.project-branch, .project-folder-group).is-expanded {
-  background: transparent;
-  box-shadow: none;
-  margin: 0;
-  padding: 0;
-  gap: 2px;
+.rail .project-toolbar.is-rail .project-pill {
+  align-self: flex-end;
+  margin-right: clamp(-4px, calc(var(--rail-w) - 48px), 0px);
 }
-.rail.is-wide .project-folder-group.is-drop-target { box-shadow: inset 0 0 0 1px var(--accent); }
-.rail.is-wide :is(.project-folder-contents, .project-chats-tray) {
-  align-items: stretch;
-  width: auto;
-  align-self: stretch;
-  margin-left: clamp(2px, calc((var(--rail-w) - 140px) / 12), 10px);
-  padding: 0 0 0 3px;
-  border-left: 1px solid rgb(var(--ink) / 0.14);
-  gap: 2px;
-}
-.rail.is-wide :is(.project-tile, .project-chats-tray .history-row) {
-  display: flex;
-  justify-content: flex-start;
-  width: 100%;
-  box-sizing: border-box;
-  gap: 6px;
-  padding: 0 9px;
-  border-radius: 9px;
-  clip-path: none;
-  background: transparent;
-  text-align: left;
-}
-.rail.is-wide .project-tile[aria-expanded] { padding-left: 4px; }
-.rail.is-wide .project-tile::before,
-.rail.is-wide .project-chats-tray .history-row::before { display: none; }
-.rail.is-wide :is(.project-tile, .project-chats-tray .history-row):hover { background: rgb(var(--ink) / 0.07); }
-.rail.is-wide :is(.project-tile, .project-chats-tray .history-row):is(.is-active, .is-selected) {
-  background: color-mix(in srgb, hsl(var(--hue, 220) 68% 58%) 14%, var(--eo-surface-raised));
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-.rail.is-wide :is(.project-tile, .project-chats-tray .history-row).is-waiting { background: rgb(255 214 10 / 0.12); }
-.rail.is-wide .project-tile.is-working { box-shadow: inset 2px 0 0 var(--auto-color); }
-.rail.is-wide .project-tile:focus-visible,
-.rail.is-wide .project-chats-tray .history-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 9px; }
-.rail.is-wide .project-item:has(> .project-peek):hover:not(.is-editing) > .project-tile { opacity: 1; }
-.rail.is-wide :not(.is-editing) > :is(.project-peek, .history-peek),
-.rail.is-wide :is(.project-focus, .project-spine-svg) { display: none; }
-.rail.is-wide .project-tree-chevron {
-  display: grid;
-  place-items: center;
-  flex: 0 0 12px;
-  color: var(--text-secondary);
-}
-.rail.is-wide .project-tree-chevron svg { width: 12px; height: 12px; }
-.rail.is-wide .project-tile.is-expanded .project-tree-chevron { transform: rotate(90deg); }
-.rail.is-wide .project-tile > :is(.project-mark, .project-folder-grid, .project-folder-open-mark, .project-folder-empty-mark) {
-  flex: 0 0 24px;
-}
-.rail.is-wide .project-folder-grid { justify-content: center; }
-.rail.is-wide .project-tile .project-folder-open-mark svg:first-child { display: none; }
-.rail.is-wide .project-tile .project-folder-open-mark svg:nth-child(2) { display: block; }
-.rail.is-wide .project-wide-info {
-  display: flex;
-  flex: 1;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-}
-.rail.is-wide :is(.project-wide-name, .history-wide-title) {
+.project-toolbar.is-rail .project-wide-info,
+.project-chats-tray .history-wide-title {
+  position: absolute;
+  z-index: 25;
+  inset: 0 calc(100% + 10px) 0 auto;
   display: block;
-  flex: 1;
-  min-width: 0;
+  width: max-content;
+  max-width: var(--rail-label-space);
+  align-content: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-primary);
   font: 600 12px var(--font-text);
+  cursor: pointer;
 }
-.rail.is-wide .history-wide-title { font-weight: 500; }
-.rail.is-wide .project-wide-count { color: var(--text-secondary); font: 500 10px var(--font-text); font-variant-numeric: tabular-nums; }
-.rail.is-wide .project-item .project-pin-badge { left: 16px; top: 3px; }
-.rail.is-wide .project-chats-tray .history-item .history-pin { left: 5px; top: 1px; }
-.rail.is-wide .project-chats-tray .history-item .history-context { left: 4px; }
-.rail.is-wide .project-chats-tray .history-item .history-spinner { top: 8px; right: 3px; }
-.rail.is-wide .history-item:has(> :is(.history-spinner, .history-branches)) .history-row { padding-right: 17px; }
-.rail.is-wide .project-item:not(.is-editing) .project-pin-badge,
-.rail.is-wide .history-item:not(.is-editing) :is(.history-pin, .history-context, .history-branches) {
-  visibility: visible;
-  opacity: 1;
-  transform: none;
-}
+.project-chats-tray .history-wide-title { font-weight: 450; }
+.project-wide-name { display: inline; }
+.project-item:has(> .project-wide-info:hover):not(.is-editing) > .project-tile { opacity: 1; }
+.project-item:has(> .project-wide-info:hover):not(.is-editing) > .project-peek,
+.history-item:has(> .history-wide-title:hover):not(.is-editing) > .history-peek { display: none; }
 
 /* All Projects: a subfolder is a titled section inside its parent, set off by an indent guide rather than another card. */
 .project-folder-card.is-sub {
@@ -2120,3 +2099,90 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .project-folder-card.is-sub.is-drop-target { outline-offset: 0; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; }
 .project-folder-card.is-sub .project-folder-card-title strong { font-weight: 550; }
 .project-folder-parent.cs-select { flex: 0 1 190px; height: 32px; min-width: 0; }
+
+/* Contextual actions share the rail surface. The outline returns only for keyboard focus. */
+body.has-rail .rail .rail-top .launcher-actions > button.round-btn {
+  border-color: transparent;
+  border-radius: 8px;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  corner-shape: squircle;
+}
+body.has-rail .rail .rail-top .launcher-actions > button.round-btn:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: rgb(var(--ink) / 0.075);
+}
+.rail-more[aria-expanded='true'] .round-btn-tip { display: none; }
+body .rail .launcher-actions > .round-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.launcher-actions.is-drop-ready { outline: 1px dashed var(--accent); border-radius: 8px; }
+.rail-context-divider { width: 14px; height: 1px; background: var(--eo-border); }
+.rail .launcher-actions > :is(.needs-refresh, .has-replies) { color: var(--accent); }
+.rail-reply-badge {
+  position: absolute;
+  inset: auto 1px 0 auto;
+  min-width: 13px;
+  padding-inline: 2px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--text-on-accent, white);
+  text-align: center;
+  font: 700 9px/13px var(--font-text);
+}
+.rail-reply-badge[hidden] { display: none; }
+
+.rail-actions-menu {
+  position: fixed;
+  inset: auto;
+  width: min(226px, calc(100vw - 16px));
+  max-height: min(65vh, calc(100dvh - 116px));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid var(--eo-border);
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: var(--popup-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-modal);
+}
+.rail-actions-menu section + section { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--eo-border); }
+.rail-menu-heading {
+  display: block;
+  padding: 4px 7px 3px;
+  color: var(--text-tertiary);
+  font: 600 10.5px/1.3 var(--font-text);
+}
+.rail-menu-row { display: flex; align-items: stretch; min-height: 28px; border-radius: 6px; }
+.rail-menu-row:is(:hover, .is-moving) { background: rgb(var(--ink) / 0.07); }
+.rail-menu-row.is-moving { outline: 1px solid var(--accent); }
+.rail-menu-action, .rail-menu-pin {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.rail-menu-action {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  text-align: start;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+  font: 500 12px/1.2 var(--font-text);
+}
+.rail-menu-action[aria-disabled='true'] { color: var(--text-tertiary); }
+.rail-menu-action svg { flex: none; width: 14px; height: 14px; }
+.rail-menu-pin { flex: 0 0 32px; color: var(--text-secondary); font-size: 15px; touch-action: none; user-select: none; }
+.rail-menu-pin:hover { background: rgb(var(--ink) / 0.08); color: var(--text-primary); }
+.rail-actions-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rail-menu-hint { margin: 4px 0 0; padding: 5px 7px 1px; border-top: 1px solid var(--eo-border); color: var(--text-tertiary); font: 10px/1.35 var(--font-text); }
+.launcher-actions .queue-badge[data-count='0'] { display: none; }

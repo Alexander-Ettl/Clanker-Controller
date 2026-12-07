@@ -69,7 +69,8 @@ function report(rows,models) {
   const legend=Object.entries(counts).map(([id,count],i)=>`<li><span style="color:${colors[i%colors.length]}">●</span> ${escape(id)}: ${count}</li>`).join('');
   const options=['',...models.map(m=>m.id)];
   const fallbacks=r=>(r.attempts||[]).filter(a=>a.status==='fallback').map(a=>`<br><small>${escape(a.tier)}: ${escape(a.reason)}</small>`).join('')
-    +(r.used_default?`<br><small>Low confidence: proposal ${escape(r.semantic_pick)}, using default/ranking</small>`:'')
+    +(r.benchmark_focus?`<br><small>Work: ${escape(r.benchmark_focus)} (${r.focus_source==='clef'?'Clef':'keywords'})${Number.isFinite(r.complexity)?`, difficulty ${Math.round(r.complexity*100)}%`:''}</small>`:'')
+    +(r.used_default?`<br><small>Unclear category${r.initial_decision?.focus?` (Clef said ${escape(r.initial_decision.focus)})`:''}: keyword focus or default model used</small>`:'')
     +`<details><summary>Model eligibility</summary>${escape((r.eligible_models||[]).join(', '))}${Object.entries(r.excluded_models||{}).map(([id,why])=>`<br>${escape(id)}: ${escape(why)}`).join('')}</details>`
     +(r.expected_pick?`<br><small>Feedback target: ${escape(r.expected_pick)} (${r.pick===r.expected_pick?'match':'mismatch'}); previous pick: ${escape(r.baseline_pick)}</small>`:'')
     +(Object.keys(r.candidate_probabilities||{}).length?`<details><summary>Candidate probabilities</summary>${Object.entries(r.candidate_probabilities).map(([id,p])=>`${escape(id)}: ${Number.isFinite(p)?(p*100).toFixed(2):'unknown'}%`).join('<br>')}</details>`:'');

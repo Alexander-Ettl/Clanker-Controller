@@ -25,6 +25,22 @@
     { "id": "language", "label": "Language", "symbol": "Two speech bubbles, A and script", "description": "Translating, proofreading, rephrasing and grammar of existing text, and learning languages; writing a new document is writing." },
     { "id": "ideas", "label": "Ideas", "symbol": "Light bulb", "description": "Brainstorming, naming, creative writing and weighing options to reach a decision." },
     { "id": "life", "label": "Everyday life", "symbol": "House", "description": "Everyday matters: forms and paperwork, money, travel, shopping, health and other personal decisions." },
+    {"id": "agents", "label": "AI agents", "symbol": "Connected agents", "description": "Building or coordinating AI agents, tool calling, prompts and agent workflows."},
+    {"id": "cad", "label": "CAD and 3D modeling", "symbol": "Cube", "description": "Parametric parts, assemblies, technical drawings and editing CAD geometry."},
+    {"id": "print3d", "label": "3D printing", "symbol": "3D printer", "description": "Slicing, print settings, filament and troubleshooting additive fabrication."},
+    {"id": "robot", "label": "Robotics", "symbol": "Robot", "description": "Robot kinematics, controls, sensing and robot simulation."},
+    {"id": "bolt", "label": "Electrical engineering", "symbol": "Lightning bolt", "description": "Electric power, wiring, motors, electrical loads and power supplies."},
+    {"id": "chip", "label": "Electronics", "symbol": "Microchip", "description": "PCB design, digital and analog circuits, chips and embedded hardware."},
+    {"id": "factory", "label": "Simulation", "symbol": "Factory", "description": "Simulating manufacturing, material flow, processes or physical systems."},
+    {"id": "slides", "label": "Presentations", "symbol": "Presentation screen", "description": "Creating, editing or reviewing slide decks and presentations."},
+    {"id": "table", "label": "Spreadsheets", "symbol": "Table grid", "description": "Building or editing spreadsheets, cell formulas, tables and workbook automation."},
+    {"id": "chart", "label": "Data visualization", "symbol": "Bar chart", "description": "Creating charts, dashboards and visual explanations of data."},
+    {"id": "cards", "label": "Flashcards", "symbol": "Stacked cards", "description": "Making or editing flashcards and spaced repetition decks."},
+    {"id": "image", "label": "Image creation", "symbol": "Picture frame", "description": "Generating or editing images, illustrations or photos as the deliverable."},
+    {"id": "video", "label": "Video", "symbol": "Video camera", "description": "Video editing, filming, subtitles and motion pictures."},
+    {"id": "git", "label": "Version control", "symbol": "Git branches", "description": "Git history, branches, merges, commits and repository operations."},
+    {"id": "briefcase", "label": "Careers", "symbol": "Briefcase", "description": "CVs, job applications, interviews and professional development."},
+    {"id": "gamepad", "label": "Games", "symbol": "Game controller", "description": "Game design, game development and playing or discussing games."},
     { "id": "general", "label": "General", "symbol": "Speech bubble", "description": "Mixed or ordinary conversation with no clear work category. Use only when no more specific category fits." }
   ]
 }

@@ -95,14 +95,41 @@ try {
   await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).screenshot({ path: path.join(outDir, 'gemini-strip.png') });
   await gemini.locator('button', { hasText: 'Studio' }).click({ button: 'right' });
   const menu = page.locator('.image-context-menu');
-  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Rename', 'Sign out', 'Remove']);
+  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Sign in without switching', 'Rename', 'Sign out', 'Remove']);
   const box = await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).boundingBox();
-  await page.screenshot({ path: path.join(outDir, 'account-menu.png'), clip: { x: box.x, y: box.y, width: Math.min(box.width, 460), height: box.height + 110 } });
+  await page.screenshot({ path: path.join(outDir, 'account-menu.png'), clip: { x: box.x, y: box.y, width: Math.min(box.width, 460), height: box.height + 140 } });
+  // Light-mode screenshot of the account dropdown menu
+  await page.evaluate(() => document.body.classList.add('vscode-light'));
+  await page.waitForTimeout(80);
+  await page.screenshot({ path: path.join(outDir, 'account-menu-light.png'), clip: { x: box.x, y: box.y, width: Math.min(box.width, 460), height: box.height + 140 } });
+  await page.evaluate(() => document.body.classList.remove('vscode-light'));
+  await menu.locator('[data-action="signIn"]').click();
+  assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'signIn', id: 'g1' });
+  assert.equal(await gemini.getByRole('button', { name: 'Default', exact: true }).getAttribute('aria-pressed'), 'true', 'active account stays pressed when signing into another account');
+
+  // Verify background paste-login panel clearly names the target account while active stays unchanged
+  await send({
+    ...connections,
+    providers: {
+      ...connections.providers,
+      gemini: {
+        ...connections.providers.gemini,
+        login: { stage: 'waiting', url: 'https://accounts.google.com/o/oauth2/auth', error: '', accountId: 'g1', accountLabel: 'Studio', background: true },
+      },
+    },
+  });
+  const geminiCard = page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') });
+  const bgLogin = geminiCard.locator('.cs-login');
+  assert.match(await bgLogin.textContent(), /Sign in Studio in your browser \(active account stays unchanged\)/);
+  await geminiCard.screenshot({ path: path.join(outDir, 'account-bg-login.png') });
+  await send(connections);
+
+  await gemini.locator('button', { hasText: 'Studio' }).click({ button: 'right' });
   await menu.locator('[data-action="signOut"]').click();
   assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'signOut', id: 'g1' });
 
   await gemini.locator('button', { hasText: 'Work' }).click({ button: 'right' });
-  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Rename', 'Sign out', 'Remove']);
+  assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Sign in without switching', 'Rename', 'Sign out', 'Remove']);
   await menu.locator('[data-action="usage"]').click();
   assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'accountUsage')), { type: 'accountUsage', agent: 'gemini', id: 'g2' });
   const pop = page.locator('.cs-acct-usage');
@@ -137,7 +164,9 @@ try {
   await page.keyboard.press('Escape');
 
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const dims = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+  assert.equal(dims.sw <= dims.iw, true, `narrow viewport overflowed: ${JSON.stringify(dims)}`);
   await page.locator('[data-role="providers"]').screenshot({ path: path.join(outDir, 'providers-narrow.png') });
 
   assert.deepEqual(problems, []);

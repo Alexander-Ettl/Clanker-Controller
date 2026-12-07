@@ -38,6 +38,13 @@ test('adding validates the key, rejects duplicates, and the first key switches t
   assert.ok(!saved.includes(KEYS[0]), 'the key never reaches globalState');
   assert.equal([...f.secrets.values()][0], KEYS[0]);
   assert.equal(pool.snapshot().keys[0].hint, KEYS[0].slice(-4));
+  const authKey = 'AQ.' + 'example_-'.repeat(5);
+  assert.match((await pool.add('Incomplete', 'AQ.short')).error, /AI Studio/);
+  assert.match((await pool.add('Spaces', authKey + ' extra')).error, /AI Studio/);
+  const added = await pool.add('Auth', authKey);
+  assert.equal(added.ok, true);
+  assert.equal(f.secrets.get('geminiApiKey.' + added.id), authKey);
+  assert.ok(!JSON.stringify(f.saved()).includes(authKey), 'the authorization key never reaches globalState');
 });
 
 test('four keys at $8 each: a Neon turn runs on the key with the most room, until each is capped', async () => {

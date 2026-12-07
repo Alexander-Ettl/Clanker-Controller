@@ -6,7 +6,7 @@ const { Worker } = require('node:worker_threads');
 const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
 
-const DEFAULTS = Object.freeze({ spelling: false, prediction: 'pills', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
+const DEFAULTS = Object.freeze({ spelling: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
 const PROMPT_EXAMPLES = 'User: Fix the layout of the settings panel.\nUser: Prüfe die Reihenfolge der Projekte.\nUser: ';
 function preferences(value = {}) {
   return {

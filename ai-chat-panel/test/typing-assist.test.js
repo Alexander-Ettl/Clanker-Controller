@@ -22,7 +22,7 @@ test('project vocabulary completes words and recent prompts supply the next word
   assert.equal(predictionTarget('word `protected` ', 17), null);
   assert.equal(predictionTarget('/compact ', 9), null);
   assert.equal(preferences({ fallback: 'unknown', model: 'unknown' }).fallback, 'off');
-  assert.equal(preferences({}).prediction, 'pills');
+  assert.equal(preferences({}).prediction, 'off');
 });
 
 test('both local models require a word boundary and drop numbers and echoed phrases', async t => {
