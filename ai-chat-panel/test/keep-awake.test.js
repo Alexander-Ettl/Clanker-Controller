@@ -65,7 +65,7 @@ test('Linux holds a sleep inhibitor that ends with the IDE, and macOS asks caffe
 
 test('Linux turns the display off and locks when the lid closes during a hold, and back on when it opens', async () => {
   const calls = []; let closed = false;
-  const lid = { read: () => closed, off: () => calls.push('off'), on: () => calls.push('on'), lockSession: () => calls.push('lock'), pollMs: 5, repeatMs: 40 };
+  const lid = { read: () => closed, internalOnly: () => true, off: () => calls.push('off'), on: () => calls.push('on'), lockSession: () => calls.push('lock'), pollMs: 5, repeatMs: 40 };
   const child = helper();
   const hold = keepAwake({ platform: 'linux', lid, spawnImpl: () => child });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -80,4 +80,31 @@ test('Linux turns the display off and locks when the lid closes during a hold, a
   } finally { hold.release(); }
   const seen = calls.length; assert.equal(calls.at(-1), 'on', 'release restores the display');
   closed = false; await wait(20); assert.equal(calls.length, seen, 'watcher stops on release');
+});
+
+test('Linux docked setup with closed lid and external monitor never locks or toggles display', async () => {
+  const calls = [];
+  let docked = true;
+  const lid = {
+    read: () => true,
+    internalOnly: async () => !docked,
+    off: () => calls.push('off'),
+    on: () => calls.push('on'),
+    lockSession: () => calls.push('lock'),
+    pollMs: 5,
+    repeatMs: 25,
+  };
+  const child = helper();
+  const hold = keepAwake({ platform: 'linux', lid, spawnImpl: () => child });
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    child.stdout.emit('data', 'awake\n');
+    await wait(60);
+    assert.deepEqual(calls, [], 'docked closed lid must never lock session or blank external monitor');
+    // Unplugging the external monitor while lid remains closed locks and blanks the internal panel.
+    docked = false;
+    await wait(50);
+    assert.deepEqual(calls.slice(0, 2), ['lock', 'off']);
+  } finally { hold.release(); }
+  assert.equal(calls.at(-1), 'on');
 });

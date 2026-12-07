@@ -41,7 +41,28 @@ function readLidClosed() {
 }
 const run = (cmd, args) => new Promise(resolve => execFile(cmd, args, { timeout: 5000 }, (error, stdout) => resolve(error ? null : String(stdout))));
 const INTERNAL = /^(eDP|LVDS|DSI)/i;
+const DRM_DIR = '/sys/class/drm';
+function hasExternalDrmOutput() {
+  try {
+    let sawAny = false;
+    for (const name of fs.readdirSync(DRM_DIR)) {
+      const m = /^card\d+-(.+)$/.exec(name);
+      if (!m) continue;
+      let status;
+      try { status = fs.readFileSync(`${DRM_DIR}/${name}/status`, 'utf8').trim(); } catch { continue; }
+      sawAny = true;
+      if (status !== 'connected' || INTERNAL.test(m[1])) continue;
+      let enabled = '';
+      try { enabled = fs.readFileSync(`${DRM_DIR}/${name}/enabled`, 'utf8').trim(); } catch { /* fallback to connected */ }
+      if (!enabled || enabled === 'enabled') return true;
+    }
+    if (sawAny) return false;
+  } catch { /* no sysfs drm */ }
+  return null;
+}
 async function onlyInternalPanel() {
+  const drmExternal = hasExternalDrmOutput();
+  if (drmExternal !== null) return !drmExternal;
   const json = await run('kscreen-doctor', ['-j']);
   if (!json) return true; // not KDE: the other tools only touch the whole session anyway
   try { return !JSON.parse(json).outputs.some(o => o.enabled && o.connected && !INTERNAL.test(o.name)); } catch { return true; }
@@ -54,17 +75,29 @@ async function screenOff() {
 const screenOn = () => process.env.XDG_SESSION_TYPE === 'x11' ? run('xset', ['dpms', 'force', 'on']) : run('kscreen-doctor', ['--dpms', 'on']);
 const lock = () => run('loginctl', ['lock-session']);
 
-function watchLid({ read = readLidClosed, off = screenOff, on = screenOn, lockSession = lock, pollMs = 2000, repeatMs = 30000 } = {}) {
-  let closed = false, last = 0;
+function watchLid({ read = readLidClosed, internalOnly = onlyInternalPanel, off = screenOff, on = screenOn, lockSession = lock, pollMs = 2000, repeatMs = 30000 } = {}) {
+  let closed = false, dimmed = false, last = 0, stopped = false, busy = false;
+  const blank = async (shouldLock) => {
+    if (busy || stopped) return;
+    busy = true;
+    try {
+      if (!(await internalOnly()) || stopped) return;
+      const firstBlank = !dimmed;
+      dimmed = true;
+      if (shouldLock || firstBlank) lockSession();
+      off();
+    } finally { busy = false; }
+  };
   const tick = () => {
+    if (stopped) return;
     const now = read();
-    if (now && !closed) { closed = true; last = Date.now(); lockSession(); off(); }
-    else if (now && Date.now() - last >= repeatMs) { last = Date.now(); off(); } // something woke the panel
-    else if (!now && closed) { closed = false; on(); }
+    if (now && !closed) { closed = true; last = Date.now(); void blank(true); }
+    else if (now && Date.now() - last >= repeatMs) { last = Date.now(); void blank(false); } // something woke the panel
+    else if (!now && closed) { closed = false; if (dimmed) { dimmed = false; on(); } }
   };
   const timer = setInterval(tick, pollMs); timer.unref?.();
   tick();
-  return () => { clearInterval(timer); if (closed) on(); };
+  return () => { stopped = true; clearInterval(timer); if (dimmed) { dimmed = false; on(); } };
 }
 let sharedLid = null, sharedCount = 0;
 function holdLid(options) {
