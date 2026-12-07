@@ -73,7 +73,7 @@ const COMPLIANCE_SETTINGS = { scout: 'complianceScout', redact: 'complianceRedac
 const { execFile, spawn } = require('node:child_process');
 const { StreamEngine } = require('./lib/stream-engine.js');
 const { RustStreamEngine, isRustCoreEnabled, isRealStreamEngine } = require('./lib/rust-engine.js');
-const makeStreamEngine = (opts) => (isRealStreamEngine(StreamEngine) && isRustCoreEnabled(() => vscode.workspace.getConfiguration('aiChatPanel').get('experimentalRustCore', false)) ? new RustStreamEngine(opts) : new StreamEngine(opts));
+const makeStreamEngine = (opts) => (isRealStreamEngine(StreamEngine) && isRustCoreEnabled(() => vscode.workspace.getConfiguration('aiChatPanel').get('experimentalRustCore', true)) ? new RustStreamEngine(opts) : new StreamEngine(opts));
 const { OomGuard } = require('./lib/oom-guard.js');
 const { locate, refresh: refreshBinaries, resolveShim, terminalCommand } = require('./lib/binary-locator.js');
 const { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');

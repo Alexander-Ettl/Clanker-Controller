@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.3.5",
+    "version": "0.4.0",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -698,8 +698,8 @@
                 },
                 "aiChatPanel.experimentalRustCore": {
                     "type": "boolean",
-                    "default": false,
-                    "markdownDescription": "Experimental (v0.4 preview): run the CLI streaming engine through the native Rust `clanker-core` sidecar instead of Node. Falls back to Node when no matching binary is bundled."
+                    "default": true,
+                    "markdownDescription": "Run the CLI streaming engine through the native Rust `clanker-core` sidecar (default in v0.4). Turn off to force the Node `StreamEngine`; automatically falls back to Node when no matching binary is bundled."
                 }
             }
         }
