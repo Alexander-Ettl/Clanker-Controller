@@ -352,9 +352,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-tile.is-folder-tile.is-expanded::before { background: var(--rail-tile-hover); }
 .project-tile.is-folder-tile.is-expanded { --rim: color-mix(in srgb, var(--accent) 65%, rgb(var(--ink) / 0.3)); }
 
-.project-item .project-pin-badge { left: -2px; top: -2px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.7) calc(var(--dock-pad, 0px) * -1); }
-.project-item .project-pin-badge svg { width: 6.5px; height: 6.5px; }
-.project-item:is(:hover, :focus-within, .is-editing) .project-pin-badge { transform: scale(0.85); opacity: 0; visibility: hidden; }
 .project-item .history-spinner { position: absolute; top: -2px; right: -2px; z-index: 3; width: 11px; height: 11px; pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
 .project-item { --agent: var(--auto-color); }
 .project-item[data-agent='claude'] { --agent: var(--claude-color); }

@@ -5,6 +5,7 @@
 // and discovers models. Event mapping: `normalizeEvent` below.
 
 const { launchFailure } = require('./shared.js');
+const { accountEnv } = require('../provider-accounts.js');
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -122,7 +123,9 @@ function normalizeEvent(raw, { nested = false } = {}) {
         ? { type: 'notice', text: `Hook failed: ${text(data.error?.message || data.error).slice(0, 300)}`, agent: 'copilot' }
         : null;
     case 'result':
-      return { type: 'turn_complete', agent: 'copilot' };
+      // A failed run (signed out, bad flag) still ends with a result line, exitCode 1, and says why only on stderr:
+      // leave the turn open so the engine's exit handler reports that instead of a blank reply.
+      return Number(raw.exitCode) ? null : { type: 'turn_complete', agent: 'copilot' };
     default:
       return null;
   }
@@ -136,31 +139,56 @@ const ACP_PROBE = [
   { jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: os.tmpdir(), mcpServers: [] } },
 ].map((message) => JSON.stringify(message)).join('\n') + '\n';
 
-/** `session/new`'s reply from the ACP output: { models: entries | null, sessionId, error }. Disabled models are left out. */
-function parseAcpModels(stdout) {
+const AUTH_ERROR_RE = /not logged in|not authenticated|no authentication information|authentication required|run.*copilot login|please log in|sign in|unauthorized|\b401\b/i;
+
+/** Structured result of the ACP `session/new` probe (used by both model discovery and the sign-in check). */
+function parseAcpProbe(stdout) {
   for (const line of String(stdout || '').split(/\r?\n/)) {
     let message;
     try { message = JSON.parse(line); } catch { continue; }
-    if (message?.id === 2 && message.error) return { models: null, sessionId: null, error: String(message.error.message || 'session/new failed') };
+    if (message?.id === 2 && message.error) {
+      const rpcError = String(message.error.message || 'session/new failed');
+      return {
+        answered: true, models: null, hasModels: false, sessionId: null,
+        error: rpcError, rpcError,
+        errorCode: Number.isInteger(message.error.code) ? message.error.code : null,
+        errorCategory: text(message.error.data?.category),
+        errorStatus: Number.isInteger(message.error.data?.status) ? message.error.data.status : null,
+      };
+    }
     if (message?.id !== 2 || !message.result) continue;
+    const hasModels = Boolean(message.result.models && typeof message.result.models === 'object');
     const { availableModels = [], currentModelId } = message.result.models || {};
     const seen = new Set();
     const models = availableModels
       .filter((item) => item?.modelId && item._meta?.copilotEnablement !== 'disabled' && !seen.has(item.modelId) && seen.add(item.modelId))
       .map((item) => entry(item.modelId, item.name || item.modelId, item.modelId === currentModelId));
-    return { models: models.length ? models : null, sessionId: message.result.sessionId || null, error: models.length ? null : 'the CLI reported no enabled models for this account' };
+    return {
+      answered: true, models: models.length ? models : null, hasModels,
+      sessionId: message.result.sessionId || null,
+      error: models.length ? null : 'the CLI reported no enabled models for this account',
+      rpcError: null, errorCode: null, errorCategory: '', errorStatus: null,
+    };
   }
-  return { models: null, sessionId: null, error: null };
+  return { answered: false, models: null, hasModels: false, sessionId: null, error: null, rpcError: null, errorCode: null, errorCategory: '', errorStatus: null };
+}
+
+/** `session/new`'s reply from the ACP output: { models: entries | null, sessionId, error }. Disabled models are left out. */
+function parseAcpModels(stdout) {
+  const { models, sessionId, error } = parseAcpProbe(stdout);
+  return { models, sessionId, error };
 }
 
 /** The probe's session holds nothing (no events.jsonl) and is not listed, but would stay on disk: remove just that folder. */
 function removeProbeSession(sessionId, env = process.env, home = os.homedir()) {
   if (!/^[0-9a-f-]{36}$/i.test(sessionId || '')) return;
-  const dir = path.join(env.COPILOT_HOME || path.join(home, '.copilot'), 'session-state', sessionId);
+  const root = path.join(env.COPILOT_HOME || path.join(home, '.copilot'), 'session-state');
+  const dir = path.join(root, sessionId);
   try {
     if (fs.existsSync(path.join(dir, 'events.jsonl'))) return;
     if (!/client_name: github\/acp/.test(fs.readFileSync(path.join(dir, 'workspace.yaml'), 'utf8'))) return;
     fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(root, '.session-operation-locks', `${sessionId}.lock`), { force: true });
   } catch {
     // Leaving an empty session behind is harmless.
   }
@@ -191,15 +219,37 @@ module.exports = {
   logout: { command: '/logout' }, // interactive only: it clears the keychain token or the plain-text one in config.json
   // `copilot login` may show a device code or ask before it stores the token in plain text, so it runs in a terminal you can see.
   terminalLogin: true,
+  watchSignIn: true,
+  // Copilot has no `auth status` command and `--version` exits 0 while signed out. Its ACP `session/new` probe sends no
+  // prompt (nothing is billed): signed-in accounts return `result.models`, while signed-out or invalid tokens omit `models`
+  // or fail with an auth error, and offline/network failures return a connection error (`unknown`).
   authStatus: {
-    args: ['--version'],
-    interpret: (result) => {
-      const output = `${result.stdout || ''}\n${result.stderr || ''}`;
-      if (launchFailure(output)) return 'broken';
+    args: ['--acp'],
+    input: ACP_PROBE,
+    timeoutMs: 15000,
+    interpret: (result, { env, home } = {}) => {
+      const stdout = String(result?.stdout || '');
+      const stderr = String(result?.stderr || '');
+      const probe = parseAcpProbe(stdout);
+      if (probe.sessionId) removeProbeSession(probe.sessionId, env || { ...process.env, ...accountEnv('copilot') }, home);
+      if (launchFailure(stderr) || (!probe.answered && launchFailure(stdout))) return 'broken';
       // VS Code's shim without the real CLI behind it. Run in a terminal, the shim offers to install it.
-      if (/Copilot CLI was not found|no usable GitHub Copilot CLI/i.test(output)) return 'missing';
-      if (/not logged in|authentication required|run.*copilot login|please log in/i.test(output)) return 'signin';
-      return result.ok ? 'ready' : 'signin';
+      if (/Copilot CLI was not found|no usable GitHub Copilot CLI/i.test(`${stderr}\n${stdout}`)) return 'missing';
+      if (probe.answered) {
+        if (probe.rpcError) {
+          if (probe.errorCode === -32000 || probe.errorStatus === 401 || AUTH_ERROR_RE.test(probe.rpcError)) return 'signin';
+          return 'unknown';
+        }
+        return probe.hasModels ? 'connected' : 'signin';
+      }
+      // Ignore JSON-RPC `initialize` lines (their `authMethods` description always mentions `copilot login`).
+      const nonJsonStdout = stdout.split(/\r?\n/).filter((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return false;
+        try { JSON.parse(trimmed); return false; } catch { return true; }
+      }).join('\n');
+      if (AUTH_ERROR_RE.test(`${stderr}\n${nonJsonStdout}`)) return 'signin';
+      return 'unknown';
     },
   },
   installPosix: 'npm install -g @github/copilot@latest && copilot login',
@@ -210,7 +260,7 @@ module.exports = {
     if (!file) return null;
     const result = await runCli(file, ['--acp'], 30000, undefined, ACP_PROBE);
     const { models, sessionId, error } = parseAcpModels(result?.stdout);
-    removeProbeSession(sessionId);
+    removeProbeSession(sessionId, { ...process.env, ...accountEnv('copilot') });
     if (models) return models;
     const detail = error || String(result?.stderr || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1)
       || (result?.ok ? 'the CLI did not answer the model request' : `the CLI exited with code ${result?.code ?? 'unknown'}`);

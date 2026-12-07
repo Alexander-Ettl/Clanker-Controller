@@ -17,12 +17,15 @@ const { fromRateLimitEvent } = require('./claude-usage.js');
 const { attachmentPrompt, codexAttachmentInput } = require('./attachments.js');
 const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallIdx } = require('./agy-question.js');
 const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
-const { turnCost: defaultTurnCost } = require('./api-cost.js');
+const { turnCost: defaultTurnCost, usageRise } = require('./api-cost.js');
 const { AgySubagents } = require('./agy-subagents.js');
 const agyStepOutput = require('./agy-step-output.js');
 const { isLimitNotice } = require('../media/limit-notice.js');
 const providers = require('./providers');
 const { silentTurnMessage } = require('./provider-health.js');
+// Stderr that means the CLI has no sign-in at all (it then exits non-zero without a reply).
+const SIGNED_OUT_STDERR = /\bNo authentication information found\b/i;
+const PROVIDER_ERROR_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', grok: 'Grok' };
 const { LOCAL_MODELS } = require('./local-chat');
 const { NETWORK_RE } = require('./provider-access.js');
 const unrenderedTracker = require('./unrendered-tracker.js');
@@ -889,6 +892,7 @@ class StreamEngine extends EventEmitter {
     this.agyLatestIdxReader = agyLatestIdxReader;
     this.costPricer = costPricer;
     this.keyTurn = null;
+    this.agyResultUsageByConv = new Map(); // conversationId -> last cumulative agy result.usage (fallback delta only)
     this.agyChecklists = new Map(); // toolId -> checklist body (update_steps / TodoWrite / update_todo), preserved on tool_end
     this.startedToolIds = new Set(); // toolIds that emitted tool_start this turn, so completed-only items synthesize a card cleanly
     this.codexBases = new Map(); // repo root -> snapshot, for Codex's per-edit diffs
@@ -1435,6 +1439,17 @@ class StreamEngine extends EventEmitter {
     });
   }
 
+  /** Parses agy step/result usage objects (including cache_read_tokens and thinking_tokens) into api-cost shape. */
+  parseAgyUsage(u) {
+    if (!u || typeof u !== 'object') return null;
+    const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+    const cachedInput = n(u.cache_read_tokens ?? u.cached_input_tokens ?? u.cache_read_input_tokens ?? u.cachedInputTokens);
+    const rawInput = n(u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? u.promptTokens);
+    const fresh = ('cache_read_tokens' in u || 'cache_read_input_tokens' in u) ? rawInput : Math.max(0, rawInput - cachedInput);
+    const output = n(u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? u.completionTokens) + n(u.thinking_tokens ?? u.thinkingTokens);
+    return fresh + cachedInput + output > 0 ? { fresh, cachedInput, output } : null;
+  }
+
   /** Starts tracking an active Gemini API-key turn for live mid-turn cap enforcement and single-attempt settlement. */
   beginKeyTurn(keyPlan, { model, conversationId = null } = {}) {
     this.clearKeyTurnTimer();
@@ -1448,6 +1463,7 @@ class StreamEngine extends EventEmitter {
     const turn = {
       id: keyPlan.id,
       label: keyPlan.label || 'API key',
+      hint: keyPlan.hint || '',
       turnId,
       model: model || 'gemini-4-neon',
       baselineIdx,
@@ -1462,9 +1478,10 @@ class StreamEngine extends EventEmitter {
     this.keyTurn = turn;
     this.turnApiKeyId = turn.id;
     pool.reserve(turn.id, turn.turnId, 0);
+    // Poll every 500ms so fast tool loops are caught before the next model call can overshoot the cap.
     turn.pollTimer = setInterval(() => {
       if (this.keyTurn === turn && this.child && !turn.settled) this.checkKeyTurnCap(this.child, { force: true });
-    }, 1500);
+    }, 500);
     turn.pollTimer.unref?.();
     return turn;
   }
@@ -1487,7 +1504,7 @@ class StreamEngine extends EventEmitter {
 
   /** Computes current turn USD from trajectory DB and/or step stream usage. */
   measureKeyTurnUsd(turn) {
-    if (!turn) return { usd: 0, usage: null };
+    if (!turn) return { usd: 0, usage: null, lastCallUsd: 0 };
     let dbUsage = null;
     if (turn.conversationId && typeof this.agyUsageReader === 'function') {
       try { dbUsage = this.agyUsageReader(turn.conversationId, turn.baselineIdx); } catch { dbUsage = null; }
@@ -1495,29 +1512,30 @@ class StreamEngine extends EventEmitter {
     const stepUsage = this.stepUsageTotal(turn);
     const dbUsd = dbUsage ? (this.costPricer({ model: turn.model, usage: dbUsage })?.usd || 0) : 0;
     const stepUsd = stepUsage ? (this.costPricer({ model: turn.model, usage: stepUsage })?.usd || 0) : 0;
-    if (dbUsd >= stepUsd && dbUsd > 0) return { usd: dbUsd, usage: dbUsage };
-    if (stepUsd > 0) return { usd: stepUsd, usage: stepUsage };
-    return { usd: 0, usage: dbUsage || stepUsage };
+    const lastCallUsd = dbUsage?.lastCall ? (this.costPricer({ model: turn.model, usage: dbUsage.lastCall })?.usd || 0) : 0;
+    if (dbUsd >= stepUsd && dbUsd > 0) return { usd: dbUsd, usage: dbUsage, lastCallUsd };
+    if (stepUsd > 0) return { usd: stepUsd, usage: stepUsage, lastCallUsd: 0 };
+    return { usd: 0, usage: dbUsage || stepUsage, lastCallUsd: 0 };
   }
 
-  /** Checks whether an active API-key turn has reached its key's cap; stops cleanly if so. */
+  /** Checks whether an active API-key turn has reached its key's cap; stops immediately if so. */
   checkKeyTurnCap(child, { force = false } = {}) {
     const turn = this.keyTurn;
     const pool = geminiApiKeys();
     if (!turn || turn.settled || !pool || this.child !== child) return false;
     const now = Date.now();
-    if (!force && now - turn.lastCheckAt < 500) return false;
+    if (!force && now - turn.lastCheckAt < 200) return false;
     turn.lastCheckAt = now;
     const prevUsd = turn.liveUsd;
-    const { usd } = this.measureKeyTurnUsd(turn);
+    const { usd, lastCallUsd } = this.measureKeyTurnUsd(turn);
     if (usd > turn.liveUsd) {
-      turn.lastCallUsd = Math.max(0, usd - prevUsd);
+      turn.lastCallUsd = Math.max(lastCallUsd || 0, Math.max(0, usd - prevUsd));
       turn.liveUsd = usd;
       pool.updateInflight(turn.turnId, usd);
     }
+    const alreadySpent = pool.spent(turn.id) + pool.inflightForKey(turn.id, turn.turnId) + turn.liveUsd;
     const reserve = Math.max(turn.lastCallUsd || 0, 0.05);
-    const projected = pool.spent(turn.id) + pool.inflightForKey(turn.id, turn.turnId) + turn.liveUsd + reserve;
-    if (projected >= pool.capUsd && turn.liveUsd > 0) {
+    if (alreadySpent >= pool.capUsd || (turn.liveUsd > 0 && alreadySpent + reserve >= pool.capUsd)) {
       this.stopForCap(child);
       return true;
     }
@@ -1534,10 +1552,18 @@ class StreamEngine extends EventEmitter {
     this.turnApiKeyId = null;
     const pool = geminiApiKeys();
     if (!pool) return null;
+    let deltaReported = reportedUsage;
+    if (reportedUsage && turn.conversationId) {
+      deltaReported = usageRise(this.agyResultUsageByConv.get(turn.conversationId) || null, reportedUsage);
+      this.agyResultUsageByConv.set(turn.conversationId, reportedUsage);
+    }
     if (skipRecord) { pool.release(turn.turnId); return null; }
     const measured = this.measureKeyTurnUsd(turn);
-    const reportedUsd = reportedUsage ? (this.costPricer({ model: turn.model, usage: reportedUsage })?.usd || 0) : 0;
-    const bestUsd = Math.max(measured.usd || 0, turn.liveUsd || 0, reportedUsd || 0);
+    // Prefer per-call trajectory/step measurement for this turn; agy's result.usage is cumulative across the whole
+    // conversation, so only fall back to its delta when live/trajectory measurement was unavailable.
+    const directUsd = Math.max(measured.usd || 0, turn.liveUsd || 0);
+    const fallbackUsd = directUsd > 0 ? 0 : (deltaReported ? (this.costPricer({ model: turn.model, usage: deltaReported })?.usd || 0) : 0);
+    const bestUsd = directUsd > 0 ? directUsd : fallbackUsd;
     const estimated = !(bestUsd > 0);
     const settledUsd = bestUsd > 0 ? bestUsd : null;
     void pool.record(turn.id, settledUsd, { turnId: turn.turnId, estimated });
@@ -1546,13 +1572,14 @@ class StreamEngine extends EventEmitter {
     return { keyId: turn.id, usd: amount, estimated };
   }
 
-  /** Stops a running Gemini API-key turn cleanly when live usage hits the key's cap. */
+  /** Stops a running Gemini API-key turn immediately when live usage hits the key's cap. */
   stopForCap(child) {
     const turn = this.keyTurn;
     const pool = geminiApiKeys();
     if (!turn || turn.settled) return;
     const settled = this.settleKeyTurn();
-    const spentUsd = pool ? Math.round((pool.spent(turn.id) + (settled?.usd || 0)) * 10000) / 10000 : (settled?.usd || 0);
+    // settleKeyTurn() already updated pool.ledger synchronously via pool.record(), so pool.spent() includes settled.usd.
+    const spentUsd = pool ? Math.round(pool.spent(turn.id) * 10000) / 10000 : (settled?.usd || 0);
     const next = pool ? pool.pick({ excludeId: turn.id }) : null;
     const snap = pool?.snapshot();
     if (child) child.turnCompleted = true;
@@ -1563,12 +1590,14 @@ class StreamEngine extends EventEmitter {
       reason: 'midTurn',
       keyId: turn.id,
       label: turn.label,
+      hint: turn.hint || '',
       turnUsd: settled?.usd || turn.liveUsd || 0,
       spentUsd,
       capUsd: pool?.capUsd || 8,
       period: pool?.period || 'week',
       resetsAt: snap?.resetsAt || null,
-      nextKey: next ? { id: next.id, label: next.label, left: next.left } : null,
+      autoSwitch: Boolean(pool?.autoSwitch),
+      nextKey: next ? { id: next.id, label: next.label, hint: next.hint || '', left: next.left } : null,
     });
     this.emit('event', { type: 'turn_complete', agent: 'gemini', interrupted: true, capStop: true });
   }
@@ -1622,6 +1651,8 @@ class StreamEngine extends EventEmitter {
     }
     if (keyPlan?.fallbackNotice) {
       queueMicrotask(() => this.emit('event', { type: 'notice', agent, text: keyPlan.fallbackNotice }));
+    } else if (keyPlan?.switchNotice) {
+      queueMicrotask(() => this.emit('event', { type: 'notice', agent, text: keyPlan.switchNotice }));
     }
     if (agent === 'gemini' && !live && this.canReuseWarmAgy({ model, effort, resume, permissionMode, attachments, compact, autoCompact, keyPlan })) {
       const reused = this.sendToWarmAgy({ prompt, attachments, model, effort, resume, freshPrompt, attempt, permissionMode, keyPlan });
@@ -1706,8 +1737,10 @@ class StreamEngine extends EventEmitter {
     let stderrBuffer = '';
     let agyInput = Promise.resolve();
     let lastDiagnostic = '';
+    let signInDiagnostic = ''; // e.g. Copilot's "Error: No authentication information found." above its list of sign-in options
     const rememberDiagnostic = line => {
       if (line.trim() && !/^WARNING:/i.test(line.trim())) lastDiagnostic = line.trim().slice(-16384);
+      if (!signInDiagnostic && SIGNED_OUT_STDERR.test(line)) signInDiagnostic = line.trim().replace(/^error:\s*/i, '').slice(0, 240);
     };
     // A live process says nothing until it gets a message, so only per-turn processes have a first-output deadline.
     child.watchdog = live ? null : setTimeout(() => { if (this.child === child) this.failUpstream(agent, `No response from ${agent} after ${FIRST_OUTPUT_TIMEOUT_MS / 1000}s.`); }, FIRST_OUTPUT_TIMEOUT_MS);
@@ -1784,7 +1817,8 @@ class StreamEngine extends EventEmitter {
         this.failUpstream(agent, lastDiagnostic || `${agent} disconnected before replying.`);
         return;
       } else if (code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
-        const detail = lastDiagnostic;
+        // "<CLI> error: Not signed in ..." is the line provider-access.js reads as a sign-in failure (hold + sign-in prompt).
+        const detail = signInDiagnostic ? `${PROVIDER_ERROR_NAMES[agent] || agent} error: Not signed in. ${signInDiagnostic}` : lastDiagnostic;
         this.emit('event', { type: 'delta', text: detail || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines }) || `${agent} exited with code ${code}.`, model: agent, agent });
       } else if (!code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
         const text = lastDiagnostic || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines, diagnostic: lastDiagnostic });
@@ -2009,13 +2043,10 @@ class StreamEngine extends EventEmitter {
     }
     const step = raw?.step_update;
     if (this.keyTurn && !this.keyTurn.settled && step?.usage) {
-      const u = step.usage;
-      const fresh = Number(u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? u.promptTokens ?? 0) || 0;
-      const cachedInput = Number(u.cached_input_tokens ?? u.cache_read_input_tokens ?? u.cachedInputTokens ?? 0) || 0;
-      const output = Number(u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? u.completionTokens ?? 0) || 0;
-      if (fresh + cachedInput + output > 0) {
+      const parsed = this.parseAgyUsage(step.usage);
+      if (parsed) {
         const idxKey = Number.isSafeInteger(step.step_index) ? step.step_index : this.keyTurn.stepUsage.size;
-        this.keyTurn.stepUsage.set(idxKey, { fresh, cachedInput, output });
+        this.keyTurn.stepUsage.set(idxKey, parsed);
       }
     }
     if (step?.step_type === 'unknown' && step.state === 'DONE') {
@@ -2049,16 +2080,14 @@ class StreamEngine extends EventEmitter {
       if (begins || raw?.event === 'result') this.emitAgyContext(child, step?.conversation_id, raw?.event === 'result');
       if (this.keyTurn && !this.keyTurn.settled) {
         if (raw?.event === 'result') {
-          const u = raw.usage || raw.result?.usage;
-          const reportedUsage = u ? {
-            fresh: Number(u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? 0) || 0,
-            cachedInput: Number(u.cached_input_tokens ?? u.cache_read_input_tokens ?? 0) || 0,
-            output: Number(u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? 0) || 0,
-          } : null;
+          const reportedUsage = this.parseAgyUsage(raw.usage || raw.result?.usage);
           this.settleKeyTurn({ reportedUsage });
-        } else if (step?.usage || begins) {
-          if (this.checkKeyTurnCap(child, { force: Boolean(step?.usage) })) return;
+        } else if (step?.usage || begins || step?.state === 'DONE') {
+          if (this.checkKeyTurnCap(child, { force: Boolean(step?.usage || step?.state === 'DONE') })) return;
         }
+      } else if (raw?.event === 'result' && child.agyConversationId) {
+        const reportedUsage = this.parseAgyUsage(raw.usage || raw.result?.usage);
+        if (reportedUsage) this.agyResultUsageByConv.set(child.agyConversationId, reportedUsage);
       }
       this.consumeLine(line, 'gemini');
     }

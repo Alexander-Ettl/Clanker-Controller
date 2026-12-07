@@ -168,6 +168,45 @@ try {
   await send({ type: 'detailLevel', level: 3 });
   assert.equal(await summary.evaluate((el) => el.open), false, 'Detail Level 3 collapses auto-opened work-summary');
 
+  // A busy sibling can hit the retention limit while the reader keeps a finished report open.
+  await summary.evaluate(el => { el.open = true; });
+  const report = await page.locator('.agents-log').elementHandle();
+  await send({ type: 'subagent_start', id: 'active', agent: 'gemini', description: 'Verify the release', subagentType: 'Cross-vendor task', external: true });
+  const burst = (count) => page.evaluate(count => {
+    for (let i = 0; i < count; i++) {
+      window.dispatchEvent(new MessageEvent('message', { data: {
+        type: 'subagent_event', id: 'active', event: { type: 'tool_progress', toolId: 'live', output: String(i) },
+      } }));
+    }
+  }, count);
+  await burst(325);
+  await page.getByText('1 running · 2 done', { exact: true }).waitFor();
+  const activeTab = page.getByRole('tab', { name: /Verify the release/ });
+  await activeTab.waitFor();
+  assert.equal(await report.evaluate(el => el.isConnected), true, 'another agent trimming history keeps the report mounted');
+  assert.equal(await summary.evaluate(el => el.open), true, 'expanded steps stay open during background activity');
+  const tabOrder = await page.locator('.agents-tab-name').allTextContents();
+  await send({ type: 'subagent_event', id: `bridge:${geminiJob.dir}`, at: Date.now() + 1000, event: { type: 'tool_progress', toolId: 'late' } });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await page.locator('.agents-tab-name').allTextContents(), tabOrder, 'activity leaves open tab groups in place');
+  await summary.evaluate(el => { el.open = false; });
+  await page.screenshot({
+    path: path.join(outDir, 'agents-live-update-light.png'),
+    animations: 'disabled',
+    clip: { x: sheet.x, y: sheet.y, width: sheet.width, height: Math.min(sheet.height, 485) },
+  });
+
+  await activeTab.click();
+  await page.locator('.agents-log .msg-pending').waitFor();
+  const liveLog = await page.locator('.agents-log').elementHandle();
+  await burst(20);
+  assert.equal(await liveLog.evaluate(el => el.isConnected), true, 'buffer headroom avoids a replay after each event');
+  await send({ type: 'subagent_end', id: 'active', output: 'Release verified.', durationMs: 1200 });
+  await page.locator('.agents-turn.is-done').waitFor();
+  assert.equal(await liveLog.evaluate(el => el.isConnected), true, 'completion keeps the live log mounted');
+  assert.equal(await page.locator('.agents-log .msg-pending').count(), 0);
+  assert.match(await page.locator('.agents-answer').innerText(), /Release verified/);
+
   assert.deepEqual(errors, []);
   console.log('agents overview ok');
 } finally {

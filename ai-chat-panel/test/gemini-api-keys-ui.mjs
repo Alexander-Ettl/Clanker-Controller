@@ -14,7 +14,7 @@ const KEYS = [
   { id: 'k4', label: 'Account 4', hint: 'c3e8', spentUsd: 0, remainingUsd: 8, capUsd: 8, turns: 0, estimated: 0, state: 'ok' },
 ];
 const api = {
-  enabled: true, allowAutomation: false, capUsd: 8, period: 'week',
+  enabled: true, allowAutomation: false, priority: 'auto', autoSwitch: true, capUsd: 8, period: 'week',
   resetsAt: new Date(2026, 11, 14).toISOString(), keys: KEYS,
   byAccount: {
     default: { remainingUsd: 0, spentUsd: 8, capUsd: 8, count: 1, state: 'capped' },
@@ -48,6 +48,8 @@ try {
     const box = provider.locator('.cs-apikeys');
     assert.equal(await box.count(), 1);
     assert.equal(await box.locator('.cs-apikey').count(), 4);
+    assert.equal(await box.locator('[data-field="label"]').count(), 0, 'no separate key name field');
+    assert.deepEqual(await box.locator('.cs-apikey-name').allInnerTexts(), ['Default', 'Work', 'Any account', 'Any account']);
     assert.match(await box.locator('.cs-apikeys-chip').innerText(), /\$16\.85 left/);
     assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.15 of \$32 this week/);
     assert.match(await box.locator('.cs-apikey.is-capped .cs-apikey-spent').innerText(), /\$8 \/ \$8 · capped/);
@@ -62,23 +64,32 @@ try {
     await provider.scrollIntoViewIfNeeded();
     await provider.screenshot({ path: path.join(outDir, `keys-${theme}-${width}.png`) });
 
-    // Automation opt-in checkbox starts unchecked and toggles cleanly.
-    const autoCheck = box.locator('.cs-apikeys-auto input[type="checkbox"]');
-    assert.equal(await autoCheck.isChecked(), false);
-    await autoCheck.check();
+    // Priority selector and auto-switch / automation switches toggle cleanly.
+    const prioritySelect = box.locator('.cs-apikeys-priority-select');
+    assert.equal(await prioritySelect.inputValue(), 'auto');
+    await prioritySelect.selectOption('api-first');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'priority', priority: 'api-first' });
+
+    const autoSwitch = box.locator('.cs-apikeys-autoswitch [role="switch"]');
+    assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true');
+    await autoSwitch.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'autoSwitch', on: false });
+
+    const automationSwitch = box.locator('.cs-apikeys-automation [role="switch"]');
+    assert.equal(await automationSwitch.getAttribute('aria-checked'), 'false');
+    await automationSwitch.click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'allowAutomation', on: true });
 
-    // Adding sends the key once (with selected accountId) and clears the field.
+    // Adding sends the key once (deriving label from the selected profile) and clears the field.
     const addForm = box.locator('form');
     await addForm.screenshot({ path: path.join(outDir, `add-key-${theme}-${width}.png`) });
     const authKey = 'AQ.' + 'example_-'.repeat(5);
-    await box.locator('[data-field="label"]').fill('Account 5');
     await box.locator('[data-field="key"]').fill(authKey);
     await box.locator('button[type="submit"]').click();
-    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Account 5', key: authKey, accountId: 'default' });
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Default', key: authKey, accountId: 'default' });
     assert.equal(await box.locator('[data-field="key"]').inputValue(), '');
 
-    await box.locator('.cs-apikeys-head input[type="checkbox"]').uncheck();
+    await box.locator('.cs-apikeys-head [role="switch"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'enable', on: false });
 
     const cap = box.locator('input[type="number"]');

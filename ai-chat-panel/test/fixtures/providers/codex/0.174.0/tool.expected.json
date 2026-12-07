@@ -1,0 +1,54 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "codex"
+  },
+  {
+    "type": "delta",
+    "text": "I’ll read `hello.txt`.",
+    "model": "codex",
+    "agent": "codex"
+  },
+  {
+    "type": "tool_start",
+    "toolId": "item_1",
+    "name": "bash",
+    "command": "/bin/bash -lc 'cat -- hello.txt'",
+    "file": "",
+    "agent": "codex"
+  },
+  {
+    "type": "tool_end",
+    "toolId": "item_1",
+    "output": "hello fixture\n",
+    "error": false,
+    "exitCode": 0,
+    "diff": "",
+    "agent": "codex"
+  },
+  {
+    "type": "delta",
+    "text": "hello fixture",
+    "model": "codex",
+    "agent": "codex"
+  },
+  {
+    "type": "token_usage",
+    "agent": "codex",
+    "inputTokens": 49125,
+    "outputTokens": 63,
+    "totalTokens": 49188
+  },
+  {
+    "type": "turn_complete",
+    "agent": "codex",
+    "totalTokens": 49188,
+    "usage": {
+      "fresh": 15589,
+      "cachedInput": 33536,
+      "cacheWrite": 0,
+      "output": 63
+    }
+  }
+]

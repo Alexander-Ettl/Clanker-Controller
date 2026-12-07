@@ -823,13 +823,6 @@
       });
 
       item.append(tile, peek);
-      if (railPinnedProjects.includes(project.id) && !inFolder) {
-        const pin = document.createElement('span');
-        pin.className = 'history-pin project-pin-badge';
-        pin.setAttribute('aria-hidden', 'true');
-        pin.innerHTML = PIN_SVG;
-        item.append(pin);
-      }
       if (!expanded && st.running) {
         const orb = document.createElement('span');
         orb.className = 'pending-orb history-spinner';
@@ -972,13 +965,6 @@
       });
 
       item.append(tile, peek);
-      if (folder.pinned && !folder.parentId) {
-        const pin = document.createElement('span');
-        pin.className = 'history-pin project-pin-badge';
-        pin.setAttribute('aria-hidden', 'true');
-        pin.innerHTML = PIN_SVG;
-        item.append(pin);
-      }
       if (!expanded && entry.running) {
         const orb = document.createElement('span');
         orb.className = 'pending-orb history-spinner';
@@ -2456,7 +2442,7 @@
       historyModal.body.replaceChildren();
       reusableHistoryCards.clear();
     }
-    if (el.id === 'agentsModal') { agentPane.replaceChildren(); agentLog = null; }
+    if (el.id === 'agentsModal') { agentPane.replaceChildren(); agentLog = null; agentTabOrder.clear(); }
     if (el.id === 'projectsModal') projectModal.body.querySelector('.project-gallery').replaceChildren();
     if (el.id === 'loopsModal') document.getElementById('loopsBtn')?.setAttribute('aria-expanded', 'false');
     if (el.id === 'feedbackModal') document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', 'false');
@@ -7045,7 +7031,7 @@
     liveThought = null;
     openThought = null;
     const { fold, body, preview, time, text, startedAt } = thought;
-    if (!text.trim()) { fold.remove(); syncPending(); return; }
+    if (!text.trim()) { fold.remove(); syncPending(); syncPinnedScroll(); return; }
     if (wasLive) {
       fold.classList.remove('is-live');
       fold.querySelector('.thought-label').textContent = 'Thought process';
@@ -7060,6 +7046,7 @@
       fold.classList.remove('is-closing');
       if (body) body.style.maxHeight = '';
       syncPending();
+      syncPinnedScroll();
       return;
     }
     const height = body.getBoundingClientRect().height;
@@ -7067,7 +7054,7 @@
     void body.offsetHeight;
     fold.classList.add('is-closing');
     body.style.maxHeight = '0px';
-    const done = () => { fold.open = false; fold.classList.remove('is-closing'); body.style.maxHeight = ''; syncPending(); };
+    const done = () => { fold.open = false; fold.classList.remove('is-closing'); body.style.maxHeight = ''; syncPending(); syncPinnedScroll(); };
     body.addEventListener('transitionend', done, { once: true });
     setTimeout(() => { if (fold.classList.contains('is-closing')) done(); }, 420);
   }
@@ -7085,7 +7072,7 @@
       }
       scrollTranscriptToEnd();
     }
-    else if (!show && pendingEl.isConnected) pendingEl.remove();
+    else if (!show && pendingEl.isConnected) { pendingEl.remove(); syncPinnedScroll(); }
     renderPendingClock();
     syncPendingClockTick();
   }
@@ -10920,7 +10907,7 @@
   document.addEventListener('visibilitychange', () => {
     refreshAgents();
     if (document.hidden) return;
-    if (!agentsModal.el.hidden && shownAgentId) showAgent(shownAgentId);
+    if (!agentsModal.el.hidden && shownAgentId) showAgent(shownAgentId, { preserveScroll: true });
     if (!historyModal.el.hidden) renderHistory(historySessions);
     document.querySelectorAll('.code-block code[data-lang]').forEach(queueCode);
   });
@@ -11017,6 +11004,12 @@
   let shownAgentId = null;
   let agentLog = null; // the shown agent's log: { el, bubble, cards }
   let agentsTicker = null;
+  let agentTabsFrame = null;
+  const agentTabOrder = new Map();
+
+  function setAgentText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
 
   const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', reconnecting: 'Reconnecting', quiet: 'Quiet', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
   const agentWorking = (agent) => agent.status === 'running' || agent.status === 'background';
@@ -11083,8 +11076,9 @@
   }
   // Its description, else the first line of its task (agents replayed without a start event).
   function agentName(agent) {
+    if (agent.description) return agent.description;
     const task = agent.events.find((e) => e.type === 'task')?.text || '';
-    return agent.description || task.split('\n').find((line) => line.trim())?.trim().slice(0, 80) || agent.subagentType;
+    return task.split('\n').find((line) => line.trim())?.trim().slice(0, 80) || agent.subagentType;
   }
   function agentModelLabel(agent) {
     const id = String(agent.model || '').trim();
@@ -11132,7 +11126,7 @@
     if (message.model && !agent.model) agent.model = message.model;
     if (message.output) addAgentAnswer(agent, message.output);
     saveAgents();
-    if (!agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
+    refreshAgents();
   }
   function agentFor(id, at) {
     if (!subagents.has(id)) subagents.set(id, { id, provider: 'claude', description: '', subagentType: 'agent', status: 'running', lastAt: at, events: [] });
@@ -11175,13 +11169,11 @@
         noteImageGenPath(`subagent:${message.id}`, ev?.output || ev?.text || ev?.file || '');
       }
     } else if (message.type === 'subagent_end') {
-      const wasWorking = agentWorking(agent);
       if (at) agent.lastAt = at;
       agent.status = message.launched ? 'background' : message.error ? 'failed' : 'done';
       if (!message.launched) agent.reconnecting = '';
       if (message.durationMs > 0) agent.durationMs = message.durationMs;
       if (!message.launched) addAgentAnswer(agent, message.output, Boolean(message.error));
-      if (!message.launched && wasWorking && !agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
       if (!message.launched && liveImageGens.has(`subagent:${message.id}`)) {
         const key = `subagent:${message.id}`;
         const file = extractGeneratedImagePath(message.output) || liveImageGens.get(key)?.latestPath || '';
@@ -11189,14 +11181,12 @@
         else if (file) resolveImageGen(key, { file });
       }
     } else if (message.type === 'subagent_status') {
-      const wasWorking = agentWorking(agent);
       const settled = { background: 'background', completed: 'done', failed: 'failed', stopped: 'stopped', killed: 'stopped', ended: 'ended' }[message.status];
       if (settled) {
         agent.status = settled;
         if (settled !== 'background') agent.reconnecting = '';
         if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
       }
-      if (settled && settled !== 'background' && wasWorking && !agentsModal.el.hidden && shownAgentId === agent.id) showAgent(agent.id);
       if (settled && settled !== 'background' && liveImageGens.has(`subagent:${message.id}`)) {
         const key = `subagent:${message.id}`;
         const entry = liveImageGens.get(key);
@@ -11212,19 +11202,25 @@
   function pushAgentEvent(agent, event) {
     agent.events.push(event);
     agent.eventBytes = (agent.eventBytes || 0) + JSON.stringify(event).length * 2;
-    let trimmed = false;
-    while (agent.events.length && (agent.events.length > 300 || agent.eventBytes > 256 * 1024)) {
+    const overCount = agent.events.length > 300;
+    const overBytes = agent.eventBytes > 256 * 1024;
+    let shownTrimmed = false;
+    // Leave room for the next burst so a full buffer doesn't replay the log on every event.
+    while (agent.events.length && ((overCount && agent.events.length > 250)
+      || (overBytes && agent.eventBytes > (agent.events.length > 1 ? 224 : 256) * 1024))) {
       agent.eventBytes -= JSON.stringify(agent.events.shift()).length * 2;
-      trimmed = true;
+      if (agent.id === shownAgentId) shownTrimmed = true;
     }
     let total = [...subagents.values()].reduce((bytes, item) => bytes + (item.eventBytes || 0), 0);
-    for (const item of subagents.values()) while (item.events.length && total > 2 * 1024 * 1024) {
-      const bytes = JSON.stringify(item.events.shift()).length * 2;
-      item.eventBytes -= bytes; total -= bytes;
-      if (item.id === shownAgentId) trimmed = true;
+    if (total > 2 * 1024 * 1024) {
+      for (const item of subagents.values()) while (item.events.length && total > 1792 * 1024) {
+        const bytes = JSON.stringify(item.events.shift()).length * 2;
+        item.eventBytes -= bytes; total -= bytes;
+        if (item.id === shownAgentId) shownTrimmed = true;
+      }
     }
     if (!agentsModal.el.hidden && !document.hidden) {
-      if (trimmed && shownAgentId) showAgent(shownAgentId);
+      if (shownTrimmed) showAgent(shownAgentId, { preserveScroll: true });
       else if (agent.id === shownAgentId) renderAgentEvent(event, true);
     }
   }
@@ -11291,17 +11287,24 @@
     agentsBtn.hidden = !all.length;
     agentsBtn.classList.toggle('is-idle', !working.length);
     agentsBtn.classList.toggle('is-quiet', working.some((agent) => agentState(agent).cls === 'is-quiet'));
-    agentsBtn.querySelector('.agents-chip-count').textContent = String(working.length || all.length);
+    setAgentText(agentsBtn.querySelector('.agents-chip-count'), String(working.length || all.length));
     const label = working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
-    agentsBtn.title = `${label}: click to watch`;
-    agentsBtn.setAttribute('aria-label', label);
+    if (agentsBtn.getAttribute('aria-label') !== label) {
+      agentsBtn.title = `${label}: click to watch`;
+      agentsBtn.setAttribute('aria-label', label);
+    }
     const done = all.length - working.length;
-    agentsModal.count.textContent = !all.length ? '' : working.length && done ? `${working.length} running · ${done} done` : working.length ? `${working.length} running` : `${done} done`;
-    // The "last activity" clocks tick while anything works or the sheet is open.
+    setAgentText(agentsModal.count, !all.length ? '' : working.length && done ? `${working.length} running · ${done} done` : working.length ? `${working.length} running` : `${done} done`);
+    // Refresh relative times while the sheet is visible.
     const tick = !document.hidden && !agentsModal.el.hidden;
     if (tick && !agentsTicker) agentsTicker = setInterval(refreshAgents, 1000);
     if (!tick && agentsTicker) { clearInterval(agentsTicker); agentsTicker = null; }
-    if (!agentsModal.el.hidden && !document.hidden) renderAgentTabs();
+    if (tick && agentTabsFrame === null) {
+      agentTabsFrame = requestAnimationFrame(() => {
+        agentTabsFrame = null;
+        if (!agentsModal.el.hidden && !document.hidden) renderAgentTabs();
+      });
+    }
   }
 
   // Five robot characters in the 16px line style. An agent's robot steps through the set by its
@@ -11324,8 +11327,8 @@
     const color = `hsl(${(BOT_HUES[agent.provider] ?? BOT_HUES.claude) + shift} ${sat}% ${light}%)`;
     // Swapped only when it changes, so the running bob isn't restarted by the once-a-second refresh.
     if (el.dataset.bot !== String(index)) { el.dataset.bot = index; el.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BOTS[index]}</svg>`; }
-    el.className = `agents-bot ${stateCls}`;
-    el.style.setProperty('--bot', color);
+    if (el.className !== `agents-bot ${stateCls}`) el.className = `agents-bot ${stateCls}`;
+    if (el.style.getPropertyValue('--bot') !== color) el.style.setProperty('--bot', color);
     return color;
   }
 
@@ -11334,14 +11337,14 @@
     const logo = window.AGENT_ICONS?.[provider];
     if (logo) {
       if (el.dataset.provider !== provider) { el.dataset.provider = provider; el.innerHTML = logo; }
-      el.className = `agents-mark ${stateCls}`;
-      el.dataset.agent = provider;
+      if (el.className !== `agents-mark ${stateCls}`) el.className = `agents-mark ${stateCls}`;
+      if (el.dataset.agent !== provider) el.dataset.agent = provider;
       return;
     }
     paintBot(el, agent, stateCls);
   }
 
-  // Tabs run newest activity first (ties: newest agent first), so the latest one is never off-screen.
+  // Open on the most recent work (ties: newest agent first).
   const agentsByRecent = () => [...subagents.values()].reverse().sort((a, b) => b.lastAt - a.lastAt);
 
   function agentLaunchGroups() {
@@ -11363,7 +11366,9 @@
         latestByTopic.set(key, group);
       }
     }
-    return groups.reverse().sort((a, b) => b.recent - a.recent);
+    // Keep existing groups in place while the sheet is open so activity doesn't move the reader's tab.
+    const position = group => agentTabOrder.get(group.agents[0].id) ?? -1;
+    return groups.reverse().sort((a, b) => position(a) - position(b) || b.recent - a.recent);
   }
 
   agentTabs.addEventListener('wheel', (event) => {
@@ -11390,7 +11395,7 @@
   function renderAgentTabs() {
     const groups = agentLaunchGroups();
     const all = groups.flatMap(group => group.agents);
-    const signature = JSON.stringify(groups.map(group => group.agents.map(agent => agent.id)));
+    const signature = JSON.stringify(groups.map(group => [group.council, group.agents.map(agent => agent.id)]));
     if (agentTabs.dataset.launchGroups !== signature) {
       const previousTabs = new Map([...agentTabs.querySelectorAll('.agents-tab')].map(tab => [tab.dataset.id, tab]));
       const focused = agentTabs.contains(document.activeElement) ? document.activeElement : null;
@@ -11400,10 +11405,10 @@
         const grouped = group.agents.length > 1;
         const labelId = 'agents-launch-label-' + index;
         if (grouped) {
-          const label = document.createElement('span');
+          const label = agentTabs.querySelector('#' + labelId) || document.createElement('span');
           label.className = 'agents-launch-label';
           label.id = labelId;
-          label.textContent = `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`;
+          setAgentText(label, `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`);
           nodes.push(label);
         }
         for (const agent of group.agents) {
@@ -11415,7 +11420,7 @@
             tab.setAttribute('role', 'tab');
             tab.dataset.id = agent.id;
             tab.innerHTML = '<span class="agents-mark"></span><span class="agents-tab-name"></span><span class="agents-tab-meta"><span class="agents-st"></span><span class="agents-tab-ago"></span></span>';
-            tab.addEventListener('click', () => showAgent(tab.dataset.id));
+            tab.addEventListener('click', () => { if (shownAgentId !== tab.dataset.id) showAgent(tab.dataset.id); });
           }
           tab.classList.toggle('is-launch-member', grouped);
           tab.classList.toggle('is-launch-last', grouped && agent === group.agents.at(-1));
@@ -11423,39 +11428,57 @@
           nodes.push(tab);
         }
       }
-      agentTabs.replaceChildren(...nodes);
+      const keep = new Set(nodes);
+      for (const child of [...agentTabs.children]) if (!keep.has(child)) child.remove();
+      let next = agentTabs.firstChild;
+      for (const node of nodes) {
+        if (node === next) next = next.nextSibling;
+        else if (node.parentNode === agentTabs && agentTabs.moveBefore) agentTabs.moveBefore(node, next);
+        else agentTabs.insertBefore(node, next);
+      }
       agentTabs.dataset.launchGroups = signature;
       focused?.focus({ preventScroll: true });
       agentTabs.scrollTop = scrollTop;
       agentTabs.scrollLeft = scrollLeft;
     }
+    agentTabOrder.clear();
+    all.forEach((agent, index) => agentTabOrder.set(agent.id, index));
     [...agentTabs.querySelectorAll('.agents-tab')].forEach((tab, index) => {
       const agent = all[index];
       const state = agentState(agent);
       const selected = agent.id === shownAgentId;
-      tab.dataset.id = agent.id;
-      tab.setAttribute('aria-selected', String(selected));
-      tab.tabIndex = selected ? 0 : -1;
+      if (tab.getAttribute('aria-selected') !== String(selected)) {
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      }
       if (selected && agentTabs.dataset.shown !== agent.id) { agentTabs.dataset.shown = agent.id; tab.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
-      tab.title = [agentName(agent), state.text, agent.lastAt && new Date(agent.lastAt).toLocaleString()].filter(Boolean).join('\n');
+      const name = agentName(agent);
+      const title = [name, state.text, agent.lastAt && new Date(agent.lastAt).toLocaleString()].filter(Boolean).join('\n');
+      if (tab.title !== title) tab.title = title;
       paintAgentMark(tab.querySelector('.agents-mark'), agent, state.cls);
-      tab.querySelector('.agents-tab-name').textContent = agentName(agent);
+      setAgentText(tab.querySelector('.agents-tab-name'), name);
       const st = tab.querySelector('.agents-st');
-      st.className = `agents-st ${state.cls}`;
-      st.textContent = state.short;
-      tab.querySelector('.agents-tab-ago').textContent = state.ago ? ' · ' + state.ago : '';
+      if (st.className !== `agents-st ${state.cls}`) st.className = `agents-st ${state.cls}`;
+      setAgentText(st, state.short);
+      setAgentText(tab.querySelector('.agents-tab-ago'), state.ago ? ' · ' + state.ago : '');
     });
     const shown = subagents.get(shownAgentId);
     const head = agentPane.querySelector('.agents-head');
     if (shown && head) {
       const state = agentState(shown);
       const statusEl = head.querySelector('.agents-status');
-      statusEl.className = `agents-status agents-st ${state.cls}`;
-      statusEl.textContent = state.text;
+      if (statusEl.className !== `agents-status agents-st ${state.cls}`) statusEl.className = `agents-status agents-st ${state.cls}`;
+      setAgentText(statusEl, state.text);
+      const name = agentName(shown);
+      setAgentText(agentPane.querySelector('.agents-title'), name);
+      const type = head.querySelector('.agents-type');
+      setAgentText(type, shown.subagentType !== name ? shown.subagentType || '' : '');
+      if (type.hidden !== !type.textContent) type.hidden = !type.textContent;
       const steps = shown.events.filter((e) => e.type === 'tool_start').length;
-      head.querySelector('.agents-steps').textContent = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
+      setAgentText(head.querySelector('.agents-steps'), `${steps} ${steps === 1 ? 'step' : 'steps'}`);
       paintAgentModel(head.querySelector('.agents-model'), shown);
-      syncAgentPending(shown);
+      askAgentDetails(shown);
+      syncAgentLogStatus(shown);
     }
   }
   function syncAgentPending(agent) {
@@ -11472,7 +11495,8 @@
       return;
     }
     const pending = agentLog.pending || (agentLog.pending = createPendingIndicator());
-    pending.dataset.agent = agent.provider || 'claude';
+    const provider = agent.provider || 'claude';
+    if (pending.dataset.agent !== provider) pending.dataset.agent = provider;
     const now = Date.now();
     let activeTool = null;
     for (const card of turn.querySelectorAll('.tool-card.is-running[data-started-at]')) {
@@ -11514,7 +11538,7 @@
   }
   function paintAgentModel(el, agent) {
     const label = agentModelLabel(agent);
-    if (el.dataset.label === label) return;
+    if (el.dataset.label === label && el.dataset.agent === agent.provider) return;
     el.dataset.label = label;
     el.hidden = !label;
     el.innerHTML = label ? `${window.AGENT_ICONS?.[agent.provider] || ''}<span>${escapeHtml(label)}</span>` : '';
@@ -11522,10 +11546,31 @@
     el.title = label ? `Model: ${label}` : '';
   }
 
-  function showAgent(id) {
+  function syncAgentLogStatus(agent) {
+    const turn = agentLog?.turn;
+    if (!turn) return;
+    const working = agentWorking(agent);
+    const wasDone = turn.classList.contains('is-done');
+    turn.classList.toggle('is-done', !working);
+    syncAgentPending(agent);
+    if (working) return;
+    if (!wasDone) {
+      foldSteps(turn);
+      syncStepLines(turn);
+      syncDetailBundles(effectiveDetailLevel());
+    }
+    if (agent.durationMs > 0 && !turn.querySelector(':scope > .work-summary')) {
+      turn.prepend(workSummary(`Worked for ${formatDuration(agent.durationMs)}`));
+    }
+  }
+
+  function showAgent(id, { preserveScroll = false } = {}) {
     const agent = subagents.get(id);
     if (!agent) return;
     const prevId = shownAgentId;
+    const previousLog = preserveScroll && prevId === id ? agentLog?.el : null;
+    const previousTop = previousLog?.scrollTop ?? 0;
+    const following = previousLog && previousLog.scrollHeight - previousTop - previousLog.clientHeight < 48;
     const switched = Boolean(prevId && prevId !== id && !agentsModal.el.hidden);
     let tabDir = 1;
     if (switched) {
@@ -11554,7 +11599,7 @@
     const log = document.createElement('div');
     log.className = 'agents-log';
     const turn = document.createElement('div');
-    turn.className = `turn agents-turn${agentWorking(agent) ? '' : ' is-done'}`;
+    turn.className = 'turn agents-turn';
     turn.dataset.agent = agent.provider || 'claude';
     log.appendChild(turn);
     const syncScroll = () => agentsModal.el.classList.toggle('is-scrolled', log.scrollTop > 4 || agentTabs.scrollTop > 4);
@@ -11562,20 +11607,13 @@
     agentPane.append(detailHead, log);
     agentLog = { el: log, turn, bubble: null, cards: new Map(), task: null, pending: null };
     for (const event of agent.events) renderAgentEvent(event, false);
-    if (!agentWorking(agent)) {
-      foldSteps(turn);
-      if (agent.durationMs > 0 && !turn.querySelector(':scope > .work-summary')) {
-        turn.prepend(workSummary(`Worked for ${formatDuration(agent.durationMs)}`));
-      }
-    } else {
-      syncAgentPending(agent);
-    }
+    syncAgentLogStatus(agent);
     syncStepLines(turn);
     syncPriorThoughtFolds(turn);
     syncDetailBundles(effectiveDetailLevel());
-    log.scrollTop = agentWorking(agent) ? log.scrollHeight : 0;
-    syncScroll();
     renderAgentTabs();
+    log.scrollTop = following || (!previousLog && agentWorking(agent)) ? log.scrollHeight : previousTop;
+    syncScroll();
     if (switched) {
       agentPane.style.setProperty('--tab-dir', String(tabDir));
       agentPane.classList.remove('is-tab-entering');
@@ -11770,7 +11808,21 @@
   // a burst of output landing between our scroll and its scroll event never does.
   let stickToEnd = true;
   let lastScrollTop = 0;
+  let lastMaxScroll = 0;
   let transcriptScrollFrame = 0;
+  const maxTranscriptScroll = () => Math.max(0, transcriptEl.scrollHeight - transcriptEl.clientHeight);
+  function syncTranscriptScroll() {
+    lastScrollTop = transcriptEl.scrollTop;
+    lastMaxScroll = maxTranscriptScroll();
+  }
+  function syncPinnedScroll() {
+    if (!stickToEnd) return;
+    const maxScroll = maxTranscriptScroll();
+    if (maxScroll - transcriptEl.scrollTop <= 2) {
+      lastScrollTop = transcriptEl.scrollTop;
+      lastMaxScroll = maxScroll;
+    }
+  }
   // The glass dock covers part of the scrollport, so native drag selection sees an edge below the visible chat.
   let transcriptSelectionDrag = null;
   let selectionScrollFrame = 0;
@@ -11840,10 +11892,16 @@
   transcriptEl.addEventListener('scroll', () => {
     updateTranscriptFade();
     const top = transcriptEl.scrollTop;
-    const scrollingUp = top < lastScrollTop;
-    if (scrollingUp) stickToEnd = false;
-    else if (isTranscriptNearBottom() && !transcriptSelectionDrag?.extending) stickToEnd = true;
+    const maxScroll = maxTranscriptScroll();
+    const clampedAtBottom = maxScroll < lastMaxScroll && maxScroll - top <= 2;
+    const scrollingUp = top < lastScrollTop && !clampedAtBottom;
+    if (scrollingUp) {
+      if (!isTranscriptNearBottom(2)) stickToEnd = false;
+    } else if (isTranscriptNearBottom() && !transcriptSelectionDrag?.extending) {
+      stickToEnd = true;
+    }
     lastScrollTop = top;
+    lastMaxScroll = maxScroll;
     if (!chatFind?.isJumping) {
       if (scrollingUp) loadEarlierHistory(true);
       loadVisibleGaps(scrollingUp);
@@ -11857,11 +11915,12 @@
   function glideTranscriptToEnd() {
     if (restoringHistory) return;
     stickToEnd = true;
+    syncTranscriptScroll();
     if (REDUCED_MOTION.matches) { scrollTranscriptToEnd(true); return; }
     if (tailGlide) return;
     let last = performance.now(), velocity = 0, remainder = 0;
     const chatId = currentChatId;
-    const finish = () => { tailGlide = 0; transcriptEl.scrollTop = transcriptEl.scrollHeight; lastScrollTop = transcriptEl.scrollTop; updateTranscriptFade(); };
+    const finish = () => { tailGlide = 0; transcriptEl.scrollTop = transcriptEl.scrollHeight; syncTranscriptScroll(); updateTranscriptFade(); };
     const step = (now) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
       const position = transcriptEl.scrollTop + remainder;
@@ -11873,7 +11932,7 @@
       velocity = (velocity - GLIDE_OMEGA * carry * dt) * decay;
       const nextPosition = position + gap - nextGap;
       transcriptEl.scrollTop = nextPosition;
-      lastScrollTop = transcriptEl.scrollTop;
+      syncTranscriptScroll();
       remainder = nextPosition - lastScrollTop; // preserve subpixel movement when the browser rounds scrollTop
       updateTranscriptFade();
       tailGlide = requestAnimationFrame(step);
@@ -11885,13 +11944,14 @@
     if (tailGlide && stickToEnd) return; // the glide is already carrying the tail; a snap here would undo it
     if (!force && !stickToEnd) return;
     stickToEnd = true;
+    if (force) syncTranscriptScroll();
     if (transcriptScrollFrame) return;
     const chatId = currentChatId;
     transcriptScrollFrame = requestAnimationFrame(() => {
       transcriptScrollFrame = 0;
       if (chatId !== currentChatId || !stickToEnd) return;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
-      lastScrollTop = transcriptEl.scrollTop;
+      syncTranscriptScroll();
       updateTranscriptFade();
       loadEarlierHistory(); // short pages fill the viewport without loading the whole conversation
     });
@@ -11904,8 +11964,10 @@
     if (h !== lastTranscriptH) { lastTranscriptH = h; transcriptEl.style.setProperty('--transcript-h', `${h}px`); }
     if (stickToEnd && !tailGlide) {
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
-      lastScrollTop = transcriptEl.scrollTop;
+      syncTranscriptScroll();
       updateTranscriptFade();
+    } else if (stickToEnd) {
+      syncPinnedScroll();
     }
   });
   pinToEnd.observe(transcriptEl); // the composer growing shrinks the viewport too
@@ -14712,11 +14774,13 @@
         ensureToolView(lastTodo);
       }
       foldSlice(steps.slice(lastTodoIndex + 1), next);
+      syncPinnedScroll();
       return;
     }
 
     const next = steps[steps.length - 1].nextElementSibling;
     foldSlice(steps, next);
+    syncPinnedScroll();
   }
 
   function collapseTurn(anchor, ms) {
@@ -14741,6 +14805,7 @@
       const role = anchor.parentElement?.querySelector(':scope > .msg-role');
       (role || anchor).after(workSummary(`Worked for ${formatDuration(ms)}`));
     }
+    syncPinnedScroll();
   }
 
   // Tool cards, matched to their result by toolId (Claude tool_use id, Codex
@@ -17054,12 +17119,12 @@
     }
     if (!transcriptEl.childElementCount) transcriptEl.append(emptyState());
     if (Number.isSafeInteger(chat.historyEnd)) measureHistoryPage([...transcriptEl.children]);
-    lastScrollTop = transcriptEl.scrollTop;
+    syncTranscriptScroll();
     if (!synced || follow) scrollTranscriptToEnd(true);
     else {
       if (transcriptScrollFrame) cancelAnimationFrame(transcriptScrollFrame);
       transcriptScrollFrame = 0;
-      stickToEnd = false; transcriptEl.scrollTop = previousTop;
+      stickToEnd = false; transcriptEl.scrollTop = previousTop; syncTranscriptScroll();
     }
   }
 
@@ -17345,7 +17410,7 @@
       });
       historyStart = page.historyStart;
       historyUserStart = page.historyUserStart;
-      lastScrollTop = transcriptEl.scrollTop;
+      syncTranscriptScroll();
       updateTranscriptFade();
       if (followTail && !wasFindLoad) scrollTranscriptToEnd(true);
       else if (!wasFindLoad) requestAnimationFrame(() => loadEarlierHistory());
@@ -17371,7 +17436,7 @@
       if (page.historyEnd < rangeEnd) transcriptEl.insertBefore(createHistoryGap(page.historyEnd, rangeEnd, pageUserEnd, gapUserEnd), gap);
       gap.remove();
     });
-    lastScrollTop = transcriptEl.scrollTop;
+    syncTranscriptScroll();
     updateTranscriptFade();
     settleFindLoad(true);
   }

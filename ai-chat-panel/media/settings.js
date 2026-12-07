@@ -2466,7 +2466,7 @@
     };
     // Gemini 4 Neon on the user's own Google AI Studio API keys: each key has its own cap per week (or month); the host
     // picks the key with the most room left for every turn (lib/gemini-api-keys.js). A key is never shown again after adding.
-    const apiUi = { label: '', key: '', accountId: '', cap: null, error: '', focus: null };
+    const apiUi = { key: '', accountId: null, cap: null, error: '', focus: null };
     let lastGeminiApi = null;
     let lastApiValue = null;
     const money = (n) => `$${n >= 100 ? Math.round(n) : (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
@@ -2474,18 +2474,25 @@
       lastGeminiApi = api;
       const send = (message) => vscode.postMessage({ type: 'geminiApiKey', ...message });
       const box = document.createElement('div');
-      box.className = 'cs-apikeys';
+      box.className = `cs-apikeys${api.keys.length && !api.enabled ? ' is-off' : ''}`;
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', 'Gemini API keys');
       const period = api.period === 'month' ? 'month' : 'week';
       const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-      const head = document.createElement('label');
+      const head = document.createElement('div');
       head.className = 'cs-apikeys-head';
-      head.innerHTML = '<input type="checkbox"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span><span class="cs-apikeys-sum"></span>';
-      const toggle = head.querySelector('input');
-      toggle.checked = api.enabled;
+      head.innerHTML = '<div class="cs-apikeys-head-info"><span class="cs-apikeys-head-title"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span></span><span class="cs-apikeys-sum"></span></div><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button>';
+      const toggle = head.querySelector('.cs-switch');
+      toggle.setAttribute('aria-checked', String(Boolean(api.enabled)));
       toggle.disabled = !api.keys.length;
-      toggle.addEventListener('change', () => send({ op: 'enable', on: toggle.checked }));
+      const flipEnabled = () => {
+        if (toggle.disabled) return;
+        const next = toggle.getAttribute('aria-checked') !== 'true';
+        toggle.setAttribute('aria-checked', String(next));
+        send({ op: 'enable', on: next });
+      };
+      toggle.addEventListener('click', flipEnabled);
+      head.querySelector('.cs-apikeys-head-info').addEventListener('click', flipEnabled);
       const chip = head.querySelector('.cs-apikeys-chip');
       if (api.keys.length) {
         const left = Number.isFinite(api.remainingUsd) ? api.remainingUsd : Math.max(0, (api.budgetUsd || 0) - (api.spentUsd || 0));
@@ -2496,86 +2503,90 @@
       }
       head.querySelector('.cs-apikeys-sum').textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
       box.append(head);
-      if (api.keys.length) {
-        const autoRow = document.createElement('label');
-        autoRow.className = `cs-apikeys-auto${api.enabled ? '' : ' is-disabled'}`;
-        autoRow.innerHTML = '<input type="checkbox"><span>Also use API keys for Auto, queued, and scheduled turns</span>';
-        const autoCheck = autoRow.querySelector('input');
-        autoCheck.checked = Boolean(api.allowAutomation);
-        autoCheck.disabled = !api.enabled;
-        autoCheck.addEventListener('change', () => send({ op: 'allowAutomation', on: autoCheck.checked }));
-        box.append(autoRow);
-      }
+
       const accounts = Array.isArray(profile?.accounts) ? profile.accounts : [];
       const acctLabel = (id) => accounts.find((a) => a.id === id)?.label || '';
-      for (const key of api.keys) {
-        const row = document.createElement('div');
-        row.className = `cs-apikey is-${key.state}`;
-        const pct = Math.min(100, Math.round(key.spentUsd / key.capUsd * 100));
-        row.innerHTML = '<span class="cs-apikey-name"></span><span class="cs-apikey-hint"></span><span class="cs-apikey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="cs-apikey-spent"></span>';
-        const linkedName = key.accountId ? acctLabel(key.accountId) : '';
-        row.querySelector('.cs-apikey-name').textContent = linkedName ? `${key.label} · ${linkedName}` : key.label;
-        row.querySelector('.cs-apikey-hint').textContent = key.hint ? `…${key.hint}` : '';
-        const bar = row.querySelector('.cs-apikey-bar');
-        bar.setAttribute('aria-valuenow', String(pct));
-        bar.setAttribute('aria-label', `${key.label}: ${pct}% of cap used`);
-        bar.firstElementChild.style.width = `${pct}%`;
-        row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.estimated ? ' · est.' : ''}`;
-        // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
-        const trash = document.createElement('button');
-        trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
-        trash.title = `Remove ${key.label}`; trash.setAttribute('aria-label', `Remove ${key.label}`);
-        trash.addEventListener('click', () => {
-          if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
-          trash.dataset.armed = '1'; trash.title = 'Click again to remove';
-          setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${key.label}`; }, 4000);
-        });
-        row.append(trash);
-        box.append(row);
+      if (api.keys.length) {
+        const list = document.createElement('div');
+        list.className = 'cs-apikeys-list';
+        for (const key of api.keys) {
+          const row = document.createElement('div');
+          row.className = `cs-apikey is-${key.state}`;
+          const pct = Math.min(100, Math.round(key.spentUsd / key.capUsd * 100));
+          row.innerHTML = '<span class="cs-apikey-name"></span><span class="cs-apikey-hint"></span><span class="cs-apikey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="cs-apikey-spent"></span>';
+          const linkedName = key.accountId ? acctLabel(key.accountId) : '';
+          const displayName = linkedName || 'Any account';
+          const rowLabel = key.hint ? `${displayName} (…${key.hint})` : displayName;
+          const nameEl = row.querySelector('.cs-apikey-name');
+          nameEl.textContent = displayName;
+          if (!linkedName) { nameEl.classList.add('is-unlinked'); nameEl.title = 'Not linked to a specific profile'; }
+          else nameEl.title = linkedName;
+          row.querySelector('.cs-apikey-hint').textContent = key.hint ? `…${key.hint}` : '';
+          const bar = row.querySelector('.cs-apikey-bar');
+          bar.setAttribute('aria-valuenow', String(pct));
+          bar.setAttribute('aria-label', `${rowLabel}: ${pct}% of cap used`);
+          bar.firstElementChild.style.width = `${pct}%`;
+          row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.estimated ? ' · est.' : ''}`;
+          // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
+          const trash = document.createElement('button');
+          trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
+          trash.title = `Remove ${rowLabel}`; trash.setAttribute('aria-label', `Remove ${rowLabel}`);
+          trash.addEventListener('click', () => {
+            if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
+            trash.dataset.armed = '1'; trash.title = 'Click again to remove';
+            setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${rowLabel}`; }, 4000);
+          });
+          row.append(trash);
+          list.append(row);
+        }
+        box.append(list);
       }
+
+      const controls = document.createElement('div');
+      controls.className = 'cs-apikeys-controls';
       const form = document.createElement('form');
       form.className = 'cs-account-form cs-apikeys-add';
-      form.innerHTML = '<input class="cs-field" data-field="label" type="text" maxlength="40" placeholder="Name" aria-label="Key name" autocomplete="off"><input class="cs-field" data-field="key" type="password" placeholder="API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
+      form.innerHTML = '<input class="cs-apikeys-input" data-field="key" type="password" placeholder="Paste API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
       if (accounts.length) {
         const acctSelect = document.createElement('select');
-        acctSelect.className = 'cs-field cs-apikeys-acct';
+        acctSelect.className = 'cs-apikeys-select cs-apikeys-acct';
         acctSelect.setAttribute('aria-label', 'Linked Google account');
-        const noneOpt = document.createElement('option');
-        noneOpt.value = ''; noneOpt.textContent = 'Any account';
-        acctSelect.append(noneOpt);
         for (const acc of accounts) {
           const opt = document.createElement('option');
           opt.value = acc.id; opt.textContent = acc.label;
           acctSelect.append(opt);
         }
-        acctSelect.value = apiUi.accountId || profile?.active || '';
+        const noneOpt = document.createElement('option');
+        noneOpt.value = ''; noneOpt.textContent = 'Any account';
+        acctSelect.append(noneOpt);
+        const chosen = apiUi.accountId !== null ? apiUi.accountId : (profile?.active || '');
+        acctSelect.value = accounts.some((a) => a.id === chosen) ? chosen : '';
         acctSelect.addEventListener('change', () => { apiUi.accountId = acctSelect.value; });
         form.insertBefore(acctSelect, form.lastElementChild);
       }
-      for (const input of form.querySelectorAll('input')) {
-        const name = input.dataset.field;
-        input.value = apiUi[name];
-        input.addEventListener('input', () => { apiUi[name] = input.value; apiUi.error = ''; });
-        input.addEventListener('focus', () => { apiUi.focus = name; });
-        input.addEventListener('blur', () => { if (apiUi.focus === name) apiUi.focus = null; });
-      }
+      const keyInput = form.querySelector('[data-field="key"]');
+      keyInput.value = apiUi.key;
+      keyInput.addEventListener('input', () => { apiUi.key = keyInput.value; apiUi.error = ''; });
+      keyInput.addEventListener('focus', () => { apiUi.focus = 'key'; });
+      keyInput.addEventListener('blur', () => { if (apiUi.focus === 'key') apiUi.focus = null; });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!apiUi.key.trim()) return;
         const accountId = form.querySelector('.cs-apikeys-acct')?.value || '';
-        send({ op: 'add', label: apiUi.label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
-        apiUi.key = ''; apiUi.label = ''; apiUi.focus = null;
-        for (const input of form.querySelectorAll('input')) input.value = '';
+        const label = accountId ? acctLabel(accountId) : '';
+        send({ op: 'add', label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
+        apiUi.key = ''; apiUi.focus = null;
+        keyInput.value = '';
       });
-      box.append(form);
+      controls.append(form);
       const error = document.createElement('p');
       error.className = 'cs-account-notice'; error.setAttribute('role', 'alert');
       error.textContent = apiUi.error;
       error.hidden = !apiUi.error;
-      box.append(error);
+      controls.append(error);
       const limits = document.createElement('div');
       limits.className = 'cs-apikeys-limits';
-      limits.innerHTML = '<label>Cap per key $<input class="cs-field" type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><label>per <select class="cs-field" aria-label="Cap period"><option value="week">week (resets Monday)</option><option value="month">month</option></select></label>';
+      limits.innerHTML = '<span class="cs-apikeys-limits-label">Cap per key</span><div class="cs-apikeys-limits-group"><label class="cs-apikeys-usd"><span aria-hidden="true">$</span><input type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><span class="cs-apikeys-per">per</span><select class="cs-apikeys-select cs-apikeys-period" aria-label="Cap period"><option value="week">week (resets Monday)</option><option value="month">month</option></select></div>';
       const cap = limits.querySelector('input');
       cap.value = apiUi.cap ?? api.capUsd;
       cap.addEventListener('input', () => { apiUi.cap = cap.value; });
@@ -2583,10 +2594,45 @@
       const select = limits.querySelector('select');
       select.value = period;
       select.addEventListener('change', () => send({ op: 'period', period: select.value }));
-      box.append(limits);
+      controls.append(limits);
+
+      const priorityRow = document.createElement('div');
+      priorityRow.className = `cs-apikeys-limits cs-apikeys-priority${api.keys.length && !api.enabled ? ' is-disabled' : ''}`;
+      priorityRow.innerHTML = '<span class="cs-apikeys-limits-label">Billing priority</span><select class="cs-apikeys-select cs-apikeys-priority-select" aria-label="Billing priority"><option value="auto">Auto (save API budget)</option><option value="api-first">API first, then subscription</option><option value="subscription-first">Subscription first, then API</option></select>';
+      const prioritySelect = priorityRow.querySelector('select');
+      prioritySelect.value = ['auto', 'api-first', 'subscription-first'].includes(api.priority) ? api.priority : 'auto';
+      prioritySelect.disabled = api.keys.length > 0 && !api.enabled;
+      prioritySelect.addEventListener('change', () => send({ op: 'priority', priority: prioritySelect.value }));
+      controls.append(priorityRow);
+      box.append(controls);
+
+      if (api.keys.length) {
+        const makeSwitchRow = (labelText, checked, op, extraClass = '') => {
+          const row = document.createElement('div');
+          row.className = `cs-apikeys-auto${extraClass ? ` ${extraClass}` : ''}${api.enabled ? '' : ' is-disabled'}`;
+          row.innerHTML = `<span class="cs-apikeys-auto-label"></span><button type="button" class="cs-switch is-small" role="switch"></button>`;
+          row.querySelector('.cs-apikeys-auto-label').textContent = labelText;
+          const sw = row.querySelector('.cs-switch');
+          sw.setAttribute('aria-label', labelText);
+          sw.setAttribute('aria-checked', String(Boolean(checked)));
+          sw.disabled = !api.enabled;
+          const flip = () => {
+            if (sw.disabled) return;
+            const next = sw.getAttribute('aria-checked') !== 'true';
+            sw.setAttribute('aria-checked', String(next));
+            send({ op, on: next });
+          };
+          sw.addEventListener('click', flip);
+          row.querySelector('.cs-apikeys-auto-label').addEventListener('click', flip);
+          return row;
+        };
+        box.append(makeSwitchRow('Switch automatically when capped or limited', api.autoSwitch !== false, 'autoSwitch', 'cs-apikeys-autoswitch'));
+        box.append(makeSwitchRow('Also use API keys for Auto, queued, and scheduled turns', Boolean(api.allowAutomation), 'allowAutomation', 'cs-apikeys-automation'));
+      }
+
       const note = document.createElement('p');
-      note.className = 'cs-provider-note';
-      note.textContent = 'Keys stay in your system keychain. By default, keys pay only when you pick Gemini 4 Neon and send manually; running turns stop when live usage reaches the key cap and ask before using your subscription.';
+      note.className = 'cs-apikeys-note';
+      note.textContent = 'Keys stay in your system keychain. Running API turns stop immediately at the cap before the next call can overspend.';
       box.append(note);
       if (lastApiValue) apiValue(lastApiValue);
       return box;

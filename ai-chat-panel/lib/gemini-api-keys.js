@@ -16,9 +16,19 @@ const MAX_LABEL = 40;
 const UNPRICED_TURN_USD = 0.8; // charged when a turn reports no usable usage (median Neon turn, 2026-12-04), so a key never goes uncounted
 const KEY_SHAPE = /^(?:AQ\.[A-Za-z0-9_-]{27,}|[A-Za-z0-9_-]{30,})$/;
 const NEON = /^(?:gemini:)?gemini-4-neon(?:-|$)/i;
+const PRIORITIES = ['auto', 'api-first', 'subscription-first'];
+const AUTO_SUB_LOW_PCT = 15;
 
 const round = (n) => Math.round(n * 10000) / 10000;
 const secretName = (id) => `geminiApiKey.${id}`;
+const keyTag = (k) => (k?.hint ? `…${k.hint}` : k?.label || 'API key');
+
+function subQuotaPct(quotas) {
+  const q = quotas?.gemini;
+  if (!q || typeof q !== 'object') return null;
+  const vals = [q.remaining, q.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
+  return vals.length ? Math.min(...vals) : null;
+}
 
 /** The model ids the pool pays for. Only Neon has a price in api-prices.js, so only Neon can be counted. */
 const covers = (model) => NEON.test(String(model || ''));
@@ -45,6 +55,8 @@ class GeminiApiKeys {
     const saved = store.get() || {};
     this.enabled = saved.enabled === true;
     this.allowAutomation = saved.allowAutomation === true;
+    this.priority = PRIORITIES.includes(saved.priority) ? saved.priority : 'auto';
+    this.autoSwitch = saved.autoSwitch !== false;
     this.capUsd = Number.isFinite(saved.capUsd) && saved.capUsd > 0 ? saved.capUsd : DEFAULT_CAP_USD;
     this.period = saved.period === 'month' ? 'month' : 'week';
     this.keys = (saved.keys || []).filter((k) => k?.id && typeof k.label === 'string').slice(0, MAX_KEYS);
@@ -68,6 +80,7 @@ class GeminiApiKeys {
   save() {
     const result = this.store.set({
       enabled: this.enabled, allowAutomation: this.allowAutomation,
+      priority: this.priority, autoSwitch: this.autoSwitch,
       capUsd: this.capUsd, period: this.period, keys: this.keys, ledger: this.ledger,
     });
     this.onChange();
@@ -163,6 +176,13 @@ class GeminiApiKeys {
 
   async setEnabled(on) { this.enabled = Boolean(on) && this.keys.length > 0; await this.save(); }
   async setAllowAutomation(on) { this.allowAutomation = Boolean(on); await this.save(); }
+  async setPriority(priority) {
+    if (!PRIORITIES.includes(priority)) return false;
+    this.priority = priority;
+    await this.save();
+    return true;
+  }
+  async setAutoSwitch(on) { this.autoSwitch = Boolean(on); await this.save(); }
 
   async setCap(usd) {
     const value = Number(usd);
@@ -174,27 +194,45 @@ class GeminiApiKeys {
 
   async setPeriod(period) { this.period = period === 'month' ? 'month' : 'week'; await this.save(); }
 
+  /** True when the pool can back a Neon turn on an API key (used by Auto-Routing and scheduler availability checks). */
+  hasAvailableBudget(model, { source = 'auto' } = {}) {
+    if (!this.enabled || !this.keys.length || !covers(model)) return false;
+    if (source !== 'manual' && !this.allowAutomation) return false;
+    if (this.priority !== 'api-first' && !this.autoSwitch) return false;
+    return Boolean(this.pick());
+  }
+
+  /** Remaining API key budget as 0..100 for Auto-Routing quota health, or null when the pool cannot back this model. */
+  budgetRemainingPct(model, { source = 'auto' } = {}) {
+    if (!this.hasAvailableBudget(model, { source })) return null;
+    const total = this.capUsd * this.keys.length;
+    if (!(total > 0)) return null;
+    const left = this.keys.reduce((sum, k) => sum + this.remaining(k.id), 0);
+    return Math.max(1, Math.min(100, Math.round((left / total) * 100)));
+  }
+
   /** The key the next Neon turn uses: the one with the most room left (>= MIN_START_USD when cap permits), or null. */
   pick({ excludeId = null } = {}) {
     const floor = Math.min(MIN_START_USD, this.capUsd);
     let best = null;
-    for (const { id, label } of this.keys) {
+    for (const { id, label, hint } of this.keys) {
       if (excludeId && id === excludeId) continue;
       const key = this.secretsCache.get(id);
       const left = this.remaining(id);
-      if (key && left >= floor && (!best || left > best.left)) best = { id, label, key, left };
+      if (key && left >= floor && (!best || left > best.left)) best = { id, label, hint: hint || '', key, left };
     }
     return best;
   }
 
   /**
    * What a turn on `model` does:
-   * - `{ use: false }` when the pool is off, doesn't cover `model`, `skipApiKey` is set, or an automated turn runs with `allowAutomation` off.
-   * - `{ use: true, id, label, key, left, capUsd }` with the selected key.
-   * - `{ use: false, blocked, resetsAt, capUsd, period }` when every key is at its cap on a manual turn (asks before falling back).
-   * - `{ use: false, fallbackNotice, resetsAt }` when every key is capped on an automated turn (falls back to subscription quietly).
+   * - `{ use: false }` when the pool is off, doesn't cover `model`, `skipApiKey` is set, an automated turn runs with
+   *   `allowAutomation` off, or priority chooses Antigravity subscription for this turn.
+   * - `{ use: true, id, label, hint, key, left, capUsd, switchNotice? }` with the selected key.
+   * - `{ use: false, fallbackNotice, resetsAt }` when every key is capped and auto-switch (or automation) falls back to subscription.
+   * - `{ use: false, blocked, resetsAt, capUsd, period }` when every key is capped on a manual turn with auto-switch off.
    */
-  plan(model, { source = 'manual', skipApiKey = false, keyId = null } = {}) {
+  plan(model, { source = 'manual', skipApiKey = false, keyId = null, quotas = null } = {}) {
     if (skipApiKey || !this.enabled || !this.keys.length || !covers(model)) return { use: false };
     const isAutomated = source !== 'manual';
     if (isAutomated && !this.allowAutomation) return { use: false };
@@ -205,12 +243,52 @@ class GeminiApiKeys {
       const secret = target && this.secretsCache.get(keyId);
       const left = target ? this.remaining(keyId) : 0;
       const floor = Math.min(MIN_START_USD, this.capUsd);
-      if (target && secret && left >= floor) return { use: true, id: target.id, label: target.label, key: secret, left, capUsd: this.capUsd };
+      if (target && secret && left >= floor) {
+        return { use: true, id: target.id, label: target.label, hint: target.hint || '', key: secret, left, capUsd: this.capUsd };
+      }
     }
+    const subPct = subQuotaPct(quotas);
+    if (this.priority === 'subscription-first') {
+      if (subPct === null || subPct > 0 || !this.autoSwitch) return { use: false };
+      const key = this.pick();
+      if (key) {
+        return {
+          use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd,
+          switchNotice: `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota reached.`,
+        };
+      }
+      return { use: false };
+    }
+    if (this.priority === 'auto') {
+      // Save API budget: stay on Antigravity subscription while quota is healthy (>= 15%) or unknown;
+      // spill to API keys when subscription quota is low or exhausted.
+      if (subPct === null || subPct >= AUTO_SUB_LOW_PCT) return { use: false };
+      if (!this.autoSwitch) return { use: false };
+      const key = this.pick();
+      if (key) {
+        return {
+          use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd,
+          switchNotice: subPct === 0
+            ? `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota reached.`
+            : `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota low (${subPct}%).`,
+        };
+      }
+      if (subPct > 0) {
+        return {
+          use: false, resetsAt,
+          fallbackNotice: `Ran on Antigravity subscription: every Gemini API key reached its $${this.capUsd} cap.`,
+        };
+      }
+      return { use: false };
+    }
+    // priority === 'api-first'
     const key = this.pick();
-    if (key) return { use: true, id: key.id, label: key.label, key: key.key, left: key.left, capUsd: this.capUsd };
-    if (isAutomated) {
-      return { use: false, fallbackNotice: 'Ran on subscription: every Gemini API key reached its cap.', resetsAt };
+    if (key) return { use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd };
+    if (this.autoSwitch || isAutomated) {
+      return {
+        use: false, resetsAt,
+        fallbackNotice: `Switched to Antigravity subscription: every Gemini API key reached its $${this.capUsd} cap.`,
+      };
     }
     return {
       use: false,
@@ -248,13 +326,15 @@ class GeminiApiKeys {
   }
 
   /** The Settings card's actions. */
-  async act({ op, id, label, key, accountId, on, usd, period } = {}) {
+  async act({ op, id, label, key, accountId, on, usd, period, priority } = {}) {
     if (op === 'add') return this.add(label, key, accountId);
     if (op === 'remove') return { ok: await this.remove(id) };
     if (op === 'rename') return { ok: await this.rename(id, label) };
     if (op === 'link') return { ok: await this.linkAccount(id, accountId) };
     if (op === 'enable') return { ok: (await this.setEnabled(on), true) };
     if (op === 'allowAutomation') return { ok: (await this.setAllowAutomation(on), true) };
+    if (op === 'priority') return { ok: await this.setPriority(priority) };
+    if (op === 'autoSwitch') return { ok: (await this.setAutoSwitch(on), true) };
     if (op === 'cap') return (await this.setCap(usd)) ? { ok: true } : { ok: false, error: 'Enter a cap in dollars, for example 8.' };
     if (op === 'period') return { ok: (await this.setPeriod(period), true) };
     return { ok: false };
@@ -291,7 +371,9 @@ class GeminiApiKeys {
     const remainingUsd = round(keys.reduce((sum, k) => sum + k.remainingUsd, 0));
     const unlinkedRemainingUsd = round(keys.filter((k) => !k.accountId).reduce((sum, k) => sum + k.remainingUsd, 0));
     return {
-      enabled: this.enabled, allowAutomation: this.allowAutomation, capUsd: this.capUsd, period: this.period,
+      enabled: this.enabled, allowAutomation: this.allowAutomation,
+      priority: this.priority, autoSwitch: this.autoSwitch,
+      capUsd: this.capUsd, period: this.period,
       resetsAt: periodEnd(this.period, now).toISOString(), keys, byAccount,
       spentUsd, budgetUsd, remainingUsd, unlinkedRemainingUsd,
     };
@@ -302,4 +384,4 @@ let current = null;
 const setCurrent = (instance) => { current = instance; };
 const getCurrent = () => current;
 
-module.exports = { GeminiApiKeys, covers, periodStart, periodEnd, setCurrent, getCurrent, DEFAULT_CAP_USD, MIN_START_USD, UNPRICED_TURN_USD, MAX_KEYS };
+module.exports = { GeminiApiKeys, covers, periodStart, periodEnd, setCurrent, getCurrent, subQuotaPct, DEFAULT_CAP_USD, MIN_START_USD, UNPRICED_TURN_USD, MAX_KEYS, PRIORITIES, AUTO_SUB_LOW_PCT };

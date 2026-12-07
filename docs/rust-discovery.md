@@ -8,7 +8,7 @@
 
 ## 1. Current Architecture Map
 
-Measured against `main` (`v0.3.2`, 2026-12-07):
+Measured against `main` (`v0.3.3` + reconciled working tree, 2026-12-07):
 
 | Subsystem | Location | Lines | Role | Slice 1? |
 |---|---|---:|---|---|
@@ -123,6 +123,8 @@ Verified directly against `ChatRun` (`ai-chat-panel/extension.js`) and `ChatStor
 3. **Quota-limit detection (`media/limit-notice.js#L8`):** `isLimitNotice` checks only the **last non-empty line** (≤ 400 chars) so a long partial reply ending in a CLI limit line still triggers auto-Continue scheduling behind the reset time, preserving queued follow-ups in order and honoring `autoContinueOnLimit: false`.
 4. **Cross-provider handoff (`extension.js#L1017`):** Switching from provider A → B sends a briefing of prior turns with `resume: null`; returning B → A passes A's saved `session.id` in `resume`, briefs only missed turns (`from = session.seen`), and always attaches a `freshPrompt` fallback containing the full history in case native resume fails.
 5. **Cancellation & auth-hold safety (`extension.js#L1413`, `#L1945`):** `Stop` is an emergency brake that always pauses a non-empty queue (`queuePaused = true`); a signed-out CLI holds queued prompts without dropping them and drains automatically on `authResolved(agent)`.
+6. **Provider failure-boundary rules (`providers/copilot.js#L125`, `stream-engine.js#L783`):** A failed Copilot run that still prints a `result` line with a non-zero `exitCode` leaves the turn open to the exit handler so stderr auth/CLI errors are reported instead of a blank reply; an Antigravity `result` with `status: "ERROR"` reports the failure and pauses queued follow-ups even when it carries partial reply text (quota errors still enter the reset flow).
+7. **Gemini API key billing & live cap guard (`gemini-api-keys.js#L197`, `stream-engine.js#L1530`):** Gemini 4 Neon turns respect `priority` (`auto`, `api-first`, `subscription-first`) and `autoSwitch` (default `true`), settle once per turn from per-call trajectory usage (falling back only to a per-turn `usageRise` delta of cumulative `result.usage`), and stop promptly mid-turn when `alreadySpent + reserve >= capUsd`.
 
 ### 3.5 Explicit Non-Goals for Slice 1
 
@@ -141,7 +143,7 @@ Rust Slice 1 has a deterministic, zero-network, zero-real-CLI parity suite from 
 | Verification Layer | Suite | Coverage | Current Status |
 |---|---|---|---|
 | **Unified `ChatRun` contract oracle** | `ai-chat-panel/test/chat-run-contract.test.js` | 7 end-to-end state-machine contracts: (1) send/stream/tool/reload, (2) queue order/edit/reorder/pause/pinned root, (3) quota-limit auto-Continue + opt-out, (4) cross-provider handoff + native resume, (5) `Stop` cancellation & partial reply, (6) crash recovery + session reuse + pause/opt-out, (7) auth-hold + `authResolved` drain | **7/7 passing** (~0.7 s) |
-| **Real 4-provider CLI stream fixtures (`PROVIDER-02`)** | `ai-chat-panel/test/provider-fixtures.test.js` + `test/fixtures/providers/{claude,codex,copilot,gemini}/` | 10 anonymized real CLI recordings (`text`, `tool`, `signed-out`, `rate-limit`) with golden `.expected.json` event traces | **21/21 passing** (0 skipped) |
+| **Real 4-provider CLI stream fixtures (`PROVIDER-02`)** | `ai-chat-panel/test/provider-fixtures.test.js` + `test/fixtures/providers/{claude,codex,copilot,gemini}/` | 13 anonymized real CLI recordings (`claude`: `text`/`tool`/`signed-out`, `gemini`: `text`/`tool`/`signed-out`, `copilot`: `text`/`tool`/`signed-out`, `codex`: `text`/`tool`/`rate-limit`/`signed-out`) with golden `.expected.json` event traces | **27/27 passing** (0 skipped) |
 | **Deep queue & scheduling edge cases** | `ai-chat-panel/test/turn-queue.test.js` | Combined queue strip, reorder/combine/split/undo, quota-reset deferral, crash recovery, restart opt-out, Auto reroute | Existing suite (passing) |
 | **Auth hold & Auto failover** | `ai-chat-panel/test/auth-hold.test.js` | Signed-out holds, Auto provider failover, Send Now safety, multi-window replay | Existing suite (passing) |
 | **Handoff & crash snapshot recovery** | `ai-chat-panel/test/chat-handoff.test.js`, `ai-chat-panel/test/chat-recovery.test.js` | Cross-provider briefing, compaction checkpoints, HMAC snapshot restore | Existing suites (passing) |
@@ -163,7 +165,7 @@ Each phase ends with an automated test gate so implementation can run mostly han
    - Gate: `cargo test` round-trips every command/event schema; zero changes to Node runtime.
 2. **Phase 2 · Rust `StreamEngine` Parser (~80k–200k tokens)**
    - Port Claude, Codex, Gemini (`agy`), and Copilot stream parsers into `clanker-stream`.
-   - Gate: Rust integration test reads all 10 `ai-chat-panel/test/fixtures/providers/**.jsonl` files and diffs byte-for-byte against `*.expected.json` (100% parity with `provider-fixtures.test.js`).
+   - Gate: Rust integration test reads all 13 `ai-chat-panel/test/fixtures/providers/**.jsonl` files and diffs byte-for-byte against `*.expected.json` (100% parity with `provider-fixtures.test.js`).
 3. **Phase 3 · Rust `ChatRun` State Machine (~120k–350k tokens)**
    - Port turn lifecycle, queue mutations, `Stop`, quota-limit scheduling requests, handoff prompt assembly, auth-hold, and crash recovery into `clanker-core` over stdio NDJSON.
    - Gate: Node `RustChatRunAdapter` passes all 7 tests in `ai-chat-panel/test/chat-run-contract.test.js` with `CLANKER_RUST_CORE=1`.

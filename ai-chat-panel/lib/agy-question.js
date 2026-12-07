@@ -1,7 +1,9 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { accountEnv } = require('./gemini-accounts.js');
 
 // AGY omits ask_question from stream-json (step_type: unknown). The original
 // tool call is still stored in its local SQLite trajectory, as a protobuf Step.
@@ -58,11 +60,23 @@ function decodeThought(payload) {
 }
 
 const CONVERSATION_ID = /^[a-f0-9-]{36}$/i;
+/** Resolves an agy conversation DB under the active Antigravity account's HOME first, falling back to os.homedir(). */
+function conversationDbPath(conversationId) {
+  if (!CONVERSATION_ID.test(conversationId || '')) return null;
+  const acctHome = accountEnv('gemini')?.HOME;
+  if (acctHome) {
+    const candidate = path.join(acctHome, '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`);
+}
+
 /** agy's trajectory file for a conversation, opened read-only; the caller closes it. Null for an id that is not a conversation id. */
 function openConversation(conversationId) {
-  if (!CONVERSATION_ID.test(conversationId || '')) return null;
+  const dbPath = conversationDbPath(conversationId);
+  if (!dbPath || !fs.existsSync(dbPath)) return null;
   const { DatabaseSync } = require('node:sqlite');
-  return new DatabaseSync(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`), { readOnly: true });
+  return new DatabaseSync(dbPath, { readOnly: true });
 }
 
 /** New thinking summaries of the current turn with a step index above `after` and below `before`, oldest first: [{ idx, text }]. */
@@ -142,7 +156,7 @@ function readCallUsage(conversationId, afterIdx = -1) {
   if (!db) return null;
   try {
     const rows = db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? AND length(data) > 0 ORDER BY idx').all(Number.isSafeInteger(afterIdx) ? afterIdx : -1);
-    let calls = 0, lastIdx = afterIdx, fresh = 0, cachedInput = 0, output = 0, peakPrompt = 0;
+    let calls = 0, lastIdx = afterIdx, fresh = 0, cachedInput = 0, output = 0, peakPrompt = 0, lastCall = null;
     for (const row of rows) {
       let decoded = null;
       try { decoded = decodeCallUsage(Buffer.from(row.data)); } catch { /* skip unknown row */ }
@@ -152,19 +166,20 @@ function readCallUsage(conversationId, afterIdx = -1) {
       fresh += decoded.fresh;
       cachedInput += decoded.cachedInput;
       output += decoded.output;
+      lastCall = { fresh: decoded.fresh, cachedInput: decoded.cachedInput, output: decoded.output };
       const promptTokens = decoded.fresh + decoded.cachedInput;
       if (promptTokens > peakPrompt) peakPrompt = promptTokens;
     }
     if (!calls) return null;
-    return { calls, lastIdx, fresh, cachedInput, output, peakPrompt };
+    return { calls, lastIdx, fresh, cachedInput, output, peakPrompt, lastCall };
   } catch { return null; }
   finally { db.close(); }
 }
 
 function readQuestion(conversationId, stepIndex) {
-  if (!/^[a-f0-9-]{36}$/i.test(conversationId || '') || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
-  const databasePath = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`);
-  return readDatabase(databasePath, stepIndex);
+  if (!CONVERSATION_ID.test(conversationId || '') || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
+  const databasePath = conversationDbPath(conversationId);
+  return databasePath && fs.existsSync(databasePath) ? readDatabase(databasePath, stepIndex) : null;
 }
 
 module.exports = { readQuestion, decodeQuestion, readThoughts, decodeThought, readContext, decodeContext, decodeCallUsage, readLatestCallIdx, readCallUsage };

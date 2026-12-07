@@ -85,5 +85,103 @@ try {
     assert.ok(biggest(steps(second, key)) <= MAX_STEP, `${label} moved ${biggest(steps(second, key))}px in one frame (second queued prompt)`);
   }
   assert.ok(moving(steps(second, 'dock')) >= 6, 'the second row grows the dock over several frames');
-  console.log('send-motion ok: idle send, first queued prompt and second queued prompt all move frame by frame');
+
+  // Sending or dequeuing while the dock or previous turn shrinks must keep the new prompt above the prompt queue
+  // and keep the tail pinned for incoming output (while an actual upward scroll still releases the pin).
+  const queueItems = [
+    { id: 'q1', text: 'Installing Rust on CI', modelId: 'auto', attachments: [] },
+    { id: 'q2', text: 'Wiki Update for v0.4', modelId: 'auto', attachments: [] },
+    { id: 'q3', text: 'Planning v0.4 with Gemini Neon', modelId: 'auto', attachments: [] },
+  ];
+  const tailState = page => page.evaluate(() => {
+    const transcript = document.querySelector('.transcript');
+    const dock = document.querySelector('.compose-row').getBoundingClientRect();
+    const lastUser = [...transcript.querySelectorAll('.msg-user')].pop()?.getBoundingClientRect();
+    const lastTurn = transcript.querySelector('.turn:last-child')?.getBoundingClientRect();
+    return {
+      gap: transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop,
+      scrollTop: transcript.scrollTop,
+      userBelowDock: lastUser ? lastUser.bottom - dock.top : null,
+      turnBelowDock: lastTurn ? lastTurn.bottom - dock.top : null,
+    };
+  });
+
+  // 1) Steer while a running turn has expanded thought + tool output and a 3-item prompt queue.
+  {
+    const { page } = await openChat(browser, { width: 760, height: 760, sidebar: true, realTime: true });
+    await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), {
+      type: 'chatLoaded',
+      running: { agentId: 'claude', startedAt: Date.now() - 5000 },
+      chat: { id: 'queue-steer', messages, turnQueue: { turns: queueItems, paused: false } },
+    });
+    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      const send = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      send({ type: 'userMessage', chatId: 'queue-steer', text: 'do this' });
+      send({ type: 'thought', chatId: 'queue-steer', text: 'Thinking line\n'.repeat(20) });
+      send({ type: 'tool_use', chatId: 'queue-steer', toolId: 't1', name: 'Bash', input: { command: 'npm test' } });
+      send({ type: 'tool_delta', chatId: 'queue-steer', toolId: 't1', output: 'running test\n'.repeat(20) });
+    });
+    await page.waitForTimeout(350);
+    await page.locator('#promptInput').fill('continue with something else');
+    await page.evaluate(() => {
+      document.querySelector('#promptInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(550);
+    const afterSend = await tailState(page);
+    assert.ok(afterSend.gap <= 2, `steered prompt should reach bottom (gap=${afterSend.gap})`);
+    assert.ok(afterSend.userBelowDock < 0, `steered prompt must sit above prompt queue (diff=${afterSend.userBelowDock})`);
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'delta', chatId: 'queue-steer', agent: 'claude', text: 'Streaming reply.\n\n'.repeat(12) } }));
+    });
+    await page.waitForTimeout(350);
+    const afterDelta = await tailState(page);
+    assert.ok(afterDelta.gap <= 2 && afterDelta.turnBelowDock < 0, `streaming reply must stay above prompt queue (gap=${afterDelta.gap})`);
+    await page.close();
+  }
+
+  // 2) Queue shrinks (Send now / dequeue) right before the queued prompt lands and starts streaming.
+  {
+    const { page } = await openChat(browser, { width: 760, height: 760, sidebar: true, realTime: true });
+    await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), {
+      type: 'chatLoaded',
+      running: { agentId: 'claude', startedAt: Date.now() - 5000 },
+      chat: { id: 'queue-dequeue', messages, turnQueue: { turns: queueItems, paused: false } },
+    });
+    await page.waitForTimeout(350);
+    await page.evaluate(remaining => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'turnQueue', chatId: 'queue-dequeue', paused: false, turns: remaining } }));
+    }, queueItems.slice(1));
+    await page.waitForTimeout(40);
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'turn_complete', chatId: 'queue-dequeue', interrupted: true } }));
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'userMessage', chatId: 'queue-dequeue', text: 'Installing Rust on CI', clientTurnId: 'q1' } }));
+    });
+    await page.waitForTimeout(550);
+    const afterDequeue = await tailState(page);
+    assert.ok(afterDequeue.gap <= 2 && afterDequeue.userBelowDock < 0, `dequeued prompt must sit above prompt queue (gap=${afterDequeue.gap}, diff=${afterDequeue.userBelowDock})`);
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'delta', chatId: 'queue-dequeue', agent: 'claude', text: 'Streaming reply.\n\n'.repeat(12) } }));
+    });
+    await page.waitForTimeout(350);
+    const afterDelta = await tailState(page);
+    assert.ok(afterDelta.gap <= 2 && afterDelta.turnBelowDock < 0, `reply after dequeue must stay above prompt queue (gap=${afterDelta.gap})`);
+
+    // Scrolling up manually must still release the tail pin.
+    const scrolledUpTo = await page.evaluate(() => {
+      const transcript = document.querySelector('.transcript');
+      transcript.scrollTop = Math.max(0, transcript.scrollTop - 300);
+      return transcript.scrollTop;
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'delta', chatId: 'queue-dequeue', agent: 'claude', text: 'More streaming output.\n\n'.repeat(10) } }));
+    });
+    await page.waitForTimeout(250);
+    const heldAt = await page.evaluate(() => document.querySelector('.transcript').scrollTop);
+    assert.ok(Math.abs(heldAt - scrolledUpTo) <= 2, `manual scroll up must stay released (${scrolledUpTo} -> ${heldAt})`);
+    await page.close();
+  }
+
+  console.log('send-motion ok: idle send, queued prompts, queue shrink/steer and scroll-up release all verified');
 } finally { await browser.close(); }

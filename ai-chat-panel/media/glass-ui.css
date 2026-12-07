@@ -284,7 +284,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   /* ----- Inputs: recessed wells ----- */
   & :is(.cs-num, .cs-select, .cs-area, .cs-field, .cs-dd-trigger):not(.project-gallery-search) {
     border-color: transparent;
-    background: var(--gc-well-fill);
+    background-color: var(--gc-well-fill);
     box-shadow: var(--gc-well);
   }
   & .cs-dd-trigger:hover { background: rgb(var(--ink) / 0.06); }

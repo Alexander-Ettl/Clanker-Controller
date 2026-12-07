@@ -2598,6 +2598,11 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   padding: 0 0 var(--bubble-pad-y);
   margin: 0 calc(var(--bubble-pad-y) - var(--bubble-pad-x));
 }
+/* Attachment-only prompts (skill, file, image, or quote without body text) need no gap below the strip, so all four sides match --bubble-pad-y. */
+.msg-user:has(> .msg-user-content > .msg-user-text:empty) > .attachment-strip.msg-attachments,
+.msg-user > .attachment-strip.msg-attachments:last-child {
+  padding-bottom: 0;
+}
 /* Nested corners: the chip's radius is the bubble's less the inset between them, and the picture's the chip's less its own padding. */
 .msg-attachments .attachment-chip {
   --chip-pad: 5px;
@@ -9842,6 +9847,7 @@ body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .transcri
   isolation: isolate;
   margin-bottom: calc(-1 * (var(--dock-h, 0px) + 10px));
   padding-bottom: calc(16px + var(--dock-h, 0px) + 10px);
+  scroll-padding-bottom: calc(16px + var(--dock-h, 0px) + 10px);
 }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .transcript::-webkit-scrollbar-track {
   margin-bottom: calc(18px + var(--dock-h, 0px));

@@ -101,6 +101,11 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
     return agents.some((name) => name !== 'auto' && quotaAvailable(quotas, name));
   }
   const quota = typeof modelOrTask === 'string' ? quotas?.[agent] : quotaFor(quotas, modelOrTask?.modelId, agent);
+  if (agent === 'gemini') {
+    const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
+    const modelId = typeof modelOrTask === 'string' ? '' : (modelOrTask?.modelId || modelOrTask?.model || '');
+    if (geminiApiKeys()?.hasAvailableBudget(modelId, { source: 'scheduled' })) return true;
+  }
   if (quota?.secondary?.remaining === 0) return false;
   return agent === 'gemini' && typeof quota?.remaining !== 'number'
     ? true // no live Antigravity number: never block it

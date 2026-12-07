@@ -13,7 +13,7 @@ const { subscriptionBilled } = require('../lib/billing-mode.js');
 const KEY_A = 'AIzaSyA' + 'a'.repeat(32);
 const KEY_B = 'AQ.' + 'b'.repeat(46);
 
-async function pool() {
+async function pool({ priority = 'api-first', autoSwitch = true } = {}) {
   let saved;
   const secrets = new Map();
   const keys = new GeminiApiKeys({
@@ -22,6 +22,8 @@ async function pool() {
   });
   await keys.add('One', KEY_A);
   await keys.add('Two', KEY_B);
+  await keys.setPriority(priority);
+  await keys.setAutoSwitch(autoSwitch);
   return keys;
 }
 
@@ -56,9 +58,9 @@ test('a Neon turn runs on a pool key in its own environment and API-provider set
   assert.ok(!carbon.args.includes('modelProvider'));
 });
 
-test('with every key capped the turn stops with a message instead of using the subscription', async (t) => {
+test('with every key capped and autoSwitch off, the turn stops with a message instead of using the subscription', async (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-gemini-api-'));
-  const keys = await pool();
+  const keys = await pool({ priority: 'api-first', autoSwitch: false });
   for (const k of keys.snapshot().keys) await keys.record(k.id, 8);
   setCurrent(keys);
   t.after(() => { setCurrent(null); fs.rmSync(cwd, { recursive: true, force: true }); });
@@ -105,7 +107,7 @@ test('automation opt-in keeps Auto/queued/scheduled turns on subscription by def
   const autoCapped = keys.plan('gemini-4-neon-high', { source: 'scheduled' });
   assert.equal(autoCapped.use, false);
   assert.equal(autoCapped.blocked, undefined);
-  assert.match(autoCapped.fallbackNotice, /Ran on subscription/);
+  assert.match(autoCapped.fallbackNotice, /Antigravity subscription/);
 });
 
 test('mid-turn cap stop halts a running agy turn when live usage crosses the key cap and settles once', async (t) => {
@@ -154,7 +156,75 @@ test('mid-turn cap stop halts a running agy turn when live usage crosses the key
   assert.equal(events.filter((e) => e.type === 'api_key_spend').length, 1, 'settles spend exactly once');
   assert.equal(engine.warmAgy, null, 'evicts warm process');
   assert.ok(keys.spent(capEv.keyId) >= 1, 'recorded spend into key ledger');
+  assert.equal(capEv.spentUsd, keys.spent(capEv.keyId), 'spentUsd is not double-counted');
+  assert.equal(capEv.autoSwitch, true, 'carries autoSwitch flag for automatic continuation');
   void killed;
+});
+
+test('cumulative agy result.usage does not double-count earlier turns in the key ledger', async (t) => {
+  const { EventEmitter } = require('node:events');
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-gemini-nodup-'));
+  const keys = await pool({ priority: 'api-first', autoSwitch: true });
+  setCurrent(keys);
+  t.after(() => { setCurrent(null); fs.rmSync(cwd, { recursive: true, force: true }); });
+
+  let fakeChild = null;
+  let turnNumber = 0;
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = Object.assign(new EventEmitter(), { writable: true, write() {}, end() {} });
+    child.kill = () => { child.killed = true; child.exitCode = 0; };
+    child.pid = 99998;
+    child.exitCode = null;
+    child.signalCode = null;
+    fakeChild = child;
+    return child;
+  };
+  // Each turn actually costs $1.50 in trajectory DB (500k fresh input at $3/M), while agy result.usage is cumulative ($1.50, then $3.00).
+  const engine = new StreamEngine({
+    cwd,
+    keepAgyWarm: false,
+    locateImpl: () => ({ agent: 'gemini', path: '/fake/agy', checked: [] }),
+    spawnImpl,
+    agyLatestIdxReader: () => turnNumber * 10,
+    agyUsageReader: () => ({ calls: 1, lastIdx: turnNumber * 10 + 1, fresh: 500000, cachedInput: 0, output: 0, lastCall: { fresh: 500000, cachedInput: 0, output: 0 } }),
+    costPricer: ({ usage }) => ({ usd: ((usage.fresh || 0) * 3 + (usage.cachedInput || 0) * 0.15 + (usage.output || 0) * 15) / 1e6, source: 'test' }),
+  });
+
+  // Turn 1: actual $1.50, cumulative result.usage $1.50
+  turnNumber = 1;
+  engine.start({ agent: 'gemini', prompt: 'turn 1', model: 'gemini-4-neon-high', resume: '11111111-1111-4111-8111-111111111111' });
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'result', result: { status: 'OK', usage: { input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 } } }) + '\n'));
+  fakeChild.emit('close', 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(keys.snapshot().spentUsd, 1.5);
+
+  // Turn 2: actual $1.50, cumulative result.usage $3.00 (1,000,000 input) — must record $1.50, total $3.00 (not $4.50!)
+  turnNumber = 2;
+  engine.start({ agent: 'gemini', prompt: 'turn 2', model: 'gemini-4-neon-high', resume: '11111111-1111-4111-8111-111111111111' });
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'result', result: { status: 'OK', usage: { input_tokens: 1000000, cache_read_tokens: 0, output_tokens: 0 } } }) + '\n'));
+  fakeChild.emit('close', 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(keys.snapshot().spentUsd, 3, 'cumulative result.usage never double-counts prior turns');
+});
+
+test('Auto-Routing keeps Gemini 4 Neon eligible at 0% subscription when API key budget is available', async (t) => {
+  const { capped } = require('../lib/routing.js');
+  const { quotaAvailable } = require('../lib/turn-record.js');
+  const keys = await pool({ priority: 'auto', autoSwitch: true });
+  await keys.setAllowAutomation(true);
+  setCurrent(keys);
+  t.after(() => setCurrent(null));
+
+  const neon = { id: 'gemini-4-neon-high', agent: 'gemini', model: 'gemini-4-neon-high' };
+  const carbon = { id: 'gemini-4-carbon-high', agent: 'gemini', model: 'gemini-4-carbon-high' };
+  const zeroQuotas = { gemini: { remaining: 0 } };
+  assert.equal(capped(neon, zeroQuotas), false, 'Neon stays eligible with API budget');
+  assert.equal(keys.budgetRemainingPct(neon.model, { source: 'auto' }), 100);
+  assert.equal(quotaAvailable(zeroQuotas, { model: 'gemini', modelId: neon.id }), true);
+  assert.equal(capped(carbon, zeroQuotas), true, 'non-Neon models still respect 0% subscription quota');
 });
 
 test('api-cost CostMeter separates subscription value from paid API key spend', () => {

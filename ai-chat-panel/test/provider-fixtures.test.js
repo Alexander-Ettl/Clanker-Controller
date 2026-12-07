@@ -54,7 +54,10 @@ for (const c of cases) {
     if (process.env.UPDATE_FIXTURES === '1') { fs.writeFileSync(golden, `${JSON.stringify(actual, null, 2)}\n`); return; }
     assert.ok(fs.existsSync(golden), `${golden} is missing: run UPDATE_FIXTURES=1 node --test ai-chat-panel/test/provider-fixtures.test.js and read it`);
     assert.deepEqual(actual, JSON.parse(fs.readFileSync(golden, 'utf8')));
-    assert.ok(actual.length > 0, 'a recording that produces no events guards nothing');
+    // A failed run (non-zero exitCode, reason on stderr) must produce nothing here: the engine's exit handler reports it
+    // (test/copilot-signed-out.test.js). Any other recording that yields no events means the parser no longer reads it.
+    const failedRun = lines.some((line) => /"exitCode":\s*[1-9]/.test(line));
+    assert.ok(actual.length > 0 || failedRun, 'a recording that produces no events guards nothing');
   });
 }
 

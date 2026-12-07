@@ -4,6 +4,7 @@ const { visionSupported, quotaPoolKey } = require('./model-catalog');
 const { autoCompacts } = require('./providers');
 const { createHash } = require('node:crypto');
 const { FOCUS, benchmarkBrief, benchmarkFocus, benchmarkTable, categoryFitScore, costLabel, modelCost } = require('./model-benchmarks');
+const { getCurrent: geminiApiKeys } = require('./gemini-api-keys');
 const TASK_PROFILES={
   backend:{label:'Backend and tooling',keywords:['debug','bug','backend','api','database','server','startup','github','gh repos','session','selected model','supergroup','forum topics'],exclude_keywords:[],priority:30,complexity:.85},
   visual:{label:'Visual design',keywords:['visual','design','styling','layout','logo','svg','icon','outline','pill','aesthetic','beautiful','css'],exclude_keywords:[],priority:20,complexity:.5},
@@ -97,11 +98,18 @@ const quotaWindows = (m, q = {}) => {
   const pools = [q[m.agent], q[m.brand], poolKey && poolKey !== m.agent && poolKey !== m.brand ? q[poolKey] : null];
   return pools.flatMap(v => [v, v?.secondary]);
 };
+const apiBudgetPct = (m) => (m?.agent === 'gemini' ? geminiApiKeys()?.budgetRemainingPct(m.model || m.id, { source: 'auto' }) ?? null : null);
 const quotaRemainingPct = (m, q = {}) => {
   const nums = quotaWindows(m, q).map(v => v?.remaining).filter(v => typeof v === 'number' && Number.isFinite(v));
-  return nums.length ? Math.min(...nums) : null;
+  const sub = nums.length ? Math.min(...nums) : null;
+  const api = apiBudgetPct(m);
+  if (api == null) return sub;
+  return sub == null ? api : Math.max(sub, api);
 };
-const capped = (m,q = {}) => quotaWindows(m,q).some(v => typeof v?.remaining === 'number' && v.remaining <= 0);
+const capped = (m, q = {}) => {
+  if (m?.agent === 'gemini' && geminiApiKeys()?.hasAvailableBudget(m.model || m.id, { source: 'auto' })) return false;
+  return quotaWindows(m, q).some(v => typeof v?.remaining === 'number' && v.remaining <= 0);
+};
 /** When the first of these models has usage again (epoch ms): the latest reset among its spent windows, earliest across models. Null when no spent window names its reset. */
 function nextUsageAt(models, q = {}, now = Date.now()) {
   let best = null;
@@ -113,7 +121,11 @@ function nextUsageAt(models, q = {}, now = Date.now()) {
   }
   return best;
 }
-const lowQuota = (m,q = {},threshold=15) => quotaWindows(m,q).some(v => typeof v?.remaining === 'number' && v.remaining < threshold);
+const lowQuota = (m, q = {}, threshold = 15) => {
+  const api = apiBudgetPct(m);
+  if (api != null && api >= threshold) return false;
+  return quotaWindows(m, q).some(v => typeof v?.remaining === 'number' && v.remaining < threshold);
+};
 const validDecision = (d,options) => d && Number.isFinite(d.confidence) && d.confidence >= 0 && d.confidence <= 1
   && Number.isFinite(d.complexity) && d.complexity >= 0 && d.complexity <= 1
   && ['needs_vision','needs_long_context','continuation'].every(k => typeof d[k] === 'boolean')

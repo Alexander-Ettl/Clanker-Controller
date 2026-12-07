@@ -47,9 +47,11 @@ test('adding validates the key, rejects duplicates, and the first key switches t
   assert.ok(!JSON.stringify(f.saved()).includes(authKey), 'the authorization key never reaches globalState');
 });
 
-test('four keys at $8 each: a Neon turn runs on the key with the most room, until each is capped', async () => {
+test('four keys at $8 each: in api-first mode a Neon turn runs on the key with the most room, until each is capped', async () => {
   const f = fixture();
   const pool = await four(f);
+  await pool.setPriority('api-first');
+  await pool.setAutoSwitch(false);
   assert.equal(pool.snapshot().budgetUsd, 32);
   const used = [];
   for (let i = 0; i < 40; i++) {
@@ -65,6 +67,47 @@ test('four keys at $8 each: a Neon turn runs on the key with the most room, unti
   assert.equal(blocked.use, false);
   assert.match(blocked.blocked, /reached its \$8 cap this week/);
   assert.deepEqual(pool.snapshot().keys.map((k) => k.state), ['capped', 'capped', 'capped', 'capped']);
+  // With autoSwitch on (the default), a capped pool falls back to subscription with a notice instead of blocking.
+  await pool.setAutoSwitch(true);
+  const switched = pool.plan('gemini-4-neon-high');
+  assert.equal(switched.use, false);
+  assert.equal(switched.blocked, undefined);
+  assert.match(switched.fallbackNotice, /Switched to Antigravity subscription/);
+});
+
+test('priority modes: auto saves API budget while subscription >= 15%, subscription-first spills at 0%, api-first drains API first', async () => {
+  const f = fixture();
+  const pool = await four(f);
+  assert.equal(pool.priority, 'auto', 'auto (save API budget) is the default');
+  assert.equal(pool.autoSwitch, true, 'automatic switching is the default');
+
+  // Auto mode: healthy subscription (>= 15%) stays on subscription; low (< 15%) or 0% spills to API key.
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 60 } } }).use, false);
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 15 } } }).use, false);
+  const lowSpill = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 10 } } });
+  assert.equal(lowSpill.use, true);
+  assert.match(lowSpill.switchNotice, /subscription quota low \(10%\)/);
+  const zeroSpill = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } });
+  assert.equal(zeroSpill.use, true);
+  assert.match(zeroSpill.switchNotice, /subscription quota reached/);
+
+  // Subscription-first mode: stays on subscription even at 10%, only spills at 0%.
+  assert.equal((await pool.act({ op: 'priority', priority: 'subscription-first' })).ok, true);
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 10 } } }).use, false);
+  const subZero = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } });
+  assert.equal(subZero.use, true);
+  assert.match(subZero.switchNotice, /subscription quota reached/);
+
+  // Auto-switch off prevents spilling from subscription to API.
+  await pool.act({ op: 'autoSwitch', on: false });
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } }).use, false);
+  assert.equal(pool.hasAvailableBudget('gemini-4-neon-high', { source: 'manual' }), false);
+
+  // Turning autoSwitch + allowAutomation back on exposes budget to Auto-Routing.
+  await pool.act({ op: 'autoSwitch', on: true });
+  await pool.act({ op: 'allowAutomation', on: true });
+  assert.equal(pool.hasAvailableBudget('gemini-4-neon-high', { source: 'auto' }), true);
+  assert.equal(pool.budgetRemainingPct('gemini-4-neon-high', { source: 'auto' }), 100);
 });
 
 test('a key over 70% warns, and a model that is not Neon never uses or is blocked by the pool', async () => {
@@ -127,7 +170,7 @@ test('caps, labels and removal; state survives a restart and a lost keychain ent
   assert.equal(again.snapshot().keys.length, 4);
   assert.equal(again.snapshot().keys[0].spentUsd, 3);
   assert.equal(again.snapshot().keys[1].label, 'Work');
-  assert.equal(again.plan('gemini-4-neon-high').use, true);
+  assert.equal(again.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } }).use, true);
   f.secrets.delete(`geminiApiKey.${second.id}`);
   const lost = await f.make().load();
   assert.equal(lost.snapshot().keys.length, 3, 'a key whose secret is gone is dropped');

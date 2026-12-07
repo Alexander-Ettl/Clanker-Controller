@@ -42,7 +42,7 @@ Open **Settings → Skills**. Use **Search skills…**, the scope filters or **R
 
 Select **Use** to attach the skill to the current draft, select a command to copy it, or open the underlying skill file from the row. The catalog lists the applicable invocation, such as `$skill-name` for Codex, `/skill-name` for supported CLIs, or a phrase to include in the prompt. Use the pin to put a skill on the composer and **Show skill names in composer** to show text beside pinned icons. Select a skill's icon to choose a preset, **AI generate** or **Clear**. Icon generation uses the shared Groq key when available and has a local fallback. The pin layout and icon choices are shared across chat windows. [Use, copy, file and pin controls](../../../ai-chat-panel/media/settings.js#L3262-L3304) · [Invocation styles](../../../ai-chat-panel/lib/skills-catalog.js#L161-L200) · [Icon controls](../../../ai-chat-panel/media/settings.js#L3307-L3363) · [Shared preferences and generation](../../../ai-chat-panel/extension.js#L5547-L5604) · [Local fallback](../../../ai-chat-panel/lib/skill-prefs.js#L184-L233)
 
-`aiChatPanel.autoSkillMatch` (off by default) attaches at most one matching skill when you send, chosen by the configured decision model. Opt individual skills out in **Settings → Skills**. [Skill matching setting](../../../ai-chat-panel/package.json#L594-L599)
+`aiChatPanel.autoSkillMatch` (off by default) attaches at most one matching skill when you send, chosen by the configured decision model. Opt individual skills out in **Settings → Skills**. [Skill matching setting](../../../ai-chat-panel/package.json#L612-L617)
 
 ## Plugins, MCP servers and connection state
 

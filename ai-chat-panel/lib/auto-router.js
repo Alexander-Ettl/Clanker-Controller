@@ -3,6 +3,7 @@
 const { MODEL_CATALOG, quotaFor: catalogQuotaFor } = require('./model-catalog.js');
 const { benchmarkFocus, categoryFitScore } = require('./model-benchmarks.js');
 const { splitQuote } = require('./routing.js');
+const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const quotaFor = (model, quotas) => catalogQuotaFor(quotas, model);
 function favoriteAgents(enabled) {
@@ -14,16 +15,26 @@ function lowQuota(entry) {
 function minQuotaPct(model, quotas) {
   const entry = quotaFor(model, quotas);
   const vals = [entry?.remaining, entry?.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
-  return vals.length ? Math.min(...vals) : null;
+  const sub = vals.length ? Math.min(...vals) : null;
+  const api = model?.agent === 'gemini' ? geminiApiKeys()?.budgetRemainingPct(model.model || model.id, { source: 'auto' }) ?? null : null;
+  if (api == null) return sub;
+  return sub == null ? api : Math.max(sub, api);
 }
 
 function candidates(quotas, available) {
   const favorites = MODEL_CATALOG.filter(model => !available || available.includes(model.agent));
   if (!favorites.length) throw new Error('Add a CLI and favorite a model in Settings > Models to use Auto.');
-  const usable = favorites.filter(model => ![quotaFor(model, quotas), quotaFor(model, quotas)?.secondary]
-    .some(window => typeof window?.remaining === 'number' && window.remaining <= 0));
+  const usable = favorites.filter(model => {
+    if (model.agent === 'gemini' && geminiApiKeys()?.hasAvailableBudget(model.model || model.id, { source: 'auto' })) return true;
+    return ![quotaFor(model, quotas), quotaFor(model, quotas)?.secondary]
+      .some(window => typeof window?.remaining === 'number' && window.remaining <= 0);
+  });
   if (!usable.length) throw new Error('All favorite models are out of usage. Wait for a reset or select a model manually.');
-  const healthy = usable.filter(model => !lowQuota(quotaFor(model, quotas)));
+  const healthy = usable.filter(model => {
+    const apiPct = model.agent === 'gemini' ? geminiApiKeys()?.budgetRemainingPct(model.model || model.id, { source: 'auto' }) ?? null : null;
+    if (apiPct != null && apiPct >= 15) return true;
+    return !lowQuota(quotaFor(model, quotas));
+  });
   return healthy.length ? healthy : usable;
 }
 

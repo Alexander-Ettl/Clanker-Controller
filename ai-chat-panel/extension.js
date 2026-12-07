@@ -460,8 +460,9 @@ class SchedulerWatchdog {
     }
     let agent = task.model;
     let option;
+    let quotas = null;
     if (auto) {
-      const quotas = await readQuotas();
+      quotas = await readQuotas();
       const picked = this.chooseAutoTask
         ? await this.chooseAutoTask(task, quotas, enabled)
         : await routeBest(task.prompt, quotas, enabled);
@@ -470,6 +471,7 @@ class SchedulerWatchdog {
     } else {
       const chosen = modelOption(task.modelId);
       option = (chosen?.agent === agent ? chosen : defaultModel(agent)) || {};
+      if (agent === 'gemini') quotas = await readQuotas().catch(() => null);
     }
     const update = this.waitForCliUpdate?.(agent);
     if (update) await update;
@@ -492,7 +494,7 @@ class SchedulerWatchdog {
     const skillNote = this.knowledge && resolveAttachedSkillNotes(task.prompt, agent, {
       workspaceDir: context.workspaceDir, teamSkillRoots: this.knowledge.skillRootsFor(projectId),
     });
-    this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled' } });
+    this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled', quotas } });
   }
   projectAvailable(task) {
     if (!this.projects) return true;
@@ -1034,6 +1036,7 @@ async function planTurn(run, message, deps) {
     agent: dispatch.agent,
     auto,
     rerouted,
+    quotas,
     begin: {
       contextReset: droppedContext,
       agent: dispatch.agent,
@@ -2166,7 +2169,7 @@ class ChatRun {
       if (message.planMode) plan.begin.user.planMode = true;
       if (message.verify) plan.begin.user.verify = true;
       const billingSource = message.scheduled ? 'scheduled' : (queued && !queued.priority) ? 'queued' : plan.auto ? 'auto' : 'manual';
-      plan.begin.run.billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null };
+      plan.begin.run.billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null, quotas: plan.quotas || null };
       if (this.chat.capHold) {
         delete this.chat.capHold;
         this.post({ type: 'apiCapHold', chatId: this.chat.id, cleared: true });
@@ -2360,7 +2363,9 @@ class ChatRun {
         if (at >= 0) this.chat.messages.splice(at, 1);
         this.activeAssistantMessage = null;
       }
-      if (event.reason === 'midTurn') this.pauseQueue(true);
+      const keyTag = event.hint ? `…${event.hint}` : (event.label || 'API key');
+      const activeModelId = this.activeAssistantMessage?.modelId || this.chat.modelId || null;
+      const holdAttachments = event.reason === 'start' ? (lastUser?.attachments || lastUser?.files || []) : [];
       const hold = {
         reason: event.reason === 'midTurn' ? 'midTurn' : 'start',
         text: event.text || '',
@@ -2374,8 +2379,46 @@ class ChatRun {
         nextKey: event.nextKey || null,
         modelId: this.chat.modelId || null,
         prompt: event.reason === 'start' ? (lastUser?.text || '') : 'continue',
-        files: event.reason === 'start' ? (lastUser?.files || []) : [],
+        attachments: holdAttachments,
+        files: holdAttachments,
       };
+      if (event.reason === 'midTurn' && event.autoSwitch) {
+        const nextModelId = hold.modelId || this.chat.modelId;
+        const switchVersion = this.startVersion;
+        const canAutoContinue = () => !this.disposed && this.startVersion === switchVersion && !this.turn && !this.starting;
+        if (event.nextKey?.id) {
+          const nextTag = event.nextKey.hint ? `…${event.nextKey.hint}` : (event.nextKey.label || 'next key');
+          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on API key (${nextTag}).` });
+          setImmediate(() => {
+            if (!canAutoContinue()) return;
+            void this.startTurn({ text: 'continue', modelId: nextModelId, apiKeyId: event.nextKey.id })
+              .catch((error) => log.error('queue', 'Could not continue on next Gemini API key:', error));
+          });
+          return;
+        }
+        void readQuotas().then((quotas) => {
+          if (!canAutoContinue()) return;
+          const sub = quotaFor(quotas, activeModelId, 'gemini');
+          const subExhausted = sub?.remaining === 0 || sub?.secondary?.remaining === 0;
+          if (!subExhausted) {
+            this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on Antigravity subscription.` });
+            void this.startTurn({ text: 'continue', modelId: nextModelId, skipApiKey: true })
+              .catch((error) => log.error('queue', 'Could not continue on Antigravity subscription:', error));
+            return;
+          }
+          this.pauseQueue(true);
+          this.chat.capHold = hold;
+          this.save();
+          this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
+        }).catch(() => {
+          if (!canAutoContinue()) return;
+          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on Antigravity subscription.` });
+          void this.startTurn({ text: 'continue', modelId: nextModelId, skipApiKey: true })
+            .catch((error) => log.error('queue', 'Could not continue on Antigravity subscription:', error));
+        });
+        return;
+      }
+      if (event.reason === 'midTurn') this.pauseQueue(true);
       this.chat.capHold = hold;
       this.save();
       this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
@@ -2463,6 +2506,7 @@ class ChatRun {
     let contextEstimate = null;
     let undoCount = 0;
     let combinedOutcome = null;
+    let spilledToApi = false;
     if (event.type === 'turn_complete' && this.activeAssistantMessage) {
       const reply = this.activeAssistantMessage;
       delete reply.inProgress;
@@ -2592,7 +2636,34 @@ class ChatRun {
       }
       const autoContinue = vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true);
       const limitModel = reply && limitNotice ? AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel) || modelOption(reply.modelId) : null;
-      if (!event.interrupted && reply && !reply.compact && limitNotice && this.autoTurn(reply)) void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id });
+      const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.js').getCurrent();
+      const replyIndex = reply ? this.chat.messages.indexOf(reply) : -1;
+      const replyUser = replyIndex > 0 && this.chat.messages[replyIndex - 1]?.role === 'user' ? this.chat.messages[replyIndex - 1] : null;
+      const spillSource = replyUser?.scheduled ? 'scheduled' : replyUser?.queued ? 'queued' : this.autoTurn(reply) ? 'auto' : 'manual';
+      const canSpillToApi = Boolean(!event.interrupted && reply && !reply.compact && limitNotice && reply.agent === 'gemini' && !paidKey
+        && apiPool?.autoSwitch && apiPool.hasAvailableBudget(limitModel?.model || limitModel?.id, { source: spillSource }));
+      const spillKey = canSpillToApi ? apiPool.pick() : null;
+      if (spillKey) {
+        spilledToApi = true;
+        void this.recordLimit(reply.agent, limitModel, limitNotice);
+        const unrun = this.unrunPrompt(reply);
+        const nextPrompt = unrun?.text || 'continue';
+        const tag = spillKey.hint ? `…${spillKey.hint}` : (spillKey.label || 'API key');
+        const spillVersion = this.startVersion;
+        const nextAttachments = safeAttachmentPaths(this.deps, unrun?.attachments);
+        this.post({ type: 'notice', text: `Antigravity subscription quota reached — continuing on Gemini API key (${tag}).` });
+        setImmediate(() => {
+          if (this.disposed || this.startVersion !== spillVersion || this.turn || this.starting) return;
+          void this.startTurn({
+            text: nextPrompt,
+            modelId: limitModel?.id || this.chat.modelId,
+            attachments: nextAttachments,
+            apiKeyId: spillKey.id,
+            ...(replyUser?.scheduled ? { scheduled: true } : {}),
+            ...(replyUser?.queued ? { queued: true } : {}),
+          }).catch((error) => log.error('queue', 'Could not continue on Gemini API key:', error));
+        });
+      } else if (!event.interrupted && reply && !reply.compact && limitNotice && this.autoTurn(reply)) void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id });
       else if (!event.interrupted && reply && !reply.compact && limitNotice) {
         void this.recordLimit(reply.agent, limitModel, limitNotice);
         if (!autoContinue && (this.queue.length || this.hasPendingScheduled())) this.pauseQueue(true);
@@ -2655,7 +2726,7 @@ class ChatRun {
       this.queueChanged();
     }
     // The next queued message follows a finished turn; a Stop pauses the queue until the next one arrives.
-    if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact) setImmediate(() => this.drain());
+    if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi) setImmediate(() => this.drain());
     this.syncAwake();
     if (event.type === 'turn_complete') {
       this.deps.chatWindowManager.pruneWarmSessions?.(this);
@@ -3391,7 +3462,7 @@ class ChatWindowHost {
         if (!prompt) break;
         if (hold.reason === 'midTurn' && this.run.queuePaused) this.run.pauseQueue(false);
         const useKey = message.choice === 'key' && hold.nextKey?.id ? { apiKeyId: hold.nextKey.id } : { skipApiKey: true };
-        void this.run.startTurn({ text: prompt, modelId: hold.modelId || this.activeModelId, files: hold.files || [], ...useKey }, this);
+        void this.run.startTurn({ text: prompt, modelId: hold.modelId || this.activeModelId, attachments: safeAttachmentPaths(this.deps, hold.attachments || hold.files), ...useKey }, { origin: this });
         break;
       }
       case 'scheduleQueuedTurn': {

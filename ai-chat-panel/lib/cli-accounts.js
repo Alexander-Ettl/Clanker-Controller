@@ -309,8 +309,8 @@ class CliAccounts {
           const file = this.find(agent).path;
           const { authStatus } = providers.get(agent);
           if (file && authStatus) {
-            const res = await this.run(file, authStatus.args, 8000, undefined, '', agent, undefined, target.env).catch(() => null);
-            ready = Boolean(res && ['connected', 'ready'].includes(authStatus.interpret(res)));
+            const res = await this.run(file, authStatus.args, authStatus.timeoutMs || 8000, undefined, authStatus.input || '', agent, undefined, target.env).catch(() => null);
+            ready = Boolean(res && ['connected', 'ready'].includes(authStatus.interpret(res, { env: target.env, home: this.home })));
           }
         }
         if (this.disposed || this.terminals.get(agent) !== terminal) return;
@@ -341,8 +341,8 @@ class CliAccounts {
   async probe(agent, file) {
     try {
       const { authStatus } = providers.get(agent);
-      const result = await this.run(file, authStatus.args, 8000, undefined, '', agent);
-      const failure = authStatus.interpret(result) === 'broken' ? launchFailure(result.stderr || result.stdout) : '';
+      const result = await this.run(file, authStatus.args, authStatus.timeoutMs || 8000, undefined, authStatus.input || '', agent);
+      const failure = authStatus.interpret(result, { env: { ...process.env, ...accountEnv(agent) }, home: this.home }) === 'broken' ? launchFailure(result.stderr || result.stdout) : '';
       if (failure) { this.auth[agent] = 'broken'; this.codes[agent] = result.code; this.damage[agent] = failure; this.notes[agent] = `${providers.get(agent).accountName} cannot start: ${failure}`; }
       return failure;
     } catch { return ''; }
@@ -447,10 +447,10 @@ class CliAccounts {
     if (!file) { this.inconclusive.delete(agent); this.auth[agent] = 'missing'; return; }
     try {
       const { authStatus } = providers.get(agent);
-      const result = await this.run(file, authStatus.args, 8000, undefined, '', agent);
+      const result = await this.run(file, authStatus.args, authStatus.timeoutMs || 8000, undefined, authStatus.input || '', agent);
       // Keep the last known sign-in when the check itself fails or the provider cannot tell.
       const interrupted = result?.timedOut || result?.signal || BUSY_ERRORS.has(result?.spawnError);
-      const status = interrupted ? 'unknown' : authStatus.interpret(result);
+      const status = interrupted ? 'unknown' : authStatus.interpret(result, { env: { ...process.env, ...accountEnv(agent) }, home: this.home });
       if (status === 'unknown') {
         if (!this.auth[agent]) this.auth[agent] = 'unknown';
         this.inconclusive.add(agent);
@@ -554,7 +554,7 @@ class CliAccounts {
         void Promise.resolve(this.onSignedIn?.(agent, meta.accountId, { background: true })).catch(() => {}).finally(() => this.push());
         continue;
       }
-      // Copilot's status check (`--version`) cannot see a signed-out account, so the terminal sign-in finishing is what ends "expired".
+      // A terminal sign-in finishing clears a reactive "expired" flag; the check() right after confirms the actual sign-in state.
       if (providers.get(agent)?.terminalLogin) delete this.expired[agent];
       void this.check();
     }

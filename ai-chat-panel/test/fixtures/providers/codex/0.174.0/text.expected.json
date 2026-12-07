@@ -1,0 +1,31 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "codex"
+  },
+  {
+    "type": "delta",
+    "text": "Hello from the fixture test.",
+    "model": "codex",
+    "agent": "codex"
+  },
+  {
+    "type": "token_usage",
+    "agent": "codex",
+    "inputTokens": 24524,
+    "outputTokens": 10,
+    "totalTokens": 24534
+  },
+  {
+    "type": "turn_complete",
+    "agent": "codex",
+    "totalTokens": 24534,
+    "usage": {
+      "fresh": 9548,
+      "cachedInput": 14976,
+      "cacheWrite": 0,
+      "output": 10
+    }
+  }
+]

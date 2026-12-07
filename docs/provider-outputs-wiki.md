@@ -1,6 +1,6 @@
 # CLI Provider Outputs Wiki & Priority Layer Matrix
 
-This reference maps known stream events from Claude Code, Codex, Gemini / Antigravity, GitHub Copilot and Grok Build to the chat surfaces that display them. The detail controls below describe the unreleased Milestone Zero working tree. [Stream dispatch](../ai-chat-panel/lib/stream-engine.js#L1817-L1830)
+This reference maps known stream events from Claude Code, Codex, Gemini / Antigravity, GitHub Copilot and Grok Build to the chat surfaces that display them. The detail controls below describe Clanker Controller 0.3.3. [Stream dispatch](../ai-chat-panel/lib/stream-engine.js#L2045-L2095)
 
 Clanker deduplicates detected gaps by provider, kind and signature in `<sessionDir>/unrendered-events.json`. It records structural schemas and can refresh the [Auto-Flagged Unrendered Events](#3-auto-flagged-unrendered-events) table below. Those rows reflect the tracker version that recorded each event. A signature may have a renderer in the current tree. [Tracker record](../ai-chat-panel/lib/unrendered-tracker.js#L271-L294) · [Wiki sync](../ai-chat-panel/lib/unrendered-tracker.js#L61-L77)
 
@@ -29,12 +29,12 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 | Raw Event / Block | Normalized Event | Priority Layer | Rendering Treatment | Status |
 | :--- | :--- | :---: | :--- | :---: |
 | `assistant` → `text` block | `delta` | **L1** | Markdown prose, code, KaTeX, file badges, inline images/media | Rendered |
-| `assistant` → `thinking` | `thought` | **L2 conditional / L3** | Collapsible **Thought process** card when the event supplies text | [Rendered](../ai-chat-panel/lib/stream-engine.js#L460-L467) |
+| `assistant` → `thinking` | `thought` | **L2 conditional / L3** | Collapsible **Thought process** card when the event supplies text | [Rendered](../ai-chat-panel/lib/stream-engine.js#L501-L510) |
 | `assistant` → `tool_use` (Read/Edit/Write/Bash/Grep/Glob/Web/MCP) | `tool_start` | **L3** | 1-line tool card with icon, target link/peek, syntax-highlighted body | Rendered |
 | `assistant` → `tool_use` (`TodoWrite` / `TaskCreate` / `TaskUpdate`) | `tool_start` (`todo`) | **L2** | Clean checklist card (`.tool-todo`) | Rendered |
 | `assistant` → `tool_use` (`Agent` / `Task`) | `subagent_start` | **L3** | Subagent chip + Agents modal entry | Rendered |
 | `user` → `tool_result` (text) | `tool_end` | **L3** | Structured tool view (numbered code, diff, ANSI shell, grep, JSON) | Rendered |
-| `user` → `tool_result` (`image` base64) | `tool_end.images` | **Tool card** | Inline image thumbnail and preview inside its parent tool card | [Rendered](../ai-chat-panel/lib/stream-engine.js#L495-L515) |
+| `user` → `tool_result` (`image` base64) | `tool_end.images` | **Tool card** | Inline image thumbnail and preview inside its parent tool card | [Rendered](../ai-chat-panel/lib/stream-engine.js#L540-L559) |
 | `user` → `tool_result` (`resource` / `tool_reference`) | `tool_end` | **L3** | Linkified resource / tool reference note | Rendered |
 | `control_request` (permission / tool approval) | `approval_request` | **L1** | Interactive Approval card (Allow / Allow session / Deny) | Rendered |
 | `system:api_retry` | `provider_notice` | **L5** | Retry delay and attempt count when supplied | Rendered |
@@ -50,7 +50,7 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 | Raw Event / Item | Normalized Event | Priority Layer | Rendering Treatment | Status |
 | :--- | :--- | :---: | :--- | :---: |
 | `agent_message` / `agentMessage` / `item/agentMessage/delta` | `delta` | **L1** | Streamed Markdown prose, file badges, inline images/media | Rendered |
-| `reasoning` / `item/reasoning/summaryTextDelta` | `thought` | **L2 conditional / L3** | Collapsible reasoning card with the text supplied by Codex | [Rendered](../ai-chat-panel/lib/stream-engine.js#L369-L375) |
+| `reasoning` / `item/reasoning/summaryTextDelta` | `thought` | **L2 conditional / L3** | Collapsible reasoning card with the text supplied by Codex | [Rendered](../ai-chat-panel/lib/stream-engine.js#L394-L401) |
 | `command_execution` / `commandExecution` + `outputDelta` | `tool_start/progress/end` | **L3** | ANSI shell tool card with live output tail | Rendered |
 | `file_change` / `fileChange` | `tool_start/end` (`edit`) | **L3** | Unified diff view with `+N/-M` stats & file jump | Rendered |
 | `mcp_tool_call` / `mcpToolCall` | `tool_start/end` | **L3** | MCP tool card (formatted JSON/text output) | Rendered |
@@ -76,7 +76,7 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 | `step_update` (`tool`: `invoke_subagent`) | `subagent_*` | **L3** | Subagent card + live transcript viewer in Agents modal | Rendered |
 | `step_update` (`tool`: `manage_task` / `command_status`) | `tool_start/end` | **L3** | Named after the running command + folded spinner log | Rendered |
 | `init` / `checkpoint` / `system_message` | Metadata / Benign | **L5** | Conversation ID & resume state | Deliberate |
-| `result` (completion, error, quota reset) | `turn_complete` / `limit` | **L1** | Completes turn, triggers quota notice if limited | Rendered |
+| `result` (completion, error, quota reset) | `turn_complete` / `limit` | **L1** | Completes turn; `status: "ERROR"` reports failure and pauses queued follow-ups even with partial reply text, while quota errors enter the reset flow | Rendered |
 
 ### 2.4 GitHub Copilot (`copilot` JSONL)
 
@@ -91,6 +91,7 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 | `user_input.requested` | `question_request` | **L1** | Interactive Question card | Rendered |
 | `session.warning` / `abort` / `error` | `notice` / `error` | **L1 / L5** | Warning/error notice in transcript | Rendered |
 | `session.usage_info` / `assistant.usage` / `hook.*` / `session.idle` | Metadata / Benign | **L5** | Feeds quota/usage meters; silent in transcript | Deliberate |
+| `result` (exit code) | `turn_complete` | **L1** | Ends turn when `exitCode === 0`; non-zero `exitCode` defers to exit handler so stderr auth/CLI errors surface instead of a blank reply | Rendered |
 
 ---
 
@@ -127,26 +128,26 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | `claude` | `unmapped_event` | `system:thinking_tokens` | 11835 | 2026-12-03 | `type, subtype, estimated_tokens, estimated_tokens_delta, session_id, uuid` |
 | `codex` | `unmapped_event` | `turn/moderationMetadata` | 2926 | 2026-12-03 | `threadId, turnId, metadata` |
-| `claude` | `unmapped_event` | `tool_progress` | 654 | 2026-12-07 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
-| `codex` | `unmapped_event` | `item/started:fileChange` | 552 | 2026-12-07 | `type, id, changes, status, startedAtMs, completedAtMs` |
+| `claude` | `unmapped_event` | `tool_progress` | 670 | 2026-12-07 | `type, tool_use_id, tool_name, parent_tool_use_id, elapsed_time_seconds, heartbeat` |
+| `codex` | `unmapped_event` | `item/started:fileChange` | 559 | 2026-12-07 | `type, id, changes, status, startedAtMs, completedAtMs` |
 | `codex` | `unmapped_event` | `mcpServer/startupStatus/updated` | 472 | 2026-12-03 | `threadId, name, environmentId, status, error, failureReason` |
 | `codex` | `unmapped_event` | `item/commandExecution/outputDelta` | 265 | 2026-11-27 | `threadId, turnId, itemId, delta` |
-| `claude` | `unmapped_event` | `system:session_title_changed` | 237 | 2026-12-07 | `type, subtype, title, uuid, session_id` |
+| `claude` | `unmapped_event` | `system:session_title_changed` | 247 | 2026-12-07 | `type, subtype, title, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:agent_response` | 199 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds, usage` |
-| `claude` | `unmapped_event` | `system:notification` | 168 | 2026-12-07 | `type, subtype, key, text, priority, session_id` |
-| `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 166 | 2026-12-07 | `threadId, turnId, itemId, processId, stdin` |
+| `claude` | `unmapped_event` | `system:notification` | 178 | 2026-12-07 | `type, subtype, key, text, priority, session_id` |
+| `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 170 | 2026-12-07 | `threadId, turnId, itemId, processId, stdin` |
 | `codex` | `unmapped_event` | `thread/readState/changed` | 129 | 2026-12-03 | `threadId, readState` |
-| `codex` | `unmapped_event` | `thread/settings/updated` | 117 | 2026-12-07 | `threadId, threadSettings` |
-| `codex` | `unmapped_event` | `remoteControl/status/changed` | 112 | 2026-12-07 | `status, serverName, installationId, environmentId` |
+| `codex` | `unmapped_event` | `thread/settings/updated` | 119 | 2026-12-07 | `threadId, threadSettings` |
+| `codex` | `unmapped_event` | `remoteControl/status/changed` | 114 | 2026-12-07 | `status, serverName, installationId, environmentId` |
 | `claude` | `unmapped_event` | `system:commands_changed` | 100 | 2026-12-05 | `type, subtype, commands, uuid, session_id` |
 | `codex` | `unmapped_event` | `deprecationNotice` | 81 | 2026-12-07 | `summary, details` |
 | `codex` | `unmapped_event` | `thread/goal/cleared` | 81 | 2026-12-07 | `threadId` |
-| `gemini` | `unmapped_event` | `step_update:error_message` | 72 | 2026-12-07 | `conversation_id, step_index, state, step_type` |
-| `claude` | `unmapped_event` | `system:background_tasks_changed` | 66 | 2026-12-07 | `type, subtype, tasks, uuid, session_id` |
+| `gemini` | `unmapped_event` | `step_update:error_message` | 73 | 2026-12-07 | `conversation_id, step_index, state, step_type` |
+| `claude` | `unmapped_event` | `system:background_tasks_changed` | 68 | 2026-12-07 | `type, subtype, tasks, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:system_message` | 60 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds` |
 | `claude` | `dropped_block` | `tool_result:image` | 36 | 2026-11-27 | `contentTypes` |
 | `codex` | `unmapped_event` | `skills/changed` | 32 | 2026-12-07 | — |
-| `claude` | `unmapped_event` | `system:vcs_state_changed` | 25 | 2026-12-06 | `type, subtype, kind, cwd, uuid, session_id` |
+| `claude` | `unmapped_event` | `system:vcs_state_changed` | 27 | 2026-12-07 | `type, subtype, kind, cwd, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:subagent` | 24 | 2026-12-07 | `conversation_id, step_index, state, step_type, tool_name, subagent_info` |
 | `gemini` | `unmapped_event` | `step_update:user_input` | 17 | 2026-11-27 | `conversation_id, step_index, state, step_type` |
 | `claude` | `unmapped_event` | `system:api_retry` | 11 | 2026-11-30 | `type, subtype, attempt, max_retries, retry_delay_ms, error_status` |
