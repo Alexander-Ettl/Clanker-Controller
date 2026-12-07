@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { StreamEngine } = require('./stream-engine.js');
-const { locate } = require('./binary-locator.js');
+const { locate, resolveShim } = require('./binary-locator.js');
 const { accountEnv, accountId } = require('./gemini-accounts.js');
 const { cliTelemetry } = require('./cli-telemetry.js');
 const { defaultModel } = require('./model-catalog.js');
@@ -189,16 +189,27 @@ function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {
   return null;
 }
 
+/** Resolves `.cmd`/`.bat` sidecar shims on Windows so Node 24 never raises `EINVAL` without a shell. */
+function resolveCoreSpawn(binPath, args = []) {
+  const isCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
+  if (!isCmd) return { command: binPath, args, shell: false };
+  const shim = resolveShim(binPath);
+  if (shim) return { command: shim.command, args: [...shim.args, ...args], shell: false };
+  return { command: `"${binPath}"`, args, shell: true };
+}
+
 /** Verifies the `clanker-core --version` handshake and caches it per binary path + mtime. */
 function verifyCoreHandshake(binPath) {
   const stat = fs.statSync(binPath);
   const cached = handshakeCache.get(binPath);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
 
-  const raw = execFileSync(binPath, ['--version'], {
+  const spec = resolveCoreSpawn(binPath, ['--version']);
+  const raw = execFileSync(spec.command, spec.args, {
     encoding: 'utf8',
     timeout: 4000,
     windowsHide: true,
+    shell: spec.shell,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const line = raw.split(/\r?\n/).find((l) => l.trim());
@@ -305,8 +316,10 @@ class CoreSidecarClient {
     this.dead = false;
     this.framer = new NdjsonByteFramer(MAX_FRAME_BYTES);
 
-    const child = spawn(this.binPath, [], {
+    const spec = resolveCoreSpawn(this.binPath, []);
+    const child = spawn(spec.command, spec.args, {
       windowsHide: true,
+      shell: spec.shell,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: prepareCliEnv({ ...process.env }),
     });

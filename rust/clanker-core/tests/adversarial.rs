@@ -12,6 +12,8 @@
 //!    `DriverRegistry` + `Multiplexer::run_streams`, `JsonRpcPeer` bidirectional/out-of-order RPC,
 //!    and lossless round-trip of unknown forward-compatible optional event fields.
 
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufReader, Cursor, Read, Write};
 use std::path::PathBuf;
