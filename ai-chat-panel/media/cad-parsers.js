@@ -1387,7 +1387,11 @@
     if (!json) throw new Error('Invalid glTF/GLB document');
 
     const buffers = (json.buffers || []).map((b, i) => (b.uri ? decodeDataUriBytes(b.uri) : i === 0 ? binChunk : null));
+    const COMP_BYTES = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+    const COMP_ARRAYS = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+    const accessorCache = new Map();
     const readAccessor = (accIdx) => {
+      if (accessorCache.has(accIdx)) return accessorCache.get(accIdx);
       const acc = json.accessors?.[accIdx];
       if (!acc) return null;
       const bv = json.bufferViews?.[acc.bufferView];
@@ -1395,35 +1399,57 @@
       if (!buf) return null;
       const compCounts = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
       const comps = compCounts[acc.type] || 1;
-      const compBytes = acc.componentType === 5126 || acc.componentType === 5125 ? 4 : acc.componentType === 5123 || acc.componentType === 5122 ? 2 : 1;
+      const compBytes = COMP_BYTES[acc.componentType] || 1;
       const stride = bv.byteStride || comps * compBytes;
       const baseOff = (bv.byteOffset || 0) + (acc.byteOffset || 0);
-      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      const out = new Float64Array(acc.count * comps);
-      for (let i = 0; i < acc.count; i++) {
-        const row = baseOff + i * stride;
-        for (let c = 0; c < comps; c++) {
-          const p = row + c * compBytes;
-          if (acc.componentType === 5126) out[i * comps + c] = dv.getFloat32(p, true);
-          else if (acc.componentType === 5125) out[i * comps + c] = dv.getUint32(p, true);
-          else if (acc.componentType === 5123) out[i * comps + c] = dv.getUint16(p, true);
-          else if (acc.componentType === 5121) out[i * comps + c] = dv.getUint8(p);
-          else if (acc.componentType === 5122) out[i * comps + c] = dv.getInt16(p, true);
-          else out[i * comps + c] = dv.getInt8(p);
+      const n = acc.count * comps;
+      const Arr = COMP_ARRAYS[acc.componentType] || Int8Array;
+      let out;
+      if (stride === comps * compBytes && baseOff + n * compBytes <= buf.byteLength) {
+        // Tightly packed (every exporter we see): one bulk copy instead of a DataView read per component.
+        const start = buf.byteOffset + baseOff;
+        out = start % compBytes === 0
+          ? new Arr(buf.buffer, start, n)
+          : new Arr(buf.buffer.slice(start, start + n * compBytes));
+      } else {
+        const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+        out = new Float64Array(n);
+        for (let i = 0; i < acc.count; i++) {
+          const row = baseOff + i * stride;
+          for (let c = 0; c < comps; c++) {
+            const p = row + c * compBytes;
+            if (acc.componentType === 5126) out[i * comps + c] = dv.getFloat32(p, true);
+            else if (acc.componentType === 5125) out[i * comps + c] = dv.getUint32(p, true);
+            else if (acc.componentType === 5123) out[i * comps + c] = dv.getUint16(p, true);
+            else if (acc.componentType === 5121) out[i * comps + c] = dv.getUint8(p);
+            else if (acc.componentType === 5122) out[i * comps + c] = dv.getInt16(p, true);
+            else out[i * comps + c] = dv.getInt8(p);
+          }
         }
       }
-      return { data: out, count: acc.count, comps };
+      const res = { data: out, count: acc.count, comps };
+      accessorCache.set(accIdx, res);
+      return res;
     };
 
     const parts = [];
-    const triList = [];
-    // glTF is Y-up; rotate +90deg around X so CAD Z-up matches standard view presets
-    const toZUp = (x, y, z) => [x, -z, y];
-    const xformPt = (m, x, y, z) => {
-      const wx = m[0] * x + m[4] * y + m[8] * z + m[12];
-      const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
-      const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
-      return toZUp(wx, wy, wz);
+    const triChunks = []; // one preallocated Float64Array per primitive, joined once at the end
+    // glTF is Y-up; rotate +90deg around X so CAD Z-up matches standard view presets: (x, y, z) -> (x, -z, y).
+    const worldCache = new Map(); // POSITION accessor + node matrix -> transformed Z-up vertices
+    const worldPositions = (posIdx, pos, m) => {
+      const key = `${posIdx}:${Array.prototype.join.call(m, ',')}`;
+      let w = worldCache.get(key);
+      if (w) return w;
+      const src = pos.data;
+      w = new Float64Array(pos.count * 3);
+      for (let v = 0; v < pos.count; v++) {
+        const x = src[v * 3], y = src[v * 3 + 1], z = src[v * 3 + 2];
+        w[v * 3] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        w[v * 3 + 1] = -(m[2] * x + m[6] * y + m[10] * z + m[14]);
+        w[v * 3 + 2] = m[1] * x + m[5] * y + m[9] * z + m[13];
+      }
+      worldCache.set(key, w);
+      return w;
     };
 
     const emitMesh = (meshIdx, worldMat, label) => {
@@ -1440,15 +1466,22 @@
         const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : partColor(parts.length);
         const pIdx = parts.length;
         parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col });
-        const pt = (vi) => xformPt(worldMat, pos.data[vi * 3], pos.data[vi * 3 + 1], pos.data[vi * 3 + 2]);
+        // Transform each vertex once (indexed meshes reuse a vertex ~6x), then copy triangles out.
+        const w = worldPositions(prim.attributes.POSITION, pos, worldMat);
+        const id = idx?.data;
         const nTris = Math.floor((idx ? idx.count : pos.count) / 3);
+        const chunk = new Float64Array(nTris * 10);
         for (let t = 0; t < nTris; t++) {
-          const i0 = idx ? idx.data[t * 3] : t * 3;
-          const i1 = idx ? idx.data[t * 3 + 1] : t * 3 + 1;
-          const i2 = idx ? idx.data[t * 3 + 2] : t * 3 + 2;
-          const a = pt(i0), b = pt(i1), c = pt(i2);
-          triList.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], pIdx);
+          const a = (id ? id[t * 3] : t * 3) * 3;
+          const b = (id ? id[t * 3 + 1] : t * 3 + 1) * 3;
+          const c = (id ? id[t * 3 + 2] : t * 3 + 2) * 3;
+          const o = t * 10;
+          chunk[o] = w[a]; chunk[o + 1] = w[a + 1]; chunk[o + 2] = w[a + 2];
+          chunk[o + 3] = w[b]; chunk[o + 4] = w[b + 1]; chunk[o + 5] = w[b + 2];
+          chunk[o + 6] = w[c]; chunk[o + 7] = w[c + 1]; chunk[o + 8] = w[c + 2];
+          chunk[o + 9] = pIdx;
         }
+        triChunks.push(chunk);
       }
     };
 
@@ -1479,6 +1512,9 @@
       for (let i = 0; i < json.meshes.length; i++) emitMesh(i, ident, name.replace(/\.[^.]+$/, ''));
     }
 
+    const triList = new Float64Array(triChunks.reduce((n, c) => n + c.length, 0));
+    let triOff = 0;
+    for (const c of triChunks) { triList.set(c, triOff); triOff += c.length; }
     return finalizeScene({ mode: '3d', format: isGlb ? 'GLB' : 'GLTF', unit: 'm', parts, triList, assemblyTree });
   }
 

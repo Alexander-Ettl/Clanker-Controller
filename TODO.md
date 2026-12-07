@@ -65,7 +65,7 @@ The name suits edgy nerds. Lawyers and other professional customers (see LEGAL-0
 - [x] 2026-11-28: [URI drop and clipboard batches](docs/milestone-zero/chat/composer-and-editor-input.md#sending-while-files-are-being-dropped) now block send and queue until staging finishes. Verified mixed items, failure, timeout and chat switching.
 - [x] 2026-11-29: Updated the [Atlas field guide](docs/milestone-zero/README.md#november-29-local-changes) for current working-tree behavior, including chat detail, attachments, shared Groq sign-in and Auto benchmark refresh.
 - [x] Refreshed the [interactive Atlas](docs/milestone-zero/atlas/screens-and-walkthroughs.md) with current chat examples, workflow links and a Today/Target switch for narrow screens.
-- [ ] Reconcile at the accepted daily-driver revision and collect the [live evidence](docs/milestone-zero/README.md#live-evidence), including the four-provider recordings and Android Studio JCEF gate.
+- [ ] Reconcile at the accepted daily-driver revision and collect remaining [live evidence](docs/milestone-zero/README.md#live-evidence) (4-provider contract recordings captured 2026-12-07 for `v0.3.2`, pending Codex `text`/`tool` after quota reset and the Android Studio JCEF gate).
 
 
 ### CONTEXT-01 Â· Recent chat work-context icons (free only)
@@ -257,7 +257,8 @@ All four rings showed "Not available" at once on a machine with 412 MB free, a f
 
 Upstream CLI releases can change flags or event shapes overnight; today only hand-written fakes guard this.
 
-- [ ] **Yours: record the fixtures.** For each provider (Claude, Codex, Antigravity, Copilot) record real, anonymized output from a short turn per CLI version (text turn, tool call, error, rate limit, sign-out) as fixtures under `ai-chat-panel/test/fixtures/providers/<provider>/<version>/`. Redact tokens, paths and account names; never commit transcripts of real chats.
+- [x] 2026-12-07: Recorded anonymized real CLI output fixtures and golden `.expected.json` files across all four providers under `ai-chat-panel/test/fixtures/providers/`: `claude/2.1.332/` (`text`, `tool`, `signed-out`), `gemini/1.5.25/` (`text`, `tool`, `signed-out`), `copilot/1.0.121/` (`text`, `tool`), and `codex/0.174.0/` (`rate-limit`, `signed-out`). All 21 replay and leak-scan assertions pass in `test/provider-fixtures.test.js`.
+- [ ] Append `codex/0.174.0/` `text` and `tool` recordings once the Codex usage window resets, plus `copilot/1.0.121/` `signed-out` (Copilot stayed keyring-authenticated under isolated HOME) and `rate-limit` cases for the other CLIs as encountered.
 - [x] 2026-11-25: `test/provider-fixtures.test.js` replays every `fixtures/providers/<provider>/<version>/<case>.jsonl` through the stream engine against a golden `.expected.json` (`UPDATE_FIXTURES=1` writes it), and fails a fixture that holds a home path, email or token. It skips with a reason until recordings exist; the recording steps are in `fixtures/providers/README.md`. Self-tested with a throwaway fixture.
 - [x] 2026-11-25: `.github/workflows/cli-drift.yml` (Mondays, plus manual) installs the latest Claude Code and Codex, runs `scripts/verify-cli-flags.mjs` (flags listed in `test/fixtures/provider-flags.json`, only `--version` and `--help`) and opens or updates an issue on drift. Locally it passes for claude 2.1.325, codex 0.171 and agy 1.5.16 (`npm run verify:cli-flags`). Not run on GitHub yet; `agy` and Copilot are checked on a dev machine only.
 - [x] 2026-11-25: a CLI that ends with no reply and printed lines Clanker doesn't recognise now says so (signed out or changed format, update the CLI and Clanker, open Show Logs) instead of an empty reply (`lib/provider-health.js`, `test/provider-health.test.js`). It doesn't yet link the sign-in action: the existing auth gate still handles the signed-out messages the CLIs print themselves.
@@ -722,13 +723,14 @@ These come from recent performance reviews, not new confirmed defects. Reproduce
 
 ### RUST-01 · Gather evidence for the Rust rewrite
 
-**2026-12-04 · Discovery in progress.** For the next four days, keep improving Clanker in small steps. Ship useful features, fix bugs that affect daily use, and check that the changes work. As v0.2 and v0.3 evolve, use them as a reference for the rewrite. Capture or extend fake-provider fixtures for queue order, quota resets, provider handoff, cancellation, and crash recovery.
+**2026-12-07 · Discovery gate complete.** Architecture map, boundary comparison, locked Slice 1 contract, phased workflow, and executable parity oracle are recorded in [Rust discovery & Slice 1 contract](docs/rust-discovery.md).
 
 - [x] [Recover a crashed IDE turn](docs/milestone-zero/chat/history-and-recovery.md#invalid-snapshots-and-interrupted-replies) with Continue ahead of the queue. Cover saved session reuse, scheduled order, opt-out, and an intentional pause with fake-provider fixtures.
-- [ ] After the Gemini usage reset, use the Claude skill and other agents to map how the current app works, compare migration boundaries, and propose a mostly hands-off workflow. Use their findings to choose a first slice and a release target.
-- [ ] **Candidate: start with [ChatRun](ai-chat-panel/extension.js#L945).** Keep the compact v0.2 webview and IDE integrations. Put the turn lifecycle behind typed commands and events, then use an existing provider fixture to prove that a prompt can send and stream, stop or finish, and reopen its transcript. Use [the queue tests](ai-chat-panel/test/turn-queue.test.js) as a starting point. Keep v0.2 available as a fallback and leave storage migration, the remote daemon, and broader provider expansion outside this slice.
+- [x] Map the current extension architecture, compare migration boundaries, lock Slice 1 (`ChatRun` at [extension.js](ai-chat-panel/extension.js#L1050) + `StreamEngine` parser behind typed stdio NDJSON commands/events), propose a mostly hands-off 5-phase workflow, and choose a release target (`v0.3.x` opt-in behind `aiChatPanel.experimentalRustCore` with instant Node fallback → `v0.4` default alongside `SERVER-01`). [Discovery & contract](docs/rust-discovery.md).
+- [x] Add an executable fake-provider `ChatRun` parity oracle covering send/stream/reload, queue order/edit/reorder/pause & pinned project root, quota-limit auto-Continue + opt-out, cross-provider handoff + native resume, cancellation (`Stop`), crash recovery, and auth-hold ([chat-run-contract.test.js](ai-chat-panel/test/chat-run-contract.test.js), 7/7 passing; paired with 10 real 4-provider CLI fixtures in [provider-fixtures.test.js](ai-chat-panel/test/provider-fixtures.test.js)).
+- [ ] **Next (Slice 1 implementation · Phases 1–5 in [docs/rust-discovery.md](docs/rust-discovery.md#5-mostly-hands-off-implementation-workflow--effort-estimate)):** Scaffold `rust/` workspace (`clanker-protocol`, `clanker-stream`, `clanker-core`), pass all 10 `PROVIDER-02` fixtures in Rust, then wire `RustChatRunAdapter` behind `aiChatPanel.experimentalRustCore` (default `false`) to pass `chat-run-contract.test.js`, `turn-queue.test.js`, and `auth-hold.test.js` while leaving storage migration, `SERVER-01` daemon, and `ACP-01` outside Slice 1.
 
-The earlier estimate for the candidate slice was 320k–900k tokens. Use that as a planning range. If the slice goes ahead, record actual token use and Gemini quota movement separately, then re-estimate the rest. The release target is open, including whether the Rust work starts in v0.3 or follows the tentative v0.4 timing in SERVER-01.
+Planning range for Slice 1 remains 320k–900k tokens across the 5 gated phases in [docs/rust-discovery.md](docs/rust-discovery.md). Record actual token use and quota movement per phase when Phase 1 begins, then re-estimate `SERVER-01`.
 
 ## Planning rules
 
@@ -738,6 +740,7 @@ Consider providers beyond the main coding CLIs, including **Groq**. Keep **Groq*
 
 ## Recently closed / reconciled
 
+- [x] 2026-12-07 · `.blend` live preview is about 4–7× faster with the same geometry. The distro Blender has no numpy, so its glTF exporter always failed into a per-vertex Python fallback. `lib/blender-preview.js` now uses `Mesh.transform` and `foreach_get` to write indexed POSITION-only GLBs (the viewer rebuilds normals itself), launches Blender with `--factory-startup`, and keeps only the 24 newest GLBs. `media/cad-parsers.js` reads packed accessors as typed arrays and transforms each vertex once. On a 154-part, 344k-triangle scene: export 8.3 s → 1.2–2.1 s, file 24.8 MB → 4.0 MB, parse 333 → 69 ms, triangles identical to float precision (mirrored objects now keep outward winding). Shadow catchers and camera-only backdrops (no shadow, diffuse or glossy visibility) are now skipped in the preview and the studio render, so a paper sweep no longer hides the model. Test: `cad-parsers.test.js`.
 - [x] Antigravity account chips show OAuth log emails as historical. Only identities read from account storage can trigger a duplicate warning or reject a sign-in.
 
 - [x] Updated the [Clanker UI skill](.agents/skills/clanker-ui/SKILL.md) for the compact Clanker direction. The Atlas shows the same renderer, so it checks workflow coverage rather than a separate design.

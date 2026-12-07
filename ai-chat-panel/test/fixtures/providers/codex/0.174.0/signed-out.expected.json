@@ -1,0 +1,62 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a6635ce69d241336-FRA)",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a6635cea3e4135c3-FRA)",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a6635cef984a928d-FRA)",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 5/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a6635cfa3c9fd360-FRA)",
+    "agent": "codex"
+  },
+  {
+    "type": "provider_notice",
+    "agent": "codex",
+    "text": "Falling back from WebSockets to HTTPS transport. unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: wss://api.openai.com/v1/responses, cf-ray: a6635d111af6db0f-FRA",
+    "detail": 4,
+    "warning": true
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a6635d11cb673624-FRA, request id: req_fixture_0001)",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 2/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a6635d1498c9dcc9-FRA, request id: req_fixture_0002)",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 3/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a6635d1ac9588dfb-FRA, request id: req_fixture_0003)",
+    "agent": "codex"
+  },
+  {
+    "type": "notice",
+    "kind": "reconnecting",
+    "text": "Reconnecting... 4/5 (unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a6635d219d9dcd62-FRA, request id: req_fixture_0004)",
+    "agent": "codex"
+  }
+]

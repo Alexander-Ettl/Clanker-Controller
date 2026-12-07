@@ -1,0 +1,87 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "claude",
+    "slashCommands": [
+      "help",
+      "compact"
+    ],
+    "claudeExtensions": {
+      "plugins": [
+        {
+          "name": "example-skill",
+          "status": "loaded"
+        },
+        {
+          "name": "example-helper",
+          "status": "loaded"
+        }
+      ],
+      "mcps": [
+        {
+          "name": "build123d",
+          "status": "connected"
+        }
+      ]
+    }
+  },
+  {
+    "type": "usage",
+    "agent": "claude",
+    "contextTokens": 27840
+  },
+  {
+    "type": "token_usage",
+    "agent": "claude",
+    "inputTokens": 27832,
+    "outputTokens": 8,
+    "totalTokens": 27840
+  },
+  {
+    "type": "delta",
+    "text": "Hello from the fixture test.",
+    "model": "claude",
+    "agent": "claude"
+  },
+  {
+    "type": "rate_limits",
+    "agent": "claude",
+    "windows": {
+      "fiveHour": {
+        "used": 8,
+        "resetsAt": 1796654400
+      },
+      "sevenDay": {
+        "used": 45,
+        "resetsAt": 1796994000
+      }
+    }
+  },
+  {
+    "type": "usage",
+    "agent": "claude",
+    "contextTokens": 27840,
+    "contextWindow": 1000000
+  },
+  {
+    "type": "token_usage",
+    "agent": "claude",
+    "inputTokens": 27832,
+    "outputTokens": 12,
+    "totalTokens": 27844
+  },
+  {
+    "type": "turn_complete",
+    "agent": "claude",
+    "costUsd": 0.00378962,
+    "totalTokens": 27844,
+    "usage": {
+      "fresh": 2,
+      "cachedInput": 9382,
+      "cacheWrite": 18448,
+      "cacheWrite1h": 18448,
+      "output": 12
+    }
+  }
+]

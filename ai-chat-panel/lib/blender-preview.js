@@ -141,6 +141,26 @@ function runBlender(args, { timeoutMs = 120000, signal = null } = {}) {
   });
 }
 
+const GLB_CACHE_KEEP = 24;
+
+/** Live previews write one GLB per saved revision; keep only the most recent ones. */
+async function pruneGlbCache(keepPath) {
+  try {
+    const dir = cacheRoot();
+    const names = (await fsp.readdir(dir)).filter((n) => /^[0-9a-f]{16}\.glb$/.test(n));
+    if (names.length <= GLB_CACHE_KEEP) return;
+    const entries = await Promise.all(names.map(async (n) => {
+      const p = path.join(dir, n);
+      const st = await fsp.stat(p).catch(() => null);
+      return { p, t: st ? st.mtimeMs : 0 };
+    }));
+    entries.sort((a, b) => b.t - a.t);
+    await Promise.all(entries.slice(GLB_CACHE_KEEP)
+      .filter((e) => e.p !== keepPath)
+      .map((e) => fsp.rm(e.p, { force: true }).catch(() => {})));
+  } catch { /* best effort */ }
+}
+
 /** Exports a `.blend` file to a cached `.glb` so Clanker's interactive 3D viewer can orbit, measure, and inspect it. */
 async function blendToGlb(blendPath, { limit = 64 * 1048576, signal = null } = {}) {
   const resolved = path.resolve(blendPath);
@@ -149,7 +169,7 @@ async function blendToGlb(blendPath, { limit = 64 * 1048576, signal = null } = {
   if (!stat.isFile()) throw new Error('Blend file not found.');
   if (stat.size > limit) throw new Error('Blend file exceeds the preview size limit.');
 
-  const tag = crypto.createHash('sha1').update(`glb:${resolved}:${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 16);
+  const tag = crypto.createHash('sha1').update(`glb-v3:${resolved}:${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 16);
   const outPath = path.join(cacheRoot(), `${tag}.glb`);
   try {
     const cached = await fsp.stat(outPath);
@@ -159,19 +179,16 @@ async function blendToGlb(blendPath, { limit = 64 * 1048576, signal = null } = {
   if (pendingGlb.has(tag)) return pendingGlb.get(tag);
   const tmpOut = `${outPath}.${process.pid}.${Date.now()}.tmp.glb`;
   const exportScript = `
-import array, json, os, struct, sys
+import array, json, struct, sys
 import bpy
+from mathutils import Matrix
 
+# Lean GLB for Clanker's 3D viewer: it reads only POSITION, indices, and the material base color
+# (normals are rebuilt from triangles), so the whole export stays in Blender's C API:
+# Mesh.transform() bakes the world + Z-up -> Y-up matrix and foreach_get() copies vertices and
+# triangle indices straight into byte buffers. No numpy needed, no per-vertex Python loop.
 out = sys.argv[-1]
-# 1. Try Blender's native glTF exporter first (full textures when numpy is bundled).
-try:
-    res = bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_apply=True)
-    if os.path.exists(out) and os.path.getsize(out) > 64:
-        sys.exit(0)
-except Exception:
-    pass
-
-# 2. Pure-Python GLB 2.0 fallback (works on Linux distro Blender builds without numpy).
+TO_Y_UP = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
 dg = bpy.context.evaluated_depsgraph_get()
 bin_chunks = bytearray()
 buffer_views = []
@@ -181,18 +198,22 @@ nodes_json = []
 materials_json = []
 mat_index_map = {}
 
-def add_bytes(raw_bytes, target=None):
+def add_view(raw, target):
     pad = (4 - (len(bin_chunks) % 4)) % 4
     if pad:
         bin_chunks.extend(b"\\x00" * pad)
-    offset = len(bin_chunks)
-    bin_chunks.extend(raw_bytes)
-    bv = {"buffer": 0, "byteOffset": offset, "byteLength": len(raw_bytes)}
-    if target is not None:
-        bv["target"] = target
-    idx = len(buffer_views)
-    buffer_views.append(bv)
-    return idx
+    buffer_views.append({"buffer": 0, "byteOffset": len(bin_chunks), "byteLength": len(raw), "target": target})
+    bin_chunks.extend(raw)
+    return len(buffer_views) - 1
+
+def add_indices(idx, vcount):
+    if vcount <= 65535:
+        idx = array.array("H", idx)
+        ctype = 5123
+    else:
+        ctype = 5125
+    accessors.append({"bufferView": add_view(idx.tobytes(), 34963), "componentType": ctype, "count": len(idx), "type": "SCALAR"})
+    return len(accessors) - 1
 
 def get_mat_index(mat):
     key = mat.name if mat else "__default__"
@@ -213,10 +234,9 @@ def get_mat_index(mat):
     m_def = {"name": key, "pbrMetallicRoughness": pbr, "doubleSided": True}
     if emissive:
         m_def["emissiveFactor"] = emissive
-    idx = len(materials_json)
     materials_json.append(m_def)
-    mat_index_map[key] = idx
-    return idx
+    mat_index_map[key] = len(materials_json) - 1
+    return mat_index_map[key]
 
 for obj in bpy.context.scene.objects:
     if obj.type != "MESH" or obj.hide_render or obj.hide_viewport:
@@ -225,55 +245,56 @@ for obj in bpy.context.scene.objects:
         continue
     if obj.name.lower() in ("studio_floor", "studio_cyclorama") or obj.name.lower().startswith("negfill"):
         continue
+    # Staging helpers: shadow catchers and camera-only backdrops (sweeps, cards) that cast no shadow and
+    # are invisible to diffuse and glossy rays. Exporting them would frame the backdrop instead of the model.
+    if getattr(obj, "is_shadow_catcher", False):
+        continue
+    if not getattr(obj, "visible_shadow", True) and not getattr(obj, "visible_diffuse", True) and not getattr(obj, "visible_glossy", True):
+        continue
     eval_obj = obj.evaluated_get(dg)
     me = eval_obj.to_mesh()
     try:
-        me.calc_loop_triangles()
-        if not me.loop_triangles:
+        nv = len(me.vertices)
+        if not nv:
             continue
-        mw = eval_obj.matrix_world
-        nmat = mw.to_3x3().inverted_safe().transposed()
-        pos_arr = array.array("f")
-        nor_arr = array.array("f")
-        # Group triangles by material slot
-        by_mat = {}
-        for tri in me.loop_triangles:
-            by_mat.setdefault(tri.material_index, []).append(tri)
+        # Triangulate in object space first (as Blender itself does) so n-gons keep their diagonals.
+        me.calc_loop_triangles()
+        nt = len(me.loop_triangles)
+        if not nt:
+            continue
+        tri = array.array("i", bytes(nt * 12))
+        me.loop_triangles.foreach_get("vertices", tri)
+        mats = array.array("i", bytes(nt * 4))
+        me.loop_triangles.foreach_get("material_index", mats)
+        xf = TO_Y_UP @ eval_obj.matrix_world
+        me.transform(xf)
+        co = array.array("f", bytes(nv * 12))
+        me.vertices.foreach_get("co", co)
+        if xf.determinant() < 0:
+            # Mirrored objects: keep counter-clockwise winding so face normals still point outward.
+            tri[1::3], tri[2::3] = tri[2::3], tri[1::3]
+        xs, ys, zs = co[0::3], co[1::3], co[2::3]
+        accessors.append({
+            "bufferView": add_view(co.tobytes(), 34962), "componentType": 5126, "count": nv, "type": "VEC3",
+            "min": [min(xs), min(ys), min(zs)], "max": [max(xs), max(ys), max(zs)],
+        })
+        p_acc = len(accessors) - 1
+        slots = obj.material_slots
+        if min(mats) == max(mats):
+            groups = {mats[0]: tri}
+        else:
+            groups = {}
+            for t, m in enumerate(mats):
+                g = groups.get(m)
+                if g is None:
+                    g = groups[m] = array.array("i")
+                g.extend(tri[t * 3:t * 3 + 3])
         primitives = []
-        for mat_slot, tris in by_mat.items():
-            p_list = array.array("f")
-            n_list = array.array("f")
-            mn = [1e30, 1e30, 1e30]
-            mx = [-1e30, -1e30, -1e30]
-            for tri in tris:
-                for vi in tri.vertices:
-                    v = mw @ me.vertices[vi].co
-                    # Blender Z-up -> glTF Y-up: (x, z, -y)
-                    gx, gy, gz = float(v.x), float(v.z), float(-v.y)
-                    p_list.extend((gx, gy, gz))
-                    if gx < mn[0]: mn[0] = gx
-                    if gy < mn[1]: mn[1] = gy
-                    if gz < mn[2]: mn[2] = gz
-                    if gx > mx[0]: mx[0] = gx
-                    if gy > mx[1]: mx[1] = gy
-                    if gz > mx[2]: mx[2] = gz
-                    fn = (nmat @ tri.normal).normalized()
-                    n_list.extend((float(fn.x), float(fn.z), float(-fn.y)))
-            vcount = len(p_list) // 3
-            if vcount == 0:
-                continue
-            pbv = add_bytes(p_list.tobytes(), 34962)
-            nbv = add_bytes(n_list.tobytes(), 34962)
-            p_acc = len(accessors)
-            accessors.append({"bufferView": pbv, "componentType": 5126, "count": vcount, "type": "VEC3", "min": mn, "max": mx})
-            n_acc = len(accessors)
-            accessors.append({"bufferView": nbv, "componentType": 5126, "count": vcount, "type": "VEC3"})
-            mat = obj.data.materials[mat_slot] if mat_slot < len(obj.data.materials) else None
-            primitives.append({"attributes": {"POSITION": p_acc, "NORMAL": n_acc}, "material": get_mat_index(mat)})
-        if primitives:
-            m_idx = len(meshes_json)
-            meshes_json.append({"name": obj.name, "primitives": primitives})
-            nodes_json.append({"name": obj.name, "mesh": m_idx})
+        for slot, idx in sorted(groups.items()):
+            mat = slots[slot].material if 0 <= slot < len(slots) else None
+            primitives.append({"attributes": {"POSITION": p_acc}, "indices": add_indices(idx, nv), "material": get_mat_index(mat)})
+        meshes_json.append({"name": obj.name, "primitives": primitives})
+        nodes_json.append({"name": obj.name, "mesh": len(meshes_json) - 1})
     finally:
         eval_obj.to_mesh_clear()
 
@@ -312,7 +333,7 @@ with open(out, "wb") as fh:
 
   const job = (async () => {
     try {
-      await runBlender(['--background', '--disable-autoexec', resolved, '--python', scriptPath, '--', tmpOut], { timeoutMs: 60000, signal });
+      await runBlender(['--background', '--factory-startup', '-noaudio', '--disable-autoexec', resolved, '--python', scriptPath, '--', tmpOut], { timeoutMs: 60000, signal });
       const outStat = await fsp.stat(tmpOut).catch(() => null);
       if (!outStat?.size || outStat.size < 64) throw new Error('Blender exported an empty GLB for this .blend file.');
       if (outStat.size > limit) {
@@ -320,6 +341,7 @@ with open(out, "wb") as fh:
         throw new Error('Exported GLB exceeds the preview size limit.');
       }
       await fsp.rename(tmpOut, outPath);
+      void pruneGlbCache(outPath);
       return { path: outPath, size: outStat.size, cached: false };
     } catch (err) {
       await fsp.rm(tmpOut, { force: true }).catch(() => {});
@@ -421,7 +443,9 @@ else:
         meshes = []
         for o in imported:
             low = o.name.lower()
-            is_studio_helper = low in ("studio_floor", "studio_cyclorama") or low.startswith("negfill") or (hasattr(o, "visible_camera") and not o.visible_camera)
+            is_studio_helper = low in ("studio_floor", "studio_cyclorama") or low.startswith("negfill") or (hasattr(o, "visible_camera") and not o.visible_camera) \\
+                or getattr(o, "is_shadow_catcher", False) \\
+                or not (getattr(o, "visible_shadow", True) or getattr(o, "visible_diffuse", True) or getattr(o, "visible_glossy", True))
             if o.type == "MESH" and not o.hide_render and not o.hide_viewport and not is_studio_helper:
                 if o.name not in bpy.context.scene.collection.objects:
                     bpy.context.scene.collection.objects.link(o)
@@ -545,7 +569,7 @@ async function renderBlenderPreview(filePath, opts = {}) {
 
   const norm = normalizeRenderOptions(resolved, opts);
   const key = crypto.createHash('sha1').update(JSON.stringify([
-    'render-v2', resolved, stat.size, stat.mtimeMs,
+    'render-v3', resolved, stat.size, stat.mtimeMs,
     norm.style, norm.quality, norm.width, norm.height,
     norm.style === 'scene' ? 'scene-cam' : [norm.azimuthDeg, norm.elevationDeg, norm.margin, norm.lens, norm.viewportCam],
   ])).digest('hex').slice(0, 18);

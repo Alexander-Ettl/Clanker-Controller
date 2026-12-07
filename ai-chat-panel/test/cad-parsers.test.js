@@ -382,6 +382,56 @@ test('parses deflated 3MF archive, ASCII/binary PLY, binary GLB, OFF, and AMF', 
   assert.equal(amfScene.stats.triangles, 1);
 });
 
+test('parses indexed GLB primitives sharing one POSITION accessor (Blender live-preview export)', () => {
+  // A quad (4 verts) split into two material primitives with uint16 indices, plus a strided copy of the
+  // vertices that takes the DataView fallback path. The node is translated in glTF Y-up space.
+  const pos = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+  const idx = new Uint16Array([0, 1, 2, 0, 2, 3]);
+  const strided = new Float32Array([0, 0, 0, 9, 1, 0, 0, 9, 1, 1, 0, 9]); // 3 verts, stride 16 bytes
+  const bin = Buffer.concat([Buffer.from(pos.buffer), Buffer.from(idx.buffer), Buffer.from(strided.buffer)]);
+  const json = Buffer.from(JSON.stringify({
+    asset: { version: '2.0' },
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 48 },
+      { buffer: 0, byteOffset: 48, byteLength: 12 },
+      { buffer: 0, byteOffset: 60, byteLength: 48, byteStride: 16 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
+      { bufferView: 1, byteOffset: 6, componentType: 5123, count: 3, type: 'SCALAR' },
+      { bufferView: 2, componentType: 5126, count: 3, type: 'VEC3' },
+    ],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } }, { pbrMetallicRoughness: { baseColorFactor: [0, 0, 1, 1] } }],
+    meshes: [
+      { name: 'Quad', primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }, { attributes: { POSITION: 0 }, indices: 2, material: 1 }] },
+      { name: 'Strided', primitives: [{ attributes: { POSITION: 3 } }] },
+    ],
+    nodes: [{ name: 'Quad', mesh: 0, translation: [10, 20, 30] }, { name: 'Strided', mesh: 1 }],
+    scenes: [{ nodes: [0, 1] }],
+  }), 'utf8');
+  const pad4 = (buf, fill) => {
+    const r = (4 - (buf.length % 4)) % 4;
+    return r ? Buffer.concat([buf, Buffer.alloc(r, fill)]) : buf;
+  };
+  const jBuf = pad4(json, 0x20);
+  const glb = Buffer.alloc(12 + 8 + jBuf.length + 8 + bin.length);
+  glb.write('glTF', 0); glb.writeUInt32LE(2, 4); glb.writeUInt32LE(glb.length, 8);
+  glb.writeUInt32LE(jBuf.length, 12); glb.writeUInt32LE(0x4e4f534a, 16); jBuf.copy(glb, 20);
+  const bOff = 20 + jBuf.length;
+  glb.writeUInt32LE(bin.length, bOff); glb.writeUInt32LE(0x004e4942, bOff + 4); bin.copy(glb, bOff + 8);
+
+  const scene = cad.parseGLTF(new Uint8Array(glb), 'live.glb');
+  assert.equal(scene.stats.triangles, 3);
+  assert.deepEqual(scene.parts.map((p) => [p.name, p.color, p.triCount]), [['Quad', '#ff0000', 1], ['Quad', '#0000ff', 1], ['Strided', scene.parts[2].color, 1]]);
+  // glTF (x, y, z) + translation -> CAD Z-up (x, -z, y): vertex 2 (1, 1, 0) lands at (11, -30, 21).
+  const tri = (i) => Array.from(scene.positions.slice(i * 9, i * 9 + 9), (v) => v + 0); // drop -0
+  assert.deepEqual(tri(0), [10, -30, 20, 11, -30, 20, 11, -30, 21]);
+  assert.deepEqual(tri(1), [10, -30, 20, 11, -30, 21, 10, -30, 21]);
+  assert.deepEqual(tri(2), [0, 0, 0, 1, 0, 0, 1, 0, 1]);
+});
+
 test('parses STEP SURFACE_CURVE arcs and trims toroidal/conical corner fillets cleanly', () => {
   const stepPath = path.join(__dirname, '..', '..', 'tools', 'ui-atlas', 'assets', 'takt-r1-enclosure-rev2.step');
   const raw = fs.readFileSync(stepPath, 'utf8');

@@ -1,0 +1,11 @@
+[
+  {
+    "type": "upstream_error",
+    "agent": "gemini",
+    "detail": "authentication failed or timed out"
+  },
+  {
+    "type": "turn_complete",
+    "agent": "gemini"
+  }
+]

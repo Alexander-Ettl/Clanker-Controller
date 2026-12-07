@@ -1,0 +1,22 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "copilot"
+  },
+  {
+    "type": "notice",
+    "text": "Search-subagent exploration guidance: disabled.",
+    "agent": "copilot"
+  },
+  {
+    "type": "delta",
+    "text": "Hello from the fixture test.",
+    "model": "copilot",
+    "agent": "copilot"
+  },
+  {
+    "type": "turn_complete",
+    "agent": "copilot"
+  }
+]

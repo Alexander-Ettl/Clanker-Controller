@@ -64,7 +64,7 @@ The checks below ran on Ubuntu 26.04, Linux x64, Node 24.22.3. They use temporar
 | Check | Result |
 | --- | --- |
 | `npm run check`, `npm run typecheck`, `npm run verify:models` | Passed. |
-| `npm test` | 1,583 passed, 0 failed, 3 skipped. |
+| `npm test` | 1,603 passed, 0 failed, 2 skipped. |
 | `node ai-chat-panel/test/atlas-wiki.mjs` | Passed workflow navigation, section and identifier search, keyboard use, source excerpts, raw Markdown, the reduced-effects dictation screen and narrow layouts. |
 | `node ai-chat-panel/test/atlas-stories.mjs` | Passed the radio and consultant walkthroughs in the single chat frame: DXF, OBJ, STL and STEP previews, the OBJ part list, the **+** and model menus and a 390 px layout. |
 | `node ai-chat-panel/test/atlas-compare.mjs`, `node ai-chat-panel/test/atlas-alarm-clock.mjs` | Passed the 36-row provider matrix with its filters and Live Composer, and the five Takt 01 design stages in dark and light themes. |
@@ -76,7 +76,7 @@ Every evidence link in this guide points to a line range of the current source. 
 | Owner or backlog item | Evidence still needed |
 | --- | --- |
 | Alex, daily-driver acceptance | Name the working daily-driver revision. Recheck navigation, queue, editor hooks and recovery in the installed host, including OS drop delivery and panel closure. |
-| Provider owner, PROVIDER-02 and AGENT-01 | Collect redacted recordings and run all four signed-in CLI workflows, including native resume, tool or approval, expiry, rate limit and account switching where supported. Verify live Codex mirror and cross-vendor jobs. |
+| Provider owner, PROVIDER-02 and AGENT-01 | Ten redacted real CLI recordings (`claude 2.1.332`, `gemini 1.5.25`, `copilot 1.0.121`, `codex 0.174.0`) now replay in `provider-fixtures.test.js`. Still open: Codex `text`/`tool` after quota reset, Copilot `signed-out`, live interactive native resume/approval/account-switching runs, and live Codex mirror and cross-vendor jobs. |
 | Scheduler owner, SCHED-01 | Exercise installed Windows and Linux timers overnight through sleep, wake and editor reopen. The two-process fixture covers stale lock takeover. The installed timer and real provider shutdown still need observation. |
 | Platform and voice owners, LINUX-01 and VOICE-01 | Test real mic and audio recovery, KDE Wayland shortcut and focus, native Windows hotkey and clipboard, IPC re-entry and restart. macOS remains untested. |
 | Integration and loop owners, LOOP-01 | Observe Telegram pairing and webhook delivery, Visor in an installed editor, and quota exhaustion and resumption in an overnight loop. |

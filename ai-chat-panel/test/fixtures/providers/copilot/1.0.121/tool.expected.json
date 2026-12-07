@@ -1,0 +1,40 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "copilot"
+  },
+  {
+    "type": "notice",
+    "text": "Search-subagent exploration guidance: disabled.",
+    "agent": "copilot"
+  },
+  {
+    "type": "tool_start",
+    "toolId": "call_fixture_0003",
+    "agent": "copilot",
+    "name": "view",
+    "command": "/home/user/workspace/hello.txt",
+    "file": "/home/user/workspace/hello.txt",
+    "diff": "",
+    "summary": "Viewing file"
+  },
+  {
+    "type": "tool_end",
+    "toolId": "call_fixture_0003",
+    "output": "\ndiff --git a/home/user/workspace/hello.txt b/home/user/workspace/hello.txt\nindex 0000000..0000000 100644\n--- a/home/user/workspace/hello.txt\n+++ b/home/user/workspace/hello.txt\n@@ -1,2 +1,2 @@\n hello fixture\n \n",
+    "error": false,
+    "diff": "",
+    "agent": "copilot"
+  },
+  {
+    "type": "delta",
+    "text": "hello fixture",
+    "model": "copilot",
+    "agent": "copilot"
+  },
+  {
+    "type": "turn_complete",
+    "agent": "copilot"
+  }
+]

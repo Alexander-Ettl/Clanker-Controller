@@ -1,0 +1,116 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "claude",
+    "slashCommands": [
+      "help",
+      "compact"
+    ],
+    "claudeExtensions": {
+      "plugins": [
+        {
+          "name": "example-skill",
+          "status": "loaded"
+        },
+        {
+          "name": "example-helper",
+          "status": "loaded"
+        }
+      ],
+      "mcps": [
+        {
+          "name": "build123d",
+          "status": "connected"
+        }
+      ]
+    }
+  },
+  {
+    "type": "usage",
+    "agent": "claude",
+    "contextTokens": 27847
+  },
+  {
+    "type": "token_usage",
+    "agent": "claude",
+    "inputTokens": 27827,
+    "outputTokens": 20,
+    "totalTokens": 27847
+  },
+  {
+    "type": "tool_start",
+    "toolId": "toolu_fixture_0003",
+    "name": "Read",
+    "command": "",
+    "file": "/home/user/workspace/hello.txt",
+    "diff": "",
+    "agent": "claude"
+  },
+  {
+    "type": "rate_limits",
+    "agent": "claude",
+    "windows": {
+      "fiveHour": {
+        "used": 8,
+        "resetsAt": 1796654400
+      },
+      "sevenDay": {
+        "used": 45,
+        "resetsAt": 1796994000
+      }
+    }
+  },
+  {
+    "type": "tool_end",
+    "toolId": "toolu_fixture_0003",
+    "output": "1\thello fixture\n2\t",
+    "error": false,
+    "diff": "",
+    "agent": "claude"
+  },
+  {
+    "type": "usage",
+    "agent": "claude",
+    "contextTokens": 27943
+  },
+  {
+    "type": "token_usage",
+    "agent": "claude",
+    "inputTokens": 55763,
+    "outputTokens": 27,
+    "totalTokens": 55790
+  },
+  {
+    "type": "delta",
+    "text": "hello fixture",
+    "model": "claude",
+    "agent": "claude"
+  },
+  {
+    "type": "usage",
+    "agent": "claude",
+    "contextTokens": 27943,
+    "contextWindow": 1000000
+  },
+  {
+    "type": "token_usage",
+    "agent": "claude",
+    "inputTokens": 55763,
+    "outputTokens": 77,
+    "totalTokens": 55840
+  },
+  {
+    "type": "turn_complete",
+    "agent": "claude",
+    "costUsd": 0.0036748700000000002,
+    "totalTokens": 55840,
+    "usage": {
+      "fresh": 4,
+      "cachedInput": 39557,
+      "cacheWrite": 16202,
+      "cacheWrite1h": 16202,
+      "output": 77
+    }
+  }
+]

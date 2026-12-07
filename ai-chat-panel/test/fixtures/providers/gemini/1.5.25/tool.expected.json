@@ -1,0 +1,58 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "gemini"
+  },
+  {
+    "type": "tool_start",
+    "toolId": "step-2",
+    "name": "read_file",
+    "command": "/home/user/workspace/hello.txt",
+    "file": "",
+    "diff": "",
+    "agent": "gemini"
+  },
+  {
+    "type": "tool_end",
+    "toolId": "step-2",
+    "output": "",
+    "diff": "",
+    "agent": "gemini"
+  },
+  {
+    "type": "delta",
+    "text": "hello fixtur",
+    "model": "gemini",
+    "agent": "gemini"
+  },
+  {
+    "type": "delta",
+    "text": "e\n",
+    "model": "gemini",
+    "agent": "gemini"
+  },
+  {
+    "type": "usage",
+    "agent": "gemini",
+    "contextGrowth": 17612
+  },
+  {
+    "type": "token_usage",
+    "agent": "gemini",
+    "inputTokens": 17565,
+    "outputTokens": 47,
+    "totalTokens": 17612
+  },
+  {
+    "type": "turn_complete",
+    "agent": "gemini",
+    "totalTokens": 17612,
+    "usage": {
+      "fresh": 17565,
+      "cachedInput": 13395,
+      "cacheWrite": 0,
+      "output": 47
+    }
+  }
+]

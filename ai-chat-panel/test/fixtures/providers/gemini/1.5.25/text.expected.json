@@ -1,0 +1,36 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "gemini"
+  },
+  {
+    "type": "delta",
+    "text": "Hello from the fixture test.\n",
+    "model": "gemini",
+    "agent": "gemini"
+  },
+  {
+    "type": "usage",
+    "agent": "gemini",
+    "contextGrowth": 15446
+  },
+  {
+    "type": "token_usage",
+    "agent": "gemini",
+    "inputTokens": 15436,
+    "outputTokens": 10,
+    "totalTokens": 15446
+  },
+  {
+    "type": "turn_complete",
+    "agent": "gemini",
+    "totalTokens": 15446,
+    "usage": {
+      "fresh": 15436,
+      "cachedInput": 0,
+      "cacheWrite": 0,
+      "output": 10
+    }
+  }
+]

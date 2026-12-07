@@ -46,6 +46,7 @@ The [21 October performance audit](performance-opportunities.md) records an earl
 | VOICE-01, DESKTOP-01, DESKTOP-02 | [Dictation focus, hotkey, apps vs CLIs, app updates](plans/dictation-focus-hotkey-and-desktop-apps.md) | Dictation focus built 2026-11-25; the rest researched, not built |
 | UI-MIN-01 | [Minimal appearance](plans/minimal-appearance/README.md), [mockup gallery](plans/minimal-appearance/index.html) | Halo was built 2026-11-25 and removed 2026-12-05; Quiet and Ledger stay mockups |
 | HOST-01 | [VSRustium evaluation](vsrustium-evaluation.md) | First pass done 2026-12-05; chat UI not yet seen in it |
+| RUST-01 | [Rust discovery & Slice 1 contract](rust-discovery.md) | Discovery gate complete 2026-12-07; Slice 1 (`ChatRun` + `StreamEngine` over stdio NDJSON) ready for Phase 1 |
 
 [Batch synthesis workflow](batch-synthesis-workflow.md) is design context spanning Clanker and Visor. The [voice-router guide](../voice-router/README.md) describes the existing batch CLI; proposed editor workflows aren't automatically open Clanker tasks.
 

@@ -1,0 +1,19 @@
+[
+  {
+    "type": "session",
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "agent": "codex"
+  },
+  {
+    "type": "provider_notice",
+    "agent": "codex",
+    "text": "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 1:33 PM.",
+    "warning": true
+  },
+  {
+    "type": "delta",
+    "text": "Codex error: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 1:33 PM.",
+    "model": "codex",
+    "agent": "codex"
+  }
+]
