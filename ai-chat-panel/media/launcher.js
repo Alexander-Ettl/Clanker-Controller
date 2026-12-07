@@ -1251,7 +1251,7 @@
     if (railRenaming) return;
     const activeFolders = chatFoldersEnabled ? lastFolders : [];
     // Where each tile was, so the ones that move glide smoothly into place.
-    const before = new Map([...historyList.querySelectorAll('.history-item[data-id]')].map((el) => [el.dataset.id, el.getBoundingClientRect().top]));
+    const before = measureGlidePositions(historyList);
     const wasExpanded = expandedFolderId;
     historyList.replaceChildren();
     const hasSessions = Array.isArray(sessions) && sessions.length > 0;
@@ -1378,17 +1378,44 @@
     glideHistory(before);
   }
 
+  // Pure layout Y relative to the document (immune to in-flight WAAPI/CSS transforms and viewport shifts).
+  function layoutTop(el) {
+    let y = 0;
+    for (let cur = el; cur; cur = cur.offsetParent) y += cur.offsetTop;
+    return y;
+  }
+
+  function canGlideContainer(container) {
+    if (!container || document.hidden || document.documentElement.hasAttribute('data-ui-loading')) return false;
+    if ((window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches) return false;
+    return container.offsetHeight > 0 && container.getBoundingClientRect().height > 0;
+  }
+
+  function measureGlidePositions(container = historyList) {
+    const positions = new Map();
+    if (!canGlideContainer(container)) return positions;
+    const base = layoutTop(container);
+    for (const el of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+      if (el.offsetHeight < 1) continue;
+      const key = el.dataset.folderId ? `f:${el.dataset.folderId}` : el.classList.contains('project-item') ? `p:${el.dataset.id}` : `c:${el.dataset.id}`;
+      positions.set(key, layoutTop(el) - base);
+    }
+    return positions;
+  }
+
   // A short, soft slide (FLIP): each tile that kept its chat but changed place starts at its old spot and eases to the new one.
   // The one travelling furthest up (the chat just opened) passes over the others. Skipped for reduced motion.
   const HISTORY_GLIDE_MS = 260;
   function glideHistory(before, container = historyList) {
-    if (!container || !before.size || (window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches) return;
+    if (!before?.size || !canGlideContainer(container)) return;
+    const base = layoutTop(container);
     let rising = null;
     for (const item of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+      if (item.offsetHeight < 1) continue;
       const key = item.dataset.folderId ? `f:${item.dataset.folderId}` : item.classList.contains('project-item') ? `p:${item.dataset.id}` : `c:${item.dataset.id}`;
       const from = before.get(key) ?? before.get(item.dataset.id);
       if (from === undefined) continue;
-      const dy = from - item.getBoundingClientRect().top;
+      const dy = from - (layoutTop(item) - base);
       if (Math.abs(dy) < 1) continue;
       // A tile stepping down dips a little in opacity while the rising one crosses it, so the two never read as overlapping.
       const frames = dy > 0 ? [{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }] : [{ transform: `translateY(${dy}px)`, opacity: 0.55 }, { transform: 'translateY(0)', opacity: 1 }];
@@ -1405,6 +1432,7 @@
 
   window.railChatRenderer = {
     renderChatItem,
+    measure: measureGlidePositions,
     glide: glideHistory,
     railTime,
     isRenaming: () => railRenaming,
