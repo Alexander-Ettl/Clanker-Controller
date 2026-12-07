@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "clanker-protocol",
+    "clanker-stream",
+    "clanker-core",
+]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+license = "MPL-2.0"
+rust-version = "1.82"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+regex = "1.11"
+libc = "0.2"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
