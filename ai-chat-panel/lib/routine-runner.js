@@ -64,9 +64,6 @@ function parseMergeTreeConflicts(stdout) {
 function runGateCommand({ command, cwd, env, timeoutMs = 15 * 60_000, logPath = null, signal = null }) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const isWin = process.platform === 'win32';
-    const shellCmd = isWin ? (process.env.ComSpec || 'cmd.exe') : '/bin/bash';
-    const shellArgs = isWin ? ['/d', '/s', '/c', command] : ['-lc', command];
 
     let logStream = null;
     if (logPath) {
@@ -76,9 +73,10 @@ function runGateCommand({ command, cwd, env, timeoutMs = 15 * 60_000, logPath = 
       } catch { logStream = null; }
     }
 
-    const child = spawn(shellCmd, shellArgs, {
+    const child = spawn(command, {
       cwd,
       env: { ...process.env, ...(env || {}) },
+      shell: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });

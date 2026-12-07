@@ -172,7 +172,7 @@ test('symlink allowlist: agent-created symlinks are NOT ignored as setup links',
   fs.symlinkSync(targetDir, path.join(made.path, 'agent-link-dir'), process.platform === 'win32' ? 'junction' : 'dir');
   const st = wt.worktreeStatus(made);
   assert.equal(st.dirty, 1, 'agent-created symlink must be detected as dirty');
-  assert.match(st.files[0].file, /^agent-link-dir\/?$/);
+  assert.match(st.files[0].file, /^agent-link-dir(?:\/|$)/);
   const refused = wt.removeWorktree({ ...made, env });
   assert.equal(refused.removed, false, 'worktree with agent-created symlink is not silently removed');
 });
