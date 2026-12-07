@@ -16,7 +16,7 @@ const now = Date.now();
 const commits = [
   { sha: 'a111111111111111', shortSha: 'a111111', parents: ['a222222222222222'], author: 'Alex Ettl', at: now - 2 * 60e3, subject: 'ECO23-04: refine housing clearance', isHead: true, refs: [{ name: 'ECO23-04', isRemote: false, isCurrent: true, worktreePath: null }] },
   { sha: 'b111111111111111', shortSha: 'b111111', parents: ['c222222222222222'], author: 'Alex Ettl', at: now - 5 * 60e3, subject: 'Mainline release prep v0.2.4', isHead: false, refs: [{ name: 'main', isRemote: false, isCurrent: false, worktreePath: null }, { name: 'origin/main', isRemote: true, isCurrent: false, worktreePath: null }] },
-  { sha: 'd111111111111111', shortSha: 'd111111', parents: ['c111111111111111'], author: 'Alex Ettl', at: now - 14 * 60e3, subject: 'Rear features & snap-fit tabs', isHead: false, refs: [{ name: 'clanker/rear-features', isRemote: false, isCurrent: false, worktreePath: '/workspace/.clanker/worktrees/rear-features' }] },
+  { sha: 'd111111111111111', shortSha: 'd111111', parents: ['c111111111111111'], author: 'Alex Ettl', at: now - 14 * 60e3, subject: 'Rear features & snap-fit tabs', isHead: false, refs: [{ name: 'clanker/rear-features', isRemote: false, isCurrent: false, worktreePath: '/workspace/.clanker/worktrees/rear-features', worktreeManaged: true, worktreeDirty: 2, worktreeIsMain: false }] },
   { sha: 'c111111111111111', shortSha: 'c111111', parents: ['a222222222222222'], author: 'Alex Ettl', at: now - 25 * 60e3, subject: 'Rect cutout tolerance pass', isHead: false, refs: [{ name: 'rect-cutout', isRemote: false, isCurrent: false, worktreePath: null }] },
   { sha: 'a222222222222222', shortSha: 'a222222', parents: ['c222222222222222'], author: 'Alex Ettl', at: now - 45 * 60e3, subject: 'Top & side vent slots', isHead: false, refs: [] },
   { sha: 'c222222222222222', shortSha: 'c222222', parents: ['e111111111111111'], author: 'Alex Ettl', at: now - 95 * 60e3, subject: 'Shell wall thickness 2.4 mm', isHead: false, refs: [] },
@@ -42,7 +42,11 @@ const mockTree = {
     { name: 'clanker/rear-features', sha: commits[2].sha, isRemote: false, isCurrent: false },
     { name: 'rect-cutout', sha: commits[3].sha, isRemote: false, isCurrent: false },
   ],
-  worktrees: [],
+  worktrees: [
+    { path: '/workspace/Clanker-Controller', head: commits[0].sha, branch: 'ECO23-04', detached: false, isMain: true, managed: false, missing: false, isCurrentCheckout: true, dirtyCount: 3, linkedChatIds: ['chat-eco'] },
+    { path: '/workspace/.clanker/worktrees/rear-features', head: commits[2].sha, branch: 'clanker/rear-features', detached: false, isMain: false, managed: true, missing: false, isCurrentCheckout: false, dirtyCount: 2, linkedChatIds: ['chat-rear'] },
+    { path: '/workspace/external-review-wt', head: commits[3].sha, branch: null, detached: true, isMain: false, managed: false, missing: false, isCurrentCheckout: false, dirtyCount: 1, linkedChatIds: [] },
+  ],
   commits,
   lanes,
   chats: [
@@ -95,6 +99,13 @@ try {
     await page.locator('#treeModal .gt-row').first().waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForTimeout(200);
 
+    // Verify Active Worktrees strip & clickable worktree pills + Open worktree button
+    assert.equal(await page.locator('#treeModal .gt-wt-strip').isVisible(), true, 'Active worktrees strip is visible');
+    assert.equal(await page.locator('#treeModal .gt-wt-row').count(), 2, 'Active worktrees strip shows managed and external detached worktrees');
+    const wtPill = page.locator('#treeModal button.gt-pill.is-worktree', { hasText: 'clanker/rear-features' });
+    assert.equal(await wtPill.isVisible(), true, 'Worktree branch pill is a clickable button');
+    assert.equal(await page.locator('#treeModal .gt-mini-btn', { hasText: 'Open worktree' }).count(), 1, 'Worktree branch offers Open worktree instead of broken Switch');
+
     // Expand "Show changes..." on the first commit row to verify lazy diff list
     await page.locator('#treeModal .gt-changes-btn').nth(1).click();
     await page.locator('#treeModal .gt-file-row').first().waitFor({ state: 'visible', timeout: 5000 });
@@ -103,6 +114,13 @@ try {
     // Screenshot the modal sheet tightly
     const sheet = page.locator('#treeModal .fs-modal-sheet');
     await sheet.screenshot({ path: path.join(out, `tree-modal-${theme}.png`) });
+
+    // Clicking the worktree pill emits openWorktreeChat
+    await wtPill.click();
+    const lastAction = await page.evaluate(() => window.sent.findLast((m) => m.type === 'gitTreeAction'));
+    assert.deepEqual(lastAction, { type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: '/workspace/.clanker/worktrees/rear-features', branch: 'clanker/rear-features' });
+    await treeBtn.click();
+    await page.locator('#treeModal .gt-row').first().waitFor({ state: 'visible', timeout: 5000 });
 
     // Also test Chats tab renders the conversation fork tree cleanly
     await page.locator('#treeModal .gt-tab', { hasText: 'Chats' }).click();

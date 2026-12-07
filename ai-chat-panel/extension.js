@@ -2818,6 +2818,9 @@ class ChatWindowHost {
     this.investigationBridge?.dispose();
     this.gitTreeWatcher?.dispose();
     this.gitTreeWatcher = null;
+    this.worktreeWatcher?.dispose();
+    this.worktreeWatcher = null;
+    this.worktreeWatchPath = null;
     this.releaseQueueEdits();
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
@@ -4278,7 +4281,9 @@ class ChatWindowHost {
   /** Executes safe Git/Fork actions from the Tree modal, always synced with VS Code Source Control. */
   async handleGitTreeAction(message) {
     const postErr = (error) => { if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'gitTreeError', error: String(error?.message || error) }); };
-    const refresh = () => this.sendGitTree({ branchFilter: this.gitTreeFilter || 'all', limit: this.gitTreeLimit || gitTree.DEFAULT_PAGE_SIZE, focusChatId: this.gitTreeFocusChatId });
+    const refresh = () => (this.gitTreeOpen
+      ? this.sendGitTree({ branchFilter: this.gitTreeFilter || 'all', limit: this.gitTreeLimit || gitTree.DEFAULT_PAGE_SIZE, focusChatId: this.gitTreeFocusChatId })
+      : Promise.resolve());
     try {
       if (message.action === 'initRepo') {
         await gitTree.initRepo(vscode, this.deps.workspaceDir);
@@ -4304,7 +4309,14 @@ class ChatWindowHost {
           return;
         }
         case 'createWorktree': {
-          const made = chatWorktree.createWorktree(repoRoot, { title: message.name || this.chat.title, chatId: this.chat.id, base: message.startPoint || 'HEAD' });
+          const allForCreate = await chatWorktree.listAllWorktreesAsync(repoRoot);
+          const mainRoot = allForCreate[0]?.path || repoRoot;
+          const made = await gitTree.withRepoLock(mainRoot, () => chatWorktree.createWorktreeAsync({
+            repoRoot: mainRoot,
+            title: message.name || this.chat.title,
+            chatId: this.chat.id,
+            base: message.startPoint || 'HEAD',
+          }));
           const fork = this.deps.chatStore.save({
             ...this.deps.chatStore.create(),
             projectId: this.chat.projectId,
@@ -4312,13 +4324,199 @@ class ChatWindowHost {
             forkedAtCommit: made.baseCommit,
             gitCommit: made.baseCommit,
             gitBranch: made.branch,
-            worktree: { path: made.path, branch: made.branch, base: made.base, baseCommit: made.baseCommit, repoRoot: made.repoRoot, createdAt: new Date().toISOString() },
+            worktree: {
+              path: made.path,
+              branch: made.branch,
+              base: made.base,
+              baseCommit: made.baseCommit,
+              repoRoot: made.repoRoot,
+              managed: true,
+              linked: made.linked,
+              createdAt: new Date().toISOString(),
+            },
             messages: this.chat.messages.map((entry) => ({ ...entry })),
           });
           await gitTree.refreshVscodeRepo(vscode, repoRoot);
           await this.restoreChat(fork.id);
           this.postHistory();
           this.panel.webview.postMessage({ type: 'notice', text: `Created isolated worktree branch \`${made.branch}\` at ${made.path}.` });
+          await refresh();
+          return;
+        }
+        case 'openWorktreeChat': {
+          const targetPath = String(message.worktreePath || '').trim();
+          const allWorktrees = await chatWorktree.listAllWorktreesAsync(repoRoot);
+          const wanted = allWorktrees.find((wt) => (targetPath && realPath(wt.path) === realPath(targetPath)) || (!targetPath && message.branch && wt.branch === message.branch));
+          if (!wanted) throw new Error('Worktree not found in this repository.');
+          const targetReal = realPath(wanted.path);
+          const projectChats = this.deps.chatStore.list().filter((s) => !this.chat.projectId || s.projectId === this.chat.projectId);
+          if (wanted.isMain) {
+            if (!this.chat.worktree) return;
+            const existingMain = projectChats.find((s) => !s.worktreePath && !s.worktreeBranch);
+            if (existingMain) {
+              await this.restoreChat(existingMain.id);
+            } else {
+              this.resetToFreshChat(this.chat.projectId);
+            }
+            this.postHistory();
+            return;
+          }
+          const existing = projectChats.find((s) => s.worktreePath && realPath(s.worktreePath) === targetReal);
+          if (existing) {
+            await this.restoreChat(existing.id);
+            this.postHistory();
+            return;
+          }
+          const adopted = chatWorktree.adoptWorktree({ repoRoot, path: wanted.path });
+          const created = this.deps.chatStore.save({
+            ...this.deps.chatStore.create(),
+            projectId: this.chat.projectId,
+            title: adopted.branch.replace(/^clanker\//, '') || path.basename(adopted.path),
+            gitBranch: adopted.branch,
+            gitCommit: adopted.baseCommit,
+            worktree: {
+              path: adopted.path,
+              branch: adopted.branch,
+              base: adopted.base,
+              baseCommit: adopted.baseCommit,
+              repoRoot: adopted.repoRoot,
+              managed: adopted.managed,
+              detached: adopted.detached,
+              adoptedAt: adopted.adoptedAt,
+            },
+          });
+          await this.restoreChat(created.id);
+          this.postHistory();
+          this.panel.webview.postMessage({
+            type: 'notice',
+            text: adopted.managed
+              ? `Opened chat in worktree \`${adopted.branch}\` (${adopted.path}).`
+              : `Attached chat to external worktree \`${adopted.branch}\` (${adopted.path}). Clanker will not delete external worktrees; use /worktree detach to disconnect.`,
+          });
+          return;
+        }
+        case 'diffWorktree': {
+          const targetPath = String(message.worktreePath || this.chat.worktree?.path || '').trim();
+          if (!targetPath) return;
+          const allWorktrees = await chatWorktree.listAllWorktreesAsync(repoRoot);
+          const wanted = allWorktrees.find((wt) => realPath(wt.path) === realPath(targetPath));
+          if (!wanted) throw new Error('Worktree not found in this repository.');
+          let record = this.chat.worktree && realPath(this.chat.worktree.path) === realPath(wanted.path) ? this.chat.worktree : null;
+          if (!record) {
+            const match = this.deps.chatStore.list().find((s) => s.worktreePath && realPath(s.worktreePath) === realPath(wanted.path));
+            const full = match ? this.deps.chatStore.load(match.id) : null;
+            record = full?.worktree || { path: wanted.path, branch: wanted.branch || 'HEAD', baseCommit: 'HEAD', repoRoot };
+          }
+          const baseRef = record.baseCommit || 'HEAD';
+          const changes = chatWorktree.changesAgainstBase({ ...record, baseCommit: baseRef });
+          if (!changes.length) {
+            this.panel.webview.postMessage({ type: 'notice', text: `No changes in worktree \`${record.branch || wanted.branch || 'HEAD'}\`.` });
+            return;
+          }
+          const pick = await vscode.window.showQuickPick(
+            changes.map((change) => ({ label: `${change.status}  ${change.file}`, change })),
+            { title: `Changes on ${record.branch || wanted.branch || 'worktree'}`, placeHolder: 'Open a file as a diff against worktree base' },
+          );
+          if (!pick) return;
+          const { file, status } = pick.change;
+          const label = `/${file}`;
+          const before = status === 'A'
+            ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label })
+            : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(record.path, baseRef, file) });
+          const now = status === 'D'
+            ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label })
+            : vscode.Uri.file(path.join(record.path, file));
+          await vscode.commands.executeCommand('vscode.diff', before, now, `${file} (${record.branch || 'worktree'} ↔ now)`, { preview: true });
+          return;
+        }
+        case 'openWorktreeFolder': {
+          const targetPath = String(message.worktreePath || this.chat.worktree?.path || '').trim();
+          if (!targetPath) return;
+          const allWorktrees = await chatWorktree.listAllWorktreesAsync(repoRoot);
+          const wanted = allWorktrees.find((wt) => realPath(wt.path) === realPath(targetPath));
+          if (!wanted || wanted.missing) throw new Error('Worktree folder not found.');
+          await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(wanted.path), { forceNewWindow: true });
+          return;
+        }
+        case 'openWorktreeTerminal': {
+          const targetPath = String(message.worktreePath || this.chat.worktree?.path || '').trim();
+          if (!targetPath) return;
+          const allWorktrees = await chatWorktree.listAllWorktreesAsync(repoRoot);
+          const wanted = allWorktrees.find((wt) => realPath(wt.path) === realPath(targetPath));
+          if (!wanted || wanted.missing) throw new Error('Worktree folder not found.');
+          vscode.window.createTerminal({ name: `Worktree · ${wanted.branch || path.basename(wanted.path)}`, cwd: wanted.path }).show(true);
+          return;
+        }
+        case 'detachWorktree': {
+          await this.worktreeCommand('detach');
+          await refresh();
+          return;
+        }
+        case 'removeWorktree': {
+          const targetPath = String(message.worktreePath || this.chat.worktree?.path || '').trim();
+          if (!targetPath) return;
+          const allWorktrees = await chatWorktree.listAllWorktreesAsync(repoRoot);
+          const wanted = allWorktrees.find((wt) => realPath(wt.path) === realPath(targetPath));
+          if (!wanted) throw new Error('Worktree not found in this repository.');
+          if (wanted.isMain || !wanted.managed) {
+            throw new Error('Only Clanker-managed worktrees can be removed from here. External worktrees can be detached instead.');
+          }
+          if (this.hasRunningAgentInDir(wanted.path)) {
+            throw new Error('Cannot remove this worktree while an agent turn is running in it.');
+          }
+          const targetReal = realPath(wanted.path);
+          const boundRecord = this.chat.worktree && realPath(this.chat.worktree.path) === targetReal ? this.chat.worktree : null;
+          let force = Boolean(message.force);
+          let result = await gitTree.withRepoLock(repoRoot, () => chatWorktree.removeWorktreeAsync({
+            path: wanted.path,
+            repoRoot,
+            branch: boundRecord?.branch || wanted.branch || undefined,
+            base: boundRecord?.base || undefined,
+            managed: true,
+            force,
+          }));
+          if (!result.removed && !force && typeof vscode.window?.showWarningMessage === 'function') {
+            const pick = await vscode.window.showWarningMessage(
+              `Remove worktree "${wanted.branch || path.basename(wanted.path)}" anyway?`,
+              { modal: true, detail: `The worktree was kept because: ${result.reason}. Force-removing discards uncommitted changes in that folder.` },
+              'Force Remove',
+            );
+            if (pick === 'Force Remove') {
+              force = true;
+              result = await gitTree.withRepoLock(repoRoot, () => chatWorktree.removeWorktreeAsync({
+                path: wanted.path,
+                repoRoot,
+                branch: boundRecord?.branch || wanted.branch || undefined,
+                base: boundRecord?.base || undefined,
+                managed: true,
+                force: true,
+              }));
+            }
+          }
+          if (!result.removed) {
+            throw new Error(`Worktree kept (${result.reason}).`);
+          }
+          // Clear worktree bindings on any chats referencing this path.
+          for (const summary of this.deps.chatStore.list()) {
+            if (!summary.worktreePath || realPath(summary.worktreePath) !== targetReal) continue;
+            const liveRun = this.deps.chatWindowManager?.runs.get(summary.id);
+            if (liveRun?.chat?.worktree) {
+              delete liveRun.chat.worktree;
+              liveRun.save();
+              const replacement = this.deps.chatWindowManager.runFor(summary.id) || liveRun;
+              replacement.hosts.forEach((host) => host.postProject());
+            } else {
+              const loaded = this.deps.chatStore.load(summary.id);
+              if (loaded?.worktree) {
+                delete loaded.worktree;
+                this.deps.chatStore.save(loaded);
+              }
+            }
+          }
+          await gitTree.refreshVscodeRepo(vscode, repoRoot);
+          this.postHistory();
+          this.postProject();
+          this.panel.webview.postMessage({ type: 'notice', text: `Removed worktree \`${wanted.branch || path.basename(wanted.path)}\`.${result.reason ? ` Note: ${result.reason}.` : ''}` });
           await refresh();
           return;
         }
@@ -4513,7 +4711,7 @@ class ChatWindowHost {
   }
 
   /**
-   * /worktree: give this chat its own git worktree (WORKTREE-01), look at it, open it, or remove it. The chat's working root becomes
+   * /worktree: give this chat its own git worktree (WORKTREE-01), look at it, open it, detach an external one, or remove it. The chat's working root becomes
    * the worktree for every turn, queued and scheduled ones too (ProjectRegistry.context); the project stays its parent.
    */
   async worktreeCommand(args) {
@@ -4524,36 +4722,52 @@ class ChatWindowHost {
     const force = flags.includes('--force');
     const busy = Boolean(run.turn || run.starting || run.externalCodexTurn || run.waitingQuestion);
     const record = chat.worktree;
-    const usage = 'Use /worktree new (an isolated copy on its own branch), /worktree status, /worktree diff, /worktree open, or /worktree remove.';
+    const usage = 'Use /worktree new (an isolated copy on its own branch), /worktree status, /worktree diff, /worktree open, /worktree detach, or /worktree remove.';
     try {
       switch (action.toLowerCase()) {
         case '': case 'status': {
           if (!record) return notice(`This chat works in the project folder. ${usage}`);
-          const state = chatWorktree.worktreeStatus(record);
-          return notice(`Worktree ${state.branch} at ${record.path}\n${state.dirty} uncommitted file${state.dirty === 1 ? '' : 's'}${state.ahead ? `, ${state.ahead} commit${state.ahead === 1 ? '' : 's'} ahead of where it started` : ''}. The project folder is untouched until you merge the branch yourself.`);
+          const state = await chatWorktree.worktreeStatusAsync(record);
+          const kind = record.managed === false ? 'External worktree' : 'Worktree';
+          return notice(`${kind} ${state.branch} at ${record.path}\n${state.dirty} uncommitted file${state.dirty === 1 ? '' : 's'}${state.ahead ? `, ${state.ahead} commit${state.ahead === 1 ? '' : 's'} ahead of where it started` : ''}. The project folder is untouched until you merge the branch yourself.`);
         }
         case 'new': case 'create': {
           if (record) return notice('This chat already has a worktree. Use /worktree status.');
           if (busy) return notice('Wait for the current turn to finish, then run /worktree new.');
           const context = this.deps.projects?.context(chat.projectId);
           if (!context?.project?.root) return notice('This chat has no project folder to copy. Pick a project with a git repository first.');
-          const made = chatWorktree.createWorktree({ repoRoot: context.project.root, title: chat.title || deriveFallbackTitle(chat.messages) || 'chat', chatId: chat.id });
-          chat.worktree = { path: made.path, branch: made.branch, base: made.base, baseCommit: made.baseCommit, repoRoot: made.repoRoot, createdAt: new Date().toISOString() };
+          const made = await gitTree.withRepoLock(context.project.root, () => chatWorktree.createWorktreeAsync({
+            repoRoot: context.project.root,
+            title: chat.title || deriveFallbackTitle(chat.messages) || 'chat',
+            chatId: chat.id,
+          }));
+          chat.worktree = {
+            path: made.path,
+            branch: made.branch,
+            base: made.base,
+            baseCommit: made.baseCommit,
+            repoRoot: made.repoRoot,
+            managed: true,
+            linked: made.linked,
+            createdAt: new Date().toISOString(),
+          };
           run.save();
           const replacement = this.deps.chatWindowManager.runFor(chat.id) || run; // the working folder changed: a fresh run, the agent is briefed with this chat
           replacement.post({ type: 'notice', text: [`This chat now works in its own worktree on ${made.branch}:\n${made.path}`, made.linked.length ? `Linked from the project, not copied: ${made.linked.join(', ')}.` : '', ...made.warnings, 'The agent starts a fresh session there and is briefed with this chat. Merge the branch in git when you are happy; /worktree diff shows what changed.'].filter(Boolean).join('\n') });
           replacement.hosts.forEach((host) => host.postProject());
+          this.postHistory();
           return;
         }
         case 'diff': case 'changes': {
           if (!record) return notice('This chat has no worktree.');
-          const changes = chatWorktree.changesAgainstBase(record);
+          const baseRef = record.baseCommit || 'HEAD';
+          const changes = chatWorktree.changesAgainstBase({ ...record, baseCommit: baseRef });
           if (!changes.length) return notice('No changes against where the worktree started.');
           const pick = await vscode.window.showQuickPick(changes.map((change) => ({ label: `${change.status}  ${change.file}`, change })), { title: `Changes on ${record.branch}`, placeHolder: 'Open a file as a diff against where this worktree started' });
           if (!pick) return;
           const { file, status } = pick.change;
           const label = `/${file}`;
-          const before = status === 'A' ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label }) : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(record.path, record.baseCommit, file) });
+          const before = status === 'A' ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label }) : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(record.path, baseRef, file) });
           const now = status === 'D' ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: label }) : vscode.Uri.file(path.join(record.path, file));
           return void await vscode.commands.executeCommand('vscode.diff', before, now, `${file} (worktree start ↔ now)`, { preview: true });
         }
@@ -4561,16 +4775,31 @@ class ChatWindowHost {
           if (!record) return notice('This chat has no worktree.');
           return void await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(record.path), { forceNewWindow: true });
         }
+        case 'detach': {
+          if (!record) return notice('This chat has no worktree.');
+          if (busy) return notice('Wait for the current turn to finish, then detach the worktree.');
+          if (record.managed !== false) return notice('This is a Clanker-managed worktree. Use /worktree remove to delete it cleanly.');
+          const oldPath = record.path;
+          delete chat.worktree;
+          run.save();
+          const replacement = this.deps.chatWindowManager.runFor(chat.id) || run;
+          replacement.post({ type: 'notice', text: `Detached from external worktree (${oldPath}). The folder and branch were left untouched.` });
+          replacement.hosts.forEach((host) => host.postProject());
+          this.postHistory();
+          return;
+        }
         case 'remove': case 'delete': {
           if (!record) return notice('This chat has no worktree.');
           if (busy) return notice('Wait for the current turn to finish, then remove the worktree.');
-          const result = chatWorktree.removeWorktree({ ...record, force });
+          if (record.managed === false) return notice('This is an external worktree that Clanker did not create. Use /worktree detach to disconnect this chat without deleting the folder.');
+          const result = await gitTree.withRepoLock(record.repoRoot, () => chatWorktree.removeWorktreeAsync({ ...record, force }));
           if (!result.removed) return notice(`The worktree was kept: ${result.reason}. Commit or discard that work, or run /worktree remove --force to delete it anyway.`);
           delete chat.worktree;
           run.save();
           const replacement = this.deps.chatWindowManager.runFor(chat.id) || run;
           replacement.post({ type: 'notice', text: `Worktree removed. This chat works in the project folder again.${result.reason ? ` Note: ${result.reason}.` : ''}` });
           replacement.hosts.forEach((host) => host.postProject());
+          this.postHistory();
           return;
         }
         default: return notice(`Unknown /worktree option "${action}". ${usage}`);
@@ -4578,30 +4807,154 @@ class ChatWindowHost {
     } catch (error) { notice(`/worktree: ${String(error.message || error).split('\n')[0]}`); }
   }
 
-  /** The chip's menu: what you can do with this chat's worktree. */
+  /** The chip's menu: sends live worktree inventory to the in-webview Liquid Glass popover. */
   async worktreeMenu() {
     const run = this.run;
     if (!run?.chat) return;
-    const record = run.chat.worktree;
-    const pick = await vscode.window.showQuickPick(record ? [
-      { label: 'Show changes', detail: 'Open a changed file as a diff against where this worktree started', id: 'diff' },
-      { label: 'Open in a new window', detail: record.path, id: 'open' },
-      { label: 'Status', detail: `${record.branch}: uncommitted files and commits`, id: 'status' },
-      { label: 'Remove worktree', detail: 'Deletes it when nothing would be lost; /worktree remove --force deletes it anyway', id: 'remove' },
-    ] : [{ label: 'Create isolated worktree', detail: 'Start a new branch for this chat in its own folder', id: 'new' },
-      { label: 'Status', detail: 'Show the current working location', id: 'status' }], { title: record ? `Worktree ${record.branch}` : 'Git worktree' });
-    if (pick && this.run === run) await this.worktreeCommand(pick.id);
+    const chat = run.chat;
+    const record = chat.worktree || null;
+    const context = chat.projectId ? this.deps.projects?.context(chat.projectId, { allowMissing: true }) : null;
+    const projectRoot = context?.project?.root || record?.repoRoot || this.deps.workspaceDir || null;
+    let repoRoot = record?.repoRoot || null;
+    let worktrees = [];
+    if (projectRoot) {
+      try {
+        const head = await gitTree.readHead(projectRoot);
+        if (head.isGit && head.repoRoot) repoRoot = head.repoRoot;
+      } catch { /* non-git */ }
+    }
+    if (repoRoot) {
+      try {
+        const raw = await chatWorktree.listAllWorktreesAsync(repoRoot);
+        const chats = this.deps.chatStore.list().filter((s) => !chat.projectId || s.projectId === chat.projectId);
+        const byPath = new Map();
+        for (const s of chats) {
+          if (!s.worktreePath) continue;
+          const key = realPath(s.worktreePath);
+          if (!byPath.has(key)) byPath.set(key, []);
+          byPath.get(key).push({ id: s.id, title: s.title || s.preview || 'Untitled chat', active: s.id === chat.id });
+        }
+        const activeDir = realPath(record?.path || repoRoot);
+        worktrees = await Promise.all(raw.slice(0, 16).map(async (wt) => {
+          const wtReal = realPath(wt.path);
+          let dirty = 0;
+          let ahead = 0;
+          if (!wt.missing && !wt.bare) {
+            try {
+              const st = await chatWorktree.worktreeStatusAsync({ path: wt.path, repoRoot, baseCommit: record && realPath(record.path) === wtReal ? record.baseCommit : null });
+              dirty = st.dirty || 0;
+              ahead = st.ahead || 0;
+            } catch { /* ignore */ }
+          }
+          return {
+            path: wt.path,
+            branch: wt.branch || (wt.detached ? `detached@${(wt.head || '').slice(0, 7)}` : path.basename(wt.path)),
+            detached: Boolean(wt.detached),
+            isMain: Boolean(wt.isMain),
+            managed: Boolean(wt.managed),
+            missing: Boolean(wt.missing),
+            prunable: Boolean(wt.prunable),
+            isCurrent: wtReal === activeDir,
+            dirty,
+            ahead,
+            linkedChats: byPath.get(wtReal) || [],
+          };
+        }));
+      } catch { /* ignore */ }
+    }
+    if (this.panelDisposed || this.run !== run) return;
+    let current = null;
+    if (record) {
+      let state = null;
+      try { state = await chatWorktree.worktreeStatusAsync(record); } catch { /* missing */ }
+      current = {
+        branch: record.branch,
+        path: record.path,
+        base: record.base || null,
+        managed: record.managed !== false,
+        missing: !state,
+        dirty: state?.dirty ?? 0,
+        ahead: state?.ahead ?? 0,
+      };
+    }
+    this.panel.webview.postMessage({
+      type: 'worktreePopover',
+      chatId: chat.id,
+      repoRoot,
+      current,
+      worktrees,
+      canCreate: Boolean(repoRoot && !record),
+    });
+  }
+
+  /** Watches the active chat's worktree so the chip's dirty count stays fresh without manual refreshes. */
+  syncWorktreeWatcher(record) {
+    const target = record?.path && fs.existsSync(record.path) ? realPath(record.path) : null;
+    if (!target) {
+      this.worktreeWatcher?.dispose();
+      this.worktreeWatcher = null;
+      this.worktreeWatchPath = null;
+      return;
+    }
+    if (this.worktreeWatchPath === target && this.worktreeWatcher) return;
+    this.worktreeWatcher?.dispose();
+    this.worktreeWatchPath = target;
+    let timer = null;
+    const inner = gitTree.watchRepo(vscode, record.path, () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!this.panelDisposed && this.chat.worktree && realPath(this.chat.worktree.path) === target) {
+          this.pushWorktreeState();
+        }
+      }, 260);
+    });
+    this.worktreeWatcher = {
+      dispose() {
+        if (timer) { clearTimeout(timer); timer = null; }
+        inner?.dispose?.();
+      },
+    };
   }
 
   /** The chip beside the project: branch, uncommitted files and commits for this chat's worktree, read off the UI path. */
   pushWorktreeState() {
+    const chatId = this.chat.id;
     const record = this.chat.worktree;
-    if (!record) { this.panel.webview.postMessage({ type: 'worktree', worktree: null, chatId: this.chat.id }); return; }
-    setImmediate(() => {
-      let state = null;
-      try { state = chatWorktree.worktreeStatus(record); } catch { /* folder gone */ }
-      this.panel.webview.postMessage({ type: 'worktree', chatId: this.chat.id, worktree: { branch: record.branch, path: record.path, missing: !state, dirty: state?.dirty ?? 0, ahead: state?.ahead ?? 0 } });
-    });
+    this.syncWorktreeWatcher(record);
+    if (!record) { this.panel.webview.postMessage({ type: 'worktree', worktree: null, chatId }); return; }
+    void chatWorktree.worktreeStatusAsync(record).then(
+      (state) => {
+        if (this.panelDisposed || this.chat.id !== chatId) return;
+        this.panel.webview.postMessage({
+          type: 'worktree',
+          chatId,
+          worktree: {
+            branch: record.branch,
+            path: record.path,
+            managed: record.managed !== false,
+            missing: false,
+            dirty: state?.dirty ?? 0,
+            ahead: state?.ahead ?? 0,
+          },
+        });
+      },
+      () => {
+        if (this.panelDisposed || this.chat.id !== chatId) return;
+        this.panel.webview.postMessage({
+          type: 'worktree',
+          chatId,
+          worktree: {
+            branch: record.branch,
+            path: record.path,
+            managed: record.managed !== false,
+            missing: true,
+            dirty: 0,
+            ahead: 0,
+          },
+        });
+      },
+    );
   }
 
   /**
@@ -7073,12 +7426,16 @@ class ChatWindowManager {
   }
 
   /**
-   * A deleted chat takes its worktree with it when nothing would be lost. One with uncommitted work or unmerged commits stays on
+   * A deleted chat takes its managed worktree with it when nothing would be lost and no other chat still points at it.
+   * External (`managed === false`) worktrees are never deleted. One with uncommitted work or unmerged commits stays on
    * disk (the message says where), because the chat was the only thing that knew about it.
    */
   releaseWorktree(chat) {
     const record = chat?.worktree;
-    if (!record) return;
+    if (!record || record.managed === false) return;
+    const targetReal = realPath(record.path);
+    const otherBound = this.deps.chatStore.list().some((s) => s.id !== chat.id && s.worktreePath && realPath(s.worktreePath) === targetReal);
+    if (otherBound) return;
     try {
       const result = chatWorktree.removeWorktree(record);
       if (!result.removed) void vscode.window.showWarningMessage(`The chat is deleted, but its worktree was kept (${result.reason}): ${record.path} on ${record.branch}. Remove it with git when you are done.`);

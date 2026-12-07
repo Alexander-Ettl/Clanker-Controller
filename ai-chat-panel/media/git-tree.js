@@ -37,6 +37,15 @@
     return svg;
   }
 
+  function worktreeIconSvg() {
+    const svg = svgEl('svg', { class: 'gt-wt-ico', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'aria-hidden': 'true' });
+    svg.appendChild(svgEl('circle', { cx: '4.5', cy: '3.5', r: '1.6' }));
+    svg.appendChild(svgEl('circle', { cx: '4.5', cy: '12.5', r: '1.6' }));
+    svg.appendChild(svgEl('circle', { cx: '11.5', cy: '6', r: '1.6' }));
+    svg.appendChild(svgEl('path', { d: 'M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6' }));
+    return svg;
+  }
+
   function drawRowSvg({ lane, colorIndex, inEdges = [], outEdges = [], passingLanes = [], kind = 'commit', rowHeight = 44, maxLane = 0 }) {
     const width = Math.max(44, LANE_OFFSET * 2 + maxLane * LANE_SPACING);
     const midY = rowHeight / 2;
@@ -593,7 +602,8 @@
           onSummary(`${n} branch${n === 1 ? '' : 'es'}`);
         } else if (data.mode === 'git' && state.tab !== 'chats') {
           const localBranches = (data.branches || []).filter((b) => !b.isRemote).length;
-          onSummary(`${localBranches} branch${localBranches === 1 ? '' : 'es'}`);
+          const secondaryWts = (data.worktrees || []).filter((w) => !w.isMain && !w.bare).length;
+          onSummary(`${localBranches} branch${localBranches === 1 ? '' : 'es'}${secondaryWts ? ` · ${secondaryWts} worktree${secondaryWts === 1 ? '' : 's'}` : ''}`);
         } else {
           const n = (data.chats || []).length;
           onSummary(`${n} chat${n === 1 ? '' : 's'}`);
@@ -661,6 +671,116 @@
       }
 
       const q = state.query;
+
+      // 0. Active secondary worktrees strip (includes detached and external worktrees)
+      const secondaryWorktrees = (data.worktrees || []).filter((w) => !w.isMain && !w.bare);
+      const visibleWorktrees = q
+        ? secondaryWorktrees.filter((w) => `${w.branch || ''} ${w.path || ''} ${w.head || ''} worktree ${w.managed ? 'managed' : 'external'}`.toLowerCase().includes(q))
+        : secondaryWorktrees;
+      if (visibleWorktrees.length > 0) {
+        const strip = document.createElement('div');
+        strip.className = 'gt-wt-strip';
+        const stripHead = document.createElement('div');
+        stripHead.className = 'gt-wt-strip-head';
+        stripHead.append(worktreeIconSvg(), document.createTextNode(`Active worktrees (${visibleWorktrees.length})`));
+        strip.appendChild(stripHead);
+
+        for (const wt of visibleWorktrees) {
+          const wtRow = document.createElement('div');
+          wtRow.className = `gt-wt-row${wt.isCurrentCheckout ? ' is-current' : ''}${wt.missing ? ' is-missing' : ''}`;
+
+          const wtLabel = wt.branch ? wt.branch.replace(/^clanker\//, '') : `detached@${String(wt.head || '').slice(0, 7)}`;
+          const openTarget = document.createElement('button');
+          openTarget.type = 'button';
+          openTarget.className = 'gt-wt-main';
+          openTarget.title = `${wt.branch || 'Detached HEAD'}\n${wt.path}${wt.managed ? '' : '\nExternal worktree (Clanker will not delete it)'}`;
+          openTarget.disabled = Boolean(wt.missing);
+          openTarget.addEventListener('click', () => {
+            vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wt.path, branch: wt.branch || null });
+            onClose?.();
+          });
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'gt-wt-name';
+          nameSpan.textContent = wtLabel;
+          openTarget.appendChild(nameSpan);
+
+          if (wt.isCurrentCheckout) {
+            const cur = document.createElement('span');
+            cur.className = 'gt-wt-tag is-current';
+            cur.textContent = 'current';
+            openTarget.appendChild(cur);
+          }
+          if (!wt.managed) {
+            const ext = document.createElement('span');
+            ext.className = 'gt-wt-tag is-external';
+            ext.textContent = 'external';
+            openTarget.appendChild(ext);
+          }
+          if (wt.detached) {
+            const det = document.createElement('span');
+            det.className = 'gt-wt-tag';
+            det.textContent = 'detached';
+            openTarget.appendChild(det);
+          }
+          if (wt.missing) {
+            const mis = document.createElement('span');
+            mis.className = 'gt-wt-tag is-danger';
+            mis.textContent = 'missing';
+            openTarget.appendChild(mis);
+          } else if (wt.dirtyCount > 0) {
+            const dirty = document.createElement('span');
+            dirty.className = 'gt-wt-dirty';
+            dirty.textContent = `${wt.dirtyCount} changed`;
+            openTarget.appendChild(dirty);
+          }
+
+          const wtActions = document.createElement('div');
+          wtActions.className = 'gt-wt-actions';
+          if (!wt.isCurrentCheckout && !wt.missing) {
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'gt-mini-btn is-accent';
+            openBtn.textContent = (wt.linkedChatIds || []).length ? 'Open chat' : 'Adopt';
+            openBtn.title = (wt.linkedChatIds || []).length ? `Switch to chat in ${wtLabel}` : `Open a new chat attached to ${wt.path}`;
+            openBtn.addEventListener('click', () => {
+              vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wt.path, branch: wt.branch || null });
+              onClose?.();
+            });
+            wtActions.appendChild(openBtn);
+          }
+          if (!wt.missing) {
+            const diffBtn = document.createElement('button');
+            diffBtn.type = 'button';
+            diffBtn.className = 'gt-mini-btn';
+            diffBtn.textContent = 'Diff';
+            diffBtn.title = `Show changes in ${wtLabel}`;
+            diffBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wt.path }));
+            wtActions.appendChild(diffBtn);
+
+            const folderBtn = document.createElement('button');
+            folderBtn.type = 'button';
+            folderBtn.className = 'gt-mini-btn';
+            folderBtn.textContent = 'Folder';
+            folderBtn.title = `Open ${wt.path} in a new window`;
+            folderBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeFolder', worktreePath: wt.path }));
+            wtActions.appendChild(folderBtn);
+          }
+          if (wt.managed) {
+            const remBtn = document.createElement('button');
+            remBtn.type = 'button';
+            remBtn.className = 'gt-mini-btn is-danger';
+            remBtn.textContent = 'Remove';
+            remBtn.title = `Remove Clanker-managed worktree ${wtLabel}`;
+            remBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'removeWorktree', worktreePath: wt.path }));
+            wtActions.appendChild(remBtn);
+          }
+
+          wtRow.append(openTarget, wtActions);
+          strip.appendChild(wtRow);
+        }
+        listEl.appendChild(strip);
+      }
 
       // 1. Synthetic "Working copy" row at the top when dirty (Onshape live workspace model)
       if (dirtyCount > 0 && (!q || 'working copy uncommitted changes'.includes(q) || (data.headBranch || '').toLowerCase().includes(q))) {
@@ -770,11 +890,31 @@
         titleLine.className = 'gt-title-line';
 
         for (const ref of commit.refs) {
-          const pill = document.createElement('span');
-          pill.className = `gt-pill${ref.isRemote ? ' is-remote' : ''}${ref.isCurrent ? ' is-current' : ''}`;
+          const isWorktreePill = Boolean(!ref.isRemote && ref.worktreePath && !ref.worktreeIsMain);
+          const pill = document.createElement(isWorktreePill ? 'button' : 'span');
+          if (isWorktreePill) pill.type = 'button';
+          pill.className = `gt-pill${ref.isRemote ? ' is-remote' : ''}${ref.isCurrent ? ' is-current' : ''}${isWorktreePill ? ' is-worktree' : ''}${isWorktreePill && ref.worktreeManaged === false ? ' is-external-wt' : ''}`;
           pill.style.setProperty('--gt-lane-color', laneColor(laneInfo.colorIndex));
-          pill.textContent = ref.name;
-          if (ref.worktreePath) pill.title = `Worktree: ${ref.worktreePath}`;
+          if (isWorktreePill) {
+            pill.appendChild(worktreeIconSvg());
+            const label = document.createElement('span');
+            label.textContent = ref.name;
+            pill.appendChild(label);
+            if (ref.worktreeDirty > 0) {
+              const badge = document.createElement('span');
+              badge.className = 'gt-pill-dirty';
+              badge.textContent = `· ${ref.worktreeDirty}`;
+              pill.appendChild(badge);
+            }
+            pill.title = `Worktree: ${ref.worktreePath}${ref.worktreeManaged === false ? ' (external)' : ''} · Click to open chat`;
+            pill.addEventListener('click', () => {
+              vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: ref.worktreePath, branch: ref.name });
+              onClose?.();
+            });
+          } else {
+            pill.textContent = ref.name;
+            if (ref.worktreePath) pill.title = `Worktree: ${ref.worktreePath}`;
+          }
           titleLine.appendChild(pill);
         }
 
@@ -822,16 +962,37 @@
         const actions = document.createElement('div');
         actions.className = 'gt-row-actions';
 
-        // Switch / Merge for non-current local branch tips
+        // Switch / Open worktree / Merge for non-current local branch tips
         const switchableBranch = localRefs.find((r) => !r.isCurrent);
         if (switchableBranch) {
-          const switchBtn = document.createElement('button');
-          switchBtn.type = 'button';
-          switchBtn.className = 'gt-mini-btn is-accent';
-          switchBtn.textContent = `Switch`;
-          switchBtn.title = `Switch to ${switchableBranch.name}`;
-          switchBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'checkout', branch: switchableBranch.name }));
-          actions.appendChild(switchBtn);
+          if (switchableBranch.worktreePath) {
+            const openWtBtn = document.createElement('button');
+            openWtBtn.type = 'button';
+            openWtBtn.className = 'gt-mini-btn is-accent';
+            openWtBtn.textContent = 'Open worktree';
+            openWtBtn.title = `Open chat in worktree ${switchableBranch.worktreePath}`;
+            openWtBtn.addEventListener('click', () => {
+              vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: switchableBranch.worktreePath, branch: switchableBranch.name });
+              onClose?.();
+            });
+            actions.appendChild(openWtBtn);
+
+            const diffWtBtn = document.createElement('button');
+            diffWtBtn.type = 'button';
+            diffWtBtn.className = 'gt-mini-btn';
+            diffWtBtn.textContent = 'Diff';
+            diffWtBtn.title = `Show changes in ${switchableBranch.name}`;
+            diffWtBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: switchableBranch.worktreePath }));
+            actions.appendChild(diffWtBtn);
+          } else {
+            const switchBtn = document.createElement('button');
+            switchBtn.type = 'button';
+            switchBtn.className = 'gt-mini-btn is-accent';
+            switchBtn.textContent = 'Switch';
+            switchBtn.title = `Switch to ${switchableBranch.name}`;
+            switchBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'checkout', branch: switchableBranch.name }));
+            actions.appendChild(switchBtn);
+          }
 
           const mergeBtn = document.createElement('button');
           mergeBtn.type = 'button';
@@ -840,6 +1001,26 @@
           mergeBtn.title = `Merge ${switchableBranch.name} into ${data.headBranch || 'HEAD'}`;
           mergeBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'merge', branch: switchableBranch.name }));
           actions.appendChild(mergeBtn);
+
+          if (switchableBranch.worktreePath) {
+            const folderBtn = document.createElement('button');
+            folderBtn.type = 'button';
+            folderBtn.className = 'gt-mini-btn';
+            folderBtn.textContent = 'Folder';
+            folderBtn.title = `Open ${switchableBranch.worktreePath} in a new window`;
+            folderBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeFolder', worktreePath: switchableBranch.worktreePath }));
+            actions.appendChild(folderBtn);
+
+            if (switchableBranch.worktreeManaged) {
+              const removeBtn = document.createElement('button');
+              removeBtn.type = 'button';
+              removeBtn.className = 'gt-mini-btn is-danger';
+              removeBtn.textContent = 'Remove';
+              removeBtn.title = `Remove Clanker-managed worktree ${switchableBranch.name}`;
+              removeBtn.addEventListener('click', () => vscode.postMessage({ type: 'gitTreeAction', action: 'removeWorktree', worktreePath: switchableBranch.worktreePath }));
+              actions.appendChild(removeBtn);
+            }
+          }
         }
 
         const branchBtn = document.createElement('button');

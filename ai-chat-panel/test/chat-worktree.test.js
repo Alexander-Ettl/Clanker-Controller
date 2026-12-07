@@ -164,3 +164,45 @@ test('changesAgainstBase lists committed, edited, new and deleted files, and non
     { status: 'M', file: 'a.txt' }, { status: 'A', file: 'committed.txt' }, { status: 'D', file: 'gone.txt' }, { status: 'A', file: 'src/new.js' },
   ]);
 });
+
+test('symlink allowlist: agent-created symlinks are NOT ignored as setup links', () => {
+  const { repo, env } = fixture();
+  const made = wt.createWorktree({ repoRoot: repo, title: 'symlink-sec', env });
+  fs.symlinkSync(path.join(made.path, 'a.txt'), path.join(made.path, 'agent-link.txt'));
+  const st = wt.worktreeStatus(made);
+  assert.equal(st.dirty, 1, 'agent-created symlink must be detected as dirty');
+  assert.equal(st.files[0].file, 'agent-link.txt');
+  const refused = wt.removeWorktree({ ...made, env });
+  assert.equal(refused.removed, false, 'worktree with agent-created symlink is not silently removed');
+});
+
+test('listAllWorktrees, adoptWorktree, async API, and managed: false deletion safety', async () => {
+  const { repo, env, base } = fixture();
+  const made = await wt.createWorktreeAsync({ repoRoot: repo, title: 'async-wt', env });
+  assert.equal(made.managed, true);
+  // Create an external worktree outside managedRoot
+  const extPath = path.join(base, 'ext-wt');
+  run(['worktree', 'add', '-b', 'ext/feature', extPath, 'HEAD'], repo);
+
+  const all = await wt.listAllWorktreesAsync(repo, env);
+  assert.equal(all.length, 3);
+  const mainEntry = all.find((w) => w.isMain);
+  const managedEntry = all.find((w) => w.path === made.path);
+  const extEntry = all.find((w) => w.path === extPath);
+  assert.ok(mainEntry && !mainEntry.managed);
+  assert.ok(managedEntry && managedEntry.managed);
+  assert.ok(extEntry && !extEntry.managed && extEntry.branch === 'ext/feature');
+
+  const adopted = wt.adoptWorktree({ repoRoot: repo, path: extPath, env });
+  assert.equal(adopted.managed, false);
+  assert.equal(adopted.branch, 'ext/feature');
+  assert.throws(() => wt.adoptWorktree({ repoRoot: repo, path: repo, env }), /main repository checkout/);
+  assert.throws(() => wt.removeWorktree({ ...adopted, env }), /external worktree|not one of/);
+  await assert.rejects(() => wt.removeWorktreeAsync({ ...adopted, env }), /external worktree|not one of/);
+
+  const stAsync = await wt.worktreeStatusAsync(made);
+  assert.equal(stAsync.dirty, 0);
+  const removed = await wt.removeWorktreeAsync({ ...made, env });
+  assert.equal(removed.removed, true);
+  assert.equal(fs.existsSync(extPath), true, 'external worktree stays untouched');
+});

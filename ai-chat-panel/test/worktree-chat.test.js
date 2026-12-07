@@ -190,26 +190,69 @@ test('the chip state names the branch and counts uncommitted files', async t => 
   assert.equal(state.worktree.missing, false);
 });
 
-test('worktreeMenu offers creation when a chat has no worktree and management actions once created', async t => {
+test('worktreeMenu posts worktreePopover with repo worktrees and creation capability', async t => {
   const f = fixture(t);
-  t.after(() => { quickPickHandler = null; });
   const run = f.chat('Picker flow');
   const host = f.host(run);
-  const seen = [];
-  quickPickHandler = (items, options) => {
-    seen.push({ title: options?.title, ids: items.map(item => item.id) });
-    return items.find(item => item.id === 'new');
-  };
   await host.worktreeMenu();
-  assert.deepEqual(seen[0], { title: 'Git worktree', ids: ['new', 'status'] });
-  const current = f.manager.runFor(run.chat.id);
-  assert.ok(current.chat.worktree, 'selecting Create isolated worktree created one');
+  const pop1 = host.messages.findLast((m) => m.type === 'worktreePopover');
+  assert.ok(pop1, 'worktreePopover message posted');
+  assert.equal(pop1.current, null);
+  assert.equal(pop1.canCreate, true);
+  assert.equal(pop1.worktrees.length, 1);
+  assert.equal(pop1.worktrees[0].isMain, true);
 
-  quickPickHandler = (items, options) => {
-    seen.push({ title: options?.title, ids: items.map(item => item.id) });
-    return undefined;
-  };
-  await f.host(current).worktreeMenu();
-  assert.match(seen[1].title, /^Worktree clanker\//);
-  assert.deepEqual(seen[1].ids, ['diff', 'open', 'status', 'remove']);
+  await host.worktreeCommand('new');
+  const current = f.manager.runFor(run.chat.id);
+  const h2 = f.host(current);
+  await h2.worktreeMenu();
+  const pop2 = h2.messages.findLast((m) => m.type === 'worktreePopover');
+  assert.ok(pop2?.current, 'popover includes current worktree');
+  assert.match(pop2.current.branch, /^clanker\//);
+  assert.equal(pop2.current.managed, true);
+  assert.equal(pop2.canCreate, false);
+  assert.equal(pop2.worktrees.length, 2);
+});
+
+test('handleGitTreeAction createWorktree, adopt external worktree, detach, and never delete external on chat delete', async t => {
+  const f = fixture(t);
+  const run = f.chat('Tree actions');
+  const host = f.host(run);
+
+  // 1. Regression for extension.js:4307 — createWorktree must pass options object and succeed.
+  await host.handleGitTreeAction({ action: 'createWorktree', name: 'tree-wt', startPoint: 'HEAD' });
+  const errMsg = host.messages.find((m) => m.type === 'gitTreeError');
+  assert.equal(errMsg, undefined, `expected no gitTreeError, got ${errMsg?.error}`);
+  assert.ok(host.run.chat.worktree, 'forked chat bound to created worktree');
+  assert.equal(host.run.chat.worktree.managed, true);
+  assert.match(host.run.chat.worktree.branch, /^clanker\/tree-wt/);
+
+  // 2. External worktree adoption via openWorktreeChat + safe detach + safe chat delete.
+  const extPath = path.join(f.base, 'user-ext-wt');
+  git(['worktree', 'add', '-b', 'user/ext-branch', extPath, 'HEAD'], f.repo);
+  await host.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: extPath, branch: 'user/ext-branch' });
+  const adoptedChat = host.run.chat;
+  assert.equal(adoptedChat.worktree.managed, false);
+  assert.equal(adoptedChat.worktree.branch, 'user/ext-branch');
+  // Refuses /worktree remove on external worktree
+  await host.worktreeCommand('remove');
+  assert.match(f.notices(host).at(-1), /external worktree.*\/worktree detach/i);
+  assert.equal(fs.existsSync(extPath), true);
+  // Deleting chat leaves external worktree untouched
+  f.manager.deleteSingleChatRecord(adoptedChat.id);
+  assert.equal(fs.existsSync(extPath), true, 'deleting adopted chat never removes external worktree');
+
+  // Re-adopt and test /worktree detach
+  await host.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: extPath, branch: 'user/ext-branch' });
+  await host.worktreeCommand('detach');
+  assert.equal(f.deps.chatStore.load(host.run.chat.id).worktree, undefined);
+  assert.equal(fs.existsSync(extPath), true, 'detach leaves external worktree untouched');
+
+  // Remove a managed worktree FROM INSIDE that active worktree (cwd === worktree path)
+  await host.handleGitTreeAction({ action: 'createWorktree', name: 'self-remove', startPoint: 'HEAD' });
+  const selfWtPath = host.run.chat.worktree.path;
+  assert.equal(fs.existsSync(selfWtPath), true);
+  await host.handleGitTreeAction({ action: 'removeWorktree', worktreePath: selfWtPath });
+  assert.equal(fs.existsSync(selfWtPath), false, 'managed worktree removed even when triggered from inside itself');
+  assert.equal(f.deps.chatStore.load(host.run.chat.id).worktree, undefined);
 });

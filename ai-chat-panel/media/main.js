@@ -66,8 +66,241 @@
   const worktreeChip = document.createElement('button');
   worktreeChip.type = 'button'; worktreeChip.className = 'worktree-chip'; worktreeChip.hidden = true;
   worktreeChip.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg><span></span>';
-  worktreeChip.addEventListener('click', () => vscode.postMessage({ type: 'worktreeMenu' }));
+  worktreeChip.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!worktreePopover.hidden && worktreePopoverAnchor === worktreeChip) { closeWorktreePopover({ returnFocus: false }); return; }
+    worktreePopoverAnchor = worktreeChip;
+    vscode.postMessage({ type: 'worktreeMenu' });
+  });
   projectBar.append(worktreeChip);
+
+  // In-webview Liquid Glass Worktree Popover (anchored to .worktree-chip or .project-anchor-wt).
+  const WT_POP_BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
+  const worktreePopover = document.createElement('div');
+  worktreePopover.id = 'worktreePopover';
+  worktreePopover.className = 'worktree-popover';
+  worktreePopover.setAttribute('role', 'dialog');
+  worktreePopover.setAttribute('aria-label', 'Git worktrees');
+  worktreePopover.hidden = true;
+  document.body.appendChild(worktreePopover);
+  let worktreePopoverAnchor = null;
+
+  function closeWorktreePopover({ returnFocus = false } = {}) {
+    if (worktreePopover.hidden) return;
+    worktreePopover.hidden = true;
+    const prev = worktreePopoverAnchor;
+    worktreePopoverAnchor = null;
+    if (returnFocus && prev?.isConnected) prev.focus({ preventScroll: true });
+  }
+
+  function positionWorktreePopover() {
+    const anchor = worktreePopoverAnchor?.isConnected && worktreePopoverAnchor.offsetParent !== null
+      ? worktreePopoverAnchor
+      : (projectAnchorWt.isConnected && !projectAnchorWt.hidden ? projectAnchorWt : (worktreeChip.isConnected && !worktreeChip.hidden ? worktreeChip : null));
+    const pad = 10;
+    const rect = anchor ? anchor.getBoundingClientRect() : { left: 12, right: 180, top: 40, bottom: 44 };
+    const popW = Math.min(316, Math.max(240, window.innerWidth - pad * 2));
+    worktreePopover.style.width = `${popW}px`;
+    const left = Math.max(pad, Math.min(rect.left, window.innerWidth - popW - pad));
+    worktreePopover.style.left = `${Math.round(left)}px`;
+    const belowTop = rect.bottom + 6;
+    const popH = worktreePopover.offsetHeight || 220;
+    const top = (belowTop + popH <= window.innerHeight - pad)
+      ? belowTop
+      : Math.max(pad, Math.min(rect.top - popH - 6, window.innerHeight - popH - pad));
+    worktreePopover.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderWorktreePopover(payload) {
+    worktreePopover.replaceChildren();
+    const current = payload.current || null;
+    const worktrees = Array.isArray(payload.worktrees) ? payload.worktrees : [];
+
+    const head = document.createElement('div');
+    head.className = 'wt-pop-head';
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'wt-pop-title';
+    titleWrap.innerHTML = WT_POP_BRANCH_SVG;
+    const titleText = document.createElement('span');
+    titleText.textContent = current ? current.branch.replace(/^clanker\//, '') : 'Git worktrees';
+    titleText.title = current ? `${current.branch}\n${current.path}` : (payload.repoRoot || 'Git worktrees');
+    titleWrap.appendChild(titleText);
+    if (current && current.managed === false) {
+      const ext = document.createElement('span');
+      ext.className = 'wt-pop-badge is-external';
+      ext.textContent = 'external';
+      titleWrap.appendChild(ext);
+    }
+
+    const headActions = document.createElement('div');
+    headActions.className = 'wt-pop-head-actions';
+    if (payload.repoRoot) {
+      const newBtn = document.createElement('button');
+      newBtn.type = 'button';
+      newBtn.className = 'wt-pop-btn is-accent';
+      newBtn.textContent = '+ New';
+      newBtn.title = current ? 'Create another isolated worktree from HEAD' : 'Create isolated worktree for this chat';
+      newBtn.addEventListener('click', () => {
+        closeWorktreePopover();
+        if (payload.canCreate) vscode.postMessage({ type: 'worktreeCommand', args: 'new' });
+        else vscode.postMessage({ type: 'gitTreeAction', action: 'createWorktree', startPoint: 'HEAD' });
+      });
+      headActions.appendChild(newBtn);
+    }
+    const treeLink = document.createElement('button');
+    treeLink.type = 'button';
+    treeLink.className = 'wt-pop-btn';
+    treeLink.textContent = 'Tree';
+    treeLink.title = 'Open Git branches & worktrees modal';
+    treeLink.addEventListener('click', () => {
+      closeWorktreePopover();
+      document.getElementById('treeBtn')?.click();
+    });
+    headActions.appendChild(treeLink);
+    head.append(titleWrap, headActions);
+    worktreePopover.appendChild(head);
+
+    if (current) {
+      const curBar = document.createElement('div');
+      curBar.className = 'wt-pop-current';
+      const meta = document.createElement('div');
+      meta.className = 'wt-pop-current-meta';
+      meta.textContent = current.missing
+        ? 'Folder missing on disk'
+        : `${current.dirty} changed file${current.dirty === 1 ? '' : 's'}${current.ahead ? ` · ${current.ahead} ahead` : ''}`;
+      meta.title = current.path;
+
+      const actions = document.createElement('div');
+      actions.className = 'wt-pop-current-actions';
+      const addAction = (label, cls, onClick, title) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `wt-pop-btn${cls ? ` ${cls}` : ''}`;
+        b.textContent = label;
+        if (title) b.title = title;
+        b.addEventListener('click', () => { closeWorktreePopover(); onClick(); });
+        actions.appendChild(b);
+      };
+      if (!current.missing) {
+        addAction('Diff', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: current.path }), 'Show changed files against worktree start');
+        addAction('Folder', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeFolder', worktreePath: current.path }), 'Open worktree in a new VS Code window');
+        addAction('Terminal', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeTerminal', worktreePath: current.path }), 'Open terminal in this worktree');
+      }
+      if (current.managed === false) {
+        addAction('Detach', 'is-danger', () => vscode.postMessage({ type: 'gitTreeAction', action: 'detachWorktree' }), 'Detach chat without deleting this external worktree');
+      } else {
+        addAction('Remove', 'is-danger', () => vscode.postMessage({ type: 'gitTreeAction', action: 'removeWorktree', worktreePath: current.path }), 'Remove this Clanker-managed worktree');
+      }
+      curBar.append(meta, actions);
+      worktreePopover.appendChild(curBar);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'wt-pop-list';
+    if (!worktrees.length) {
+      const empty = document.createElement('div');
+      empty.className = 'wt-pop-empty';
+      empty.textContent = payload.repoRoot ? 'Only the main checkout exists. Click + New to create an isolated worktree.' : 'Open a Git project to use worktrees.';
+      list.appendChild(empty);
+    } else {
+      for (const wt of worktrees) {
+        const row = document.createElement('div');
+        row.className = `wt-pop-row${wt.isCurrent ? ' is-current' : ''}${wt.missing ? ' is-missing' : ''}`;
+
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'wt-pop-pick';
+        pick.disabled = Boolean(wt.missing);
+        pick.title = `${wt.branch}\n${wt.path}${wt.isMain ? ' (main checkout)' : wt.managed ? ' (Clanker worktree)' : ' (external worktree)'}`;
+        pick.addEventListener('click', () => {
+          closeWorktreePopover();
+          if (!wt.isCurrent) {
+            vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wt.path, branch: wt.branch });
+          }
+        });
+
+        const line1 = document.createElement('div');
+        line1.className = 'wt-pop-row-main';
+        const name = document.createElement('span');
+        name.className = 'wt-pop-row-name';
+        name.textContent = wt.branch.replace(/^clanker\//, '');
+        line1.appendChild(name);
+        if (wt.isMain) {
+          const b = document.createElement('span'); b.className = 'wt-pop-badge'; b.textContent = 'main'; line1.appendChild(b);
+        } else if (!wt.managed) {
+          const b = document.createElement('span'); b.className = 'wt-pop-badge is-external'; b.textContent = 'external'; line1.appendChild(b);
+        }
+        if (wt.isCurrent) {
+          const b = document.createElement('span'); b.className = 'wt-pop-badge is-current'; b.textContent = 'active'; line1.appendChild(b);
+        }
+
+        const line2 = document.createElement('div');
+        line2.className = 'wt-pop-row-sub';
+        const subParts = [];
+        if (wt.missing) subParts.push('missing');
+        else if (wt.dirty > 0) subParts.push(`${wt.dirty} changed`);
+        else subParts.push('clean');
+        if (wt.ahead > 0) subParts.push(`${wt.ahead} ahead`);
+        if (wt.linkedChats?.length) subParts.push(wt.linkedChats[0].title);
+        line2.textContent = subParts.join(' · ');
+
+        pick.append(line1, line2);
+        row.appendChild(pick);
+
+        if (!wt.isMain && !wt.missing) {
+          const rowBtns = document.createElement('div');
+          rowBtns.className = 'wt-pop-row-btns';
+          const diffBtn = document.createElement('button');
+          diffBtn.type = 'button';
+          diffBtn.className = 'wt-pop-mini';
+          diffBtn.textContent = 'Diff';
+          diffBtn.title = `Diff changes in ${wt.branch}`;
+          diffBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeWorktreePopover();
+            vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wt.path });
+          });
+          rowBtns.appendChild(diffBtn);
+          if (wt.managed && !wt.isCurrent) {
+            const remBtn = document.createElement('button');
+            remBtn.type = 'button';
+            remBtn.className = 'wt-pop-mini is-danger';
+            remBtn.textContent = '×';
+            remBtn.title = `Remove worktree ${wt.branch}`;
+            remBtn.setAttribute('aria-label', `Remove worktree ${wt.branch}`);
+            remBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              closeWorktreePopover();
+              vscode.postMessage({ type: 'gitTreeAction', action: 'removeWorktree', worktreePath: wt.path });
+            });
+            rowBtns.appendChild(remBtn);
+          }
+          row.appendChild(rowBtns);
+        }
+        list.appendChild(row);
+      }
+    }
+    worktreePopover.appendChild(list);
+
+    worktreePopover.hidden = false;
+    positionWorktreePopover();
+    const firstBtn = worktreePopover.querySelector('button:not(:disabled)');
+    firstBtn?.focus({ preventScroll: true });
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (worktreePopover.hidden) return;
+    if (worktreePopover.contains(e.target) || worktreeChip.contains(e.target) || projectAnchorWt.contains(e.target)) return;
+    closeWorktreePopover();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !worktreePopover.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeWorktreePopover({ returnFocus: true });
+    }
+  });
+  window.addEventListener('resize', () => { if (!worktreePopover.hidden) positionWorktreePopover(); });
   // The right rail is one unified Projects tree: Project Folders -> Projects -> Chats dropdowns.
   // Clicking a project toggles its chats dropdown; clicking a folder toggles its projects; clicking a chat restores it.
   // Each chat sits beneath its project, so individual chat bubbles lead with their provider logo instead of repeating the project icon.
@@ -436,6 +669,8 @@
   projectAnchorWt.addEventListener('click', (e) => {
     e.stopPropagation();
     closeProjectAnchorMenu();
+    if (!worktreePopover.hidden && worktreePopoverAnchor === projectAnchorWt) { closeWorktreePopover({ returnFocus: false }); return; }
+    worktreePopoverAnchor = projectAnchorWt;
     vscode.postMessage({ type: 'worktreeMenu' });
   });
   projectAnchorInput.addEventListener('input', () => {
@@ -18954,9 +19189,16 @@
         if (info.dirty > 0 && !info.missing) worktreeChip.dataset.count = String(info.dirty); else delete worktreeChip.dataset.count;
         worktreeChip.classList.toggle('is-dirty', info.dirty > 0);
         worktreeChip.classList.toggle('is-missing', Boolean(info.missing));
-        worktreeChip.title = info.missing ? `The worktree folder is gone: ${info.path}\nType /worktree remove to go back to the project folder.`
-          : `This chat works in its own worktree on ${info.branch}\n${info.path}\n${info.dirty} uncommitted file${info.dirty === 1 ? '' : 's'}${info.ahead ? `, ${info.ahead} commit${info.ahead === 1 ? '' : 's'} ahead` : ''}`;
+        worktreeChip.classList.toggle('is-external', info.managed === false);
+        const kindLabel = info.managed === false ? 'External worktree' : 'This chat works in its own worktree';
+        worktreeChip.title = info.missing ? `The worktree folder is gone: ${info.path}\nType ${info.managed === false ? '/worktree detach' : '/worktree remove'} to go back to the project folder.`
+          : `${kindLabel} on ${info.branch}\n${info.path}\n${info.dirty} uncommitted file${info.dirty === 1 ? '' : 's'}${info.ahead ? `, ${info.ahead} commit${info.ahead === 1 ? '' : 's'} ahead` : ''}`;
         syncProjectAnchorWorktree(info);
+        break;
+      }
+      case 'worktreePopover': {
+        closeProjectAnchorMenu();
+        renderWorktreePopover(message);
         break;
       }
       // Settings changed how many projects and chats the rail lists.
@@ -18974,6 +19216,7 @@
       case 'editorTheme': editorTheme = message.theme; void applyEditorTheme().catch(() => {}); break;
       // A chat switch has started: the old thread goes, shimmering placeholders stand in until chatLoaded renders the new one.
       case 'chatLoading': {
+        closeWorktreePopover();
         historyStart = 0; historyUserStart = 0; loadingHistory = false; historyRequest++;
         settleFindLoad(false);
         isChatSwitching = true;

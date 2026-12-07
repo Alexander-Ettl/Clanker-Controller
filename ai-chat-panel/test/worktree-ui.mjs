@@ -27,7 +27,34 @@ try {
       assert.ok(box.x >= 0 && box.x + box.width <= view.width, 'the chip stays inside the window');
       await chip.click();
       assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'worktreeMenu')), { type: 'worktreeMenu' });
-      if (process.env.SHOT_DIR) { fs.mkdirSync(process.env.SHOT_DIR, { recursive: true }); await page.screenshot({ path: path.join(process.env.SHOT_DIR, `worktree-${sidebar ? 'rail' : 'tab'}-${theme}.png`) }); }
+      // Host replies with worktreePopover: verify Liquid Glass popover opens, stays in viewport, and routes actions.
+      await send(page, {
+        type: 'worktreePopover',
+        chatId: 'c1',
+        repoRoot: '/dev/portfolio',
+        canCreate: false,
+        current: { branch: 'clanker/fix-the-login-bug', path: '/home/u/.clanker/worktrees/app/fix-the-login-bug', managed: true, missing: false, dirty: 3, ahead: 1 },
+        worktrees: [
+          { path: '/dev/portfolio', branch: 'main', isMain: true, managed: false, missing: false, isCurrent: false, dirty: 0, ahead: 0, linkedChats: [] },
+          { path: '/home/u/.clanker/worktrees/app/fix-the-login-bug', branch: 'clanker/fix-the-login-bug', isMain: false, managed: true, missing: false, isCurrent: true, dirty: 3, ahead: 1, linkedChats: [{ id: 'c1', title: 'Login fix', active: true }] },
+          { path: '/dev/portfolio-review', branch: 'review/ui', isMain: false, managed: false, missing: false, isCurrent: false, dirty: 1, ahead: 0, linkedChats: [] },
+        ],
+      });
+      const pop = page.locator('#worktreePopover');
+      await pop.waitFor({ state: 'visible' });
+      const popBox = await pop.boundingBox();
+      assert.ok(popBox.x >= 0 && popBox.x + popBox.width <= view.width, 'worktree popover stays inside viewport horizontally');
+      assert.ok(popBox.y >= 0 && popBox.y + popBox.height <= view.height, 'worktree popover stays inside viewport vertically');
+      if (process.env.SHOT_DIR) {
+        fs.mkdirSync(process.env.SHOT_DIR, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.SHOT_DIR, `worktree-${sidebar ? 'rail' : 'tab'}-${theme}.png`) });
+        await pop.screenshot({ path: path.join(process.env.SHOT_DIR, `worktree-popover-${sidebar ? 'rail' : 'tab'}-${theme}.png`) });
+      }
+      await pop.locator('.wt-pop-pick', { hasText: 'review/ui' }).click();
+      assert.equal(await pop.isVisible(), false, 'clicking a worktree closes the popover');
+      assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'gitTreeAction')), {
+        type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: '/dev/portfolio-review', branch: 'review/ui',
+      });
       await send(page, info({ dirty: 0, ahead: 0 }));
       assert.equal(await chip.locator('span').innerText(), 'fix-the-login-bug');
       assert.equal(await chip.evaluate(el => el.classList.contains('is-dirty')), false);

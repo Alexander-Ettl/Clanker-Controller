@@ -1716,6 +1716,41 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 }
 .history-peek-branches svg { width: 10px; height: 10px; flex-shrink: 0; }
 
+/* A chat running in a git worktree: tiny fork glyph badge on the tile & branch pill in hover peek */
+.history-wt-badge {
+  position: absolute;
+  z-index: 2;
+  left: -3px;
+  bottom: 14px;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--pill);
+  background: var(--charcoal);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent), 0 2px 5px rgb(0 0 0 / calc(0.35 * var(--shadow-k)));
+  color: var(--accent);
+  pointer-events: none;
+  transition: transform 0.25s var(--eo-ease), opacity 0.12s var(--eo-ease);
+}
+.history-wt-badge svg { width: 9px; height: 9px; display: block; }
+.history-item:is(:hover, :focus-within) .history-wt-badge { transform: scale(0.85); opacity: 0; visibility: hidden; transition: transform 0.25s var(--eo-ease), opacity 0.1s var(--eo-ease) 0.06s, visibility 0s 0.16s; }
+.project-chats-tray .history-item .history-wt-badge { left: -2px; bottom: -2px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * 0.85); }
+.project-chats-tray .history-item .history-wt-badge svg { width: 7px; height: 7px; }
+.history-peek-wt {
+  flex: 0 1 auto;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: var(--pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font: 550 10px/1.3 var(--font-text);
+}
+
 .history-lead { position: relative; z-index: 2; display: flex; }
 .agent-mark, .context-mark { display: inline-grid; place-items: center; vertical-align: middle; }
 .context-mark { color: var(--text-primary); }

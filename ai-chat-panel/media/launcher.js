@@ -788,6 +788,13 @@
       branchTag.innerHTML = `${MENU_ICONS.fork}<span>${session.branchCount}</span>`;
       peek.querySelector('.history-peek-head')?.append(branchTag);
     }
+    if (session.worktreeBranch) {
+      const wtTag = document.createElement('span');
+      wtTag.className = 'history-peek-wt';
+      wtTag.textContent = session.worktreeBranch.replace(/^clanker\//, '');
+      wtTag.title = `Worktree: ${session.worktreeBranch}`;
+      peek.querySelector('.history-peek-head')?.append(wtTag);
+    }
     const parentProjectId = options.parentProjectId || null;
     const project = peek.querySelector('.history-peek-project');
     const icons = peek.querySelector('.history-peek-icons');
@@ -1064,7 +1071,7 @@
     const title = session.title || session.preview || 'New chat';
     const lastText = session.lastMessage?.text ? ` · "${session.lastMessage.text.slice(0, 60)}…"` : '';
     // The hover preview shows all of this; the label is for screen readers.
-    row.setAttribute('aria-label', `${session.pinned ? 'Pinned · ' : ''}${title}${lastText} · ${session.projectName ? `${session.projectName} · ` : ''}${agent ? `${names[agent] || agent} · ` : ''}${context ? `${context.label} · ` : ''}${window.chatTime.chatTime(session.updatedAt, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE })}${session.state === 'waiting' ? ' · Needs input' : ''}`);
+    row.setAttribute('aria-label', `${session.pinned ? 'Pinned · ' : ''}${title}${lastText} · ${session.projectName ? `${session.projectName} · ` : ''}${session.worktreeBranch ? `Worktree ${session.worktreeBranch.replace(/^clanker\//, '')} · ` : ''}${agent ? `${names[agent] || agent} · ` : ''}${context ? `${context.label} · ` : ''}${window.chatTime.chatTime(session.updatedAt, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE })}${session.state === 'waiting' ? ' · Needs input' : ''}`);
 
     const lead = document.createElement('span');
     lead.className = 'history-lead';
@@ -1171,6 +1178,13 @@
       branches.textContent = String(session.branchCount);
       branches.setAttribute('aria-hidden', 'true');
       item.append(branches);
+    }
+    if (session.worktreeBranch) {
+      const wtBadge = document.createElement('span');
+      wtBadge.className = 'history-wt-badge';
+      wtBadge.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="4.5" cy="3.5" r="1.7"/><circle cx="4.5" cy="12.5" r="1.7"/><circle cx="11.5" cy="6" r="1.7"/><path d="M4.5 5.2v5.6M11.5 7.7c0 2.5-3 2.1-7 3.4"/></svg>';
+      wtBadge.setAttribute('aria-hidden', 'true');
+      item.append(wtBadge);
     }
     return item;
   }

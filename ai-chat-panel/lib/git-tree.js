@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { repairGitConfigEnv } = require('./git-env.js');
+const chatWorktree = require('./chat-worktree.js');
 
 const DEFAULT_PAGE_SIZE = 250;
 const MAX_BUFFER = 16 * 1024 * 1024;
@@ -43,9 +44,9 @@ function execGit(cwd, args, { readOnly = true, timeout = 15000, env = process.en
   });
 }
 
-/** Per-repository async mutex so Clanker's own Git mutations never race each other. */
+/** Per-repository async mutex keyed by canonical git common dir (serializes across linked worktrees too). */
 function withRepoLock(repoRoot, fn) {
-  const key = canonicalPath(repoRoot);
+  const key = canonicalCommonDir(repoRoot);
   const previous = repoLocks.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(fn);
   const tracked = next.finally(() => { if (repoLocks.get(key) === tracked) repoLocks.delete(key); });
@@ -56,6 +57,27 @@ function withRepoLock(repoRoot, fn) {
 function canonicalPath(dir) {
   if (!dir) return '';
   try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
+}
+
+function canonicalCommonDir(dir) {
+  const base = canonicalPath(dir);
+  if (!base) return '';
+  try {
+    const dotGit = path.join(base, '.git');
+    if (fs.existsSync(dotGit) && fs.statSync(dotGit).isFile()) {
+      const content = fs.readFileSync(dotGit, 'utf8');
+      const m = /^gitdir:\s*(.+)$/m.exec(content);
+      if (m) {
+        const gitDir = path.resolve(base, m[1].trim());
+        const commondirFile = path.join(gitDir, 'commondir');
+        if (fs.existsSync(commondirFile)) {
+          return canonicalPath(path.resolve(gitDir, fs.readFileSync(commondirFile, 'utf8').trim()));
+        }
+        return canonicalPath(gitDir);
+      }
+    }
+  } catch { /* fall back to canonical worktree path */ }
+  return base;
 }
 
 /** Soft-binds VS Code's built-in `vscode.git` API v1 (no extensionDependencies required). */
@@ -132,28 +154,41 @@ function parsePorcelainZ(out) {
   return entries;
 }
 
-/** Parses `git worktree list --porcelain` output. */
-function parseWorktrees(out) {
+/** Parses `git worktree list --porcelain` output including locked, prunable, bare, missing, managed, and isMain flags. */
+function parseWorktrees(out, env = process.env) {
+  let root = null;
+  try { root = chatWorktree.managedRoot(env); } catch { /* synced env */ }
   const result = [];
   let current = null;
+  const finish = () => {
+    if (!current) return;
+    const isMain = result.length === 0;
+    const missing = !fs.existsSync(current.path);
+    const managed = Boolean(root && !isMain && chatWorktree.isUnder(current.path, root));
+    result.push({ ...current, isMain, missing, managed });
+    current = null;
+  };
   for (const raw of String(out || '').split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line) {
-      if (current) { result.push(current); current = null; }
-      continue;
-    }
+    if (!line) { finish(); continue; }
     if (line.startsWith('worktree ')) {
-      if (current) result.push(current);
-      current = { path: line.slice(9).trim(), head: '', branch: null, detached: false };
+      finish();
+      current = { path: path.resolve(line.slice(9).trim()), head: '', branch: null, detached: false, bare: false, locked: false, prunable: false };
     } else if (current && line.startsWith('HEAD ')) {
       current.head = line.slice(5).trim();
     } else if (current && line.startsWith('branch ')) {
       current.branch = line.slice(7).trim().replace(/^refs\/heads\//, '');
     } else if (current && line === 'detached') {
       current.detached = true;
+    } else if (current && line === 'bare') {
+      current.bare = true;
+    } else if (current && line.startsWith('locked')) {
+      current.locked = true;
+    } else if (current && line.startsWith('prunable')) {
+      current.prunable = true;
     }
   }
-  if (current) result.push(current);
+  finish();
   return result;
 }
 
@@ -336,12 +371,40 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
   ]);
 
   const dirtyFiles = parsePorcelainZ(statusOut);
-  const worktrees = parseWorktrees(wtOut);
+  const rawWorktrees = parseWorktrees(wtOut);
+  const normKey = (p) => (process.platform === 'win32' ? canonicalPath(p).toLowerCase() : canonicalPath(p));
+  const currentWorktreeKey = normKey(repoRoot);
+  const chatsByWt = new Map();
+  for (const c of normalizedChats) {
+    if (!c.worktreePath) continue;
+    const key = normKey(c.worktreePath);
+    if (!chatsByWt.has(key)) chatsByWt.set(key, []);
+    chatsByWt.get(key).push(c.id);
+  }
+  const worktrees = await Promise.all(rawWorktrees.map(async (wt, index) => {
+    const key = normKey(wt.path);
+    const isCurrentCheckout = key === currentWorktreeKey;
+    let dirtyCount = isCurrentCheckout ? dirtyFiles.length : null;
+    if (!isCurrentCheckout && !wt.missing && !wt.bare && !wt.prunable && index < 12) {
+      try {
+        const st = await chatWorktree.worktreeStatusAsync({ path: wt.path });
+        dirtyCount = st.dirty;
+      } catch { dirtyCount = null; }
+    }
+    return {
+      ...wt,
+      isCurrentCheckout,
+      dirtyCount,
+      linkedChatIds: chatsByWt.get(key) || [],
+    };
+  }));
+  const worktreeByKey = new Map(worktrees.map((wt) => [normKey(wt.path), wt]));
   const branches = [];
   for (const line of refsOut.split(/\r?\n/)) {
     if (!line) continue;
     const [refname, shortName, sha, headMark, ts, wtPath] = line.split('\0');
     if (!refname || /\/HEAD$/.test(shortName)) continue;
+    const wtInfo = wtPath ? worktreeByKey.get(normKey(wtPath)) || null : null;
     branches.push({
       refname,
       name: shortName,
@@ -350,6 +413,10 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
       isCurrent: headMark === '*',
       committedAt: Number(ts) ? Number(ts) * 1000 : 0,
       worktreePath: wtPath || null,
+      worktreeManaged: wtInfo ? Boolean(wtInfo.managed) : false,
+      worktreeDirty: wtInfo ? wtInfo.dirtyCount : null,
+      worktreeIsMain: wtInfo ? Boolean(wtInfo.isMain) : false,
+      worktreeChatIds: wtInfo ? wtInfo.linkedChatIds : [],
     });
   }
 
@@ -397,6 +464,10 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
         isRemote: b.isRemote,
         isCurrent: b.isCurrent,
         worktreePath: b.worktreePath,
+        worktreeManaged: b.worktreeManaged,
+        worktreeDirty: b.worktreeDirty,
+        worktreeIsMain: b.worktreeIsMain,
+        worktreeChatIds: b.worktreeChatIds,
       })),
     };
   });
@@ -578,10 +649,19 @@ function watchRepo(vscode, repoRoot, onChange, { debounceMs = 300 } = {}) {
     }
   })();
 
-  // 2. Fallback lightweight fs.watch on .git/HEAD and .git/refs/heads (covers empty VS Code window & external CLI).
+  // 2. Fallback lightweight fs.watch on gitDir (supports linked worktree .git file) and common refs/heads.
   if (repoRoot) {
-    const gitDir = path.join(repoRoot, '.git');
-    for (const target of [gitDir, path.join(gitDir, 'refs', 'heads')]) {
+    let gitDir = path.join(repoRoot, '.git');
+    try {
+      const stat = fs.statSync(gitDir);
+      if (stat.isFile()) {
+        const line = fs.readFileSync(gitDir, 'utf8').split(/\r?\n/).find((l) => /^gitdir:\s*/i.test(l));
+        if (line) gitDir = path.resolve(repoRoot, line.replace(/^gitdir:\s*/i, '').trim());
+      }
+    } catch { /* ignore */ }
+    const commonDir = canonicalCommonDir(repoRoot) || gitDir;
+    const targets = [...new Set([gitDir, path.join(commonDir, 'refs', 'heads')])];
+    for (const target of targets) {
       try {
         if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) continue;
         const watcher = fs.watch(target, (_event, filename) => {
@@ -622,4 +702,6 @@ module.exports = {
   findVscodeRepo,
   refreshVscodeRepo,
   watchRepo,
+  withRepoLock,
+  canonicalCommonDir,
 };
