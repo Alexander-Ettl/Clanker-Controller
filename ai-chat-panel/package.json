@@ -62,6 +62,7 @@
             { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
+            { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
             {
@@ -700,6 +701,11 @@
                     "type": "boolean",
                     "default": true,
                     "markdownDescription": "Run the CLI streaming engine through the native Rust `clanker-core` sidecar (default in v0.4). Turn off to force the Node `StreamEngine`; automatically falls back to Node when no matching binary is bundled."
+                },
+                "aiChatPanel.taskbarIndicator": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Show running progress and approval badges on the OS taskbar icon (KDE Plasma / GNOME / Windows) alongside the VS Code status bar indicator."
                 }
             }
         }

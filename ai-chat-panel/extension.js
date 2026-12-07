@@ -85,6 +85,7 @@ const { CodexChatSync, inputHash, repairImportedPrompts } = require('./lib/codex
 const { historyPage, historyPageForward } = require('./lib/chat-history.js');
 const { subagentDetails } = require('./lib/subagent-details.js');
 const { ChatFind, historyWindow } = require('./lib/chat-find.js');
+const { summarizeActivity, createTaskbarBridge } = require('./lib/taskbar-status.js');
 const { lazyOutputRef } = require('./lib/tool-output-store.js');
 const chatFind = new ChatFind(); // find in chat: one cache of normalised message text, keyed by the message objects
 const TOOL_PREVIEW_MAX = 2000, TOOL_PREVIEW_CHARS = 1200; // longer outputs and diffs are sent in full only when the card is opened
@@ -2527,6 +2528,8 @@ class ChatRun {
         this.chat.messages.push({ role: 'tool', event, offset: this.activeAssistantMessage?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
       }
       if (!event.done) {
+        this.activeToolName = event.title || event.name || null;
+        this.deps.onActivityChanged?.();
         const cadStart = detectCadActivityStart(event, this.cadLiveTracker);
         if (cadStart) {
           this.post({ type: 'liveCadProgress', chatId: this.chat.id, ...cadStart });
@@ -2541,6 +2544,8 @@ class ChatRun {
     }
     // Results and failed steps survive reloads along with their text position.
     if (event.type === 'tool_end') {
+      this.activeToolName = null;
+      this.deps.onActivityChanged?.();
       recordToolEnd(this.chat, event);
       const step = event.toolId ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId) : null;
       const mergedTool = { ...(step?.event || {}), ...event };
@@ -2563,6 +2568,7 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
+      this.activeToolName = null;
       if (this.cadLiveTracker?.hasSession) {
         this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, settled: true, interrupted: Boolean(event.interrupted) });
       }
@@ -2578,7 +2584,7 @@ class ChatRun {
     }
     // A background chat waiting on you shows as "Needs input" in Manage Chats.
     if ((event.type === 'approval_required' || event.type === 'question_required') && !event.deferred) { this.pending.set(event.actionId, event); this.deps.notifyHistory(); }
-    if (event.type === 'approval_cancelled') this.pending.delete(event.actionId);
+    if (event.type === 'approval_cancelled') { this.pending.delete(event.actionId); this.deps.onActivityChanged?.(); }
     let compacted = null;
     let autoCompact = null;
     let contextEstimate = null;
@@ -7378,6 +7384,7 @@ class ChatWindowManager {
         },
         onUpdate(state) {
           manager.broadcastRoutine(state);
+          manager.deps.onActivityChanged?.();
           if (routineReducer.TERMINAL_RUN_STATUSES.has(state.status)) {
             const parentRun = manager.runs.get(state.parentChatId);
             if (parentRun) {
@@ -10084,7 +10091,7 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onTelegramEvent, keepAwake, livePreview,
+    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -10140,6 +10147,55 @@ function activate(context) {
   // Off unless `aiChatPanel.showStatusBar` is on (Chat Settings > General has the switch).
   const applyStatusBar = () => { if (vscode.workspace.getConfiguration('aiChatPanel').get('showStatusBar', false)) tunnelStatus.show(); else tunnelStatus.hide(); };
   applyStatusBar();
+
+  // Live VS Code bottom status bar + OS taskbar progress/approval badge (Linux KDE/GNOME D-Bus & Windows ITaskbarList3).
+  const activityStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  activityStatus.name = 'Clanker Controller Activity';
+  activityStatus.command = 'aiChatPanel.focusActiveActivity';
+  let activityTargetChatId = null;
+  const taskbarBridge = createTaskbarBridge({
+    appName: vscode.env.appName,
+    enabled: () => context.extensionMode !== vscode.ExtensionMode?.Test
+      && vscode.workspace.getConfiguration('aiChatPanel').get('taskbarIndicator', true) !== false,
+    logger: log,
+  });
+  function syncActivityIndicators() {
+    const runs = chatWindowManager ? [...chatWindowManager.runs.values()] : [];
+    const routines = chatWindowManager?.routines ? chatWindowManager.routines.list() : [];
+    const summary = summarizeActivity({ runs, routines });
+    activityTargetChatId = summary.statusBar.targetChatId;
+    if (summary.statusBar.visible) {
+      activityStatus.text = summary.statusBar.text;
+      activityStatus.tooltip = summary.statusBar.tooltip;
+      activityStatus.backgroundColor = summary.statusBar.warning
+        ? new vscode.ThemeColor('statusBarItem.warningBackground')
+        : undefined;
+      activityStatus.show();
+    } else {
+      activityStatus.hide();
+    }
+    taskbarBridge.update(summary.taskbar);
+  }
+  context.subscriptions.push(
+    activityStatus,
+    { dispose: () => taskbarBridge.dispose() },
+    vscode.commands.registerCommand('aiChatPanel.focusActiveActivity', async () => {
+      if (activityTargetChatId) {
+        const existingHost = chatWindowManager?.hostFor?.(activityTargetChatId);
+        if (existingHost) {
+          existingHost.panel.reveal?.();
+          return;
+        }
+        const host = chatWindowManager?.activeHost?.() || [...(chatWindowManager?.hosts || [])][0];
+        if (host?.restoreChat) {
+          await host.restoreChat(activityTargetChatId);
+          host.panel.reveal?.();
+          return;
+        }
+      }
+      await vscode.commands.executeCommand('aiChatPanel.launcher.focus').catch(() => {});
+    }),
+  );
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration('aiChatPanel.workContextIcons')) chatWindowManager?.refreshWorkContexts();
     if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders')) workspaceSync.syncToWorkspace();
@@ -10161,6 +10217,7 @@ function activate(context) {
       void launcher?.pushFleet();
     }
     if (event.affectsConfiguration('aiChatPanel.showStatusBar')) applyStatusBar();
+    if (event.affectsConfiguration('aiChatPanel.taskbarIndicator')) syncActivityIndicators();
     if (event.affectsConfiguration('aiChatPanel.antigravityRing')) {
       for (const host of chatWindowManager?.hosts || []) {
         host.panel.webview.postMessage({ type: 'antigravityRing', value: antigravityRing() });
@@ -10242,6 +10299,7 @@ function activate(context) {
   function notifyHistory() {
     launcher?.postHistory();
     for (const host of chatWindowManager?.hosts || []) host.postHistory();
+    syncActivityIndicators();
   }
   watchdog = new SchedulerWatchdog({
     knowledge, queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, onQueueWait: (message) => chatWindowManager.runs.get(message.chatId)?.post(message), chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task),
@@ -11330,6 +11388,8 @@ function activate(context) {
   const disposeChatManager = () => {
     if (chatManagerDisposed) return;
     chatManagerDisposed = true;
+    taskbarBridge.dispose();
+    activityStatus.hide();
     chatWindowManager.dispose();
   };
   stopChatStorage = () => { disposeChatManager(); return recovery.flush(); };
