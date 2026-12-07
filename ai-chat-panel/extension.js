@@ -6789,6 +6789,8 @@ class ChatWindowHost {
     const loopsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.js'));
     const gitTreeStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.css'));
     const gitTreeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.js'));
+    const routineStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'routine-card.css'));
+    const routineUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'routine-card.js'));
     const timerStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.css'));
     const bubbleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'bubble-shape.js'));
     const themePaletteUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'theme-palette.js'));
@@ -6828,6 +6830,7 @@ class ChatWindowHost {
 <link rel="stylesheet" href="${feedbackStyleUri}">
 <link rel="stylesheet" href="${loopsStyleUri}">
 <link rel="stylesheet" href="${gitTreeStyleUri}">
+<link rel="stylesheet" href="${routineStyleUri}">
 <link rel="stylesheet" href="${timerStyleUri}">
 <link rel="stylesheet" href="${attachmentDocsStyleUri}">
 <link rel="stylesheet" href="${glassUiStyleUri}">
@@ -6931,6 +6934,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
 <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
 <script defer nonce="${nonce}" src="${gitTreeUri}"></script>
+<script defer nonce="${nonce}" src="${routineUri}"></script>
 <script defer nonce="${nonce}" src="${proseMaskUri}"></script>
 <script defer nonce="${nonce}" src="${typingAssistUri}"></script>
 ${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}

@@ -39,6 +39,9 @@
   const polishBtn = document.getElementById('polishBtn');
   polishBtn.disabled = !promptInput.value.trim();
   const transcriptEl = document.getElementById('transcript');
+  const routineUI = typeof window.createRoutineUI === 'function'
+    ? window.createRoutineUI({ vscode, transcriptEl, onActiveChange: () => { if (typeof renderTurnQueue === 'function') renderTurnQueue(); } })
+    : null;
 
   let activeModelId = 'auto';
   let activeAgent = 'auto';
@@ -6176,6 +6179,7 @@
     { id: 'extensions', label: 'Plugins & MCPs…', icon: PLUS_ICONS.plugin, run: () => vscode.postMessage({ type: 'manageCliExtensions' }),
       sub: () => { const ext = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
     { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
+    { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(plusBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
     { id: 'manageSkills', label: 'Manage skills & icons…', icon: PLUS_ICONS.sliders, run: openSkillSettings, sub: () => (plusCatalog.skills?.length ? String(plusCatalog.skills.length) : '') },
   ];
   // A skill without an icon of its own is drawn as its abbreviation: the first letters of its first two words.
@@ -9332,7 +9336,8 @@
     const scheduled = isChatSwitching ? [] : scheduledHere();
     const queued = isChatSwitching ? [] : turnQueue;
     const loading = loadingQueueCount();
-    const hidden = !(queued.length || scheduled.length || loading);
+    const hasRoutine = !isChatSwitching && Boolean(routineUI?.hasActiveRoutine(currentChatId));
+    const hidden = !(queued.length || scheduled.length || loading || hasRoutine);
     if (queueStrip.hidden !== hidden) queueStrip.hidden = hidden;
     if (queueGrip.hidden !== hidden) queueGrip.hidden = hidden;
     if (queueStrip.dataset.chatId !== (currentChatId || '') || hidden) {
@@ -9446,10 +9451,24 @@
       searchBar.querySelector('[data-qfind="prev"]').addEventListener('click', () => stepQueueSearch(-1));
       searchBar.querySelector('[data-qfind="next"]').addEventListener('click', () => stepQueueSearch(1));
       searchBar.querySelector('[data-qfind="close"]').addEventListener('click', () => setQueueSearchOpen(false));
+      const splitBtn = document.createElement('button');
+      splitBtn.type = 'button';
+      splitBtn.className = 'turn-queue-btn is-icon queue-split-btn';
+      splitBtn.innerHTML = routineUI?.SPLIT_SVG || '+';
+      splitBtn.title = 'Run prompts in parallel worktrees (Split / Routine)';
+      splitBtn.setAttribute('aria-label', 'Parallel split routine');
+      splitBtn.addEventListener('click', () => {
+        const selectedIds = selectedQueuedIds();
+        const seeds = selectedIds.length >= 2
+          ? turnQueue.filter((t) => selectedIds.includes(t.id)).map((t) => t.text)
+          : turnQueue.slice(0, 3).map((t) => t.text);
+        routineUI?.openSplitPopover(splitBtn, seeds);
+      });
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, undoGrouping, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, undoGrouping, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
+    routineUI?.renderQueueLaneBar(queueStrip);
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const compactBtn = head.querySelector('.queue-compact-btn');
@@ -17562,6 +17581,11 @@
       }
       else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
       else if (message.role === 'thought' && !placed.has(index)) storedThought(message, false, false);
+      else if (message.role === 'routine' && message.runId) {
+        flush();
+        const card = routineUI?.renderStoredPointer(message);
+        if (card) transcriptEl.appendChild(card);
+      }
     });
     restoringHistory = false;
     return { anchor, flush };
@@ -19209,6 +19233,13 @@
         renderWorktreePopover(message);
         break;
       }
+      case 'routineSnapshot': {
+        if (message.run) {
+          if (message.run.parentChatId === currentChatId) clearEmptyState();
+          routineUI?.onSnapshot(message.run);
+        }
+        break;
+      }
       // Settings changed how many projects and chats the rail lists.
       case 'sidebarControls': if (Array.isArray(message.value)) applySidebarControls(message.value); break;
       case 'feedbackState': showFeedbackReplies(message.reports); feedback.state(message); break;
@@ -19265,6 +19296,7 @@
           for (const mention of draft?.mentions || []) mentioned.add(mention);
           workspaceFiles = null; workspaceRoot = '';
           currentChatId = message.chat?.id;
+          routineUI?.setChatId(currentChatId);
           typingAssist?.reset();
           closeSlashMenu(); renderAttachments(); renderReplyQuotes(); renderMentions(); autoGrow();
         }
