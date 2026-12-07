@@ -25,9 +25,11 @@ test('docs/plans/v0.5-slice2-routine.md parses cleanly and dry-runs end-to-end o
   assert.deepEqual(parsed.routine.steps.map((s) => s.kind), ['split', 'merge', 'gate']);
   assert.equal(parsed.routine.steps[0].lanes.length, 3);
 
-  // Swap gate commands to fast offline echoes for the temp-repo dry run
+  // Swap gate commands to a portable offline Node check for the temp-repo dry run (works on Linux & Windows)
   const dryRoutine = JSON.parse(JSON.stringify(parsed.routine));
-  dryRoutine.steps[2].commands = ['test -f rust/clankerd/src/lib.rs && test -f rust/clanker-core/src/run.rs && test -f ai-chat-panel/lib/acp-bridge.js'];
+  dryRoutine.steps[2].commands = [
+    'node -e "const fs=require(\'fs\'); for (const f of [\'rust/clankerd/src/lib.rs\',\'rust/clanker-core/src/run.rs\',\'ai-chat-panel/lib/acp-bridge.js\']) if (!fs.existsSync(f)) process.exit(1)"',
+  ];
 
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'slice2-dry-')));
   const repo = path.join(base, 'repo');
@@ -35,7 +37,7 @@ test('docs/plans/v0.5-slice2-routine.md parses cleanly and dry-runs end-to-end o
   const managed = path.join(base, 'managed');
   fs.mkdirSync(repo, { recursive: true });
   fs.mkdirSync(sessionDir, { recursive: true });
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
 
   git(['init', '-q', '-b', 'main'], repo);
   git(['config', 'user.email', 't@t'], repo);
@@ -74,7 +76,7 @@ test('docs/plans/v0.5-slice2-routine.md parses cleanly and dry-runs end-to-end o
 
 test('SchedulerQueue persists recurring routinePath launches with bounded recurrence and cancellation', async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rtn-sched-'));
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
   const queue = new SchedulerQueue({ workspaceDir: base, sessionDir: path.join(base, 'session') });
   const firstAt = new Date(Date.now() + 60_000).toISOString();
   const saved = await queue.enqueue({

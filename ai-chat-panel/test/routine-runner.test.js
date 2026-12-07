@@ -33,7 +33,7 @@ function makeFixture(t) {
   write(repo, 'shared.txt', 'line 1\n');
   git(['add', '.'], repo);
   git(['commit', '-qm', 'initial'], repo);
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
   return { base, repo, sessionDir, gitEnv: { ...process.env, CLANKER_WORKTREES: managedDir } };
 }
 
@@ -79,7 +79,7 @@ Write w3.
 > strategy: no-ff
 
 ## [gate] check: Verify files exist
-> cmd: test -f src/w1.txt && test -f src/w2.txt && test -f src/w3.txt
+> cmd: node -e "const fs=require('fs'); for (const f of ['src/w1.txt','src/w2.txt','src/w3.txt']) if (!fs.existsSync(f)) process.exit(1)"
 `;
   const parsed = parseRoutineMarkdown(md);
   assert.equal(parsed.ok, true, JSON.stringify(parsed.errors));
@@ -186,17 +186,20 @@ test('crash reconciliation pauses persisted running routine on reboot and refuse
   // Simulate an in-flight persisted run before crash
   const safeIr = compileAdHocSplit({ lanes: [{ id: 'w1', prompt: 'hi' }], merge: false });
   let releaseTurn;
+  let turnStartedResolve;
+  const turnStarted = new Promise((r) => { turnStartedResolve = r; });
   const holdPromise = new Promise((r) => { releaseTurn = r; });
+  t.after(() => releaseTurn?.());
   const runner2 = new RoutineRunner({
     sessionDir: f.sessionDir,
     hostAdapter: {
       gitEnv: f.gitEnv,
-      async runTurn() { await holdPromise; return { ok: true }; },
+      async runTurn() { turnStartedResolve(); await holdPromise; return { ok: true }; },
     },
   });
   const running = runner2.start({ routine: safeIr, parentChatId: 'p1', repoRoot: f.repo });
-  // Wait briefly for staging + lane worktree creation so run is persisted as running
-  await new Promise((r) => setTimeout(r, 250));
+  // Wait deterministically until staging + lane worktree creation finish and runTurn is in flight
+  await turnStarted;
   assert.equal(runner2.get(running.runId).status, 'running');
 
   // Boot a fresh RoutineRunner against the same sessionDir (simulates window reload/crash)

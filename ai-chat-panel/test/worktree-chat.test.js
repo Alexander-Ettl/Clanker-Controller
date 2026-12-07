@@ -69,18 +69,21 @@ function fixture(t) {
   fs.mkdirSync(deps.attachmentsDir);
   const manager = new ChatWindowManager('/panel', deps);
   const chat = (title = 'Fix the login bug') => manager.runFor(deps.chatStore.save({ ...deps.chatStore.create(), projectId: project.id, title }).id, project.id);
+  const hosts = [];
   const host = (run) => {
     const instance = Object.create(ChatWindowHost.prototype);
     const messages = [];
     Object.assign(instance, { panel: { webview: { postMessage: message => messages.push(message), asWebviewUri: uri => uri }, title: '' }, extensionUri: '/panel', deps: { ...deps, chatWindowManager: manager }, run: null, activeModelId: 'auto', activeAgent: 'auto', messages });
     instance.attach(run);
+    hosts.push(instance);
     return instance;
   };
   const notices = (h) => h.messages.filter(message => message.type === 'notice').map(message => message.text);
   t.after(() => {
+    for (const h of hosts) { h.worktreeWatcher?.dispose?.(); h.gitTreeWatcher?.dispose?.(); }
     clearTimeout(manager.openTimer); for (const run of manager.runs.values()) run.streamEngine.dispose(); deps.chatStore.flush();
     if (previous === undefined) delete process.env.CLANKER_WORKTREES; else process.env.CLANKER_WORKTREES = previous;
-    fs.rmSync(base, { recursive: true, force: true });
+    try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ }
   });
   return { base, repo, project, deps, manager, chat, host, notices };
 }
@@ -183,8 +186,14 @@ test('the chip state names the branch and counts uncommitted files', async t => 
   const h2 = f.host(current);
   fs.writeFileSync(path.join(current.chat.worktree.path, 'x.txt'), '1\n');
   h2.pushWorktreeState();
-  await new Promise(resolve => setTimeout(resolve, 200));
-  const state = h2.messages.findLast(message => message.type === 'worktree');
+  const deadline = Date.now() + 4000;
+  let state;
+  while (Date.now() < deadline) {
+    state = h2.messages.findLast(message => message.type === 'worktree');
+    if (state?.worktree?.dirty === 1) break;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  assert.ok(state, 'worktree chip state was posted');
   assert.equal(state.worktree.dirty, 1);
   assert.match(state.worktree.branch, /^clanker\//);
   assert.equal(state.worktree.missing, false);

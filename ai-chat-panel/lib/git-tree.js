@@ -667,6 +667,7 @@ function watchRepo(vscode, repoRoot, onChange, { debounceMs = 300 } = {}) {
         const watcher = fs.watch(target, (_event, filename) => {
           if (!filename || /^(HEAD|index|ORIG_HEAD|MERGE_HEAD)$/i.test(String(filename)) || target.endsWith('heads')) trigger();
         });
+        watcher.unref?.();
         watcher.on('error', () => {});
         disposables.push({ dispose: () => { try { watcher.close(); } catch { /* ignore */ } } });
       } catch { /* ignore unsupported fs.watch */ }

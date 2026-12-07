@@ -168,10 +168,11 @@ test('changesAgainstBase lists committed, edited, new and deleted files, and non
 test('symlink allowlist: agent-created symlinks are NOT ignored as setup links', () => {
   const { repo, env } = fixture();
   const made = wt.createWorktree({ repoRoot: repo, title: 'symlink-sec', env });
-  fs.symlinkSync(path.join(made.path, 'a.txt'), path.join(made.path, 'agent-link.txt'));
+  const targetDir = path.join(repo, 'node_modules');
+  fs.symlinkSync(targetDir, path.join(made.path, 'agent-link-dir'), process.platform === 'win32' ? 'junction' : 'dir');
   const st = wt.worktreeStatus(made);
   assert.equal(st.dirty, 1, 'agent-created symlink must be detected as dirty');
-  assert.equal(st.files[0].file, 'agent-link.txt');
+  assert.match(st.files[0].file, /^agent-link-dir\/?$/);
   const refused = wt.removeWorktree({ ...made, env });
   assert.equal(refused.removed, false, 'worktree with agent-created symlink is not silently removed');
 });

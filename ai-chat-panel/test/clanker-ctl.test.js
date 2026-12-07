@@ -31,7 +31,7 @@ function makeTempRepo(t) {
   fs.writeFileSync(path.join(repo, 'README.md'), 'hi\n');
   git(['add', '.'], repo);
   git(['commit', '-qm', 'init'], repo);
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
   return { base, repo, sessionDir, gitEnv: { ...process.env, CLANKER_WORKTREES: managed } };
 }
 
@@ -106,7 +106,9 @@ test('CtlSocketServer enforces token auth, worker privilege restriction, and sup
 
   // 4. Atomic file-mailbox fallback when socket path is unreachable
   const mailboxEnv = {
-    CLANKER_CTL_SOCKET: path.join(f.base, 'nonexistent.sock'),
+    CLANKER_CTL_SOCKET: process.platform === 'win32'
+      ? `\\\\.\\pipe\\clanker-ctl-missing-${process.pid}-${Date.now()}`
+      : path.join(f.base, 'nonexistent.sock'),
     CLANKER_CTL_TOKEN: mainTok.token,
     CLANKER_CTL_MAILBOX: mainTok.mailboxDir,
   };
