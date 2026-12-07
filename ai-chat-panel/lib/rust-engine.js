@@ -22,6 +22,15 @@ const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
 const { reactionMcpConfigFile } = require('./reaction-mcp.js');
 const { BridgeAgents } = require('./bridge-agents.js');
 const { prepareCliEnv } = require('./cli-env.js');
+const {
+  NdjsonByteFramer,
+  ClankerdClient,
+  resolveDaemonConfig,
+  getSharedDaemonClient,
+  shutdownSharedDaemons,
+  connectWithFallback,
+} = require('./clankerd-client.js');
+const { AcpClient } = require('./acp-bridge.js');
 
 const PROTOCOL_VERSION = 1;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -225,72 +234,10 @@ function verifyCoreHandshake(binPath) {
   return handshake;
 }
 
-/** Byte-safe incremental NDJSON framer (16 MiB cap, CRLF-safe, split-UTF-8-safe). */
-class NdjsonByteFramer {
-  constructor(maxBytes = MAX_FRAME_BYTES) {
-    this.maxBytes = maxBytes;
-    this.chunks = [];
-    this.bufferedBytes = 0;
-    this.discarding = false;
-  }
-
-  push(buf, onLine, onError) {
-    let offset = 0;
-    while (offset < buf.length) {
-      const nl = buf.indexOf(0x0a, offset);
-      if (this.discarding) {
-        if (nl === -1) return;
-        this.discarding = false;
-        offset = nl + 1;
-        continue;
-      }
-
-      if (nl === -1) {
-        const rest = buf.subarray(offset);
-        if (this.bufferedBytes + rest.length > this.maxBytes + 1) {
-          this.chunks = [];
-          this.bufferedBytes = 0;
-          this.discarding = true;
-          onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
-          return;
-        }
-        this.chunks.push(Buffer.from(rest));
-        this.bufferedBytes += rest.length;
-        return;
-      }
-
-      const part = buf.subarray(offset, nl);
-      const total = this.bufferedBytes + part.length;
-      if (total > this.maxBytes + 1) {
-        this.chunks = [];
-        this.bufferedBytes = 0;
-        onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
-        offset = nl + 1;
-        continue;
-      }
-
-      let lineBuf = this.chunks.length === 0
-        ? part
-        : Buffer.concat([...this.chunks, part], total);
-      this.chunks = [];
-      this.bufferedBytes = 0;
-
-      if (lineBuf.length > 0 && lineBuf[lineBuf.length - 1] === 0x0d) {
-        lineBuf = lineBuf.subarray(0, lineBuf.length - 1);
-      }
-      if (lineBuf.length > this.maxBytes) {
-        onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
-      } else if (lineBuf.length > 0) {
-        onLine(lineBuf.toString('utf8'));
-      }
-      offset = nl + 1;
-    }
-  }
-}
-
 /** Shared stdio NDJSON client managing one `clanker-core` sidecar process across chats. */
 class CoreSidecarClient {
   constructor(binPath, handshake, { sharedKey = null } = {}) {
+    this.transport = 'stdio';
     this.binPath = binPath;
     this.handshake = handshake;
     this.providers = new Set(handshake.providers || []);
@@ -612,6 +559,7 @@ function shutdownSharedCore() {
     client.shutdownNow();
   }
   sharedClients.clear();
+  shutdownSharedDaemons();
 }
 
 class RustStreamEngine extends EventEmitter {
@@ -644,6 +592,7 @@ class RustStreamEngine extends EventEmitter {
       coreBinaryPath = null,
       requireRustCore = false,
       isolatedSidecar = false,
+      acpAgents = null,
     } = options;
 
     this._rawOptions = options;
@@ -674,6 +623,12 @@ class RustStreamEngine extends EventEmitter {
     this.coreBinaryPath = coreBinaryPath;
     this.requireRustCore = Boolean(requireRustCore);
     this.isolatedSidecar = Boolean(isolatedSidecar);
+    this.acpAgents = acpAgents && typeof acpAgents === 'object' ? { ...acpAgents } : null;
+
+    this._daemonConfig = resolveDaemonConfig(options);
+    this._daemonFallbackToStdio = false;
+    this._pendingDaemonStart = null;
+    this._transport = null; // 'daemon' | 'stdio' | 'acp' | 'node' | null
 
     this.chatId = chatId || `rust-chat-${crypto.randomUUID()}`;
     this.chatEnv = chatId ? { CLANKER_CHAT_ID: chatId } : {};
@@ -688,7 +643,9 @@ class RustStreamEngine extends EventEmitter {
 
     this._client = null;
     this._nodeEngine = null;
-    this._activeBackend = null; // 'rust' | 'node' | null
+    this._acpClients = new Map(); // agent -> AcpClient
+    this._activeAcpClient = null;
+    this._activeBackend = null; // 'rust' | 'acp' | 'node' | null
     this._activeTurn = false;
     this._turnDispatched = false;
     this._activeAgent = null;
@@ -703,7 +660,11 @@ class RustStreamEngine extends EventEmitter {
     this._crashedFallbackToNode = false;
     this._disposed = false;
 
-    if (this.requireRustCore) {
+    if (this._daemonConfig.requireDaemon && !this._daemonConfig.enabled) {
+      throw new Error('clankerd endpoint not configured. Refusing silent fallback to stdio.');
+    }
+
+    if (this.requireRustCore && !this._daemonConfig.enabled) {
       // Eagerly resolve & verify handshake so missing/broken binaries fail immediately without silent Node fallback.
       this._ensureClient();
     }
@@ -768,8 +729,8 @@ class RustStreamEngine extends EventEmitter {
     return engine;
   }
 
-  _ensureClient() {
-    if (this._client && !this._client.dead) return this._client;
+  _ensureStdioClient() {
+    if (this._client && this._client.transport === 'stdio' && !this._client.dead) return this._client;
     const binPath = resolveCoreBinary({
       coreBinaryPath: this.coreBinaryPath,
       allowDevTarget: this.requireRustCore,
@@ -784,6 +745,7 @@ class RustStreamEngine extends EventEmitter {
       const client = getSharedCoreClient(binPath, { isolatedSidecar: this.isolatedSidecar });
       client.registerEngine(this.chatId, this);
       this._client = client;
+      this._transport = 'stdio';
       return client;
     } catch (error) {
       if (this.requireRustCore) {
@@ -791,6 +753,205 @@ class RustStreamEngine extends EventEmitter {
       }
       return null;
     }
+  }
+
+  /**
+   * Optional async pre-connection helper for `clankerd` mode with clean stdio fallback.
+   * Returns `{ transport: 'daemon' | 'stdio' | null, client, handshake, fallbackReason }`.
+   */
+  async connectDaemon() {
+    const cfg = this._daemonConfig;
+    const result = await connectWithFallback({
+      endpoint: cfg.enabled && !this._daemonFallbackToStdio ? cfg.endpoint : null,
+      token: cfg.token || '',
+      connectTimeoutMs: cfg.connectTimeoutMs,
+      authTimeoutMs: cfg.authTimeoutMs,
+      requireDaemon: cfg.requireDaemon,
+      isolated: this.isolatedSidecar,
+      ownsDaemon: cfg.ownsDaemon,
+      handshake: cfg.handshake,
+      killPidTree: cfg.killPidTree || killPidTree,
+      createStdioFallback: () => this._ensureStdioClient(),
+    });
+    if (result.client) {
+      result.client.registerEngine(this.chatId, this);
+      this._client = result.client;
+      this._transport = result.transport;
+      this._daemonFallbackToStdio = result.transport !== 'daemon';
+    }
+    if (result.fallbackReason && result.transport === 'stdio') {
+      this.emit('diagnostic', {
+        agent: 'clankerd',
+        text: `clankerd unavailable (${result.fallbackReason}); using stdio clanker-core fallback.`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return result;
+  }
+
+  _ensureClient() {
+    if (this._client && !this._client.dead) return this._client;
+    if (this._daemonConfig.enabled && !this._daemonFallbackToStdio) {
+      const daemonClient = getSharedDaemonClient({
+        endpoint: this._daemonConfig.endpoint,
+        token: this._daemonConfig.token || '',
+        connectTimeoutMs: this._daemonConfig.connectTimeoutMs,
+        authTimeoutMs: this._daemonConfig.authTimeoutMs,
+        ownsDaemon: this._daemonConfig.ownsDaemon,
+        handshake: this._daemonConfig.handshake,
+        killPidTree: this._daemonConfig.killPidTree || killPidTree,
+      }, { isolated: this.isolatedSidecar });
+      daemonClient.registerEngine(this.chatId, this);
+      this._client = daemonClient;
+      this._transport = 'daemon';
+      if (!daemonClient.isReady) {
+        daemonClient.connect().then(
+          () => {
+            if (this._client === daemonClient) {
+              this._pendingDaemonStart = null;
+            }
+          },
+          (error) => {
+            this._handleDaemonConnectFailure(daemonClient, error);
+          },
+        );
+      }
+      return daemonClient;
+    }
+    return this._ensureStdioClient();
+  }
+
+  _handleDaemonConnectFailure(daemonClient, error) {
+    if (this._disposed || this._client !== daemonClient) return;
+    const pending = this._pendingDaemonStart;
+    this._pendingDaemonStart = null;
+    this._client = null;
+    daemonClient.unregisterEngine(this.chatId, this);
+
+    const reason = error?.message || String(error);
+    if (this._daemonConfig.requireDaemon) {
+      this._activeTurn = false;
+      this._turnDispatched = false;
+      this._activeBackend = null;
+      this._transport = null;
+      const agent = pending?.command?.agent || this._activeAgent || 'claude';
+      this.emit('diagnostic', {
+        agent: 'clankerd',
+        text: `clankerd connection failed (${reason}); requireDaemon is enabled so stdio fallback is disabled.`,
+        timestamp: new Date().toISOString(),
+      });
+      if (pending) {
+        this.emit('event', { type: 'error', code: error?.code || 'DAEMON_CONNECT_ERROR', message: reason, agent });
+        this.emit('event', { type: 'turn_complete', interrupted: true, agent });
+      }
+      return;
+    }
+
+    this._daemonFallbackToStdio = true;
+    this.emit('diagnostic', {
+      agent: 'clankerd',
+      text: `clankerd unavailable (${reason}); falling back to stdio clanker-core.`,
+      timestamp: new Date().toISOString(),
+    });
+
+    if (!pending || !this._activeTurn) return;
+
+    let stdioClient = null;
+    try {
+      stdioClient = this._ensureStdioClient();
+    } catch (stdioError) {
+      if (this.requireRustCore) {
+        this._onSidecarCrash(`clankerd fallback failed (${stdioError.message})`);
+        return;
+      }
+      stdioClient = null;
+    }
+
+    if (stdioClient && stdioClient.providers.has(pending.command.agent)) {
+      this._transport = 'stdio';
+      stdioClient.sendCommand(this.chatId, pending.turnId, pending.command, { expectReply: true })?.catch(() => {});
+      return;
+    }
+
+    if (this.requireRustCore) {
+      this._onSidecarCrash(`clankerd unavailable (${reason}) and stdio clanker-core unavailable`);
+      return;
+    }
+
+    this._crashedFallbackToNode = true;
+    this._transport = 'node';
+    this._activeBackend = 'node';
+    const node = this._getNodeEngine();
+    node.start(pending.opts);
+  }
+
+  _getAcpClient(agent) {
+    let client = this._acpClients.get(agent);
+    if (client && !client._closed) {
+      client.cwd = this.cwd;
+      return client;
+    }
+    const spec = this.acpAgents?.[agent];
+    if (!spec) return null;
+    const cfg = typeof spec === 'function' ? spec({ agent, cwd: this.cwd, chatId: this.chatId }) : spec;
+    client = cfg instanceof AcpClient
+      ? cfg
+      : new AcpClient({
+          agent,
+          cwd: this.cwd,
+          spawnImpl: this.spawn,
+          ...cfg,
+        });
+    client.on('event', (event) => {
+      if (this._disposed) return;
+      if (event?.type === 'approval_required' && event.actionId) {
+        this._pendingApprovals.add(event.actionId);
+      } else if (event?.type === 'approval_cancelled' && event.actionId) {
+        this._pendingApprovals.delete(event.actionId);
+      } else if (event?.type === 'turn_complete') {
+        this._activeTurn = false;
+        this._turnDispatched = false;
+        this._pendingApprovals.clear();
+        if (this._activeAcpClient === client) this._activeAcpClient = null;
+      }
+      this.emit('event', event);
+    });
+    client.on('diagnostic', (diag) => {
+      if (!this._disposed) this.emit('diagnostic', diag);
+    });
+    this._acpClients.set(agent, client);
+    return client;
+  }
+
+  _startAcp(opts) {
+    const { agent, prompt = '', attachments = [], resume = null, attempt = 0, live = false } = opts;
+    if (this._activeBackend === 'rust' && this._activeTurn) this._cancelRust();
+    if (this._activeBackend === 'node') this._nodeEngine?.cancel();
+    if (this._activeAcpClient) this._activeAcpClient.cancel();
+
+    if (!attempt && !live) {
+      this.turnStartedAt = Date.now();
+      this.turnBases = quickRepoSnapshots(this.cwd);
+    }
+
+    const client = this._getAcpClient(agent);
+    this._pendingApprovals.clear();
+    this._pendingQuestions.clear();
+    this._activeBackend = 'acp';
+    this._transport = 'acp';
+    this._activeAcpClient = client;
+    this._activeTurn = true;
+    this._turnDispatched = true;
+    this._activeAgent = agent;
+
+    client.prompt(prompt, {
+      resume,
+      attachments,
+      cwd: this.cwd,
+    }).catch(() => {
+      // Errors already emitted as `error` + `turn_complete` by `AcpClient.prompt()`.
+    });
+    return null;
   }
 
   _shouldRouteToNode(opts) {
@@ -836,12 +997,20 @@ class RustStreamEngine extends EventEmitter {
       billing = null,
     } = opts;
 
+    if (this.acpAgents && this.acpAgents[agent]) {
+      return this._startAcp(opts);
+    }
+
     if (this._shouldRouteToNode(opts)) {
       if (this._activeBackend === 'rust' && this._activeTurn) {
         this._cancelRust();
       }
+      if (this._activeBackend === 'acp' && this._activeAcpClient) {
+        this._activeAcpClient.cancel();
+      }
       const node = this._getNodeEngine();
       this._activeBackend = 'node';
+      this._transport = 'node';
       this._activeTurn = !live;
       this._activeAgent = agent;
       const res = node.start(opts);
@@ -881,9 +1050,11 @@ class RustStreamEngine extends EventEmitter {
       return node.start(opts);
     }
 
-    // Cancel any previous Node turn if switching back from Node to Rust.
+    // Cancel any previous Node or ACP turn if switching back to Rust.
     if (this._activeBackend === 'node') {
       this._nodeEngine?.cancel();
+    } else if (this._activeBackend === 'acp' && this._activeAcpClient) {
+      this._activeAcpClient.cancel();
     }
 
     // Resolve CLI binary path (same `locateImpl` contract as Node StreamEngine).
@@ -969,13 +1140,17 @@ class RustStreamEngine extends EventEmitter {
     this._pendingQuestions.clear();
     this._hasIdleWarm = false;
     this._activeBackend = 'rust';
+    this._transport = client.transport || 'stdio';
     this._activeTurn = true;
     this._turnDispatched = true;
     this._activeAgent = agent;
     this._currentTurnId = turnId;
+    this._pendingDaemonStart = (client.transport === 'daemon' && !client.isReady)
+      ? { turnId, command, opts }
+      : null;
 
     client.sendCommand(this.chatId, turnId, command, { expectReply: true })?.catch(() => {
-      // Unexpected crash is handled centrally in `_onSidecarCrash`.
+      // Unexpected crash or pre-ready daemon fallback is handled centrally.
     });
     return null;
   }
@@ -983,6 +1158,11 @@ class RustStreamEngine extends EventEmitter {
   respondToApproval(actionId, approved, { always = false, optionId = null, outcome = null } = {}) {
     if (this._activeBackend === 'node' && this._nodeEngine) {
       return this._nodeEngine.respondToApproval(actionId, approved, { always });
+    }
+    if (this._activeBackend === 'acp' && this._activeAcpClient) {
+      if (!this._pendingApprovals.has(actionId)) return false;
+      this._pendingApprovals.delete(actionId);
+      return this._activeAcpClient.respondToApproval(actionId, approved, { always, optionId, outcome });
     }
     if (!this._pendingApprovals.has(actionId)) return false;
     this._pendingApprovals.delete(actionId);
@@ -1019,6 +1199,10 @@ class RustStreamEngine extends EventEmitter {
       const ok = this._nodeEngine.interrupt();
       if (ok) this._activeTurn = false;
       return ok;
+    }
+    if (this._activeBackend === 'acp' && this._activeAcpClient) {
+      if (!this._activeTurn) return false;
+      return this._activeAcpClient.cancel();
     }
     if (!this._activeTurn) return false;
     const agent = this._activeAgent;
@@ -1068,7 +1252,12 @@ class RustStreamEngine extends EventEmitter {
   }
 
   cancel() {
+    this._pendingDaemonStart = null;
     this._cancelRust();
+    if (this._activeAcpClient) {
+      this._activeAcpClient.cancel();
+      this._activeAcpClient = null;
+    }
     this._nodeEngine?.cancel();
     this._activeBackend = null;
   }
@@ -1081,6 +1270,9 @@ class RustStreamEngine extends EventEmitter {
     const pids = new Set();
     for (const pid of this._cachedPids) {
       if (isPidAlive(pid)) pids.add(pid);
+    }
+    for (const acp of this._acpClients.values()) {
+      if (acp.pid && isPidAlive(acp.pid)) pids.add(acp.pid);
     }
     for (const pid of this._nodeEngine?.activeChildPids?.() || []) {
       if (isPidAlive(pid)) pids.add(pid);
@@ -1125,6 +1317,7 @@ class RustStreamEngine extends EventEmitter {
     if (this._disposed) return;
     this._disposed = true;
     clearInterval(this.bridgeTimer);
+    this._pendingDaemonStart = null;
     this._activeTurn = false;
     this._turnDispatched = false;
     this._hasIdleWarm = false;
@@ -1132,6 +1325,11 @@ class RustStreamEngine extends EventEmitter {
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
     this._runningSubagents.clear();
+    for (const acp of this._acpClients.values()) {
+      acp.dispose();
+    }
+    this._acpClients.clear();
+    this._activeAcpClient = null;
     if (this._client) {
       const client = this._client;
       this._client = null;
@@ -1301,6 +1499,7 @@ function isRealStreamEngine(ctor) {
 module.exports = {
   RustStreamEngine,
   CoreSidecarClient,
+  ClankerdClient,
   NdjsonByteFramer,
   resolveCoreBinary,
   verifyCoreHandshake,
@@ -1308,4 +1507,6 @@ module.exports = {
   isRealStreamEngine,
   getSharedCoreClient,
   shutdownSharedCore,
+  shutdownSharedDaemons,
+  connectWithFallback,
 };
