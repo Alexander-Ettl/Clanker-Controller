@@ -91,7 +91,7 @@ test('adding an account opens the sign-in terminal with that account\'s environm
     onSwitch: async (kind) => { await cli.accountChanged('gemini'); if (kind === 'add') await cli.connect('gemini', { force: true }); } });
   setCurrent(accounts);
   cli = new CliAccounts({ store: { get: () => ({ enabled: ['gemini'], completed: true }), set: async () => {} }, profiles: { gemini: accounts }, languageServer: async () => null,
-    vscode: { window: { terminals, createTerminal(options) { const t = { options, show() {}, dispose() {} }; terminals.push(t); return t; } } },
+    vscode: { window: { terminals, createTerminal(options) { const t = { options, show() {}, sendText() {}, dispose() {} }; terminals.push(t); return t; } } },
     find: () => ({ path: '/bin/agy' }), reset() {}, spec: (agent, file) => terminalSpec(agent, file, 'linux'), broadcast: (m) => messages.push(m),
     run: async () => ({ ok: true, stdout: '' }) });
   await accounts.act({ op: 'add', label: 'Work' });

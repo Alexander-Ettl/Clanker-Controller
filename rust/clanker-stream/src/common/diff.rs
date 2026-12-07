@@ -118,6 +118,8 @@ pub fn relative_to_cwd(text: &str, cwd: &str) -> String {
     }
     let sep = if cwd.contains('\\') && !cwd.contains('/') {
         '\\'
+    } else if cwd.contains('/') && !cwd.contains('\\') {
+        '/'
     } else {
         std::path::MAIN_SEPARATOR
     };
