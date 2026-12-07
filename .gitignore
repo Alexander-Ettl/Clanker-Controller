@@ -43,6 +43,7 @@ site/public/datenschutz/
 # Local business planning contains private affiliations and development endpoints.
 /docs/plans/funding-and-business-model.html
 
-# Rust build artifacts (keep CARGO_TARGET_DIR outside synced folders, e.g. ~/dev/tools/cargo-target)
+# Rust build artifacts & staged sidecar binaries (keep CARGO_TARGET_DIR outside synced folders, e.g. ~/dev/tools/cargo-target)
 /rust/target/
 **/target/
+/ai-chat-panel/bin/

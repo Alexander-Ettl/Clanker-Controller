@@ -34,8 +34,44 @@ jobs:
       - run: npm run check
       - run: npm test
 
+  build-rust-core:
+    name: build-rust-core (${{ matrix.platform_key }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            platform_key: linux-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform_key: win32-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release-clanker-core-${{ matrix.target }}
+      - name: Build stripped static clanker-core (${{ matrix.target }})
+        run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
+      - name: Upload clanker-core binary (${{ matrix.platform_key }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-clanker-core-${{ matrix.platform_key }}
+          path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker-core*
+          retention-days: 1
+
   publish:
-    needs: check
+    needs: [check, build-rust-core]
     runs-on: ubuntu-latest
     permissions:
       contents: write # attach the .vsix files to the GitHub release
@@ -65,10 +101,28 @@ jobs:
             exit 1
           fi
 
+      - name: Download linux-x64 clanker-core
+        uses: actions/download-artifact@v4
+        with:
+          name: release-clanker-core-linux-x64
+          path: ${{ runner.temp }}/clanker-bin/linux-x64
+
+      - name: Download win32-x64 clanker-core
+        uses: actions/download-artifact@v4
+        with:
+          name: release-clanker-core-win32-x64
+          path: ${{ runner.temp }}/clanker-bin/win32-x64
+
+      - name: Generate and verify bin/manifest.json
+        run: node scripts/build-rust-core.mjs --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+
       - name: Build the packages
         run: |
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
           node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --store marketplace --only usage --stage "$RUNNER_TEMP/clanker-publish-marketplace"
+
+      - name: Smoke-test packaged ai-chat-panel VSIX
+        run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out" --require-platforms linux-x64,win32-x64
 
       - uses: actions/upload-artifact@v4
         with:

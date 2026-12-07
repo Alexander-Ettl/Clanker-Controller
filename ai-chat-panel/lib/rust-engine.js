@@ -140,9 +140,13 @@ function quickRepoSnapshots(cwd) {
 function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {}) {
   const binName = process.platform === 'win32' ? 'clanker-core.exe' : 'clanker-core';
 
-  // Explicit path override: check ONLY that path (never silently fall through to another binary).
-  if (coreBinaryPath && typeof coreBinaryPath === 'string') {
-    const resolved = path.resolve(coreBinaryPath);
+  // Explicit path override (`coreBinaryPath` or `CLANKER_CORE_BIN`): check ONLY that path
+  // (never silently fall through to a dev target or bundled binary).
+  const explicitOverride = (coreBinaryPath && typeof coreBinaryPath === 'string')
+    ? coreBinaryPath
+    : (process.env.CLANKER_CORE_BIN || null);
+  if (explicitOverride) {
+    const resolved = path.resolve(explicitOverride);
     try {
       return fs.statSync(resolved).isFile() ? resolved : null;
     } catch {
@@ -151,9 +155,6 @@ function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {
   }
 
   const candidates = [];
-  if (process.env.CLANKER_CORE_BIN) {
-    candidates.push(path.resolve(process.env.CLANKER_CORE_BIN));
-  }
 
   // Packaged VSIX binary location: ai-chat-panel/bin/<platform>-<arch>/clanker-core[.exe]
   candidates.push(path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, binName));
