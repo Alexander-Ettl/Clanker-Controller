@@ -91,3 +91,7 @@ Host Capabilities use a generic named RPC (`{ method, params }`).
 - **Reserved for v0.5 (not implemented in v0.4):** `fs/read_text_file`, `fs/write_text_file`, `terminal/create`, `terminal/output`, `terminal/wait_for_exit`, `terminal/kill`, `terminal/release`. Any call to an unimplemented capability in v0.4 returns `{ ok: false, error: { code: "METHOD_NOT_IMPLEMENTED", message: "..." } }`.
 
 See [ACP-MAPPING.md](./ACP-MAPPING.md) for the complete ACP v1 method/notification mapping and v0.5 gap list.
+
+## Daemon Transport (`clankerd`, v0.5 Slice 2)
+
+`clankerd` carries the same v1 envelope over an authenticated Unix domain socket (`0600`) or a Windows named pipe (current user and `SYSTEM` only) instead of stdio. The schema files above stay unchanged. The only addition is a transport handshake: the first frame on each connection must be a schema-valid `req` with `method: "clankerd/authenticate"` and `params: { "scheme": "bearer", "token": "…" }`. The daemon replies with a `res` carrying the same `id`. A wrong token, any other first frame, or a timeout gets `error.code: "UNAUTHENTICATED"` and the connection closes. Correlation ids starting with `clankerd:` are reserved for the daemon. See [`rust/clankerd/README.md`](../clankerd/README.md).
