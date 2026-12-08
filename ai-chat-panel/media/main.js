@@ -2752,7 +2752,7 @@
     if (el.hidden) return;
     el.querySelector('.history-card input, .history-folder-card input.title-edit, .project-gallery input')?.blur();
     el.hidden = true;
-    if (el === settingsModal.el) setSidebarPreview(false);
+    if (el === settingsModal.el) { setSidebarPreview(false); chatSettings.stopMicTest?.(); }
     if (el.id === 'historyModal') {
       closeFolderMenu();
       closeFolderCreator();
@@ -20091,6 +20091,8 @@
       case 'mediaVolume': applyMediaVolume(message.volume, { persist: false }); break;
       case 'resets': chatSettings.resets(message); break;
       case 'micDevices': chatSettings.micDevices(message.devices, message.automatic); break;
+      case 'micTestState': chatSettings.micTestState?.(message); break;
+      case 'micTestChunk': chatSettings.micTestChunk?.(message); break;
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
       case 'openSharedSkill':
         if (settingsModal.el.hidden) openModal(settingsModal);

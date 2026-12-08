@@ -35,6 +35,26 @@ try {
   });
   await page.addInitScript(() => {
     window.sent = [];
+    window.audioPlayStarts = 0;
+    window.audioPlayStops = 0;
+    window.AudioContext = class FakeAudioContext {
+      constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+      resume() { this.state = 'running'; return Promise.resolve(); }
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      createBuffer(_ch, len, sr) {
+        const data = new Float32Array(len);
+        return { duration: len / sr, getChannelData: () => data };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          onended: null,
+          connect() {},
+          start() { window.audioPlayStarts++; },
+          stop() { window.audioPlayStops++; },
+        };
+      }
+    };
     window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); }, getState: () => ({}), setState() {} });
   });
   await page.goto(origin);
@@ -58,7 +78,47 @@ try {
   const root = page.locator('[data-role="micSelect"]');
   const trigger = root.locator('.cs-dd-trigger');
   const options = root.locator('.cs-dd-option');
+  const testBtn = page.locator('[data-role="micTestBtn"]');
+  const testPanel = page.locator('[data-role="micTestPanel"]');
+  const testStatus = page.locator('[data-role="micTestStatus"]');
   assert.equal(await trigger.innerText(), 'Automatic (Microphone (Yeti Stereo))', 'Automatic names the microphone Windows picked');
+  assert.equal(await testBtn.innerText(), 'Test mic');
+  assert.equal(await testPanel.isVisible(), false, 'mic test panel stays hidden when idle');
+
+  // Test mic loopback flow: click -> starting -> running -> live PCM chunks -> switch mic restarts -> stop.
+  await testBtn.click();
+  assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'startMicTest')), [{ type: 'startMicTest', device: '' }]);
+  assert.equal(await testBtn.innerText(), 'Starting…');
+  await send({ type: 'micTestState', state: 'running', device: 'Microphone (Yeti Stereo)' });
+  assert.equal(await testBtn.innerText(), 'Stop test');
+  assert.equal(await testBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await testPanel.isVisible(), true);
+  assert.match(await testStatus.innerText(), /Listening on Microphone \(Yeti Stereo\)/);
+  const samplePcm = Buffer.alloc(1280, 0x20).toString('base64');
+  await send({ type: 'micTestChunk', pcm: samplePcm, level: 0.64, sampleRate: 16000 });
+  assert.equal(await page.evaluate(() => window.audioPlayStarts), 1, 'PCM loopback chunk scheduled on Web Audio');
+  // Tightly cropped screenshot of the Recording card while live testing.
+  const recordingCard = page.locator('.cs-mic-row').locator('xpath=ancestor::section[1]');
+  await recordingCard.screenshot({ path: path.join(shotDir, 'mic-test-active-dark.png'), animations: 'disabled' });
+  // Switching microphones while testing restarts the test on the newly selected mic.
+  await trigger.click();
+  await options.nth(2).click();
+  assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'startMicTest').at(-1)), { type: 'startMicTest', device: 'Headset (WH-1000XM5 Hands-Free)' });
+  await send({ type: 'micTestState', state: 'running', device: 'Headset (WH-1000XM5 Hands-Free)' });
+  await testBtn.click();
+  assert.equal(await testBtn.innerText(), 'Test mic');
+  assert.equal(await testPanel.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'stopMicTest')), true);
+  // Error state shows clearly without a live meter bar.
+  await send({ type: 'micTestState', state: 'error', error: 'Could not open microphone: device busy' });
+  assert.equal(await testPanel.isVisible(), true);
+  assert.equal(await page.locator('[data-role="micTestMeterTrack"]').isVisible(), false);
+  assert.match(await testStatus.innerText(), /device busy/);
+  await send({ type: 'micTestState', state: 'idle', reason: 'stopped' });
+
+  // Reset to Automatic and continue dropdown keyboard/disconnect assertions.
+  await trigger.click();
+  await options.nth(0).click();
   await trigger.click();
   assert.deepEqual(await options.allInnerTexts(), ['Automatic (Microphone (Yeti Stereo))', 'Microphone (Yeti Stereo)', 'Headset (WH-1000XM5 Hands-Free)']);
   assert.equal(await root.locator('.cs-dd-menu').isVisible(), true);
@@ -66,7 +126,7 @@ try {
   await options.nth(1).click();
   assert.equal(await root.locator('.cs-dd-menu').isVisible(), false);
   assert.equal(await trigger.innerText(), 'Microphone (Yeti Stereo)');
-  assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'setVoiceMic')), [{ type: 'setVoiceMic', device: 'Microphone (Yeti Stereo)' }]);
+  assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'setVoiceMic').at(-1)), { type: 'setVoiceMic', device: 'Microphone (Yeti Stereo)' });
   await trigger.focus();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
@@ -81,6 +141,7 @@ try {
   await send({ type: 'micDevices', devices: [] });
   await send({ type: 'voice', voice });
   assert.match(await page.locator('[data-role="micDesc"]').innerText(), /No microphone found/);
+  assert.equal(await testBtn.isDisabled(), true, 'Test mic disables when no microphone is available');
   assert.deepEqual(errors, []);
   console.log('mic select ok');
 } finally { await browser.close(); }

@@ -1026,9 +1026,16 @@
         <section class="cs-card">
           <div class="cs-row cs-row-wrap cs-mic-row">
             <div class="cs-info"><span class="cs-title">Microphone</span><span class="cs-desc" data-role="micDesc">Used for dictation. A change applies to the next recording.</span></div>
-            <div class="cs-dd" data-role="micSelect">
-              <button class="cs-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Microphone"><span class="cs-dd-value"></span>${ICON.chevron}</button>
-              <div class="cs-dd-menu" role="listbox" aria-label="Microphone" hidden></div>
+            <div class="cs-mic-controls">
+              <div class="cs-dd" data-role="micSelect">
+                <button class="cs-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Microphone"><span class="cs-dd-value"></span>${ICON.chevron}</button>
+                <div class="cs-dd-menu" role="listbox" aria-label="Microphone" hidden></div>
+              </div>
+              <button class="cs-btn is-small cs-mic-test-btn" data-role="micTestBtn" type="button" aria-pressed="false">Test mic</button>
+            </div>
+            <div class="cs-mic-test-panel" data-role="micTestPanel" hidden>
+              <div class="cs-mic-meter" data-role="micTestMeterTrack" aria-hidden="true"><i class="cs-mic-meter-fill" data-role="micTestMeter"></i></div>
+              <span class="cs-mic-test-status" data-role="micTestStatus" role="status"></span>
             </div>
           </div>
           <div class="cs-row">
@@ -2091,6 +2098,7 @@
       if (target === 'usageHistory') vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
       if (target === 'skills') vscode.postMessage({ type: 'requestSkills' });
       if (target === 'knowledge') vscode.postMessage({ type: 'requestKnowledge' });
+      if (target !== 'voice') stopMicTest();
       if (target === 'voice') { // devices come and go and an AI may have edited the dictionary, so look each time the tab opens
         vscode.postMessage({ type: 'requestMicDevices' });
         vscode.postMessage({ type: 'requestVoiceDictionary' });
@@ -3889,6 +3897,167 @@
     const micRoot = $('micSelect');
     const micTrigger = micRoot.querySelector('.cs-dd-trigger');
     const micMenu = micRoot.querySelector('.cs-dd-menu');
+    const micTestBtn = $('micTestBtn');
+    const micTestPanel = $('micTestPanel');
+    const micTestMeterTrack = $('micTestMeterTrack');
+    const micTestMeter = $('micTestMeter');
+    const micTestStatus = $('micTestStatus');
+    let micTestMode = 'idle'; // 'idle' | 'starting' | 'running' | 'error'
+    let micTestDevice = '';
+    let micTestError = '';
+    let micTestNotice = '';
+    let micTestLevel = 0;
+    let micTestAudio = null;
+    let micTestGain = null;
+    let micTestNextAt = 0;
+    const micTestSources = new Set();
+
+    function currentMicTestGain() {
+      const n = Number(mediaVolInput ? mediaVolInput.value : (window.CLANKER_VOLUME ?? 100));
+      return Number.isFinite(n) ? Math.min(1, Math.max(0, n / 100)) : 1;
+    }
+    function syncMicTestGain(vol) {
+      if (!micTestGain) return;
+      const n = Number(vol);
+      micTestGain.gain.value = Number.isFinite(n) ? Math.min(1, Math.max(0, n / 100)) : 1;
+      if (micTestMode === 'running') renderMicTest();
+    }
+    mediaVolInput?.addEventListener('input', () => syncMicTestGain(mediaVolInput.value));
+    window.addEventListener('clanker-volume-changed', (ev) => syncMicTestGain(ev.detail?.volume));
+    function ensureMicTestAudio() {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        if (!micTestAudio) {
+          micTestAudio = new Ctx();
+          micTestGain = micTestAudio.createGain();
+          micTestGain.gain.value = currentMicTestGain();
+          micTestGain.connect(micTestAudio.destination);
+        }
+        if (micTestAudio.state === 'suspended') void micTestAudio.resume();
+        return micTestAudio;
+      } catch { return null; }
+    }
+    function silenceMicTestPlayback() {
+      for (const src of micTestSources) {
+        try { src.stop(); } catch {}
+      }
+      micTestSources.clear();
+      micTestNextAt = 0;
+      micTestLevel = 0;
+      if (micTestMeter) {
+        micTestMeter.style.transform = 'scaleX(0)';
+        micTestMeter.classList.remove('is-peak');
+      }
+    }
+    function renderMicTest() {
+      const noMics = Array.isArray(micList) && !micList.length;
+      const running = micTestMode === 'running';
+      const starting = micTestMode === 'starting';
+      micTestBtn.disabled = starting || (noMics && !running);
+      micTestBtn.classList.toggle('is-testing', running);
+      micTestBtn.setAttribute('aria-pressed', String(running || starting));
+      micTestBtn.innerHTML = running
+        ? '<span class="cs-mic-live-dot" aria-hidden="true"></span>Stop test'
+        : starting ? 'Starting…' : 'Test mic';
+      const muted = currentMicTestGain() <= 0;
+      const showPanel = running || (micTestMode === 'error' && Boolean(micTestError)) || Boolean(micTestNotice);
+      micTestPanel.hidden = !showPanel;
+      micTestMeterTrack.hidden = !running;
+      micTestStatus.classList.toggle('is-error', micTestMode === 'error');
+      if (running) {
+        const label = micTestDevice && micTestDevice !== 'default' ? micTestDevice : (micAuto || 'default microphone');
+        micTestStatus.textContent = muted
+          ? `Listening on ${label} — Clanker volume is muted (0%).`
+          : `Listening on ${label} — speak to hear yourself.`;
+      } else if (micTestMode === 'error') {
+        micTestStatus.textContent = micTestError;
+      } else {
+        micTestStatus.textContent = micTestNotice;
+      }
+    }
+    function startMicTest(device = voiceState?.micDevice || '') {
+      ensureMicTestAudio();
+      silenceMicTestPlayback();
+      micTestMode = 'starting';
+      micTestError = '';
+      micTestNotice = '';
+      renderMicTest();
+      vscode.postMessage({ type: 'startMicTest', device });
+    }
+    function stopMicTest({ notify = true } = {}) {
+      const wasActive = micTestMode === 'running' || micTestMode === 'starting';
+      silenceMicTestPlayback();
+      micTestMode = 'idle';
+      micTestDevice = '';
+      micTestError = '';
+      micTestNotice = '';
+      renderMicTest();
+      if (notify && wasActive) vscode.postMessage({ type: 'stopMicTest' });
+    }
+    function micTestState(message) {
+      if (!message) return;
+      if (message.state === 'starting') {
+        micTestMode = 'starting';
+        micTestError = '';
+        micTestNotice = '';
+      } else if (message.state === 'running') {
+        micTestMode = 'running';
+        micTestDevice = String(message.device || '');
+        micTestError = '';
+        micTestNotice = '';
+      } else if (message.state === 'error') {
+        silenceMicTestPlayback();
+        micTestMode = 'error';
+        micTestDevice = '';
+        micTestError = String(message.error || 'Microphone test failed.');
+        micTestNotice = '';
+      } else {
+        silenceMicTestPlayback();
+        micTestMode = 'idle';
+        micTestDevice = '';
+        micTestError = '';
+        micTestNotice = message.reason === 'timeout' ? 'Microphone test stopped after 60 s.' : '';
+      }
+      renderMicTest();
+    }
+    function micTestChunk(message) {
+      if (micTestMode !== 'running' || !message) return;
+      const rawLevel = Math.max(0, Math.min(1, Number(message.level) || 0));
+      micTestLevel = rawLevel > micTestLevel ? rawLevel : micTestLevel * 0.65 + rawLevel * 0.35;
+      if (micTestMeter) {
+        micTestMeter.style.transform = `scaleX(${micTestLevel.toFixed(3)})`;
+        micTestMeter.classList.toggle('is-peak', micTestLevel >= 0.82);
+      }
+      if (!message.pcm) return;
+      const ctx = ensureMicTestAudio();
+      if (!ctx || !micTestGain) return;
+      try {
+        const bin = atob(message.pcm);
+        const samples = Math.floor(bin.length / 2);
+        if (!samples) return;
+        const bytes = new Uint8Array(samples * 2);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+        const view = new DataView(bytes.buffer);
+        const sr = Number(message.sampleRate) > 0 ? Number(message.sampleRate) : 16000;
+        const buf = ctx.createBuffer(1, samples, sr);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < samples; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+        const now = ctx.currentTime;
+        if (micTestNextAt < now + 0.015 || micTestNextAt > now + 0.35) micTestNextAt = now + 0.055;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(micTestGain);
+        micTestSources.add(src);
+        src.onended = () => micTestSources.delete(src);
+        src.start(micTestNextAt);
+        micTestNextAt += buf.duration;
+      } catch { /* audio playback unavailable */ }
+    }
+    micTestBtn.addEventListener('click', () => {
+      if (micTestMode === 'running' || micTestMode === 'starting') stopMicTest();
+      else startMicTest();
+    });
     function renderMics() {
       const chosen = voiceState?.micDevice || '';
       const missing = micList && chosen && !micList.includes(chosen);
@@ -3909,6 +4078,7 @@
       $('micDesc').textContent = micList && !micList.length ? 'No microphone found. Plug one in and reopen this tab.'
         : missing ? 'This microphone is not connected, so dictation uses the first one available.'
           : 'Used for dictation. A change applies to the next recording.';
+      renderMicTest();
     }
     function setMicOpen(open) {
       micRoot.classList.toggle('is-open', open);
@@ -3917,11 +4087,13 @@
       if (open) (micMenu.querySelector('.is-selected') || micMenu.firstElementChild)?.focus();
     }
     function pickMic(value) {
+      const wasTesting = micTestMode === 'running' || micTestMode === 'starting';
       voiceState = { ...voiceState, micDevice: value };
       renderMics();
       setMicOpen(false);
       micTrigger.focus();
       vscode.postMessage({ type: 'setVoiceMic', device: value });
+      if (wasTesting) startMicTest(value);
     }
     micTrigger.addEventListener('click', () => setMicOpen(micMenu.hidden));
     micTrigger.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setMicOpen(true); } });
@@ -6355,7 +6527,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

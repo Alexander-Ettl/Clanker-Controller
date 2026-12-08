@@ -288,3 +288,49 @@ test('stop() escalates to SIGKILL when ffmpeg is stuck waiting for samples and i
   assert.deepEqual(killed, ['SIGTERM', 'SIGKILL']);
   fs.rmSync(capture.dir, { recursive: true, force: true });
 });
+
+test('startMonitor() streams 40 ms s16le PCM frames without writing WAV files and stops cleanly on dictation start', async () => {
+  const { VoiceCapture, MONITOR_CHUNK_BYTES, MONITOR_SAMPLE_RATE } = require('../lib/voice-capture.js');
+  const { EventEmitter } = require('node:events');
+  const spawned = [];
+  const spawnImpl = (cmd, args) => {
+    const proc = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stdin = { write() {}, end() { if (proc.exitCode === null) setTimeout(() => { proc.exitCode = 0; proc.emit('exit', 0); proc.emit('close', 0); }, 5); }, on() {} };
+    proc.exitCode = null; proc.signalCode = null;
+    proc.kill = () => { if (proc.exitCode === null) { proc.exitCode = 1; proc.emit('close', 1); } };
+    spawned.push({ cmd, args });
+    if (cmd === 'pactl') {
+      const out = args[0] === 'get-default-source' ? 'alsa_input.yeti\n' : JSON.stringify([{ name: 'alsa_input.yeti', description: 'Yeti Stereo' }]);
+      setTimeout(() => { proc.stdout.emit('data', Buffer.from(out)); proc.emit('close', 0); }, 1);
+      return proc;
+    }
+    const wavArg = args.find((a) => typeof a === 'string' && a.endsWith('.wav'));
+    if (wavArg) fs.writeFileSync(wavArg.replace('%03d', '000'), Buffer.alloc(2000));
+    const tone = Buffer.alloc(MONITOR_CHUNK_BYTES * 2);
+    for (let i = 0; i < tone.length / 2; i++) tone.writeInt16LE(Math.round(Math.sin(i / 4) * 14000), i * 2);
+    setTimeout(() => proc.stdout.emit('data', tone), 10);
+    return proc;
+  };
+  const capture = new VoiceCapture({ platform: 'linux', config: {}, spawnImpl });
+  const chunks = [];
+  const opened = await capture.startMonitor({ device: '', onChunk: (chunk) => chunks.push(chunk) });
+  assert.equal(opened, 'Yeti Stereo');
+  assert.equal(capture.isMonitoring(), true);
+  assert.equal(capture.isRecording(), false);
+  const monitorArgs = spawned.find((call) => call.cmd === 'ffmpeg').args;
+  assert.equal(monitorArgs.some((arg) => String(arg).endsWith('.wav')), false, 'monitor does not write WAV files');
+  assert.equal(chunks.length >= 2, true);
+  assert.equal(chunks[0].pcm.length, MONITOR_CHUNK_BYTES);
+  assert.equal(chunks[0].sampleRate, MONITOR_SAMPLE_RATE);
+
+  // Starting real dictation automatically stops the active monitor first.
+  assert.equal(await capture.start(), 'Yeti Stereo');
+  assert.equal(capture.isMonitoring(), false);
+  assert.equal(capture.isRecording(), true);
+  // Attempting to monitor during dictation rejects cleanly.
+  await assert.rejects(() => capture.startMonitor(), /Stop dictation before testing/);
+  await capture.stop();
+  fs.rmSync(capture.dir, { recursive: true, force: true });
+});

@@ -958,16 +958,33 @@ body.vscode-light .cs-providers {
 .cs-hotkey-steps summary svg { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform 0.2s var(--eo-ease); }
 .cs-hotkey-steps[open] summary svg { transform: none; }
 .cs-hotkey-steps p { margin: 6px 0 0 17px; overflow-wrap: anywhere; }
-.cs-mic-row .cs-dd { flex: 0 1 240px; margin-left: auto; }
+.cs-mic-controls { display: flex; align-items: center; gap: 8px; flex: 1 1 260px; min-width: 0; max-width: 100%; }
+.cs-mic-row .cs-dd { flex: 1 1 180px; min-width: 0; }
+.cs-mic-test-btn { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.cs-mic-test-btn.is-testing { border-color: color-mix(in srgb, var(--accent) 48%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-primary); }
+.cs-mic-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: cs-mic-pulse 1.2s ease-in-out infinite; }
+@keyframes cs-mic-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
+.cs-mic-test-panel { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; min-width: 0; }
+.cs-mic-test-panel[hidden] { display: none; }
+.cs-mic-meter { height: 5px; width: 100%; border-radius: var(--pill); background: rgb(var(--ink) / 0.11); overflow: hidden; }
+.cs-mic-meter[hidden] { display: none; }
+.cs-mic-meter-fill { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--accent); transform: scaleX(0); transform-origin: left center; transition: transform 45ms linear, background-color 120ms ease; will-change: transform; }
+.cs-mic-meter-fill.is-peak { background: var(--fg-mint, #34d399); }
+.cs-mic-test-status { font: 400 11.5px/1.35 var(--font-text); color: var(--text-secondary); overflow-wrap: anywhere; }
+.cs-mic-test-status.is-error { color: var(--fg-red-soft); }
 /* Typing: the model's download state sits under its description, and selects keep a readable width. */
 .cs-typing-model { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .cs-typing-model[hidden] { display: none; }
 .cs-typing .cs-select { margin-left: auto; flex: 0 1 220px; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
-@media (prefers-reduced-motion: reduce) { .cs-hotkey-steps summary svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .cs-hotkey-steps summary svg, .cs-mic-meter-fill { transition: none; }
+  .cs-mic-live-dot { animation: none; }
+}
 .mode-pill:disabled { opacity: 0.42; cursor: not-allowed; }
 @media (max-width: 380px) {
   .cs-conflict-row { flex-wrap: wrap; }
   .cs-conflict-src { margin-left: 17px; }
+  .cs-mic-controls { width: 100%; }
 }
 .cs-field { flex: 1; min-width: 0; height: 30px; padding: 0 12px; border: 1px solid rgb(var(--ink) / 0.16); border-radius: var(--pill); background: rgb(0 0 0 / calc(0.2 * var(--well-k))); color: var(--text-primary); font: 500 12px var(--font-text); }
 .cs-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

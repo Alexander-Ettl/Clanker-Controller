@@ -2905,6 +2905,7 @@ class ChatWindowHost {
     this.typingRequest?.abort();
     this.cancelBlenderRender?.();
     this.atlas?.close();
+    void this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ view: this.settingsPane?.view, reason: 'closed' });
     this.panelDisposed = true;
     this.closeSvgPreviews();
     const previewCleanup = this.previewDir && Promise.allSettled(this.previewCopies.values()).then(() => this.previewDir)
@@ -6503,6 +6504,7 @@ class ChatWindowHost {
     const cue = vscode.workspace.getConfiguration('aiChatPanel').get('voiceSounds', true); // the window plays a short tone when recording starts and when it ends
     if (capture.starting) return; // double click while ffmpeg is still opening the device
     if (!capture.isRecording()) {
+      await this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ reason: 'dictation' });
       this.postMic({ state: 'starting' });
       // Live levels go to the window that owns the recording only (ChatWindowManager.broadcastMicVolume).
       const manager = this.deps.chatWindowManager;
@@ -9036,6 +9038,8 @@ class LauncherViewProvider {
         break;
       }
       case 'requestMicDevices': void Promise.resolve(this.deps.listMicDevices?.()).then((found) => this.view?.webview.postMessage({ type: 'micDevices', devices: [...new Set(found?.devices || [])], automatic: found?.automatic || '' })); break;
+      case 'startMicTest': void this.deps.startMicTest?.(this.view, { device: typeof message.device === 'string' ? message.device : undefined }); break;
+      case 'stopMicTest': void this.deps.stopMicTest?.({ view: this.view, reason: 'stopped' }); break;
       case 'saveGroqKey': void this.deps.groqAccount.save(message.key).then((result) => this.view?.webview.postMessage({ type: 'groqResult', action: 'save', ...result })); break;
       case 'clearGroqKey': void this.deps.groqAccount.clear(); break;
       case 'checkGroqUsage':
@@ -10869,6 +10873,56 @@ function activate(context) {
     onExpire: (id) => void view?.webview.postMessage({ type: 'hotkeyProbeEnded', id, expired: true }),
   });
   const stopHotkeyProbe = () => hotkeyDispatcher.stopProbe();
+  // Live microphone loopback test for Settings > Voice: streams 16 kHz mono PCM chunks to the active Settings webview.
+  const MIC_TEST_MAX_MS = 60_000;
+  let micTestSession = null;
+  let micTestSeq = 0;
+  const stopMicTest = async ({ view = null, reason = 'stopped' } = {}) => {
+    const active = micTestSession;
+    if (view && active && active.view !== view) return;
+    micTestSeq++;
+    micTestSession = null;
+    if (active?.timer) clearTimeout(active.timer);
+    await voiceCapture.stopMonitor().catch(() => {});
+    const targetView = active?.view || view;
+    if (targetView) void targetView.webview.postMessage({ type: 'micTestState', state: 'idle', reason });
+  };
+  const startMicTest = async (view, { device } = {}) => {
+    if (!view) return;
+    if (voiceCapture.isRecording()) {
+      void view.webview.postMessage({ type: 'micTestState', state: 'error', error: 'Stop dictation before testing the microphone.' });
+      return;
+    }
+    if (micTestSession) await stopMicTest({ reason: 'restarted' });
+    const seq = ++micTestSeq;
+    const session = { seq, view, timer: null };
+    micTestSession = session;
+    void view.webview.postMessage({ type: 'micTestState', state: 'starting' });
+    try {
+      const activeDevice = await voiceCapture.startMonitor({
+        device,
+        onChunk: ({ pcm, level, sampleRate }) => {
+          if (micTestSession?.seq !== seq) return;
+          void view.webview.postMessage({ type: 'micTestChunk', pcm: pcm.toString('base64'), level, sampleRate });
+        },
+        onError: (error) => {
+          if (micTestSession?.seq !== seq) return;
+          micTestSession = null;
+          if (session.timer) clearTimeout(session.timer);
+          void view.webview.postMessage({ type: 'micTestState', state: 'error', error: error?.message || 'Microphone test stopped unexpectedly.' });
+        },
+      });
+      if (micTestSession?.seq !== seq || !activeDevice) return;
+      session.timer = setTimeout(() => { void stopMicTest({ view, reason: 'timeout' }); }, MIC_TEST_MAX_MS);
+      session.timer.unref?.();
+      void view.webview.postMessage({ type: 'micTestState', state: 'running', device: activeDevice });
+    } catch (error) {
+      if (micTestSession?.seq !== seq) return;
+      micTestSession = null;
+      void view.webview.postMessage({ type: 'micTestState', state: 'error', error: error?.message || 'Could not start microphone test.' });
+    }
+  };
+  context.subscriptions.push({ dispose: () => { void stopMicTest({ reason: 'disposed' }); } });
   const setupLinuxPortal = ({ preferredHotkey = '', configure = false } = {}) => {
     linuxPortal.start({ preferredHotkey: preferredHotkey || voiceConfig().get('voiceHotkey', ''), configure });
     broadcastVoice();
@@ -11031,7 +11085,7 @@ function activate(context) {
     },
   });
   const launcherDeps = {
-    settingsFile, groqAccount, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), routing, cloudWarmup,
+    settingsFile, groqAccount, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(),
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,

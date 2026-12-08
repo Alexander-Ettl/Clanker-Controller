@@ -208,6 +208,9 @@ function createMicMeter() {
 }
 
 const VOLUME_INTERVAL_MS = 16;
+// Live mic-test loopback streams 40 ms frames of 16 kHz mono s16le PCM (~32 KB/s) to the webview's Web Audio player.
+const MONITOR_SAMPLE_RATE = 16000;
+const MONITOR_CHUNK_BYTES = 1280;
 // With no device list (pactl missing) ffmpeg's own default input is still worth a try.
 const SYSTEM_DEFAULT = 'default';
 
@@ -243,6 +246,11 @@ class VoiceCapture {
     this.dir = null; // folder of the current recording
     this.ownsDir = false; // true when start() made a temp folder itself, so dispose() may delete it
     this.starting = null;
+    this.monitorProcess = null;
+    this.monitorStarting = null;
+    this.monitorDevice = null;
+    this.monitorStopping = false;
+    this.monitorGen = 0;
     this.devices = null;
     this.device = null;
     this.resolving = null; // the device probe in flight, if any
@@ -255,6 +263,10 @@ class VoiceCapture {
 
   isRecording() {
     return this.process !== null || this.starting !== null;
+  }
+
+  isMonitoring() {
+    return this.monitorProcess !== null || this.monitorStarting !== null;
   }
 
   ffmpeg() { return this.config.ffmpegPath || 'ffmpeg'; }
@@ -356,6 +368,7 @@ class VoiceCapture {
   start({ pauseMedia = false, dir = null } = {}) {
     if (this.isRecording()) return this.starting || Promise.resolve(this.device);
     this.starting = (async () => {
+      if (this.isMonitoring()) await this.stopMonitor();
       // Booting the pause helper takes as long as opening the device, so the two run side by side.
       const paused = pauseMedia ? this.media.pause() : null;
       const device = await this.doStart(dir);
@@ -502,7 +515,168 @@ class VoiceCapture {
     });
   }
 
+  /** Spawns ffmpeg in live PCM-only mode (no disk writes) for Settings > Voice mic loopback testing. */
+  async spawnMonitor(device, { onChunk, onError } = {}) {
+    let stderr = '';
+    const proc = this.spawn(
+      this.ffmpeg(),
+      ['-loglevel', 'error', ...this.inputArgs(device), '-f', 's16le', '-ar', String(MONITOR_SAMPLE_RATE), '-ac', '1', '-flush_packets', '1', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+    );
+    this.monitorProcess = proc;
+    this.monitorStopping = false;
+    proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000); });
+    let pending = Buffer.alloc(0);
+    let onFirstAudio = null;
+    let started = false;
+    const meter = createMicMeter();
+    proc.stdout?.on('data', (chunk) => {
+      if (!chunk || !chunk.length) return;
+      onFirstAudio?.();
+      if (this.monitorProcess !== proc || this.monitorStopping || !onChunk) return;
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      while (pending.length >= MONITOR_CHUNK_BYTES) {
+        const frame = pending.subarray(0, MONITOR_CHUNK_BYTES);
+        pending = pending.subarray(MONITOR_CHUNK_BYTES);
+        const levels = meter(frame);
+        onChunk({ pcm: frame, level: levels.displayLevel, rms: levels.rms, peak: levels.peak, sampleRate: MONITOR_SAMPLE_RATE });
+      }
+    });
+    proc.stdin?.on('error', () => {});
+
+    const failure = (reason) => new AudioCaptureError(`Could not open microphone "${device}": ${reason}`, { device, devices: this.devices || [], stderr: stderr.trim() });
+    const killHung = () => {
+      try { if (proc.exitCode === null && proc.signalCode === null) proc.kill(); } catch {}
+      const hard = setTimeout(() => {
+        try { if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL'); } catch {}
+      }, Math.min(500, this.killGraceMs));
+      hard.unref?.();
+    };
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        onFirstAudio = null;
+        clearTimeout(timer);
+        fn(arg);
+      };
+      const timer = setTimeout(() => {
+        killHung();
+        done(reject, failure(`no audio received within ${this.startupTimeoutMs}ms`));
+      }, this.startupTimeoutMs);
+      onFirstAudio = () => { started = true; done(resolve); };
+      proc.once('error', (error) => {
+        if (this.monitorProcess === proc) {
+          this.monitorProcess = null;
+          this.monitorDevice = null;
+          if (started && !this.monitorStopping) onError?.(failure(error.message));
+        }
+        done(reject, failure(error.message));
+      });
+      proc.once('exit', (code) => {
+        const wasCurrent = this.monitorProcess === proc;
+        if (wasCurrent) {
+          this.monitorProcess = null;
+          this.monitorDevice = null;
+        }
+        const reason = stderr.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}`;
+        if (started && wasCurrent && !this.monitorStopping && code !== 0) onError?.(failure(reason));
+        done(reject, failure(reason));
+      });
+    }).catch((error) => {
+      if (this.monitorProcess === proc) { this.monitorProcess = null; this.monitorDevice = null; }
+      throw error;
+    });
+  }
+
+  /** Starts a live PCM monitor stream (no files written) on the chosen or resolved microphone. */
+  async startMonitor({ device, onChunk, onError } = {}) {
+    if (this.isRecording()) {
+      throw new AudioCaptureError('Stop dictation before testing the microphone.', { device: this.device || '', devices: this.devices || [] });
+    }
+    if (this.isMonitoring()) await this.stopMonitor();
+    const gen = ++this.monitorGen;
+    const run = (async () => {
+      let target;
+      if (typeof device === 'string') {
+        const { devices, automatic } = await this.probe();
+        this.devices = devices;
+        target = device && devices.includes(device) ? device : automatic;
+      } else {
+        target = await this.resolveDevice(true);
+      }
+      if (gen !== this.monitorGen) return null;
+      if (!target) {
+        throw new AudioCaptureError('No microphone found on this workstation.', { devices: this.devices || [] });
+      }
+      try {
+        await this.spawnMonitor(target, { onChunk, onError });
+        if (gen !== this.monitorGen) { await this.stopMonitor(); return null; }
+        this.monitorDevice = target;
+        return target;
+      } catch (error) {
+        if (gen !== this.monitorGen) return null;
+        if (this.platform === 'linux' && target !== SYSTEM_DEFAULT) {
+          try {
+            await this.spawnMonitor(SYSTEM_DEFAULT, { onChunk, onError });
+            if (gen !== this.monitorGen) { await this.stopMonitor(); return null; }
+            this.monitorDevice = SYSTEM_DEFAULT;
+            return SYSTEM_DEFAULT;
+          } catch { /* report the original failure */ }
+        }
+        throw error;
+      }
+    })();
+    this.monitorStarting = run;
+    try { return await run; }
+    finally { if (this.monitorStarting === run) this.monitorStarting = null; }
+  }
+
+  /** Stops any active live mic monitor immediately; safe to call when idle. */
+  async stopMonitor() {
+    this.monitorGen++;
+    this.monitorStopping = true;
+    const starting = this.monitorStarting;
+    if (starting) {
+      if (this.monitorProcess) {
+        try { this.monitorProcess.kill(); } catch {}
+      }
+      await starting.catch(() => {});
+    }
+    const proc = this.monitorProcess;
+    this.monitorProcess = null;
+    this.monitorDevice = null;
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+    await new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(hardTimer);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        if (proc.exitCode === null) try { proc.kill(); } catch {}
+      }, Math.min(600, this.stopGraceMs));
+      const hardTimer = setTimeout(() => {
+        if (proc.exitCode === null) try { proc.kill('SIGKILL'); } catch {}
+        finish();
+      }, Math.min(1100, this.stopGraceMs + this.killGraceMs));
+      proc.once('close', finish);
+      proc.once('error', finish);
+      try {
+        proc.stdin.write('q');
+        proc.stdin.end();
+      } catch {
+        try { proc.kill(); } catch {}
+      }
+    });
+  }
+
   async dispose() {
+    await this.stopMonitor().catch(() => {});
     try {
       await this.starting;
       if (this.process) {
@@ -515,4 +689,4 @@ class VoiceCapture {
   }
 }
 
-module.exports = { VoiceCapture, AudioCaptureError, SEGMENT_SECONDS, listSegments, parseDshowAudioDevices, parsePulseSources, parseAvfoundationAudioDevices, pcmLevels, perceptualMicLevel, createMicMeter };
+module.exports = { VoiceCapture, AudioCaptureError, SEGMENT_SECONDS, MONITOR_SAMPLE_RATE, MONITOR_CHUNK_BYTES, listSegments, parseDshowAudioDevices, parsePulseSources, parseAvfoundationAudioDevices, pcmLevels, perceptualMicLevel, createMicMeter };
