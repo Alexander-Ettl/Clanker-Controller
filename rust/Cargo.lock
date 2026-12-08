@@ -45,6 +45,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "clankerd"
+version = "0.4.0"
+dependencies = [
+ "clanker-core",
+ "clanker-protocol",
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "windows-sys",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

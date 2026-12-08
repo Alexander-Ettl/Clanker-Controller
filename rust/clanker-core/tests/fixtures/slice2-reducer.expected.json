@@ -1,0 +1,314 @@
+{
+  "transitions": [
+    {
+      "event": {"type": "START", "now": 1001},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "awaiting_gate_trust"
+    },
+    {
+      "event": {"type": "APPROVE_GATE_TRUST", "now": 1002},
+      "effects": [
+        {"type": "CREATE_STAGING_WORKTREE", "runId": "slice2"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "STAGING_READY", "worktree": {"path": "/wt/staging", "branch": "staging", "base": "main", "baseCommit": "base-sha", "repoRoot": "/repo", "managed": true}, "now": 1003},
+      "effects": [
+        {"type": "CREATE_LANE_WORKTREE", "runId": "slice2", "stepId": "workers", "laneId": "w1"},
+        {"type": "CREATE_LANE_WORKTREE", "runId": "slice2", "stepId": "workers", "laneId": "w2"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_WORKTREE_READY", "laneId": "w1", "worktree": {"path": "/wt/lane1", "branch": "lane1", "base": "main", "baseCommit": "base-sha", "repoRoot": "/repo", "managed": true}, "now": 1004},
+      "effects": [
+        {"type": "DISPATCH_TURN", "runId": "slice2", "stepId": "workers", "laneId": "w1"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_WORKTREE_READY", "laneId": "w2", "worktree": {"path": "/wt/lane2", "branch": "lane2", "base": "main", "baseCommit": "base-sha", "repoRoot": "/repo", "managed": true}, "now": 1005},
+      "effects": [
+        {"type": "DISPATCH_TURN", "runId": "slice2", "stepId": "workers", "laneId": "w2"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_TURN_STARTED", "laneId": "w1", "chatId": "lane-chat", "now": 1006},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_TOOL_PROGRESS", "laneId": "w1", "tool": "test", "now": 1007},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_TURN_FAILED", "laneId": "w2", "error": "Transient failure", "now": 1008},
+      "effects": [
+        {"type": "DISPATCH_TURN", "runId": "slice2", "stepId": "workers", "laneId": "w2"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "CRASH_RECONCILE", "now": 1009},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "paused"
+    },
+    {
+      "event": {"type": "RESUME", "now": 1010},
+      "effects": [
+        {"type": "DISPATCH_TURN", "runId": "slice2", "stepId": "workers", "laneId": "w1"},
+        {"type": "DISPATCH_TURN", "runId": "slice2", "stepId": "workers", "laneId": "w2"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_TURN_DONE", "laneId": "w1", "summary": "First lane", "headCommit": "one-sha", "now": 1011},
+      "effects": [
+        {"type": "VERIFY_LANE_FILES", "runId": "slice2", "stepId": "workers", "laneId": "w1"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_FILES_VERIFIED", "laneId": "w1", "ok": true, "changedFiles": ["rust/clankerd/src/lib.rs"], "now": 1012},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_TURN_DONE", "laneId": "w2", "summary": "Second lane", "headCommit": "two-sha", "now": 1013},
+      "effects": [
+        {"type": "VERIFY_LANE_FILES", "runId": "slice2", "stepId": "workers", "laneId": "w2"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "LANE_FILES_VERIFIED", "laneId": "w2", "ok": true, "changedFiles": ["rust/clanker-core/src/lib.rs"], "now": 1014},
+      "effects": [
+        {"type": "MERGE_LANES", "runId": "slice2", "stepId": "integrate", "laneIds": ["w1", "w2"]},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "MERGE_RESULT", "stepId": "integrate", "ok": false, "mergedLanes": ["w1"], "conflict": {"laneId": "w2", "files": ["shared.rs"]}, "now": 1015},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "waiting_conflict"
+    },
+    {
+      "event": {"type": "CONFLICT_RESOLVED", "now": 1016},
+      "effects": [
+        {"type": "MERGE_LANES", "runId": "slice2", "stepId": "integrate", "laneIds": ["w1", "w2"]},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "MERGE_RESULT", "stepId": "integrate", "ok": true, "mergedLanes": ["w1", "w2"], "now": 1017},
+      "effects": [
+        {"type": "RUN_GATE", "runId": "slice2", "stepId": "verify"},
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "running"
+    },
+    {
+      "event": {"type": "GATE_RESULT", "stepId": "verify", "ok": true, "results": [{"command": "cargo test --workspace", "ok": true, "exitCode": 0, "durationMs": 4, "tail": "ok", "logPath": null}, {"command": "npm run check", "ok": true, "exitCode": 0, "durationMs": 4, "tail": "ok", "logPath": null}], "now": 1018},
+      "effects": [
+        {"type": "PERSIST", "runId": "slice2"},
+        {"type": "NOTIFY_UI", "runId": "slice2"}
+      ],
+      "status": "done"
+    }
+  ],
+  "state": {
+    "version": 1,
+    "runId": "slice2",
+    "routineId": "slice2-demo",
+    "title": "Slice 2 Parallel Implementation Demo",
+    "parentChatId": "parent",
+    "projectId": "project",
+    "repoRoot": "/repo",
+    "sourcePath": null,
+    "sourceHash": null,
+    "status": "done",
+    "stagingBranch": "staging",
+    "stagingWorktree": {
+      "path": "/wt/staging",
+      "branch": "staging",
+      "base": "main",
+      "baseCommit": "base-sha",
+      "repoRoot": "/repo",
+      "managed": true
+    },
+    "gateTrustHash": "a2fe39fb65f6bd4c1d1b55a862a896cc4c0b798ab78ec085fe5445a37387c849",
+    "gateTrustApproved": true,
+    "currentStepIndex": 3,
+    "stepStates": {
+      "workers": {
+        "id": "workers",
+        "kind": "split",
+        "status": "done",
+        "attempts": 0,
+        "startedAt": "1970-01-01T00:00:01.003Z",
+        "endedAt": "1970-01-01T00:00:01.014Z",
+        "summary": null,
+        "error": null
+      },
+      "integrate": {
+        "id": "integrate",
+        "kind": "merge",
+        "status": "done",
+        "attempts": 2,
+        "startedAt": "1970-01-01T00:00:01.014Z",
+        "endedAt": "1970-01-01T00:00:01.017Z",
+        "summary": "Merged 2 lanes into staging.",
+        "error": null,
+        "mergedLanes": [
+          "w1",
+          "w2"
+        ]
+      },
+      "verify": {
+        "id": "verify",
+        "kind": "gate",
+        "status": "done",
+        "attempts": 1,
+        "startedAt": "1970-01-01T00:00:01.017Z",
+        "endedAt": "1970-01-01T00:00:01.018Z",
+        "summary": "All 2 gate commands passed.",
+        "error": null,
+        "gateResults": [
+          {
+            "command": "cargo test --workspace",
+            "ok": true,
+            "exitCode": 0,
+            "durationMs": 4,
+            "tail": "ok",
+            "logPath": null
+          },
+          {
+            "command": "npm run check",
+            "ok": true,
+            "exitCode": 0,
+            "durationMs": 4,
+            "tail": "ok",
+            "logPath": null
+          }
+        ]
+      }
+    },
+    "lanes": {
+      "w1": {
+        "id": "w1",
+        "stepId": "workers",
+        "title": "Daemon transport & lifecycle",
+        "model": "claude-opus-4-6-high",
+        "chatId": "lane-chat",
+        "status": "merged",
+        "attempts": 2,
+        "worktree": {
+          "path": "/wt/lane1",
+          "branch": "lane1",
+          "base": "main",
+          "baseCommit": "base-sha",
+          "repoRoot": "/repo",
+          "managed": true
+        },
+        "headCommit": "one-sha",
+        "changedFiles": [
+          "rust/clankerd/src/lib.rs"
+        ],
+        "violations": [],
+        "currentTool": null,
+        "summary": "First lane",
+        "error": null,
+        "startedAt": "1970-01-01T00:00:01.004Z",
+        "endedAt": "1970-01-01T00:00:01.012Z"
+      },
+      "w2": {
+        "id": "w2",
+        "stepId": "workers",
+        "title": "ChatRun state machine",
+        "model": "gpt-6.2-sol-high",
+        "chatId": null,
+        "status": "merged",
+        "attempts": 3,
+        "worktree": {
+          "path": "/wt/lane2",
+          "branch": "lane2",
+          "base": "main",
+          "baseCommit": "base-sha",
+          "repoRoot": "/repo",
+          "managed": true
+        },
+        "headCommit": "two-sha",
+        "changedFiles": [
+          "rust/clanker-core/src/lib.rs"
+        ],
+        "violations": [],
+        "currentTool": null,
+        "summary": "Second lane",
+        "error": null,
+        "startedAt": "1970-01-01T00:00:01.005Z",
+        "endedAt": "1970-01-01T00:00:01.014Z"
+      }
+    },
+    "caps": {
+      "maxParallel": 3,
+      "maxTurns": 12,
+      "maxWallMinutes": 60,
+      "maxRetries": 2
+    },
+    "counters": {
+      "turnsDispatched": 5,
+      "retriesUsed": 1,
+      "gatesRun": 1
+    },
+    "createdAt": "1970-01-01T00:00:01.000Z",
+    "startedAt": "1970-01-01T00:00:01.002Z",
+    "updatedAt": "1970-01-01T00:00:01.018Z",
+    "endedAt": "1970-01-01T00:00:01.018Z",
+    "endReason": "All routine steps completed.",
+    "error": null,
+    "conflict": null,
+    "quotaHold": null
+  }
+}

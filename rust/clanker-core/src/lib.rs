@@ -1,10 +1,12 @@
 //! `clanker-core` sidecar library: provider-neutral stdio NDJSON multiplexer,
 //! Codex `app-server` driver, and cross-platform process/kill-tree/warm-`agy` supervision.
 
+pub mod chat_run;
 pub mod codex_server;
 pub mod drivers;
 pub mod multiplexer;
 pub mod process;
+pub mod routine_reducer;
 
 pub use clanker_stream::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver,

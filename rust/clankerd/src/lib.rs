@@ -1,0 +1,36 @@
+//! `clankerd`: the local Clanker daemon.
+//!
+//! Hosts the `clanker-core` [`Multiplexer`](clanker_core::Multiplexer) behind an
+//! authenticated local endpoint instead of stdio:
+//!
+//! - **Transport:** Unix domain socket (`0o600`, default in `$TMPDIR`) or a
+//!   Windows named pipe restricted to the current user and `SYSTEM`.
+//! - **Framing:** NDJSON lines carrying the frozen v1 envelope from
+//!   `rust/protocol/schema/envelope.schema.json`.
+//! - **Auth:** the first frame on every connection must be a
+//!   `clankerd/authenticate` `req` carrying the bearer token; anything else is
+//!   answered with an `UNAUTHENTICATED` `res` and the connection is closed.
+//! - **Lifetime:** `--parent-pid` watchdog, idle shutdown timer, `shutdown`
+//!   command and SIGTERM/SIGINT/Ctrl+C all end in the same teardown, which
+//!   reaps every child CLI tree before the process exits.
+
+pub mod auth;
+pub mod config;
+pub mod daemon;
+pub mod frames;
+pub mod hub;
+pub mod signals;
+pub mod transport;
+pub mod watchdog;
+
+pub use auth::{AuthOutcome, Token, TokenError, AUTH_METHOD};
+pub use config::{parse_args, Action, Config, ConfigError};
+pub use daemon::{run, DaemonError, ShutdownReason};
+
+/// Environment variable the parent uses to hand over the bearer token.
+/// `clankerd` removes it from its own environment so child CLIs never inherit it.
+pub const TOKEN_ENV: &str = "CLANKERD_TOKEN";
+
+/// Prefix reserved for correlation IDs the daemon injects itself (idle probes,
+/// auth fallbacks). Client `cmd` frames using it are rejected.
+pub const INTERNAL_ID_PREFIX: &str = "clankerd:";
