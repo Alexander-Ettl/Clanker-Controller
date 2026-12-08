@@ -791,20 +791,22 @@ body.vscode-light .ia-single-btn {
 
 .ia-spinner {
   flex: none;
-  width: 12px;
-  height: 12px;
-  border-width: 2px;
-  box-shadow: 0 0 3px color-mix(in srgb, var(--agent) 28%, transparent);
+  width: 11px;
+  height: 11px;
+  border-width: 1.75px;
+  background: color-mix(in srgb, var(--chat-bg) 90%, var(--agent) 10%);
+  box-shadow: none;
 }
 .ia-spinner[hidden] { display: none; }
 .ia-spinner::before,
-.ia-spinner::after { inset: -2px; }
+.ia-spinner::after { inset: -1.75px; }
 .ia-spinner::before {
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  background: conic-gradient(from 0deg, color-mix(in srgb, var(--agent) 60%, var(--text-tertiary)), color-mix(in srgb, var(--agent) 8%, transparent) 58%, color-mix(in srgb, var(--agent) 60%, var(--text-tertiary)));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.75px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.75px));
 }
 .ia-spinner::after {
-  box-shadow: 0 0 7px color-mix(in srgb, var(--agent) 42%, transparent);
+  box-shadow: 0 0 2.5px color-mix(in srgb, var(--agent) 11%, transparent);
 }
 
 .ia-open-icon {
@@ -824,10 +826,16 @@ body.vscode-light .ia-single-btn {
 
 /* Council / Parallel reporting agents: dashed book-spline fork & converge-back */
 .ia-group {
+  --ia-codex-bus: #5b7cfa;
+  --ia-bus-bridge: #9b8cf8;
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+body.vscode-light .ia-group {
+  --ia-codex-bus: #4f6ef2;
+  --ia-bus-bridge: #7c6ef0;
 }
 
 .ia-head {
@@ -921,6 +929,16 @@ body.vscode-light .ia-single-btn {
   height: 100%;
   overflow: visible;
 }
+.ia-manifold-bus {
+  fill: none;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-opacity: 0.78;
+  transition: stroke-opacity 0.22s var(--eo-ease);
+}
+.ia-manifold-bus.is-run { stroke-opacity: 0.88; }
+.ia-manifold-bus.is-ok { stroke-opacity: 0.6; }
 .ia-manifold-path {
   fill: none;
   stroke: var(--ia-spine-rest);
@@ -967,12 +985,12 @@ body.vscode-light .ia-single-btn {
 .ia-col[data-agent='codex'] { --lane-color: var(--codex-color); --agent: var(--codex-color); }
 .ia-col[data-agent='gemini'] { --lane-color: var(--gemini-color); --agent: var(--gemini-color); }
 
-/* Dashed vertical reporting spline (center at x = 6.75px inside .ia-col) */
+/* Dashed vertical reporting spline (center at x = 6.75px inside .ia-col) with terminal dot matching .turn::after */
 .ia-col-spine {
   position: absolute;
   left: 6px;
   top: 0;
-  bottom: 0;
+  bottom: 5px;
   width: 1.5px;
   pointer-events: none;
   background: repeating-linear-gradient(
@@ -981,12 +999,30 @@ body.vscode-light .ia-single-btn {
     transparent 4px 7px
   );
 }
+.ia-col-spine::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--ia-spine-rest);
+  box-shadow: 0 0 0 2px var(--chat-bg);
+  transition: background 0.22s var(--eo-ease), box-shadow 0.22s var(--eo-ease);
+}
 .ia-col-spine.is-run {
   background: repeating-linear-gradient(
     180deg,
     color-mix(in srgb, var(--lane-color) 76%, var(--ia-spine-rest)) 0 4px,
     transparent 4px 7px
   );
+}
+.ia-col-spine.is-run::after {
+  background: var(--chat-bg);
+  box-shadow: 0 0 0 2px var(--chat-bg), inset 0 0 0 1.6px color-mix(in srgb, var(--lane-color) 84%, var(--ia-spine-rest));
+  animation: ia-spine-dot-breathe 1.8s ease-in-out infinite;
 }
 .ia-col-spine.is-ok {
   background: repeating-linear-gradient(
@@ -995,12 +1031,21 @@ body.vscode-light .ia-single-btn {
     transparent 4px 7px
   );
 }
+.ia-col-spine.is-ok::after {
+  background: color-mix(in srgb, var(--lane-color) 64%, var(--ia-spine-rest));
+}
+.ia-col-spine.is-warn::after {
+  background: color-mix(in srgb, var(--warning) 80%, var(--ia-spine-rest));
+}
 .ia-col-spine.is-err {
   background: repeating-linear-gradient(
     180deg,
     color-mix(in srgb, var(--destructive) 74%, var(--ia-spine-rest)) 0 4px,
     transparent 4px 7px
   );
+}
+.ia-col-spine.is-err::after {
+  background: color-mix(in srgb, var(--destructive) 82%, var(--ia-spine-rest));
 }
 
 .ia-col-btn {
@@ -1105,19 +1150,32 @@ body.vscode-light .ia-col-btn {
 .ia-col-meta.is-run .ia-col-meta-text {
   color: var(--text-tertiary);
 }
-.ia-col-excerpt {
-  font: 430 11px/1.35 var(--font-text);
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.ia-col-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font: 450 10.5px/1.3 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  min-width: 0;
+}
+.ia-col-telemetry[hidden] { display: none; }
+.ia-col-stats {
   overflow: hidden;
-  word-break: break-word;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ia-col-time {
+  flex: none;
+  opacity: 0.85;
+  white-space: nowrap;
 }
 
 /* Detail levels 1-2 keep inline agent blocks extra compact */
-body.detail-1 .ia-col-excerpt,
-body.detail-2 .ia-col-excerpt,
+body.detail-1 .ia-col-telemetry,
 body.detail-1 .ia-col-model,
 body.detail-1 .ia-single-sub { display: none; }
 
@@ -1129,14 +1187,20 @@ body.detail-1 .ia-single-sub { display: none; }
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.42; transform: scale(0.8); }
 }
+@keyframes ia-spine-dot-breathe {
+  0%, 100% { opacity: 0.72; transform: translateX(-50%) scale(0.88); }
+  50% { opacity: 1; transform: translateX(-50%) scale(1.08); }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .ia-node-diamond.is-run, .ia-dot.is-run { animation: none !important; }
+  .ia-node-diamond.is-run, .ia-dot.is-run, .ia-col-spine.is-run::after { animation: none !important; }
 }
 body.effects-low .ia-node-diamond.is-run,
 body.effects-low .ia-dot.is-run,
+body.effects-low .ia-col-spine.is-run::after,
 body.lg-lightweight .ia-node-diamond.is-run,
-body.lg-lightweight .ia-dot.is-run { animation: none !important; }
+body.lg-lightweight .ia-dot.is-run,
+body.lg-lightweight .ia-col-spine.is-run::after { animation: none !important; }
 
 /* ---------- Permission chip: what the model may do on this PC (Ask, Auto, Full Access) ---------- */
 
@@ -4001,11 +4065,10 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   height: 14px;
   border: 3px solid transparent;
   border-radius: 50%;
-  /* Glass core: static, so its highlight never has to be counter-rotated against the turning ring (two stacked
-     rotations resample the layer twice and shimmer). Only the padding box is painted; the ring shows in the border area. */
-  background: radial-gradient(circle at 35% 30%, rgb(var(--sheen) / 0.55), rgb(var(--sheen) / 0) 60%), var(--eo-surface-solid);
+  /* Surface-blended glass core: quiet, low-glare center that harmonizes with both light and dark UI surfaces. */
+  background: radial-gradient(circle at 35% 30%, rgb(var(--sheen) / 0.18), rgb(var(--sheen) / 0) 62%), color-mix(in srgb, var(--chat-bg) 86%, var(--agent) 14%);
   background-clip: padding-box;
-  box-shadow: 0 0 8px color-mix(in srgb, var(--agent) 40%, transparent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--agent) 18%, transparent);
 }
 
 /* The turning ring: one conic layer rotated by the compositor, masked to the 3px annulus the core leaves free. */
@@ -4015,7 +4078,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   inset: -3px;
   z-index: -1;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, var(--agent), color-mix(in srgb, var(--agent) 15%, transparent) 55%, var(--agent));
+  background: conic-gradient(from 0deg, color-mix(in srgb, var(--agent) 72%, var(--text-tertiary)), color-mix(in srgb, var(--agent) 10%, transparent) 58%, color-mix(in srgb, var(--agent) 72%, var(--text-tertiary)));
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
   will-change: transform;
@@ -4029,7 +4092,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   inset: -3px;
   z-index: -2;
   border-radius: 50%;
-  box-shadow: 0 0 16px color-mix(in srgb, var(--agent) 70%, transparent);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--agent) 26%, transparent);
   will-change: opacity;
   animation: pending-breathe var(--pending-loop) ease-in-out infinite;
 }

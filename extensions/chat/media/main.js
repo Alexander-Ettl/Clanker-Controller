@@ -13469,39 +13469,76 @@
     }
     return null;
   }
-  function cleanInlineShellTarget(raw) {
-    let target = String(raw || '').trim().split('\n')[0].trim();
-    const bashMatch = /^(?:\/bin\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+(['"])([\s\S]+)\1$/i.exec(target);
-    if (bashMatch) target = bashMatch[2].trim();
-    return target;
+  function inlineAgentClock(ms) {
+    if (!ms || !Number.isFinite(ms)) return '';
+    try {
+      return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+  function inlineActivityVerb(tool) {
+    if (!tool) return 'Thinking';
+    const raw = String(tool.name || '').trim();
+    const kind = toolKind(raw);
+    const clean = raw.toLowerCase().replace(/[-_]/g, '');
+    if (kind === 'web') {
+      if (/^(readurlcontent|webfetch|openbrowserurl|readbrowserpage|browserpage|browsersubagent)$/.test(clean) || /fetch|url|browser|open/i.test(raw)) return 'Reading web';
+      return 'Web search';
+    }
+    if (kind === 'shell') return 'Running command';
+    if (kind === 'read') return 'Reading files';
+    if (kind === 'search') return 'Searching';
+    if (kind === 'edit') return 'Editing';
+    if (kind === 'agent') return 'Subagent';
+    return toolDisplayName(raw, kind) || 'Working';
   }
   function inlineAgentActivity(agent) {
     const state = agentState(agent);
     const steps = agent.events.filter((e) => e.type === 'tool_start').length;
+    const stepsText = `${steps} ${steps === 1 ? 'step' : 'steps'}`;
+    const launchedMs = parseTimeMs(agent.launchedAt);
+    const lastMs = parseTimeMs(agent.lastAt);
+    const timeText = inlineAgentClock(lastMs || launchedMs);
     if (agentWorking(agent)) {
+      const elapsedText = launchedMs
+        ? formatDuration(Math.max(1000, Date.now() - launchedMs))
+        : (state.ago && state.ago !== 'now' ? state.ago : '');
+      const statsText = [stepsText, elapsedText].filter(Boolean).join(' · ');
       if (state.cls === 'is-quiet') {
-        const text = state.ago ? `Quiet · ${state.ago}` : 'Quiet';
-        return { running: false, label: '', meta: text, fullText: text };
+        const label = 'Quiet';
+        const meta = [statsText, timeText].filter(Boolean).join(' · ');
+        return { running: false, label, stepsText, elapsedText, timeText, statsText, meta: meta ? `· ${meta}` : '', fullText: [label, statsText, timeText].filter(Boolean).join(' · ') };
       }
-      const elapsed = agent.launchedAt ? compactSince(agent.launchedAt) : state.ago;
-      const stepMeta = steps > 0
-        ? `${steps} ${steps === 1 ? 'step' : 'steps'}`
-        : (elapsed && elapsed !== 'now' ? elapsed : '');
-      let label = 'Thinking';
-      if (agent.reconnecting) {
-        label = 'Reconnecting';
-      } else {
-        const activeTool = activeInlineTool(agent);
-        if (activeTool) {
-          const kind = toolKind(activeTool.name || '');
-          label = kind === 'shell' ? 'Running command' : `Running tool · ${toolDisplayName(activeTool.name || '', kind)}`;
-        }
-      }
-      const meta = stepMeta ? `· ${stepMeta}` : '';
-      return { running: true, label, meta, fullText: stepMeta ? `${label} · ${stepMeta}` : label };
+      const label = agent.reconnecting ? 'Reconnecting' : inlineActivityVerb(activeInlineTool(agent));
+      const meta = [stepsText, elapsedText].filter(Boolean).join(' · ');
+      return {
+        running: true,
+        label,
+        stepsText,
+        elapsedText,
+        timeText,
+        statsText,
+        meta: meta ? `· ${meta}` : '',
+        fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
+      };
     }
-    const text = inlineAgentStatusText(agent);
-    return { running: false, label: '', meta: text, fullText: text };
+    const elapsedText = agent.durationMs > 0
+      ? formatDuration(agent.durationMs)
+      : (launchedMs && lastMs > launchedMs ? formatDuration(lastMs - launchedMs) : '');
+    const label = agent.status === 'done' ? 'Done' : (state.short || 'Done');
+    const statsText = [stepsText, elapsedText].filter(Boolean).join(' · ');
+    const meta = statsText ? `· ${statsText}` : '';
+    return {
+      running: false,
+      label,
+      stepsText,
+      elapsedText,
+      timeText,
+      statsText,
+      meta,
+      fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
+    };
   }
   function inlineAgentTone(agent) {
     const cls = agentState(agent).cls;
@@ -13510,54 +13547,6 @@
     if (cls === 'is-done') return 'is-ok';
     if (cls === 'is-failed') return 'is-err';
     return '';
-  }
-  function inlineAgentStatusText(agent) {
-    const state = agentState(agent);
-    const steps = agent.events.filter((e) => e.type === 'tool_start').length;
-    if (agentWorking(agent)) {
-      if (agent.reconnecting) return 'Reconnecting';
-      if (state.cls === 'is-quiet') return state.ago ? `Quiet · ${state.ago}` : 'Quiet';
-      const elapsed = agent.launchedAt ? compactSince(agent.launchedAt) : state.ago;
-      if (steps > 0) return `Thinking · ${steps} ${steps === 1 ? 'step' : 'steps'}`;
-      return elapsed && elapsed !== 'now' ? `Thinking · ${elapsed}` : 'Thinking';
-    }
-    if (agent.status === 'done') {
-      if (steps > 0) return `Done · ${steps} ${steps === 1 ? 'step' : 'steps'}`;
-      if (agent.durationMs > 0) return `Done · ${formatDuration(agent.durationMs)}`;
-      return 'Done';
-    }
-    return state.short;
-  }
-  function inlineAgentExcerpt(agent) {
-    if (agentWorking(agent)) {
-      const activeTool = activeInlineTool(agent);
-      if (activeTool) {
-        const kind = toolKind(activeTool.name || '');
-        const rawTarget = String(activeTool.summary || activeTool.file || activeTool.command || '').trim();
-        const target = kind === 'shell' ? cleanInlineShellTarget(rawTarget) : rawTarget.split('\n')[0].trim();
-        if (target) return target;
-      }
-      for (let i = agent.events.length - 1; i >= 0; i--) {
-        const ev = agent.events[i];
-        if (ev.type === 'tool_start') {
-          const kind = toolKind(ev.name || '');
-          const name = toolDisplayName(ev.name || '', kind);
-          const rawTarget = String(ev.summary || ev.file || ev.command || '').trim();
-          const target = kind === 'shell' ? cleanInlineShellTarget(rawTarget) : rawTarget.split('\n')[0].trim();
-          return target ? `${name}: ${target}` : name;
-        }
-        if ((ev.type === 'thought' || ev.type === 'delta') && ev.text?.trim()) {
-          const line = ev.text.trim().split('\n').map((l) => l.trim()).find((l) => (l.match(/[a-z0-9]/gi) || []).length >= 4);
-          if (line) return line;
-        }
-      }
-      return '';
-    }
-    const resultEv = [...agent.events].reverse().find((e) => e.type === 'result' && e.text?.trim());
-    const deltaEv = !resultEv ? [...agent.events].reverse().find((e) => e.type === 'delta' && e.text?.trim()) : null;
-    const raw = (resultEv || deltaEv)?.text || '';
-    const line = raw.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[`*_]+/g, '').trim()).find(Boolean) || '';
-    return line;
   }
   function paintInlineMark(el, agent) {
     const provider = agent.provider || 'claude';
@@ -13776,8 +13765,14 @@
     const h = 22;
     const svgNS = 'http://www.w3.org/2000/svg';
 
-    // Bus-and-elbow dashed manifold (mirrors routine-card.js's crisp trunk + per-lane color elbows,
-    // differentiated visually by dashed reporting strokes + diamond anchor nodes).
+    // Bus-and-elbow manifold: top/bottom handle smoothly transitions across provider brand colors
+    // (Claude Code coral, Antigravity sky blue, Codex blue) while each lane drops as a dashed branch track.
+    let manifoldGradSeq = 0;
+    const IA_BUS_COLOR = {
+      claude: 'var(--claude-color)',
+      gemini: 'var(--gemini-color)',
+      codex: 'var(--ia-codex-bus)',
+    };
     const renderManifold = (svgEl, cols, reverse) => {
       svgEl.setAttribute('viewBox', `0 0 ${Math.max(width, 40).toFixed(1)} ${h}`);
       svgEl.replaceChildren();
@@ -13790,24 +13785,73 @@
           provider: agent?.provider || '',
         };
       });
-      const addPath = (d, tone, provider) => {
+      const addPath = (d, tone, provider, extraClass = '') => {
         const path = document.createElementNS(svgNS, 'path');
-        path.setAttribute('class', `ia-manifold-path${tone ? ` ${tone}` : ''}`);
+        path.setAttribute('class', `${extraClass || 'ia-manifold-path'}${tone ? ` ${tone}` : ''}`);
         if (provider) path.dataset.agent = provider;
         path.setAttribute('d', d);
         svgEl.appendChild(path);
+        return path;
       };
       const maxCx = Math.max(...targets.map((t) => t.cx));
+      const anyRunning = targets.some((t) => t.tone === 'is-run');
+      const addBusGradient = () => {
+        const span = Math.max(1, maxCx - parentX);
+        const gradId = `ia-bus-${group.at || 0}-${reverse ? 'c' : 'f'}-${++manifoldGradSeq}`;
+        const defs = document.createElementNS(svgNS, 'defs');
+        const grad = document.createElementNS(svgNS, 'linearGradient');
+        grad.setAttribute('id', gradId);
+        grad.setAttribute('gradientUnits', 'userSpaceOnUse');
+        grad.setAttribute('x1', parentX.toFixed(1));
+        grad.setAttribute('y1', '0');
+        grad.setAttribute('x2', maxCx.toFixed(1));
+        grad.setAttribute('y2', '0');
+        const ordered = [...targets].sort((a, b) => a.cx - b.cx);
+        const distinct = new Set(ordered.map((t) => IA_BUS_COLOR[t.provider] || IA_BUS_COLOR.gemini));
+        const rawStops = distinct.size >= 2
+          ? ordered.map((t, idx) => ({
+            offset: idx === 0 ? 0 : idx === ordered.length - 1 ? 100 : Math.max(8, Math.min(92, ((t.cx - parentX) / span) * 100)),
+            provider: t.provider || 'gemini',
+            color: IA_BUS_COLOR[t.provider] || IA_BUS_COLOR.gemini,
+          }))
+          : [
+            { offset: 0, provider: 'claude', color: IA_BUS_COLOR.claude },
+            { offset: 50, provider: 'codex', color: IA_BUS_COLOR.codex },
+            { offset: 100, provider: 'gemini', color: IA_BUS_COLOR.gemini },
+          ];
+        // Avoid muddy sRGB gray-brown midpoint whenever warm Claude orange sits adjacent to cool Gemini cyan.
+        const stops = [];
+        for (let i = 0; i < rawStops.length; i++) {
+          const cur = rawStops[i];
+          stops.push(cur);
+          const next = rawStops[i + 1];
+          if (next && ((cur.provider === 'claude' && next.provider === 'gemini') || (cur.provider === 'gemini' && next.provider === 'claude'))) {
+            stops.push({ offset: (cur.offset + next.offset) / 2, provider: 'bridge', color: 'var(--ia-bus-bridge)' });
+          }
+        }
+        for (const s of stops) {
+          const stop = document.createElementNS(svgNS, 'stop');
+          stop.setAttribute('offset', `${s.offset.toFixed(1)}%`);
+          stop.setAttribute('stop-color', s.color);
+          grad.appendChild(stop);
+        }
+        defs.appendChild(grad);
+        svgEl.appendChild(defs);
+        return gradId;
+      };
       if (!reverse) {
         const busY = 10;
         if (maxCx > parentX + 2) {
+          const gradId = addBusGradient();
           const r0 = Math.min(7, (maxCx - parentX) / 2, busY - 1);
           const trunkEnd = Math.max(parentX + r0, maxCx - r0);
-          addPath(
+          const bus = addPath(
             `M ${parentX.toFixed(2)} 0 L ${parentX.toFixed(2)} ${(busY - r0).toFixed(2)} Q ${parentX.toFixed(2)} ${busY.toFixed(2)} ${(parentX + r0).toFixed(2)} ${busY.toFixed(2)} L ${trunkEnd.toFixed(2)} ${busY.toFixed(2)}`,
+            anyRunning ? 'is-run' : 'is-ok',
             '',
-            '',
+            'ia-manifold-bus',
           );
+          bus.setAttribute('stroke', `url(#${gradId})`);
         }
         for (const t of targets) {
           const dx = t.cx - parentX;
@@ -13820,13 +13864,16 @@
       } else {
         const busY = 12;
         if (maxCx > parentX + 2) {
+          const gradId = addBusGradient();
           const r0 = Math.min(7, (maxCx - parentX) / 2, h - busY - 1);
           const busStart = Math.max(parentX + r0, maxCx - r0);
-          addPath(
+          const bus = addPath(
             `M ${busStart.toFixed(2)} ${busY.toFixed(2)} L ${(parentX + r0).toFixed(2)} ${busY.toFixed(2)} Q ${parentX.toFixed(2)} ${busY.toFixed(2)} ${parentX.toFixed(2)} ${(busY + r0).toFixed(2)} L ${parentX.toFixed(2)} ${h}`,
+            'is-ok',
             '',
-            '',
+            'ia-manifold-bus',
           );
+          bus.setAttribute('stroke', `url(#${gradId})`);
         }
         for (const t of targets) {
           const dx = t.cx - parentX;
@@ -13898,8 +13945,9 @@
       refs.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       refs.statusLabel.hidden = !activity.running;
       setAgentText(refs.statusLabel, activity.label);
-      setAgentText(refs.statusText, activity.meta);
-      refs.statusText.hidden = !activity.meta;
+      const singleMeta = activity.running ? activity.meta : [activity.label, activity.statsText].filter(Boolean).join(' · ');
+      setAgentText(refs.statusText, singleMeta);
+      refs.statusText.hidden = !singleMeta;
       return;
     }
 
@@ -13965,7 +14013,7 @@
         const colEl = document.createElement('div');
         colEl.className = 'ia-col';
         colEl.dataset.agentId = agent.id;
-        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-col-top"><span class="ia-col-name"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-excerpt"></span></button>`;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-col-top"><span class="ia-col-name"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
         btn.addEventListener('click', () => openAgentById(agent.id));
         refs.grid.appendChild(colEl);
@@ -13984,7 +14032,9 @@
           dot: colEl.querySelector('.ia-dot'),
           statusLabel: colEl.querySelector('.ia-col-status-label'),
           metaText: colEl.querySelector('.ia-col-meta-text'),
-          excerpt: colEl.querySelector('.ia-col-excerpt'),
+          telemetry: colEl.querySelector('.ia-col-telemetry'),
+          stats: colEl.querySelector('.ia-col-stats'),
+          time: colEl.querySelector('.ia-col-time'),
         };
         group.colsById.set(agent.id, col);
       }
@@ -13993,7 +14043,6 @@
       const modelLabel = agentModelLabel(agent) || IA_PROVIDER_LABEL[agent.provider] || '';
       const compactModelLead = Boolean(sharedTopic && modelLabel);
       const activity = inlineAgentActivity(agent);
-      const excerpt = inlineAgentExcerpt(agent);
       col.el.dataset.agent = agent.provider || 'claude';
       col.btn.classList.toggle('is-model-lead', compactModelLead);
       col.spine.className = `ia-col-spine${tone ? ` ${tone}` : ''}`;
@@ -14011,10 +14060,14 @@
       col.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       col.statusLabel.hidden = !activity.running;
       setAgentText(col.statusLabel, activity.label);
-      setAgentText(col.metaText, activity.meta);
-      col.metaText.hidden = !activity.meta;
-      setAgentText(col.excerpt, excerpt);
-      col.excerpt.hidden = !excerpt;
+      const settledLabel = activity.running ? '' : activity.label;
+      setAgentText(col.metaText, settledLabel);
+      col.metaText.hidden = !settledLabel;
+      setAgentText(col.stats, activity.statsText);
+      col.stats.hidden = !activity.statsText;
+      setAgentText(col.time, activity.timeText);
+      col.time.hidden = !activity.timeText;
+      col.telemetry.hidden = !activity.statsText && !activity.timeText;
     }
     // Splines are measured once per frame for every group (scheduleInlineManifolds), never per render: offsetTop/offsetLeft force a layout.
     scheduleInlineManifolds();

@@ -191,8 +191,11 @@ try {
       const singleRect = single.getBoundingClientRect();
       const councilRect = council.getBoundingClientRect();
       const forkPaths = council.querySelectorAll('.ia-manifold.is-fork path.ia-manifold-path[data-agent]').length;
+      const forkBus = council.querySelector('.ia-manifold.is-fork path.ia-manifold-bus');
+      const forkGradStops = council.querySelectorAll('.ia-manifold.is-fork linearGradient stop').length;
       const convergePaths = council.querySelectorAll('.ia-manifold.is-converge path.ia-manifold-path[data-agent]').length;
       const cols = council.querySelectorAll('.ia-col').length;
+      const excerptCount = council.querySelectorAll('.ia-col-excerpt').length;
       const diamondRect = council.querySelector('.ia-head .ia-node-diamond').getBoundingClientRect();
       const headIconRect = council.querySelector('.ia-head-icon').getBoundingClientRect();
       const diamondCenterY = diamondRect.top + diamondRect.height / 2;
@@ -213,8 +216,16 @@ try {
       const runningSpinnerVisible = !runningCol.querySelector('.ia-spinner').hidden;
       const runningDotHidden = runningCol.querySelector('.ia-dot').hidden;
       const runningStatusLabel = runningCol.querySelector('.ia-col-status-label').textContent;
+      const runningStats = runningCol.querySelector('.ia-col-stats').textContent;
+      const runningTime = runningCol.querySelector('.ia-col-time').textContent;
       const doneSpinnerHidden = doneCol.querySelector('.ia-spinner').hidden;
       const doneDotVisible = !doneCol.querySelector('.ia-dot').hidden;
+      const doneStats = doneCol.querySelector('.ia-col-stats').textContent;
+      const doneTime = doneCol.querySelector('.ia-col-time').textContent;
+      const spineDotReady = [...council.querySelectorAll('.ia-col-spine')].every((spine) => {
+        const after = getComputedStyle(spine, '::after');
+        return after.content !== 'none' && parseFloat(after.width) >= 5 && parseFloat(after.height) >= 5;
+      });
       return {
         children,
         blockCount: blocks.length,
@@ -228,8 +239,15 @@ try {
         runningSpinnerVisible,
         runningDotHidden,
         runningStatusLabel,
+        runningStats,
+        runningTime,
         doneSpinnerHidden,
         doneDotVisible,
+        doneStats,
+        doneTime,
+        spineDotReady,
+        excerptCount,
+        forkBusGradient: Boolean(forkBus && /^url\(#ia-bus-/.test(forkBus.getAttribute('stroke') || '') && forkGradStops >= 3),
         hasSingleBtn: Boolean(single.querySelector('.ia-single-btn')),
         hasCouncilGroup: Boolean(council.querySelector('.ia-group')),
         forkPaths,
@@ -247,7 +265,14 @@ try {
     assert.equal(inlineCheck.modelRowsInline, true, `${theme}: provider icon and model name sit side-by-side`);
     assert.equal(inlineCheck.runningSpinnerVisible, true, `${theme}: running card uses standard .pending-orb spinner`);
     assert.equal(inlineCheck.runningDotHidden, true, `${theme}: running card hides static running dot`);
-    assert.match(inlineCheck.runningStatusLabel, /^Running tool · View$/, `${theme}: running card mirrors .msg-pending status label`);
+    assert.equal(inlineCheck.runningStatusLabel, 'Reading files', `${theme}: running card shows clean activity label`);
+    assert.match(inlineCheck.runningStats, /1 step · \d+s/, `${theme}: running card shows steps and elapsed time (${inlineCheck.runningStats})`);
+    assert.match(inlineCheck.runningTime, /\d{1,2}:\d{2}/, `${theme}: running card shows timestamp (${inlineCheck.runningTime})`);
+    assert.match(inlineCheck.doneStats, /1 step · \d+s/, `${theme}: finished card shows steps and duration (${inlineCheck.doneStats})`);
+    assert.match(inlineCheck.doneTime, /\d{1,2}:\d{2}/, `${theme}: finished card shows timestamp (${inlineCheck.doneTime})`);
+    assert.equal(inlineCheck.excerptCount, 0, `${theme}: noisy command/comment preview removed from parallel agent cards`);
+    assert.equal(inlineCheck.spineDotReady, true, `${theme}: every parallel agent branch track ends with a terminal dot`);
+    assert.equal(inlineCheck.forkBusGradient, true, `${theme}: top handle uses multi-color provider gradient`);
     assert.equal(inlineCheck.doneSpinnerHidden, true, `${theme}: finished card hides spinner`);
     assert.equal(inlineCheck.doneDotVisible, true, `${theme}: finished card shows settled dot`);
     assert.equal(inlineCheck.hasSingleBtn, true);
