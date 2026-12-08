@@ -50,7 +50,7 @@ try {
 } finally { await browser.close(); }
 
 // Exercise the real provider method without starting any CLI or sending a real task.
-const source = readFileSync(new URL('../ai-chat-panel/extension.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../extensions/chat/extension.js', import.meta.url), 'utf8');
 const method = source.slice(source.indexOf('  async routePrompt('), source.indexOf('  isChatBusy('));
 const routePrompt = vm.runInNewContext(`(${method.trim().replace('async routePrompt(', 'async function (')})`, { crypto, MODEL_CATALOG: [{ id: 'codex-high', label: 'Codex High', agent: 'codex' }] });
 const chats = [], runs = new Map(), opened = [];

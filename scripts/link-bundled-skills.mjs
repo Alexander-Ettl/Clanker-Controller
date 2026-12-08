@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { skillHomes } = require(path.join(root, 'ai-chat-panel', 'lib', 'skills-catalog.js'));
+const { skillHomes } = require(path.join(root, 'extensions', 'chat', 'lib', 'skills-catalog.js'));
 const dryRun = process.argv.includes('--dry-run');
 const home = os.homedir();
-const bundled = fs.realpathSync(path.join(root, 'ai-chat-panel', 'skills'));
+const bundled = fs.realpathSync(path.join(root, 'extensions', 'chat', 'skills'));
 const shared = path.join(home, '.agents', 'skills');
 const targets = [...new Set([shared, ...Object.values(skillHomes(home, process.env)).filter((dir) => fs.existsSync(dir)).map((dir) => path.join(dir, 'skills'))])];
 

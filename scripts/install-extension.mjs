@@ -9,9 +9,11 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { syncPdfjs } from './sync-pdfjs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const src = path.join(root, 'ai-chat-panel');
+const src = path.join(root, 'extensions', 'chat');
+syncPdfjs();
 const manifest = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
 const extId = `${manifest.publisher}.${manifest.name}`;
 const folder = `${extId}-${manifest.version}`;
@@ -40,7 +42,7 @@ const skip = (name) => IGNORE.has(name) || name.endsWith('.vsix');
 // voice-router/lib is shared with the extension (lib/voice-capture.js); bundle it so installed copies are self-contained.
 function collect() {
   const own = walk(src).map((rel) => ({ rel, abs: path.join(src, rel) }));
-  const sharedDir = path.join(root, 'voice-router', 'lib');
+  const sharedDir = path.join(root, 'packages', 'voice-router', 'lib');
   const shared = walk(sharedDir).map((rel) => ({ rel: `voice-router/lib/${rel}`, abs: path.join(sharedDir, rel) }));
   return [...own, ...shared, { rel: 'LICENSE', abs: path.join(root, 'LICENSE') }];
 }

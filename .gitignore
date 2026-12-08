@@ -9,12 +9,17 @@ _work/
 !.env.example
 *.session-token.json
 voice-router/.recordings/
+packages/voice-router/.recordings/
 
 # packaged / generated
 *.vsix
 *.log
 __pycache__/
 *.pyc
+site-v1-proposal/public/real-ui/
+apps/proposal/public/real-ui/
+ai-chat-panel/media/vendor/pdfjs/
+extensions/chat/media/vendor/pdfjs/
 
 # local tool state
 .claude/settings.local.json
@@ -28,22 +33,18 @@ desktop.ini
 # interface tester baselines (machine-specific pictures)
 .ui-tester/
 
-# legacy screenshot locations; browser checks now default to out/screenshots/
-/mic-select.png
-/project-rail.png
-/project-icons-settings.png
-/ai-chat-panel/mic-select.png
-/ai-chat-panel/project-rail.png
-/ai-chat-panel/project-icons-settings.png
-
 # legal pages carry a private address and phone number: deployed from this machine, never committed
 site/public/impressum/
 site/public/datenschutz/
+apps/site/public/impressum/
+apps/site/public/datenschutz/
 
 # Local business planning contains private affiliations and development endpoints.
 /docs/plans/funding-and-business-model.html
 
 # Rust build artifacts & staged sidecar binaries (keep CARGO_TARGET_DIR outside synced folders, e.g. ~/dev/tools/cargo-target)
 /rust/target/
+/core/target/
 **/target/
 /ai-chat-panel/bin/
+/extensions/chat/bin/

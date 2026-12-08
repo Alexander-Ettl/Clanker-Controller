@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { openChat } from './ui-tester/boot.mjs';
+
+const outDir = path.resolve('out/ui-review/gemini-api-keys');
+fs.mkdirSync(outDir, { recursive: true });
+
+const KEYS = [
+  { id: 'k1', label: 'Account 1', hint: '4a2f', accountId: 'default', spentUsd: 8, remainingUsd: 0, capUsd: 8, turns: 9, estimated: 0, state: 'capped' },
+  { id: 'k2', label: 'Account 2', hint: 'b91c', accountId: 'work', spentUsd: 5.9, remainingUsd: 2.1, capUsd: 8, turns: 6, estimated: 1, state: 'warn' },
+  { id: 'k3', label: 'Account 3', hint: '07de', spentUsd: 1.25, remainingUsd: 6.75, capUsd: 8, turns: 2, estimated: 0, state: 'ok' },
+  { id: 'k4', label: 'Account 4', hint: 'c3e8', spentUsd: 0, remainingUsd: 8, capUsd: 8, turns: 0, estimated: 0, state: 'ok' },
+];
+const api = {
+  enabled: true, allowAutomation: false, priority: 'auto', autoSwitch: true, capUsd: 8, period: 'week',
+  resetsAt: new Date(2026, 11, 14).toISOString(), keys: KEYS,
+  byAccount: {
+    default: { remainingUsd: 0, spentUsd: 8, capUsd: 8, count: 1, state: 'capped' },
+    work: { remainingUsd: 2.1, spentUsd: 5.9, capUsd: 8, count: 1, state: 'warn' },
+  },
+  spentUsd: 15.15, budgetUsd: 32, remainingUsd: 16.85, unlinkedRemainingUsd: 14.75,
+};
+
+const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
+try {
+  for (const [width, theme] of [[900, 'dark'], [420, 'light']]) {
+    const { page, problems } = await openChat(browser, { width, height: 900, theme });
+    const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    await page.evaluate((t) => { document.body.classList.toggle('vscode-light', t === 'light'); document.body.classList.toggle('vscode-dark', t === 'dark'); }, theme);
+    await send({ type: 'openSettings', tab: 'accounts' });
+    await send({ type: 'fleet', models: [], pinged: true, services: {}, clis: { gemini: { path: '/usr/local/bin/agy', version: '1.5.18' } } });
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false, geminiApi: api,
+      profiles: {
+        gemini: {
+          active: 'default', switching: false,
+          accounts: [
+            { id: 'default', label: 'Default', signedInAs: 'me@gmail.com' },
+            { id: 'work', label: 'Work', signedInAs: 'work@company.com' },
+          ],
+        },
+      },
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    const provider = page.locator('.cs-card.cs-provider[data-agent="gemini"]').first();
+    const box = provider.locator('.cs-apikeys');
+    assert.equal(await box.count(), 1);
+    assert.equal(await box.locator('.cs-apikey').count(), 4);
+    assert.equal(await box.locator('[data-field="label"]').count(), 0, 'no separate key name field');
+    assert.deepEqual(await box.locator('.cs-apikey-name').allInnerTexts(), ['Default', 'Work', 'Any account', 'Any account']);
+    assert.match(await box.locator('.cs-apikeys-chip').innerText(), /\$16\.85 left/);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.15 of \$32 this week/);
+    assert.match(await box.locator('.cs-apikey.is-capped .cs-apikey-spent').innerText(), /\$8 \/ \$8 · capped/);
+    assert.equal(await box.locator('.cs-apikey.is-warn').count(), 1);
+    assert.equal(await box.locator('.cs-apikey-bar').nth(1).getAttribute('aria-valuenow'), '74');
+    // Account credit chips + unlinked pool chip render cleanly.
+    assert.equal(await provider.locator('.cs-pill-credit').count(), 2);
+    assert.equal(await provider.locator('.cs-pill-credit').nth(0).textContent(), 'capped');
+    assert.equal(await provider.locator('.cs-pill-credit').nth(1).textContent(), '$2.10');
+    assert.match(await provider.locator('.cs-pill-pool-credit').textContent(), /API \$14\.75 left/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no horizontal overflow at ${width}`);
+    await provider.scrollIntoViewIfNeeded();
+    await provider.screenshot({ path: path.join(outDir, `keys-${theme}-${width}.png`) });
+
+    // Manual refresh button: triggers op: 'refresh', spins, then settles to reassuring "Up to date" when unchanged
+    // and "Updated" + "live" when spend changes.
+    const refreshBtn = box.locator('.cs-apikeys-refresh');
+    assert.equal(await refreshBtn.count(), 1);
+    assert.equal(await refreshBtn.isVisible(), true);
+    await refreshBtn.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'refresh' });
+    assert.equal(await refreshBtn.evaluate((el) => el.classList.contains('is-spinning')), true);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /checking…/);
+    const nowTs = Date.now();
+    await send({ type: 'geminiApiKeyRefreshed', ok: true, checkedAt: nowTs });
+    await page.waitForTimeout(480);
+    assert.equal(await box.locator('.cs-apikeys-refresh').evaluate((el) => el.classList.contains('is-fresh')), true);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /Up to date/);
+    await box.locator('.cs-apikeys-head').screenshot({ path: path.join(outDir, `refresh-head-${theme}-${width}.png`) });
+    await box.screenshot({ path: path.join(outDir, `keys-refreshed-${theme}-${width}.png`) });
+
+    // Clicking again with an actual spend update shows "Updated" and reflects live in-flight spend.
+    await box.locator('.cs-apikeys-refresh').click();
+    const updatedKeys = KEYS.map((k, idx) => (idx === 1 ? { ...k, spentUsd: 6.45, remainingUsd: 1.55, inflightUsd: 0.55 } : k));
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false,
+      geminiApi: { ...api, keys: updatedKeys, spentUsd: 15.7, remainingUsd: 16.3, inflightUsd: 0.55, checkedAt: nowTs + 1000 },
+      profiles: {
+        gemini: {
+          active: 'default', switching: false,
+          accounts: [
+            { id: 'default', label: 'Default', signedInAs: 'me@gmail.com' },
+            { id: 'work', label: 'Work', signedInAs: 'work@company.com' },
+          ],
+        },
+      },
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    await send({ type: 'geminiApiKeyRefreshed', ok: true, checkedAt: nowTs + 1000 });
+    await page.waitForTimeout(480);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.70 of \$32 this week.*Updated/);
+    assert.match(await box.locator('.cs-apikey').nth(1).locator('.cs-apikey-spent').innerText(), /\$6\.45 \/ \$8 · live/);
+
+    // Priority selector and auto-switch / automation switches toggle cleanly.
+    const prioritySelect = box.locator('.cs-apikeys-priority-select');
+    assert.equal(await prioritySelect.inputValue(), 'auto');
+    await prioritySelect.selectOption('api-first');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'priority', priority: 'api-first' });
+
+    const autoSwitch = box.locator('.cs-apikeys-autoswitch [role="switch"]');
+    assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true');
+    await autoSwitch.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'autoSwitch', on: false });
+
+    const automationSwitch = box.locator('.cs-apikeys-automation [role="switch"]');
+    assert.equal(await automationSwitch.getAttribute('aria-checked'), 'false');
+    await automationSwitch.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'allowAutomation', on: true });
+
+    // Adding sends the key once (deriving label from the selected profile) and clears the field.
+    const addForm = box.locator('form');
+    await addForm.screenshot({ path: path.join(outDir, `add-key-${theme}-${width}.png`) });
+    const authKey = 'AQ.' + 'example_-'.repeat(5);
+    await box.locator('[data-field="key"]').fill(authKey);
+    await box.locator('button[type="submit"]').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Default', key: authKey, accountId: 'default' });
+    assert.equal(await box.locator('[data-field="key"]').inputValue(), '');
+
+    await box.locator('.cs-apikeys-head [role="switch"]').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'enable', on: false });
+
+    const cap = box.locator('input[type="number"]');
+    await cap.fill('10');
+    await cap.dispatchEvent('change');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'cap', usd: '10' });
+
+    // Removing needs two clicks.
+    const trash = box.locator('.cs-apikey').nth(2).locator('button');
+    await trash.click();
+    assert.ok(!(await page.evaluate(() => window.sent.some((m) => m.op === 'remove'))), 'first click only arms');
+    await trash.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'remove')), { type: 'geminiApiKey', op: 'remove', id: 'k3' });
+
+    await send({ type: 'geminiApiKeyError', text: 'That does not look like a Google AI Studio API key.' });
+    assert.match(await page.locator('.cs-apikeys [role="alert"]').innerText(), /does not look like/);
+
+    // Check API value split card in Usage & Limits tab.
+    await send({ type: 'openSettings', tab: 'usage' });
+    await send({
+      type: 'apiValue',
+      totalUsd: 1249.15, monthUsd: 315.15,
+      subscriptionUsd: 1234, subscriptionMonthUsd: 300,
+      apiKeyUsd: 15.15, apiKeyMonthUsd: 15.15,
+      byAgent: { claude: 820, codex: 314, gemini: 115.15 },
+      byAgentSubscription: { claude: 820, codex: 314, gemini: 100 },
+      byAgentApiKey: { claude: 0, codex: 0, gemini: 15.15 },
+      since: '2026-09-22T00:00:00Z', unpriced: 0, prices: { verified: '2026-11-15' },
+    });
+    const apiCard = page.locator('.cs-api-value');
+    await apiCard.locator(':scope > summary').click();
+    await page.waitForTimeout(100);
+    assert.match(await apiCard.locator('[data-role="apiValueTotal"]').innerText(), /≈ \$1\.2k|\$1,234/);
+    assert.equal(await apiCard.locator('[data-role="apiPaidTotal"]').innerText(), '$15.15');
+    assert.match(await apiCard.locator('.cs-api-value-paid-sub').innerText(), /\+ \$15\.15 API key/);
+    await apiCard.scrollIntoViewIfNeeded();
+    await apiCard.screenshot({ path: path.join(outDir, `api-value-${theme}-${width}.png`) });
+
+    // Close settings and verify chat inline cap-hold card.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await send({
+      type: 'apiCapHold', reason: 'midTurn', label: 'Account 1', turnUsd: 1.12, capUsd: 8,
+      resetsAt: new Date(2026, 11, 14).toISOString(),
+      nextKey: { id: 'k2', label: 'Account 2', left: 2.1 },
+    });
+    await page.waitForTimeout(100);
+    const holdCard = page.locator('.auth-hold.cap-hold');
+    assert.equal(await holdCard.count(), 1);
+    assert.match(await holdCard.innerText(), /Stopped at Account 1’s \$8 cap/);
+    await holdCard.screenshot({ path: path.join(outDir, `cap-hold-${theme}-${width}.png`) });
+    await holdCard.locator('button', { hasText: 'Continue on subscription' }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'apiCapChoice')), { type: 'apiCapChoice', choice: 'subscription' });
+
+    // Composer auto-scheduling: 0% Antigravity subscription quota must NOT force-schedule Gemini 4 Neon
+    // when Gemini API keys are enabled with budget left, and must re-arm when keys are off/capped or on non-Neon models.
+    await send({
+      type: 'modelCatalog',
+      catalog: [
+        { id: 'gemini-4-neon-high', agent: 'gemini', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', shortLabel: '4 Neon High' },
+        { id: 'gemini-4-carbon-high', agent: 'gemini', model: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', shortLabel: '4 Carbon High' },
+      ],
+      available: [
+        { id: 'gemini-4-neon-high', agent: 'gemini', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', shortLabel: '4 Neon High' },
+        { id: 'gemini-4-carbon-high', agent: 'gemini', model: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', shortLabel: '4 Carbon High' },
+      ],
+    });
+    await send({ type: 'setActive', modelId: 'gemini-4-neon-high' });
+    const resetAt = Math.floor(Date.now() / 1000) + 5400;
+    await send({ type: 'quotas', quotas: { gemini: { remaining: 0, used: 100, resetsAt: resetAt, windowLabel: '5h' } } });
+    // With API budget available from cliConnections above, Neon must NOT be auto-forced into scheduled mode.
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), false, `${theme}: Neon with API budget stays unscheduled at 0% sub quota`);
+    assert.doesNotMatch(await page.locator('#promptInput').getAttribute('placeholder') || '', /when quota resets/i);
+
+    // Sending a prompt sends normally instead of calling scheduleTask.
+    await page.locator('#promptInput').fill('Run on Gemini API key');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.sent.findLast((m) => m.type === 'send' || m.type === 'scheduleTask')?.type), 'send', `${theme}: sends normally instead of scheduling`);
+
+    // When API keys are capped, Neon cleanly re-arms auto-scheduling at 0% subscription quota.
+    const allCapped = { ...api, keys: KEYS.map((k) => ({ ...k, spentUsd: 8, remainingUsd: 0, state: 'capped' })), spentUsd: 32, remainingUsd: 0 };
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false, geminiApi: allCapped,
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), true, `${theme}: Neon arms scheduling once all API keys are capped`);
+
+    // Restoring API budget immediately disarms scheduling for Neon, while Carbon (non-Neon) still arms scheduling.
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false, geminiApi: api,
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), false, `${theme}: Neon disarms scheduling once API budget is available`);
+    await send({ type: 'setActive', modelId: 'gemini-4-carbon-high' });
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), true, `${theme}: non-Neon Gemini model still auto-schedules at 0% quota`);
+
+    assert.deepEqual(problems.filter((p) => !/favicon/i.test(String(p))), [], 'no console errors');
+    await page.close();
+  }
+  console.log('gemini-api-keys-ui ok');
+} finally {
+  await browser.close();
+}

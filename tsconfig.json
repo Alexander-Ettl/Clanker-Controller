@@ -15,7 +15,7 @@
     "maxNodeModuleJsDepth": 0
   },
   "files": [
-    "ai-chat-panel/lib/chat-store.js",
-    "ai-chat-panel/lib/tool-output-store.js"
+    "extensions/chat/lib/chat-store.js",
+    "extensions/chat/lib/tool-output-store.js"
   ]
 }

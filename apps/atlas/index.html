@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clanker Atlas</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script src="/real-ui/agent-icons.js"></script>
+  <script src="/atlas-data.js"></script>
+  <script defer src="/media/composer-features.js"></script>
+  <script defer src="/compare-composer.js"></script>
+  <style>
+    /* Atlas chrome: a dark and a light theme. The product screens inside the frames use their own stylesheet. */
+    :root {
+      --bg: #0f1014; --surface: #13151c; --surface-hover: #191c26; --surface-sunk: #0b0c0f;
+      --ink: #ecebe7; --ink-body: #d9d8d2; --ink-soft: #a3a29b; --mute: #7c7b75;
+      --hairline: rgba(255, 255, 255, 0.075); --hairline-strong: rgba(255, 255, 255, 0.14);
+      --accent: #ffa66b; --accent-ink: #1a1009; --accent-soft: rgba(255, 166, 107, 0.12);
+      --sans: "Inter", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+      --text-l: 15px; --text-m: 14px; --text-s: 13px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      color-scheme: dark;
+    }
+    html.paper {
+      --bg: #f4f2ec; --surface: #fbfaf7; --surface-hover: #ffffff; --surface-sunk: #ebe8e0;
+      --ink: #16161a; --ink-body: #2c2c30; --ink-soft: #57564f; --mute: #77756e;
+      --hairline: rgba(11, 11, 12, 0.08); --hairline-strong: rgba(11, 11, 12, 0.15);
+      --accent: #c4552a; --accent-ink: #ffffff; --accent-soft: rgba(196, 85, 42, 0.1);
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--ink); font: 400 var(--text-m)/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+    button { font: inherit; color: inherit; }
+    a { color: inherit; }
+    code { font: 400 var(--text-s) var(--mono); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+    .app { height: 100vh; display: grid; grid-template-rows: 56px 1fr; }
+
+    /* Top line: wordmark, page switch, theme switch. */
+    .top { display: flex; align-items: center; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--hairline); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; text-decoration: none; }
+    .brand img { width: 26px; height: 26px; }
+    .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface-sunk); border: 1px solid var(--hairline); }
+    .seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 7px; font-size: var(--text-s); font-weight: 500; color: var(--ink-soft); cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease); }
+    .seg button:hover { color: var(--ink); }
+    .seg button:is([aria-selected="true"], [aria-checked="true"]) { background: var(--surface-hover); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--hairline); }
+    .top .spacer { flex: 1; }
+    .top .hint { color: var(--mute); font-size: var(--text-s); }
+    kbd { font: 500 12px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--hairline-strong); color: var(--ink-soft); }
+
+    /* Pages share one layout: a list on the left, the stage on the right. */
+    .page { display: grid; grid-template-columns: 272px 1fr; min-height: 0; }
+    .page[hidden] { display: none; }
+    .page-solo { grid-template-columns: minmax(0, 1fr); }
+    .page-solo iframe { width: 100%; height: 100%; border: 0; display: block; }
+    .list { border-right: 1px solid var(--hairline); overflow-y: auto; padding: 18px 12px 32px; }
+    .list h2 { font-size: var(--text-s); font-weight: 600; color: var(--mute); margin: 18px 10px 6px; }
+    .list h2:first-child { margin-top: 0; }
+    .item { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 9px 10px 10px 12px; border-radius: 9px; cursor: pointer; position: relative; transition: background-color 160ms var(--ease); }
+    .item:hover { background: var(--surface); }
+    .item[aria-current="true"] { background: var(--surface-hover); box-shadow: inset 0 0 0 1px var(--hairline); }
+    .item[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent); }
+    .item b { display: block; font-weight: 500; font-size: var(--text-m); color: var(--ink); }
+    .item span { display: block; font-size: var(--text-s); color: var(--ink-soft); line-height: 1.4; margin-top: 1px; }
+
+    .stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto 1fr; }
+    .stage-head { display: flex; align-items: flex-end; gap: 24px; padding: 22px 28px 18px; }
+    .stage-head .text { flex: 1; min-width: 0; }
+    h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
+    .lede { margin: 8px 0 0; max-width: 65ch; color: var(--ink-body); font-size: var(--text-l); }
+    .next { margin: 8px 0 0; font-size: var(--text-s); color: var(--mute); }
+    .next button { border: 0; background: none; padding: 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; cursor: pointer; }
+    .next button:hover { color: var(--ink); text-decoration-color: currentColor; }
+
+    /* Screens: one panel-sized frame showing the real chat UI. */
+    .panes { display: flex; padding: 0 28px 24px; min-height: 0; justify-content: center; }
+    .pane { flex: 1 1 0; max-width: 720px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pane-label { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-s); color: var(--ink-soft); }
+    .pane-label b { color: var(--ink); font-weight: 600; }
+    .pane-label a { margin-left: auto; color: var(--mute); text-decoration: none; }
+    .pane-label a:hover { color: var(--ink); }
+    .frame { flex: 1; min-height: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--hairline-strong); background: var(--bg); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22); }
+    .frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+
+    /* In other apps: both screenshots share the same frame and coordinates. */
+    .shot { padding: 0 28px 28px; min-height: 0; overflow-y: auto; }
+    .shot-tools { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 3px 0 12px; background: var(--bg); color: var(--ink-soft); font-size: var(--text-s); }
+    .shot-tools button { min-height: 42px; border: 1px solid var(--hairline-strong); border-radius: 8px; padding: 6px 12px; background: var(--surface); color: var(--ink); cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+    .shot-tools button:enabled:hover { background: var(--surface-hover); border-color: var(--accent); }
+    .shot-tools button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+    .shot-tools button:disabled { opacity: .5; cursor: default; }
+    .shot figure { margin: 0; }
+    .shot-image { display: block; position: relative; width: min(100%, var(--image-width)); aspect-ratio: var(--image-ratio); overflow: hidden; border-radius: 10px; background: var(--surface-sunk); box-shadow: 0 0 0 1px var(--hairline-strong); cursor: zoom-in; }
+    .shot-image img { display: block; width: 100%; height: 100%; }
+    .shot-image img[hidden] { display: none; }
+    .shot-marks { position: absolute; inset: 0; pointer-events: none; }
+    .shot-marks::before { content: ""; position: absolute; inset: 0; clip-path: var(--outside); background: rgba(9, 11, 16, .58); }
+    .shot-marks span { position: absolute; border-radius: 3px; outline: 2px solid #ffa66b; box-shadow: 0 0 0 3px rgba(9, 11, 16, .65); }
+    .shot .how { margin-top: 12px; font-size: var(--text-s); color: var(--ink-soft); max-width: 90ch; }
+    #hostDetails { margin: 0 0 4px; color: var(--ink); }
+    @media (hover: none) { .shot-shortcut { display: none; } }
+
+    /* Style guide. */
+    .doc { min-width: 0; overflow-y: auto; padding: 22px 28px 64px; }
+    .doc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; max-width: 1180px; margin: 0 0 28px; padding-bottom: 16px; border-bottom: 1px solid var(--hairline); }
+    .doc-head p { margin: 6px 0 0; color: var(--ink-soft); max-width: 66ch; }
+    .doc section { max-width: 1180px; margin: 0 0 52px; scroll-margin-top: 16px; }
+    .doc h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 4px; }
+    .doc section > p { margin: 0 0 16px; color: var(--ink-soft); max-width: 68ch; }
+    .cmp-col { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; min-width: 0; }
+    .table-wrap { overflow-x: auto; }
+    .tok-role { font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.35; }
+    .cmp-col-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--hairline); background: var(--surface-sunk); font-size: var(--text-s); }
+    .cmp-col-head b { color: var(--ink); font-weight: 600; }
+    .cmp-col-head span { color: var(--mute); font-family: var(--mono); font-size: 11.5px; }
+    .spec-grid { display: flex; flex-direction: column; gap: 16px; }
+    .spec-card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; }
+    .spec-card-head { padding: 12px 16px; border-bottom: 1px solid var(--hairline); display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .spec-card-head b { font-size: var(--text-l); font-weight: 600; color: var(--ink); }
+    .spec-card-head span { font-size: var(--text-s); color: var(--ink-soft); }
+    .spec-side { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; background: #111216; color: #f5f5f7; }
+    html.paper .spec-side { background: #eef0f3; color: #1d1d1f; }
+    .spec-tag { font: 600 11px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); display: flex; justify-content: space-between; gap: 8px; }
+    .spec-frame { width: 100%; height: 150px; border: 0; border-radius: 10px; display: block; background: transparent; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-size: var(--text-s); font-weight: 600; color: var(--mute); padding: 8px 10px; border-bottom: 1px solid var(--hairline-strong); }
+    td { padding: 9px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
+    tr.copy { cursor: copy; }
+    tr.copy:hover td { background: var(--surface-hover); }
+    .sw { display: inline-flex; align-items: center; gap: 9px; font: 400 12px var(--mono); color: var(--ink-soft); white-space: nowrap; }
+    .sw i { width: 20px; height: 20px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--hairline-strong); display: block; flex: none; }
+    .sample { color: var(--ink); }
+    .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 4px; }
+    .icon { border: 0; background: transparent; border-radius: 10px; padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 9px; cursor: copy; color: var(--ink); transition: background-color 160ms var(--ease); }
+    .icon:hover { background: var(--surface); }
+    .icon svg { width: 22px; height: 22px; }
+    .icon img { width: 30px; height: 30px; }
+    .icon span { font-size: var(--text-s); color: var(--ink-soft); }
+    .agents { display: flex; flex-wrap: wrap; gap: 18px 28px; }
+    .agent { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+    .agent svg { width: 26px; height: 26px; }
+    /* Competitor matrix. */
+    .cmp-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; max-width: 1180px; margin: 0 0 18px; }
+    .cmp-kpi { text-align: left; border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface); padding: 12px 14px; cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
+    .cmp-kpi:hover { background: var(--surface-hover); border-color: var(--hairline-strong); }
+    .cmp-kpi[aria-pressed="true"] { background: var(--surface-hover); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+    .cmp-kpi .k-num { display: block; font: 650 24px/1.1 var(--sans); letter-spacing: -0.02em; color: var(--ink); }
+    .cmp-kpi .k-lbl { display: flex; align-items: center; gap: 6px; margin-top: 6px; font: 500 12.5px/1.3 var(--sans); color: var(--ink-soft); }
+    .cmp-kpi .k-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .cmp-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: 1180px; margin: 0 0 16px; }
+    .cmp-search { flex: 1 1 240px; min-width: 0; height: 36px; border: 1px solid var(--hairline-strong); border-radius: 9px; background: var(--surface); color: var(--ink); padding: 0 12px; font: 400 var(--text-s)/1 var(--sans); }
+    .cmp-search::placeholder { color: var(--mute); }
+    .cmp-search:focus { outline: none; border-color: var(--accent); }
+    .cmp-count { font: 500 12px var(--mono); color: var(--mute); white-space: nowrap; }
+    .cmp-matrix-card { max-width: 1180px; border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; }
+    .cmp-table { width: 100%; border-collapse: collapse; min-width: 860px; }
+    .cmp-table th { position: sticky; top: 0; background: var(--surface-sunk); font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 10px 12px; border-bottom: 1px solid var(--hairline-strong); white-space: nowrap; }
+    .cmp-table th.is-clanker { color: var(--ink); background: var(--accent-soft); }
+    .cmp-table td { padding: 12px; border-bottom: 1px solid var(--hairline); vertical-align: top; font-size: 12.5px; line-height: 1.45; }
+    .cmp-table tr:last-child td { border-bottom: 0; }
+    .cmp-table td.is-clanker { background: rgba(255, 166, 107, 0.04); }
+    html.paper .cmp-table td.is-clanker { background: rgba(196, 85, 42, 0.04); }
+    .cmp-feat-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cmp-feat-name { font-weight: 600; font-size: 13.5px; color: var(--ink); }
+    .cmp-feat-cat { font: 500 11px var(--mono); color: var(--mute); }
+    .cmp-feat-note { margin-top: 4px; color: var(--ink-soft); font-size: 12.5px; max-width: 44ch; }
+    .cmp-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; font: 600 10.5px/1.3 var(--mono); letter-spacing: 0.02em; text-transform: uppercase; border: 1px solid transparent; }
+    .cmp-badge.is-gap { color: #ff8c73; background: rgba(255, 122, 96, 0.14); border-color: rgba(255, 122, 96, 0.28); }
+    .cmp-badge.is-partial { color: #f6c16a; background: rgba(246, 193, 106, 0.14); border-color: rgba(246, 193, 106, 0.28); }
+    .cmp-badge.is-have { color: #67d9a7; background: rgba(63, 207, 142, 0.13); border-color: rgba(63, 207, 142, 0.26); }
+    .cmp-badge.is-edge { color: #ffb37f; background: rgba(255, 166, 107, 0.15); border-color: rgba(255, 166, 107, 0.3); }
+    .cmp-badge.is-cut { color: var(--ink-soft); background: var(--surface-sunk); border-color: var(--hairline-strong); }
+    html.paper .cmp-badge.is-gap { color: #b52d17; background: rgba(201, 59, 34, 0.1); border-color: rgba(201, 59, 34, 0.24); }
+    html.paper .cmp-badge.is-partial { color: #8c5500; background: rgba(180, 114, 0, 0.1); border-color: rgba(180, 114, 0, 0.24); }
+    html.paper .cmp-badge.is-have { color: #126b3c; background: rgba(24, 134, 75, 0.1); border-color: rgba(24, 134, 75, 0.24); }
+    html.paper .cmp-badge.is-edge { color: #a4411b; background: rgba(196, 85, 42, 0.1); border-color: rgba(196, 85, 42, 0.24); }
+    .cmp-prio { font: 600 10.5px/1.3 var(--mono); padding: 2px 6px; border-radius: 5px; background: var(--surface-sunk); color: var(--ink); border: 1px solid var(--hairline-strong); }
+    .cmp-cell { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-body); white-space: nowrap; }
+    .cmp-cell.is-no { color: var(--mute); }
+    .cmp-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
+    .cmp-dot.is-yes { background: #3fcf8e; }
+    .cmp-dot.is-part { background: linear-gradient(90deg, #f6c16a 50%, transparent 50%); box-shadow: inset 0 0 0 1.2px #f6c16a; }
+    .cmp-dot.is-no { background: transparent; box-shadow: inset 0 0 0 1.2px var(--hairline-strong); }
+    html.paper .cmp-dot.is-yes { background: #18864b; }
+    html.paper .cmp-dot.is-part { background: linear-gradient(90deg, #b87400 50%, transparent 50%); box-shadow: inset 0 0 0 1.2px #b87400; }
+    .cmp-clanker-cell { font-weight: 500; color: var(--ink); }
+    .cmp-empty { padding: 36px 20px; text-align: center; color: var(--ink-soft); }
+    .item .item-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .item .item-ct { font: 500 11.5px var(--mono); color: var(--mute); }
+
+    .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 8px); padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: var(--text-s); font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease), transform 160ms var(--ease); }
+    .toast.is-show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 980px) {
+      .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+      .list { border-right: 0; border-bottom: 1px solid var(--hairline); display: flex; gap: 4px; overflow-x: auto; padding: 10px; min-width: 0; }
+      .list h2, .item span { display: none; }
+      .item { white-space: nowrap; width: auto; }
+      .cmp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .top .hint { display: none; }
+      #page-screens .stage-head { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+      #page-screens .stage-head .text { flex: 1 1 440px; }
+    }
+    @media (max-width: 640px) {
+      .app { grid-template-rows: auto 1fr; }
+      .top { flex-wrap: wrap; gap: 10px 12px; padding: 10px 14px; min-width: 0; }
+      .brand { white-space: nowrap; font-size: 17px; }
+      .top .spacer { display: none; }
+      .top nav.seg { order: 3; width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+      .top nav.seg::-webkit-scrollbar { display: none; }
+      .top nav.seg button { flex: 1 0 auto; padding: 6px 8px; font-size: 12px; white-space: nowrap; }
+      .top [role="radiogroup"] { margin-left: auto; }
+      .stage-head { padding: 16px 16px 12px; }
+      h1 { font-size: 26px; }
+      .panes, .shot { padding: 0 12px 16px; }
+      .doc { padding: 16px 14px 48px; }
+      .cmp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .cmp-toolbar .seg { width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+      .cmp-toolbar .seg button { flex: 1 0 auto; white-space: nowrap; padding: 6px 10px; }
+      .pane { min-height: 320px; }
+      .shot-image { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    #composerCompare { margin: 16px 0; padding: 15px 18px; border: 1px solid var(--hairline-strong); border-radius: 14px; background: var(--surface); }
+    #composerCompare summary { cursor: pointer; font-size: 16px; font-weight: 650; }
+    #composerCount { margin-left: 8px; color: var(--ink-soft); font-size: 12px; font-weight: 500; }
+    .composer-connect { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 16px 0 10px; }
+    #composerConnect { padding: 6px 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; color: var(--ink); background: var(--surface-hover); cursor: pointer; }
+    #composerConnection, #composerFeatures span { color: var(--ink-soft); font-size: 12px; }
+    #composerCode { max-width: 100%; width: 38ch; font: 500 12px var(--mono); padding: 5px 10px; border: 1px solid var(--hairline-strong); border-radius: 7px; background: var(--surface-sunk); color: var(--ink); }
+    #composerFilter { width: 100%; max-width: 380px; }
+    #composerFeatures { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); max-height: 300px; overflow: auto; gap: 8px; margin-top: 10px; }
+    #composerFeatures button { display: grid; align-content: start; gap: 4px; padding: 10px 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; text-align: left; background: var(--surface-sunk); color: inherit; font: inherit; transition: border-color 140ms var(--ease); }
+    #composerFeatures button:enabled:hover { cursor: pointer; border-color: var(--accent); }
+    .composer-guide { display: inline-block; font-size: 12px; color: var(--accent); margin-top: 10px; }
+    #composerFeed { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-sunk); font: 400 12px/1.5 var(--mono); color: var(--ink-body); }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <a class="brand" href="/"><img src="/img/projects/clanker.svg" alt="" />Clanker Atlas</a>
+      <nav class="seg" role="tablist" aria-label="Atlas pages">
+        <button role="tab" data-page="screens" aria-selected="true">Screens</button>
+        <button role="tab" data-page="hosts" aria-selected="false">In other apps</button>
+        <button role="tab" data-page="walkthrough" aria-selected="false">Walkthrough</button>
+        <button role="tab" data-page="style" aria-selected="false">Style guide</button>
+        <button role="tab" data-page="compare" aria-selected="false">Compare</button>
+        <button role="tab" data-page="auto" aria-selected="false">Auto routing</button>
+      </nav>
+      <a href="/atlas/wiki/" style="color:var(--ink);font-weight:600;text-underline-offset:4px">Wiki</a>
+      <span class="spacer"></span>
+      <span class="hint"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>T</kbd> for theme</span>
+      <div class="seg" role="radiogroup" aria-label="Theme">
+        <button role="radio" data-theme="ink" aria-selected="true">Dark</button>
+        <button role="radio" data-theme="paper" aria-selected="false">Light</button>
+      </div>
+    </header>
+
+    <main class="page" id="page-screens">
+      <nav class="list" id="screenList" aria-label="Screens"></nav>
+      <section class="stage">
+        <div class="stage-head">
+          <div class="text">
+            <h1 id="screenTitle"></h1>
+            <p class="lede" id="screenLede"></p>
+            <p class="next" id="screenNext"></p>
+          </div>
+        </div>
+        <div class="panes">
+          <div class="pane">
+            <div class="pane-label"><b>Clanker Controller</b>0.5.2<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.5.2"></iframe></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <main class="page" id="page-hosts" hidden>
+      <nav class="list" id="hostList" aria-label="Host apps"></nav>
+      <section class="stage">
+        <div class="stage-head"><div class="text"><h1 id="hostTitle"></h1><p class="lede" id="hostLede"></p></div></div>
+        <div class="shot">
+          <div class="shot-tools">
+            <button id="hostHighlight" type="button" aria-pressed="false" aria-controls="hostMarks">Highlight Clanker additions</button>
+            <button id="hostOriginal" type="button" aria-pressed="false" aria-controls="hostLink" aria-keyshortcuts="Space" disabled>Original view</button>
+            <span class="shot-shortcut" id="hostShortcut">Hold <kbd>Space</kbd> to peek at the original</span>
+          </div>
+          <figure>
+            <a class="shot-image" id="hostLink" target="_blank" rel="noopener">
+              <img id="hostImg" alt="" />
+              <img id="hostBefore" alt="" hidden />
+              <span class="shot-marks" id="hostMarks" aria-hidden="true" hidden></span>
+            </a>
+            <figcaption class="how"><p id="hostDetails" hidden></p><span id="hostHow"></span></figcaption>
+          </figure>
+        </div>
+      </section>
+    </main>
+
+    <main class="page" id="page-style" hidden>
+      <nav class="list" aria-label="Style guide sections">
+        <button class="item" data-jump="components"><b>Components</b><span>Live specimens from the real CSS</span></button>
+        <button class="item" data-jump="colors"><b>Colors</b><span>Dark and light tokens</span></button>
+        <button class="item" data-jump="type"><b>Type</b><span>System font stack</span></button>
+        <button class="item" data-jump="system"><b>Radii &amp; motion</b><span>Surfaces, corners, easing</span></button>
+        <button class="item" data-jump="icons"><b>Icons</b><span>One stroke set, 16px grid</span></button>
+        <button class="item" data-jump="marks"><b>Agent &amp; project marks</b><span>Provider accents</span></button>
+      </nav>
+      <div class="doc" id="styleDoc">
+        <div class="doc-head">
+          <div>
+            <h1>Style guide</h1>
+            <p>The Liquid Glass system of Clanker Controller 0.5.2: tokens and components from <code>extensions/chat/media/style.css</code>, shown in the active theme.</p>
+          </div>
+        </div>
+
+        <section id="components">
+          <h2>Components</h2>
+          <p>Live specimens rendered from the real stylesheet in the active theme (toggle <strong>Dark</strong> / <strong>Light</strong> above). Click interactive toggles to feel the surfaces, radii and accents.</p>
+          <div class="spec-grid" id="componentSpecs"></div>
+        </section>
+
+        <section id="colors">
+          <h2>Colors</h2>
+          <p>Real CSS custom properties. Click any row to copy its token.</p>
+          <div class="cmp-col">
+            <div class="cmp-col-head"><b>Liquid Glass</b><span>extensions/chat/media/style.css</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Token</th><th>Dark</th><th>Light</th></tr></thead><tbody id="colorRows"></tbody></table></div>
+          </div>
+        </section>
+
+        <section id="type">
+          <h2>Type</h2>
+          <p>Clanker uses the system font (SF Pro Text, then Inter and the platform sans) with SF Mono or Cascadia Code for commands.</p>
+          <div class="cmp-col">
+            <div class="cmp-col-head"><b>Type scale</b><span>SF Pro Text · SF Mono / Cascadia</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Style</th><th>Sample</th><th>Spec</th></tr></thead><tbody id="typeRows"></tbody></table></div>
+          </div>
+        </section>
+
+        <section id="system">
+          <h2>Radii, surfaces &amp; motion</h2>
+          <p>The surface, corner and motion rules every component follows.</p>
+          <div class="cmp-col">
+            <table><thead><tr><th>Dimension</th><th>Rule</th></tr></thead><tbody id="systemRows"></tbody></table>
+          </div>
+        </section>
+
+        <section id="icons">
+          <h2>Icons</h2>
+          <p>Drawn on a 16px grid with a 1.45 stroke so they sit next to VS Code's codicons. Click one to copy its SVG.</p>
+          <div class="icons" id="iconGrid"></div>
+        </section>
+
+        <section id="marks">
+          <h2>Agent and project marks</h2>
+          <p>Each provider keeps one accent color across the rail, model menu and transcript.</p>
+          <div class="cmp-col" style="padding:16px;margin-bottom:20px">
+            <div class="spec-tag" style="margin-bottom:12px"><span>Provider accents</span><span>#ffa66b · #8b5cf6 · #0ea5e9</span></div>
+            <div class="agents" id="agentMarks"></div>
+          </div>
+          <div class="icons" id="projectGrid"></div>
+        </section>
+      </div>
+    </main>
+
+    <main class="page page-solo" id="page-auto" hidden>
+      <iframe id="autoFrame" title="How Auto picks a model" loading="lazy"></iframe>
+    </main>
+
+    <main class="page" id="page-compare" hidden>
+      <nav class="list" id="compareList" aria-label="Comparison filters"></nav>
+      <div class="doc" id="compareDoc">
+        <div class="doc-head">
+          <div>
+            <h1>Provider capabilities</h1>
+            <p>Compare Clanker workflows across CLI providers. Each provider column describes its integration in Clanker. Unverified cells mark gaps in the available evidence.</p>
+          </div>
+          <span class="cmp-count" id="compareShown"></span>
+        </div>
+
+        <details id="composerCompare">
+          <summary>Live Composer <span id="composerCount"></span></summary>
+          <div class="composer-connect">
+            <button type="button" id="composerConnect">Connect chat</button>
+            <span id="composerConnection" role="status">Connect a Clanker chat to use its controls and follow its stream.</span>
+            <input id="composerCode" readonly hidden aria-label="Atlas pairing code">
+          </div>
+          <input class="cmp-search" id="composerFilter" type="search" aria-label="Filter composer features" placeholder="Find a control, skill or slash command">
+          <div id="composerFeatures"></div>
+          <a class="composer-guide" href="/atlas/wiki/providers/composer-capabilities/">Provider capability guide ↗</a>
+          <pre id="composerFeed" role="log" aria-label="Live Clanker output" hidden></pre>
+        </details>
+
+        <div class="cmp-kpis" id="compareKpis" role="group" aria-label="Verdict summary"></div>
+
+        <div class="cmp-toolbar">
+          <input class="cmp-search" id="compareSearch" type="search" placeholder="Filter by feature, command, or provider note (e.g. Shift+Tab, hooks, /review)..." aria-label="Search comparison matrix" />
+          <div class="seg" role="radiogroup" aria-label="Filter by provider" id="compareProviders">
+            <button role="radio" data-cmp-provider="all" aria-selected="true">All</button>
+            <button role="radio" data-cmp-provider="claude" aria-selected="false">Claude</button>
+            <button role="radio" data-cmp-provider="codex" aria-selected="false">Codex</button>
+            <button role="radio" data-cmp-provider="gemini" aria-selected="false">Antigravity</button>
+            <button role="radio" data-cmp-provider="copilot" aria-selected="false">Copilot</button>
+          </div>
+        </div>
+
+        <div class="cmp-matrix-card">
+          <div class="table-wrap">
+            <table class="cmp-table">
+              <thead>
+                <tr>
+                  <th style="min-width:360px">Capability &amp; decision</th>
+                  <th class="is-clanker">Clanker Controller</th>
+                  <th>Claude Code</th>
+                  <th>Codex</th>
+                  <th>Antigravity</th>
+                  <th>Copilot</th>
+                </tr>
+              </thead>
+              <tbody id="compareRows"></tbody>
+            </table>
+          </div>
+          <div class="cmp-empty" id="compareEmpty" hidden>No capabilities match the current filter.</div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    const SCREENS = [
+      { id: 'empty', guide: 'chat/composer-and-editor-input/', group: 'Start', title: 'Start a chat', sub: 'Project, starters and composer', state: 'empty',
+        lede: 'A calm start: the project you are in, starters that fit it, and the composer.', next: ['active'] },
+      { id: 'active', guide: 'chat/history-and-recovery/#read-thoughts-and-steps', group: 'Working in a chat', title: 'Active chat', sub: 'Progress checklists and thought visibility', state: 'active',
+        lede: 'At detail level 2, follow the latest checklist in each turn. Open a step count to inspect the work. A thought posted after the checklist stays visible until the next update or reply.', next: ['running', 'composer', 'media'] },
+      { id: 'running', guide: 'chat/history-and-recovery/#read-thoughts-and-steps', group: 'Working in a chat', title: 'Running command pill', sub: 'Pulsating tool icon and dual timers', state: 'running',
+        lede: 'A running command keeps the frosted-glass Thinking pill, swaps the orb for a softly pulsating tool icon, and displays both command time and total prompt time.', next: ['composer', 'media'] },
+      { id: 'composer', guide: 'chat/composer-and-editor-input/#compose-send-and-steer', group: 'Working in a chat', title: 'Composer, quotes and markup', sub: 'Jump to a quoted answer and pin tools', state: 'composer',
+        lede: 'Click a sent reply quote to return to its source. Use the composer’s + menu to attach a skill or pin a control beside the draft.', next: ['agents', 'voice'] },
+      { id: 'media', guide: 'chat/composer-and-editor-input/#attach-mark-up-and-open-files', group: 'Working in a chat', title: 'Media and files', sub: 'Audio, CAD, documents and tables', state: 'media',
+        lede: 'Inspect media and documents in the reply. Markdown files open formatted, with a Source toggle. The radio walkthrough includes PCB drawings and 3D enclosure previews.', next: ['find'] },
+      { id: 'find', guide: 'chat/history-and-recovery/#restore-search-and-fork', group: 'Working in a chat', title: 'Find in chat', sub: 'Search the transcript or just replies', state: 'find',
+        lede: 'Open Find with Ctrl+F. Choose Replies to skip prompts, tool output and thoughts, then press Enter to move to the next match.', next: ['radio'] },
+      { id: 'radio', guide: 'atlas/screens-and-walkthroughs/#build-a-radio', group: 'Walkthroughs', title: 'Build a radio', sub: '10-turn chat: Figma, PCB, CAD, code & audio', state: 'radio',
+        lede: 'One continuous 10-turn chat from Figma concept to a working FM/AM bedside radio: KiCad 4-layer PCB ready for JLCPCB, 3D-printable STL enclosure, ESP32-S3 firmware, and trimmed WAV wake-up chime.', next: ['consultant'] },
+      { id: 'consultant', guide: 'atlas/screens-and-walkthroughs/#consultant-brief', group: 'Walkthroughs', title: 'Consultant brief', sub: '6-turn chat: pricing, Excel, redline & deck', state: 'consultant',
+        lede: 'One chat for strategy and advisory work: EU competitor CSV, 3-year Excel unit economics, marked-up supplier MSA redline, quoted interview audio, and a board-ready PDF deck.', next: ['agents'] },
+      { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#multi-lane-routines-and-agents-panel', group: 'Agents', title: 'Managing agents', sub: 'Subagents, Councils, Routines & narrow rail', state: 'agents',
+        lede: 'Inspect live helper agents, multi-lane Routines and Council runs from the top-right Agents button; narrow panels collapse the list into a left-side vertical icon rail with spinners and status dots.', next: ['loops'] },
+      { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', state: 'loops',
+        lede: 'Long review and fix cycles show the current round, what was verified, and how much quota they keep in reserve.', next: [] },
+      { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Mic loopback test, transcription and dictionary', state: 'voice',
+        lede: 'Choose a microphone, run the live loopback test and level meter, pick a transcription provider, and curate project vocabulary.', next: ['settings'] },
+      { id: 'voice-reduced', guide: 'voice/dictation-and-recovery/#recording-feedback', group: 'Input', title: 'Dictation with reduced effects', sub: 'Listening and input feedback', state: 'voice-reduced',
+        lede: 'With Reduce visual effects on, dictation shows a steady Listening label and an input-level indicator, then Transcribing. The input here is simulated.', next: ['voice'] },
+      { id: 'manage', guide: 'chat/projects-and-worktrees/', group: 'Organize', title: 'Chats and folders', sub: 'History, folders and worktrees', state: 'manage',
+        lede: 'Recent chats sit one click away on the right. The full organizer groups them by folder and worktree.', next: ['share', 'settings'] },
+      { id: 'share', guide: 'chat/projects-and-worktrees/#share-a-chat', group: 'Organize', title: 'Share and import chat', sub: 'Highlighted redactions and read-only fork', state: 'share',
+        lede: 'Select completed turns, review highlighted redactions before saving a .clanker-share file or copying Markdown, and open received files read-only.', next: ['knowledge', 'manage'] },
+      { id: 'knowledge', guide: 'chat/projects-and-worktrees/#knowledge-bases', group: 'Organize', title: 'Knowledge and team skills', sub: 'Offline GitHub repos and skill review', state: 'settings-knowledge',
+        lede: 'Link GitHub or GitHub Enterprise repos to all projects or chosen ones for offline reference, and review repo skills before trusting them.', next: ['settings'] },
+      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Accounts, Usage History, Typing and routing', state: 'settings',
+        lede: 'Manage CLI accounts, Gemini API key pools, Usage History charts, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
+      { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', state: 'settings-developer',
+        lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
+    ];
+
+    const HOSTS = [
+      { id: 'blender', title: 'Blender', sub: 'A storybook material study', size: [2560, 1412],
+        regions: [[1734, 105, 368, 722], [2151, 318, 397, 193], [701, 285, 625, 401]],
+        details: 'Clanker sidebar, the cottage roof with its new glaze and ivory flecks, and the material in Blender’s Properties editor.',
+        lede: 'Select the roof of a storybook mushroom cottage and ask Clanker for a poppy-red glaze with ivory flecks. Compare it with the original rose clay.',
+        how: 'Captured in Blender 5.0. The cottage and materials are built in Blender, and the sample conversation is staged in a native sidebar.' },
+      { id: 'onshape', title: 'Onshape', sub: 'A panel beside the feature tree', size: [1930, 937],
+        regions: [[1452, 46, 438, 852], [1892, 552, 36, 40], [998, 264, 208, 94]],
+        details: 'Clanker chat panel, launcher tile, and the marker on the parts Clanker is reading.',
+        lede: 'In Onshape, Clanker opens as a right-hand panel like the built-in ones. The parts you select are what it reads, and its answer can become a feature.',
+        how: 'Real Onshape Part Studio screenshot from the Onshape help centre. The panel is drawn in Onshape\'s font and controls (tools/ui-atlas/hosts/compose.html).' },
+      { id: 'ableton', title: 'Ableton Live', sub: 'A Max for Live device', size: [2559, 1364],
+        regions: [[14, 1112, 1150, 209], [1005, 337, 81, 104], [1005, 105, 81, 14]],
+        details: 'Clanker device, selected vocal passage, and its marker in the timeline ruler.',
+        lede: 'In Live, Clanker is a device on the track. Select a time range, say what bothers you, and only that range changes. Locked stems stay untouched.',
+        how: 'Real Ableton Live 12 screenshot (Wikimedia Commons, CC0). Clips and the device are drawn in Live\'s style over the empty set (tools/ui-atlas/hosts/compose.html).' },
+    ];
+
+    const STORY_IDS = new Set(['radio', 'consultant']);
+
+    const $ = (id) => document.getElementById(id);
+    const state = { page: 'screens', screen: 'active', host: 'blender', paper: false,
+      highlight: false, original: false, spaceHeld: false,
+      cmpStatus: 'all', cmpCategory: 'all', cmpProvider: 'all', cmpQuery: '' };
+    const theme = () => (state.paper ? 'light' : 'dark');
+
+    function toast(text) {
+      const t = $('toast'); t.textContent = text; t.classList.add('is-show');
+      clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('is-show'), 1400);
+    }
+    function copy(text, label) { navigator.clipboard?.writeText(text).catch(() => {}); toast(`Copied ${label}`); }
+    function select(group, attr, value) {
+      document.querySelectorAll(`[${attr}]`).forEach((b) => b.setAttribute('aria-selected', String(b.getAttribute(attr) === value)));
+    }
+
+    function renderList(el, items, current, onPick, grouped) {
+      el.innerHTML = '';
+      let last = null;
+      for (const s of items) {
+        if (grouped && s.group !== last) { const h = document.createElement('h2'); h.textContent = s.group; el.append(h); last = s.group; }
+        const b = document.createElement('button');
+        b.className = 'item'; b.dataset.id = s.id;
+        b.innerHTML = `<b>${s.title}</b><span>${s.sub}</span>`;
+        b.setAttribute('aria-current', String(s.id === current));
+        b.addEventListener('click', () => onPick(s.id));
+        el.append(b);
+      }
+    }
+
+    function showScreen(id) {
+      const s = SCREENS.find((x) => x.id === id) || SCREENS[1];
+      state.screen = s.id;
+      renderList($('screenList'), SCREENS, s.id, showScreen, true);
+      $('screenTitle').textContent = s.title;
+      $('screenLede').textContent = s.lede;
+      const nexts = s.next.map((n) => SCREENS.find((x) => x.id === n)).filter(Boolean);
+      $('screenNext').innerHTML = nexts.length ? 'Leads to ' + nexts.map((n) => `<button data-go="${n.id}">${n.title.toLowerCase()}</button>`).join(', ') : '';
+      const guide = document.createElement('a');
+      guide.href = '/atlas/wiki/' + s.guide;
+      guide.textContent = 'Workflow guide';
+      $('screenNext').append(nexts.length ? ' · ' : '', guide);
+      if (s.id === 'radio') {
+        const stages = document.createElement('a');
+        stages.id = 'radioStages';
+        stages.href = '/alarm-clock.html?theme=' + theme();
+        stages.textContent = 'Explore design stages';
+        $('screenNext').append(' · ', stages);
+      }
+      $('screenNext').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.go)));
+      const url = `/real-ui/?state=${encodeURIComponent(s.state)}&theme=${theme()}&embed=1`;
+      $('chatFrame').src = url; $('chatOpen').href = url;
+      select('page', 'data-page', STORY_IDS.has(s.id) ? 'walkthrough' : 'screens');
+      history.replaceState(null, '', `#screens/${s.id}`);
+    }
+
+    function updateHostView() {
+      const original = state.original || state.spaceHeld;
+      const highlight = state.highlight && !original;
+      $('hostImg').hidden = original;
+      $('hostBefore').hidden = !original;
+      $('hostLink').href = (original ? $('hostBefore') : $('hostImg')).src;
+      $('hostOriginal').setAttribute('aria-pressed', String(original));
+      $('hostHighlight').setAttribute('aria-pressed', String(highlight));
+      $('hostMarks').hidden = !highlight;
+      $('hostDetails').hidden = !highlight;
+    }
+
+    function showHost(id) {
+      const h = HOSTS.find((x) => x.id === id) || HOSTS[0];
+      state.host = h.id;
+      renderList($('hostList'), HOSTS, h.id, showHost, false);
+      $('hostTitle').textContent = `Clanker in ${h.title}`;
+      $('hostLede').textContent = h.lede;
+      $('hostHow').textContent = h.how;
+      $('hostDetails').textContent = h.details;
+      const [width, height] = h.size;
+      const frame = $('hostLink');
+      frame.style.setProperty('--image-ratio', width / height);
+      frame.style.setProperty('--image-width', `calc(${width / height} * max(240px, 100dvh - 330px))`);
+      const marks = $('hostMarks');
+      const regions = h.regions.map(([x, y, w, h]) => [100 * x / width, 100 * y / height, 100 * w / width, 100 * h / height]);
+      // Each cutout returns along the same line to the origin, leaving only the outer scrim visible.
+      const cutouts = regions.map(([x, y, w, h]) => `${x}% ${y}%, ${x + w}% ${y}%, ${x + w}% ${y + h}%, ${x}% ${y + h}%, ${x}% ${y}%, 0 0`);
+      marks.style.setProperty('--outside', `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${cutouts.join(', ')})`);
+      marks.replaceChildren(...regions.map(([x, y, w, h]) => {
+        const mark = document.createElement('span');
+        Object.assign(mark.style, { left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` });
+        return mark;
+      }));
+      const img = $('hostImg');
+      const before = $('hostBefore');
+      state.original = false;
+      state.spaceHeld = false;
+      img.src = `/img/hosts/${h.id}.png`;
+      img.alt = `${h.title} with Clanker Controller. Open full-size screenshot.`;
+      before.src = `/img/hosts/${h.id}-before.png`;
+      before.alt = `Original ${h.title} view. Open full-size screenshot.`;
+      $('hostOriginal').disabled = true;
+      $('hostShortcut').hidden = true;
+      before.decode().then(() => {
+        if (state.host !== h.id) return;
+        $('hostOriginal').disabled = false;
+        $('hostShortcut').hidden = false;
+      }).catch(() => {});
+      updateHostView();
+      history.replaceState(null, '', `#hosts/${h.id}`);
+    }
+
+    function showPage(page) {
+      releaseHostPreview();
+      if (page === 'walkthrough') {
+        state.page = 'screens';
+        if (!STORY_IDS.has(state.screen)) state.screen = 'radio';
+      } else {
+        state.page = page;
+        if (page === 'screens' && STORY_IDS.has(state.screen) && location.hash === '#screens') state.screen = 'active';
+      }
+      for (const p of ['screens', 'hosts', 'style', 'compare', 'auto']) $(`page-${p}`).hidden = p !== state.page;
+      select('page', 'data-page', page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen)) ? 'walkthrough' : state.page);
+      document.querySelector('.top .hint').style.visibility = ['style', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
+      if (state.page === 'screens') showScreen(state.screen);
+      if (state.page === 'hosts') showHost(state.host);
+      if (state.page === 'style') history.replaceState(null, '', '#style');
+      if (state.page === 'compare') renderCompare(true);
+      if (state.page === 'auto') {
+        if (!$('autoFrame').src) $('autoFrame').src = '/model-selector-flow.html?theme=' + theme();
+        history.replaceState(null, '', '#auto');
+      }
+    }
+
+    function setTheme(paper) {
+      state.paper = paper;
+      document.documentElement.classList.toggle('paper', paper);
+      select('theme', 'data-theme', paper ? 'paper' : 'ink');
+      if ($('radioStages')) $('radioStages').href = '/alarm-clock.html?theme=' + theme();
+      const msg = { deckTheme: theme() };
+      for (const f of [$('chatFrame'), $('autoFrame'), ...document.querySelectorAll('.spec-frame')]) {
+        try { f.contentWindow?.postMessage(msg, location.origin); } catch {}
+      }
+    }
+
+    function renderStyleGuide() {
+      const renderColorRows = (rows) => rows.map(([tok, role, dark, light]) => `
+        <tr class="copy" data-copy="var(${tok})"><td><code>${tok}</code><div class="tok-role">${role}</div></td>
+          <td><span class="sw"><i style="background:${dark}"></i>${dark}</span></td>
+          <td><span class="sw"><i style="background:${light}"></i>${light}</span></td></tr>`).join('');
+      const renderTypeRows = (rows) => rows.map((t) => `
+        <tr class="copy" data-copy="${t.css}"><td><b style="font-weight:500">${t.name}</b><br><span style="color:var(--ink-soft);font-size:12px">${t.role}</span></td>
+          <td class="sample" style="${t.style}">${t.sample}</td><td><code>${t.css}</code></td></tr>`).join('');
+      $('colorRows').innerHTML = renderColorRows(COLOR_TOKENS);
+      $('typeRows').innerHTML = renderTypeRows(TYPE_SCALE);
+      $('systemRows').innerHTML = STYLE_SYSTEM.map(([dim, rule]) => `
+        <tr><td><b>${dim}</b></td><td style="color:var(--ink-body)">${rule}</td></tr>`).join('');
+
+      const specs = [
+        { part: 'composer', height: 138, title: 'Composer & Dynamic Island', note: '.composer.glass in style.css' },
+        { part: 'messages', height: 185, title: 'Messages & reply hierarchy', note: '.msg-user and .msg-assistant in style.css' },
+        { part: 'tools', height: 175, title: 'Tool steps & command cards', note: '.tool-card: passed, edit and failed' },
+        { part: 'controls', height: 196, title: 'Buttons, switches & detail slider', note: '.cs-btn, .cs-switch and .detail-slider (settings.css, style.css)' },
+        { part: 'notices', height: 136, title: 'Transient notices & context handoff', note: '.chat-notice.is-schedule and .model-handoff-divider' },
+      ];
+
+      $('componentSpecs').innerHTML = specs.map((s) => `
+        <article class="spec-card">
+          <div class="spec-card-head"><b>${s.title}</b><span>${s.note}</span></div>
+          <div class="spec-side"><div class="spec-tag"><span>Real CSS</span><span>extensions/chat/media</span></div><iframe class="spec-frame" data-part="${s.part}" style="height:${s.height}px" src="/components.html?part=${s.part}&theme=${theme()}" title="${s.title}"></iframe></div>
+        </article>`).join('');
+
+      $('iconGrid').innerHTML = UI_ICONS.map(([name, svg]) => `<button class="icon" data-icon="${name}">${svg}<span>${name}</span></button>`).join('');
+      $('projectGrid').innerHTML = PROJECT_ICONS.map(([name, src]) => `<button class="icon" data-copy="${src}"><img src="${src}" alt=""><span>${name}</span></button>`).join('');
+      const marks = [['claude', 'Claude', '#ffa66b'], ['codex', 'Codex', '#8b5cf6'], ['gemini', 'Antigravity', '#0ea5e9']];
+      const renderMarks = (list) => list.map(([id, label, color]) => `<span class="agent" style="color:${color}">${(window.AGENT_ICONS && window.AGENT_ICONS[id]) || ''}<span style="color:var(--ink)">${label}</span></span>`).join('');
+      $('agentMarks').innerHTML = renderMarks(marks);
+      const icons = Object.fromEntries(UI_ICONS);
+      $('styleDoc').addEventListener('click', (e) => {
+        const icon = e.target.closest('[data-icon]');
+        if (icon) return copy(icons[icon.dataset.icon], `${icon.dataset.icon} icon`);
+        const row = e.target.closest('[data-copy]');
+        if (row) copy(row.dataset.copy, row.dataset.copy);
+      });
+      document.querySelectorAll('[data-jump]').forEach((b) => b.addEventListener('click', () => $(b.dataset.jump).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })));
+    }
+
+    const CMP_DOT = { gap: '#ff7a60', partial: '#f6c16a', have: '#3fcf8e', edge: '#ffa66b', cut: '#8a8882' };
+    const CMP_STATUS_LABEL = Object.fromEntries(COMPETITOR_STATUSES.map((s) => [s.id, s.short]));
+    const CMP_CATEGORIES = [...new Set(COMPETITOR_MATRIX.map((r) => r.category))];
+
+    function renderCompare(syncHash) {
+      const counts = { all: COMPETITOR_MATRIX.length };
+      for (const s of COMPETITOR_STATUSES) {
+        if (s.id !== 'all') counts[s.id] = COMPETITOR_MATRIX.filter((r) => r.status === s.id).length;
+      }
+      const list = $('compareList');
+      list.innerHTML = '<h2>Verdict</h2>' + COMPETITOR_STATUSES.map((s) => `
+        <button class="item" data-cmp-status="${s.id}" aria-current="${state.cmpCategory === 'all' && state.cmpStatus === s.id}">
+          <div class="item-row"><b>${s.label}</b><span class="item-ct">${counts[s.id]}</span></div>
+          <span>${s.sub}</span>
+        </button>`).join('') + '<h2>Category</h2>' + CMP_CATEGORIES.map((cat) => {
+        const ct = COMPETITOR_MATRIX.filter((r) => r.category === cat).length;
+        return `<button class="item" data-cmp-cat="${cat}" aria-current="${state.cmpCategory === cat}">
+          <div class="item-row"><b>${cat}</b><span class="item-ct">${ct}</span></div>
+        </button>`;
+      }).join('');
+
+      $('compareKpis').innerHTML = COMPETITOR_STATUSES.filter((s) => s.id !== 'all').map((s) => `
+        <button class="cmp-kpi" type="button" data-cmp-kpi="${s.id}" aria-pressed="${state.cmpStatus === s.id && state.cmpCategory === 'all'}">
+          <span class="k-num">${counts[s.id]}</span>
+          <span class="k-lbl"><i class="k-dot" style="background:${CMP_DOT[s.id]}"></i>${s.label}</span>
+        </button>`).join('');
+
+      select('cmp-provider', 'data-cmp-provider', state.cmpProvider);
+
+      const q = state.cmpQuery.trim().toLowerCase();
+      const rows = COMPETITOR_MATRIX.filter((r) => {
+        if (state.cmpStatus !== 'all' && r.status !== state.cmpStatus) return false;
+        if (state.cmpCategory !== 'all' && r.category !== state.cmpCategory) return false;
+        if (state.cmpProvider !== 'all' && r.providers[state.cmpProvider][0] === 'no') return false;
+        if (q) {
+          const hay = [r.name, r.category, r.clanker, r.verdict, ...Object.values(r.providers).map((p) => p[1])].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      $('compareShown').textContent = `${rows.length} / ${COMPETITOR_MATRIX.length} shown`;
+      $('compareEmpty').hidden = rows.length > 0;
+      const cell = ([st, note]) => `<td><span class="cmp-cell is-${st}"><i class="cmp-dot is-${st}"></i><span>${note}</span></span></td>`;
+      $('compareRows').innerHTML = rows.map((r) => `
+        <tr>
+          <td>
+            <div class="cmp-feat-top">
+              <span class="cmp-feat-name">${r.name}</span>
+              <span class="cmp-badge is-${r.status}">${CMP_STATUS_LABEL[r.status]}</span>
+              ${r.priority ? `<span class="cmp-prio">${r.priority}</span>` : ''}
+            </div>
+            <div class="cmp-feat-cat">${r.category}</div>
+            <div class="cmp-feat-note">${r.verdict}</div>
+          </td>
+          <td class="is-clanker"><span class="cmp-clanker-cell">${r.clanker}</span></td>
+          ${cell(r.providers.claude)}
+          ${cell(r.providers.codex)}
+          ${cell(r.providers.gemini)}
+          ${cell(r.providers.copilot)}
+        </tr>`).join('');
+
+      if (syncHash) {
+        const suffix = state.cmpStatus !== 'all' ? `/${state.cmpStatus}` : '';
+        history.replaceState(null, '', `#compare${suffix}`);
+      }
+    }
+
+    $('compareList').addEventListener('click', (e) => {
+      const st = e.target.closest('[data-cmp-status]');
+      if (st) { state.cmpStatus = st.dataset.cmpStatus; state.cmpCategory = 'all'; renderCompare(true); return; }
+      const cat = e.target.closest('[data-cmp-cat]');
+      if (cat) {
+        state.cmpCategory = state.cmpCategory === cat.dataset.cmpCat ? 'all' : cat.dataset.cmpCat;
+        state.cmpStatus = 'all';
+        renderCompare(true);
+      }
+    });
+    $('compareKpis').addEventListener('click', (e) => {
+      const k = e.target.closest('[data-cmp-kpi]');
+      if (!k) return;
+      state.cmpCategory = 'all';
+      state.cmpStatus = state.cmpStatus === k.dataset.cmpKpi ? 'all' : k.dataset.cmpKpi;
+      renderCompare(true);
+    });
+    $('compareProviders').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cmp-provider]');
+      if (!b) return;
+      state.cmpProvider = b.dataset.cmpProvider;
+      renderCompare(false);
+    });
+    $('compareSearch').addEventListener('input', (e) => {
+      state.cmpQuery = e.target.value;
+      renderCompare(false);
+    });
+
+    document.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
+    document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme === 'paper')));
+        $('hostHighlight').addEventListener('click', () => {
+      state.highlight = state.original || !state.highlight;
+      state.original = false;
+      updateHostView();
+    });
+    $('hostOriginal').addEventListener('click', () => {
+      state.original = !state.original;
+      updateHostView();
+    });
+
+    function releaseHostPreview() {
+      if (!state.spaceHeld) return;
+      state.spaceHeld = false;
+      updateHostView();
+    }
+    document.addEventListener('keyup', (e) => { if (e.code === 'Space') releaseHostPreview(); });
+    window.addEventListener('blur', releaseHostPreview);
+    document.addEventListener('visibilitychange', releaseHostPreview);
+    // Space still activates a button reached with the keyboard. Clicking a control leaves the preview shortcut available.
+    let keyboardButton = null;
+    document.addEventListener('focusin', (e) => { keyboardButton = e.target.closest('button:focus-visible'); });
+    document.addEventListener('pointerdown', () => { keyboardButton = null; });
+
+    function step(delta) {
+      const list = state.page === 'hosts' ? HOSTS : SCREENS;
+      const cur = state.page === 'hosts' ? state.host : state.screen;
+      const i = list.findIndex((x) => x.id === cur);
+      const next = list[(i + delta + list.length) % list.length].id;
+      (state.page === 'hosts' ? showHost : showScreen)(next);
+      document.querySelector(`.page:not([hidden]) .item[data-id="${next}"]`)?.focus({ preventScroll: false });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (state.page === 'hosts' && e.code === 'Space' && !$('hostOriginal').disabled && e.target !== keyboardButton) {
+        e.preventDefault();
+        if (!e.repeat) {
+          state.original = false;
+          state.spaceHeld = true;
+          updateHostView();
+        }
+        return;
+      }
+      if (e.key === 't' || e.key === 'T') setTheme(!state.paper);
+      if (['style', 'compare', 'auto'].includes(state.page)) return;
+      if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); step(1); }
+      if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); step(-1); }
+    });
+    // Arrow keys pressed inside an embedded screen come back as deckKey messages.
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin) return;
+      if (e.data?.componentHeight && e.data?.part) {
+        const frame = document.querySelector(`.spec-frame[data-part="${e.data.part}"]`);
+        if (frame) frame.style.height = `${Math.max(88, Math.ceil(e.data.componentHeight))}px`;
+        return;
+      }
+      if (e.data?.deckKey === 'ArrowDown' || e.data?.deckKey === 'ArrowRight') step(1);
+      if (e.data?.deckKey === 'ArrowUp' || e.data?.deckKey === 'ArrowLeft') step(-1);
+    });
+
+    renderStyleGuide();
+    function applyHash() {
+      const [page, item] = location.hash.slice(1).split('/');
+      if (page === 'hosts' && item) state.host = item;
+      if (page === 'screens' && item) state.screen = item;
+      if (page === 'walkthrough') state.screen = item === 'consultant' ? 'consultant' : 'radio';
+      if (page === 'compare' && COMPETITOR_STATUSES.some((s) => s.id === item)) state.cmpStatus = item;
+      showPage(['screens', 'hosts', 'walkthrough', 'style', 'compare', 'auto'].includes(page) ? page : 'screens');
+    }
+    window.addEventListener('hashchange', applyHash);
+    applyHash();
+  </script>
+</body>
+</html>

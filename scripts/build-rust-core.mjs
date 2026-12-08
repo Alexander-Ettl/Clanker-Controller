@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 const PROTOCOL_VERSION = 1;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RUST_DIR = path.join(ROOT, 'rust');
-const DEFAULT_OUT_DIR = path.join(ROOT, 'ai-chat-panel', 'bin');
+const RUST_DIR = path.join(ROOT, 'core');
+const DEFAULT_OUT_DIR = path.join(ROOT, 'extensions', 'chat', 'bin');
 
 const TARGET_MAP = {
   'x86_64-unknown-linux-musl': { platformKey: 'linux-x64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: true, isMsvc: false },

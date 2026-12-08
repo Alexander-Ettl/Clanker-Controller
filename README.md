@@ -10,7 +10,7 @@ It runs in **VS Code** and **Antigravity IDE**.
   <img src="docs/images/hero-chat.png" alt="One chat where Claude Opus writes a fix, GPT-6.1-Sol reviews it and Gemini writes the changelog. The usage rings for all three sit on the right." width="900">
 </p>
 
-> The picture above is the real chat page with invented demo data. [`scripts/readme-shots.mjs`](scripts/readme-shots.mjs) renders every screenshot in this README.
+> The picture above is the real chat page with invented demo data.
 
 ## What it already does
 
@@ -58,7 +58,7 @@ Subscription limits work in rolling 5-hour windows that begin with your first me
   <img src="docs/images/settings-windows.png" alt="Settings rows for automatic continue, automatic CLI updates and starting usage windows early, with the last warm-up per provider" width="560">
 </p>
 
-No PC running? An experimental option runs the warm-ups in your own Google Cloud project on a weekly calendar: [setup, costs and removal](docs/cloud-usage-windows.md).
+No PC running? An experimental option runs the warm-ups in your own Google Cloud project on a weekly calendar (see `extensions/chat/cloud-warmup/`).
 
 ## The math: subscriptions vs API prices
 
@@ -114,18 +114,21 @@ node scripts/install-extension.mjs        # vscode, antigravity or all; add --li
 
 Reload the IDE window. The first-run guide connects your CLIs, sets up voice and routing, or offers **Set up with AI** to walk you through it. You can reopen it anytime from **Chat Settings > General > Setup guide**.
 
-Already using Claude Code or Codex? Clanker can find the binaries bundled with their IDE extensions and reuse any sign-in the CLI recognizes. The Setup guide offers **Install** or **Sign in** when a provider needs it. [Provider setup details](ai-chat-panel/README.md#cli-discovery-and-sign-in)
+Already using Claude Code or Codex? Clanker can find the binaries bundled with their IDE extensions and reuse any sign-in the CLI recognizes. The Setup guide offers **Install** or **Sign in** when a provider needs it. [Provider setup details](extensions/chat/README.md#cli-discovery-and-sign-in)
 
-On Windows you can also run `ai-chat-panel/install-into-antigravity.ps1 -Link`.
+On Windows you can also run `extensions/chat/install-into-antigravity.ps1 -Link`.
 
 ## Repository
 
 | Folder | What it is |
 |---|---|
-| [`ai-chat-panel/`](ai-chat-panel/README.md) | The extension: chat UI, scheduler, projects, CLI runners |
-| [`voice-router/`](voice-router/README.md) | Native capture, transcription and prompt routing |
-| [`antigravity-usage-statusbar/`](antigravity-usage-statusbar/README.md) | Usage and quota status extension |
-| [`docs/`](docs/README.md) | Guides, specifications and proposals |
+| [`core/`](core/README.md) | Rust core (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd`) |
+| [`extensions/chat/`](extensions/chat/README.md) | Main extension: chat UI, scheduler, projects, CLI runners |
+| [`extensions/usage/`](extensions/usage/README.md) | Usage and quota statusbar extension |
+| [`extensions/theme/`](extensions/theme/README.md) | Clanker Paper & Ink IDE themes |
+| [`packages/voice-router/`](packages/voice-router/README.md) | Native capture, transcription and prompt routing |
+| [`apps/atlas/`](apps/atlas/) | UI Atlas, Style Guide, and interactive walkthroughs |
+| [`docs/`](docs/README.md) | Current guides and [field-guide wiki](docs/wiki/README.md) |
 
 Working on the code? Start with the [development guide](docs/development.md), [AGENTS.md](AGENTS.md) and the backlog in [TODO.md](TODO.md).
 

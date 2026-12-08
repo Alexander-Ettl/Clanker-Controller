@@ -6,9 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const atlasDir = path.join(root, 'tools', 'ui-atlas');
-const deckPublic = path.join(root, 'site-v1-proposal', 'public');
-const panelMedia = path.join(root, 'ai-chat-panel', 'media');
+const atlasDir = path.join(root, 'apps', 'atlas');
+const deckPublic = path.join(root, 'apps', 'proposal', 'public');
+const panelMedia = path.join(root, 'extensions', 'chat', 'media');
 
 const outArg = process.argv.find((a) => a.startsWith('--out='));
 const targetDir = path.resolve(outArg ? outArg.slice('--out='.length) : (process.env.CLANKER_DASHBOARD_DIR || path.resolve(root, '..', 'clanker-dev-dashboard')));

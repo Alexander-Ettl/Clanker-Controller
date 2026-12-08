@@ -6,9 +6,9 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
-import { LOCAL_STT_MODELS, LocalSttManager } from '../ai-chat-panel/lib/local-stt.js';
-import { withSilenceTrim } from '../ai-chat-panel/lib/voice-archive.js';
-import { transcribeAudio } from '../voice-router/lib/groq-client.mjs';
+import { LOCAL_STT_MODELS, LocalSttManager } from '../extensions/chat/lib/local-stt.js';
+import { withSilenceTrim } from '../extensions/chat/lib/voice-archive.js';
+import { transcribeAudio } from '../packages/voice-router/lib/groq-client.mjs';
 
 const manifest = process.argv[2];
 const useGroq = process.argv.includes('--groq');

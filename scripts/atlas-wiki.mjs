@@ -11,7 +11,7 @@ const slug = text => text.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]
 const plain = token => (token.children || []).map(child => child.type === 'softbreak' ? ' ' : child.content).join('');
 const label = key => key.replaceAll('-', ' ').replace(/^./, c => c.toUpperCase());
 
-export function buildWiki(wikiDir = path.join(root, 'docs/milestone-zero')) {
+export function buildWiki(wikiDir = path.join(root, 'docs/wiki')) {
   const pages = new Map(), files = new Map(), rows = [];
   const url = page => base + (page.key ? page.key + '/' : '');
   for (const name of fs.readdirSync(wikiDir, { recursive: true }).sort()) {
@@ -88,6 +88,6 @@ export function buildWiki(wikiDir = path.join(root, 'docs/milestone-zero')) {
   }
   files.set('catalog.md', [...pages.values()].map(p => '- [' + p.title + '](' + base + 'raw/' + p.rel + ') — ' + p.summary).join('\n') + '\n');
   files.set('search.json', JSON.stringify(rows));
-  for (const asset of ['search.js', 'wiki.css']) files.set(asset, fs.readFileSync(path.join(root, 'tools/ui-atlas/wiki', asset), 'utf8'));
+  for (const asset of ['search.js', 'wiki.css']) files.set(asset, fs.readFileSync(path.join(root, 'apps/atlas/wiki', asset), 'utf8'));
   return files;
 }

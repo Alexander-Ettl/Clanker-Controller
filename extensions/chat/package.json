@@ -1,0 +1,740 @@
+{
+    "name": "ai-chat-panel",
+    "displayName": "Clanker Controller",
+    "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
+    "version": "0.5.2",
+    "publisher": "local",
+    "license": "MPL-2.0",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Alexander-Ettl/Clanker-Controller.git",
+        "directory": "extensions/chat"
+    },
+    "bugs": { "url": "https://github.com/Alexander-Ettl/Clanker-Controller/issues" },
+    "homepage": "https://github.com/Alexander-Ettl/Clanker-Controller#readme",
+    "icon": "media/icon.png",
+    "galleryBanner": { "color": "#000000", "theme": "dark" },
+    "keywords": ["claude", "codex", "gemini", "antigravity", "copilot", "grok", "ai", "chat", "agent", "scheduler", "usage"],
+    "engines": {
+        "vscode": "^1.85.0"
+    },
+    "categories": ["AI", "Chat", "Other"],
+    "activationEvents": [
+        "*",
+        "onUri",
+        "onWebviewPanel:aiChatPanel.chatWindow"
+    ],
+    "main": "./extension.js",
+    "contributes": {
+        "viewsContainers": {
+            "activitybar": [
+                {
+                    "id": "aiChatPanel",
+                    "title": "Clanker Controller",
+                    "icon": "media/clanker.svg"
+                }
+            ],
+            "secondarySidebar": [
+                {
+                    "id": "aiChatPanelChat",
+                    "title": "Clanker Controller",
+                    "icon": "media/clanker.svg"
+                }
+            ]
+        },
+        "views": {
+            "aiChatPanel": [
+                {
+                    "type": "webview",
+                    "id": "aiChatPanel.mainView",
+                    "name": "Clanker Controller"
+                }
+            ],
+            "aiChatPanelChat": [
+                {
+                    "type": "webview",
+                    "id": "aiChatPanel.chatView",
+                    "name": "Clanker Controller"
+                }
+            ]
+        },
+        "commands": [
+            { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
+            { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
+            { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
+            { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
+            { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
+            { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
+            {
+                "command": "aiChatPanel.switchGeminiAccount",
+                "title": "Clanker Controller: Switch Gemini Account"
+            },
+            {
+                "command": "aiChatPanel.switchProviderAccount",
+                "title": "Clanker Controller: Switch Provider Account"
+            },
+            {
+                "command": "aiChatPanel.investigationsManage",
+                "title": "Clanker Controller: Open Loops"
+            },
+            {
+                "command": "aiChatPanel.investigationsOvernight",
+                "title": "Clanker Controller: Start Loop"
+            },
+            {
+                "command": "aiChatPanel.investigationsStop",
+                "title": "Clanker Controller: Stop All Investigations"
+            },
+            {
+                "command": "aiChatPanel.investigationsResults",
+                "title": "Clanker Controller: Show Investigation Results"
+            },
+            {
+                "command": "aiChatPanel.showLogs",
+                "title": "Clanker Controller: Show Logs"
+            },
+            {
+                "command": "aiChatPanel.showLogOutput",
+                "title": "Clanker Controller: Show Log in Output Panel"
+            },
+            {
+                "command": "aiChatPanel.chooseProject",
+                "title": "Clanker Controller: Choose Project"
+            },
+            {
+                "command": "aiChatPanel.manageProjects",
+                "title": "Clanker Controller: Manage Projects"
+            },
+            {
+                "command": "aiChatPanel.syncWorkspaceProjects",
+                "title": "Clanker Controller: Sync Projects with Explorer"
+            },
+            {
+                "command": "aiChatPanel.open",
+                "title": "Clanker Controller:Open",
+                "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.toggleMic",
+                "title": "Clanker Controller:Dictate (start or stop)"
+            },
+            {
+                "command": "aiChatPanel.installVoiceSpeechDetection",
+                "title": "Clanker Controller: Install Local Speech Detection"
+            },
+            {
+                "command": "aiChatPanel.recoverVoiceRecording",
+                "title": "Clanker Controller:Recover Voice Recording"
+            },
+            {
+                "command": "aiChatPanel.headlessRunner",
+                "title": "Clanker Controller:Run Scheduled Prompts While the Editor Is Closed"
+            },
+            {
+                "command": "aiChatPanel.dictateToggle",
+                "title": "Clanker Controller:Dictate (start or stop)"
+            },
+            {
+                "command": "aiChatPanel.openVoiceRecordings",
+                "title": "Clanker Controller:Open Voice Recordings Folder"
+            },
+            {
+                "command": "aiChatPanel.newChatWindow",
+                "title": "Clanker Controller:New Chat Window",
+                "icon": "$(add)"
+            },
+            {
+                "command": "aiChatPanel.injectPrompt",
+                "title": "Clanker Controller:Inject Prompt"
+            },
+            {
+                "command": "aiChatPanel.summarize",
+                "title": "Clanker Controller:Summarize Text (returns the answer)"
+            },
+            {
+                "command": "aiChatPanel.routePrompt",
+                "title": "Clanker Controller:Route Prompt to a Routed-Prompts Chat"
+            },
+            {
+                "command": "aiChatPanel.runNextBatchInCleanSession",
+                "title": "Clanker Controller:Run Next Batch in Clean Session"
+            },
+            {
+                "command": "aiChatPanel.focusClaude",
+                "title": "Clanker Controller:Focus Claude"
+            },
+            {
+                "command": "aiChatPanel.focusCodex",
+                "title": "Clanker Controller:Focus Codex"
+            },
+            {
+                "command": "aiChatPanel.focusGemini",
+                "title": "Clanker Controller:Focus Gemini 3.8"
+            },
+            {
+                "command": "aiChatPanel.focusOpus",
+                "title": "Clanker Controller:Open Claude Opus 5.5 Terminal"
+            },
+            {
+                "command": "aiChatPanel.configureTelegram",
+                "title": "Clanker Controller:Configure Telegram Remote Control"
+            },
+            {
+                "command": "aiChatPanel.startTunnel",
+                "title": "Clanker Controller:Start Cloudflare Tunnel"
+            },
+            {
+                "command": "aiChatPanel.stopTunnel",
+                "title": "Clanker Controller:Stop Cloudflare Tunnel"
+            },
+            {
+                "command": "aiChatPanel.addToChat",
+                "title": "Add to Clanker Controller",
+                "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.addSelectionToChat",
+                "title": "Add to Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.commentDiffLines",
+                "title": "Comment on Selected Diff Lines in Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(comment)"
+            },
+            {
+                "command": "aiChatPanel.fixDiagnostic",
+                "title": "Fix with Clanker Controller",
+                "icon": "$(sparkle)"
+            },
+            {
+                "command": "aiChatPanel.sendTerminalToChat",
+                "title": "Send to Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(comment-discussion)"
+            },
+            {
+                "command": "aiChatPanel.reviewGitDiff",
+                "title": "Review Diff in Clanker Controller",
+                "category": "Clanker Controller",
+                "icon": "$(git-compare)"
+            }
+        ],
+        "menus": {
+            "explorer/context": [
+                {
+                    "command": "aiChatPanel.addToChat",
+                    "group": "navigation@99"
+                }
+            ],
+            "editor/title/context": [
+                {
+                    "command": "aiChatPanel.addToChat",
+                    "group": "navigation@99"
+                }
+            ],
+            "editor/context": [
+                {
+                    "command": "aiChatPanel.addSelectionToChat",
+                    "when": "editorTextFocus",
+                    "group": "navigation@99"
+                },
+                {
+                    "command": "aiChatPanel.commentDiffLines",
+                    "when": "editorTextFocus && isInDiffEditor",
+                    "group": "navigation@99"
+                }
+            ],
+            "terminal/context": [
+                {
+                    "command": "aiChatPanel.sendTerminalToChat",
+                    "group": "navigation@99"
+                }
+            ],
+            "scm/resourceState/context": [
+                {
+                    "command": "aiChatPanel.addToChat",
+                    "group": "navigation@98"
+                },
+                {
+                    "command": "aiChatPanel.reviewGitDiff",
+                    "when": "scmProvider == git",
+                    "group": "navigation@99"
+                }
+            ],
+            "scm/title": [
+                {
+                    "command": "aiChatPanel.reviewGitDiff",
+                    "when": "scmProvider == git",
+                    "group": "navigation@99"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "aiChatPanel.addToChat",
+                    "when": "false"
+                },
+                {
+                    "command": "aiChatPanel.fixDiagnostic",
+                    "when": "false"
+                }
+            ]
+        },
+        "keybindings": [
+            {
+                "command": "aiChatPanel.dictateToggle",
+                "key": "f9",
+                "when": "config.aiChatPanel.enableEditorShortcuts && !editorTextFocus"
+            },
+            {
+                "command": "aiChatPanel.addSelectionToChat",
+                "key": "ctrl+alt+shift+l",
+                "mac": "cmd+alt+shift+l",
+                "when": "config.aiChatPanel.enableEditorShortcuts && editorTextFocus && editorHasSelection"
+            }
+        ],
+        "configuration": {
+            "title": "Clanker Controller",
+            "properties": {
+                "aiChatPanel.timeFormat": {
+                    "type": "string",
+                    "enum": ["auto", "24h", "12h"],
+                    "default": "24h",
+                    "markdownDescription": "Clock format for times in the chat panel and launcher. `auto` follows the editor's display language."
+                },
+                "aiChatPanel.cadUpAxis": {
+                    "type": "string",
+                    "enum": ["z", "y", "x"],
+                    "enumDescriptions": [
+                        "Z axis is vertical (default for most mechanical CAD: STEP, IGES, Fusion, FreeCAD)",
+                        "Y axis is vertical (common in OBJ, Blender, SolidWorks, and glTF exports)",
+                        "X axis is vertical"
+                    ],
+                    "default": "z",
+                    "markdownDescription": "Default height (up) axis for 3D CAD previews. You can also switch it per model from the 3D viewer's settings button."
+                },
+                "aiChatPanel.cadAutoOrient": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Automatically detect the vertical (up) axis and hero camera angle for 3D parts, assemblies, and scenes when no per-program orientation is saved."
+                },
+                "aiChatPanel.cadProgramOrientations": {
+                    "type": "object",
+                    "default": {},
+                    "markdownDescription": "Saved 3D orientation profiles keyed by source program ID (for example `blender`, `solidcraft`, `stepcraft`, `solidworks`, `bambu-studio`). Each entry stores `{ upAxis, yaw?, pitch?, label? }` and is recalled automatically whenever a model from that program opens."
+                },
+                "aiChatPanel.antigravityRing": {
+                    "type": "string",
+                    "enum": ["split", "argon", "gemini", "claude-gpt"],
+                    "enumDescriptions": ["Two half circles: Gemini models and Gemini 4 Argon, each with its own percentage and reset", "Gemini 4 Argon, its 7-day window as one circle", "Gemini models, 5h and 7d", "Claude and GPT models, 5h and 7d"],
+                    "default": "split",
+                    "markdownDescription": "Which Antigravity usage the launcher's Gemini circle shows. `split` divides it into one arc per pool. The hover card always lists every group."
+                },
+                "aiChatPanel.continueAfterCrash": {
+                    "type": "boolean",
+                    "scope": "application",
+                    "default": true,
+                    "markdownDescription": "After an IDE crash, send a Continue prompt to the interrupted chat before its queued or scheduled prompts. A paused queue waits for you to resume it. Turn this off to skip Continue and keep the saved queue order."
+                },
+                "aiChatPanel.promptReactions": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Let Claude react to your prompt with an emoji (👍, 👀…), shown on your message like a tapback, as in the Claude desktop app. Clanker gives Claude a small built-in `react` tool for this; it never replaces the reply."
+                },
+                "aiChatPanel.chatNames": {
+                    "type": "string",
+                    "enum": ["agent", "groq", "local"],
+                    "enumDescriptions": ["Use the agent’s title when available, otherwise use the first words locally", "Use the agent’s title first and ask the configured text model only when the agent has no title", "Use the first words locally"],
+                    "default": "groq",
+                    "markdownDescription": "Who names an unnamed chat. `groq` (default) uses the agent’s title first, then the configured local model or connected Groq when a title is missing. `agent` uses a native title or the first words locally. `local` uses the first words."
+                },
+                "aiChatPanel.sidebarControls": {
+                    "type": "array",
+                    "scope": "application",
+                    "items": { "type": "string", "enum": ["new", "popout", "history", "tree", "agents", "search", "scheduled", "loops", "refresh", "updates", "settings", "detail", "usage", "feedback"] },
+                    "uniqueItems": true,
+                    "default": ["new", "history", "search", "settings", "detail", "usage"],
+                    "markdownDescription": "Pinned controls in sidebar order. Other actions are in More and status shortcuts appear when needed. Customize in Settings > Sidebar or from the rail."
+                },
+                "aiChatPanel.railProjectFolders": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Group sidebar projects into folders. Turn off to show a flat project list in the sidebar while keeping folders in All projects."
+                },
+                "aiChatPanel.railProjects": {
+                    "type": "number",
+                    "default": 3,
+                    "minimum": 0,
+                    "maximum": 50,
+                    "markdownDescription": "How many top-level projects or project folders the sidebar rail shows. Pinned items, the current project, and live work always stay visible. `0` shows every project and folder in the scrollable middle dock. Chat Settings > Sidebar has the picker."
+                },
+                "aiChatPanel.railChats": {
+                    "type": "number",
+                    "default": 3,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "markdownDescription": "How many chats each expanded project dropdown shows in the sidebar rail. Pinned, active, and running chats always stay visible. `0` lists every chat in the project. Chat Settings > Sidebar has the picker."
+                },
+                "aiChatPanel.openChatOnStartup": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Open the Clanker chat in the secondary sidebar when the editor starts."
+                },
+                "aiChatPanel.enableEditorShortcuts": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Enable Clanker's built-in IDE shortcuts for dictation (F9 outside text editors) and adding an editor selection to chat. Commands remain available for custom keybindings."
+                },
+                "aiChatPanel.syncWorkspaceFolders": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Keep Clanker Controller's project list and VS Code's Explorer workspace folders in two-way sync (additions, renames, relocations, and removals). Isolated `/worktree open` windows are excluded automatically."
+                },
+                "aiChatPanel.completionSound": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Play the notification chime when a reply finishes and nothing you queued is left to run. Turn off for silence; the desktop notification shown while the IDE is in the background is unaffected. Settings > Chats & Sound has the switch."
+                },
+                "aiChatPanel.mediaVolume": {
+                    "type": "number",
+                    "default": 100,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "markdownDescription": "Overall volume (0–100%) for Clanker Controller audio and video players, cues, and chimes. Linked to the hover volume slider on every inline audio/video player and Settings > Chats & Sound."
+                },
+                "aiChatPanel.resetNotifications": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Tell me once when a usage reset is 2 days from expiring, and once when a weekly limit is nearly spent with 3 or more days left and a reset is available. Settings > Usage & Limits lists every reset."
+                },
+                "aiChatPanel.detailLevel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5,
+                    "default": 3,
+                    "markdownDescription": "Real-time content detail cutoff for the chat transcript: `1` Minimal (answers, media & approvals only), `2` Clean (+ checklists, the latest thought after the last steps update & collapsed step counts), `3` Balanced (default: + thoughts & tool cards), `4` Detailed (+ unfolded steps & metadata), `5` Everything (+ diagnostic & flagged unrendered events). Also draggable live from the right rail."
+                },
+                "aiChatPanel.openFailedToolCards": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Open a tool step by itself when it fails, so its error is on screen without a click. Off by default: a failed step stays folded (its row still turns red and says Failed) and opens when you click it. Settings > Chats & Sound has the switch."
+                },
+                "aiChatPanel.suggestActiveFile": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Show a click-to-attach recommendation above the composer for the file currently open in VS Code. Turn off to hide open-file recommendations. Settings > Chats & Sound has the switch."
+                },
+                "aiChatPanel.oomGuard": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Keep VS Code alive and cap memory usage at `aiChatPanel.maxRamPercent` (default 95%). On Linux (no root needed), Clanker sets `OOMPolicy=continue` plus `MemoryHigh`/`MemoryMax`/`MemorySwapMax` on VS Code's systemd unit (`~/.config/systemd/user/app-code-.scope.d/` and `app-code@.service.d/`) and runs spawned CLIs in isolated memory-capped `clanker-agents.slice` scopes so runaway tools are stopped without freezing the desktop. On all platforms, Clanker proactively releases idle CLIs, trims caches, holds new turns back near the ceiling, and stops runaway agent subprocesses if RAM hits the limit."
+                },
+                "aiChatPanel.maxRamPercent": {
+                    "type": "number",
+                    "default": 95,
+                    "minimum": 60,
+                    "maximum": 98,
+                    "markdownDescription": "Maximum percentage of system RAM Clanker Controller allows before shedding caches, pausing new turns, and stopping runaway agent subprocesses (default `95%`, leaving at least 5% headroom for the OS and editor). Also configures Linux systemd cgroup v2 `MemoryMax`/`MemoryHigh` caps when `aiChatPanel.oomGuard` is enabled."
+                },
+                "aiChatPanel.reducedEffects": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Use solid surfaces and less motion in every Clanker chat. The Thinking ring still rotates while an agent works, subject to your system’s reduced-motion preference. Applies immediately."
+                },
+                "aiChatPanel.glassRendering": {
+                    "type": "string",
+                    "enum": ["auto", "lightweight", "refractive"],
+                    "default": "auto",
+                    "scope": "application",
+                    "markdownDescription": "Chat glass rendering. **Auto** uses lightweight glass on Linux and refractive glass elsewhere. **Lightweight** keeps the frosted dock and rim lighting with fewer backdrop filters. **Refractive** enables SVG backdrop distortion. Reopen the chat view or reload the window after changing this setting."
+                },
+                "aiChatPanel.workContextIcons": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Choose what icon each sidebar chat tile shows: `false` (default) shows the agent vendor logo; `true` classifies chats with Cloudflare's Clef Flash or your local decision model (`aiChatPanel.decisionBackend: \"local\"`) and shows the topic symbol instead of the agent logo (never both at once; unclassified chats fall back to the agent logo). **When using Cloudflare, turn on only if the account connected in Settings > Auto-Routing is on the Workers Free plan.** Clanker cannot check your plan. On Cloudflare it spends at most 1,000 of the 10,000 free Neurons a day and stops at 8,000; in local mode it runs offline with zero Neurons."
+                },
+                "aiChatPanel.chatFolders": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Group chats into folders inside Manage Chats. Turn off to hide chat folder controls and list chats flat without deleting your folders. Settings > Chats & Sound has the switch."
+                },
+                "aiChatPanel.livePrices": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Keep the API prices behind the *API value* figure current by reading the community price table once a day (LiteLLM, raw.githubusercontent.com). Off: only the prices that ship with the extension are used."
+                },
+                "aiChatPanel.voiceAutoStopSeconds": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "markdownDescription": "Dictation stops and transcribes by itself after this many seconds of silence once you have spoken. `0` keeps recording until you stop it."
+                },
+                "aiChatPanel.showStatusBar": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Show Clanker Controller's item (the Cloudflare tunnel state) in the status bar at the bottom of the window."
+                },
+                "aiChatPanel.permissionMode": {
+                    "type": "string",
+                    "enum": ["ask", "auto", "fullAccess"],
+                    "default": "fullAccess",
+                    "markdownDescription": "Permission mode across Claude, Codex, and Gemini: `ask` requests approval where the provider supports prompts, `auto` uses automated risk review where supported, and `fullAccess` allows automatic execution. Headless Gemini skips actions requiring approval in `ask` and `auto`."
+                },
+                "aiChatPanel.verifyCommand": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "What Auto-Verify (the check-mark button beside the composer's clock) tells the agent to run after it changes files, for example `npm test`. Empty: the agent finds the project's own test or verify command."
+                },
+                "aiChatPanel.architectModel": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "The discovered model id that plans when you send `/architect <task>`. Empty uses the current Claude default. It reads the code and writes a plan, and edits nothing."
+                },
+                "aiChatPanel.editorModel": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "The discovered model id that builds the plan after `/architect`. Empty uses the current Codex default. It starts by itself when the plan is done."
+                },
+                "aiChatPanel.autoContinueOnLimit": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Automatically schedule Continue in the same chat and model when a task hits its usage limit. It resumes when usage resets, ahead of later prompts. Disable in Settings > Usage & Limits to schedule Continue manually."
+                },
+                "aiChatPanel.autoUpdateClis": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Silently update outdated connected provider CLIs while they have no active work and you have not typed with them for 30 seconds. Other providers can update while you chat. Turn off to use manual updates. Settings > Accounts has the switch."
+                },
+                "aiChatPanel.autoUpdateApps": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Also update desktop apps installed from an apt repository (the ChatGPT app, Claude Desktop) while they have no active work. Each update asks for your system password in the system's own dialog, so this is off by default; a dismissed dialog is not shown again for six hours. Without this, Settings shows an Update button."
+                },
+                "aiChatPanel.confirmExternalLinks": {
+                    "type": "boolean",
+                    "scope": "application",
+                    "default": false,
+                    "description": "Ask before opening an external link from Clanker chat. Settings > Safety & Privacy has the switch."
+                },
+                "aiChatPanel.cliTelemetry": {
+                    "type": "boolean",
+                    "scope": "application",
+                    "default": true,
+                    "markdownDescription": "On (default) respects each CLI's own telemetry settings. Turn off to block Codex and Claude Code telemetry and Agy feedback surveys. Reload the editor to apply changes to running processes. Agy's account-level telemetry has no headless CLI flag and is controlled via Enable Telemetry in its /config menu."
+                },
+                "aiChatPanel.flagUnrenderedEvents": {
+                    "type": "boolean",
+                    "scope": "application",
+                    "default": false,
+                    "markdownDescription": "Show a compact inline flag in chat whenever a provider CLI sends an event, content block, or tool parameter shape that Clanker does not render yet. Unique structural shapes (keys and types only, never file contents or prompts) are always recorded locally in unrendered-events.json and the Logs popup."
+                },
+                "aiChatPanel.sessionWarmup": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "In the background, send \"respond with 1\" to the cheapest model of each connected CLI whenever its 5-hour usage window isn't running and no prompt is queued for its usage reset, so a window is nearly always already under way when you start. It repeats every 5 hours while the IDE is running. Off by default. When enabled it only runs for CLIs signed in with a subscription: a CLI billed per token through an API key is never pinged. Settings > Usage & Limits has the switch."
+                },
+                "aiChatPanel.droidSounds": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Clanker's own sound when a turn ends: a rising astromech chirp when it's done, a low warble when the agent reports an error. Synthesized in the chat window (no audio files). Off by default; the completion chime your CLI hooks play is separate."
+                },
+                "aiChatPanel.investigationsMaxParallel": {
+                    "type": "integer",
+                    "default": 3,
+                    "minimum": 1,
+                    "maximum": 4,
+                    "markdownDescription": "How many loops may run at once, for example one per project. Each run still reserves its token allowance from the shared hourly limit and checks spare quota before it starts."
+                },
+                "aiChatPanel.investigationsMaxAgents": {
+                    "type": "integer",
+                    "default": 12,
+                    "minimum": 1,
+                    "maximum": 32,
+                    "markdownDescription": "How many model calls and fixers all loops together may have running at the same moment. One loop starts about ten scouts at once; lower this if your provider rate-limits you."
+                },
+                "aiChatPanel.investigationsModels": {
+                    "type": "object",
+                    "default": {},
+                    "additionalProperties": false,
+                    "properties": {
+                        "scout": { "type": "string", "markdownDescription": "Model for the scouts, verifiers and fix judges. `auto` (or unset) picks Gemini Flash, then Claude, then Codex, whichever is installed." },
+                        "editor": { "type": "string", "markdownDescription": "Model that makes backend fixes. `auto` picks Codex, then Claude. Gemini edits only when you choose it here, or when nothing else is installed." },
+                        "visualEditor": { "type": "string", "markdownDescription": "Model that makes layout and styling fixes. `auto` picks Claude, then Codex. Gemini edits only when you choose it here, or when nothing else is installed." },
+                        "vision": { "type": "string", "markdownDescription": "Model that looks at screenshots. Needs an Antigravity (Gemini) model." }
+                    },
+                    "markdownDescription": "Which model does which job in a loop. Each value is a model id (for example `gemini-3.8-flash-high`), an agent name (`gemini`, `claude`, `codex`) or `auto`. The Loops window changes this too."
+                },
+                "aiChatPanel.complianceScout": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Adds an EU compliance scout to every full loop and runs the free text checks for GDPR and TDDDG indicators (remote fonts, trackers, CDNs, embeds, missing imprint or privacy page, forms without a notice, personal data in logs). Findings are indicators for you to judge, never legal advice, and are never fixed automatically. Set in Chat Settings > Loops."
+                },
+                "aiChatPanel.complianceRedact": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Before a loop sends project text to a cloud model, replaces real-looking e-mail addresses, IBANs and phone numbers with placeholders. Your own files and the private copy the editors work in are not changed. Set in Chat Settings > Loops."
+                },
+                "aiChatPanel.investigationsVisualAgent": {
+                    "type": "string",
+                    "enum": ["claude", "codex"],
+                    "default": "claude",
+                    "markdownDescription": "Which agent fixes visual problems (layout, styling, rendering) in a fix loop. If it is off, not installed or short on quota, the other agent is used."
+                },
+                "aiChatPanel.investigationsBackendAgent": {
+                    "type": "string",
+                    "enum": ["claude", "codex"],
+                    "default": "claude",
+                    "markdownDescription": "Which agent fixes backend problems in a fix loop. Claude edits with Sonnet (Opus on a second attempt at the same problem). If it is off, not installed or short on quota, the other agent is used."
+                },
+                "aiChatPanel.voiceHotkey": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Global dictation hotkey, e.g. `Ctrl+Alt+Space` or `F9`. On Windows, listens globally across apps. On Linux, suggests the trigger for the desktop GlobalShortcuts portal (or bind a desktop shortcut to `~/.clanker/clanker-dictate`). Configure and test conflicts in Chat Settings > Voice. Empty: off."
+                },
+                "aiChatPanel.voiceHotkeyMode": {
+                    "type": "string",
+                    "enum": ["toggle", "hold"],
+                    "default": "toggle",
+                    "markdownDescription": "How the dictation hotkey behaves. `toggle`: press once to start, press again to stop and transcribe. `hold`: record while the keys are held, transcribe on release."
+                },
+                "aiChatPanel.voiceSounds": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Play a short tone when dictation starts recording and when it stops, so you know the microphone is live."
+                },
+                "aiChatPanel.voicePauseMedia": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Pause background music and videos while dictating, then resume the media dictation paused when recording ends. Applies to apps supporting Windows media controls, and on Linux to MPRIS players (browsers, Spotify, VLC, mpv)."
+                },
+                "aiChatPanel.voiceMicDevice": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Microphone for dictation, by its device name. Set it in Chat Settings > Voice. Empty: automatic (the system's default input; Settings shows which one). A device that is not connected falls back to automatic."
+                },
+                "aiChatPanel.voiceProvider": {
+                    "type": "string",
+                    "enum": ["groq", "local"],
+                    "default": "groq",
+                    "markdownDescription": "Speech-to-text backend for dictation. `groq` (default) uses Groq's cloud Whisper API. `local` runs whisper.cpp on this machine using a model downloaded on demand in Chat Settings > Voice."
+                },
+                "aiChatPanel.autoSkillMatch": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Automatically attach at most one matching skill on send using your configured decision model (Cloudflare Clef, Local decision model, or Ollama). Manage per-skill opt-out in Settings > Skills."
+                },
+                "aiChatPanel.decisionBackend": {
+                    "type": "string",
+                    "scope": "application",
+                    "enum": ["cloudflare", "local"],
+                    "default": "cloudflare",
+                    "markdownDescription": "Decision model backend for Auto-Routing and work-context icons. `cloudflare` (default) uses Cloudflare Workers AI Clef. `local` runs a native System-One decision model (H2O-Lightning 4B, Liquid d1-2B, or Clef-Flash 9B) locally via llama.cpp with zero cloud calls."
+                },
+                "aiChatPanel.localDecisionModel": {
+                    "type": "string",
+                    "scope": "application",
+                    "enum": ["h2o-lightning-4b", "h2o-lightning-4b-q8", "d1-2b", "clef-flash"],
+                    "default": "h2o-lightning-4b",
+                    "markdownDescription": "On-device GGUF decision model used when `aiChatPanel.decisionBackend` is `local`. Downloaded on demand outside this workspace via Settings > Auto-Routing."
+                },
+                "aiChatPanel.localTextModel": {
+                    "type": "string",
+                    "scope": "application",
+                    "enum": ["", "qwen3.5:9b", "qwen3.8:27b", "gpt-oss:20b", "gpt-oss:120b"],
+                    "default": "",
+                    "markdownDescription": "Ollama model used for Clanker’s text processing, including formatting, chat titles and Auto-Routing. Local mode keeps these requests off Groq and Cloudflare. Empty uses the connected cloud services."
+                },
+                "aiChatPanel.groqTextModel": {
+                    "type": "string",
+                    "scope": "application",
+                    "enum": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+                    "default": "openai/gpt-oss-120b",
+                    "markdownDescription": "Groq model for Clanker’s text processing when no local text model is selected."
+                },
+                "aiChatPanel.promptTitlePilot": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Try generating a queue title in the same Groq request as cleanup for short dictations and Polish. If structured cleanup fails, Clanker falls back to regular cleanup."
+                },
+                "aiChatPanel.voiceGroqModel": {
+                    "type": "string",
+                    "enum": ["whisper-large-v3-turbo", "whisper-large-v3"],
+                    "default": "whisper-large-v3-turbo",
+                    "markdownDescription": "Whisper model used when dictation runs on Groq. `whisper-large-v3-turbo` is fastest and cheapest; `whisper-large-v3` offers slightly higher accuracy."
+                },
+                "aiChatPanel.voiceLocalModel": {
+                    "type": "string",
+                    "enum": ["base.en", "small.en", "medium.en", "small", "large-v3-turbo"],
+                    "default": "small.en",
+                    "markdownDescription": "On-device whisper.cpp model used when `aiChatPanel.voiceProvider` is `local`. Includes English-only (`*.en`) and Multilingual models; downloaded on demand outside this workspace."
+                },
+                "aiChatPanel.typingAssist": {
+                    "type": "object",
+                    "default": { "spelling": false, "prediction": "off", "model": "off", "fallback": "off", "grammar": false, "grammarLanguage": "auto" },
+                    "description": "Composer spelling, local typing suggestions, and optional LanguageTool grammar.",
+                    "properties": {
+                        "spelling": { "type": "boolean" },
+                        "prediction": { "type": "string", "enum": ["off", "pills", "ghost", "both"] },
+                        "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b"] },
+                        "fallback": { "type": "string", "enum": ["off", "groq", "cloudflare-chat"] },
+                        "grammar": { "type": "boolean" },
+                        "grammarLanguage": { "type": "string", "enum": ["auto", "en-US", "de-DE"] }
+                    },
+                    "additionalProperties": false
+                },
+                "aiChatPanel.voiceDictionaryAutoScan": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Automatically scan registered projects for domain terms. Runs an initial scan for unscanned projects and refreshes occasionally in the background."
+                },
+                "aiChatPanel.models": {
+                    "type": "object",
+                    "default": {},
+                    "description": "Optional CLI model overrides. Empty uses the dynamically discovered models."
+                },
+                "aiChatPanel.systemPromptEnabled": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Send Clanker Controller's shared system prompt to every model. On by default. Toggle in Chat Settings > Models."
+                },
+                "aiChatPanel.systemPrompt": {
+                    "type": "string",
+                    "default": "",
+                    "markdownDescription": "Optional override for Clanker Controller's shared system prompt. Empty uses the built-in default."
+                },
+                "aiChatPanel.experimentalRustCore": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Run the CLI streaming engine through the native Rust `clanker-core` / `clankerd` backend (default since v0.4). Turn off to force the Node `StreamEngine`; automatically falls back to Node when no matching binary is bundled."
+                },
+                "aiChatPanel.experimentalClankerd": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Route Rust turns through the local authenticated `clankerd` daemon (`--parent-pid` supervised IPC, default in v0.5). Automatically falls back to the stdio `clanker-core` sidecar when disabled or unavailable."
+                },
+                "aiChatPanel.acpAgents": {
+                    "type": "object",
+                    "default": {},
+                    "markdownDescription": "Optional ACP v1 coding agent presets keyed by agent id (`{ \"<id>\": { \"command\": \"...\", \"args\": [\"...\"], \"env\": {}, \"model\": \"...\", \"mode\": \"...\" } }`). Routed through Clanker Controller's built-in ACP v1 bridge."
+                },
+                "aiChatPanel.taskbarIndicator": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Show running progress and approval badges on the OS taskbar icon (KDE Plasma / GNOME / Windows) alongside the VS Code status bar indicator."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "check": "node test/check.js",
+        "test": "node test/check.js && node --test test/*.test.js"
+    },
+    "extensionKind": [
+        "ui"
+    ]
+}

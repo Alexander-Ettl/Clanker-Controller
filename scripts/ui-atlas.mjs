@@ -12,9 +12,9 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const atlasDir = path.join(root, 'tools', 'ui-atlas');
-const deckPublic = path.join(root, 'site-v1-proposal', 'public');
-const panelMedia = path.join(root, 'ai-chat-panel', 'media');
+const atlasDir = path.join(root, 'apps', 'atlas');
+const deckPublic = path.join(root, 'apps', 'proposal', 'public');
+const panelMedia = path.join(root, 'extensions', 'chat', 'media');
 
 // The chat UI is rebuilt from ai-chat-panel/media on every start, so the Atlas always shows the current version.
 const realUi = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-atlas-ui-'));

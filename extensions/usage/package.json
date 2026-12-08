@@ -1,0 +1,24 @@
+{
+  "name": "antigravity-usage-statusbar",
+  "displayName": "Gemini, Claude & Codex Usage",
+  "description": "Shows Gemini (Antigravity), Claude Code, and Codex rate-limit usage in the Antigravity IDE status bar.",
+  "version": "0.2.2",
+  "publisher": "local",
+  "license": "MPL-2.0",
+  "repository": { "type": "git", "url": "https://github.com/Alexander-Ettl/Clanker-Controller.git", "directory": "extensions/usage" },
+  "bugs": { "url": "https://github.com/Alexander-Ettl/Clanker-Controller/issues" },
+  "homepage": "https://github.com/Alexander-Ettl/Clanker-Controller/tree/main/antigravity-usage-statusbar#readme",
+  "icon": "icon.png",
+  "galleryBanner": { "color": "#14161d", "theme": "dark" },
+  "keywords": ["gemini", "claude", "codex", "antigravity", "usage", "quota", "status bar"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["AI", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

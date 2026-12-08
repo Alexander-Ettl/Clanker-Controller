@@ -1,31 +1,37 @@
 {
   "name": "clanker-controller",
   "license": "MPL-2.0",
-  "bin": { "router": "scripts/router.cjs" },
+  "bin": {
+    "router": "scripts/router.cjs"
+  },
   "type": "module",
   "description": "Clanker Controller, native voice routing, and CLI usage status.",
   "scripts": {
+    "postinstall": "node scripts/sync-pdfjs.mjs",
+    "sync:pdfjs": "node scripts/sync-pdfjs.mjs",
     "install:extension": "node scripts/install-extension.mjs",
-    "check": "node ai-chat-panel/test/check.js",
+    "check": "node extensions/chat/test/check.js",
     "typecheck": "node scripts/typecheck.mjs",
-    "test": "node --test ai-chat-panel/test/*.test.js ai-chat-panel/test/fake-cli/*.test.js antigravity-usage-statusbar/test/usage.test.js",
-    "test:fake-cli": "node --test ai-chat-panel/test/fake-cli/*.test.js",
-    "render": "node ai-chat-panel/test/audits/render.mjs",
+    "test": "node --test extensions/chat/test/*.test.js extensions/chat/test/fake-cli/*.test.js extensions/usage/test/usage.test.js",
+    "test:fake-cli": "node --test extensions/chat/test/fake-cli/*.test.js",
+    "render": "node extensions/chat/test/audits/render.mjs",
     "verify:models": "node scripts/verify-model-provider-identity.mjs",
     "verify:investigations": "node scripts/investigation-smoke.cjs",
     "verify:bridge": "node scripts/verify-visor-bridge.mjs",
     "verify:cli-flags": "node scripts/verify-cli-flags.mjs",
-    "test:loops-ui": "node ai-chat-panel/test/investigations-ui.mjs",
-    "test:compliance-ui": "node ai-chat-panel/test/compliance-settings.mjs",
-    "test:voice-ui": "node ai-chat-panel/test/voice-start.mjs",
-    "test:auth-ui": "node ai-chat-panel/test/auth-hold-ui.mjs && node ai-chat-panel/test/rail-fault-ui.mjs",
-    "test:ui": "node ai-chat-panel/test/ui-tester/run.mjs",
-    "test:ui-tester": "node ai-chat-panel/test/ui-tester.mjs",
+    "test:loops-ui": "node extensions/chat/test/investigations-ui.mjs",
+    "test:compliance-ui": "node extensions/chat/test/compliance-settings.mjs",
+    "test:voice-ui": "node extensions/chat/test/voice-start.mjs",
+    "test:auth-ui": "node extensions/chat/test/auth-hold-ui.mjs && node extensions/chat/test/rail-fault-ui.mjs",
+    "test:ui": "node extensions/chat/test/ui-tester/run.mjs",
+    "test:ui-tester": "node extensions/chat/test/ui-tester.mjs",
     "ui:atlas": "node scripts/ui-atlas.mjs",
+    "build:proposal-ui": "node scripts/build-deck-ui.mjs",
     "sync:dashboard": "node scripts/build-dev-dashboard.mjs"
   },
   "devDependencies": {
     "markdown-it": "^14.3.3",
+    "pdfjs-dist": "6.4.299",
     "playwright": "^1.55.0"
   }
 }

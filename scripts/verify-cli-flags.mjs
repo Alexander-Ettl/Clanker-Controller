@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks that every flag Clanker passes to a CLI still appears in that CLI's own --help (ai-chat-panel/test/fixtures/provider-flags.json).
+// Checks that every flag Clanker passes to a CLI still appears in that CLI's own --help (extensions/chat/test/fixtures/provider-flags.json).
 //   node scripts/verify-cli-flags.mjs [claude|codex|agy ...] [--bin claude=/path/to/claude] [--json]
 // Only runs `--version` and `--help`: no prompt is ever sent, so it is safe to run anywhere. A CLI that is not installed is reported
 // as skipped, not as a pass. Exit code 1 when a flag is missing, 0 otherwise. A weekly CI job (.github/workflows/cli-drift.yml)
@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const manifest = JSON.parse(fs.readFileSync(path.join(root, 'ai-chat-panel', 'test', 'fixtures', 'provider-flags.json'), 'utf8'));
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extensions', 'chat', 'test', 'fixtures', 'provider-flags.json'), 'utf8'));
 delete manifest['//'];
 const args = process.argv.slice(2);
 const wantJson = args.includes('--json');

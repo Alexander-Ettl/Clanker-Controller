@@ -1,0 +1,15 @@
+# Keeps the Marketplace package small. Tests, type stubs and dev-only scripts stay in the repo.
+.vscode/**
+test/**
+types/**
+out/**
+node_modules/**
+*.vsix
+**/__pycache__/**
+**/*.pyc
+.env*
+!.env.example
+install-into-antigravity.ps1
+PROJECTS.md
+# Keep staged clanker-core binaries and bin/manifest.json in the universal VSIX.
+!bin/**

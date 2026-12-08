@@ -2,7 +2,7 @@
 // The model catalog the deck's copy of the chat page shows: the test fixture's, with Sonnet named the way the CLI names it,
 // so the picker reads "Claude Sonnet High". Shared by build-deck-ui.mjs and compare-deck-ui.mjs.
 const path = require('node:path');
-const panel = path.resolve(__dirname, '..', 'ai-chat-panel');
+const panel = path.resolve(__dirname, '..', 'extensions', 'chat');
 const { parseClaudeModels, parseCodexModels, parseAgyModels } = require(path.join(panel, 'lib', 'cli-tools'));
 const { setModelCatalog, setFavoriteModels } = require(path.join(panel, 'lib', 'model-catalog'));
 function seed() {

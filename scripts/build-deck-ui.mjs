@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const panel = path.join(root, 'ai-chat-panel');
+const panel = path.join(root, 'extensions', 'chat');
 const outArg = process.argv.find(arg => arg.startsWith('--out='));
-const out = outArg ? path.resolve(outArg.slice('--out='.length)) : path.join(root, 'site-v1-proposal', 'public', 'real-ui');
+const out = outArg ? path.resolve(outArg.slice('--out='.length)) : path.join(root, 'apps', 'proposal', 'public', 'real-ui');
 
 require('./deck-catalog.cjs').seed();
 const uri = file => ({ fsPath: file, toString: () => file });

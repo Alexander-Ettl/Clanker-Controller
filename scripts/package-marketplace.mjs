@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyManifestDir } from './build-rust-core.mjs';
+import { syncPdfjs } from './sync-pdfjs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -97,26 +98,31 @@ function prepareRustBinaries(dest) {
 
 const EXTENSIONS = [
   {
-    key: 'chat', dir: 'ai-chat-panel',
+    key: 'chat', dir: 'extensions/chat',
     prepare(dest) {
-      copyTree(path.join(root, 'voice-router', 'lib'), path.join(dest, 'voice-router', 'lib')); // lib/voice-capture.js prefers this copy
+      copyTree(path.join(root, 'packages', 'voice-router', 'lib'), path.join(dest, 'voice-router', 'lib')); // lib/voice-capture.js prefers this copy
+      for (const reqFile of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+        const p = path.join(dest, 'media', 'vendor', 'pdfjs', reqFile);
+        if (!fs.existsSync(p)) throw new Error(`Missing required PDF.js asset in staged package: ${p}`);
+      }
       fs.writeFileSync(path.join(dest, 'README.md'), absolutise(fs.readFileSync(path.join(root, 'README.md'), 'utf8')));
       prepareRustBinaries(dest);
     },
   },
   // VS Code Marketplace already has an unrelated/retired listing under `antigravity-usage-statusbar`,
   // so the Marketplace package uses `clanker-usage-statusbar` while Open VSX and local dev keep the original ID.
-  { key: 'usage', dir: 'antigravity-usage-statusbar', marketplaceName: 'clanker-usage-statusbar', prepare() {} },
-  { key: 'theme', dir: 'clanker-theme', prepare() {} },
+  { key: 'usage', dir: 'extensions/usage', marketplaceName: 'clanker-usage-statusbar', prepare() {} },
+  { key: 'theme', dir: 'extensions/theme', prepare() {} },
 ];
 
+syncPdfjs();
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const env = { ...process.env, npm_config_cache: process.env.npm_config_cache || path.join(path.dirname(stage), 'tools', 'npm-cache') };
 
 fs.mkdirSync(outDir, { recursive: true });
 for (const ext of EXTENSIONS) {
   if (only && only !== ext.key) continue;
-  const dest = path.join(stage, ext.dir);
+  const dest = path.join(stage, ext.key);
   fs.rmSync(dest, { recursive: true, force: true });
   copyTree(path.join(root, ext.dir), dest);
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dest, 'LICENSE'));

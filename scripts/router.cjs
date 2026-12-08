@@ -2,7 +2,7 @@
 'use strict';
 const net=require('node:net');const fs=require('node:fs');const path=require('node:path');
 const args=process.argv.slice(2),command=args.shift()||'benchmark';
-const { DATA_FOLDER } = require('../ai-chat-panel/lib/session-dir.js');
+const { DATA_FOLDER } = require('../extensions/chat/lib/session-dir.js');
 const globalStorage = path.join(process.env.APPDATA || '', 'Antigravity IDE', 'User', 'globalStorage');
 const sharedSession = path.join(globalStorage, DATA_FOLDER, 'session');
 let n=10,storage=process.env.AI_CHAT_PANEL_SESSION_DIR||(fs.existsSync(sharedSession) ? sharedSession : path.join(globalStorage,'local.ai-chat-panel','session'));

@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { investigate, processOutput } = require('../ai-chat-panel/lib/investigation-runner');
+const { investigate, processOutput } = require('../extensions/chat/lib/investigation-runner');
 
 async function main() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-investigation-smoke-'));

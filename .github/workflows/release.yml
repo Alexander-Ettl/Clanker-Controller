@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag `v<version>` that matches ai-chat-panel/package.json to publish all three
+# Push a tag `v<version>` that matches extensions/chat/package.json to publish all three
 # extensions (chat, usage, theme) to Open VSX and the VS Code Marketplace.
 # Open VSX uses the OVSX_PAT repository secret. The Marketplace uses Trusted Publishing.
 # workflow_dispatch only builds the packages and uploads them as an artifact.
@@ -59,7 +59,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust
+          workspaces: core
           key: release-clanker-core-${{ matrix.target }}
       - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
         run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
@@ -83,6 +83,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run sync:pdfjs -- --check
 
       - name: Check the Open VSX publishing secret
         if: github.ref_type == 'tag'
@@ -95,9 +99,9 @@ jobs:
       - name: Tag must match the extension version
         if: github.ref_type == 'tag'
         run: |
-          version=$(node -p "require('./ai-chat-panel/package.json').version")
+          version=$(node -p "require('./extensions/chat/package.json').version")
           if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match ai-chat-panel/package.json version ${version}. Bump the version, commit, then tag."
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match extensions/chat/package.json version ${version}. Bump the version, commit, then tag."
             exit 1
           fi
 

@@ -7,10 +7,10 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const read = name => fs.readFileSync(new URL(`../ai-chat-panel/media/${name}`, import.meta.url), 'utf8');
+  const read = name => fs.readFileSync(new URL(`../extensions/chat/media/${name}`, import.meta.url), 'utf8');
   await page.setContent(`<style>${read('style.css')}\n${read('settings.css')}</style><div id="settings"></div>`);
   for (const name of ['model-prompts.js', 'settings.js']) {
-    await page.addScriptTag({ content: fs.readFileSync(new URL(`../ai-chat-panel/media/${name}`, import.meta.url), 'utf8') });
+    await page.addScriptTag({ content: fs.readFileSync(new URL(`../extensions/chat/media/${name}`, import.meta.url), 'utf8') });
   }
   await page.evaluate(() => {
     const settings = window.initChatSettings({ body: document.querySelector('#settings'), vscode: { postMessage() {} } });
