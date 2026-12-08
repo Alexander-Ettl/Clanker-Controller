@@ -73,4 +73,5 @@ Enterprise buyers are not just software houses. They need agents wired safely in
 - **Licensing model:** Open-core (MIT/Apache core + commercial Enterprise policy/SSO/audit/managed-hosting layer) vs. AGPL + commercial license? (Needs sign-off under `LEGAL-01`.)
 - **Extension surface for businesses:** Prefer a signed/sandboxed **Org Plugin / Skill / MCP Pack** layer over encouraging full forks, so companies get custom workflows *and* keep upstream security updates + SLA coverage.
 - **First pilot vertical:** Law / tax / engineering Mittelstand in Germany (aligns with `LEGAL-02` source-linked contract review + existing CAD/PDF/Office previews).
+- **Localization (`I18N-01`):** Stay English-only during rapid pre-V1 iteration, then introduce proper localization starting with natural, jargon-light **German (`de`)** for non-technical enterprise stakeholders and buyers (followed by additional locales via VS Code `l10n`, webview catalogs, and `apps/desktop/` Rust locale tables).
 - **Sovereign model benchmark:** Benchmark Qwen / DeepSeek hosting cost per seat on Hetzner GPU nodes (or German sovereign GPU clouds) vs. expected enterprise seat pricing.

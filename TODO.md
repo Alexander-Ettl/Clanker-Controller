@@ -38,6 +38,7 @@ Single source of truth for open work after **v0.5.2**. Shipped v0.1–v0.5.2 ite
 - **HARDEN-01 · Contributor harness & diagnostics** — Streamline local contributor setup and diagnostic bundles.
 - **COLAB-01 · Remote GPU/TPU compute integration** — Explore Colab Pro / remote GPU offload for Blender rendering and local model hosting.
 - **ENT-01 · Enterprise licensing, German sovereign hosting & governance** — Define open-core/enterprise licensing, Hetzner-hosted German/EU open-weights model tier (Qwen/DeepSeek), admin-locked security policies (provider/egress allowlists, permission ceilings, four-eyes approvals, audit logs), and safe org extension surface ([docs/enterprise-vision.md](docs/enterprise-vision.md)).
+- **I18N-01 · Localization & German-first multi-language support** — Stay English-only for now, then add clean i18n for V1+ (VS Code `package.nls*.json` + `vscode.l10n`, webview string catalogs, and Rust/GPUI locale tables in `apps/desktop/`) starting with **German (`de`)** tailored for non-technical clients and enterprise buyers before expanding to additional languages.
 
 ## Maintaining This File
 
