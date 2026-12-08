@@ -144,6 +144,7 @@ impl Drop for StateFileGuard {
 /// and enforcing `0600` permissions on Unix).
 pub fn write_atomic(path: &Path, state: &SharedDaemonState) -> io::Result<StateFileGuard> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        #[cfg(unix)]
         let existed = parent.exists();
         fs::create_dir_all(parent)?;
         #[cfg(unix)]

@@ -153,6 +153,7 @@ pub struct DesktopSessionRuntime {
     attached_chat_id: Mutex<Option<String>>,
     pending_rpcs: Arc<Mutex<HashMap<String, PendingRpc>>>,
     stop_flag: Arc<AtomicBool>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     reader_thread: Mutex<Option<JoinHandle<()>>>,
     welcome: Welcome,
     endpoint: String,
