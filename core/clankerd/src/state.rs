@@ -194,9 +194,7 @@ pub fn write_atomic(path: &Path, state: &SharedDaemonState) -> io::Result<StateF
     #[cfg(unix)]
     let identity = {
         use std::os::unix::fs::MetadataExt;
-        fs::symlink_metadata(path)
-            .ok()
-            .map(|m| (m.dev(), m.ino()))
+        fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
     };
 
     Ok(StateFileGuard {

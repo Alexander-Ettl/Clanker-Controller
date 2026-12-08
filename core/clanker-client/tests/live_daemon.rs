@@ -229,11 +229,7 @@ fn connect_or_spawn_shared_reuses_live_daemon_and_replaces_stale_state() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&state_file)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = std::fs::metadata(&state_file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
 
@@ -284,7 +280,10 @@ fn connect_or_spawn_shared_reuses_live_daemon_and_replaces_stale_state() {
         other => panic!("expected attach ok res, got {other:?}"),
     }
 
-    let sessions = conn1.client.list_sessions().expect("list_sessions after attach");
+    let sessions = conn1
+        .client
+        .list_sessions()
+        .expect("list_sessions after attach");
     assert_eq!(sessions.sessions.len(), 1);
     assert_eq!(sessions.sessions[0].chat_id, "chat-shared-1");
     assert_eq!(sessions.sessions[0].subscribers, 1);
@@ -433,9 +432,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"s1","is_error
         let env = conn2.client.recv().expect("recv 2").expect("env 2");
         if let Envelope::Event { event, .. } = env {
             match event {
-                StreamEvent::Delta { ref text, .. } if text.contains("part-B") => {
-                    saw_part_b = true
-                }
+                StreamEvent::Delta { ref text, .. } if text.contains("part-B") => saw_part_b = true,
                 StreamEvent::TurnComplete(_) => saw_complete = true,
                 _ => {}
             }

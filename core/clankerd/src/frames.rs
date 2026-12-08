@@ -100,7 +100,9 @@ pub fn classify(line: &str) -> Inbound {
                 reject(
                     &id,
                     ERR_RESERVED_ID,
-                    &format!("ids starting with `{INTERNAL_ID_PREFIX}` are reserved for the daemon"),
+                    &format!(
+                        "ids starting with `{INTERNAL_ID_PREFIX}` are reserved for the daemon"
+                    ),
                 )
             } else {
                 Inbound::DaemonReq {
@@ -184,7 +186,9 @@ mod tests {
         }
         // Reserved id prefix on daemon RPC is rejected.
         assert_eq!(
-            code(r#"{"v":1,"kind":"req","id":"clankerd:x","method":"clankerd/list_sessions","params":{}}"#),
+            code(
+                r#"{"v":1,"kind":"req","id":"clankerd:x","method":"clankerd/list_sessions","params":{}}"#
+            ),
             Some(("clankerd:x".into(), ERR_RESERVED_ID.into()))
         );
     }

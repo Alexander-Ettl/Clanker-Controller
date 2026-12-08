@@ -600,10 +600,7 @@ pub fn read_shared_state(path: &Path) -> Result<Option<SharedDaemonInfo>, Client
     match fs::read_to_string(path) {
         Ok(raw) => {
             let info: SharedDaemonInfo = serde_json::from_str(&raw).map_err(|e| {
-                ClientError::Protocol(format!(
-                    "invalid shared state file {}: {e}",
-                    path.display()
-                ))
+                ClientError::Protocol(format!("invalid shared state file {}: {e}", path.display()))
             })?;
             Ok(Some(info))
         }
@@ -762,8 +759,11 @@ pub fn connect_or_spawn_shared(opts: SharedDaemonOptions) -> Result<SharedConnec
         ))
     })?;
 
-    let client =
-        ClankerdClient::connect_and_authenticate(&info.endpoint, &info.token, opts.connect_timeout)?;
+    let client = ClankerdClient::connect_and_authenticate(
+        &info.endpoint,
+        &info.token,
+        opts.connect_timeout,
+    )?;
     Ok(SharedConnection {
         client,
         info,

@@ -55,11 +55,7 @@ fn shared_mode_persists_state_file_survives_parent_exit_and_cleans_up() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&state_path)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = std::fs::metadata(&state_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "shared state file must be 0600");
     }
 

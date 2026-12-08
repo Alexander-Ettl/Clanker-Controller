@@ -516,7 +516,9 @@ impl Hub {
                     let (ev_agent, _) = event_agent_and_model(&event);
                     (
                         turn_id.or_else(|| session.turn_id.clone()),
-                        ev_agent.map(str::to_owned).or_else(|| session.agent.clone()),
+                        ev_agent
+                            .map(str::to_owned)
+                            .or_else(|| session.agent.clone()),
                     )
                 }
                 _ => (session.turn_id.clone(), session.agent.clone()),
