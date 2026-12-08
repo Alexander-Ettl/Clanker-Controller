@@ -4015,8 +4015,8 @@
       vscode.postMessage({ type: 'setRailProjectFolders', enabled });
     });
     const DETAIL_DESC = {
-      1: 'Level 1 (Minimal) — answers, current Update Steps progress, media, and approvals only.',
-      2: 'Level 2 (Clean) — + Update Steps checklists, the latest thought once it is newer than the last steps update, and collapsed step summaries.',
+      1: 'Level 1 (Minimal) — answers, current Update To-Dos progress, media, and approvals only.',
+      2: 'Level 2 (Clean) — + Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries.',
       3: 'Level 3 (Balanced) — default view with the current thought and active steps; earlier thoughts and steps roll into a single collapsed step count.',
       4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, counts, and model chips.',
       5: 'Level 5 (Everything) — unfiltered diagnostic view including raw/flagged provider events.',

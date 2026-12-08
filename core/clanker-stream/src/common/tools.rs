@@ -66,7 +66,7 @@ pub fn plan_steps(steps: Option<&Value>) -> Vec<PlanStep> {
         .collect()
 }
 
-/// One-line label for the active plan step (e.g. `"Run tests (2/4)"` or `"All 4 steps done"`).
+/// One-line label for the active plan step (e.g. `"Run tests (2/4)"` or `"All 4 to-dos done"`).
 pub fn steps_label(steps: Option<&Value>) -> String {
     let list = plan_steps(steps);
     if list.is_empty() {
@@ -78,7 +78,7 @@ pub fn steps_label(steps: Option<&Value>) -> String {
         .or_else(|| list.iter().position(|s| !s.is_done()));
     match current {
         Some(idx) => format!("{} ({}/{})", list[idx].title, idx + 1, list.len()),
-        None => format!("All {} steps done", list.len()),
+        None => format!("All {} to-dos done", list.len()),
     }
 }
 

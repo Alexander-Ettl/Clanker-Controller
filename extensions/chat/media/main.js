@@ -17677,6 +17677,7 @@
     if (/^(schedule|schedulewakeup|croncreate|crondelete|cronlist)$/i.test(clean)) return 'Schedule';
     if (/^(grepsearch|searchinfile|grep)$/i.test(clean)) return 'Grep';
     if (/^(findbyname|findfile|glob)$/i.test(clean)) return 'Glob';
+    if (/^updatesteps$/i.test(clean)) return 'Update To-Dos';
     if (/^(todowrite|taskcreate|taskupdate|tasklist|taskget|updateplan|updatetodo)$/i.test(clean)) return 'Todo';
     if (/^(enterplanmode|exitplanmode|plan)$/i.test(clean)) return 'Plan';
     if (/^(monitor|bashoutput|taskoutput)$/i.test(clean)) return 'Monitor';

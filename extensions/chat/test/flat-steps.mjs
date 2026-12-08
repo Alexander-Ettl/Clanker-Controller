@@ -38,6 +38,7 @@ try {
         assert.equal(cs.shadow, 'none', `no shadow (${theme})`);
       }
       assert.equal(await page.locator('.tool-icon').first().evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'no icon chip');
+      assert.equal(await page.locator('.tool-todo .tool-name').first().textContent(), 'Update To-Dos', `update_steps renders as Update To-Dos (${theme})`);
     }
     await page.locator('.turn').last().screenshot({ path: `${out}/steps-${tag}-${theme}.png` });
     assert.deepEqual(problems, []);

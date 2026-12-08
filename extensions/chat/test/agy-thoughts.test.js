@@ -29,7 +29,7 @@ test('an update_steps card names the step in progress and how far the plan is', 
   const start = normalizeEvent(JSON.parse(tool(4, 'update_steps', { steps: plan })), 'gemini');
   assert.equal(start.command, 'Add diagnostics (2/3)');
   assert.equal(start.checklist, '✓ Copy the build\n▸ Add diagnostics\n○ Run the tests');
-  assert.equal(normalizeEvent(JSON.parse(tool(4, 'update_steps', { steps: plan.map((s) => ({ ...s, status: 'completed' })) })), 'gemini').command, 'All 3 steps done');
+  assert.equal(normalizeEvent(JSON.parse(tool(4, 'update_steps', { steps: plan.map((s) => ({ ...s, status: 'completed' })) })), 'gemini').command, 'All 3 to-dos done');
   assert.equal(normalizeEvent(JSON.parse(tool(4, 'update_steps', { toolSummary: 'Plan the work' })), 'gemini').command, 'Plan the work');
 });
 

@@ -102,6 +102,11 @@ fn tool_targets_plan_checklists_and_reactions_match_js() {
         { "step": "Report results", "status": "in_progress" }
     ]);
     assert_eq!(steps_label(Some(&steps)), "Report results (2/2)");
+    let all_done = json!([
+        { "step": "Run unit tests", "status": "completed" },
+        { "step": "Report results", "status": "completed" }
+    ]);
+    assert_eq!(steps_label(Some(&all_done)), "All 2 to-dos done");
     assert_eq!(
         steps_checklist(Some(&steps)),
         "✓ Run unit tests\n▸ Report results"

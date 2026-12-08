@@ -7313,7 +7313,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.detail-slider, 
 .tool-card .tool-label { flex: 1; min-width: 0; font: 11.5px var(--font-mono); color: var(--text-secondary); }
 /* No mark on a finished step; the spot only shows a spinner while running or red on error. */
 .tool-card .tool-label.is-path { display: flex; align-items: baseline; gap: 6px; font: 12px var(--vscode-font-family, var(--font-text)); }
-/* Update Steps / Todo checklists belong to the same calm narrative family as thought cards, not monospace code output. */
+/* Update To-Dos / Todo checklists belong to the same calm narrative family as thought cards, not monospace code output. */
 .tool-card.tool-todo {
   position: relative;
 }

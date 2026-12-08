@@ -2816,6 +2816,8 @@ test('tool cards in main.js map Antigravity, Claude, and Codex tools to clean la
   assert.equal(toolKind('generate_image'), 'image');
   assert.equal(toolDisplayName('ask_question', toolKind('ask_question')), 'Question');
   assert.equal(toolKind('ask_question'), 'question');
+  assert.equal(toolDisplayName('update_steps', toolKind('update_steps')), 'Update To-Dos');
+  assert.equal(toolKind('update_steps'), 'todo');
 });
 
 test('taskCall reads a ManageTask card: what it does, which task, and its state', () => {

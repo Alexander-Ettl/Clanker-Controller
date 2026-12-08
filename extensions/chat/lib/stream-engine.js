@@ -159,7 +159,7 @@ function stepsLabel(steps) {
   const list = planSteps(steps);
   if (!list.length) return '';
   const current = list.find(stepActive) || list.find((s) => !stepDone(s));
-  return current ? `${current.title} (${list.indexOf(current) + 1}/${list.length})` : `All ${list.length} steps done`;
+  return current ? `${current.title} (${list.indexOf(current) + 1}/${list.length})` : `All ${list.length} to-dos done`;
 }
 /** The whole plan, one step per line, for the card's body. */
 function stepsChecklist(steps) {
