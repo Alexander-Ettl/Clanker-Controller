@@ -3379,14 +3379,35 @@
   const queueBadge = document.getElementById('queueBadge');
   let schedulerTasks = [];
   const activeTasks = () => schedulerTasks.filter((task) => task.status === 'pending' || task.status === 'dispatched');
+  // A chat-bound scheduled prompt whose trigger time/reset has passed is already waiting in its chat's normal queue
+  // (see dueNow() and turnQueueTitle()); only still-waiting scheduled tasks belong in the top-right badge and hover card.
+  const waitingScheduledTasks = () => activeTasks().filter((task) => !(task.status === 'pending' && task.chatId && dueNow(task)));
   const queueCountdown = document.getElementById('queueCountdown');
   const queueTip = queueBtn.querySelector('.round-btn-tip');
   let queueTick = null;
   let pulseOnShow = false;
   let queuePinned = false; // opened from the launcher's clock: it stays open (empty) when the queue drains
+  function syncQueueBadge() {
+    const waiting = waitingScheduledTasks();
+    const count = waiting.length;
+    queueBtn.classList.toggle('has-scheduled', count > 0);
+    queueBtn.hidden = count === 0 && !queueBtn.closest('.launcher-actions');
+    if (queueBadge.textContent !== String(count)) queueBadge.textContent = String(count);
+    if (queueBadge.dataset.count !== String(count)) queueBadge.dataset.count = String(count);
+    if (!queueBtn.classList.contains('is-sched-open')) {
+      const nextTitle = `${count} scheduled prompt${count === 1 ? '' : 's'}`;
+      if (queueBtn.title !== nextTitle) queueBtn.title = nextTitle;
+    }
+    if (count && !queueTick) queueTick = setInterval(tickQueueCountdown, 1000);
+    if (!count && queueTick) { clearInterval(queueTick); queueTick = null; }
+    if (!count && !queuePinned) closeModal(queueModal.el);
+    if (count && pulseOnShow) { pulseOnShow = false; pulseQueueSaved(); }
+    return waiting;
+  }
   // P17-X: a live 1s countdown to whichever task (any agent) fires first.
   function tickQueueCountdown() {
-    const times = activeTasks().filter((task) => task.status === 'pending').map(fireTimeOf).filter(at => at > Date.now());
+    const waiting = syncQueueBadge();
+    const times = waiting.filter((task) => task.status === 'pending').map(fireTimeOf).filter(at => at > Date.now());
     const next = times.length ? Math.min(...times) : null;
     const lines = next ? countdownLines(next - Date.now()) : [];
     const key = lines.length;
@@ -3412,17 +3433,7 @@
     renderSchedPill(); // refresh countdowns; close only when no chats remain
   }
   function renderQueueButton() {
-    const count = activeTasks().length;
-    queueBtn.classList.toggle('has-scheduled', count > 0);
-    queueBtn.hidden = count === 0 && !queueBtn.closest('.launcher-actions');
-    queueBadge.textContent = String(count);
-    queueBadge.dataset.count = String(count);
-    if (!queueBtn.classList.contains('is-sched-open')) queueBtn.title = `${count} scheduled prompt${count === 1 ? '' : 's'}`;
     tickQueueCountdown();
-    if (count && !queueTick) queueTick = setInterval(tickQueueCountdown, 1000);
-    if (!count && queueTick) { clearInterval(queueTick); queueTick = null; }
-    if (!count && !queuePinned) closeModal(queueModal.el);
-    if (count && pulseOnShow) { pulseOnShow = false; pulseQueueSaved(); }
   }
   // Persistence guarantee: pull the eye from the composer to the pill, confirm the disk write.
   function pulseQueueSaved() {
@@ -11668,7 +11679,7 @@
   // sidebar: each chat's project icon). The card is a child of the pill, like the usage ring's, so the two are one surface.
   const scheduledChats = () => {
     const byChat = new Map();
-    for (const task of activeTasks().filter((entry) => entry.status === 'pending' && entry.chatId)) {
+    for (const task of waitingScheduledTasks().filter((entry) => entry.status === 'pending' && entry.chatId)) {
       const entry = byChat.get(task.chatId) || { id: task.chatId, count: 0, at: Infinity, agent: task.model };
       entry.count += 1;
       entry.at = Math.min(entry.at, fireTimeOf(task) || Infinity);
@@ -11681,7 +11692,7 @@
   schedPill.inert = true; // not focusable or clickable until it is open
   queueBtn.prepend(schedPill);
   let schedLeaveTimer;
-  const queueTitle = () => `${activeTasks().length} scheduled prompt${activeTasks().length === 1 ? '' : 's'}`;
+  const queueTitle = () => `${waitingScheduledTasks().length} scheduled prompt${waitingScheduledTasks().length === 1 ? '' : 's'}`;
   /** The chat's project icon, as in Recent; a chat without a project (or before the projects arrive) keeps the agent's logo. */
   function schedMark(session, agent) {
     const project = session?.projectId ? window.railProjectMark?.(session.projectId) : null;
@@ -11700,7 +11711,7 @@
       const session = historySessions.find(item => item.id === entry.id);
       return [entry.id, entry.count, session?.title, session?.preview, session?.projectId, session?.models];
     })]);
-    const metaOf = (entry) => `${entry.count} scheduled${Number.isFinite(entry.at) ? ` · ${formatCountdown(entry.at - Date.now())}` : ''}`;
+    const metaOf = (entry) => `${entry.count} scheduled${Number.isFinite(entry.at) && entry.at > Date.now() ? ` · ${formatCountdown(entry.at - Date.now())}` : ''}`;
     if (schedPill.dataset.key !== key) {
       schedPill.dataset.key = key;
       schedPill.style.setProperty('--rows', chats.length);

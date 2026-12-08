@@ -1034,6 +1034,7 @@ export const scenarios = [
     assert.deepEqual(await keys(), ['scheduled:due', 'scheduled:later', 'turn:q1', 'turn:q2']);
     assert.doesNotMatch(await page.locator('.turn-queue-strip').innerText(), /ready/i, 'there is no "ready" state');
     assert.match(await page.locator('.turn-queue-head > span').innerText(), /^3 queued .* 1 scheduled$/, 'the due prompt counts as queued');
+    assert.equal(await page.locator('#queueBadge').textContent(), '1', 'top-right scheduled badge excludes the already-due chat task');
     await page.waitForFunction(() => !document.querySelector('.turn-queue-item.is-entering') && document.querySelector('.turn-queue-strip').getAnimations().every(a => a.playState !== 'running'));
     // a queued turn dragged above both scheduled prompts
     const grip = page.locator('[data-queue-key="turn:q2"] .turn-queue-text');
@@ -1080,6 +1081,11 @@ export const scenarios = [
     await post({ type: 'project', projects: [{ id: 'p1', name: 'Clanker Controller' }, { id: 'p2', name: 'Visor Customer Edit Mode' }], project: { id: 'p1', name: 'Clanker Controller' }, chatId: 'c1' });
     await post({ type: 'history', sessions: [{ id: 'c1', title: 'Add login check', projectId: 'p1', models: ['gemini'], updatedAt: at(0) }, { id: 'c2', title: 'Customer edit mode', projectId: 'p2', models: ['claude'], updatedAt: at(0) }, { id: 'c3', title: 'No project here', models: ['codex'], updatedAt: at(0) }] });
     await post({ type: 'chatLoaded', chat: { id: 'c1', modelId: 'claude-sonnet-5-5-high', messages: [{ role: 'user', text: 'Hello' }] } });
+    // An elapsed chat-bound task is already queued in its chat, so the top-right scheduled badge must stay hidden (never "1 scheduled · 0s").
+    await post({ type: 'quotas', quotas: { gemini: { remaining: 80 } } });
+    await post({ type: 'schedulerQueue', queue: [{ id: 'due-reset', chatId: 'c1', model: 'gemini', modelId: 'gemini-4-neon-high', status: 'pending', attachments: [], prompt: 'Elapsed quota-reset task', dispatchTrigger: 'quota-reset', notBefore: new Date(now - 60000).toISOString() }] });
+    assert.equal(await page.locator('#queueBtn').isHidden(), true, 'already-due chat task must not show a ghost scheduled badge');
+    assert.equal(await page.locator('#queueBadge').textContent(), '0');
     // One chat still gets a preview rather than only the generic Queue tooltip.
     await post({ type: 'schedulerQueue', queue: [task('a1', 'c1', 60), task('a2', 'c1', 70)] });
     const pill = page.locator('#queueBtn');
