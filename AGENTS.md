@@ -1,12 +1,12 @@
 # Clanker Controller
 
 This folder is its own Git repository, branch `main`, organized as a V1 monorepo:
-- `core/` — Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd`, `protocol/` schemas & fixtures).
+- `core/` — Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd`, `protocol/` schemas & fixtures).
 - `extensions/chat/` — Main Clanker Controller VS Code / Antigravity extension (`name: ai-chat-panel`).
 - `extensions/usage/` — Usage & quota statusbar companion extension (`antigravity-usage-statusbar`).
 - `extensions/theme/` — Clanker Paper & Ink theme extension (`clanker-theme`).
 - `packages/voice-router/` — Shared voice capture, transcription, and prompt routing package.
-- `apps/atlas/`, `apps/site/`, `apps/proposal/` — UI Atlas, public site, and v1.0 proposal deck.
+- `apps/desktop/`, `apps/atlas/`, `apps/site/`, `apps/proposal/` — Standalone GPUI desktop workspace, UI Atlas, public site, and v1.0 proposal deck.
 - `docs/` — Current guides and `docs/wiki/` (the field-guide wiki).
 - `scripts/` — Build, packaging, installer, verification, and vendor-sync scripts.
 

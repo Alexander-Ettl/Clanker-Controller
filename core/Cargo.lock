@@ -12,6 +12,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "clanker-client"
+version = "0.5.2"
+dependencies = [
+ "clanker-protocol",
+ "clankerd",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "clanker-core"
 version = "0.5.2"
 dependencies = [

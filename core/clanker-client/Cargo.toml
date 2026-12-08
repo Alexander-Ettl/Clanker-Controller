@@ -1,0 +1,16 @@
+[package]
+name = "clanker-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust IPC client for Clanker Controller's local clankerd daemon (UDS / Windows Named Pipe)"
+
+[dependencies]
+clanker-protocol = { path = "../clanker-protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+clankerd = { path = "../clankerd" }

@@ -4,6 +4,7 @@ members = [
     "clanker-protocol",
     "clanker-stream",
     "clanker-core",
+    "clanker-client",
     "clankerd",
 ]
 

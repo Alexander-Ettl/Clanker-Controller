@@ -7,6 +7,7 @@ Pure-Rust workspace (zero C dependencies, zero dynamic glibc on Linux musl, `+cr
 - `clanker-protocol` — Typed `serde` structs/enums matching `core/protocol/schema/`, 16 MiB length/newline-safe NDJSON framing, and a generic bidirectional JSON-RPC 2.0 peer (shared by Codex `app-server` and ACP v1).
 - `clanker-stream` — Frozen `common/` helpers (event builders, tool-name normalization, path/diff, ANSI/limit text helpers, usage accounting, line buffering), the provider-neutral `ProviderDriver` trait, and the 4 CLI stream parsers (`claude`, `copilot`, `codex`, `gemini`).
 - `clanker-core` — Multiplexed stdio sidecar (`clanker-core`), Codex `app-server` driver, `ChatRun` state machine, routine reducer, cross-platform process/kill-tree/warm-`agy` supervision, and `--version` capability handshake.
+- `clanker-client` — Pure-Rust IPC client (`UnixStream` / Windows Named Pipe + `clankerd/authenticate` bearer handshake + split reader/writer + `DaemonHandle` spawner) shared by `apps/desktop/` and future native clients.
 - `clankerd` — Local IPC daemon (Unix Domain Socket `0700` / Windows Named Pipe ACL) with auth token, parent-death watchdog, and multi-client fan-out.
 
 ## `CARGO_TARGET_DIR` (Required Outside Synced Folders)
