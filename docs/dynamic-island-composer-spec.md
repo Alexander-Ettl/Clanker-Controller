@@ -8,7 +8,7 @@ The reference implementation is the time / copy / revert dock under your own cha
 
 **Glass variant (the composer dock and the model menu).** Under `body.lg-island` the shapes are transparent: `media/liquid-glass.js` updates a persistent SVG blur-and-threshold mask from their live rectangles for the backdrop-blur layer behind the row (`.island-glass`), plus an inline lighting SVG (rim, bloom, inner shade, shadow). Filter graphs persist during motion; a positioned silhouette image is generated only when rim refraction settles. The rules below still hold for everything that is not part of the dock (message bubbles, the Edit-mode docks elsewhere): they stay opaque charcoal under a real goo filter. A new dock shape needs nothing but being a child of `.compose-row` (or the model menu); a new fused element elsewhere should copy the charcoal rules.
 
-One SVG filter does the fusing (`#msg-goo`, defined once in `tools/ai-chat-panel/media/main.js`):
+One SVG filter does the fusing (`#msg-goo`, defined once in `extensions/chat/media/main.js`):
 
 1. `feGaussianBlur` (stdDeviation 5) smears the shapes into each other;
 2. `feColorMatrix` sharpens the alpha (`18a - 7`), so anything above roughly 40% coverage becomes one hard-edged silhouette, which is where the neck comes from;
@@ -41,7 +41,7 @@ and transitions one near-instant cycle, so controls that settle on end events st
 and backdrop filters. `media/liquid-glass.js` starts the decorative renderer only when the policy allows it and disconnects
 its observers, frames and listeners when the mode changes.
 
-The composer menus (model picker, permissions, @ and / lists) fuse into the composer only through the goo filter or the island glass, so with the policy on they float as ordinary rounded popovers 8px above the composer, without fillets or a clipped foot ([check](../ai-chat-panel/test/model-menu-reduced.mjs)).
+The composer menus (model picker, permissions, @ and / lists) fuse into the composer only through the goo filter or the island glass, so with the policy on they float as ordinary rounded popovers 8px above the composer, without fillets or a clipped foot ([check](../extensions/chat/test/model-menu-reduced.mjs)).
 
 New CSS effects inherit this policy automatically. For a JavaScript-only visual effect, use
 `window.ClankerEffects.motion` for the shared motion preference. Subscribe to its change event if the effect runs continuously.
@@ -90,7 +90,7 @@ Paint order, back to front:
 
 ### Sending a prompt moves the page a little each frame (2026-11-26)
 
-The dock's height is the transcript's bottom edge, so anything that changes the dock's height also moves the conversation. Measured at a fixed 60 fps (`ai-chat-panel/test/send-motion.mjs --save=<dir>` keeps every frame), the old send moved the conversation 130px in one frame to the new message, 94px when the first prompt was queued (the strip took its full height at once while the transcript's `--dock-h` caught up a frame later) and 48px for the next, and the typed box dropped 19px. Rules that keep it smooth:
+The dock's height is the transcript's bottom edge, so anything that changes the dock's height also moves the conversation. Measured at a fixed 60 fps (`extensions/chat/test/send-motion.mjs --save=<dir>` keeps every frame), the old send moved the conversation 130px in one frame to the new message, 94px when the first prompt was queued (the strip took its full height at once while the transcript's `--dock-h` caught up a frame later) and 48px for the next, and the typed box dropped 19px. Rules that keep it smooth:
 
 - **Tween the layout height, not only a transform.** The queue strip's height (and padding and the row gap) goes from its old to its new value on one 300ms `cubic-bezier(0.3, 0.7, 0.2, 1)` curve (`glideQueueStrip` in `main.js`; 13 to 15px per frame for a 94px move, no jolt on the first frame). A row that appears or goes also fades and slides 10px. A queue that empties leaves a `.queue-ghost` copy that shrinks away, since the live strip is hidden at once. The strip no longer runs the `island-bud` spring; its own height tween is what the goo draws the neck from.
 - **The transcript's bottom edge follows in the same frame.** `--dock-h` is written from a `ResizeObserver` on the compose row (after layout, before paint) and lives on `.transcript`, not `<body>`: a write on `<body>` woke the theme palette's style observer, which read about forty computed properties per frame while the dock moved.

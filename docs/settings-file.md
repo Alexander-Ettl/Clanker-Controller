@@ -1,6 +1,6 @@
 # Settings file
 
-Clanker's settings (every `aiChatPanel.*` setting from [package.json](../ai-chat-panel/package.json)) also live in one plain JSON file, kept in step with the editor's settings. Code: [`lib/settings-file.js`](../ai-chat-panel/lib/settings-file.js), wiring in `extension.js`, UI in Settings → Developer → **Settings file**.
+Clanker's settings (every `aiChatPanel.*` setting from [package.json](../extensions/chat/package.json)) also live in one plain JSON file, kept in step with the editor's settings. Code: [`lib/settings-file.js`](../extensions/chat/lib/settings-file.js), wiring in `extension.js`, UI in Settings → Developer → **Settings file**.
 
 - **Where:** `clanker-settings.json` in the session folder (`…/clanker-controller-data/session/`), next to `clanker-settings.schema.json`, which gives the editor completion and checks.
 - **Settings → file:** any change in Settings or `settings.json` rewrites the file within a moment.

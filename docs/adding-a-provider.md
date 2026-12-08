@@ -1,6 +1,6 @@
 # Adding a provider (Cursor, Grok, …)
 
-Clanker drives coding-agent CLIs. Each one is a **descriptor** in `ai-chat-panel/lib/providers/`; the registry
+Clanker drives coding-agent CLIs. Each one is a **descriptor** in `extensions/chat/lib/providers/`; the registry
 (`lib/providers/index.js`) is the one list the rest of the extension reads. Nothing outside the registry needs to name
 `claude`, `codex` or `gemini` for the steps below to work.
 
@@ -38,7 +38,7 @@ Tracked as PROVIDER-01 in the [root backlog](../TODO.md); the remaining work bel
 
 These still know the three built-ins by name and need a provider-shaped seam before a new CLI can **run a chat**:
 
-- **The runner (`commandFor` / `normalizeEvent`)**: `lib/stream-engine.js` now delegates command construction (`provider.commandFor(spec)`) and custom JSONL event normalization (`provider.normalizeEvent(raw)`) to the provider descriptor when present. See `ai-chat-panel/lib/providers/copilot.js` (`@github/copilot`, command `copilot -p`) for a working reference descriptor.
+- **The runner (`commandFor` / `normalizeEvent`)**: `lib/stream-engine.js` now delegates command construction (`provider.commandFor(spec)`) and custom JSONL event normalization (`provider.normalizeEvent(raw)`) to the provider descriptor when present. See `extensions/chat/lib/providers/copilot.js` (`@github/copilot`, command `copilot -p`) for a working reference descriptor.
 - **Usage rings**: `quota-bridge.js`, `claude-usage.js`, `antigravity-quota.js` read each provider's own limits. A provider
   without a reader shows an empty ring (and `optional: true` providers stay hidden from the default rail until connected). Add `quota(…)` to the descriptor when usage polling is needed.
 - **API value**: prices are per model in `api-prices.js`; a provider's models are priced once they are added there (or the

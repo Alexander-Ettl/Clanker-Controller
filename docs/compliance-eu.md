@@ -63,6 +63,6 @@ a request, whether a provider agreement is in place, or whether a legal basis ex
 
 ## Tests
 
-`node --test ai-chat-panel/test/loop-compliance.test.js` (redaction and rules), `ai-chat-panel/test/loop-engine.test.js` (no
+`node --test extensions/chat/test/loop-compliance.test.js` (redaction and rules), `extensions/chat/test/loop-engine.test.js` (no
 prompt carries the address, indicators are listed and never edited, both switches off), and `npm.cmd run test:compliance-ui`
 (the Loops tab and its switches, no overflow at 364 px; pictures go to the temp folder).

@@ -61,7 +61,7 @@ agent (any vendor) --shell--> clanker-agent start --to "<model>" ... --> detache
 - **No notification.** Nothing pushes a message into the calling session; the skill tells the agent to call `wait`
   (up to 540 s per call, exit code 2 = still running) until the files say `done`, then read `result.md`.
 - **Sign-in.** A 401 or a limit in the CLI's output becomes `error` plus a `hint` ("sign in to codex"). The pre-send check of
-  `CliAccounts` (see the auth gate in the [extension README](../ai-chat-panel/README.md)) is not used here yet.
+  `CliAccounts` (see the auth gate in the [extension README](../extensions/chat/README.md)) is not used here yet.
 
 ## The skill
 
@@ -69,13 +69,13 @@ The skill recommends **Gemini 4 Hydrogen High** for bulk searching, scraping and
 agents with different topic prompts and one shared output format, wait for all, and let one stronger agent merge the `result.md` files.
 Hydrogen is a reader here, not an editor. Reasons and numbers are in the [loop guide](loops.md#who-does-what).
 
-Clanker bundles `ai-chat-panel/skills/clanker-load-agent/SKILL.md` and adds its directory to `COPILOT_SKILLS_DIRS` for Copilot chats in any project.
+Clanker bundles `extensions/chat/skills/clanker-load-agent/SKILL.md` and adds its directory to `COPILOT_SKILLS_DIRS` for Copilot chats in any project.
 `copilot skill list` checks discovery without sending a prompt. Other providers can use the personal copy distributed through ClaudeConfig.
 The launcher takes the same `--cwd`, `start`, `wait` and `result` arguments from each provider.
 
 ## Checks
 
-`node --test ai-chat-panel/test/clanker-agent.test.js` (name matching, provider recipes, partial text, done/failed/cancel,
+`node --test extensions/chat/test/clanker-agent.test.js` (name matching, provider recipes, partial text, done/failed/cancel,
 the detached worker, a vanished worker, the launcher). The vendor CLIs are never started: `test/clanker-agent-fake.js` stands
 in, and `CLANKER_AGENT_SPEC_MODULE` is the test seam that lets the detached worker use it.
 

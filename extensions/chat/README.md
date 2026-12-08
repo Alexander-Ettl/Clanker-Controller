@@ -12,7 +12,7 @@ floating windows (`vscode.window.createWebviewPanel`, `ViewColumn.Beside`)
 from a lightweight launcher in the Activity Bar's Primary Side Bar. Because
 chat lives in floating windows rather than the Primary Side Bar itself, the
 File Explorer can stay open on the left at the same time (P13-J). Spec:
-[original studio design](../docs/archive/ai-chat-studio-architecture.md) (historical).
+[original studio design](../../docs/archive/ai-chat-studio-architecture.md) (historical).
 
 ## Architecture (and why it isn't node-pty)
 
@@ -160,12 +160,12 @@ command any of them can call to start another vendor's model in the background a
 `<project>\_work\clanker\<task>\result.md`, with a `status.json` that says running, done or failed and why. The extension writes
 the launcher `~/.clanker/clanker-agent.js` and the picker's model list (`~/.clanker/agent-bridge.json`) at every start and
 whenever the models change; the global skill `clanker-load-agent` (in `ClaudeConfig/skills`, seen by all three CLIs) tells the
-agents how to use it. Design, file layout, rules and what is still unverified: [docs/agent-bridge.md](../docs/agent-bridge.md).
+agents how to use it. Design, file layout, rules and what is still unverified: [docs/agent-bridge.md](../../docs/agent-bridge.md).
 Tests: `test/clanker-agent.test.js`.
 
 ## Try it
 
-1. Open this folder (`ai-chat-panel/`) in VS Code, press `F5` (Run →
+1. Open this folder (`extensions/chat/`) in VS Code, press `F5` (Run →
    Start Debugging) → launches an Extension Development Host window with
    the extension loaded.
 2. In that new window, click the Clanker Controller icon in the Activity Bar —
@@ -234,13 +234,13 @@ powershell -ExecutionPolicy Bypass -File .\install-into-antigravity.ps1 -Link
 Then run **Developer: Reload Window** (`Ctrl+Shift+P`) in Antigravity.
 
 > [!WARNING]
-> **Windows PowerShell UTF-8 BOM Pitfall:** Never use PowerShell 5.1's `Set-Content -Encoding utf8` or `Out-File -Encoding utf8` to edit `package.json`. It prepends a 3-byte Byte Order Mark (`0xEF 0xBB 0xBF`), which crashes Antigravity's Shared Process manifest scanner (`JSON.parse`) with `SyntaxError: Unexpected token '﻿'` and causes the extension to be silently ignored. See [`docs/antigravity-extension-discovery.md`](../docs/antigravity-extension-discovery.md) for full architectural documentation.
+> **Windows PowerShell UTF-8 BOM Pitfall:** Never use PowerShell 5.1's `Set-Content -Encoding utf8` or `Out-File -Encoding utf8` to edit `package.json`. It prepends a 3-byte Byte Order Mark (`0xEF 0xBB 0xBF`), which crashes Antigravity's Shared Process manifest scanner (`JSON.parse`) with `SyntaxError: Unexpected token '﻿'` and causes the extension to be silently ignored. See [`docs/antigravity-extension-discovery.md`](../../docs/antigravity-extension-discovery.md) for full architectural documentation.
 
 ## The launcher rail (no sidebar patch needed)
 
 The launcher is a 58px vertical dock on the right edge of the chat in the **secondary sidebar** (`aiChatPanel.chatView`). Drag the dock's left divider to grow the controls and usage rings and make room for project, folder and chat names. Double-click the divider to reset the width, or push it nearly shut to hide the dock. Clanker remembers the chosen width. Chats opened as editor tabs have no rail.
 
-**Pinned chats.** The pushpin on a card in Manage chats pins that chat: it moves to a **Pinned** section on top of Manage chats (above Active, whatever the sort) and to the top of the rail's **Recent** list, where its tile wears a small pin. Pinned chats keep the order they were pinned in and always fit in the rail (the "chats in the rail" limit counts the rest). The ids are kept in the extension's global state (`pinnedChatIds`, `ChatWindowManager.pinChat`/`chatPins`), not in the chat files, so a running chat's window cannot overwrite them; a deleted chat's pin is dropped on the next change. Browser check: `node ai-chat-panel/test/chat-pins.mjs` (`SHOT_DIR=<folder>` saves screenshots in dark and light).
+**Pinned chats.** The pushpin on a card in Manage chats pins that chat: it moves to a **Pinned** section on top of Manage chats (above Active, whatever the sort) and to the top of the rail's **Recent** list, where its tile wears a small pin. Pinned chats keep the order they were pinned in and always fit in the rail (the "chats in the rail" limit counts the rest). The ids are kept in the extension's global state (`pinnedChatIds`, `ChatWindowManager.pinChat`/`chatPins`), not in the chat files, so a running chat's window cannot overwrite them; a deleted chat's pin is dropped on the next change. Browser check: `node extensions/chat/test/chat-pins.mjs` (`SHOT_DIR=<folder>` saves screenshots in dark and light).
 
 **Send feedback.** The speech-bubble button (or `Clanker: Report a Bug or Request a Feature`) opens a form for bugs and feature requests with screenshots, files and a diagnostics preview you can switch off. It files a GitHub issue as you, so GitHub's own edit, close and notification features apply. With the GitHub CLI signed in (and no files) the issue is created directly and shown under **Your reports** with its status; otherwise GitHub opens with the text filled in and your files in a folder to drag in. Authors can't delete issues on GitHub, so **Withdraw** closes the issue. See `lib/feedback.js` for why this isn't a bot.
 
@@ -267,9 +267,9 @@ the first visible suggestion. Choose **Ghost text**, **Both**, or **Off** in the
 
 The mic button (one per chat window) records from the same mic device
 configured in
-[`voice-router/daemon.config.json`](../voice-router/daemon.config.json)
+[`packages/voice-router/daemon.config.json`](../../packages/voice-router/daemon.config.json)
 (`ffmpeg`, same as the voice-router daemon), then runs it through
-`voice-router/lib/groq-client.mjs`'s transcription and cleanup functions
+`packages/voice-router/lib/groq-client.mjs`'s transcription and cleanup functions
 (dynamically imported — this extension is CommonJS, that library is ESM).
 By default, Groq Whisper Large v3 Turbo transcribes and GPT-OSS 120B cleans the text without
 classifying intent. The cleaned prompt waits in the composer for review. It
@@ -348,7 +348,7 @@ packages, classes, glossary and doc terms, read locally with no AI), and each pr
 switch off, share or delete words, or have a chat model edit the file. Clanker learns per project: accepted corrections go
 to the project, words you use rank higher there, and it suggests terms you keep typing or words worth sharing. For each
 recording it picks the project's best words plus a few shared ones, the same way every time; there is nothing to pin. See the
-[microphone review and walkthrough](../docs/microphone-dictionary-review.md)
+[microphone review and walkthrough](../../docs/microphone-dictionary-review.md)
 for routing, storage, behavior and verification details.
 
 ## Voice router command integration
@@ -391,7 +391,7 @@ anything. The fixtures are hand-written markup shaped like what `launcher.js` an
 
 AGY's headless JSON stream reports native `ask_question` steps as `unknown`, without their text or options, and auto-skips the answer. Clanker reads the original tool arguments from that conversation's local SQLite trajectory in read-only mode, shows the usual question card, and ends the turn before AGY continues past the question. Your answer starts the next turn on the model that asked it. Cards and their answered state are saved with the chat.
 
-This bridge uses AGY's current local protobuf trajectory layout. If the database cannot be read, Clanker shows a notice. Regression checks: `node --test ai-chat-panel/test/agy-question.test.js ai-chat-panel/test/turn-queue.test.js` and `node ai-chat-panel/test/agy-question-ui.mjs` from the repository root. They do not send prompts to a live CLI.
+This bridge uses AGY's current local protobuf trajectory layout. If the database cannot be read, Clanker shows a notice. Regression checks: `node --test extensions/chat/test/agy-question.test.js extensions/chat/test/turn-queue.test.js` and `node extensions/chat/test/agy-question-ui.mjs` from the repository root. They do not send prompts to a live CLI.
 
 ## Secure Text Transfer
 

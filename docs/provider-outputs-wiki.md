@@ -1,14 +1,14 @@
 # CLI Provider Outputs Wiki & Priority Layer Matrix
 
-This reference maps known stream events from Claude Code, Codex, Gemini / Antigravity, GitHub Copilot and Grok Build to the chat surfaces that display them. The detail controls below describe Clanker Controller 0.3.3. [Stream dispatch](../ai-chat-panel/lib/stream-engine.js#L2045-L2095)
+This reference maps known stream events from Claude Code, Codex, Gemini / Antigravity, GitHub Copilot and Grok Build to the chat surfaces that display them. The detail controls below describe Clanker Controller 0.3.3. [Stream dispatch](../extensions/chat/lib/stream-engine.js#L2045-L2095)
 
-Clanker deduplicates detected gaps by provider, kind and signature in `<sessionDir>/unrendered-events.json`. It records structural schemas and can refresh the [Auto-Flagged Unrendered Events](#3-auto-flagged-unrendered-events) table below. Those rows reflect the tracker version that recorded each event. A signature may have a renderer in the current tree. [Tracker record](../ai-chat-panel/lib/unrendered-tracker.js#L271-L294) · [Wiki sync](../ai-chat-panel/lib/unrendered-tracker.js#L61-L77)
+Clanker deduplicates detected gaps by provider, kind and signature in `<sessionDir>/unrendered-events.json`. It records structural schemas and can refresh the [Auto-Flagged Unrendered Events](#3-auto-flagged-unrendered-events) table below. Those rows reflect the tracker version that recorded each event. A signature may have a renderer in the current tree. [Tracker record](../extensions/chat/lib/unrendered-tracker.js#L271-L294) · [Wiki sync](../extensions/chat/lib/unrendered-tracker.js#L61-L77)
 
 ---
 
 ## 1. The Five Priority Layers (Detail Level 1 → 5)
 
-Change **Chat Settings → General → Content detail level** or drag the vertical slider on the right rail. The transcript updates live. Click **N steps** to inspect a folded group. The table describes default visibility. A tool result inside a folded or hidden parent card follows that card’s visibility. [Setting labels](../ai-chat-panel/media/settings.js#L1958-L1964) · [Detail slider and automatic expansion](../ai-chat-panel/media/main.js#L241-L346) · [Transcript visibility](../ai-chat-panel/media/style.css#L4667-L4712)
+Change **Chat Settings → General → Content detail level** or drag the vertical slider on the right rail. The transcript updates live. Click **N steps** to inspect a folded group. The table describes default visibility. A tool result inside a folded or hidden parent card follows that card’s visibility. [Setting labels](../extensions/chat/media/settings.js#L1958-L1964) · [Detail slider and automatic expansion](../extensions/chat/media/main.js#L241-L346) · [Transcript visibility](../extensions/chat/media/style.css#L4667-L4712)
 
 | Level | Name | What is visible | What you can do |
 | :---: | :--- | :--- | :--- |
@@ -18,7 +18,7 @@ Change **Chat Settings → General → Content detail level** or drag the vertic
 | **4** | **Detailed** | Automatically opened step summaries, more secondary metadata and additional dividers such as automatic compaction. | Review tool durations, counts and timestamps across a turn. |
 | **5** | **Everything** | Detailed view with diagnostic gap badges when flagging is enabled. | Enable **Flag unrendered provider events**, then click a badge to open Logs and inspect the recorded schema. |
 
-When the provider starts a new thought or checklist, earlier work can fold into **N steps**. The final reply folds completed work around the latest checklist. At level 5, gap badges include the provider and signature, with schema keys in the tooltip when available. [Thought and checklist transitions](../ai-chat-panel/media/main.js#L10776-L10812) · [Final step folding](../ai-chat-panel/media/main.js#L7756-L7785) · [Diagnostic toggle](../ai-chat-panel/media/settings.js#L473-L475) · [Gap badge and Logs action](../ai-chat-panel/media/main.js#L9145-L9157)
+When the provider starts a new thought or checklist, earlier work can fold into **N steps**. The final reply folds completed work around the latest checklist. At level 5, gap badges include the provider and signature, with schema keys in the tooltip when available. [Thought and checklist transitions](../extensions/chat/media/main.js#L10776-L10812) · [Final step folding](../extensions/chat/media/main.js#L7756-L7785) · [Diagnostic toggle](../extensions/chat/media/settings.js#L473-L475) · [Gap badge and Logs action](../extensions/chat/media/main.js#L9145-L9157)
 
 ---
 
@@ -29,12 +29,12 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 | Raw Event / Block | Normalized Event | Priority Layer | Rendering Treatment | Status |
 | :--- | :--- | :---: | :--- | :---: |
 | `assistant` → `text` block | `delta` | **L1** | Markdown prose, code, KaTeX, file badges, inline images/media | Rendered |
-| `assistant` → `thinking` | `thought` | **L2 conditional / L3** | Collapsible **Thought process** card when the event supplies text | [Rendered](../ai-chat-panel/lib/stream-engine.js#L501-L510) |
+| `assistant` → `thinking` | `thought` | **L2 conditional / L3** | Collapsible **Thought process** card when the event supplies text | [Rendered](../extensions/chat/lib/stream-engine.js#L501-L510) |
 | `assistant` → `tool_use` (Read/Edit/Write/Bash/Grep/Glob/Web/MCP) | `tool_start` | **L3** | 1-line tool card with icon, target link/peek, syntax-highlighted body | Rendered |
 | `assistant` → `tool_use` (`TodoWrite` / `TaskCreate` / `TaskUpdate`) | `tool_start` (`todo`) | **L2** | Clean checklist card (`.tool-todo`) | Rendered |
 | `assistant` → `tool_use` (`Agent` / `Task`) | `subagent_start` | **L3** | Subagent chip + Agents modal entry | Rendered |
 | `user` → `tool_result` (text) | `tool_end` | **L3** | Structured tool view (numbered code, diff, ANSI shell, grep, JSON) | Rendered |
-| `user` → `tool_result` (`image` base64) | `tool_end.images` | **Tool card** | Inline image thumbnail and preview inside its parent tool card | [Rendered](../ai-chat-panel/lib/stream-engine.js#L540-L559) |
+| `user` → `tool_result` (`image` base64) | `tool_end.images` | **Tool card** | Inline image thumbnail and preview inside its parent tool card | [Rendered](../extensions/chat/lib/stream-engine.js#L540-L559) |
 | `user` → `tool_result` (`resource` / `tool_reference`) | `tool_end` | **L3** | Linkified resource / tool reference note | Rendered |
 | `control_request` (permission / tool approval) | `approval_request` | **L1** | Interactive Approval card (Allow / Allow session / Deny) | Rendered |
 | `system:api_retry` | `provider_notice` | **L5** | Retry delay and attempt count when supplied | Rendered |
@@ -50,7 +50,7 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 | Raw Event / Item | Normalized Event | Priority Layer | Rendering Treatment | Status |
 | :--- | :--- | :---: | :--- | :---: |
 | `agent_message` / `agentMessage` / `item/agentMessage/delta` | `delta` | **L1** | Streamed Markdown prose, file badges, inline images/media | Rendered |
-| `reasoning` / `item/reasoning/summaryTextDelta` | `thought` | **L2 conditional / L3** | Collapsible reasoning card with the text supplied by Codex | [Rendered](../ai-chat-panel/lib/stream-engine.js#L394-L401) |
+| `reasoning` / `item/reasoning/summaryTextDelta` | `thought` | **L2 conditional / L3** | Collapsible reasoning card with the text supplied by Codex | [Rendered](../extensions/chat/lib/stream-engine.js#L394-L401) |
 | `command_execution` / `commandExecution` + `outputDelta` | `tool_start/progress/end` | **L3** | ANSI shell tool card with live output tail | Rendered |
 | `file_change` / `fileChange` | `tool_start/end` (`edit`) | **L3** | Unified diff view with `+N/-M` stats & file jump | Rendered |
 | `mcp_tool_call` / `mcpToolCall` | `tool_start/end` | **L3** | MCP tool card (formatted JSON/text output) | Rendered |
@@ -97,7 +97,7 @@ When the provider starts a new thought or checklist, earlier work can fold into 
 
 ### 2.5 Grok Build
 
-Grok normalizes reply text, thoughts, plans, tool calls and output, subagent activity, context compaction, and errors. Its command inventory and ordinary usage events feed internal state. [Grok stream adapter](../ai-chat-panel/lib/providers/grok.js)
+Grok normalizes reply text, thoughts, plans, tool calls and output, subagent activity, context compaction, and errors. Its command inventory and ordinary usage events feed internal state. [Grok stream adapter](../extensions/chat/lib/providers/grok.js)
 
 ### Ledger review · 2026-12-03
 
@@ -115,7 +115,7 @@ Provider notices survive history replay. The named MCP failure notice omits the 
 
 ### Reply media and generated images
 
-Reply file cards can preview images, play audio and video, open PDFs and tables, or display supported CAD files. A recognized running image-generation action can show a loading card before its image arrives. The fixture covers Gemini’s image-generator subagent and Codex’s image-generation tool. [Media format routing](../ai-chat-panel/media/inline-media.js#L7-L40) · [Live image placeholder](../ai-chat-panel/media/main.js#L6986-L7010) · [Gemini and Codex image-generation fixture](../ai-chat-panel/test/image-gen-loading.mjs#L65-L127) · [File and media workflows](milestone-zero/chat/composer-and-editor-input.md#open-files-and-media-from-a-reply)
+Reply file cards can preview images, play audio and video, open PDFs and tables, or display supported CAD files. A recognized running image-generation action can show a loading card before its image arrives. The fixture covers Gemini’s image-generator subagent and Codex’s image-generation tool. [Media format routing](../extensions/chat/media/inline-media.js#L7-L40) · [Live image placeholder](../extensions/chat/media/main.js#L6986-L7010) · [Gemini and Codex image-generation fixture](../extensions/chat/test/image-gen-loading.mjs#L65-L127) · [File and media workflows](milestone-zero/chat/composer-and-editor-input.md#open-files-and-media-from-a-reply)
 
 <a id="auto-flagged-unrendered-events"></a>
 

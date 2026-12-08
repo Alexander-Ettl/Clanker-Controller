@@ -1,6 +1,6 @@
 # The AI bridge
 
-Visor (`vscode-extension/`) and Clanker Controller (`tools/ai-chat-panel/`) are two independent
+Visor (`vscode-extension/`) and Clanker Controller (`extensions/chat/`) are two independent
 extensions. Either works alone. When both are installed, the editor's **Ask AI** button sends its prompts to
 Clanker through the bridge described here, and that is the only thing they share.
 
@@ -56,7 +56,7 @@ batch sheet), `batchCollector.ts` (Hand over batch) and `siteSetup.ts` (the adap
 - `detectAiBridge()` returns the provider's info or `undefined`; `bridgeWith(capability)` also checks the verb.
 - `copyInstead(text, what)` is the shared fallback: clipboard plus an honest message.
 
-Provider side (`tools/ai-chat-panel/extension.js`, search `BRIDGE_API_VERSION`): registers the four commands above.
+Provider side (`extensions/chat/extension.js`, search `BRIDGE_API_VERSION`): registers the four commands above.
 
 ## What each side owns
 

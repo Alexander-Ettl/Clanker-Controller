@@ -28,12 +28,12 @@ problem becomes a replayable scenario id, so a fix is re-checked for free; and f
 
 | File | Role |
 |---|---|
-| `ai-chat-panel/test/ui-tester/probe.js` | Runs inside the page: overlap, clipping, covered controls, off-screen controls, sideways scroll, unnamed controls, tiny targets. Intentional overlays and SVG internals are ignored; an open popup is judged alone (`scope`). |
-| `ai-chat-panel/test/ui-tester/run.mjs` | The harness and CLI. Scenarios x widths x (normal, 45% longer text). Baselines, pixel diff (canvas, no dependencies), accessibility-tree diff, crops, `report.json`, `report.md`. |
-| `ai-chat-panel/test/ui-tester/scenarios.mjs` | The screens visited. Add one whenever a bug is found by hand. |
-| `ai-chat-panel/test/ui-tester/boot.mjs`, `fake-host.mjs` | The real chat page against a fake VS Code host (shared with `investigations-ui.mjs`). |
-| `ai-chat-panel/lib/investigation-tester.js` | One cycle: capture, triage, the Flash pass, report and handoff. |
-| `ai-chat-panel/lib/investigation-runner.js` | `runFlash` gained `tools`, `readRoot`, `maxViews`: the one-tool, PNG-only agent. |
+| `extensions/chat/test/ui-tester/probe.js` | Runs inside the page: overlap, clipping, covered controls, off-screen controls, sideways scroll, unnamed controls, tiny targets. Intentional overlays and SVG internals are ignored; an open popup is judged alone (`scope`). |
+| `extensions/chat/test/ui-tester/run.mjs` | The harness and CLI. Scenarios x widths x (normal, 45% longer text). Baselines, pixel diff (canvas, no dependencies), accessibility-tree diff, crops, `report.json`, `report.md`. |
+| `extensions/chat/test/ui-tester/scenarios.mjs` | The screens visited. Add one whenever a bug is found by hand. |
+| `extensions/chat/test/ui-tester/boot.mjs`, `fake-host.mjs` | The real chat page against a fake VS Code host (shared with `investigations-ui.mjs`). |
+| `extensions/chat/lib/investigation-tester.js` | One cycle: capture, triage, the Flash pass, report and handoff. |
+| `extensions/chat/lib/investigation-runner.js` | `runFlash` gained `tools`, `readRoot`, `maxViews`: the one-tool, PNG-only agent. |
 
 ## Commands
 
