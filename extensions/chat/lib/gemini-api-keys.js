@@ -417,7 +417,7 @@ class GeminiApiKeys {
    * - `{ use: false, fallbackNotice, resetsAt }` when every key is capped and auto-switch (or automation) falls back to subscription.
    * - `{ use: false, blocked, resetsAt, capUsd, period }` when every key is capped on a manual turn with auto-switch off.
    */
-  plan(model, { source = 'manual', skipApiKey = false, keyId = null, quotas = null } = {}) {
+  plan(model, { source = 'manual', skipApiKey = false, keyId = null, quotas = null, subSignedIn = true, prevMode = null } = {}) {
     if (skipApiKey || !this.enabled || !this.keys.length || !covers(model)) return { use: false };
     const isAutomated = source !== 'manual';
     if (isAutomated && !this.allowAutomation) return { use: false };
@@ -433,23 +433,37 @@ class GeminiApiKeys {
       }
     }
     const subPct = subQuotaPct(quotas);
-    if (this.priority === 'subscription-first') {
-      if (subPct === null || subPct > 0 || !this.autoSwitch) return { use: false };
-      const key = this.pick();
-      if (key) {
-        return {
-          use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd,
-          switchNotice: `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota reached.`,
-        };
+    const subConfirmedReady = (minPct = 0) => subSignedIn === true && subPct !== null && subPct > minPct;
+    if (this.priority === 'subscription-first' || this.priority === 'auto') {
+      const minPct = this.priority === 'auto' ? AUTO_SUB_LOW_PCT : 0;
+      // Never switch off an active Gemini API key route back to Antigravity CLI until the active
+      // CLI account is confirmed signed in AND has confirmed remaining quota (> minPct).
+      if (prevMode === 'api' && !subConfirmedReady(minPct)) {
+        if (this.autoSwitch) {
+          const key = this.pick();
+          if (key) {
+            return { use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd };
+          }
+        }
+        return { use: false };
       }
-      return { use: false };
-    }
-    if (this.priority === 'auto') {
+      // If Antigravity CLI is explicitly signed out / unavailable, prefer an API key over failing on CLI.
+      if (subSignedIn === false) {
+        if (!this.autoSwitch) return { use: false };
+        const key = this.pick();
+        if (key) {
+          return {
+            use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd,
+            subSignedOut: true,
+            switchNotice: `Switched to Gemini API key (${keyTag(key)}) — Antigravity account is not signed in.`,
+          };
+        }
+        return { use: false };
+      }
       // Save API budget: stay on Antigravity subscription even at 1% so every 5-hour window is
       // fully used; only start on API keys once subscription quota reaches 0% (a turn that hits 0%
       // mid-flight automatically continues on an API key via extension.js spill-to-API).
-      if (subPct === null || subPct > AUTO_SUB_LOW_PCT) return { use: false };
-      if (!this.autoSwitch) return { use: false };
+      if (subPct === null || subPct > minPct || !this.autoSwitch) return { use: false };
       const key = this.pick();
       if (key) {
         return {

@@ -1556,8 +1556,8 @@ class ChatRun {
             : { mode: 'subscription' };
           const prevRoute = this.chat.geminiBillingRoute || null;
           const reason = keyPlan?.use
-            ? (run.billing?.keyId ? (prevRoute?.mode === 'api' ? 'Key cap reached' : 'Quota reached') : (keyPlan.switchNotice ? 'Quota reached' : 'API priority'))
-            : (keyPlan?.fallbackNotice ? 'API cap reached' : 'Usage reset');
+            ? (run.billing?.keyId ? (prevRoute?.mode === 'api' ? 'Key cap reached' : 'Quota reached') : (keyPlan.subSignedOut ? 'CLI signed out' : keyPlan.switchNotice ? 'Quota reached' : 'API priority'))
+            : (keyPlan?.fallbackNotice || run.billing?.skipApiKey ? 'API cap reached' : 'Usage reset');
           const billingSwitch = apiMod.describeBillingTransition(prevRoute, nextRoute, { reason });
           this.chat.geminiBillingRoute = nextRoute;
           if (billingSwitch) user.billingSwitch = billingSwitch;
@@ -2586,7 +2586,7 @@ class ChatRun {
             this.pauseQueue(true);
             this.post({ type: 'notice', text: 'No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — retry or resume when back online.' });
           } else {
-            this.post({ type: 'upstream_error', kind: 'offline', agent: plan.agent, detail: 'No Wi-Fi or internet connection detected.' });
+            this.post({ type: 'upstream_error', kind: 'offline', agent: plan.agent, detail: 'No Wi-Fi or internet connection detected.', retryTurn: { text, modelId, attachments: message.attachments || [] } });
             this.post({ type: 'turn_complete' });
           }
           return false;
@@ -2607,7 +2607,14 @@ class ChatRun {
       if (message.planMode) plan.begin.user.planMode = true;
       if (message.verify) plan.begin.user.verify = true;
       const billingSource = message.scheduled ? 'scheduled' : (queued && !queued.priority) ? 'queued' : plan.auto ? 'auto' : 'manual';
-      plan.begin.run.billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null, quotas: plan.quotas || null };
+      const cliAcc = this.deps.cliAccounts;
+      const geminiAuth = cliAcc?.auth?.gemini;
+      const subSignedIn = !cliAcc ? true
+        : (cliAcc.isUnavailable?.('gemini') || cliAcc.signingIn?.has('gemini') || cliAcc.logins?.has('gemini') || ['signin', 'missing', 'broken'].includes(geminiAuth)) ? false
+          : ['connected', 'ready'].includes(geminiAuth) ? true
+            : 'unknown';
+      const prevMode = this.chat.geminiBillingRoute?.mode || null;
+      plan.begin.run.billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null, quotas: plan.quotas || null, subSignedIn, prevMode };
       if (this.chat.capHold) {
         delete this.chat.capHold;
         this.post({ type: 'apiCapHold', chatId: this.chat.id, cleared: true });
@@ -2633,7 +2640,7 @@ class ChatRun {
       if (net.online) return;
       this.pipeline = null;
       if (onlyLine && reply) { reply.text = ''; this.save(); }
-      this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine) });
+      this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine), retryTurn: reply ? this.resendAfterAuth(reply) : null });
       const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
       if (this.queue.length || hasPendingScheduled) {
         this.pauseQueue(true);
@@ -2758,6 +2765,7 @@ class ChatRun {
     if (event.type === 'upstream_error' && event.agent === this.turnAgent) {
       if (LIMIT_RE.test(event.detail || '')) this.limitNotice = event.detail;
       else this.upstreamFailure = { agent: event.agent, kind: event.kind || 'upstream', detail: String(event.detail || '').trim() };
+      if (!event.retryTurn && this.activeAssistantMessage) event.retryTurn = this.resendAfterAuth(this.activeAssistantMessage);
     }
     if (event.type === 'upstream_error' && event.kind === 'verify') void this.deps.cliAccounts?.check();
     if (event.type === 'session' && event.claudeExtensions) {
@@ -2834,25 +2842,31 @@ class ChatRun {
           });
           return;
         }
+        const pauseForCapHold = () => {
+          if (!canAutoContinue()) return;
+          this.pauseQueue(true);
+          this.chat.capHold = hold;
+          this.save();
+          this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
+        };
         void readQuotas().then((quotas) => {
           if (!canAutoContinue()) return;
+          const cliAcc = this.deps.cliAccounts;
+          const geminiAuth = cliAcc?.auth?.gemini;
+          const subSignedIn = !cliAcc ? true
+            : (!cliAcc.isUnavailable?.('gemini') && !cliAcc.signingIn?.has('gemini') && !cliAcc.logins?.has('gemini') && ['connected', 'ready'].includes(geminiAuth));
           const sub = quotaFor(quotas, activeModelId, 'gemini');
-          const subExhausted = sub?.remaining === 0 || sub?.secondary?.remaining === 0;
-          if (!subExhausted) {
+          const subVals = [sub?.remaining, sub?.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
+          const subConfirmedReady = subSignedIn && subVals.length > 0 && Math.min(...subVals) > 0;
+          if (subConfirmedReady) {
             this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on Antigravity subscription.` });
             void this.startTurn({ text: 'continue', modelId: nextModelId, skipApiKey: true })
               .catch((error) => log.error('queue', 'Could not continue on Antigravity subscription:', error));
             return;
           }
-          this.pauseQueue(true);
-          this.chat.capHold = hold;
-          this.save();
-          this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
+          pauseForCapHold();
         }).catch(() => {
-          if (!canAutoContinue()) return;
-          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on Antigravity subscription.` });
-          void this.startTurn({ text: 'continue', modelId: nextModelId, skipApiKey: true })
-            .catch((error) => log.error('queue', 'Could not continue on Antigravity subscription:', error));
+          pauseForCapHold();
         });
         return;
       }
@@ -3067,7 +3081,7 @@ class ChatRun {
           const isNet = connectionError.kind === 'network';
           if (isNet && connectionError.onlyLine) reply.text = '';
           if (isNet || !String(reply.text || '').trim()) {
-            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine) });
+            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn: this.resendAfterAuth(reply) });
           }
         }
         const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
@@ -3143,7 +3157,13 @@ class ChatRun {
       }
       this.turnCombinedSources = null;
       this.continuePipeline(event, this.activeAssistantMessage);
-      if (event.interrupted && this.activeAssistantMessage) this.activeAssistantMessage.interrupted = true;
+      if (event.interrupted && this.activeAssistantMessage) {
+        this.activeAssistantMessage.interrupted = true;
+        if (event.capStop) {
+          this.activeAssistantMessage.interruptionReason = 'api_cap';
+          event.interruptionReason = 'api_cap';
+        }
+      }
       this.chat.lastRunAt = new Date().toISOString();
       this.chat.taskState = taskState(this.chat.messages);
       this.save({ settled: this.settledCount() });

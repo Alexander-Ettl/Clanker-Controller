@@ -1492,6 +1492,32 @@ test('priority modes: auto & subscription-first drain subscription to 0% before 
   assert.equal(pool.budgetRemainingPct('gemini-4-neon-high', { source: 'auto' }), 100);
 });
 
+test('plan() never switches from Gemini API back to Antigravity CLI until sign-in and positive usage are confirmed', async () => {
+  const f = fixture();
+  const pool = await four(f);
+  assert.equal(pool.priority, 'auto');
+
+  // Switching to a new agy account clears quota (null) and marks auth unsigned/unknown:
+  // a chat already on Gemini API must stay on the API key instead of failing on CLI.
+  const stayUnknown = pool.plan('gemini-4-neon-high', { quotas: { gemini: null }, subSignedIn: 'unknown', prevMode: 'api' });
+  assert.equal(stayUnknown.use, true, 'stays on API key while new agy account usage is unknown');
+
+  const staySignedOut = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 100 } }, subSignedIn: false, prevMode: 'api' });
+  assert.equal(staySignedOut.use, true, 'stays on API key when agy account is not signed in, even with stale cached quota');
+
+  const stayZero = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } }, subSignedIn: true, prevMode: 'api' });
+  assert.equal(stayZero.use, true, 'stays on API key when signed-in agy account has 0% quota');
+
+  // Even starting fresh, an explicitly signed-out agy account spills to API when autoSwitch is on.
+  const freshSignedOut = pool.plan('gemini-4-neon-high', { quotas: null, subSignedIn: false, prevMode: null });
+  assert.equal(freshSignedOut.use, true, 'explicitly signed-out CLI falls back to available API key');
+  assert.equal(freshSignedOut.subSignedOut, true);
+
+  // Once the switched agy account is confirmed signed in AND has confirmed remaining usage > 0, return to CLI.
+  const confirmedReady = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 80 } }, subSignedIn: true, prevMode: 'api' });
+  assert.equal(confirmedReady.use, false, 'switches back to Antigravity CLI once signed in and quota > 0 is confirmed');
+});
+
 test('a key over 70% warns, and a model that is not Neon never uses or is blocked by the pool', async () => {
   const f = fixture();
   const pool = await four(f);

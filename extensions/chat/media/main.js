@@ -8346,7 +8346,9 @@
   function appendInterruptedPill(reason) {
     foldSteps();
     appendNotice(reason === 'recovered_incomplete' ? 'Recovered output · No completed reply was recorded'
-      : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored' : 'Interrupted by user', null, { kind: 'interrupted' });
+      : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored'
+      : reason === 'api_cap' ? 'Stopped at API key cap'
+      : 'Interrupted by user', null, { kind: 'interrupted' });
   }
 
   // Closes the running turn out in this window right away; the host's own
@@ -19167,7 +19169,15 @@
   const RETRY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3.5h-3.5"/></svg>';
   const WIFI_OFF_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12"/><path d="M5.7 5.7A7.2 7.2 0 0 0 1.8 7.5"/><path d="M14.2 7.5a7.2 7.2 0 0 0-5.4-2.1"/><path d="M4.2 9.9a4.4 4.4 0 0 1 4.2-1.1"/><path d="M11.8 9.9a4.4 4.4 0 0 0-.6-.5"/><circle cx="8" cy="12.6" r="0.85" fill="currentColor" stroke="none"/></svg>';
 
-  function appendUpstreamErrorCard({ agent, detail, kind, account, url, replaceReply, target = null }) {
+  function fallbackRetryTurn(host) {
+    const scope = host || transcriptEl;
+    const bubble = [...scope.querySelectorAll('.msg-user')].pop() || [...transcriptEl.querySelectorAll('.msg-user')].pop();
+    const text = (bubble?.querySelector('.msg-text')?.textContent || bubble?.textContent || '').trim();
+    if (!text) return null;
+    return { id: crypto.randomUUID(), text, modelId: activeModelId, attachments: [], files: [] };
+  }
+
+  function appendUpstreamErrorCard({ agent, detail, kind, account, url, replaceReply, retryTurn = null, target = null }) {
     const verify = kind === 'verify';
     const offline = kind === 'offline' || (!verify && navigator.onLine === false);
     const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
@@ -19207,16 +19217,30 @@
     raw.append(summary, pre);
     const actions = document.createElement('div');
     actions.className = 'approval-actions';
+    const host = target || turnHost();
+    const resolveRetryTurn = () => {
+      if (retryTurn && String(retryTurn.text || '').trim()) {
+        return {
+          id: crypto.randomUUID(),
+          text: String(retryTurn.text),
+          modelId: retryTurn.modelId || lastTurn?.modelId || activeModelId,
+          attachments: Array.isArray(retryTurn.attachments) ? retryTurn.attachments : [],
+          files: Array.isArray(retryTurn.files) ? retryTurn.files : [],
+        };
+      }
+      return lastTurn || fallbackRetryTurn(host);
+    };
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.className = 'approval-btn setup-locate';
     retryBtn.innerHTML = RETRY_SVG;
     retryBtn.append('Retry');
-    retryBtn.disabled = !lastTurn;
+    retryBtn.disabled = !resolveRetryTurn();
     retryBtn.addEventListener('click', () => {
-      if (busy || !lastTurn) return;
+      const turn = resolveRetryTurn();
+      if (busy || !turn) return;
       card.remove();
-      dispatchTurn({ ...lastTurn, retry: true });
+      dispatchTurn({ ...turn, id: crypto.randomUUID(), modelId: turn.modelId || activeModelId, retry: true });
     });
     if (verify) {
       const verifyBtn = document.createElement('button');
@@ -19228,7 +19252,6 @@
     }
     if (!target) actions.append(retryBtn);
     card.append(head, note, ...(detail ? [raw] : []), ...(actions.childElementCount ? [actions] : []));
-    const host = target || turnHost();
     const replaced = !target && replaceReply && (host.querySelector(':scope > .msg-assistant:last-of-type') || transcriptEl.querySelector('.turn:last-of-type > .msg-assistant:last-of-type'));
     if (replaced) replaced.replaceWith(card);
     else {
@@ -19883,6 +19906,16 @@
     disposeLiveCadCards();
     currentTurnEl = null;
     const { anchor, flush } = renderStoredMessages(messages, running, chat.historyUserStart || 0, chat.historyStart || 0);
+    const lastUserMsg = messages.findLast((entry) => entry.role === 'user' && !entry.compact && String(entry.text || '').trim());
+    lastTurn = lastUserMsg
+      ? {
+          id: lastUserMsg.clientTurnId || crypto.randomUUID(),
+          text: String(lastUserMsg.text),
+          modelId: lastUserMsg.modelId || chat.modelId || activeModelId,
+          attachments: Array.isArray(lastUserMsg.attachments) ? lastUserMsg.attachments : [],
+          files: Array.isArray(lastUserMsg.files) ? lastUserMsg.files : [],
+        }
+      : null;
     const latest = messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact);
     if (!running && messages[latest]?.undo?.count && !messages[latest].undone && !messages.slice(latest).some((entry) => entry.role === 'user' && !entry.compact)) offerUndo(messages[latest].undo.count);
     if (!synced) {
@@ -22375,7 +22408,7 @@
       }
       case 'upstream_error': {
         if (isCompacting && activeCompactDivider) activeCompactDivider.dataset.failed = 'true';
-        appendUpstreamErrorCard({ agent: message.agent, detail: message.detail || '', kind: message.kind, account: message.account, url: message.url, replaceReply: Boolean(message.replaceReply) });
+        appendUpstreamErrorCard({ agent: message.agent, detail: message.detail || '', kind: message.kind, account: message.account, url: message.url, replaceReply: Boolean(message.replaceReply), retryTurn: message.retryTurn || null });
         if (LIMIT_RE.test(message.detail || '')) limitHitThisTurn = true;
         break;
       }
@@ -22406,7 +22439,7 @@
             if (message.interrupted) card.classList.add('is-cancelled');
           });
           foldThought({ immediate: true });
-          if (message.interrupted) appendInterruptedPill(); // interrupted host-side (a voice turn)
+          if (message.interrupted) appendInterruptedPill(message.interruptionReason); // interrupted host-side (voice turn / API cap)
           endAssistantTurn(undefined);
           settleLiveImageGens(Boolean(message.interrupted));
           settleLiveCadCards(Boolean(message.interrupted));
@@ -22665,6 +22698,15 @@
       case 'userMessage': {
         if (message.questionAnswer && continueTurnForQuestionAnswer(message.questionAnswer, { contextHandoff: message.contextHandoff })) {
           break;
+        }
+        if (message.text && !message.compact && (!lastTurn || (message.clientTurnId ? lastTurn.id !== message.clientTurnId : lastTurn.text !== message.text))) {
+          lastTurn = {
+            id: message.clientTurnId || crypto.randomUUID(),
+            text: String(message.text),
+            modelId: message.modelId || activeModelId,
+            attachments: Array.isArray(message.attachments) ? message.attachments : [],
+            files: Array.isArray(message.files) ? message.files : [],
+          };
         }
         if (/^\s*continue\s*[.!]?\s*$/i.test(message.text || '')) {
           continueSentAfterLimit = true;
