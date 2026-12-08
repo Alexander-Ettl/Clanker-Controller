@@ -2140,21 +2140,41 @@
   const openStepRuns = new WeakSet(); // first card of a stretch whose strip the reader opened
   const stepSync = { queued: false, all: false, turns: new Set() };
   const stepObserver = new MutationObserver((records) => {
-    if (currentDetailLevel !== 3) return;
     for (const record of records) {
       const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
       if (record.type === 'attributes' && !target?.matches?.('.tool-card')) continue;
       const turn = target?.closest?.('.turn');
-      if (turn) { queueStepSync(turn); continue; }
+      if (turn) {
+        if (detailLevelForRoot(turn) === 3) queueStepSync(turn);
+        continue;
+      }
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.matches('.turn')) queueStepSync(node);
-        else node.querySelectorAll('.turn').forEach(queueStepSync);
+        if (node.matches('.turn')) { if (detailLevelForRoot(node) === 3) queueStepSync(node); }
+        else node.querySelectorAll('.turn').forEach((t) => { if (detailLevelForRoot(t) === 3) queueStepSync(t); });
       }
     }
   });
+  const detailRoots = () => [transcriptEl, document.querySelector('#agentsModal .agents-pane')].filter(Boolean);
+  function detailLevelForRoot(node) {
+    const own = Number(node?.closest?.('.transcript[data-detail-level]')?.dataset?.detailLevel
+      || node?.querySelector?.('.transcript[data-detail-level]')?.dataset?.detailLevel);
+    return Number.isFinite(own) && own > 0 ? own : effectiveDetailLevel();
+  }
+  function agentDetailLevel() {
+    return Math.max(3, effectiveDetailLevel());
+  }
+  function syncTurnSteps(turn) {
+    if (!turn?.isConnected) return;
+    const level = detailLevelForRoot(turn);
+    syncPriorThoughtFolds(turn);
+    if (level === 3) syncStepLines(turn);
+    else dropStepStrips(turn);
+    syncDetailBundles(effectiveDetailLevel());
+  }
+
   const STEP_OBSERVE = { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] };
-  stepObserver.observe(transcriptEl, STEP_OBSERVE);
+  for (const root of detailRoots()) stepObserver.observe(root, STEP_OBSERVE);
 
   function queueStepSync(turn) {
     if (turn) stepSync.turns.add(turn); else stepSync.all = true;
@@ -2163,8 +2183,6 @@
     requestAnimationFrame(runStepSync);
   }
 
-  const detailRoots = () => [transcriptEl, document.querySelector('#agentsModal .agents-pane')].filter(Boolean);
-
   function runStepSync() {
     stepSync.queued = false;
     const turns = stepSync.all
@@ -2172,9 +2190,14 @@
       : [...stepSync.turns];
     stepSync.all = false;
     stepSync.turns.clear();
-    if (currentDetailLevel !== 3) return;
     stepObserver.disconnect(); // our own edits are not news
-    try { for (const turn of turns) if (turn.isConnected) syncStepLines(turn); } finally {
+    try {
+      for (const turn of turns) {
+        if (!turn.isConnected) continue;
+        if (detailLevelForRoot(turn) === 3) syncStepLines(turn);
+        else dropStepStrips(turn);
+      }
+    } finally {
       for (const root of detailRoots()) stepObserver.observe(root, STEP_OBSERVE);
     }
   }
@@ -2348,7 +2371,8 @@
 
   function syncDetailBundles(level) {
     for (const root of detailRoots()) {
-      if (level >= 4) {
+      const rootLevel = root === transcriptEl ? level : detailLevelForRoot(root);
+      if (rootLevel >= 4) {
         root.querySelectorAll('.work-summary:not([open])').forEach((el) => {
           el.dataset.detailAuto = '1';
           el.open = true;
@@ -2367,7 +2391,8 @@
     currentDetailLevel = lvl;
     window.DETAIL_LEVEL = lvl;
     document.body.dataset.detailLevel = String(lvl);
-    if (lvl === 3) queueStepSync(null);
+    const activeAgentsLog = document.querySelector('#agentsModal .agents-log');
+    if (activeAgentsLog) activeAgentsLog.dataset.detailLevel = String(Math.max(3, lvl));
     if (lvl >= 4) {
       for (const root of detailRoots()) syncPriorThoughtFolds(root);
       syncDetailBundles(lvl);
@@ -2375,6 +2400,7 @@
       syncDetailBundles(lvl);
       for (const root of detailRoots()) syncPriorThoughtFolds(root);
     }
+    queueStepSync(null);
     if (detailSliderEl) {
       const pct = ((lvl - 1) / 4) * 100;
       const meta = DETAIL_LEVELS[lvl];
@@ -12922,14 +12948,7 @@
   window.addEventListener('resize', hideAgentTabTip, { passive: true });
   agentsModal.el.addEventListener('click', (event) => { if (event.target === agentsModal.el || event.target.closest?.('.fs-modal-close')) hideAgentTabTip(); });
   stepObserver.observe(agentPane, STEP_OBSERVE);
-  agentPane.addEventListener('click', (event) => {
-    const strip = event.target.closest?.('.step-strip');
-    if (!strip) return;
-    const open = strip.classList.toggle('is-open');
-    strip.setAttribute('aria-expanded', String(open));
-    const first = strip.nextElementSibling;
-    if (first) { if (open) openStepRuns.add(first); else openStepRuns.delete(first); }
-  });
+  // .step-strip clicks inside .agents-log are handled by the shared bindTranscriptInteractions(log) listener.
   const isLegacyBridgeResultDelta = (event) => event?.type === 'delta'
     && /^(?:done|failed|cancelled)(?::[^\n]*)?\nResult:\s+\S+result\.md\s*$/i.test(String(event.text || '').trim());
   const subagents = new Map(); // tool_use id -> { id, description, subagentType, status, lastAt, events }
@@ -14479,8 +14498,7 @@
     if (working) return;
     if (!wasDone) {
       foldSteps(turn);
-      syncStepLines(turn);
-      syncDetailBundles(effectiveDetailLevel());
+      syncTurnSteps(turn);
     }
     if (agent.durationMs > 0 && !turn.querySelector(':scope > .work-summary')) {
       const summary = workSummary(`Worked for ${formatDuration(agent.durationMs)}`);
@@ -14562,6 +14580,7 @@
     agentLog?.disposeBubbles?.();
     const log = document.createElement('div');
     log.className = 'transcript agents-log';
+    log.dataset.detailLevel = String(agentDetailLevel());
     const turn = document.createElement('div');
     turn.className = 'turn agents-turn';
     turn.dataset.agent = agent.provider || 'claude';
@@ -14576,9 +14595,7 @@
     for (const event of agent.events) renderAgentEvent(event, false);
     if (turn.querySelector(':scope > :not(.msg-group-user)')) ensureAgentTurnRole(turn, agent);
     syncAgentLogStatus(agent);
-    syncStepLines(turn);
-    syncPriorThoughtFolds(turn);
-    syncDetailBundles(effectiveDetailLevel());
+    syncTurnSteps(turn);
     renderAgentTabs();
     log.scrollTop = following || (!previousLog && agentWorking(agent)) ? log.scrollHeight : previousTop;
     syncScroll();
@@ -14616,8 +14633,7 @@
       renderAssistantBody(answer);
       hydrateChatImages(answer);
       if (follow) {
-        syncStepLines(turn);
-        syncDetailBundles(effectiveDetailLevel());
+        syncTurnSteps(turn);
         finalizeAgentAssistantBubbles(turn, agent);
       }
     } else if (event.type === 'delta' && event.text) {
@@ -14634,7 +14650,7 @@
         else turn.appendChild(agentLog.bubble);
       }
       const bubble = agentLog.bubble;
-      bubble.dataset.raw += (bubble.dataset.raw ? '\n\n' : '') + event.text.trim();
+      bubble.dataset.raw += event.text;
       renderAssistantBody(bubble);
     } else if (event.type === 'provider_notice' && event.text) {
       ensureAgentTurnRole(turn, agent);
@@ -14650,21 +14666,22 @@
       appendUpstreamErrorCard({ agent: event.agent, detail: event.detail || '', kind: event.kind, account: event.account, url: event.url, target: turn });
     } else if (event.type === 'thought' && event.text) {
       ensureAgentTurnRole(turn, agent);
+      foldToolSteps(turn);
       const { fold } = createThoughtFold({ text: event.text.trim(), durationMs: event.durationMs ?? null, startedAt: event.at || Date.now(), live: false });
       if (agentLog.pending?.parentNode === turn) turn.insertBefore(fold, agentLog.pending);
       else turn.appendChild(fold);
-      if (follow) syncPriorThoughtFolds(turn);
+      if (follow) syncTurnSteps(turn);
     } else if (event.type === 'tool_start') {
       ensureAgentTurnRole(turn, agent);
       const command = event.command || event.file;
-      const card = appendToolCard({ name: event.name, command, intent: event.summary, output: { text: '' }, done: event.done, diff: event.diff, startedAt: event.startedAt ?? event.at, durationMs: event.durationMs, host: turn });
+      const card = appendToolCard({ name: event.name, command, intent: event.summary, output: { text: '' }, toolId: event.toolId, done: event.done, diff: event.diff, startedAt: event.startedAt ?? event.at, durationMs: event.durationMs, host: turn });
       if (event.toolId) agentLog.cards.set(event.toolId, card);
-      if (follow) syncStepLines(turn);
+      if (follow) syncTurnSteps(turn);
     } else if (event.type === 'tool_progress') {
       updateToolProgress(agentLog.cards.get(event.toolId), event);
     } else if (event.type === 'tool_end') {
       finishToolCard(agentLog.cards.get(event.toolId), event);
-      if (follow) syncStepLines(turn);
+      if (follow) syncTurnSteps(turn);
     }
     if (follow) {
       const shown = subagents.get(shownAgentId);
@@ -17715,12 +17732,14 @@
 
   function syncPriorThoughtFolds(root = transcriptEl) {
     if (!root || (!root.matches?.('.work-summary.is-prior-steps') && !root.querySelector?.('.thought-fold, .work-summary.is-prior-steps'))) return;
-    if (effectiveDetailLevel() >= 4) {
+    if (detailLevelForRoot(root) >= 4) {
       unwrapPriorThoughtFolds(root);
       return;
     }
     const PRIOR_STEP = '.tool-card:not(.tool-todo), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
-    const hosts = root === transcriptEl ? [...transcriptEl.querySelectorAll('.turn'), transcriptEl] : [root];
+    const hosts = root.matches?.('.turn')
+      ? [root]
+      : [...root.querySelectorAll('.turn'), ...(root === transcriptEl ? [transcriptEl] : [])];
     const waiting = new Set(pendingCards.values());
     for (const host of hosts) {
       if (!host?.isConnected) continue;
@@ -19088,7 +19107,12 @@
       });
     }
     if (/^(Grep|Glob)$/.test(toolDisplayName(name, kind))) details.dataset.results = '1';
-    if (host) { host.appendChild(details); return details; }
+    if (host) {
+      const tailPending = host.lastElementChild?.classList?.contains('msg-pending') ? host.lastElementChild : null;
+      if (tailPending) host.insertBefore(details, tailPending);
+      else host.appendChild(details);
+      return details;
+    }
     turnHost().appendChild(details);
     if (toolId) toolCards.set(toolId, details);
     scrollTranscriptToEnd();

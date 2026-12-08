@@ -7042,40 +7042,42 @@ body.vscode-light .live-preview-card {
   box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.06), 0 0 0 1px rgba(255, 69, 58, 0.4);
 }
 /* ---------- 5-Level Real-Time Content Detail Cutoff (1 Minimal .. 5 Everything) ---------- */
-body[data-detail-level='1'] .thought-fold,
-body[data-detail-level='1'] .tool-card:not(.tool-todo):not(.has-mcp-app),
-body:is([data-detail-level='1'], [data-detail-level='2']) .tool-card.tool-todo:has(~ .tool-card.tool-todo),
-body[data-detail-level='1'] .work-summary,
-body[data-detail-level='1'] .msg-role-chip,
-body[data-detail-level='1'] .notice:not(.is-error),
-body[data-detail-level='1'] .unrendered-flag { display: none !important; }
+/* Transcript-scoped via :not([data-detail-level]) so #agentsModal .agents-log (which floors at level 3)
+   reuses the exact same regular-chat rules and never hides an agent's steps when the main chat is at level 1–2. */
+body[data-detail-level='1'] .transcript:not([data-detail-level]) .thought-fold,
+body[data-detail-level='1'] .transcript:not([data-detail-level]) .tool-card:not(.tool-todo):not(.has-mcp-app),
+body:is([data-detail-level='1'], [data-detail-level='2']) .transcript:not([data-detail-level]) .tool-card.tool-todo:has(~ .tool-card.tool-todo),
+body[data-detail-level='1'] .transcript:not([data-detail-level]) .work-summary,
+body[data-detail-level='1'] .transcript:not([data-detail-level]) .msg-role-chip,
+body[data-detail-level='1'] .transcript:not([data-detail-level]) .notice:not(.is-error),
+body[data-detail-level='1'] .transcript:not([data-detail-level]) .unrendered-flag { display: none !important; }
 
-body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .chat-notice.is-schedule.is-settled { display: none; }
+:is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .chat-notice.is-schedule.is-settled { display: none; }
 /* A model handoff shows only at detail level 4 and up, live or settled. */
-body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .model-handoff-divider { display: none; }
-body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) [data-provider-detail],
-body[data-detail-level='4'] [data-provider-detail='5'] { display: none; }
+:is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .model-handoff-divider { display: none; }
+:is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) [data-provider-detail],
+:is(body[data-detail-level='4'] .transcript:not([data-detail-level]), .transcript[data-detail-level='4']) [data-provider-detail='5'] { display: none; }
 body .turn:not(.is-done) .chat-notice.is-reconnecting { display: flex; }
-body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .compact-divider.is-auto { display: none !important; }
-body:is([data-detail-level='1'], [data-detail-level='2']) .compact-divider.is-manual { display: none !important; }
+:is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .compact-divider.is-auto { display: none !important; }
+body:is([data-detail-level='1'], [data-detail-level='2']) .transcript:not([data-detail-level]) .compact-divider.is-manual { display: none !important; }
 
 /* Level 2 shows the latest thought unless superseded by a newer thought, checklist, or final answer. */
-body[data-detail-level='2'] .turn > .thought-fold:has(~ :is(.thought-fold, .tool-todo, .msg-assistant)),
-body[data-detail-level='2'] .turn > .tool-card:not(.tool-todo):not(.has-mcp-app):not(.is-error),
-body[data-detail-level='2'] .msg-role-chip,
-body[data-detail-level='2'] .unrendered-flag { display: none !important; }
+body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .thought-fold:has(~ :is(.thought-fold, .tool-todo, .msg-assistant)),
+body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card:not(.tool-todo):not(.has-mcp-app):not(.is-error),
+body[data-detail-level='2'] .transcript:not([data-detail-level]) .msg-role-chip,
+body[data-detail-level='2'] .transcript:not([data-detail-level]) .unrendered-flag { display: none !important; }
 
 /* Level 2 hides the steps between failures, so a failure only closes up with another failure beside it. */
-body[data-detail-level='2'] .turn > .tool-card.is-error { margin-top: 0; }
-body[data-detail-level='2'] .turn > .tool-card.is-error + .tool-card.is-error { margin-top: -9px; }
+body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card.is-error { margin-top: 0; }
+body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card.is-error + .tool-card.is-error { margin-top: -9px; }
 
 /* Level 3 shows the current thought and active stretch of tools; earlier thoughts and steps roll into one collapsed "N steps" row. */
-body[data-detail-level='3'] .turn > .tool-card:not(.tool-todo):not(.has-mcp-app):has(~ :is(.msg-assistant, .tool-todo, .thought-fold)),
-body[data-detail-level='3'] .turn.is-done > .tool-card:not(.tool-todo):not(.has-mcp-app) { display: none; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn > .tool-card:not(.tool-todo):not(.has-mcp-app):has(~ :is(.msg-assistant, .tool-todo, .thought-fold)),
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn.is-done > .tool-card:not(.tool-todo):not(.has-mcp-app) { display: none; }
 /* Level 3, Atlas v0.3: a stretch of steps is one line: chevron, count, and a few facts.
    The live strip (main.js "Detail level 3") folds the current cards; the "N steps" rows of finished stretches share its look. */
 .step-strip { display: none; }
-body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary:not(.is-empty) > summary) {
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is(.step-strip, .turn > .work-summary:not(.is-empty) > summary) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -7093,40 +7095,34 @@ body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary:not(.is-empty
   cursor: pointer;
   transition: background-color 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
 }
-body[data-detail-level='3'] .turn > .work-summary:not(.is-empty) { align-self: stretch; margin: 0; }
-body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary):hover {
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn > .work-summary:not(.is-empty) { align-self: stretch; margin: 0; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is(.step-strip, .turn > .work-summary > summary):hover {
   background: rgb(var(--ink) / 0.04);
   color: var(--text-secondary);
 }
-body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-body[data-detail-level='3'] :is(.step-strip, .turn > .work-summary > summary) .work-chevron { order: -1; flex: none; width: 12px; height: 12px; color: var(--text-tertiary); transition: transform 0.18s var(--eo-ease), color 0.15s var(--eo-ease); }
-body[data-detail-level='3'] .step-strip.is-open .work-chevron { transform: rotate(90deg); }
-body[data-detail-level='3'] :is(.step-strip.is-open, .turn > .work-summary[open] > summary) .work-chevron { color: var(--rail); }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is(.step-strip, .turn > .work-summary > summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is(.step-strip, .turn > .work-summary > summary) .work-chevron { order: -1; flex: none; width: 12px; height: 12px; color: var(--text-tertiary); transition: transform 0.18s var(--eo-ease), color 0.15s var(--eo-ease); }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-strip.is-open .work-chevron { transform: rotate(90deg); }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is(.step-strip.is-open, .turn > .work-summary[open] > summary) .work-chevron { color: var(--rail); }
 .step-count, .turn > .work-summary > summary > .work-label { flex: none; font-weight: 600; white-space: nowrap; }
-body[data-detail-level='3'] :is(.step-count, .turn > .work-summary:not(.is-empty) > summary > .work-label) { color: var(--text-primary); }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is(.step-count, .turn > .work-summary:not(.is-empty) > summary > .work-label) { color: var(--text-primary); }
 .step-facts { display: none; }
-body[data-detail-level='3'] .step-facts { display: block; }
-body[data-detail-level='3'] .step-facts:empty { display: none; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-facts { display: block; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-facts:empty { display: none; }
 .step-facts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step-facts .is-failed { color: var(--fg-red); }
 /* A closed strip keeps the same height through tool start and completion. */
-body[data-detail-level='3'] .step-strip:not(.is-open) ~ .tool-card:not(.tool-todo):not(.has-mcp-app) { display: none; }
-body[data-detail-level='3'] .step-strip + .tool-card:not(.tool-todo) { margin-top: -6px; }
-body[data-detail-level='3'] .step-strip.is-open ~ .tool-card:not(.tool-todo) { margin-top: -10px; padding-left: 6px; border-left: 0; }
-body[data-detail-level='3'] .step-strip.is-open ~ .tool-card:not(.tool-todo) summary { padding-left: 0; }
-body[data-detail-level='3'] .turn > .work-summary > .work-steps { margin: 0; padding-left: 6px; gap: 1px; border-left: 0; }
-body[data-detail-level='3'] .turn > .work-summary > .work-steps > .tool-card { margin-top: 0; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-strip:not(.is-open) ~ .tool-card:not(.tool-todo):not(.has-mcp-app) { display: none; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-strip + .tool-card:not(.tool-todo) { margin-top: -6px; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-strip.is-open ~ .tool-card:not(.tool-todo) { margin-top: -10px; padding-left: 6px; border-left: 0; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .step-strip.is-open ~ .tool-card:not(.tool-todo) summary { padding-left: 0; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn > .work-summary > .work-steps { margin: 0; padding-left: 6px; gap: 1px; border-left: 0; }
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn > .work-summary > .work-steps > .tool-card { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   .step-strip, .step-strip .work-chevron { transition: none; }
 }
-body[data-detail-level='3'] .unrendered-flag,
-body[data-detail-level='4'] .unrendered-flag { display: none; }
-body[data-detail-level='4'] .tool-time,
-body[data-detail-level='4'] .tool-meta,
-body[data-detail-level='4'] .msg-time,
-body[data-detail-level='5'] .tool-time,
-body[data-detail-level='5'] .tool-meta,
-body[data-detail-level='5'] .msg-time { opacity: 1 !important; }
+:is(body:is([data-detail-level='3'], [data-detail-level='4']) .transcript:not([data-detail-level]), .transcript:is([data-detail-level='3'], [data-detail-level='4'])) .unrendered-flag { display: none; }
+:is(body:is([data-detail-level='4'], [data-detail-level='5']) .transcript:not([data-detail-level]), .transcript:is([data-detail-level='4'], [data-detail-level='5'])) :is(.tool-time, .tool-meta, .msg-time) { opacity: 1 !important; }
 
 .detail-rail-section { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .detail-slider {
