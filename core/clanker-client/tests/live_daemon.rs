@@ -9,9 +9,9 @@ use clanker_client::{
     connect_or_spawn_shared, read_shared_state, AttachSessionResult, ClankerdClient, ClientError,
     DaemonHandle, ReadyLine, SharedDaemonInfo, SharedDaemonOptions, SpawnOptions,
 };
-use clanker_protocol::{
-    Command, Envelope, PermissionMode, StartTurnCommand, StreamEvent, PROTOCOL_VERSION,
-};
+use clanker_protocol::{Command, Envelope, PROTOCOL_VERSION};
+#[cfg(unix)]
+use clanker_protocol::{PermissionMode, StartTurnCommand, StreamEvent};
 use clankerd::auth::Token;
 use clankerd::config::Config;
 

@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 const EXIT_TIMEOUT: Duration = Duration::from_secs(20);
 
+#[cfg(unix)]
 fn rpc(id: &str, method: &str, params: Value) -> Value {
     json!({
         "v": 1,
