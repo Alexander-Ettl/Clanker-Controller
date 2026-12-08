@@ -149,10 +149,12 @@ try {
     await cap.dispatchEvent('change');
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'cap', usd: '10' });
 
-    // Calibrating a key opens the inline Match Google drawer and submits exact credit ratio.
-    await box.locator('.cs-apikey').nth(1).locator('.cs-apikey-spent').click();
+    // Visible "Sync to Google" button opens the inline sync drawer, supports comma decimals + live preview, and submits exact credit ratio.
+    await box.locator('[data-gcap="sync"]').click();
     await box.locator('.cs-apikey-cal').waitFor();
-    await box.locator('.cs-apikey-cal [data-cal="rem"]').fill('4.74');
+    await box.locator('.cs-apikey-cal [data-cal="key"]').selectOption('k2');
+    await box.locator('.cs-apikey-cal [data-cal="rem"]').fill('4,74');
+    assert.match(await box.locator('.cs-apikey-cal-preview').innerText(), /\$4\.80 spent · \$3\.20 left/);
     await box.screenshot({ path: path.join(outDir, `calibrate-${theme}-${width}.png`) });
     await box.locator('.cs-apikey-cal button[type="submit"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'calibrate')), {

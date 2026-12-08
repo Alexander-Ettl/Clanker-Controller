@@ -2096,20 +2096,25 @@ body.vscode-light .cs-apikeys {
 .cs-apikey.is-warn .cs-apikey-bar i { background: var(--fg-amber); }
 .cs-apikey.is-capped .cs-apikey-bar i { background: var(--fg-red-soft); }
 .cs-apikey-spent {
-  padding: 2px 5px;
-  border: 0;
+  padding: 2px 7px;
+  border: 1px solid rgb(var(--ink) / 0.11);
   border-radius: 6px;
-  background: transparent;
+  background: rgb(var(--ink) / 0.025);
   font: 500 11.5px/1.2 var(--font-text);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+  transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
 }
-.cs-apikey-spent:hover { background: rgb(var(--ink) / 0.08); color: var(--text-primary); }
-.cs-apikey.is-capped .cs-apikey-spent { color: var(--fg-red-soft); }
+.cs-apikey-spent:hover,
+.cs-apikey-spent.is-open {
+  background: rgb(var(--ink) / 0.08);
+  border-color: rgb(var(--ink) / 0.22);
+  color: var(--text-primary);
+}
+.cs-apikey.is-capped .cs-apikey-spent { color: var(--fg-red-soft); border-color: rgba(255, 138, 128, 0.28); }
 .cs-apikey .cs-icon-btn { width: 26px; height: 26px; flex-shrink: 0; justify-self: end; }
 .cs-apikey-cal {
   grid-column: 1 / -1;
@@ -2123,8 +2128,31 @@ body.vscode-light .cs-apikeys {
   background: rgb(var(--ink) / 0.03);
   font: 400 11.5px/1.35 var(--font-text);
 }
-.cs-apikey-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--text-secondary); }
+.cs-apikey-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; color: var(--text-secondary); }
+.cs-apikey-cal-title { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cs-apikey-cal-head strong { color: var(--text-primary); font-weight: 600; }
+.cs-apikey-cal-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cs-apikey-cal-key {
+  height: 24px;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  background: rgb(var(--ink) / 0.04);
+  color: var(--text-primary);
+  font: 500 11px var(--font-text);
+  cursor: pointer;
+}
+.cs-apikey-cal-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: var(--accent);
+  font: 500 10.5px var(--font-text);
+  cursor: pointer;
+}
+.cs-apikey-cal-link:hover { background: rgb(var(--ink) / 0.06); }
 .cs-apikey-cal-tabs { display: inline-flex; gap: 3px; }
 .cs-apikey-cal-tab {
   border: 1px solid rgb(var(--ink) / 0.12);
@@ -2137,6 +2165,8 @@ body.vscode-light .cs-apikeys {
 }
 .cs-apikey-cal-tab.is-active { background: rgb(var(--ink) / 0.1); color: var(--text-primary); border-color: rgb(var(--ink) / 0.2); }
 .cs-apikey-cal-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cs-apikey-cal-preview { font: 450 11px/1.3 var(--font-text); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.cs-apikey-cal-preview.is-ready { color: var(--text-primary); }
 .cs-apikey-cal-field {
   display: inline-flex;
   align-items: center;

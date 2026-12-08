@@ -75,7 +75,7 @@ test('with every key capped and autoSwitch off, the turn stops with a message in
   const capEv = events.find((e) => e.type === 'api_cap');
   assert.ok(capEv, 'emits structured api_cap event instead of raw error delta');
   assert.equal(capEv.reason, 'start');
-  assert.match(capEv.text, /reached its \$8 cap this week/);
+  assert.match(capEv.text, /reached its \$8 cap this month/);
   assert.ok(events.some((e) => e.type === 'turn_complete' && e.capBlocked));
 });
 

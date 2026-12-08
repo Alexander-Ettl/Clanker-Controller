@@ -52,6 +52,23 @@ function periodEnd(period, now) {
   return d;
 }
 
+const HISTORY_RETENTION_DAYS = 65;
+
+function dayKey(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function pruneDays(days, now) {
+  if (!days || typeof days !== 'object') return undefined;
+  const cutoff = dayKey(now - HISTORY_RETENTION_DAYS * 86400_000);
+  const kept = {};
+  for (const [day, entry] of Object.entries(days)) {
+    if (day >= cutoff && entry && typeof entry === 'object') kept[day] = entry;
+  }
+  return Object.keys(kept).length ? kept : undefined;
+}
+
 class GeminiApiKeys {
   constructor({ store, secrets, now = Date.now, onChange = () => {} }) {
     Object.assign(this, { store, secrets, now, onChange });
@@ -61,7 +78,7 @@ class GeminiApiKeys {
     this.priority = PRIORITIES.includes(saved.priority) ? saved.priority : 'auto';
     this.autoSwitch = saved.autoSwitch !== false;
     this.capUsd = Number.isFinite(saved.capUsd) && saved.capUsd > 0 ? saved.capUsd : DEFAULT_CAP_USD;
-    this.period = saved.period === 'month' ? 'month' : 'week';
+    this.period = saved.period === 'week' ? 'week' : 'month';
     this.keys = (saved.keys || []).filter((k) => k?.id && typeof k.label === 'string').slice(0, MAX_KEYS);
     this.ledger = saved.ledger && typeof saved.ledger === 'object' ? saved.ledger : {}; // id -> { since, usd, turns, estimated }
     this.secretsCache = new Map(); // id -> key; filled by load(), so a turn can pick a key synchronously
@@ -124,6 +141,7 @@ class GeminiApiKeys {
     const usd = computeCalibratedSpentUsd(input);
     if (usd === null) return { ok: false, error: 'Enter a valid spent USD amount or remaining/total credit balance.' };
     const row = { ...this.row(id), usd: round(usd), estimated: 0, calibratedAt: this.now() };
+    delete row.days;
     if (usd < this.capUsd && !this.isGoogleEnforced(id)) {
       delete row.cooldownUntil;
       delete row.cooldownReason;
@@ -376,7 +394,61 @@ class GeminiApiKeys {
     return true;
   }
 
-  async setPeriod(period) { this.period = period === 'month' ? 'month' : 'week'; await this.save(); }
+  /**
+   * Switches the cap period (`month` <-> `week`) WITHOUT wiping active spend.
+   * Re-anchors current-period rows into the new period, and uses per-day history when available
+   * so switching month -> week -> month keeps earlier-in-month spend intact.
+   */
+  async setPeriod(period) {
+    const nextPeriod = period === 'week' ? 'week' : 'month';
+    if (nextPeriod === this.period) return;
+    const now = this.now();
+    const oldSinceIso = periodStart(this.period, now).toISOString();
+    const oldSinceMs = Date.parse(oldSinceIso);
+    const newSinceDate = periodStart(nextPeriod, now);
+    const newSinceIso = newSinceDate.toISOString();
+    const newSinceMs = newSinceDate.getTime();
+    const newSinceDay = dayKey(newSinceMs);
+    for (const { id } of this.keys) {
+      const row = this.ledger[id];
+      if (!row || !row.since) continue;
+      const rowSinceMs = Date.parse(row.since);
+      const isActiveOld = row.since === oldSinceIso || (Number.isFinite(rowSinceMs) && rowSinceMs === oldSinceMs);
+      const overlapsNew = Number.isFinite(rowSinceMs) && rowSinceMs >= newSinceMs;
+      const hasDays = row.days && typeof row.days === 'object' && Object.keys(row.days).length > 0;
+      if (!isActiveOld && !overlapsNew && !hasDays) continue;
+
+      const next = { ...row, since: newSinceIso };
+      if (hasDays && !row.calibratedAt) {
+        let usd = 0;
+        let turns = 0;
+        let estimated = 0;
+        for (const [day, entry] of Object.entries(row.days)) {
+          if (day >= newSinceDay) {
+            usd += Number(entry?.usd) || 0;
+            turns += Number(entry?.turns) || 0;
+            estimated += Number(entry?.estimated) || 0;
+          }
+        }
+        if (nextPeriod === 'month' && isActiveOld && usd < (Number(row.usd) || 0)) {
+          next.usd = round(Number(row.usd) || 0);
+          next.turns = Math.max(turns, Number(row.turns) || 0);
+          next.estimated = Math.max(estimated, Number(row.estimated) || 0);
+        } else {
+          next.usd = round(usd);
+          next.turns = turns;
+          next.estimated = estimated;
+        }
+      } else if (isActiveOld || overlapsNew) {
+        next.usd = round(Number(row.usd) || 0);
+      } else {
+        continue;
+      }
+      this.ledger[id] = next;
+    }
+    this.period = nextPeriod;
+    await this.save();
+  }
 
   /** True when the pool can back a Neon turn on an API key (used by Auto-Routing and scheduler availability checks). */
   hasAvailableBudget(model, { source = 'auto' } = {}) {
@@ -509,9 +581,20 @@ class GeminiApiKeys {
     const row = { ...this.row(id) };
     const guessed = !(usd > 0);
     const amount = round(guessed ? UNPRICED_TURN_USD : usd);
+    const now = this.now();
+    const today = dayKey(now);
+    const prevDays = row.days && typeof row.days === 'object' ? { ...row.days } : {};
+    const prevToday = prevDays[today] || { usd: 0, turns: 0, estimated: 0 };
+    prevDays[today] = {
+      usd: round((Number(prevToday.usd) || 0) + amount),
+      turns: (Number(prevToday.turns) || 0) + 1,
+      estimated: (Number(prevToday.estimated) || 0) + (guessed || estimated ? 1 : 0),
+    };
+    const days = pruneDays(prevDays, now);
     row.usd = round(row.usd + amount);
     row.turns += 1;
     if (guessed || estimated) row.estimated = (row.estimated || 0) + 1;
+    if (days) row.days = days;
     this.ledger[id] = row;
     await this.save();
     return { id, usd: amount, estimated: guessed || Boolean(estimated), spentUsd: row.usd, capUsd: this.capUsd };

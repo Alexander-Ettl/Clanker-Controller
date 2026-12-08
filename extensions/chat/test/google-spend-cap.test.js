@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { fromGooglePricingHtml, CostMeter, GOOGLE_PRICING_URL } = require('../lib/api-cost.js');
 const {
   GEMINI_API_SERVICE,
+  parseDecimal,
+  parseGoogleSpendPaste,
   computeCalibratedSpentUsd,
   buildSpendCapBudget,
   findGeminiSpendCapBudget,
@@ -73,11 +75,16 @@ test('CostMeter.refreshPrices prefers live Google official pricing page over Lit
   assert.equal(savedPrices.prices['gemini-4-neon'].official, true);
 });
 
-test('computeCalibratedSpentUsd converts direct USD or EUR/credit ratios cleanly', () => {
+test('computeCalibratedSpentUsd and paste parser convert USD, EUR ratios, and comma decimals cleanly', () => {
   assert.equal(computeCalibratedSpentUsd({ spentUsd: 5.35 }), 5.35);
+  assert.equal(computeCalibratedSpentUsd({ spentUsd: '5,35' }), 5.35);
+  assert.equal(parseDecimal('4,74 €'), 4.74);
+  assert.deepEqual(parseGoogleSpendPaste('4,74 € / 9,11 €'), { mode: 'credit', remainingAmount: 4.74, creditTotal: 9.11 });
+  assert.deepEqual(parseGoogleSpendPaste('$4.20 / $10'), { mode: 'credit', remainingAmount: 4.2, creditTotal: 10, creditTotalUsd: 10 });
+  assert.deepEqual(parseGoogleSpendPaste('$5.35'), { mode: 'spent', spentUsd: 5.35 });
   // Google Developer Program $10 credit displayed in EUR as 9.11 €, with 4.74 € left -> $4.7969 spent
   assert.equal(computeCalibratedSpentUsd({ remainingAmount: 4.74, creditTotal: 9.11, creditTotalUsd: 10 }), 4.7969);
-  assert.equal(computeCalibratedSpentUsd({ remainingAmount: 4.24, creditTotal: 9.11, creditTotalUsd: 10 }), 5.3458);
+  assert.equal(computeCalibratedSpentUsd({ remainingAmount: '4,24', creditTotal: '9,11', creditTotalUsd: '10' }), 5.3458);
   assert.equal(computeCalibratedSpentUsd({ remainingAmount: 12, creditTotal: 9.11 }), null);
 });
 

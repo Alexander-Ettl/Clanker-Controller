@@ -1448,7 +1448,7 @@ test('four keys at $8 each: in api-first mode a Neon turn runs on the key with t
   assert.deepEqual(new Set(used.slice(0, 4)).size, 4, 'the first four turns spread over all four keys');
   const blocked = pool.plan('gemini-4-neon-high');
   assert.equal(blocked.use, false);
-  assert.match(blocked.blocked, /reached its \$8 cap this week/);
+  assert.match(blocked.blocked, /reached its \$8 cap this month/);
   assert.deepEqual(pool.snapshot().keys.map((k) => k.state), ['capped', 'capped', 'capped', 'capped']);
   // With autoSwitch on (the default), a capped pool falls back to subscription with a notice instead of blocking.
   await pool.setAutoSwitch(true);
@@ -1539,20 +1539,50 @@ test('turned off, or with no keys, nothing changes', async () => {
   assert.equal(empty.enabled, false, 'cannot be on without a key');
 });
 
-test('the ledger resets on Monday and per month when chosen', async () => {
+test('the ledger defaults to month, resets per period, and preserves active spend when switching week <-> month', async () => {
   const f = fixture();
   const pool = await four(f);
-  const id = pool.snapshot().keys[0].id;
+  assert.equal(pool.snapshot().period, 'month', 'new pools default to monthly caps matching Google AI Studio credits');
+  const [id, secondId] = pool.snapshot().keys.map((k) => k.id);
+
+  // Spend earlier in the month (Dec 2) and in the current week (Dec 7).
+  f.clock.t = new Date(2026, 11, 2, 10, 0).getTime();
+  await pool.record(id, 3);
+  f.clock.t = MONDAY; // Mon 2026-12-07
+  await pool.record(id, 2);
+  assert.equal(pool.spent(id), 5);
+
+  // Switching month -> week keeps this week's $2, and switching back week -> month restores the full $5.
+  await pool.setPeriod('week');
+  assert.equal(pool.snapshot().period, 'week');
+  assert.equal(pool.spent(id), 2, 'switching to week scopes daily history to the current week');
+  await pool.setPeriod('month');
+  assert.equal(pool.spent(id), 5, 'switching back to month restores earlier-in-month spend');
+
+  // Legacy row (no per-day history) saved under week must NEVER reset to $0 when switching week -> month!
+  await pool.setPeriod('week');
+  pool.ledger[secondId] = { since: periodStart('week', MONDAY).toISOString(), usd: 6.45, turns: 7, estimated: 0 };
+  await pool.setPeriod('month');
+  assert.equal(pool.spent(secondId), 6.45, 'legacy weekly spend carries forward into month instead of wiping to $0');
+
+  // Calibrated row also stays intact across period switches.
+  await pool.calibrate(secondId, { spentUsd: 4.8 });
+  await pool.setPeriod('week');
+  assert.equal(pool.spent(secondId), 4.8);
+  await pool.setPeriod('month');
+  assert.equal(pool.spent(secondId), 4.8);
+
+  // Normal period rollovers still start fresh at $0.
+  await pool.setPeriod('week');
   await pool.record(id, 8);
-  assert.equal(pool.remaining(id), 0);
   f.clock.t = NEXT_MONDAY;
   assert.equal(pool.remaining(id), 8, 'a new week starts empty');
-  assert.equal(pool.snapshot().spentUsd, 0);
   assert.equal(periodStart('week', MONDAY).getDay(), 1);
   assert.equal(periodEnd('week', MONDAY).getTime() - periodStart('week', MONDAY).getTime() > 6.9 * 864e5, true);
   assert.equal(periodStart('month', MONDAY).getDate(), 1);
   await pool.setPeriod('month');
-  assert.equal(pool.snapshot().period, 'month');
+  f.clock.t = new Date(2027, 0, 1, 0, 5).getTime(); // Jan 1 2027
+  assert.equal(pool.remaining(id), 8, 'a new month starts empty');
 });
 
 test('a turn with no usable usage is charged at a typical turn, so a key never goes uncounted', async () => {

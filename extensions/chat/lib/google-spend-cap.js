@@ -22,17 +22,65 @@ const DEFAULT_CREDIT_USD = 10;
 const round = (/** @type {number} */ n) => Math.round(n * 10000) / 10000;
 
 /**
+ * Parses a numeric value from a number or user-typed/pasted string, accepting both dot and European comma decimals
+ * plus optional currency symbols (e.g. "4,74 €" -> 4.74, "$5.35" -> 5.35).
+ * @param {unknown} value
+ * @returns {number}
+ */
+function parseDecimal(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return NaN;
+  const cleaned = value.trim().replace(/[€$£¥\s]/g, '');
+  if (!cleaned) return NaN;
+  // If both comma and dot appear, treat the last separator as the decimal point and strip thousands separators.
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    const lastComma = cleaned.lastIndexOf(',');
+    const lastDot = cleaned.lastIndexOf('.');
+    const normalized = lastComma > lastDot
+      ? cleaned.replace(/\./g, '').replace(',', '.')
+      : cleaned.replace(/,/g, '');
+    return Number(normalized);
+  }
+  return Number(cleaned.replace(',', '.'));
+}
+
+/**
+ * Parses a pasted snippet from Google AI Studio or Cloud Billing (e.g. "4,74 € / 9,11 €", "4.74 of 9.11", "$5.35").
+ * @param {string} raw
+ * @returns {{ mode: 'credit', remainingAmount: number, creditTotal: number, creditTotalUsd?: number } | { mode: 'spent', spentUsd: number } | null}
+ */
+function parseGoogleSpendPaste(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const pair = text.match(/([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?/i);
+  if (pair) {
+    const remainingAmount = parseDecimal(pair[1]);
+    const creditTotal = parseDecimal(pair[2]);
+    if (Number.isFinite(remainingAmount) && Number.isFinite(creditTotal) && creditTotal > 0 && remainingAmount >= 0 && remainingAmount <= creditTotal) {
+      const isUsd = /\$/.test(pair[0]) && !/€|£/.test(pair[0]);
+      return { mode: 'credit', remainingAmount, creditTotal, ...(isUsd ? { creditTotalUsd: creditTotal } : {}) };
+    }
+  }
+  const single = text.match(/[€$£]?\s*(\d+(?:[.,]\d+)?)\s*[€$£]?/);
+  if (single) {
+    const val = parseDecimal(single[1]);
+    if (Number.isFinite(val) && val >= 0) return { mode: 'spent', spentUsd: val };
+  }
+  return null;
+}
+
+/**
  * Converts either a direct USD spent amount OR a remaining-of-total credit pair (e.g. 4.74 € of 9.11 €
  * for a $10 Google Developer Program credit) into an exact USD spent figure without guessing FX rates.
- * @param {{ spentUsd?: number, remainingAmount?: number, creditTotal?: number, creditTotalUsd?: number }} input
+ * @param {{ spentUsd?: number | string, remainingAmount?: number | string, creditTotal?: number | string, creditTotalUsd?: number | string }} input
  * @returns {number | null}
  */
 function computeCalibratedSpentUsd({ spentUsd, remainingAmount, creditTotal, creditTotalUsd = DEFAULT_CREDIT_USD } = {}) {
-  const direct = Number(spentUsd);
+  const direct = parseDecimal(spentUsd);
   if (Number.isFinite(direct) && direct >= 0) return round(direct);
-  const rem = Number(remainingAmount);
-  const tot = Number(creditTotal);
-  const usdTot = Number(creditTotalUsd);
+  const rem = parseDecimal(remainingAmount);
+  const tot = parseDecimal(creditTotal);
+  const usdTot = parseDecimal(creditTotalUsd);
   if (Number.isFinite(rem) && Number.isFinite(tot) && tot > 0 && rem >= 0 && rem <= tot && Number.isFinite(usdTot) && usdTot > 0) {
     return round(((tot - rem) / tot) * usdTot);
   }
@@ -252,6 +300,8 @@ module.exports = {
   AI_STUDIO_SPEND_URL,
   GCP_BUDGETS_URL,
   DEFAULT_CREDIT_USD,
+  parseDecimal,
+  parseGoogleSpendPaste,
   computeCalibratedSpentUsd,
   normalizeBillingAccount,
   normalizeProject,

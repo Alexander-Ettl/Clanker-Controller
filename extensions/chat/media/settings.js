@@ -2754,6 +2754,41 @@
     let lastGeminiApi = null;
     let lastApiValue = null;
     const money = (n) => `$${n >= 100 ? Math.round(n) : (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+    const parseCalDecimal = (raw) => {
+      if (typeof raw === 'number') return raw;
+      const cleaned = String(raw || '').trim().replace(/[€$£¥\s]/g, '');
+      if (!cleaned) return NaN;
+      if (cleaned.includes(',') && cleaned.includes('.')) {
+        return Number(cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.') ? cleaned.replace(/\./g, '').replace(',', '.') : cleaned.replace(/,/g, ''));
+      }
+      return Number(cleaned.replace(',', '.'));
+    };
+    const parseCalPaste = (raw) => {
+      const text = String(raw || '').trim();
+      const pair = text.match(/([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?/i);
+      if (pair) {
+        const rem = parseCalDecimal(pair[1]);
+        const tot = parseCalDecimal(pair[2]);
+        if (Number.isFinite(rem) && Number.isFinite(tot) && tot > 0 && rem >= 0 && rem <= tot) {
+          const isUsd = /\$/.test(pair[0]) && !/€|£/.test(pair[0]);
+          return { mode: 'credit', rem: String(rem), tot: String(tot), ...(isUsd ? { usdTot: String(tot) } : {}) };
+        }
+      }
+      return null;
+    };
+    const previewCalSpentUsd = () => {
+      if (apiUi.calMode === 'credit') {
+        const rem = parseCalDecimal(apiUi.calRem);
+        const tot = parseCalDecimal(apiUi.calTot);
+        const usdTot = parseCalDecimal(apiUi.calUsdTot || '10');
+        if (Number.isFinite(rem) && Number.isFinite(tot) && tot > 0 && rem >= 0 && rem <= tot && Number.isFinite(usdTot) && usdTot > 0) {
+          return Math.round((((tot - rem) / tot) * usdTot) * 10000) / 10000;
+        }
+        return null;
+      }
+      const direct = parseCalDecimal(apiUi.calSpent);
+      return Number.isFinite(direct) && direct >= 0 ? Math.round(direct * 10000) / 10000 : null;
+    };
     const apiSpendKey = (api) => (api ? `${api.spentUsd}|${api.remainingUsd}|${(api.keys || []).map((k) => `${k.id}:${k.spentUsd}:${k.state}:${k.inflightUsd || 0}`).join(',')}` : '');
     const formatCheckTime = (ts) => {
       if (!ts) return '';
@@ -2793,7 +2828,7 @@
       box.className = `cs-apikeys${api.keys.length && !api.enabled ? ' is-off' : ''}`;
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', 'Gemini API keys');
-      const period = api.period === 'month' ? 'month' : 'week';
+      const period = api.period === 'week' ? 'week' : 'month';
       const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
       const head = document.createElement('div');
       head.className = 'cs-apikeys-head';
@@ -2888,8 +2923,11 @@
           bar.firstElementChild.style.width = `${pct}%`;
           const spentBtn = row.querySelector('.cs-apikey-spent');
           const capTag = key.state === 'capped' ? (key.capSource === 'google' ? ' · Google cap' : ' · capped') : '';
-          spentBtn.textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${capTag}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}`;
-          spentBtn.title = 'Click to match Google AI Studio spend';
+          const syncTag = !capTag && !(key.inflightUsd > 0) && !key.estimated && key.calibratedAt ? ' · synced' : '';
+          spentBtn.textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${capTag}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}${syncTag}`;
+          spentBtn.classList.toggle('is-open', apiUi.calibratingKeyId === key.id);
+          const syncedAtText = key.calibratedAt ? `Synced with Google at ${formatCheckTime(key.calibratedAt)} · ` : '';
+          spentBtn.title = `${syncedAtText}Click to sync ${rowLabel} with Google AI Studio`;
           spentBtn.setAttribute('aria-label', `Calibrate spend for ${rowLabel} (${spentBtn.textContent})`);
           spentBtn.setAttribute('aria-expanded', String(apiUi.calibratingKeyId === key.id));
           spentBtn.addEventListener('click', () => {
@@ -2918,14 +2956,45 @@
             cal.className = 'cs-apikey-cal';
             cal.innerHTML = `
               <div class="cs-apikey-cal-head">
-                <span>Match Google AI Studio for <strong>${displayName}</strong></span>
-                <div class="cs-apikey-cal-tabs" role="tablist">
-                  <button type="button" class="cs-apikey-cal-tab${apiUi.calMode === 'credit' ? ' is-active' : ''}" data-mode="credit">Credit left (€/$)</button>
-                  <button type="button" class="cs-apikey-cal-tab${apiUi.calMode === 'spent' ? ' is-active' : ''}" data-mode="spent">Spent ($)</button>
+                <span class="cs-apikey-cal-title">Sync with Google</span>
+                <div class="cs-apikey-cal-head-actions">
+                  <button type="button" class="cs-apikey-cal-link" data-cal="open">AI Studio ↗</button>
+                  <div class="cs-apikey-cal-tabs" role="tablist">
+                    <button type="button" class="cs-apikey-cal-tab${apiUi.calMode === 'credit' ? ' is-active' : ''}" data-mode="credit">Credit left (€/$)</button>
+                    <button type="button" class="cs-apikey-cal-tab${apiUi.calMode === 'spent' ? ' is-active' : ''}" data-mode="spent">Spent ($)</button>
+                  </div>
                 </div>
               </div>
               <div class="cs-apikey-cal-fields"></div>
+              <div class="cs-apikey-cal-preview" aria-live="polite"></div>
             `;
+            const titleEl = cal.querySelector('.cs-apikey-cal-title');
+            if (api.keys.length > 1) {
+              const keySelect = document.createElement('select');
+              keySelect.className = 'cs-apikey-cal-key';
+              keySelect.dataset.cal = 'key';
+              keySelect.setAttribute('aria-label', 'Key to sync with Google');
+              for (const k of api.keys) {
+                const opt = document.createElement('option');
+                const kName = (k.accountId ? acctLabel(k.accountId) : '') || 'Any account';
+                opt.value = k.id;
+                opt.textContent = k.hint ? `${kName} (…${k.hint})` : kName;
+                keySelect.append(opt);
+              }
+              keySelect.value = key.id;
+              keySelect.addEventListener('change', () => {
+                const nextKey = api.keys.find((k) => k.id === keySelect.value);
+                apiUi.calibratingKeyId = keySelect.value;
+                if (nextKey) apiUi.calSpent = String(Math.round(nextKey.spentUsd * 100) / 100);
+                renderProviders();
+              });
+              titleEl.append(keySelect);
+            } else {
+              const strong = document.createElement('strong');
+              strong.textContent = displayName;
+              titleEl.append(strong);
+            }
+            cal.querySelector('[data-cal="open"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'aistudio' }));
             cal.querySelectorAll('.cs-apikey-cal-tab').forEach((tab) => {
               tab.addEventListener('click', () => {
                 apiUi.calMode = tab.dataset.mode;
@@ -2933,12 +3002,29 @@
               });
             });
             const fields = cal.querySelector('.cs-apikey-cal-fields');
+            const previewEl = cal.querySelector('.cs-apikey-cal-preview');
+            const updatePreview = () => {
+              const spent = previewCalSpentUsd();
+              const submitBtn = fields.querySelector('button[type="submit"]');
+              if (spent === null) {
+                previewEl.textContent = 'Type or paste what Google AI Studio shows (e.g. 4,74 / 9,11 or $5.35).';
+                previewEl.classList.remove('is-ready');
+                if (submitBtn) submitBtn.disabled = true;
+                return;
+              }
+              const left = Math.max(0, Math.round((key.capUsd - spent) * 100) / 100);
+              previewEl.textContent = left > 0
+                ? `→ ${money(spent)} spent · ${money(left)} left of ${money(key.capUsd)} cap`
+                : `→ ${money(spent)} spent · Cap reached (${money(key.capUsd)} cap)`;
+              previewEl.classList.add('is-ready');
+              if (submitBtn) submitBtn.disabled = false;
+            };
             if (apiUi.calMode === 'credit') {
               fields.innerHTML = `
-                <label class="cs-apikey-cal-field"><span>Left</span><input type="number" step="0.01" min="0" data-cal="rem" placeholder="4.74" aria-label="Credit left"></label>
+                <label class="cs-apikey-cal-field"><span>Left</span><input type="text" inputmode="decimal" data-cal="rem" placeholder="4.74" aria-label="Credit left" autocomplete="off" spellcheck="false"></label>
                 <span class="cs-apikeys-per">of</span>
-                <label class="cs-apikey-cal-field"><span>Total</span><input type="number" step="0.01" min="0.01" data-cal="tot" placeholder="9.11" aria-label="Total credit shown"></label>
-                <span class="cs-apikey-cal-eq"><span class="cs-apikeys-per">(= $</span><label class="cs-apikey-cal-field is-short"><input type="number" step="1" min="1" data-cal="usdtot" placeholder="10" aria-label="Credit value in USD"></label><span class="cs-apikeys-per">)</span></span>
+                <label class="cs-apikey-cal-field"><span>Total</span><input type="text" inputmode="decimal" data-cal="tot" placeholder="9.11" aria-label="Total credit shown" autocomplete="off" spellcheck="false"></label>
+                <span class="cs-apikey-cal-eq"><span class="cs-apikeys-per">(= $</span><label class="cs-apikey-cal-field is-short"><input type="text" inputmode="decimal" data-cal="usdtot" placeholder="10" aria-label="Credit value in USD" autocomplete="off" spellcheck="false"></label><span class="cs-apikeys-per">)</span></span>
                 <button type="submit" class="cs-btn is-small is-primary">Sync</button>
               `;
               const remIn = fields.querySelector('[data-cal="rem"]');
@@ -2947,24 +3033,57 @@
               remIn.value = apiUi.calRem;
               totIn.value = apiUi.calTot;
               usdIn.value = apiUi.calUsdTot;
-              remIn.addEventListener('input', () => { apiUi.calRem = remIn.value; });
-              totIn.addEventListener('input', () => { apiUi.calTot = totIn.value; });
-              usdIn.addEventListener('input', () => { apiUi.calUsdTot = usdIn.value; });
+              const applyPaste = (raw) => {
+                const parsed = parseCalPaste(raw);
+                if (!parsed) return false;
+                apiUi.calRem = parsed.rem;
+                apiUi.calTot = parsed.tot;
+                if (parsed.usdTot) apiUi.calUsdTot = parsed.usdTot;
+                remIn.value = apiUi.calRem;
+                totIn.value = apiUi.calTot;
+                usdIn.value = apiUi.calUsdTot;
+                updatePreview();
+                return true;
+              };
+              remIn.addEventListener('input', () => {
+                if (!applyPaste(remIn.value)) { apiUi.calRem = remIn.value; updatePreview(); }
+              });
+              totIn.addEventListener('input', () => { apiUi.calTot = totIn.value; updatePreview(); });
+              usdIn.addEventListener('input', () => { apiUi.calUsdTot = usdIn.value; updatePreview(); });
             } else {
               fields.innerHTML = `
-                <label class="cs-apikey-cal-field"><span>$</span><input type="number" step="0.01" min="0" data-cal="spent" placeholder="5.35" aria-label="Spent USD on Google"></label>
+                <label class="cs-apikey-cal-field"><span>$</span><input type="text" inputmode="decimal" data-cal="spent" placeholder="5.35" aria-label="Spent USD on Google" autocomplete="off" spellcheck="false"></label>
                 <button type="submit" class="cs-btn is-small is-primary">Sync</button>
               `;
               const spentIn = fields.querySelector('[data-cal="spent"]');
               spentIn.value = apiUi.calSpent;
-              spentIn.addEventListener('input', () => { apiUi.calSpent = spentIn.value; });
+              spentIn.addEventListener('input', () => {
+                const parsed = parseCalPaste(spentIn.value);
+                if (parsed) {
+                  apiUi.calMode = 'credit';
+                  apiUi.calRem = parsed.rem;
+                  apiUi.calTot = parsed.tot;
+                  if (parsed.usdTot) apiUi.calUsdTot = parsed.usdTot;
+                  renderProviders();
+                  return;
+                }
+                apiUi.calSpent = spentIn.value;
+                updatePreview();
+              });
             }
+            updatePreview();
             cal.addEventListener('submit', (event) => {
               event.preventDefault();
               if (apiUi.calMode === 'credit') {
-                send({ op: 'calibrate', id: key.id, remainingAmount: Number(apiUi.calRem), creditTotal: Number(apiUi.calTot), creditTotalUsd: Number(apiUi.calUsdTot || 10) });
+                const remainingAmount = parseCalDecimal(apiUi.calRem);
+                const creditTotal = parseCalDecimal(apiUi.calTot);
+                const creditTotalUsd = parseCalDecimal(apiUi.calUsdTot || '10');
+                if (!Number.isFinite(remainingAmount) || !Number.isFinite(creditTotal)) return;
+                send({ op: 'calibrate', id: key.id, remainingAmount, creditTotal, creditTotalUsd });
               } else {
-                send({ op: 'calibrate', id: key.id, spentUsd: Number(apiUi.calSpent) });
+                const spentUsd = parseCalDecimal(apiUi.calSpent);
+                if (!Number.isFinite(spentUsd)) return;
+                send({ op: 'calibrate', id: key.id, spentUsd });
               }
               apiUi.calibratingKeyId = null;
             });
@@ -3018,7 +3137,7 @@
       controls.append(error);
       const limits = document.createElement('div');
       limits.className = 'cs-apikeys-limits';
-      limits.innerHTML = '<span class="cs-apikeys-limits-label">Cap per key</span><div class="cs-apikeys-limits-group"><label class="cs-apikeys-usd"><span aria-hidden="true">$</span><input type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><span class="cs-apikeys-per">per</span><select class="cs-apikeys-select cs-apikeys-period" aria-label="Cap period"><option value="week">week (resets Monday)</option><option value="month">month</option></select></div>';
+      limits.innerHTML = '<span class="cs-apikeys-limits-label">Cap per key</span><div class="cs-apikeys-limits-group"><label class="cs-apikeys-usd"><span aria-hidden="true">$</span><input type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><span class="cs-apikeys-per">per</span><select class="cs-apikeys-select cs-apikeys-period" aria-label="Cap period"><option value="month">month</option><option value="week">week (resets Monday)</option></select></div>';
       const cap = limits.querySelector('input');
       cap.value = apiUi.cap ?? api.capUsd;
       cap.addEventListener('input', () => { apiUi.cap = cap.value; });
@@ -3066,7 +3185,19 @@
         const googleCapRow = document.createElement('div');
         googleCapRow.className = 'cs-apikeys-auto cs-apikeys-gcap';
         const verifiedCount = api.keys.filter((k) => k.googleCap).length;
-        googleCapRow.innerHTML = `<span class="cs-apikeys-auto-label">Google-side Spend Cap${verifiedCount ? ` (${verifiedCount}/${api.keys.length} linked)` : ''}</span><span class="cs-apikeys-gcap-actions"><button type="button" class="cs-btn is-small" data-gcap="aistudio">AI Studio Cap ↗</button><button type="button" class="cs-btn is-small" data-gcap="gcp">GCP Budgets ↗</button></span>`;
+        googleCapRow.innerHTML = `<span class="cs-apikeys-auto-label">Google AI Studio${verifiedCount ? ` (${verifiedCount}/${api.keys.length} capped)` : ''}</span><span class="cs-apikeys-gcap-actions"><button type="button" class="cs-btn is-small" data-gcap="sync">Sync to Google</button><button type="button" class="cs-btn is-small" data-gcap="aistudio">AI Studio Cap ↗</button><button type="button" class="cs-btn is-small" data-gcap="gcp">GCP Budgets ↗</button></span>`;
+        googleCapRow.querySelector('[data-gcap="sync"]').addEventListener('click', () => {
+          if (apiUi.calibratingKeyId) {
+            apiUi.calibratingKeyId = null;
+          } else {
+            const activeKey = api.keys.find((k) => k.accountId && k.accountId === profile?.active) || api.keys[0];
+            if (activeKey) {
+              apiUi.calibratingKeyId = activeKey.id;
+              apiUi.calSpent = String(Math.round(activeKey.spentUsd * 100) / 100);
+            }
+          }
+          renderProviders();
+        });
         googleCapRow.querySelector('[data-gcap="aistudio"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'aistudio' }));
         googleCapRow.querySelector('[data-gcap="gcp"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'gcp' }));
         box.append(googleCapRow);
@@ -3074,7 +3205,7 @@
 
       const note = document.createElement('p');
       note.className = 'cs-apikeys-note';
-      note.textContent = 'Priced live from Google’s official pricing page. Click any key’s spend to match Google AI Studio; set a Google Spend Cap too so whichever limit hits first stops calls immediately.';
+      note.textContent = 'Priced live from Google’s pricing page (Google exposes no live balance API). Click any key’s spend or Sync to Google to match Google AI Studio; switching period preserves tracked spend.';
       box.append(note);
       if (lastApiValue) apiValue(lastApiValue);
       return box;
@@ -5375,7 +5506,7 @@
       $('apiPaidTotal').textContent = money(paidTotal);
       const bar = $('apiPaidBar');
       if (lastGeminiApi?.keys?.length) {
-        const period = lastGeminiApi.period === 'month' ? 'month' : 'week';
+        const period = lastGeminiApi.period === 'week' ? 'week' : 'month';
         const pct = lastGeminiApi.budgetUsd > 0 ? Math.min(100, Math.round(lastGeminiApi.spentUsd / lastGeminiApi.budgetUsd * 100)) : 0;
         const state = pct >= 100 ? 'capped' : pct >= 70 ? 'warn' : 'ok';
         $('apiPaidSub').textContent = `This ${period} ${money(lastGeminiApi.spentUsd)} of ${money(lastGeminiApi.budgetUsd)} · ${money(lastGeminiApi.remainingUsd)} left`;
