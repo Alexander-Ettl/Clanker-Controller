@@ -11,6 +11,7 @@
 const { PRICES, ALIASES, VERIFIED } = require('./api-prices.js');
 
 const FEED_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
+const GOOGLE_PRICING_URL = 'https://ai.google.dev/gemini-api/docs/pricing';
 const FEED_MAX_AGE = 24 * 60 * 60 * 1000;
 const PER = 1e6;
 // Claude Code's own cost figure over the same turns' tokens at Anthropic's published prices: 343 / 192 for 479 Sonnet 5.5
@@ -114,6 +115,60 @@ function fromLitellm(table, model) {
     }
   }
   return null;
+}
+
+/**
+ * Extracts official Gemini API Standard Paid Tier rates ($ per 1M tokens) directly from
+ * Google's live pricing page (`ai.google.dev/gemini-api/docs/pricing`), so Gemini pricing
+ * updates immediately even before LiteLLM or a new Clanker Controller release ships.
+ */
+function fromGooglePricingHtml(html) {
+  if (typeof html !== 'string' || !html) return {};
+  const text = html
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<\/?[a-zA-Z!][^>]*>/g, ' ')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ');
+  const out = {};
+  const headingRe = /(?:\{\%\s*id="(gemini-[a-z0-9.-]+)"\s*\%\}|\/docs\/models\/(gemini-[a-z0-9.-]+))/gi;
+  const sections = [];
+  let match;
+  while ((match = headingRe.exec(text))) {
+    const id = (match[1] || match[2] || '').toLowerCase();
+    if (!id) continue;
+    if (!sections.length || sections.at(-1).id !== id) sections.push({ id, index: match.index });
+  }
+  const usdValues = (chunk) => [...chunk.matchAll(/\$([0-9]+(?:\.[0-9]+)?)/g)].map((m) => Number(m[1])).filter((n) => Number.isFinite(n) && n > 0);
+  for (let i = 0; i < sections.length; i++) {
+    const { id, index } = sections[i];
+    const end = i + 1 < sections.length ? Math.min(sections[i + 1].index, index + 4500) : index + 4500;
+    const rawChunk = text.slice(index, end);
+    // Stop before Batch / Priority tabs so we strictly parse the Standard Paid Tier table.
+    const batchIdx = rawChunk.search(/title="(?:Batch|Priority|Flex)"/i);
+    const chunk = batchIdx > 0 ? rawChunk.slice(0, batchIdx) : rawChunk;
+    const inputMatch = /Input price([\s\S]{0,420}?)(?:Output price|Context caching|---)/i.exec(chunk);
+    const outputMatch = /Output price([\s\S]{0,420}?)(?:Context caching|Grounding|---)/i.exec(chunk);
+    const cacheMatch = /Context caching price([\s\S]{0,420}?)(?:Grounding|Storage|---)/i.exec(chunk);
+    if (!inputMatch || !outputMatch) continue;
+    const inputs = usdValues(inputMatch[1]);
+    const outputs = usdValues(outputMatch[1]);
+    const caches = cacheMatch ? usdValues(cacheMatch[1]) : [];
+    const input = inputs[0];
+    const output = outputs[0];
+    if (!(input > 0 && input <= 100 && output > 0 && output <= 500)) continue;
+    const cachedInput = caches[0] && caches[0] <= input ? caches[0] : input;
+    const price = { input, cachedInput, output };
+    if (inputs.length >= 2 && outputs.length >= 2 && inputs[1] > input && outputs[1] >= output && /200k/i.test(inputMatch[1])) {
+      price.longContext = {
+        above: 200000,
+        input: inputs[1],
+        cachedInput: caches[1] && caches[1] <= inputs[1] ? caches[1] : cachedInput * (inputs[1] / input),
+        output: outputs[1],
+      };
+    }
+    out[id] = price;
+  }
+  return out;
 }
 
 /** The rates for `model`: the live table's when it has them, else the bundled ones, else null. */
@@ -301,23 +356,41 @@ class CostMeter {
     };
   }
 
-  /** Refreshes the live copy for these models when it is a day old (or misses one), or immediately when forced. Never throws. */
+  /** Refreshes live prices from LiteLLM and Google's official Gemini pricing page. Never throws. */
   async refreshPrices(models, { force = false, timeoutMs = 20000 } = {}) {
     const wanted = [...new Set(models.flatMap(idsFor))];
     const fresh = this.now() - (this.live.fetchedAt || 0) < FEED_MAX_AGE;
     if (!this.livePrices() || (!force && fresh && wanted.every((id) => id in this.live.prices || PRICES[id]))) return false;
-    try {
-      const res = await this.fetchImpl(FEED_URL, { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) return false;
-      const table = await res.json();
-      const prices = {};
-      for (const id of wanted) { const price = fromLitellm(table, id); if (price) prices[id] = price; }
-      this.live = { fetchedAt: this.now(), prices };
-      this.priceStore.set(this.live);
-      this.broadcast(this.message());
-      return true;
-    } catch { return false; /* offline or blocked: the bundled table stands */ }
+    const prices = {};
+    let updated = false;
+    const [litellmRes, googleRes] = await Promise.allSettled([
+      this.fetchImpl(FEED_URL, { signal: AbortSignal.timeout(timeoutMs) }),
+      this.fetchImpl(GOOGLE_PRICING_URL, { signal: AbortSignal.timeout(timeoutMs) }),
+    ]);
+    if (litellmRes.status === 'fulfilled' && litellmRes.value?.ok) {
+      try {
+        const table = await litellmRes.value.json();
+        for (const id of wanted) { const price = fromLitellm(table, id); if (price) prices[id] = price; }
+        updated = true;
+      } catch { /* ignore malformed feed */ }
+    }
+    if (googleRes.status === 'fulfilled' && googleRes.value?.ok && typeof googleRes.value.text === 'function') {
+      try {
+        const official = fromGooglePricingHtml(await googleRes.value.text());
+        for (const id of wanted) {
+          const norm = normalizeModel(id);
+          const match = official[id] || official[norm];
+          if (match) prices[id] = { ...match, official: true };
+        }
+        if (Object.keys(official).length) updated = true;
+      } catch { /* ignore parse error; LiteLLM or bundled table stands */ }
+    }
+    if (!updated) return false;
+    this.live = { fetchedAt: this.now(), prices: { ...this.live.prices, ...prices } };
+    this.priceStore.set(this.live);
+    this.broadcast(this.message());
+    return true;
   }
 }
 
-module.exports = { LEDGER_VERSION, FEED_URL, VERIFIED, CLI_FIGURE_FACTOR, normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyRiser, agyTurnUsage, usageRise };
+module.exports = { LEDGER_VERSION, FEED_URL, GOOGLE_PRICING_URL, VERIFIED, CLI_FIGURE_FACTOR, normalizeModel, fromLitellm, fromGooglePricingHtml, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyRiser, agyTurnUsage, usageRise };

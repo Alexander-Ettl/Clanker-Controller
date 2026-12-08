@@ -122,12 +122,22 @@ fn detail_of(u: &serde_json::Map<String, Value>) -> UsageDetail {
     } else {
         input_of(u).saturating_sub(cached)
     };
+    let out = output_of(u);
+    let output = if u.contains_key("cache_read_tokens") {
+        if out > 0 {
+            out
+        } else {
+            num(u.get("thinking_tokens"))
+        }
+    } else {
+        out + num(u.get("thinking_tokens"))
+    };
     UsageDetail {
         fresh,
         cached_input: cached,
         cache_write: 0,
         cache_write_1h: None,
-        output: output_of(u) + num(u.get("thinking_tokens")),
+        output,
         peak_prompt: None,
         extra: BTreeMap::new(),
     }

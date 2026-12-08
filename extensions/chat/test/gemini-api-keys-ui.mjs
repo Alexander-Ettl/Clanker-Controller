@@ -61,6 +61,19 @@ try {
     assert.equal(await provider.locator('.cs-pill-credit').nth(1).textContent(), '$2.10');
     assert.match(await provider.locator('.cs-pill-pool-credit').textContent(), /API \$14\.75 left/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no horizontal overflow at ${width}`);
+    // Spend text must never collide with or overlap the remove button at any width.
+    const overlaps = await box.evaluate((el) => {
+      const issues = [];
+      for (const row of el.querySelectorAll('.cs-apikey')) {
+        const spent = row.querySelector('.cs-apikey-spent')?.getBoundingClientRect();
+        const trash = row.querySelector('.cs-icon-btn.is-danger')?.getBoundingClientRect();
+        if (spent && trash && spent.right > trash.left + 0.5) {
+          issues.push({ spentRight: spent.right, trashLeft: trash.left, text: row.querySelector('.cs-apikey-spent')?.textContent });
+        }
+      }
+      return issues;
+    });
+    assert.deepEqual(overlaps, [], `no spend/trash overlap at ${width}`);
     await provider.scrollIntoViewIfNeeded();
     await provider.screenshot({ path: path.join(outDir, `keys-${theme}-${width}.png`) });
 
@@ -136,8 +149,24 @@ try {
     await cap.dispatchEvent('change');
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'cap', usd: '10' });
 
+    // Calibrating a key opens the inline Match Google drawer and submits exact credit ratio.
+    await box.locator('.cs-apikey').nth(1).locator('.cs-apikey-spent').click();
+    await box.locator('.cs-apikey-cal').waitFor();
+    await box.locator('.cs-apikey-cal [data-cal="rem"]').fill('4.74');
+    await box.screenshot({ path: path.join(outDir, `calibrate-${theme}-${width}.png`) });
+    await box.locator('.cs-apikey-cal button[type="submit"]').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'calibrate')), {
+      type: 'geminiApiKey', op: 'calibrate', id: 'k2', remainingAmount: 4.74, creditTotal: 9.11, creditTotalUsd: 10,
+    });
+
+    // Google-side Spend Cap link opens Google AI Studio spend caps for dual-layer redundancy.
+    await box.locator('[data-gcap="aistudio"]').click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'openGoogleSpendCap')), {
+      type: 'geminiApiKey', op: 'openGoogleSpendCap', target: 'aistudio',
+    });
+
     // Removing needs two clicks.
-    const trash = box.locator('.cs-apikey').nth(2).locator('button');
+    const trash = box.locator('.cs-apikey').nth(2).locator('.cs-icon-btn.is-danger');
     await trash.click();
     assert.ok(!(await page.evaluate(() => window.sent.some((m) => m.op === 'remove'))), 'first click only arms');
     await trash.click();

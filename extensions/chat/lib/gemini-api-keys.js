@@ -7,6 +7,7 @@
 // never process.env, so billing-mode.js keeps warm-up pings off.
 
 const crypto = require('node:crypto');
+const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap } = require('./google-spend-cap.js');
 
 const DEFAULT_CAP_USD = 8;
 const MIN_START_USD = 0.25; // never start a turn on a key with only pennies left
@@ -101,10 +102,75 @@ class GeminiApiKeys {
 
   spent(id) { return this.row(id).usd; }
 
-  /** True while a key is cooling down after an upstream Google 429 / monthly spend-cap rejection. */
+  /** True when a Google Cloud Spend Cap budget on this key's project is actively enforced. */
+  isGoogleEnforced(id) {
+    const key = this.keys.find((k) => k.id === id);
+    return key?.googleCap?.outputState === 'ENFORCED';
+  }
+
+  /** True while a key is cooling down after an upstream Google 429 / spend-cap rejection or Google-enforced Spend Cap. */
   isCooledDown(id) {
+    if (this.isGoogleEnforced(id)) return true;
     const until = Number(this.row(id).cooldownUntil) || 0;
     return until > this.now();
+  }
+
+  /**
+   * Calibrates a key's current-period spend to match Google AI Studio / GCP Billing exactly
+   * (accepts direct USD spent OR remaining/total credit in any currency, e.g. 4.74 € of 9.11 € for a $10 credit).
+   */
+  async calibrate(id, input = {}) {
+    if (!this.keys.some((k) => k.id === id)) return { ok: false, error: 'Key not found.' };
+    const usd = computeCalibratedSpentUsd(input);
+    if (usd === null) return { ok: false, error: 'Enter a valid spent USD amount or remaining/total credit balance.' };
+    const row = { ...this.row(id), usd: round(usd), estimated: 0, calibratedAt: this.now() };
+    if (usd < this.capUsd && !this.isGoogleEnforced(id)) {
+      delete row.cooldownUntil;
+      delete row.cooldownReason;
+    }
+    this.ledger[id] = row;
+    await this.save();
+    return { ok: true, id, spentUsd: row.usd, remainingUsd: this.remaining(id) };
+  }
+
+  /** Records Google-side Spend Cap metadata (either synced via Cloud Billing Budgets API or confirmed in AI Studio). */
+  async setGoogleCap(id, cap = null) {
+    const key = this.keys.find((k) => k.id === id);
+    if (!key) return { ok: false, error: 'Key not found.' };
+    if (!cap) {
+      delete key.googleCap;
+      await this.save();
+      return { ok: true, id, googleCap: null };
+    }
+    const capUsd = Number(cap.capUsd);
+    key.googleCap = {
+      ...(Number.isFinite(capUsd) && capUsd > 0 ? { capUsd: round(capUsd) } : {}),
+      outputState: String(cap.outputState || 'CONFIGURED'),
+      ...(cap.projectId ? { projectId: String(cap.projectId).trim() } : {}),
+      ...(cap.billingAccount ? { billingAccount: String(cap.billingAccount).trim() } : {}),
+      ...(cap.budgetName ? { budgetName: String(cap.budgetName).trim() } : {}),
+      source: cap.source === 'api' ? 'api' : 'manual',
+      verifiedAt: Number(cap.verifiedAt) || this.now(),
+    };
+    await this.save();
+    return { ok: true, id, googleCap: key.googleCap };
+  }
+
+  /** Programmatically creates/updates a real Google Cloud Spend Cap Budget for `id` via Cloud Billing Budgets API. */
+  async syncGoogleCap(id, { billingAccount, projectId, capUsd } = {}, hooks = {}) {
+    const key = this.keys.find((k) => k.id === id);
+    if (!key) return { ok: false, error: 'Key not found.' };
+    const targetCap = Number.isFinite(Number(capUsd)) && Number(capUsd) > 0 ? Number(capUsd) : this.capUsd;
+    const syncFn = typeof hooks.syncGoogleCap === 'function' ? hooks.syncGoogleCap : syncGoogleSpendCap;
+    const res = await syncFn({
+      billingAccount: billingAccount || key.googleCap?.billingAccount || '',
+      projectId: projectId || key.googleCap?.projectId || '',
+      capUsd: targetCap,
+      displayName: `Clanker Gemini Cap (${key.label || key.hint || key.id})`,
+    });
+    if (!res?.ok) return { ok: false, error: res?.error || 'Could not sync Google Spend Cap.' };
+    await this.setGoogleCap(id, { ...res, source: 'api' });
+    return { ok: true, id, googleCap: key.googleCap };
   }
 
   /** Marks a key temporarily unavailable after an upstream Google rate/spend-cap 429 so other keys take over. */
@@ -207,13 +273,29 @@ class GeminiApiKeys {
    * Immediately recalculates all key spend: reconciles persisted ledger/cooldowns, optionally refreshes
    * live pricing and polls active in-flight turns, stamps `lastCheckedAt`, and pushes a fresh snapshot.
    */
-  async refresh({ syncActive = null, refreshPrices = null } = {}) {
+  async refresh({ syncActive = null, refreshPrices = null, checkGoogleCap = null } = {}) {
     let dirty = this.syncFromStore();
     if (typeof refreshPrices === 'function') {
       try { await refreshPrices(); } catch { /* offline or unavailable: bundled prices stand */ }
     }
     if (typeof syncActive === 'function') {
       try { await syncActive(); } catch { /* active run poll failed: keep last known spend */ }
+    }
+    const readCap = typeof checkGoogleCap === 'function' ? checkGoogleCap : readGoogleSpendCapStatus;
+    for (const key of this.keys) {
+      if (key.googleCap?.source === 'api' && key.googleCap.billingAccount && key.googleCap.projectId) {
+        try {
+          const status = await readCap({ billingAccount: key.googleCap.billingAccount, projectId: key.googleCap.projectId });
+          if (status?.ok && status.found) {
+            const nextState = status.outputState || key.googleCap.outputState;
+            const nextCap = status.capUsd ?? key.googleCap.capUsd;
+            if (nextState !== key.googleCap.outputState || nextCap !== key.googleCap.capUsd) {
+              key.googleCap = { ...key.googleCap, outputState: nextState, ...(nextCap ? { capUsd: nextCap } : {}), verifiedAt: this.now() };
+              dirty = true;
+            }
+          }
+        } catch { /* ignore offline / gcloud unavailable */ }
+      }
     }
     if (this.syncFromStore()) dirty = true;
     this.lastCheckedAt = this.now();
@@ -422,7 +504,7 @@ class GeminiApiKeys {
   }
 
   /** The Settings card's actions. */
-  async act({ op, id, label, key, accountId, on, usd, period, priority } = {}, hooks = {}) {
+  async act({ op, id, label, key, accountId, on, usd, period, priority, spentUsd, remainingAmount, creditTotal, creditTotalUsd, googleCap, billingAccount, projectId, capUsd } = {}, hooks = {}) {
     if (op === 'add') return this.add(label, key, accountId);
     if (op === 'remove') return { ok: await this.remove(id) };
     if (op === 'rename') return { ok: await this.rename(id, label) };
@@ -433,6 +515,9 @@ class GeminiApiKeys {
     if (op === 'autoSwitch') return { ok: (await this.setAutoSwitch(on), true) };
     if (op === 'cap') return (await this.setCap(usd)) ? { ok: true } : { ok: false, error: 'Enter a cap in dollars, for example 8.' };
     if (op === 'period') return { ok: (await this.setPeriod(period), true) };
+    if (op === 'calibrate') return this.calibrate(id, { spentUsd, remainingAmount, creditTotal, creditTotalUsd });
+    if (op === 'setGoogleCap') return this.setGoogleCap(id, googleCap);
+    if (op === 'syncGoogleCap') return this.syncGoogleCap(id, { billingAccount, projectId, capUsd }, hooks);
     if (op === 'refresh') return this.refresh(hooks);
     return { ok: false };
   }
@@ -440,14 +525,17 @@ class GeminiApiKeys {
   snapshot() {
     const now = this.now();
     const byAccount = {};
-    const keys = this.keys.map(({ id, label, hint, accountId }) => {
-      const settledUsd = this.spent(id);
+    const keys = this.keys.map(({ id, label, hint, accountId, googleCap }) => {
+      const row = this.row(id);
+      const settledUsd = row.usd;
       const inflightUsd = this.inflightForKey(id);
       const spentUsd = round(settledUsd + inflightUsd);
       const remainingUsd = this.remaining(id, { includeInflight: true });
       const ratio = spentUsd / this.capUsd;
       const cooledDown = this.isCooledDown(id);
+      const googleEnforced = this.isGoogleEnforced(id);
       const state = cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
+      const capSource = googleEnforced || (cooledDown && row.cooldownReason) ? 'google' : state === 'capped' ? 'clanker' : null;
       if (accountId) {
         const cur = byAccount[accountId] || { remainingUsd: 0, spentUsd: 0, capUsd: 0, count: 0, state: 'ok' };
         cur.remainingUsd = round(cur.remainingUsd + remainingUsd);
@@ -460,7 +548,11 @@ class GeminiApiKeys {
         id, label, hint: hint || '', ...(accountId ? { accountId } : {}),
         spentUsd, remainingUsd: round(remainingUsd), capUsd: this.capUsd,
         ...(inflightUsd > 0 ? { inflightUsd } : {}),
-        turns: this.row(id).turns, estimated: this.row(id).estimated || 0, state,
+        ...(row.calibratedAt ? { calibratedAt: row.calibratedAt } : {}),
+        ...(row.cooldownReason && cooledDown ? { cooldownReason: row.cooldownReason } : {}),
+        ...(googleCap ? { googleCap } : {}),
+        ...(capSource ? { capSource } : {}),
+        turns: row.turns, estimated: row.estimated || 0, state,
       };
     });
     for (const acc of Object.values(byAccount)) {

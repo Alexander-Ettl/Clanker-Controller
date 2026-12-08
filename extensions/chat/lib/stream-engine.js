@@ -268,8 +268,11 @@ function tokenCountsOf(raw) {
     }
     const cached = n(u.cached_input_tokens) || n(u.cache_read_tokens);
     // Antigravity's input_tokens already leaves its cache reads out; Codex's includes them.
+    // Antigravity's output_tokens already includes thinking_tokens (f3 === f9 + f10 in gen_metadata); never double-count them.
     const fresh = 'cache_read_tokens' in u ? n(u.input_tokens) : Math.max(0, inputOf(u) - cached);
-    return { fresh, cachedInput: cached, cacheWrite: 0, output: outputOf(u) + n(u.thinking_tokens) };
+    const out = outputOf(u);
+    const output = 'cache_read_tokens' in u ? (out > 0 ? out : n(u.thinking_tokens)) : (out + n(u.thinking_tokens));
+    return { fresh, cachedInput: cached, cacheWrite: 0, output };
   };
   if (raw?.type === 'assistant' && raw.message?.usage) return { id: raw.message.id || null, input: inputOf(raw.message.usage), output: outputOf(raw.message.usage), detail: detailOf(raw.message.usage) };
   const final = raw?.type === 'result' || raw?.type === 'turn.completed' ? raw.usage : raw?.event === 'result' ? raw.result?.usage : null;
@@ -1445,14 +1448,16 @@ class StreamEngine extends EventEmitter {
     });
   }
 
-  /** Parses agy step/result usage objects (including cache_read_tokens and thinking_tokens) into api-cost shape. */
+  /** Parses agy step/result usage objects into api-cost shape without double-counting thinking_tokens. */
   parseAgyUsage(u) {
     if (!u || typeof u !== 'object') return null;
     const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
     const cachedInput = n(u.cache_read_tokens ?? u.cached_input_tokens ?? u.cache_read_input_tokens ?? u.cachedInputTokens);
     const rawInput = n(u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? u.promptTokens);
     const fresh = ('cache_read_tokens' in u || 'cache_read_input_tokens' in u) ? rawInput : Math.max(0, rawInput - cachedInput);
-    const output = n(u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? u.completionTokens) + n(u.thinking_tokens ?? u.thinkingTokens);
+    // agy's output_tokens already includes thinking_tokens (verified in gen_metadata: f3 === f9 + f10).
+    const rawOutput = n(u.output_tokens ?? u.outputTokens ?? u.completion_tokens ?? u.completionTokens);
+    const output = rawOutput > 0 ? rawOutput : n(u.thinking_tokens ?? u.thinkingTokens);
     return fresh + cachedInput + output > 0 ? { fresh, cachedInput, output } : null;
   }
 
@@ -1462,6 +1467,7 @@ class StreamEngine extends EventEmitter {
     const pool = geminiApiKeys();
     if (!keyPlan?.use || !pool) { this.keyTurn = null; this.turnApiKeyId = null; return null; }
     const turnId = `kt-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const resumed = Boolean(conversationId);
     let baselineIdx = -1;
     if (conversationId) {
       try { baselineIdx = this.agyLatestIdxReader(conversationId); } catch { baselineIdx = -1; }
@@ -1472,6 +1478,7 @@ class StreamEngine extends EventEmitter {
       hint: keyPlan.hint || '',
       turnId,
       model: model || 'gemini-4-neon',
+      resumed,
       baselineIdx,
       conversationId: conversationId || null,
       liveUsd: 0,
@@ -1508,18 +1515,21 @@ class StreamEngine extends EventEmitter {
     return fresh + cachedInput + output > 0 ? { fresh, cachedInput, output } : null;
   }
 
-  /** Computes current turn USD from trajectory DB and/or step stream usage. */
+  /** Computes current turn USD from per-call trajectory DB (authoritative) or step stream usage fallback. */
   measureKeyTurnUsd(turn) {
     if (!turn) return { usd: 0, usage: null, lastCallUsd: 0 };
     let dbUsage = null;
-    if (turn.conversationId && typeof this.agyUsageReader === 'function') {
+    // Never read from baselineIdx = -1 on a resumed conversation: if the pre-turn DB read failed,
+    // summing from idx 0 would re-bill every earlier turn of the conversation.
+    const canReadDb = turn.conversationId && typeof this.agyUsageReader === 'function' && (!turn.resumed || turn.baselineIdx >= 0);
+    if (canReadDb) {
       try { dbUsage = this.agyUsageReader(turn.conversationId, turn.baselineIdx); } catch { dbUsage = null; }
     }
     const stepUsage = this.stepUsageTotal(turn);
     const dbUsd = dbUsage ? (this.costPricer({ model: turn.model, usage: dbUsage })?.usd || 0) : 0;
     const stepUsd = stepUsage ? (this.costPricer({ model: turn.model, usage: stepUsage })?.usd || 0) : 0;
     const lastCallUsd = dbUsage?.lastCall ? (this.costPricer({ model: turn.model, usage: dbUsage.lastCall })?.usd || 0) : 0;
-    if (dbUsd >= stepUsd && dbUsd > 0) return { usd: dbUsd, usage: dbUsage, lastCallUsd };
+    if (dbUsd > 0) return { usd: dbUsd, usage: dbUsage, lastCallUsd };
     if (stepUsd > 0) return { usd: stepUsd, usage: stepUsage, lastCallUsd: 0 };
     return { usd: 0, usage: dbUsage || stepUsage, lastCallUsd: 0 };
   }
@@ -2044,9 +2054,7 @@ class StreamEngine extends EventEmitter {
       child.agyConversationId = raw.conversation_id;
       if (this.keyTurn && !this.keyTurn.conversationId) {
         this.keyTurn.conversationId = raw.conversation_id;
-        if (this.keyTurn.baselineIdx < 0) {
-          try { this.keyTurn.baselineIdx = this.agyLatestIdxReader(raw.conversation_id); } catch { /* new conversation */ }
-        }
+        // For a brand-new conversation (resumed === false), keep baselineIdx = -1 so call #0 is counted.
       }
     }
     const step = raw?.step_update;

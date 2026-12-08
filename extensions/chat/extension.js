@@ -3004,7 +3004,11 @@ class ChatRun {
         // Antigravity reports the conversation's running total: this turn is what rose since its previous reply.
         const turnUsage = turnAgent === 'gemini' ? agyTurnUsage(this.chat.messages, this.activeAssistantMessage, event.usage, event.totalTokens) : (event.usage || event.totalTokens);
         const computed = (event.costUsd || event.usage || event.totalTokens) ? meter.turnCost({ model: turnModel, reportedUsd: event.costUsd, usage: turnUsage }) : null;
-        const cost = paidKey ? { usd: Math.max(computed?.usd || 0, paidKey.usd || 0), source: paidKey.estimated ? 'estimated' : (computed?.source || 'apiKey') } : computed;
+        const cost = paidKey
+          ? (!paidKey.estimated && paidKey.usd > 0
+            ? { usd: paidKey.usd, source: 'apiKey' }
+            : { usd: computed?.usd > 0 ? computed.usd : (paidKey.usd || 0), source: computed?.usd > 0 ? computed.source : 'estimated' })
+          : computed;
         const billing = paidKey ? 'apiKey' : 'subscription';
         this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + (cost?.usd || 0);
         this.chat.apiCostV = LEDGER_VERSION;
@@ -9891,6 +9895,12 @@ class LauncherViewProvider {
       case 'geminiAccount': void this.deps.geminiAccounts.act(message); break;
       case 'geminiApiKey': {
         const pool = this.deps.geminiApiKeys;
+        if (message?.op === 'openGoogleSpendCap') {
+          const { AI_STUDIO_SPEND_URL, GCP_BUDGETS_URL } = require('./lib/google-spend-cap.js');
+          const targetUrl = message.target === 'gcp' ? GCP_BUDGETS_URL : AI_STUDIO_SPEND_URL;
+          void vscode.env.openExternal(vscode.Uri.parse(targetUrl));
+          break;
+        }
         if (!pool) {
           if (message?.op === 'refresh') this.view?.webview.postMessage({ type: 'geminiApiKeyRefreshed', ok: false, checkedAt: Date.now() });
           break;

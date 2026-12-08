@@ -246,3 +246,70 @@ test('api-cost CostMeter separates subscription value from paid API key spend', 
   assert.equal(msg.byAgentSubscription.gemini, 0);
   assert.equal(msg.byAgentSubscription.claude, 12.5);
 });
+
+test('agy usage parsing never double-counts thinking_tokens already included in output_tokens', () => {
+  const { StreamEngine: Engine } = require('../lib/stream-engine.js');
+  const eng = new Engine({ cwd: os.tmpdir(), keepAgyWarm: false });
+  // In real agy gen_metadata (2,009/2,009 calls), output_tokens (f3) === thinking_tokens (f9) + response_tokens (f10).
+  const parsed = eng.parseAgyUsage({ input_tokens: 10000, cache_read_tokens: 200000, output_tokens: 1888, thinking_tokens: 647 });
+  assert.deepEqual(parsed, { fresh: 10000, cachedInput: 200000, output: 1888 });
+  const fallback = eng.parseAgyUsage({ input_tokens: 1000, cache_read_tokens: 0, output_tokens: 0, thinking_tokens: 420 });
+  assert.deepEqual(fallback, { fresh: 1000, cachedInput: 0, output: 420 });
+  const events = [];
+  eng.on('event', (e) => events.push(e));
+  eng.consumeLine(JSON.stringify({
+    event: 'result',
+    result: { status: 'SUCCESS', usage: { input_tokens: 10000, cache_read_tokens: 200000, output_tokens: 1888, thinking_tokens: 647 } },
+  }), 'gemini');
+  const done = events.find((e) => e.type === 'turn_complete');
+  assert.equal(done?.usage?.output, 1888, 'turn_complete usage must not double-count agy thinking_tokens');
+});
+
+test('resumed API-key turn with missing pre-turn DB baseline never re-bills prior turns from idx 0', async (t) => {
+  const { EventEmitter } = require('node:events');
+  const keys = await pool({ priority: 'api-first', capUsd: 9 });
+  setCurrent(keys);
+  t.after(() => setCurrent(null));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-baseline-guard-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+
+  let usageReaderCalled = false;
+  let fakeChild;
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.pid = 99002;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = { writable: true, write() {}, end() {}, on() {} };
+    child.kill = () => {};
+    fakeChild = child;
+    return child;
+  };
+  const engine = new StreamEngine({
+    cwd,
+    keepAgyWarm: false,
+    locateImpl: () => ({ agent: 'gemini', path: '/fake/agy', checked: [] }),
+    spawnImpl,
+    agyLatestIdxReader: () => -1, // simulates unreadable/missing pre-turn DB on resumed conversation
+    agyUsageReader: () => {
+      usageReaderCalled = true;
+      return { calls: 99, lastIdx: 98, fresh: 900000, cachedInput: 0, output: 0 }; // would falsely charge $2.70!
+    },
+    costPricer: ({ usage }) => ({ usd: ((usage.fresh || 0) * 3 + (usage.cachedInput || 0) * 0.15 + (usage.output || 0) * 15) / 1e6, source: 'test' }),
+  });
+
+  engine.start({ agent: 'gemini', prompt: 'short follow-up', model: 'gemini-4-neon-high', resume: '22222222-2222-4222-8222-222222222222' });
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
+    event: 'step_update',
+    step_update: { step_index: 1, step_type: 'agent_response', state: 'DONE', usage: { input_tokens: 20000, cache_read_tokens: 400000, output_tokens: 4000, thinking_tokens: 1500 } },
+  }) + '\n'));
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
+    event: 'result',
+    result: { status: 'OK', usage: { input_tokens: 920000, cache_read_tokens: 400000, output_tokens: 4000, thinking_tokens: 1500 } },
+  }) + '\n'));
+  fakeChild.emit('close', 0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(usageReaderCalled, false, 'must not sum gen_metadata from -1 on a resumed conversation');
+  // 20k*$3 + 400k*$0.15 + 4k*$15 = $0.06 + $0.06 + $0.06 = $0.18 (NOT $2.70!)
+  assert.equal(keys.snapshot().spentUsd, 0.18);
+});
