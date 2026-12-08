@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-client"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "clanker-protocol",
  "clankerd",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-core"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "clanker-protocol",
  "clanker-stream",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-protocol"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-stream"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "clanker-protocol",
  "regex",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "clankerd"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "clanker-core",
  "clanker-protocol",

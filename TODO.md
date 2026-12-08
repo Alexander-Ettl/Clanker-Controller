@@ -1,6 +1,6 @@
 # Clanker Controller — Backlog (v1 Roadmap)
 
-Single source of truth for open work after **v0.5.2**. Shipped v0.1–v0.5.2 items live in Git history and the field-guide wiki ([docs/wiki/README.md](docs/wiki/README.md)).
+Single source of truth for open work after **v0.5.3**. Shipped v0.1–v0.5.3 items live in Git history and the field-guide wiki ([docs/wiki/README.md](docs/wiki/README.md)).
 
 ## Priority — Ready for V1
 
