@@ -52,13 +52,15 @@ function parseDecimal(value) {
 function parseGoogleSpendPaste(raw) {
   const text = String(raw || '').trim();
   if (!text) return null;
-  const pair = text.match(/([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?/i);
+  const pair = text.match(/([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?(?:\s*=\s*\$?\s*(\d+(?:[.,]\d+)?))?/i);
   if (pair) {
     const remainingAmount = parseDecimal(pair[1]);
     const creditTotal = parseDecimal(pair[2]);
+    const explicitUsd = pair[4] ? parseDecimal(pair[4]) : NaN;
     if (Number.isFinite(remainingAmount) && Number.isFinite(creditTotal) && creditTotal > 0 && remainingAmount >= 0 && remainingAmount <= creditTotal) {
       const isUsd = /\$/.test(pair[0]) && !/€|£/.test(pair[0]);
-      return { mode: 'credit', remainingAmount, creditTotal, ...(isUsd ? { creditTotalUsd: creditTotal } : {}) };
+      const creditTotalUsd = Number.isFinite(explicitUsd) && explicitUsd > 0 ? explicitUsd : (isUsd ? creditTotal : undefined);
+      return { mode: 'credit', remainingAmount, creditTotal, ...(creditTotalUsd ? { creditTotalUsd } : {}) };
     }
   }
   const single = text.match(/[€$£]?\s*(\d+(?:[.,]\d+)?)\s*[€$£]?/);

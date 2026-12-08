@@ -2754,7 +2754,8 @@
     // picks the key with the most room left for every turn (lib/gemini-api-keys.js). A key is never shown again after adding.
     const apiUi = {
       key: '', accountId: null, cap: null, error: '', focus: null,
-      calibratingKeyId: null, calMode: 'credit', calSpent: '', calRem: '', calTot: '9.11', calUsdTot: '10',
+      adding: false, advanced: false,
+      calibratingKeyId: null, calInput: '',
       refreshing: false, refreshStartedAt: 0, refreshBeforeKey: '',
       refreshOutcome: '', checkedAt: 0, fresh: false,
       refreshFinishTimer: null, refreshFallbackTimer: null, freshTimer: null,
@@ -2771,31 +2772,28 @@
       }
       return Number(cleaned.replace(',', '.'));
     };
-    const parseCalPaste = (raw) => {
+    const parseCalEntry = (raw) => {
       const text = String(raw || '').trim();
-      const pair = text.match(/([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?/i);
+      if (!text) return null;
+      const pair = text.match(/^([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?(?:\s*=\s*\$?\s*(\d+(?:[.,]\d+)?))?$/i);
       if (pair) {
-        const rem = parseCalDecimal(pair[1]);
-        const tot = parseCalDecimal(pair[2]);
-        if (Number.isFinite(rem) && Number.isFinite(tot) && tot > 0 && rem >= 0 && rem <= tot) {
+        const remainingAmount = parseCalDecimal(pair[1]);
+        const creditTotal = parseCalDecimal(pair[2]);
+        const explicitUsd = pair[4] ? parseCalDecimal(pair[4]) : NaN;
+        if (Number.isFinite(remainingAmount) && Number.isFinite(creditTotal) && creditTotal > 0 && remainingAmount >= 0 && remainingAmount <= creditTotal) {
           const isUsd = /\$/.test(pair[0]) && !/€|£/.test(pair[0]);
-          return { mode: 'credit', rem: String(rem), tot: String(tot), ...(isUsd ? { usdTot: String(tot) } : {}) };
-        }
-      }
-      return null;
-    };
-    const previewCalSpentUsd = () => {
-      if (apiUi.calMode === 'credit') {
-        const rem = parseCalDecimal(apiUi.calRem);
-        const tot = parseCalDecimal(apiUi.calTot);
-        const usdTot = parseCalDecimal(apiUi.calUsdTot || '10');
-        if (Number.isFinite(rem) && Number.isFinite(tot) && tot > 0 && rem >= 0 && rem <= tot && Number.isFinite(usdTot) && usdTot > 0) {
-          return Math.round((((tot - rem) / tot) * usdTot) * 10000) / 10000;
+          const creditTotalUsd = Number.isFinite(explicitUsd) && explicitUsd > 0 ? explicitUsd : (isUsd ? creditTotal : 10);
+          const spentUsd = Math.round((((creditTotal - remainingAmount) / creditTotal) * creditTotalUsd) * 10000) / 10000;
+          return { mode: 'credit', remainingAmount, creditTotal, creditTotalUsd, spentUsd };
         }
         return null;
       }
-      const direct = parseCalDecimal(apiUi.calSpent);
-      return Number.isFinite(direct) && direct >= 0 ? Math.round(direct * 10000) / 10000 : null;
+      const single = text.match(/^[€$£]?\s*(\d+(?:[.,]\d+)?)\s*[€$£]?$/);
+      if (single) {
+        const spentUsd = parseCalDecimal(single[1]);
+        if (Number.isFinite(spentUsd) && spentUsd >= 0) return { mode: 'spent', spentUsd: Math.round(spentUsd * 10000) / 10000 };
+      }
+      return null;
     };
     const apiSpendKey = (api) => (api ? `${api.spentUsd}|${api.remainingUsd}|${(api.keys || []).map((k) => `${k.id}:${k.spentUsd}:${k.state}:${k.inflightUsd || 0}`).join(',')}` : '');
     const formatCheckTime = (ts) => {
@@ -2837,10 +2835,13 @@
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', 'Gemini API keys');
       const period = api.period === 'week' ? 'week' : 'month';
-      const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const left = Number.isFinite(api.remainingUsd) ? api.remainingUsd : Math.max(0, (api.budgetUsd || 0) - (api.spentUsd || 0));
+
+      // 1. Quiet header: title, concise budget summary, refresh icon, and master switch.
       const head = document.createElement('div');
       head.className = 'cs-apikeys-head';
-      head.innerHTML = `<div class="cs-apikeys-head-info"><span class="cs-apikeys-head-title"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span></span><span class="cs-apikeys-sum"></span></div><div class="cs-apikeys-head-actions"><button type="button" class="cs-icon-btn cs-apikeys-refresh" aria-label="Recalculate API spend" hidden>${ICON.refresh}</button><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button></div>`;
+      head.innerHTML = `<div class="cs-apikeys-head-info"><span class="cs-apikeys-title">Gemini 4 Neon API keys</span><span class="cs-apikeys-sum"></span></div><div class="cs-apikeys-head-actions"><button type="button" class="cs-icon-btn cs-apikeys-refresh" aria-label="Recalculate API spend" hidden>${ICON.refresh}</button><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button></div>`;
       const toggle = head.querySelector('.cs-switch');
       toggle.setAttribute('aria-checked', String(Boolean(api.enabled)));
       toggle.disabled = !api.keys.length;
@@ -2880,17 +2881,12 @@
           apiUi.refreshFallbackTimer = setTimeout(() => settleApiRefresh({ checkedAt: Date.now() }), 6000);
         });
       }
-      const chip = head.querySelector('.cs-apikeys-chip');
-      if (api.keys.length) {
-        const left = Number.isFinite(api.remainingUsd) ? api.remainingUsd : Math.max(0, (api.budgetUsd || 0) - (api.spentUsd || 0));
-        const ratio = api.budgetUsd > 0 ? api.spentUsd / api.budgetUsd : 1;
-        chip.hidden = false;
-        chip.className = `cs-apikeys-chip is-${left <= 0 ? 'capped' : ratio >= 0.7 ? 'warn' : 'ok'}`;
-        chip.textContent = left <= 0 ? 'Cap reached' : `${money(left)} left`;
-      }
       const sumEl = head.querySelector('.cs-apikeys-sum');
-      sumEl.textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
       if (api.keys.length) {
+        const leftSpan = document.createElement('strong');
+        leftSpan.className = `cs-apikeys-left${left <= 0 ? ' is-capped' : ''}`;
+        leftSpan.textContent = left <= 0 ? 'Cap reached' : `${money(left)} left`;
+        sumEl.append(leftSpan, ` · ${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}`);
         const statusText = apiUi.refreshing
           ? 'checking…'
           : apiUi.fresh && apiUi.refreshOutcome
@@ -2904,11 +2900,24 @@
           checkedEl.textContent = ` · ${statusText}`;
           sumEl.append(checkedEl);
         }
+      } else {
+        sumEl.textContent = 'Optional fallback keys when subscription quota runs out';
       }
       box.append(head);
 
+      // 2. Primary Spend Cap bar at the VERY TOP — Google enforces real spending limits directly;
+      // Clanker's local cap is an estimate fallback only.
+      const googleBar = document.createElement('div');
+      googleBar.className = 'cs-apikeys-google';
+      googleBar.innerHTML = `<div class="cs-apikeys-google-copy"><span class="cs-apikeys-google-title">Set your real spending cap on Google</span><span class="cs-apikeys-google-sub">Google enforces hard caps directly. Clanker’s local limit is only a fallback estimate.</span></div><div class="cs-apikeys-google-links"><button type="button" class="cs-apikeys-link" data-gcap="aistudio">AI Studio Spend ↗</button><button type="button" class="cs-apikeys-link" data-gcap="gcp">GCP Budgets ↗</button></div>`;
+      googleBar.querySelector('[data-gcap="aistudio"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'aistudio' }));
+      googleBar.querySelector('[data-gcap="gcp"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'gcp' }));
+      box.append(googleBar);
+
       const accounts = Array.isArray(profile?.accounts) ? profile.accounts : [];
       const acctLabel = (id) => accounts.find((a) => a.id === id)?.label || '';
+
+      // 3. Minimal key rows: name, hint, quiet hairline bar, plain clickable spend, quiet hover delete.
       if (api.keys.length) {
         const list = document.createElement('div');
         list.className = 'cs-apikeys-list';
@@ -2927,29 +2936,28 @@
           row.querySelector('.cs-apikey-hint').textContent = key.hint ? `…${key.hint}` : '';
           const bar = row.querySelector('.cs-apikey-bar');
           bar.setAttribute('aria-valuenow', String(pct));
-          bar.setAttribute('aria-label', `${rowLabel}: ${pct}% of cap used`);
+          bar.setAttribute('aria-label', `${rowLabel}: ${pct}% of fallback cap used`);
           bar.firstElementChild.style.width = `${pct}%`;
           const spentBtn = row.querySelector('.cs-apikey-spent');
           const capTag = key.state === 'capped' ? (key.capSource === 'google' ? ' · Google cap' : ' · capped') : '';
-          const syncTag = !capTag && !(key.inflightUsd > 0) && !key.estimated && key.calibratedAt ? ' · synced' : '';
-          spentBtn.textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${capTag}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}${syncTag}`;
+          spentBtn.textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${capTag}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}`;
           spentBtn.classList.toggle('is-open', apiUi.calibratingKeyId === key.id);
-          const syncedAtText = key.calibratedAt ? `Synced with Google at ${formatCheckTime(key.calibratedAt)} · ` : '';
-          spentBtn.title = `${syncedAtText}Click to sync ${rowLabel} with Google AI Studio`;
-          spentBtn.setAttribute('aria-label', `Calibrate spend for ${rowLabel} (${spentBtn.textContent})`);
+          const syncedAtText = key.calibratedAt ? `Synced at ${formatCheckTime(key.calibratedAt)} · ` : '';
+          spentBtn.title = `${syncedAtText}Click to match Google AI Studio spend`;
+          spentBtn.setAttribute('aria-label', `Sync spend for ${rowLabel} (${spentBtn.textContent})`);
           spentBtn.setAttribute('aria-expanded', String(apiUi.calibratingKeyId === key.id));
           spentBtn.addEventListener('click', () => {
             if (apiUi.calibratingKeyId === key.id) {
               apiUi.calibratingKeyId = null;
             } else {
               apiUi.calibratingKeyId = key.id;
-              apiUi.calSpent = String(Math.round(key.spentUsd * 100) / 100);
+              apiUi.calInput = key.spentUsd > 0 ? String(Math.round(key.spentUsd * 100) / 100) : '';
             }
             renderProviders();
           });
           // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
           const trash = document.createElement('button');
-          trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
+          trash.type = 'button'; trash.className = 'cs-icon-btn is-danger cs-apikey-rm'; trash.innerHTML = ICON.trash;
           trash.title = `Remove ${rowLabel}`; trash.setAttribute('aria-label', `Remove ${rowLabel}`);
           trash.addEventListener('click', () => {
             if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
@@ -2963,137 +2971,46 @@
             const cal = document.createElement('form');
             cal.className = 'cs-apikey-cal';
             cal.innerHTML = `
-              <div class="cs-apikey-cal-head">
-                <span class="cs-apikey-cal-title">Sync with Google</span>
-                <div class="cs-apikey-cal-head-actions">
-                  <button type="button" class="cs-apikey-cal-link" data-cal="open">AI Studio ↗</button>
-                  <div class="cs-apikey-cal-tabs" role="tablist">
-                    <button type="button" class="cs-apikey-cal-tab${apiUi.calMode === 'credit' ? ' is-active' : ''}" data-mode="credit">Credit left (€/$)</button>
-                    <button type="button" class="cs-apikey-cal-tab${apiUi.calMode === 'spent' ? ' is-active' : ''}" data-mode="spent">Spent ($)</button>
-                  </div>
-                </div>
+              <div class="cs-apikey-cal-row">
+                <input type="text" inputmode="decimal" class="cs-apikeys-input cs-apikey-cal-input" data-cal="expr" placeholder="Spent ($5.35) or credit left (4,74 / 9,11)" aria-label="Google AI Studio spend or remaining credit" autocomplete="off" spellcheck="false">
+                <button type="submit" class="cs-btn is-small is-primary">Sync</button>
               </div>
-              <div class="cs-apikey-cal-fields"></div>
               <div class="cs-apikey-cal-preview" aria-live="polite"></div>
             `;
-            const titleEl = cal.querySelector('.cs-apikey-cal-title');
-            if (api.keys.length > 1) {
-              const keySelect = document.createElement('select');
-              keySelect.className = 'cs-apikey-cal-key';
-              keySelect.dataset.cal = 'key';
-              keySelect.setAttribute('aria-label', 'Key to sync with Google');
-              for (const k of api.keys) {
-                const opt = document.createElement('option');
-                const kName = (k.accountId ? acctLabel(k.accountId) : '') || 'Any account';
-                opt.value = k.id;
-                opt.textContent = k.hint ? `${kName} (…${k.hint})` : kName;
-                keySelect.append(opt);
-              }
-              keySelect.value = key.id;
-              keySelect.addEventListener('change', () => {
-                const nextKey = api.keys.find((k) => k.id === keySelect.value);
-                apiUi.calibratingKeyId = keySelect.value;
-                if (nextKey) apiUi.calSpent = String(Math.round(nextKey.spentUsd * 100) / 100);
-                renderProviders();
-              });
-              titleEl.append(keySelect);
-            } else {
-              const strong = document.createElement('strong');
-              strong.textContent = displayName;
-              titleEl.append(strong);
-            }
-            cal.querySelector('[data-cal="open"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'aistudio' }));
-            cal.querySelectorAll('.cs-apikey-cal-tab').forEach((tab) => {
-              tab.addEventListener('click', () => {
-                apiUi.calMode = tab.dataset.mode;
-                renderProviders();
-              });
-            });
-            const fields = cal.querySelector('.cs-apikey-cal-fields');
+            const exprIn = cal.querySelector('[data-cal="expr"]');
             const previewEl = cal.querySelector('.cs-apikey-cal-preview');
+            const submitBtn = cal.querySelector('button[type="submit"]');
+            exprIn.value = apiUi.calInput;
             const updatePreview = () => {
-              const spent = previewCalSpentUsd();
-              const submitBtn = fields.querySelector('button[type="submit"]');
-              if (spent === null) {
-                previewEl.textContent = 'Type or paste what Google AI Studio shows (e.g. 4,74 / 9,11 or $5.35).';
+              const parsed = parseCalEntry(apiUi.calInput);
+              if (!parsed) {
+                previewEl.textContent = 'Enter USD spent (5.35) or remaining / total credit (4,74 / 9,11).';
                 previewEl.classList.remove('is-ready');
-                if (submitBtn) submitBtn.disabled = true;
+                submitBtn.disabled = true;
                 return;
               }
-              const left = Math.max(0, Math.round((key.capUsd - spent) * 100) / 100);
-              previewEl.textContent = left > 0
-                ? `→ ${money(spent)} spent · ${money(left)} left of ${money(key.capUsd)} cap`
-                : `→ ${money(spent)} spent · Cap reached (${money(key.capUsd)} cap)`;
+              const remAfter = Math.max(0, Math.round((key.capUsd - parsed.spentUsd) * 100) / 100);
+              const ratioNote = parsed.mode === 'credit' ? ` (from ${money(parsed.creditTotalUsd)} credit)` : '';
+              previewEl.textContent = remAfter > 0
+                ? `${money(parsed.spentUsd)} spent · ${money(remAfter)} left of ${money(key.capUsd)} fallback cap${ratioNote}`
+                : `${money(parsed.spentUsd)} spent · fallback cap reached${ratioNote}`;
               previewEl.classList.add('is-ready');
-              if (submitBtn) submitBtn.disabled = false;
+              submitBtn.disabled = false;
             };
-            if (apiUi.calMode === 'credit') {
-              fields.innerHTML = `
-                <label class="cs-apikey-cal-field"><span>Left</span><input type="text" inputmode="decimal" data-cal="rem" placeholder="4.74" aria-label="Credit left" autocomplete="off" spellcheck="false"></label>
-                <span class="cs-apikeys-per">of</span>
-                <label class="cs-apikey-cal-field"><span>Total</span><input type="text" inputmode="decimal" data-cal="tot" placeholder="9.11" aria-label="Total credit shown" autocomplete="off" spellcheck="false"></label>
-                <span class="cs-apikey-cal-eq"><span class="cs-apikeys-per">(= $</span><label class="cs-apikey-cal-field is-short"><input type="text" inputmode="decimal" data-cal="usdtot" placeholder="10" aria-label="Credit value in USD" autocomplete="off" spellcheck="false"></label><span class="cs-apikeys-per">)</span></span>
-                <button type="submit" class="cs-btn is-small is-primary">Sync</button>
-              `;
-              const remIn = fields.querySelector('[data-cal="rem"]');
-              const totIn = fields.querySelector('[data-cal="tot"]');
-              const usdIn = fields.querySelector('[data-cal="usdtot"]');
-              remIn.value = apiUi.calRem;
-              totIn.value = apiUi.calTot;
-              usdIn.value = apiUi.calUsdTot;
-              const applyPaste = (raw) => {
-                const parsed = parseCalPaste(raw);
-                if (!parsed) return false;
-                apiUi.calRem = parsed.rem;
-                apiUi.calTot = parsed.tot;
-                if (parsed.usdTot) apiUi.calUsdTot = parsed.usdTot;
-                remIn.value = apiUi.calRem;
-                totIn.value = apiUi.calTot;
-                usdIn.value = apiUi.calUsdTot;
-                updatePreview();
-                return true;
-              };
-              remIn.addEventListener('input', () => {
-                if (!applyPaste(remIn.value)) { apiUi.calRem = remIn.value; updatePreview(); }
-              });
-              totIn.addEventListener('input', () => { apiUi.calTot = totIn.value; updatePreview(); });
-              usdIn.addEventListener('input', () => { apiUi.calUsdTot = usdIn.value; updatePreview(); });
-            } else {
-              fields.innerHTML = `
-                <label class="cs-apikey-cal-field"><span>$</span><input type="text" inputmode="decimal" data-cal="spent" placeholder="5.35" aria-label="Spent USD on Google" autocomplete="off" spellcheck="false"></label>
-                <button type="submit" class="cs-btn is-small is-primary">Sync</button>
-              `;
-              const spentIn = fields.querySelector('[data-cal="spent"]');
-              spentIn.value = apiUi.calSpent;
-              spentIn.addEventListener('input', () => {
-                const parsed = parseCalPaste(spentIn.value);
-                if (parsed) {
-                  apiUi.calMode = 'credit';
-                  apiUi.calRem = parsed.rem;
-                  apiUi.calTot = parsed.tot;
-                  if (parsed.usdTot) apiUi.calUsdTot = parsed.usdTot;
-                  renderProviders();
-                  return;
-                }
-                apiUi.calSpent = spentIn.value;
-                updatePreview();
-              });
-            }
+            exprIn.addEventListener('input', () => { apiUi.calInput = exprIn.value; updatePreview(); });
             updatePreview();
             cal.addEventListener('submit', (event) => {
               event.preventDefault();
-              if (apiUi.calMode === 'credit') {
-                const remainingAmount = parseCalDecimal(apiUi.calRem);
-                const creditTotal = parseCalDecimal(apiUi.calTot);
-                const creditTotalUsd = parseCalDecimal(apiUi.calUsdTot || '10');
-                if (!Number.isFinite(remainingAmount) || !Number.isFinite(creditTotal)) return;
-                send({ op: 'calibrate', id: key.id, remainingAmount, creditTotal, creditTotalUsd });
+              const parsed = parseCalEntry(apiUi.calInput);
+              if (!parsed) return;
+              if (parsed.mode === 'credit') {
+                send({ op: 'calibrate', id: key.id, remainingAmount: parsed.remainingAmount, creditTotal: parsed.creditTotal, creditTotalUsd: parsed.creditTotalUsd });
               } else {
-                const spentUsd = parseCalDecimal(apiUi.calSpent);
-                if (!Number.isFinite(spentUsd)) return;
-                send({ op: 'calibrate', id: key.id, spentUsd });
+                send({ op: 'calibrate', id: key.id, spentUsd: parsed.spentUsd });
               }
               apiUi.calibratingKeyId = null;
+              apiUi.calInput = '';
+              renderProviders();
             });
             list.append(cal);
           }
@@ -3101,71 +3018,103 @@
         box.append(list);
       }
 
-      const controls = document.createElement('div');
-      controls.className = 'cs-apikeys-controls';
-      const form = document.createElement('form');
-      form.className = 'cs-account-form cs-apikeys-add';
-      form.innerHTML = '<input class="cs-apikeys-input" data-field="key" type="password" placeholder="Paste API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
-      if (accounts.length) {
-        const acctSelect = document.createElement('select');
-        acctSelect.className = 'cs-apikeys-select cs-apikeys-acct';
-        acctSelect.setAttribute('aria-label', 'Linked Google account');
-        for (const acc of accounts) {
-          const opt = document.createElement('option');
-          opt.value = acc.id; opt.textContent = acc.label;
-          acctSelect.append(opt);
-        }
-        const noneOpt = document.createElement('option');
-        noneOpt.value = ''; noneOpt.textContent = 'Any account';
-        acctSelect.append(noneOpt);
-        const chosen = apiUi.accountId !== null ? apiUi.accountId : (profile?.active || '');
-        acctSelect.value = accounts.some((a) => a.id === chosen) ? chosen : '';
-        acctSelect.addEventListener('change', () => { apiUi.accountId = acctSelect.value; });
-        form.insertBefore(acctSelect, form.lastElementChild);
-      }
-      const keyInput = form.querySelector('[data-field="key"]');
-      keyInput.value = apiUi.key;
-      keyInput.addEventListener('input', () => { apiUi.key = keyInput.value; apiUi.error = ''; });
-      keyInput.addEventListener('focus', () => { apiUi.focus = 'key'; });
-      keyInput.addEventListener('blur', () => { if (apiUi.focus === 'key') apiUi.focus = null; });
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        if (!apiUi.key.trim()) return;
-        const accountId = form.querySelector('.cs-apikeys-acct')?.value || '';
-        const label = accountId ? acctLabel(accountId) : '';
-        send({ op: 'add', label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
-        apiUi.key = ''; apiUi.focus = null;
-        keyInput.value = '';
-      });
-      controls.append(form);
-      const error = document.createElement('p');
-      error.className = 'cs-account-notice'; error.setAttribute('role', 'alert');
-      error.textContent = apiUi.error;
-      error.hidden = !apiUi.error;
-      controls.append(error);
-      const limits = document.createElement('div');
-      limits.className = 'cs-apikeys-limits';
-      limits.innerHTML = '<span class="cs-apikeys-limits-label">Cap per key</span><div class="cs-apikeys-limits-group"><label class="cs-apikeys-usd"><span aria-hidden="true">$</span><input type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><span class="cs-apikeys-per">per</span><select class="cs-apikeys-select cs-apikeys-period" aria-label="Cap period"><option value="month">month</option><option value="week">week (resets Monday)</option></select></div>';
-      const cap = limits.querySelector('input');
-      cap.value = apiUi.cap ?? api.capUsd;
-      cap.addEventListener('input', () => { apiUi.cap = cap.value; });
-      cap.addEventListener('change', () => { apiUi.cap = null; send({ op: 'cap', usd: cap.value }); });
-      const select = limits.querySelector('select');
-      select.value = period;
-      select.addEventListener('change', () => send({ op: 'period', period: select.value }));
-      controls.append(limits);
-
-      const priorityRow = document.createElement('div');
-      priorityRow.className = `cs-apikeys-limits cs-apikeys-priority${api.keys.length && !api.enabled ? ' is-disabled' : ''}`;
-      priorityRow.innerHTML = '<span class="cs-apikeys-limits-label">Billing priority</span><select class="cs-apikeys-select cs-apikeys-priority-select" aria-label="Billing priority"><option value="auto">Auto (save API budget)</option><option value="api-first">API first, then subscription</option><option value="subscription-first">Subscription first, then API</option></select>';
-      const prioritySelect = priorityRow.querySelector('select');
-      prioritySelect.value = ['auto', 'api-first', 'subscription-first'].includes(api.priority) ? api.priority : 'auto';
-      prioritySelect.disabled = api.keys.length > 0 && !api.enabled;
-      prioritySelect.addEventListener('change', () => send({ op: 'priority', priority: prioritySelect.value }));
-      controls.append(priorityRow);
-      box.append(controls);
-
+      // 4. Single quiet footer bar (progressive disclosure: Add key form + Fallback cap & routing).
+      const showAdd = !api.keys.length || apiUi.adding;
+      const priorityShort = api.priority === 'api-first' ? 'API first' : api.priority === 'subscription-first' ? 'Sub first' : 'Auto';
+      const periodShort = period === 'month' ? 'mo' : 'wk';
       if (api.keys.length) {
+        const footer = document.createElement('div');
+        footer.className = 'cs-apikeys-footer';
+        footer.innerHTML = `<button type="button" class="cs-apikeys-ghost" data-apikey-action="add" aria-expanded="${showAdd}">${showAdd ? 'Cancel' : '+ Add key'}</button><button type="button" class="cs-apikeys-ghost cs-apikeys-disclosure${apiUi.advanced ? ' is-open' : ''}" data-apikey-action="advanced" aria-expanded="${Boolean(apiUi.advanced)}"><span>Fallback &amp; routing</span><span class="cs-apikeys-disclosure-meta">${money(api.capUsd)}/${periodShort} · ${priorityShort}</span><svg class="cs-apikeys-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button>`;
+        footer.querySelector('[data-apikey-action="add"]').addEventListener('click', () => {
+          apiUi.adding = !apiUi.adding;
+          if (apiUi.adding) apiUi.focus = 'key';
+          else { apiUi.focus = null; apiUi.error = ''; }
+          renderProviders();
+        });
+        footer.querySelector('[data-apikey-action="advanced"]').addEventListener('click', () => {
+          apiUi.advanced = !apiUi.advanced;
+          renderProviders();
+        });
+        box.append(footer);
+      }
+
+      if (showAdd || apiUi.error) {
+        const addWrap = document.createElement('div');
+        addWrap.className = 'cs-apikeys-drawer';
+        if (showAdd) {
+          const form = document.createElement('form');
+          form.className = 'cs-account-form cs-apikeys-add';
+          form.innerHTML = '<input class="cs-apikeys-input" data-field="key" type="password" placeholder="Paste Google AI Studio key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
+          if (accounts.length) {
+            const acctSelect = document.createElement('select');
+            acctSelect.className = 'cs-apikeys-select cs-apikeys-acct';
+            acctSelect.setAttribute('aria-label', 'Linked Google account');
+            for (const acc of accounts) {
+              const opt = document.createElement('option');
+              opt.value = acc.id; opt.textContent = acc.label;
+              acctSelect.append(opt);
+            }
+            const noneOpt = document.createElement('option');
+            noneOpt.value = ''; noneOpt.textContent = 'Any account';
+            acctSelect.append(noneOpt);
+            const chosen = apiUi.accountId !== null ? apiUi.accountId : (profile?.active || '');
+            acctSelect.value = accounts.some((a) => a.id === chosen) ? chosen : '';
+            acctSelect.addEventListener('change', () => { apiUi.accountId = acctSelect.value; });
+            form.insertBefore(acctSelect, form.lastElementChild);
+          }
+          const keyInput = form.querySelector('[data-field="key"]');
+          keyInput.value = apiUi.key;
+          keyInput.addEventListener('input', () => { apiUi.key = keyInput.value; apiUi.error = ''; });
+          keyInput.addEventListener('focus', () => { apiUi.focus = 'key'; });
+          keyInput.addEventListener('blur', () => { if (apiUi.focus === 'key') apiUi.focus = null; });
+          form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            if (!apiUi.key.trim()) return;
+            const accountId = form.querySelector('.cs-apikeys-acct')?.value || '';
+            const label = accountId ? acctLabel(accountId) : '';
+            send({ op: 'add', label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
+            apiUi.key = ''; apiUi.focus = null; apiUi.adding = false;
+            keyInput.value = '';
+            renderProviders();
+          });
+          addWrap.append(form);
+        }
+        if (apiUi.error) {
+          const error = document.createElement('p');
+          error.className = 'cs-account-notice'; error.setAttribute('role', 'alert');
+          error.textContent = apiUi.error;
+          addWrap.append(error);
+        }
+        box.append(addWrap);
+      }
+
+      // 5. Collapsible secondary controls: Local fallback cap + Routing priority + Switches.
+      if (api.keys.length && apiUi.advanced) {
+        const adv = document.createElement('div');
+        adv.className = 'cs-apikeys-drawer cs-apikeys-advanced';
+
+        const limits = document.createElement('div');
+        limits.className = 'cs-apikeys-limits';
+        limits.innerHTML = '<div class="cs-apikeys-limits-copy"><span class="cs-apikeys-limits-label">Local fallback cap</span><span class="cs-apikeys-limits-sub">Estimate only — always set your hard limit on Google above.</span></div><div class="cs-apikeys-limits-group"><label class="cs-apikeys-usd"><span aria-hidden="true">$</span><input type="number" min="1" step="0.5" inputmode="decimal" aria-label="Fallback cap per key in dollars"></label><span class="cs-apikeys-per">per</span><select class="cs-apikeys-select cs-apikeys-period" aria-label="Cap period"><option value="month">month</option><option value="week">week</option></select></div>';
+        const cap = limits.querySelector('input');
+        cap.value = apiUi.cap ?? api.capUsd;
+        cap.addEventListener('input', () => { apiUi.cap = cap.value; });
+        cap.addEventListener('change', () => { apiUi.cap = null; send({ op: 'cap', usd: cap.value }); });
+        const select = limits.querySelector('select');
+        select.value = period;
+        select.addEventListener('change', () => send({ op: 'period', period: select.value }));
+        adv.append(limits);
+
+        const priorityRow = document.createElement('div');
+        priorityRow.className = `cs-apikeys-limits cs-apikeys-priority${api.keys.length && !api.enabled ? ' is-disabled' : ''}`;
+        priorityRow.innerHTML = '<span class="cs-apikeys-limits-label">Billing priority</span><select class="cs-apikeys-select cs-apikeys-priority-select" aria-label="Billing priority"><option value="auto">Auto (save API budget)</option><option value="api-first">API first, then subscription</option><option value="subscription-first">Subscription first, then API</option></select>';
+        const prioritySelect = priorityRow.querySelector('select');
+        prioritySelect.value = ['auto', 'api-first', 'subscription-first'].includes(api.priority) ? api.priority : 'auto';
+        prioritySelect.disabled = api.keys.length > 0 && !api.enabled;
+        prioritySelect.addEventListener('change', () => send({ op: 'priority', priority: prioritySelect.value }));
+        adv.append(priorityRow);
+
         const makeSwitchRow = (labelText, checked, op, extraClass = '') => {
           const row = document.createElement('div');
           row.className = `cs-apikeys-auto${extraClass ? ` ${extraClass}` : ''}${api.enabled ? '' : ' is-disabled'}`;
@@ -3185,36 +3134,11 @@
           row.querySelector('.cs-apikeys-auto-label').addEventListener('click', flip);
           return row;
         };
-        box.append(makeSwitchRow('Switch automatically when capped or limited', api.autoSwitch !== false, 'autoSwitch', 'cs-apikeys-autoswitch'));
-        box.append(makeSwitchRow('Also use API keys for Auto, queued, and scheduled turns', Boolean(api.allowAutomation), 'allowAutomation', 'cs-apikeys-automation'));
+        adv.append(makeSwitchRow('Switch automatically when capped or limited', api.autoSwitch !== false, 'autoSwitch', 'cs-apikeys-autoswitch'));
+        adv.append(makeSwitchRow('Also use API keys for Auto, queued, and scheduled turns', Boolean(api.allowAutomation), 'allowAutomation', 'cs-apikeys-automation'));
+        box.append(adv);
       }
 
-      if (api.keys.length) {
-        const googleCapRow = document.createElement('div');
-        googleCapRow.className = 'cs-apikeys-auto cs-apikeys-gcap';
-        const verifiedCount = api.keys.filter((k) => k.googleCap).length;
-        googleCapRow.innerHTML = `<span class="cs-apikeys-auto-label">Google AI Studio${verifiedCount ? ` (${verifiedCount}/${api.keys.length} capped)` : ''}</span><span class="cs-apikeys-gcap-actions"><button type="button" class="cs-btn is-small" data-gcap="sync">Sync to Google</button><button type="button" class="cs-btn is-small" data-gcap="aistudio">AI Studio Cap ↗</button><button type="button" class="cs-btn is-small" data-gcap="gcp">GCP Budgets ↗</button></span>`;
-        googleCapRow.querySelector('[data-gcap="sync"]').addEventListener('click', () => {
-          if (apiUi.calibratingKeyId) {
-            apiUi.calibratingKeyId = null;
-          } else {
-            const activeKey = api.keys.find((k) => k.accountId && k.accountId === profile?.active) || api.keys[0];
-            if (activeKey) {
-              apiUi.calibratingKeyId = activeKey.id;
-              apiUi.calSpent = String(Math.round(activeKey.spentUsd * 100) / 100);
-            }
-          }
-          renderProviders();
-        });
-        googleCapRow.querySelector('[data-gcap="aistudio"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'aistudio' }));
-        googleCapRow.querySelector('[data-gcap="gcp"]').addEventListener('click', () => send({ op: 'openGoogleSpendCap', target: 'gcp' }));
-        box.append(googleCapRow);
-      }
-
-      const note = document.createElement('p');
-      note.className = 'cs-apikeys-note';
-      note.textContent = 'Priced live from Google’s pricing page (Google exposes no live balance API). Click any key’s spend or Sync to Google to match Google AI Studio; switching period preserves tracked spend.';
-      box.append(note);
       if (lastApiValue) apiValue(lastApiValue);
       return box;
     }

@@ -50,11 +50,17 @@ try {
     assert.equal(await box.locator('.cs-apikey').count(), 4);
     assert.equal(await box.locator('[data-field="label"]').count(), 0, 'no separate key name field');
     assert.deepEqual(await box.locator('.cs-apikey-name').allInnerTexts(), ['Default', 'Work', 'Any account', 'Any account']);
-    assert.match(await box.locator('.cs-apikeys-chip').innerText(), /\$16\.85 left/);
-    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.15 of \$32 this week/);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$16\.85 left.*\$15\.15 of \$32 this week/);
     assert.match(await box.locator('.cs-apikey.is-capped .cs-apikey-spent').innerText(), /\$8 \/ \$8 · capped/);
     assert.equal(await box.locator('.cs-apikey.is-warn').count(), 1);
     assert.equal(await box.locator('.cs-apikey-bar').nth(1).getAttribute('aria-valuenow'), '74');
+    // Google Spend Cap links appear at the very top of the card, above the key rows.
+    const googlePos = await box.locator('.cs-apikeys-google').boundingBox();
+    const listPos = await box.locator('.cs-apikeys-list').boundingBox();
+    assert.ok(googlePos.y < listPos.y, 'Google Spend Cap links belong at the top of the card above the key list');
+    // At rest, secondary forms (Add key & Fallback/routing) stay collapsed for a calm layout.
+    assert.equal(await box.locator('.cs-apikeys-add').count(), 0, 'Add key form stays collapsed while keys exist');
+    assert.equal(await box.locator('.cs-apikeys-advanced').count(), 0, 'Fallback & routing drawer stays collapsed at rest');
     // Account credit chips + unlinked pool chip render cleanly.
     assert.equal(await provider.locator('.cs-pill-credit').count(), 2);
     assert.equal(await provider.locator('.cs-pill-credit').nth(0).textContent(), 'capped');
@@ -116,7 +122,9 @@ try {
     assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.70 of \$32 this week.*Updated/);
     assert.match(await box.locator('.cs-apikey').nth(1).locator('.cs-apikey-spent').innerText(), /\$6\.45 \/ \$8 · live/);
 
-    // Priority selector and auto-switch / automation switches toggle cleanly.
+    // Expand Fallback & routing drawer: verify priority selector, switches, and fallback cap.
+    await box.locator('[data-apikey-action="advanced"]').click();
+    await box.screenshot({ path: path.join(outDir, `advanced-${theme}-${width}.png`) });
     const prioritySelect = box.locator('.cs-apikeys-priority-select');
     assert.equal(await prioritySelect.inputValue(), 'auto');
     await prioritySelect.selectOption('api-first');
@@ -132,28 +140,29 @@ try {
     await automationSwitch.click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'allowAutomation', on: true });
 
-    // Adding sends the key once (deriving label from the selected profile) and clears the field.
-    const addForm = box.locator('form');
+    const cap = box.locator('.cs-apikeys-usd input[type="number"]');
+    await cap.fill('10');
+    await cap.dispatchEvent('change');
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'cap', usd: '10' });
+    await box.locator('[data-apikey-action="advanced"]').click();
+
+    // "+ Add key" reveals the compact add form, sends once, and collapses back cleanly.
+    await box.locator('[data-apikey-action="add"]').click();
+    const addForm = box.locator('.cs-apikeys-add');
     await addForm.screenshot({ path: path.join(outDir, `add-key-${theme}-${width}.png`) });
     const authKey = 'AQ.' + 'example_-'.repeat(5);
     await box.locator('[data-field="key"]').fill(authKey);
-    await box.locator('button[type="submit"]').click();
+    await box.locator('.cs-apikeys-add button[type="submit"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'add', label: 'Default', key: authKey, accountId: 'default' });
-    assert.equal(await box.locator('[data-field="key"]').inputValue(), '');
+    assert.equal(await box.locator('.cs-apikeys-add').count(), 0, 'add form collapses after submit');
 
     await box.locator('.cs-apikeys-head [role="switch"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'enable', on: false });
 
-    const cap = box.locator('input[type="number"]');
-    await cap.fill('10');
-    await cap.dispatchEvent('change');
-    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'cap', usd: '10' });
-
-    // Visible "Sync to Google" button opens the inline sync drawer, supports comma decimals + live preview, and submits exact credit ratio.
-    await box.locator('[data-gcap="sync"]').click();
+    // Clicking a key's spend figure opens the single-input Google sync bar (accepts "$5.35" or "4,74 / 9,11").
+    await box.locator('.cs-apikey').nth(1).locator('.cs-apikey-spent').click();
     await box.locator('.cs-apikey-cal').waitFor();
-    await box.locator('.cs-apikey-cal [data-cal="key"]').selectOption('k2');
-    await box.locator('.cs-apikey-cal [data-cal="rem"]').fill('4,74');
+    await box.locator('.cs-apikey-cal [data-cal="expr"]').fill('4,74 / 9,11');
     assert.match(await box.locator('.cs-apikey-cal-preview').innerText(), /\$4\.80 spent · \$3\.20 left/);
     await box.screenshot({ path: path.join(outDir, `calibrate-${theme}-${width}.png`) });
     await box.locator('.cs-apikey-cal button[type="submit"]').click();
@@ -161,7 +170,7 @@ try {
       type: 'geminiApiKey', op: 'calibrate', id: 'k2', remainingAmount: 4.74, creditTotal: 9.11, creditTotalUsd: 10,
     });
 
-    // Google-side Spend Cap link opens Google AI Studio spend caps for dual-layer redundancy.
+    // Top Google Spend Cap link opens Google AI Studio spend caps directly.
     await box.locator('[data-gcap="aistudio"]').click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'openGoogleSpendCap')), {
       type: 'geminiApiKey', op: 'openGoogleSpendCap', target: 'aistudio',

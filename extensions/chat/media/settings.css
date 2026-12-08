@@ -1972,18 +1972,18 @@ body.vscode-light .cs-uh-kpi-val.is-savings { color: #0f766e; }
 .cs-skill-badge.is-installed { border-color: color-mix(in srgb, var(--fg-mint) 45%, var(--eo-border)); background: color-mix(in srgb, var(--fg-mint) 12%, transparent); }
 .cs-skill-bar { position: absolute; inset: auto 0 0 0; height: 2px; background: linear-gradient(90deg, var(--accent) var(--fill, 0%), transparent var(--fill, 0%)); opacity: 0.7; }
 
-/* Gemini API keys (Accounts > Antigravity): quiet inset panel with profile rows, usage bars and compact cap controls. */
+/* Gemini API keys (Accounts > Antigravity): calm, minimalist inset card with Google Spend Cap first. */
 .cs-apikeys {
   display: flex;
   flex-direction: column;
   margin: 2px 14px 14px 58px;
-  border: 1px solid rgb(var(--ink) / 0.09);
-  border-radius: 11px;
-  background: rgb(var(--ink) / 0.025);
+  border: 1px solid rgb(var(--ink) / 0.08);
+  border-radius: 12px;
+  background: rgb(var(--ink) / 0.02);
   overflow: hidden;
 }
 body.vscode-light .cs-apikeys {
-  background: rgb(var(--ink) / 0.022);
+  background: rgb(255 255 255 / 0.55);
   border-color: rgba(15, 23, 42, 0.09);
 }
 .cs-apikeys .cs-account-notice { margin: 0; padding: 0; }
@@ -1992,33 +1992,19 @@ body.vscode-light .cs-apikeys {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 13px;
+  padding: 12px 14px;
 }
 .cs-apikeys-head-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
   cursor: pointer;
 }
-.cs-apikeys-head-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-}
 .cs-apikeys-title { font: 600 12.5px/1.3 var(--font-text); color: var(--text-primary); }
-.cs-apikeys-chip {
-  padding: 1.5px 7px;
-  border-radius: 999px;
-  font: 600 10.5px/1.3 var(--font-text);
-  font-variant-numeric: tabular-nums;
-  background: rgba(52, 211, 153, 0.14);
-  color: var(--fg-mint);
-}
-.cs-apikeys-chip.is-warn { background: rgba(255, 179, 64, 0.16); color: var(--fg-amber); }
-.cs-apikeys-chip.is-capped { background: rgba(255, 138, 128, 0.16); color: var(--fg-red-soft); }
+.cs-apikeys-left { font-weight: 600; color: var(--text-primary); }
+.cs-apikeys-left.is-capped { color: var(--fg-red-soft); }
 .cs-apikeys-head-actions {
   display: inline-flex;
   align-items: center;
@@ -2029,44 +2015,77 @@ body.vscode-light .cs-apikeys {
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
 }
 .cs-apikeys-refresh:hover:not(:disabled) {
-  background: rgb(var(--ink) / 0.08);
+  background: rgb(var(--ink) / 0.07);
   color: var(--text-primary);
 }
-.cs-apikeys-refresh.is-spinning {
-  color: var(--accent);
-  opacity: 0.9;
-}
+.cs-apikeys-refresh.is-spinning { color: var(--accent); opacity: 0.9; }
 .cs-apikeys-refresh.is-spinning svg { animation: cs-kb-spin 0.8s linear infinite; }
 .cs-apikeys-refresh.is-fresh,
 .cs-apikeys-refresh.is-fresh:hover:not(:disabled) {
-  color: var(--fg-mint);
-  background: rgba(52, 211, 153, 0.14);
+  color: var(--text-primary);
+  background: rgb(var(--ink) / 0.07);
 }
 .cs-apikeys-sum {
   font: 400 11.5px/1.35 var(--font-text);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
-.cs-apikeys-checked {
-  color: var(--text-tertiary);
-  transition: color 0.2s var(--eo-ease);
+.cs-apikeys-checked { color: var(--text-tertiary); transition: color 0.2s var(--eo-ease); }
+.cs-apikeys-checked.is-fresh { color: var(--text-secondary); font-weight: 500; }
+.cs-apikeys.is-off .cs-apikeys-list { opacity: 0.5; }
+
+/* Primary Google Spend Cap strip at top of card */
+.cs-apikeys-google {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 9px 14px;
+  border-top: 1px solid rgb(var(--ink) / 0.06);
+  background: rgb(var(--ink) / 0.025);
 }
-.cs-apikeys-checked.is-fresh {
-  color: var(--fg-mint);
-  font-weight: 500;
+body.vscode-light .cs-apikeys-google { background: rgba(15, 23, 42, 0.025); }
+.cs-apikeys-google-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 200px;
 }
-.cs-apikeys.is-off .cs-apikeys-chip,
-.cs-apikeys.is-off .cs-apikeys-list { opacity: 0.56; }
+.cs-apikeys-google-title { font: 550 11.5px/1.3 var(--font-text); color: var(--text-primary); }
+.cs-apikeys-google-sub { font: 400 11px/1.35 var(--font-text); color: var(--text-tertiary); }
+.cs-apikeys-google-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.cs-apikeys-link {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 550 11.5px/1.3 var(--font-text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.14s var(--eo-ease);
+}
+.cs-apikeys-link:hover { opacity: 0.78; text-decoration: underline; text-underline-offset: 2px; }
+.cs-apikeys-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Quiet monochrome key rows */
 .cs-apikeys-list {
   display: grid;
   grid-template-columns: minmax(64px, auto) auto minmax(72px, 1fr) auto auto;
   column-gap: 10px;
-  row-gap: 2px;
-  padding: 6px 6px;
+  row-gap: 1px;
+  padding: 6px 8px;
   border-top: 1px solid rgb(var(--ink) / 0.06);
 }
 .cs-apikey {
@@ -2074,7 +2093,7 @@ body.vscode-light .cs-apikeys {
   display: grid;
   grid-template-columns: subgrid;
   align-items: center;
-  padding: 3px 7px;
+  padding: 5px 6px;
   border-radius: 8px;
   font: 400 12px/1.3 var(--font-text);
   transition: background 0.14s var(--eo-ease);
@@ -2094,129 +2113,108 @@ body.vscode-light .cs-apikeys {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.cs-apikey-bar { height: 5px; border-radius: 999px; background: rgb(var(--ink) / 0.1); overflow: hidden; }
-.cs-apikey-bar i { display: block; height: 100%; border-radius: inherit; background: var(--fg-mint); transition: width 0.3s ease; }
-.cs-apikey.is-warn .cs-apikey-bar i { background: var(--fg-amber); }
+.cs-apikey-bar { height: 3px; border-radius: 999px; background: rgb(var(--ink) / 0.09); overflow: hidden; }
+.cs-apikey-bar i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--ink) / 0.48); transition: width 0.3s ease; }
+.cs-apikey.is-warn .cs-apikey-bar i { background: rgb(var(--ink) / 0.72); }
 .cs-apikey.is-capped .cs-apikey-bar i { background: var(--fg-red-soft); }
 .cs-apikey-spent {
-  padding: 2px 7px;
-  border: 1px solid rgb(var(--ink) / 0.11);
+  padding: 2px 6px;
+  border: 0;
   border-radius: 6px;
-  background: rgb(var(--ink) / 0.025);
-  font: 500 11.5px/1.2 var(--font-text);
+  background: transparent;
+  font: 500 11.5px/1.25 var(--font-text);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
 }
 .cs-apikey-spent:hover,
 .cs-apikey-spent.is-open {
-  background: rgb(var(--ink) / 0.08);
-  border-color: rgb(var(--ink) / 0.22);
+  background: rgb(var(--ink) / 0.07);
   color: var(--text-primary);
 }
-.cs-apikey.is-capped .cs-apikey-spent { color: var(--fg-red-soft); border-color: rgba(255, 138, 128, 0.28); }
-.cs-apikey .cs-icon-btn { width: 26px; height: 26px; flex-shrink: 0; justify-self: end; }
+.cs-apikey.is-capped .cs-apikey-spent { color: var(--fg-red-soft); }
+.cs-apikey .cs-icon-btn { width: 24px; height: 24px; flex-shrink: 0; justify-self: end; }
+.cs-apikey-rm { opacity: 0.32; transition: opacity 0.14s var(--eo-ease), background 0.14s var(--eo-ease), color 0.14s var(--eo-ease); }
+.cs-apikey:hover .cs-apikey-rm,
+.cs-apikey-rm:focus-visible,
+.cs-apikey-rm[data-armed='1'] { opacity: 1; }
+.cs-apikey .cs-icon-btn.is-danger[data-armed='1'] {
+  background: rgba(255, 69, 58, 0.16);
+  border-color: rgba(255, 138, 128, 0.36);
+  color: var(--fg-red-soft);
+}
+
+/* Single-input inline Google sync bar */
 .cs-apikey-cal {
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin: 2px 4px 6px;
-  padding: 9px 10px;
-  border-radius: 9px;
-  border: 1px solid rgb(var(--ink) / 0.1);
-  background: rgb(var(--ink) / 0.03);
-  font: 400 11.5px/1.35 var(--font-text);
+  gap: 5px;
+  margin: 2px 6px 6px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: rgb(var(--ink) / 0.035);
 }
-.cs-apikey-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; color: var(--text-secondary); }
-.cs-apikey-cal-title { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cs-apikey-cal-head strong { color: var(--text-primary); font-weight: 600; }
-.cs-apikey-cal-head-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cs-apikey-cal-key {
-  height: 24px;
-  max-width: 100%;
-  padding: 0 6px;
-  border-radius: 6px;
-  border: 1px solid rgb(var(--ink) / 0.14);
-  background: rgb(var(--ink) / 0.04);
-  color: var(--text-primary);
-  font: 500 11px var(--font-text);
-  cursor: pointer;
+.cs-apikey-cal-row { display: flex; align-items: center; gap: 6px; }
+.cs-apikey-cal-input { flex: 1 1 auto; height: 28px; }
+.cs-apikey-cal-preview { font: 400 11px/1.3 var(--font-text); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.cs-apikey-cal-preview.is-ready { color: var(--text-secondary); }
+
+/* Single quiet footer action bar */
+.cs-apikeys-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 7px 14px;
+  border-top: 1px solid rgb(var(--ink) / 0.06);
 }
-.cs-apikey-cal-link {
-  border: 0;
-  background: transparent;
-  padding: 2px 4px;
-  border-radius: 5px;
-  color: var(--accent);
-  font: 500 10.5px var(--font-text);
-  cursor: pointer;
-}
-.cs-apikey-cal-link:hover { background: rgb(var(--ink) / 0.06); }
-.cs-apikey-cal-tabs { display: inline-flex; gap: 3px; }
-.cs-apikey-cal-tab {
-  border: 1px solid rgb(var(--ink) / 0.12);
-  background: transparent;
-  color: var(--text-secondary);
-  border-radius: 6px;
-  padding: 2px 7px;
-  font: 500 10.5px var(--font-text);
-  cursor: pointer;
-}
-.cs-apikey-cal-tab.is-active { background: rgb(var(--ink) / 0.1); color: var(--text-primary); border-color: rgb(var(--ink) / 0.2); }
-.cs-apikey-cal-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.cs-apikey-cal-preview { font: 450 11px/1.3 var(--font-text); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.cs-apikey-cal-preview.is-ready { color: var(--text-primary); }
-.cs-apikey-cal-field {
+.cs-apikeys-ghost {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 7px;
-  border: 1px solid rgb(var(--ink) / 0.14);
-  background: rgb(0 0 0 / calc(0.16 * var(--well-k)));
-  color: var(--text-tertiary);
-}
-body.vscode-light .cs-apikey-cal-field { background: rgb(255 255 255 / 0.85); border-color: rgba(15, 23, 42, 0.14); }
-.cs-apikey-cal-field input {
-  width: 52px;
+  gap: 6px;
+  padding: 3px 2px;
   border: 0;
   background: transparent;
-  color: var(--text-primary);
-  font: 500 11.5px var(--font-text);
-  font-variant-numeric: tabular-nums;
-  outline: none;
+  color: var(--text-secondary);
+  font: 500 11.5px/1.3 var(--font-text);
+  cursor: pointer;
+  transition: color 0.14s var(--eo-ease);
 }
-.cs-apikey-cal-field.is-short input { width: 34px; }
-.cs-apikey-cal-eq { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.cs-apikeys-gcap { flex-wrap: wrap; gap: 6px 10px; }
-.cs-apikeys-gcap .cs-apikeys-auto-label { flex: 1 1 140px; }
-.cs-apikeys-gcap-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cs-apikey .cs-icon-btn.is-danger[data-armed='1'] {
-  background: rgba(255, 69, 58, 0.18);
-  border-color: rgba(255, 138, 128, 0.42);
-  color: var(--fg-red-soft);
-}
-.cs-apikeys-controls {
+.cs-apikeys-ghost:hover { color: var(--text-primary); }
+.cs-apikeys-ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.cs-apikeys-disclosure-meta { color: var(--text-tertiary); font-weight: 450; font-variant-numeric: tabular-nums; }
+.cs-apikeys-chev { width: 12px; height: 12px; color: var(--text-tertiary); transition: transform 0.16s var(--eo-ease); }
+.cs-apikeys-disclosure.is-open .cs-apikeys-chev { transform: rotate(180deg); }
+
+/* On-demand drawers (Add key & Fallback/routing) */
+.cs-apikeys-drawer {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 11px 13px;
+  padding: 11px 14px;
   border-top: 1px solid rgb(var(--ink) / 0.06);
 }
+.cs-apikeys-advanced { background: rgb(var(--ink) / 0.018); gap: 0; padding: 0; }
+.cs-apikeys-advanced > .cs-apikeys-limits,
+.cs-apikeys-advanced > .cs-apikeys-auto {
+  padding: 9px 14px;
+  border-top: 1px solid rgb(var(--ink) / 0.05);
+}
+.cs-apikeys-advanced > :first-child { border-top: 0; }
 .cs-apikeys-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .cs-apikeys-input,
 .cs-apikeys-select,
 .cs-apikeys-usd {
   box-sizing: border-box;
-  height: 30px;
-  border: 1px solid rgb(var(--ink) / 0.14);
+  height: 29px;
+  border: 1px solid rgb(var(--ink) / 0.13);
   border-radius: 8px;
-  background-color: rgb(0 0 0 / calc(0.18 * var(--well-k)));
+  background-color: rgb(0 0 0 / calc(0.16 * var(--well-k)));
   color: var(--text-primary);
   font: 500 12px var(--font-text);
   transition: border-color 0.15s var(--eo-ease), background-color 0.15s var(--eo-ease), box-shadow 0.15s var(--eo-ease);
@@ -2224,10 +2222,10 @@ body.vscode-light .cs-apikey-cal-field { background: rgb(255 255 255 / 0.85); bo
 body.vscode-light .cs-apikeys-input,
 body.vscode-light .cs-apikeys-select,
 body.vscode-light .cs-apikeys-usd {
-  background-color: rgb(255 255 255 / 0.85);
-  border-color: rgba(15, 23, 42, 0.14);
+  background-color: rgb(255 255 255 / 0.9);
+  border-color: rgba(15, 23, 42, 0.13);
 }
-.cs-apikeys-input { flex: 1 1 130px; min-width: 110px; padding: 0 10px; }
+.cs-apikeys-input { flex: 1 1 130px; min-width: 110px; padding: 0 9px; }
 .cs-apikeys-input::placeholder { color: var(--text-tertiary); font-weight: 400; }
 .cs-apikeys-input:hover,
 .cs-apikeys-select:hover:not(:disabled),
@@ -2255,7 +2253,7 @@ body.vscode-light .cs-apikeys-select {
 }
 .cs-apikeys-select:focus { outline: none; }
 .cs-apikeys-acct { flex: 0 1 108px; min-width: 84px; max-width: 132px; }
-.cs-apikeys-add .cs-btn.is-small { height: 30px; padding: 0 13px; border-radius: 8px; }
+.cs-apikeys-add .cs-btn.is-small { height: 29px; padding: 0 12px; border-radius: 8px; }
 .cs-apikeys-limits {
   display: flex;
   align-items: center;
@@ -2265,7 +2263,9 @@ body.vscode-light .cs-apikeys-select {
   font: 400 11.5px var(--font-text);
   color: var(--text-secondary);
 }
-.cs-apikeys-limits-label { font-weight: 500; color: var(--text-secondary); }
+.cs-apikeys-limits-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 160px; }
+.cs-apikeys-limits-label { font-weight: 500; color: var(--text-primary); }
+.cs-apikeys-limits-sub { font: 400 10.5px/1.3 var(--font-text); color: var(--text-tertiary); }
 .cs-apikeys-limits-group { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; max-width: 100%; }
 .cs-apikeys-usd {
   display: inline-flex;
@@ -2296,22 +2296,12 @@ body.vscode-light .cs-apikeys-select {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 13px;
-  border-top: 1px solid rgb(var(--ink) / 0.06);
   font: 400 11.5px/1.35 var(--font-text);
   color: var(--text-secondary);
 }
 .cs-apikeys-auto-label { flex: 1; min-width: 0; cursor: pointer; }
 .cs-apikeys-auto.is-disabled { opacity: 0.5; }
 .cs-apikeys-auto.is-disabled .cs-apikeys-auto-label { cursor: default; }
-.cs-apikeys-note {
-  margin: 0;
-  padding: 9px 13px;
-  border-top: 1px solid rgb(var(--ink) / 0.05);
-  background: rgb(var(--ink) / 0.015);
-  font: 400 11px/1.45 var(--font-text);
-  color: var(--text-tertiary);
-}
 .cs-pill-credit { margin-left: 6px; padding-left: 6px; border-left: 1px solid rgb(var(--ink) / 0.14); font: 600 10.5px var(--font-text); font-variant-numeric: tabular-nums; color: var(--fg-mint); }
 .cs-pill-credit.is-warn { color: var(--fg-amber); }
 .cs-pill-credit.is-capped { color: var(--fg-red-soft); }
@@ -2319,17 +2309,17 @@ body.vscode-light .cs-apikeys-select {
 .cs-pill-pool-credit.is-capped { color: var(--fg-red-soft); }
 @media (max-width: 480px) {
   .cs-apikeys { margin-left: 14px; }
-  .cs-apikeys-list { display: flex; flex-direction: column; gap: 4px; }
-  .cs-apikey { grid-column: auto; grid-template-columns: minmax(42px, 1fr) auto minmax(0, auto) 28px; row-gap: 5px; column-gap: 8px; }
+  .cs-apikeys-list { display: flex; flex-direction: column; gap: 3px; }
+  .cs-apikey { grid-column: auto; grid-template-columns: auto auto minmax(0, 1fr) 24px; row-gap: 4px; column-gap: 8px; }
   .cs-apikey-bar { grid-row: 2; grid-column: 1 / -1; }
-  .cs-apikey-spent { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cs-apikey-spent { justify-self: end; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .cs-apikeys-add .cs-apikeys-input { flex: 1 1 100%; }
   .cs-apikeys-add .cs-apikeys-acct { flex: 1 1 120px; max-width: none; }
   .cs-apikeys-limits-group { width: 100%; }
   .cs-apikeys-period, .cs-apikeys-priority-select { flex: 1; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cs-apikey, .cs-apikey-bar i, .cs-apikeys-input, .cs-apikeys-select, .cs-apikeys-usd, .cs-apikeys-refresh, .cs-apikeys-checked { transition: none; }
+  .cs-apikey, .cs-apikey-bar i, .cs-apikeys-input, .cs-apikeys-select, .cs-apikeys-usd, .cs-apikeys-refresh, .cs-apikeys-checked, .cs-apikeys-chev { transition: none; }
   .cs-apikeys-refresh.is-spinning svg { animation: none; }
 }
 
