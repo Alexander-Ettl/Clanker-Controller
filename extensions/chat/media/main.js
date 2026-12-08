@@ -7999,22 +7999,33 @@
     const changed = busy !== next;
     busy = next;
     document.body.classList.toggle('is-turn-busy', next);
-    if (!next) railWorking = null;
+    if (!next) {
+      railWorking = null;
+      turnLastDeltaAt = 0;
+      turnLastToolEndAt = 0;
+      turnHadTools = false;
+    }
     renderComposerState(); syncPending(); renderProjectList();
     if (changed) renderTurnQueue();
   }
+
+  let statusWordingMode = window.STATUS_WORDING === 'plain' ? 'plain' : 'expressive';
+  let turnLastDeltaAt = 0;
+  let turnLastToolEndAt = 0;
+  let turnHadTools = false;
+  let pendingSwapTimer = 0;
 
   // One status follows the active turn, including work hidden inside folded steps.
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.setAttribute('role', 'status');
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail" role="status"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
   }
   const pendingEl = createPendingIndicator();
   const pendingToolIcon = pendingEl.querySelector('.pending-tool-icon');
   const pendingLabel = pendingEl.querySelector('.pending-label');
+  const pendingLive = pendingEl.querySelector('.pending-live');
   const pendingDetail = pendingEl.querySelector('.pending-detail');
   const pendingTime = pendingEl.querySelector('.pending-time');
   const pendingTotalTime = pendingEl.querySelector('.pending-total-time');
@@ -8067,9 +8078,55 @@
       if (pendingEl.dataset.stage !== undefined) delete pendingEl.dataset.stage;
       if (pendingEl.title) pendingEl.title = '';
     }
-    const label = preparing ? 'Getting ready' : wait ? 'Timer'
-      : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : 'Thinking';
-    if (pendingLabel.textContent !== label) pendingLabel.textContent = label;
+    let ms = preparing ? Math.max(0, now - preparing.since) : turnStartedAt ? now - turnStartedAt : 0;
+    let totalClock = '';
+    if (wait) {
+      ms = now - Number(wait.dataset.waitStart);
+      const total = Number(wait.dataset.waitSecs) * 1000;
+      if (total > ms) ms = total - ms;
+    } else if (tool) {
+      ms = Math.max(0, now - Number(activeTool.dataset.startedAt));
+      const totalMs = Math.max(turnStartedAt ? now - turnStartedAt : 0, ms);
+      if (totalMs >= 1000) totalClock = `${formatDuration(totalMs)} total`;
+    }
+    const streamState = liveThought
+      ? 'reasoning'
+      : (turnLastDeltaAt && now - turnLastDeltaAt < 3500)
+        ? 'writing'
+        : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
+          ? 'reading_results'
+          : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
+            ? 'planning'
+            : 'idle';
+    const toolDisplay = tool ? toolDisplayName(tool.name, kind) : '';
+    const narrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 260;
+    const picked = window.ClankerStatusWords?.pickStatusWord({
+      mode: statusWordingMode,
+      narrow,
+      preparing: Boolean(preparing),
+      wait: Boolean(wait),
+      toolKind: kind,
+      toolDisplay,
+      state: streamState,
+      elapsedMs: ms,
+      seed: `${currentChatId || ''}:${turnStartedAt || 0}`,
+    }) || {
+      label: preparing ? 'Getting ready' : wait ? 'Timer'
+        : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool · ${toolDisplay}` : 'Thinking',
+      announced: preparing ? 'Getting ready' : wait ? 'Timer'
+        : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
+    };
+    if (pendingLabel.textContent !== picked.label) {
+      pendingLabel.textContent = picked.label;
+      if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
+        pendingLabel.classList.remove('is-swapping');
+        void pendingLabel.offsetWidth;
+        pendingLabel.classList.add('is-swapping');
+        clearTimeout(pendingSwapTimer);
+        pendingSwapTimer = setTimeout(() => pendingLabel.classList.remove('is-swapping'), 200);
+      }
+    }
+    if (pendingLive && pendingLive.textContent !== picked.announced) pendingLive.textContent = picked.announced;
     const pct = preparing && preparing.progress !== null ? Math.round(preparing.progress * 100) : null;
     const detail = preparing ? [preparing.label, pct !== null ? `${pct}%` : ''].filter(Boolean).join(' ')
       : tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
@@ -8091,17 +8148,6 @@
       }
     } else if (pendingProgress.hasAttribute('aria-valuenow')) {
       pendingProgress.removeAttribute('aria-valuenow');
-    }
-    let ms = preparing ? Math.max(0, now - preparing.since) : turnStartedAt ? now - turnStartedAt : 0;
-    let totalClock = '';
-    if (wait) {
-      ms = now - Number(wait.dataset.waitStart);
-      const total = Number(wait.dataset.waitSecs) * 1000;
-      if (total > ms) ms = total - ms;
-    } else if (tool) {
-      ms = Math.max(0, now - Number(activeTool.dataset.startedAt));
-      const totalMs = Math.max(turnStartedAt ? now - turnStartedAt : 0, ms);
-      if (totalMs >= 1000) totalClock = `${formatDuration(totalMs)} total`;
     }
     if (liveThought) { const t = now - liveThought.startedAt >= 1000 ? formatDuration(now - liveThought.startedAt) : ''; if (liveThought.time.textContent !== t) liveThought.time.textContent = t; }
     const clock = (preparing || activeTool || turnStartedAt) && ms >= 1000 ? formatDuration(ms) : '';
@@ -15743,6 +15789,9 @@
       currentTurnEl = turn;
       turnAnchor = group;
       turnStartedAt = Date.now();
+      turnLastDeltaAt = 0;
+      turnLastToolEndAt = 0;
+      turnHadTools = false;
       currentAssistantBubble = null;
       scrollTranscriptToEnd();
       return;
@@ -15761,6 +15810,9 @@
     currentTurnEl = turn;
     turnAnchor = group;
     turnStartedAt = Date.now();
+    turnLastDeltaAt = 0;
+    turnLastToolEndAt = 0;
+    turnHadTools = false;
     currentAssistantBubble = null;
     if (restoringHistory) scrollTranscriptToEnd(true); else glideTranscriptToEnd();
   }
@@ -22151,11 +22203,13 @@
           break;
         }
         foldThought({ immediate: true });
+        if (message.text) turnLastDeltaAt = Date.now();
         appendAssistantDelta(message.text, message.model || turnRoutedAgent, turnModelLabel, turnRoleName);
         break;
       }
       case 'tool_start': {
         if (isCompacting) break;
+        turnHadTools = true;
         const isTodo = toolKind(message.name) === 'todo';
         const existing = message.update && message.toolId ? toolCards.get(message.toolId) : null;
         if (existing) {
@@ -22208,6 +22262,8 @@
       }
       case 'tool_end': {
         if (isCompacting) break;
+        turnHadTools = true;
+        turnLastToolEndAt = Date.now();
         const card = message.toolId ? toolCards.get(message.toolId) : openToolCard;
         finishToolCard(card, message);
         const genKey = (message.toolId && liveImageGens.has(`tool:${message.toolId}`) && `tool:${message.toolId}`)
@@ -22544,6 +22600,10 @@
       case 'hotkeyProbeEnded': chatSettings.hotkeyProbeEnded?.(message); break;
       case 'toolPrefs': TOOL_PREFS.openFailed = message.openFailed === true; break;
       case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
+      case 'statusWording':
+        statusWordingMode = message.mode === 'plain' ? 'plain' : 'expressive';
+        if (pendingEl.isConnected) renderPendingClock();
+        break;
       case 'mediaVolume': applyMediaVolume(message.volume, { persist: false }); break;
       case 'resets': chatSettings.resets(message); break;
       case 'micDevices': chatSettings.micDevices(message.devices, message.automatic); break;

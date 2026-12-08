@@ -602,6 +602,7 @@ function setMediaVolumeEverywhere(hosts, volume) {
   void vscode.workspace.getConfiguration('aiChatPanel').update('mediaVolume', next, vscode.ConfigurationTarget.Global);
 }
 const reducedEffects = () => vscode.workspace.getConfiguration('aiChatPanel').get('reducedEffects', false) === true;
+const statusWording = () => vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'expressive') === 'plain' ? 'plain' : 'expressive';
 const chatFoldersEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('chatFolders', true) !== false;
 const fileManagerLabel = (platform = process.platform, env = process.env) => {
   if (platform === 'win32') return 'Reveal in Explorer';
@@ -7736,6 +7737,7 @@ class ChatWindowHost {
     const attachmentMarkupUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-markup.js'));
     const inlineMediaUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'inline-media.js'));
     const mascotUri =webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-mascot.js'));
+    const statusWordsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'status-words.js'));
     const iconsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'agent-icons.js'));
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'style.css'));
     const settingsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'settings.css'));
@@ -7852,7 +7854,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')};</script>
+  <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())};</script>
   <script defer nonce="${nonce}" src="${uiEffectsUri}"></script>
   <script defer nonce="${nonce}" src="${liquidGlassUri}"></script>
   <script defer nonce="${nonce}" src="${copyTargetsUri}"></script>
@@ -7875,6 +7877,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${dropZoneUri}"></script>
   <script defer nonce="${nonce}" src="${bubbleUri}"></script>
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
+  <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentPreviewUri}"></script>
   <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576};</script>
   <script defer nonce="${nonce}" src="${cadParsersUri}"></script>
@@ -10126,6 +10129,7 @@ class LauncherViewProvider {
       case 'setResetNotifications': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('resetNotifications', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCompletionSound': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('completionSound', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setReducedEffects': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('reducedEffects', message.enabled, vscode.ConfigurationTarget.Global); break;
+      case 'setStatusWording': if (message.mode === 'expressive' || message.mode === 'plain') void vscode.workspace.getConfiguration('aiChatPanel').update('statusWording', message.mode, vscode.ConfigurationTarget.Global); break;
       case 'setOpenFailedToolCards': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('openFailedToolCards', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setSuggestActiveFile': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('suggestActiveFile', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setDetailLevel': {
@@ -10391,6 +10395,7 @@ class LauncherViewProvider {
       suggestActiveFile: suggestActiveFileEnabled(),
       systemPrompt: systemPromptConfig(),
       detailLevel: detailLevel(),
+      statusWording: statusWording(),
       flagUnrenderedEvents: flagUnrenderedEventsEnabled(),
       rail: railLimits(),
       sessionWarmup: this.deps.getSessionWarmup?.(),
@@ -12297,6 +12302,11 @@ function activate(context) {
       if (event.affectsConfiguration('aiChatPanel.reducedEffects')) {
         const enabled = reducedEffects();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'reducedEffects', enabled });
+      }
+      if (event.affectsConfiguration('aiChatPanel.statusWording')) {
+        const mode = statusWording();
+        for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'statusWording', mode });
+        void launcher?.sendFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.openFailedToolCards')) for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'toolPrefs', openFailed: openFailedToolCards() });
       if (event.affectsConfiguration('aiChatPanel.suggestActiveFile')) {

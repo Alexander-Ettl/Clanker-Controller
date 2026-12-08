@@ -930,6 +930,7 @@ body.vscode-light .cs-providers {
   border: 1px solid var(--eo-border);
 }
 .format-pill,
+.status-wording-pill,
 .names-pill,
 .chat-icon-pill,
 .cad-up-pill,
@@ -949,6 +950,7 @@ body.vscode-light .cs-providers {
 .chat-names-picker > .names-pill,
 .chat-icon-picker > .chat-icon-pill { padding-inline: 8px; white-space: nowrap; }
 .format-pill:hover,
+.status-wording-pill:hover,
 .names-pill:hover,
 .chat-icon-pill:hover,
 .cad-up-pill:hover,
@@ -957,6 +959,7 @@ body.vscode-light .cs-providers {
 .provider-pill:hover,
 .permission-pill:hover { color: var(--text-primary); }
 .format-pill.active,
+.status-wording-pill.active,
 .names-pill.active,
 .chat-icon-pill.active,
 .cad-up-pill.active,

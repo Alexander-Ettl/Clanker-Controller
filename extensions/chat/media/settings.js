@@ -495,6 +495,13 @@
             <div class="cs-info"><span class="cs-title">Reduce visual effects</span><span class="cs-desc">Use solid surfaces and less motion in all chats. Helps on slower graphics hardware.</span></div>
             <button type="button" class="cs-switch" data-role="reducedEffects" role="switch" aria-label="Reduce visual effects" aria-checked="false"></button>
           </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Running status wording</span><span class="cs-desc">Show truthful live turn states and calm workshop phrases while an agent thinks, or keep plain “Thinking”.</span></div>
+            <div class="status-wording-picker pill-track" data-role="statusWordingPills" role="radiogroup" aria-label="Running status wording">
+              <button type="button" class="status-wording-pill active" data-status-wording="expressive" role="radio" aria-checked="true">Expressive</button>
+              <button type="button" class="status-wording-pill" data-status-wording="plain" role="radio" aria-checked="false">Plain</button>
+            </div>
+          </div>
           <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Content detail level</span><span class="cs-desc" data-role="detailLevelDesc">Level 3 (Balanced) — answers, media, thoughts, and the current tool steps. Also draggable live on the right sidebar.</span></div>
             <div class="time-format-picker pill-track" data-role="detailLevelPills" role="radiogroup" aria-label="Content detail level">
@@ -2039,6 +2046,7 @@
     const TAB_ALIASES = { general: 'accounts', loops: 'safety', compliance: 'safety' };
     const pingLabel = $('pingClis').querySelector('span');
     const formatPills = body.querySelectorAll('.format-pill');
+    const statusWordingPills = body.querySelectorAll('.status-wording-pill');
     const ringPills = body.querySelectorAll('.ring-source-pill');
     const namesPills = body.querySelectorAll('.names-pill');
     const cadUpPills = body.querySelectorAll('.cad-up-pill');
@@ -3909,6 +3917,12 @@
       renderLoops(services.compliance);
       const currentFormat = services.timeFormat || '24h';
       for (const pill of formatPills) pill.classList.toggle('active', pill.dataset.format === currentFormat);
+      const currentStatusWording = services.statusWording === 'plain' ? 'plain' : 'expressive';
+      for (const pill of statusWordingPills) {
+        const selected = pill.dataset.statusWording === currentStatusWording;
+        pill.classList.toggle('active', selected);
+        pill.setAttribute('aria-checked', String(selected));
+      }
       for (const pill of namesPills) {
         const selected = pill.dataset.names === (services.chatNames || 'groq');
         pill.classList.toggle('active', selected);
@@ -3948,6 +3962,20 @@
     effectsSwitch.addEventListener('click', () => {
       vscode.postMessage({ type: 'setReducedEffects', enabled: !(window.ClankerEffects?.enabled() ?? false) });
     });
+    const initialWording = window.STATUS_WORDING === 'plain' ? 'plain' : 'expressive';
+    for (const pill of statusWordingPills) {
+      const selected = pill.dataset.statusWording === initialWording;
+      pill.classList.toggle('active', selected);
+      pill.setAttribute('aria-checked', String(selected));
+      pill.addEventListener('click', () => {
+        for (const p of statusWordingPills) {
+          const isMe = p === pill;
+          p.classList.toggle('active', isMe);
+          p.setAttribute('aria-checked', String(isMe));
+        }
+        vscode.postMessage({ type: 'setStatusWording', mode: pill.dataset.statusWording });
+      });
+    }
     for (const pill of formatPills) {
       pill.addEventListener('click', () => {
         for (const p of formatPills) p.classList.remove('active');

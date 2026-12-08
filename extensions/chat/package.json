@@ -444,6 +444,13 @@
                     "scope": "application",
                     "markdownDescription": "Use solid surfaces and less motion in every Clanker chat. The Thinking ring still rotates while an agent works, subject to your system’s reduced-motion preference. Applies immediately."
                 },
+                "aiChatPanel.statusWording": {
+                    "type": "string",
+                    "enum": ["expressive", "plain"],
+                    "default": "expressive",
+                    "scope": "application",
+                    "markdownDescription": "Wording shown in the status pill while an agent works. **Expressive** (default) shows truthful live turn states (`Reasoning`, `Writing reply`, `Reading results`) and calm workshop phrases while waiting. **Plain** keeps literal `Thinking`. Real tool and command labels always take priority. Applies immediately."
+                },
                 "aiChatPanel.glassRendering": {
                     "type": "string",
                     "enum": ["auto", "lightweight", "refractive"],
