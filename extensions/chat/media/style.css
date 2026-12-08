@@ -7817,6 +7817,77 @@ body.vscode-light .chat-image-card.is-generating[data-agent='codex'] {
   box-sizing: border-box;
   transition: border-color 0.16s var(--eo-ease), background-color 0.16s var(--eo-ease);
 }
+.reply-quote-chip.has-quote-jump,
+.reply-quote-chip.is-previewable {
+  cursor: pointer;
+}
+.reply-quote-chip.is-expanded {
+  flex: 1 1 100%;
+  max-width: 100%;
+  align-items: flex-start;
+  padding: 7px 7px 7px 6px;
+}
+.reply-quote-chip.is-expanded .reply-quote-text {
+  display: none;
+}
+.reply-quote-full {
+  display: none;
+  margin-top: 3px;
+  max-height: 220px;
+  overflow-y: auto;
+  font: 400 12px/1.42 var(--font-text);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.reply-quote-full > :first-child { margin-top: 0; }
+.reply-quote-full > :last-child { margin-bottom: 0; }
+.reply-quote-chip.is-expanded .reply-quote-full {
+  display: block;
+}
+.reply-quote-jump {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.reply-quote-jump:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.reply-quote-jump:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.reply-quote-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.reply-quote-expand {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), transform 0.16s var(--eo-ease);
+}
+.reply-quote-expand:hover { background: rgb(var(--ink) / 0.1); color: var(--text-primary); }
+.reply-quote-expand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reply-quote-expand svg { width: 12px; height: 12px; transition: transform 0.16s var(--eo-ease); }
+.reply-quote-chip.is-expanded .reply-quote-expand svg { transform: rotate(180deg); }
 body.vscode-light .reply-quote-chip {
   --reply-pip-ring: #f8f9fb;
   background: color-mix(in srgb, var(--quote-tint) 6.5%, rgb(255 255 255 / 0.8));
@@ -8000,6 +8071,7 @@ body.vscode-light .msg-user blockquote {
 .quote-media-thumb {
   position: relative;
   flex: none;
+  box-sizing: border-box;
   width: 40px;
   height: 40px;
   display: grid;
@@ -8023,16 +8095,22 @@ body.vscode-light .msg-user blockquote {
 }
 .quote-media-fallback svg { width: 17px; height: 17px; }
 .quote-media-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: inherit;
+  border-radius: calc(var(--bubble-radius) - var(--bubble-pad-y) - 6px);
   display: block;
+}
+.quote-media-thumb.is-compact .quote-media-img {
+  border-radius: 8px;
 }
 .quote-reply-pip {
   position: absolute;
   right: -4px;
   bottom: -4px;
+  z-index: 1;
   width: 17px;
   height: 17px;
   display: grid;

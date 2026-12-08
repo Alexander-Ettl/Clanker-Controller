@@ -2298,7 +2298,7 @@
       const more = event.target.closest?.('.chat-image-more');
       if (more) { expandChatImageOverflow(more); return; }
       const badge = event.target.closest?.('.file-badge');
-      if (badge && !badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || window.inlineMedia?.kindForExt(badge.dataset.ext) === 'office')) {
+      if (badge && !badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(window.inlineMedia?.kindForExt(badge.dataset.ext)))) {
         openChatAttachmentGallery(badge);
       } else if (badge) {
         const fallbackPaths = parseFallbackPaths(badge.dataset.fallbackPaths);
@@ -2604,6 +2604,12 @@
       const rawPath = quote.path || quote.text.replace(/^(?:Image|Video|File):\s*/i, '').trim();
       const ref = parseQuoteFileRef(rawPath);
       const displayName = quote.source || ref.label || baseName(ref.file) || meta.label;
+      if (ref.file) {
+        chip.dataset.path = ref.file;
+        chip.dataset.ext = ref.ext || '';
+        chip.dataset.label = displayName;
+        chip.dataset.mediaKind = quote.kind;
+      }
       const thumb = document.createElement('span');
       thumb.className = 'quote-media-thumb is-compact';
       thumb.setAttribute('aria-hidden', 'true');
@@ -2612,8 +2618,16 @@
       nameEl.className = 'reply-quote-name';
       nameEl.textContent = displayName;
       nameEl.title = ref.file || displayName;
-      const subEl = document.createElement('span');
-      subEl.className = 'reply-quote-text';
+      const canJump = canJumpToQuote(quote);
+      const subEl = document.createElement(canJump ? 'button' : 'span');
+      if (canJump) {
+        subEl.type = 'button';
+        subEl.className = 'reply-quote-text reply-quote-jump';
+        subEl.title = 'Jump to original reply';
+        subEl.setAttribute('aria-label', `Jump to quoted message for ${displayName}`);
+      } else {
+        subEl.className = 'reply-quote-text';
+      }
       subEl.textContent = `Reply · ${meta.label}`;
       body.append(nameEl, subEl);
       if (withThumbnail && quote.kind === 'image' && ref.file) hydrateQuoteThumbnail(thumb, ref.file, subEl, meta.label);
@@ -2697,14 +2711,94 @@
   function renderReplyQuotes({ syncEdit = true } = {}) {
     replyStrip.replaceChildren(...replyQuotes.map((quote) => {
       const chip = replyQuoteChip(quote);
-      if (quote.kind === 'diff-review' && quote.reviewMeta) {
+      const isMedia = chip.classList.contains('is-media');
+      const filePath = chip.dataset.path || '';
+      const canJump = canJumpToQuote(quote);
+      if (isMedia && filePath) {
+        chip.classList.add('is-previewable');
+        chip.title = 'Click to preview attachment';
         chip.addEventListener('click', (event) => {
-          if (event.target.closest('.reply-quote-dismiss')) return;
+          if (event.target.closest('.reply-quote-dismiss, .reply-quote-jump')) return;
+          if (event.detail && window.getSelection?.()?.toString()) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openChatAttachmentGallery(chip);
+        });
+        const jumpBtn = chip.querySelector('.reply-quote-jump');
+        if (jumpBtn) {
+          jumpBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void jumpToReplyQuote(quote, { ownerIndex: Infinity, filePath, anchorEl: chip });
+          });
+        }
+      } else if (quote.kind === 'diff-review' && quote.reviewMeta) {
+        chip.addEventListener('click', (event) => {
+          if (event.target.closest('.reply-quote-dismiss, .reply-quote-expand, a, button, .chat-image-stage, .file-badge')) return;
           const hk = quote.reviewMeta.hunkKey;
           const targetCard = hk ? transcriptEl.querySelector(`.turn-hunk-card[data-hunk-key="${CSS.escape(hk)}"]`) : null;
           if (targetCard) targetCard.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
         });
+      } else if (canJump) {
+        chip.classList.add('has-quote-jump');
+        chip.title = 'Click to jump to original reply';
+        if ((quote.kind === 'audio' || quote.kind === 'cad') && quote.path) {
+          const ref = parseQuoteFileRef(quote.path);
+          if (ref.file) {
+            chip.dataset.path = ref.file;
+            chip.dataset.ext = ref.ext || '';
+            chip.dataset.label = quote.source || ref.label || baseName(ref.file);
+            const iconEl = chip.querySelector('.reply-quote-icon');
+            if (iconEl) {
+              iconEl.title = 'Click to preview attachment';
+              iconEl.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openChatAttachmentGallery(chip);
+              });
+            }
+          }
+        }
+        chip.addEventListener('click', (event) => {
+          if (event.target.closest('.reply-quote-dismiss, .reply-quote-expand, a, button, [role="button"], .chat-image-stage, .chat-image-card, .chat-media-card, .file-badge')) return;
+          if (event.detail && window.getSelection?.()?.toString()) return;
+          void jumpToReplyQuote(quote, { ownerIndex: Infinity, filePath: quote.path || '', anchorEl: chip });
+        });
       }
+
+      const actions = document.createElement('span');
+      actions.className = 'reply-quote-actions';
+      if (!isMedia && quote.text && (quote.text.length > 36 || quote.text.includes('\n'))) {
+        const bodyEl = chip.querySelector('.reply-quote-body');
+        const fullEl = document.createElement('div');
+        fullEl.className = 'reply-quote-full';
+        let built = false;
+        const ensureFull = () => {
+          if (built) return;
+          built = true;
+          fullEl.append(buildMessageBody(quote.text));
+        };
+        if (bodyEl) bodyEl.append(fullEl);
+        const expand = document.createElement('button');
+        expand.type = 'button';
+        expand.className = 'reply-quote-expand';
+        const syncExpand = (expanded) => {
+          chip.classList.toggle('is-expanded', expanded);
+          expand.setAttribute('aria-expanded', String(expanded));
+          expand.setAttribute('aria-label', expanded ? 'Collapse reply' : 'Enlarge reply');
+          expand.title = expanded ? 'Collapse reply' : 'Enlarge reply';
+          if (expanded) ensureFull();
+        };
+        expand.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+        syncExpand(Boolean(quote.expanded));
+        expand.addEventListener('click', (event) => {
+          event.stopPropagation();
+          quote.expanded = !quote.expanded;
+          syncExpand(quote.expanded);
+        });
+        actions.append(expand);
+      }
+
       const dismiss = document.createElement('button');
       dismiss.type = 'button';
       dismiss.className = 'reply-quote-dismiss';
@@ -2716,7 +2810,8 @@
         replyQuotes = replyQuotes.filter((item) => item.id !== quote.id);
         renderReplyQuotes();
       });
-      chip.append(dismiss);
+      actions.append(dismiss);
+      chip.append(actions);
       return chip;
     }));
     syncDiffReviewMarkers();
@@ -2726,6 +2821,38 @@
     }
     renderComposerState?.();
   }
+  replyStrip.addEventListener('click', (event) => {
+    const popout = event.target.closest?.('.chat-image-popout');
+    if (popout) {
+      event.stopPropagation();
+      const card = popout.closest('.chat-image-card');
+      if (card) vscode.postMessage({ type: 'openFile', path: card._preview?.path || card.dataset.path });
+      return;
+    }
+    const stage = event.target.closest?.('.chat-image-stage');
+    if (stage) {
+      event.stopPropagation();
+      const card = stage.closest('.chat-image-card');
+      if (card && !card.classList.contains('is-generating')) openChatAttachmentGallery(card);
+      return;
+    }
+    const badge = event.target.closest?.('.file-badge');
+    if (badge) {
+      event.stopPropagation();
+      if (!badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(window.inlineMedia?.kindForExt(badge.dataset.ext)))) {
+        openChatAttachmentGallery(badge);
+      } else {
+        const fallbackPaths = parseFallbackPaths(badge.dataset.fallbackPaths);
+        vscode.postMessage({ type: 'openFile', path: badge.dataset.path, ...(fallbackPaths.length ? { fallbackPaths } : {}), line: Number(badge.dataset.line) || null });
+      }
+      return;
+    }
+    const link = event.target.closest?.('a[data-external-url]');
+    if (link) {
+      event.stopPropagation();
+      vscode.postMessage({ type: 'openUrl', url: link.dataset.externalUrl });
+    }
+  });
   function formatQuotedPrompt(quotes, replyText) {
     if (!quotes?.length) return replyText;
     const blocks = quotes.map((q) => {
@@ -15546,8 +15673,84 @@
 
   let pendingQuoteSearch = null;
   let quoteJumpId = 0;
+  function canJumpToQuote(quote) {
+    if (!quote) return false;
+    if (quote.address) return true;
+    const src = String(quote.source || '');
+    if (!src) return false;
+    return !/^(?:Dropped selection$|Terminal(?: ·|$)|Git diff ·)|(?:^L|:)\d+(?:–\d+)?$/.test(src);
+  }
+  async function jumpToReplyQuote(quote, { ownerIndex = Infinity, filePath = '', anchorEl = null } = {}) {
+    if (!canJumpToQuote(quote)) return;
+    const ticket = ++quoteJumpId;
+    const owner = Number.isFinite(ownerIndex) ? ownerIndex : Infinity;
+    const findTurn = index => transcriptEl.querySelector(`.msg-group-user[data-user-index="${index}"]`)?.closest('.turn');
+    const bubbles = turn => [...turn.querySelectorAll('.msg-user, .msg-assistant')];
+    const normalize = value => (value || '').replace(/\s+/g, ' ').trim();
+    const excerpt = normalize(filePath || quote.text);
+    const legacyMatch = turn => bubbles(turn).reverse().find(el => {
+      if (filePath) {
+        const raw = el.matches('.msg-user') ? extractLeadingQuotes(el.dataset.raw, { attachmentsOnly: true }).body : el.dataset.raw;
+        return normalize(raw).includes(excerpt)
+          || [...el.querySelectorAll('.attachment-chip')].some(item => item._attachment?.path === filePath)
+          || [...el.querySelectorAll('[data-path]')].some(item => item.dataset.path === filePath && !item.closest('.msg-quotes > .quote-card'));
+      }
+      if (el.matches('.msg-user') !== (quote.source === 'You')) return false;
+      const source = turn.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent.trim().split(/\s*[·•]\s*/)[0];
+      if (el.matches('.msg-assistant') && source && source !== quote.source && quote.source !== 'AI') return false;
+      return [el.dataset.raw, el.querySelector('.msg-body, .msg-user-text')?.innerText].some(value => normalize(value).includes(excerpt));
+    });
+    let target;
+    if (quote.address) {
+      const [index, part] = quote.address.split('-').map(Number);
+      if (index < owner) {
+        if (!findTurn(index)) await loadHistoryFrom(index);
+        const turn = findTurn(index);
+        if (turn) target = bubbles(turn)[part];
+      }
+    } else {
+      const older = [...transcriptEl.querySelectorAll('.msg-group-user')].reverse()
+        .filter(group => Number(group.dataset.userIndex) < owner);
+      for (const group of older) {
+        target = legacyMatch(group.closest('.turn'));
+        if (target) break;
+      }
+      if (!target && (historyStart || transcriptEl.querySelector('.history-gap'))) {
+        const requestId = `reply-${ticket}`;
+        const turns = await new Promise(resolve => {
+          pendingQuoteSearch?.finish([]);
+          const finish = rows => { clearTimeout(timer); pendingQuoteSearch = null; resolve(rows); };
+          const timer = setTimeout(() => finish([]), 8000);
+          pendingQuoteSearch = { requestId, finish };
+          vscode.postMessage({ type: 'findInChat', chatId: currentChatId, requestId, query: excerpt.slice(0, 500), repliesOnly: !filePath && quote.source !== 'You' });
+        });
+        for (const [index] of turns.slice().reverse()) {
+          if ((anchorEl && !anchorEl.isConnected) || ticket !== quoteJumpId) return;
+          if (index >= owner) continue;
+          if (!findTurn(index)) await loadHistoryFrom(index);
+          const turn = findTurn(index);
+          if (turn && (target = legacyMatch(turn))) break;
+        }
+      }
+    }
+    if ((anchorEl && !anchorEl.isConnected) || ticket !== quoteJumpId) return;
+    if (!target) return showToast('Original message could not be found.');
+    stickToEnd = false;
+    for (let parent = target.parentElement; parent && parent !== transcriptEl; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    const place = () => target.scrollIntoView({
+      block: target.offsetHeight > transcriptEl.clientHeight ? 'start' : 'center', behavior: 'instant',
+    });
+    place();
+    requestAnimationFrame(() => { if (target === document.activeElement) place(); });
+    target.classList.add('quote-jump-target');
+    setTimeout(() => target.classList.remove('quote-jump-target'), 1800);
+  }
   function wireReplyJump(card, quote) {
-    if (!quote.address && /^(?:Dropped selection$|Terminal(?: ·|$)|Git diff ·)|(?:^L|:)\d+(?:–\d+)?$/.test(quote.source)) return;
+    if (!canJumpToQuote(quote)) return;
     card.classList.add('has-quote-jump');
     const label = card.querySelector('.quote-card-eyebrow');
     const button = document.createElement('button');
@@ -15557,76 +15760,12 @@
     button.append(...label.childNodes);
     label.replaceWith(button);
     card.title = 'Jump to quoted message';
-    card.addEventListener('click', async event => {
-      if (event.target.closest('a, button, [role="button"]') && !button.contains(event.target)) return;
+    card.addEventListener('click', event => {
+      if (event.target.closest('a, button, [role="button"], .chat-image-card, .chat-media-card, .file-badge') && !button.contains(event.target)) return;
       if (window.getSelection()?.toString() && event.detail) return;
-      const ticket = ++quoteJumpId;
-      const owner = Number(card.closest('.msg-group-user').dataset.userIndex);
-      const findTurn = index => transcriptEl.querySelector(`.msg-group-user[data-user-index="${index}"]`)?.closest('.turn');
-      const bubbles = turn => [...turn.querySelectorAll('.msg-user, .msg-assistant')];
-      const normalize = value => (value || '').replace(/\s+/g, ' ').trim();
+      const ownerIndex = Number(card.closest('.msg-group-user')?.dataset.userIndex);
       const filePath = card.classList.contains('is-media') ? card.dataset.path : '';
-      const excerpt = normalize(filePath || quote.text);
-      const legacyMatch = turn => bubbles(turn).reverse().find(el => {
-        if (filePath) {
-          const raw = el.matches('.msg-user') ? extractLeadingQuotes(el.dataset.raw, { attachmentsOnly: true }).body : el.dataset.raw;
-          return normalize(raw).includes(excerpt)
-            || [...el.querySelectorAll('.attachment-chip')].some(item => item._attachment?.path === filePath)
-            || [...el.querySelectorAll('[data-path]')].some(item => item.dataset.path === filePath && !item.closest('.msg-quotes > .quote-card'));
-        }
-        if (el.matches('.msg-user') !== (quote.source === 'You')) return false;
-        const source = turn.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent.trim().split(/\s*[·•]\s*/)[0];
-        if (el.matches('.msg-assistant') && source && source !== quote.source && quote.source !== 'AI') return false;
-        return [el.dataset.raw, el.querySelector('.msg-body, .msg-user-text')?.innerText].some(value => normalize(value).includes(excerpt));
-      });
-      let target;
-      if (quote.address) {
-        const [index, part] = quote.address.split('-').map(Number);
-        if (index < owner) {
-          if (!findTurn(index)) await loadHistoryFrom(index);
-          const turn = findTurn(index);
-          if (turn) target = bubbles(turn)[part];
-        }
-      } else {
-        const older = [...transcriptEl.querySelectorAll('.msg-group-user')].reverse()
-          .filter(group => Number(group.dataset.userIndex) < owner);
-        for (const group of older) {
-          target = legacyMatch(group.closest('.turn'));
-          if (target) break;
-        }
-        if (!target && (historyStart || transcriptEl.querySelector('.history-gap'))) {
-          const requestId = `reply-${ticket}`;
-          const turns = await new Promise(resolve => {
-            pendingQuoteSearch?.finish([]);
-            const finish = rows => { clearTimeout(timer); pendingQuoteSearch = null; resolve(rows); };
-            const timer = setTimeout(() => finish([]), 8000);
-            pendingQuoteSearch = { requestId, finish };
-            vscode.postMessage({ type: 'findInChat', chatId: currentChatId, requestId, query: excerpt.slice(0, 500), repliesOnly: !filePath && quote.source !== 'You' });
-          });
-          for (const [index] of turns.slice().reverse()) {
-            if (!card.isConnected || ticket !== quoteJumpId) return;
-            if (index >= owner) continue;
-            if (!findTurn(index)) await loadHistoryFrom(index);
-            const turn = findTurn(index);
-            if (turn && (target = legacyMatch(turn))) break;
-          }
-        }
-      }
-      if (!card.isConnected || ticket !== quoteJumpId) return;
-      if (!target) return showToast('Original message could not be found.');
-      stickToEnd = false;
-      for (let parent = target.parentElement; parent && parent !== transcriptEl; parent = parent.parentElement) {
-        if (parent.tagName === 'DETAILS') parent.open = true;
-      }
-      target.tabIndex = -1;
-      target.focus({ preventScroll: true });
-      const place = () => target.scrollIntoView({
-        block: target.offsetHeight > transcriptEl.clientHeight ? 'start' : 'center', behavior: 'instant',
-      });
-      place();
-      requestAnimationFrame(() => { if (target === document.activeElement) place(); });
-      target.classList.add('quote-jump-target');
-      setTimeout(() => target.classList.remove('quote-jump-target'), 1800);
+      void jumpToReplyQuote(quote, { ownerIndex, filePath, anchorEl: card });
     });
   }
 

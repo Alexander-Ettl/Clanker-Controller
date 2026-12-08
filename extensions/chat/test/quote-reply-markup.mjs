@@ -142,6 +142,42 @@ try {
     await chip.waitFor();
     assert.match(await chip.locator('.reply-quote-text').textContent(), /floating Liquid Glass pill/);
 
+    // Enlarge / collapse composer text reply chip without jumping, and click chip to jump to the original reply.
+    const expandBtn = chip.locator('.reply-quote-expand');
+    await expandBtn.click();
+    assert.equal(await chip.evaluate((el) => el.classList.contains('is-expanded')), true, 'reply chip enlarges');
+    assert.equal(await expandBtn.getAttribute('aria-expanded'), 'true');
+    assert.match(await chip.locator('.reply-quote-full').textContent(), /floating Liquid Glass pill/);
+    if (theme === 'light') {
+      const cb = await chip.boundingBox();
+      await page.screenshot({ path: path.join(outDir, 'composer-text-reply-expanded-light.png'), clip: { x: Math.max(0, Math.floor(cb.x) - 10), y: Math.max(0, Math.floor(cb.y) - 8), width: Math.ceil(cb.width) + 20, height: Math.ceil(cb.height) + 16 } });
+    }
+    await expandBtn.click();
+    assert.equal(await chip.evaluate((el) => el.classList.contains('is-expanded')), false, 'reply chip collapses');
+    await chip.locator('.reply-quote-text').click();
+    await page.waitForFunction(() => document.activeElement?.matches('.msg-assistant.quote-jump-target'));
+
+    // Right-clicking an inline image and choosing "Answer" adds a media reply chip whose thumbnail stays strictly inside its square box,
+    // previews on click, and jumps to the original reply when clicking its "reply" sub-button.
+    await page.locator('.chat-image-stage img').first().click({ button: 'right' });
+    await page.locator('.image-context-menu button[data-action="answer"]').click();
+    const mediaChip = page.locator('.reply-strip .reply-quote-chip.is-media').first();
+    await mediaChip.locator('.quote-media-img').waitFor({ state: 'visible' });
+    const thumbMetrics = await mediaChip.evaluate((el) => {
+      const thumb = el.querySelector('.quote-media-thumb').getBoundingClientRect();
+      const img = el.querySelector('.quote-media-img').getBoundingClientRect();
+      return { w: thumb.width, h: thumb.height, overB: img.bottom - thumb.bottom, overR: img.right - thumb.right };
+    });
+    assert.ok(Math.abs(thumbMetrics.w - thumbMetrics.h) <= 0.5, 'media reply thumbnail box stays square');
+    assert.ok(thumbMetrics.overB <= 0.5 && thumbMetrics.overR <= 0.5, 'media reply thumbnail stays inside its square box');
+    await mediaChip.locator('.reply-quote-name').click();
+    const mediaLightbox = page.locator('.image-lightbox.is-open');
+    await mediaLightbox.locator('.image-zoom-viewport img').waitFor({ state: 'visible' });
+    await mediaLightbox.getByRole('button', { name: 'Close preview' }).click();
+    await mediaChip.locator('.reply-quote-jump').click();
+    await page.waitForFunction(() => document.activeElement?.matches('.msg-assistant.quote-jump-target'));
+    await mediaChip.locator('.reply-quote-dismiss').click();
+
     await page.locator('.chat-image-stage').click();
     const preview = page.locator('.image-zoom-viewport');
     await preview.hover();
