@@ -1649,10 +1649,12 @@ class StreamEngine extends EventEmitter {
       });
       return null;
     }
-    if (keyPlan?.fallbackNotice) {
-      queueMicrotask(() => this.emit('event', { type: 'notice', agent, text: keyPlan.fallbackNotice }));
-    } else if (keyPlan?.switchNotice) {
-      queueMicrotask(() => this.emit('event', { type: 'notice', agent, text: keyPlan.switchNotice }));
+    if (!effectiveBilling?.suppressNotice) {
+      if (keyPlan?.fallbackNotice) {
+        queueMicrotask(() => this.emit('event', { type: 'notice', agent, text: keyPlan.fallbackNotice }));
+      } else if (keyPlan?.switchNotice) {
+        queueMicrotask(() => this.emit('event', { type: 'notice', agent, text: keyPlan.switchNotice }));
+      }
     }
     if (agent === 'gemini' && !live && this.canReuseWarmAgy({ model, effort, resume, permissionMode, attachments, compact, autoCompact, keyPlan })) {
       const reused = this.sendToWarmAgy({ prompt, attachments, model, effort, resume, freshPrompt, attempt, permissionMode, keyPlan });

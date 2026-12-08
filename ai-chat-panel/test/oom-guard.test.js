@@ -163,30 +163,36 @@ test('active memory watchdog trims caches at 85% and stops the largest runaway c
       [17, 14, AGENT_SCOPE, '/usr/bin/chrome-headless', 200, 300],
     ],
   });
-  let released = 0, trimmed = 0;
+  let released = 0;
+  const trimCalls = [];
   const signals = [];
   const stops = [];
   let clock = 20000;
   const { g } = guard(system, {
     maxRamPercent: () => 95,
     releaseIdle: () => ++released,
-    trimMemory: () => ++trimmed,
+    trimMemory: (opts) => trimCalls.push(opts),
     listAgentPids: () => [14],
     signal: (pid, sig) => signals.push([pid, sig]),
     onEmergencyStop: (info) => stops.push(info),
     now: () => clock,
   });
 
-  // Tier 1 (87.5% >= 85%): trims caches and releases idle CLIs, does NOT kill anything.
+  // Tier 1 (87.5% >= 85%, < 90%): soft trim with 60s cooldown, does NOT kill anything.
   g.checkMemory();
   assert.equal(released, 1);
-  assert.equal(trimmed, 1);
+  assert.deepEqual(trimCalls, [{ critical: false }]);
   assert.equal(signals.length, 0);
 
-  // Tier 3 (96.9% >= 95%): emergency brake stops PID 16 (9500 MB node runaway), never VS Code or agent CLI 14.
+  // Within the 60s soft-trim cooldown (15s later), Tier 1 does not thrash caches again.
   clock += 15000;
+  g.checkMemory();
+  assert.equal(trimCalls.length, 1);
+
+  // Tier 3 (96.9% >= 95%): critical trim runs after 10s and emergency brake stops PID 16 (9500 MB node runaway).
   system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 500000 kB\n');
   g.checkMemory();
+  assert.deepEqual(trimCalls, [{ critical: false }, { critical: true }]);
   assert.deepEqual(signals, [[16, 'SIGTERM']]);
   assert.equal(stops.length, 1);
   assert.equal(stops[0].pid, 16);

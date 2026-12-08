@@ -72,3 +72,30 @@ test('another live IDE host owns its running chat; reads cannot recover it and w
   assert.throws(() => store.delete(chat.id), /another IDE window/);
   assert.equal(store.load(chat.id).messages[0].text, 'Still working');
 });
+
+test('ChatRecovery skips re-parsing sealed snapshots when the in-memory chat is supplied, while still archiving lazy blobs', async t => {
+  const { ChatRecovery } = require('../lib/chat-recovery.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-recovery-noparse-'));
+  const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-recovery-archive-'));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(backupRoot, { recursive: true, force: true });
+  });
+  const recovery = new ChatRecovery(root, backupRoot);
+  const store = new ChatStore(root, recovery);
+  const chat = store.create();
+  chat.messages.push({ role: 'tool', event: { name: 'Read', output: 'big tool output\n'.repeat(2000) } });
+  const saved = store.save(chat);
+  await recovery.flush();
+
+  const file = store.fileFor(saved.id);
+  const loaded = store.load(saved.id);
+  let validateCalls = 0;
+  recovery.enqueue(file, () => { validateCalls += 1; throw new Error('must not re-parse sealed in-memory chat'); }, { chat: loaded });
+  await recovery.flush();
+
+  assert.equal(validateCalls, 0, 'sealed snapshot with matching in-memory chat must not be JSON.parsed again');
+  assert.equal(fs.existsSync(recovery.file(file)), true, 'archive snapshot exists');
+  const blobDir = path.join(backupRoot, 'chats', 'tool-output');
+  assert.equal(fs.existsSync(blobDir) && fs.readdirSync(blobDir).some(name => name.endsWith('.gz')), true, 'lazy tool-output blob archived');
+});

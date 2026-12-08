@@ -346,11 +346,9 @@ function withRefills(usage, nowMs) {
   return current;
 }
 
-/**
- * Live Antigravity model pools, Claude Code and Codex readings.
- * @param {{ readAntigravity?: () => Promise<object>, readGemini?: () => Promise<object|null> }} [sources] swap the language-server read (tests).
- */
-async function getQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage } = {}) {
+let inFlightQuotas = null;
+
+async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage } = {}) {
   const [antigravity, claudeState, codexLogged, codexLive, copilotUsage] = await Promise.all([
     readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null),
   ]);
@@ -375,6 +373,27 @@ async function getQuotas({ readAntigravity = readAntigravityUsage, readGemini, r
     copilot: copilotUsage,
     resetCredits: { codex: codexLive ? codexLive.resetCredits : null, antigravity: antigravity.resets ?? null },
   };
+}
+
+/**
+ * Live Antigravity model pools, Claude Code and Codex readings.
+ * Default calls coalesce onto one in-flight read so concurrent startup/panel requests never duplicate disk & IPC work.
+ * @param {{ readAntigravity?: () => Promise<object>, readGemini?: () => Promise<object|null> }} [sources] swap the language-server read (tests).
+ */
+async function getQuotas(sources) {
+  if (sources && Object.keys(sources).length) return readAllQuotas(sources);
+  if (!inFlightQuotas) {
+    inFlightQuotas = readAllQuotas().then((result) => {
+      lastPolledQuotas = { ...result, polledAt: Date.now() };
+      return result;
+    }).finally(() => { inFlightQuotas = null; });
+  }
+  return inFlightQuotas;
+}
+
+function cachedQuotas(maxAgeMs = POLL_INTERVAL_MS) {
+  if (!lastPolledQuotas.polledAt) return null;
+  return Date.now() - lastPolledQuotas.polledAt <= maxAgeMs ? lastPolledQuotas : null;
 }
 
 // One shared poll for every listener, running only while somebody listens.
@@ -416,6 +435,7 @@ function onDidChangeQuotas(listener) {
 
 module.exports = {
   getQuotas,
+  cachedQuotas,
   onDidChangeQuotas,
   republishQuotas,
   pollQuotas: poll,

@@ -16,7 +16,8 @@
       "properties": {
         "type": { "const": "routineSnapshot" },
         "chatId": { "type": "string" },
-        "run": { "$ref": "routine-run.schema.json" }
+        "run": { "$ref": "routine-run.schema.json" },
+        "appendIfMissing": { "type": "boolean" }
       }
     },
     "RoutinePatchMessage": {

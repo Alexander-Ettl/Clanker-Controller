@@ -39,13 +39,24 @@ class ToolOutputStore {
     this.references = new WeakMap();
     /** @type {Map<string, string>} */
     this.cache = new Map();
+    /** @type {Set<string>} */
+    this.verified = new Set(); // immutable blob hashes already confirmed on disk
     this.bytes = 0;
   }
 
   /** Drops cached decompressed tool outputs to reclaim RAM under memory pressure. */
   clearCache() {
     this.cache.clear();
+    this.verified.clear();
     this.bytes = 0;
+  }
+
+  /** @param {ToolOutputRef} ref */
+  hasBlob(ref) {
+    if (this.verified.has(ref.sha256)) return true;
+    if (!fs.existsSync(this.file(ref))) return false;
+    this.verified.add(ref.sha256);
+    return true;
   }
 
   /** Returns already-cached text for `ref` without touching disk, or null. @param {ToolOutputRef} ref @returns {string | null} */
@@ -68,8 +79,17 @@ class ToolOutputStore {
       this.cache.delete(ref.sha256); this.cache.set(ref.sha256, cached);
       return cached;
     }
-    const text = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
-    if (Buffer.byteLength(text) !== ref.bytes || hash(text) !== ref.sha256) throw new Error('Damaged tool output: ' + ref.sha256);
+    let text;
+    try {
+      text = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
+    } catch (error) {
+      this.verified.delete(ref.sha256);
+      throw error;
+    }
+    if (Buffer.byteLength(text) !== ref.bytes || hash(text) !== ref.sha256) {
+      this.verified.delete(ref.sha256);
+      throw new Error('Damaged tool output: ' + ref.sha256);
+    }
     const bytes = text.length * 2;
     if (bytes <= CACHE_BYTES) {
       while (this.bytes + bytes > CACHE_BYTES && this.cache.size) {
@@ -85,7 +105,7 @@ class ToolOutputStore {
   write(text) {
     const ref = { sha256: hash(text), bytes: Buffer.byteLength(text) };
     const file = this.file(ref);
-    if (fs.existsSync(file)) { this.read(ref); return ref; }
+    if (fs.existsSync(file)) { this.verified.add(ref.sha256); this.read(ref); return ref; }
     fs.mkdirSync(this.dir, { recursive: true });
     const temp = `${file}.${crypto.randomUUID()}.tmp`;
     try {
@@ -94,6 +114,7 @@ class ToolOutputStore {
       finally { fs.closeSync(fd); }
       fs.renameSync(temp, file);
     } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
+    this.verified.add(ref.sha256);
     return ref;
   }
 
@@ -108,7 +129,7 @@ class ToolOutputStore {
       if (known?.get && Object.getOwnPropertyDescriptor(event, 'output')?.get === known.get) ref = known.ref;
       else {
         const text = event.output;
-        if (known && known.text === text && fs.existsSync(this.file(known.ref))) ref = known.ref;
+        if (known && known.text === text && this.hasBlob(known.ref)) ref = known.ref;
         else {
           if (typeof text !== 'string' || Buffer.byteLength(text) < THRESHOLD) return message;
           // Lone UTF-16 surrogates do not round-trip through UTF-8. Keep those inline.
@@ -117,7 +138,7 @@ class ToolOutputStore {
         }
         this.references.set(event, { text, ref });
       }
-      if (!fs.existsSync(this.file(ref))) throw new Error('Missing tool output: ' + ref.sha256);
+      if (!this.hasBlob(ref)) throw new Error('Missing tool output: ' + ref.sha256);
       const { output, ...rest } = Object.getOwnPropertyDescriptors(event);
       /** @type {ToolEvent} */
       const stored = Object.defineProperties({}, rest);

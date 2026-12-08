@@ -77,4 +77,99 @@
     lastClick = { label, time: Date.now() };
     report('debug', 'click', label);
   }, true);
+
+  // A laggy panel names its cause: when long work fills a fifth of a 10 s window, the log gets one warning (at most
+  // every 30 s); nothing is sent while the panel keeps up. Top-level pages use the Long Animation Frame API; VS Code
+  // webviews live in an iframe where Chromium never emits LoAF entries, so iframes use longtask + timer-drift + an
+  // on-demand 1 s rAF/animation snapshot.
+  if (typeof PerformanceObserver === 'function' && typeof performance?.now === 'function') {
+    const WINDOW_MS = 10000, BUSY_SHARE = 0.2, QUIET_MS = 30000;
+    const supported = PerformanceObserver.supportedEntryTypes || [];
+    const inIframe = (() => { try { return window.top !== window; } catch { return true; } })();
+    const add = (map, key, value) => map.set(key, (map.get(key) || 0) + value);
+    const top = (map, unit) => [...map].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, value]) => `  ${Math.round(value)}${unit} ${key}`).join('\n');
+    const messages = new Map();
+    window.addEventListener('message', (event) => add(messages, String(event.data?.type || '?'), 1), true);
+
+    if (!inIframe && supported.includes('long-animation-frame')) {
+      let start = performance.now(), busy = 0, frames = 0, layout = 0, render = 0, lastReport = -Infinity;
+      const scripts = new Map();
+      new PerformanceObserver((list) => {
+        for (const frame of list.getEntries()) {
+          const end = frame.startTime + frame.duration;
+          busy += frame.duration; frames++;
+          if (frame.styleAndLayoutStart) layout += end - frame.styleAndLayoutStart;
+          if (frame.renderStart) render += end - frame.renderStart;
+          for (const s of frame.scripts || []) {
+            add(scripts, `${s.invoker || s.invokerType || '?'}${s.sourceFunctionName ? ` -> ${s.sourceFunctionName}` : ''} (${String(s.sourceURL || '').split('/').pop() || 'inline'}@${s.sourceCharPosition})`, s.duration);
+          }
+        }
+        const now = performance.now(), elapsed = now - start;
+        if (elapsed < WINDOW_MS) return;
+        if (busy / elapsed >= BUSY_SHARE && now - lastReport >= QUIET_MS) {
+          lastReport = now;
+          report('warn', 'perf', `Panel busy ${Math.round(busy / elapsed * 100)}% of the last ${Math.round(elapsed / 1000)} s: ${frames} long frames, ${Math.round(render)} ms in the render step (animation frames, then ${Math.round(layout)} ms style/layout)`, '',
+            `Scripts by time:\n${top(scripts, ' ms') || '  (none: rendering only)'}\nHost messages:\n${top(messages, 'x') || '  (none)'}`);
+        }
+        start = now; busy = frames = layout = render = 0; scripts.clear(); messages.clear();
+      }).observe({ type: 'long-animation-frame', buffered: true });
+    } else if (typeof setInterval === 'function') {
+      let start = performance.now(), taskBusy = 0, tasks = 0, maxTask = 0, driftBusy = 0, lastReport = -Infinity, sampling = false;
+      const DRIFT_MS = 2000;
+      let lastTick = start;
+      if (supported.includes('longtask')) {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            taskBusy += entry.duration; tasks++;
+            if (entry.duration > maxTask) maxTask = entry.duration;
+          }
+        }).observe({ type: 'longtask', buffered: true });
+      }
+      const runningAnims = () => {
+        const counts = new Map();
+        for (const a of document.getAnimations?.({ subtree: true }) || []) {
+          if (a.playState !== 'running') continue;
+          const el = a.effect?.target;
+          const who = el ? `${el.tagName.toLowerCase()}${el.classList?.length ? `.${[...el.classList].slice(0, 2).join('.')}` : ''}` : '?';
+          add(counts, `${a.animationName || a.transitionProperty || 'anim'} (${who})`, 1);
+        }
+        return top(counts, 'x') || '  (none)';
+      };
+      setInterval(() => {
+        const now = performance.now();
+        const gap = now - lastTick;
+        lastTick = now;
+        if (document.hidden || gap > 15000) { start = now; taskBusy = tasks = maxTask = driftBusy = 0; messages.clear(); return; }
+        if (gap > DRIFT_MS + 40) driftBusy += gap - DRIFT_MS;
+        const elapsed = now - start;
+        if (elapsed < WINDOW_MS) return;
+        const busy = Math.max(taskBusy, driftBusy);
+        const snap = { busy, elapsed, tasks, taskBusy, maxTask, driftBusy, msgs: top(messages, 'x') || '  (none)' };
+        start = now; taskBusy = tasks = maxTask = driftBusy = 0; messages.clear();
+        if (busy / elapsed < BUSY_SHARE || now - lastReport < QUIET_MS || sampling) return;
+        lastReport = now;
+        sampling = true;
+        const rafs = new Map();
+        let rafTotal = 0;
+        const origRaf = window.requestAnimationFrame;
+        if (typeof origRaf === 'function') {
+          window.requestAnimationFrame = function sampledRaf(cb) {
+            rafTotal++;
+            const stack = (new Error().stack || '').split('\n')[2]?.trim().replace(/^at\s+/, '') || cb?.name || 'anon';
+            add(rafs, stack.slice(0, 120), 1);
+            return origRaf.call(window, cb);
+          };
+        }
+        setTimeout(() => {
+          if (origRaf) window.requestAnimationFrame = origRaf;
+          sampling = false;
+          const nodes = document.getElementsByTagName?.('*').length || 0;
+          report('warn', 'perf',
+            `Panel busy ${Math.round(snap.busy / snap.elapsed * 100)}% of the last ${Math.round(snap.elapsed / 1000)} s: ${snap.tasks} long tasks (${Math.round(snap.taskBusy)} ms, max ${Math.round(snap.maxTask)} ms), ${Math.round(snap.driftBusy)} ms timer lag, ${rafTotal} rAF/s, ${nodes} DOM nodes`,
+            '',
+            `rAF callers (1 s sample):\n${top(rafs, 'x') || '  (none)'}\nRunning animations:\n${runningAnims()}\nHost messages:\n${snap.msgs}`);
+        }, 1000);
+      }, DRIFT_MS);
+    }
+  }
 })();

@@ -419,6 +419,42 @@ class UsageHistoryAggregator {
     }
     return summarizeRecords(allRecords, { range, now, liveAt });
   }
+
+  /** Non-blocking counterpart to computeFromStore: loads uncached chats asynchronously and yields between disk reads. */
+  async computeFromStoreAsync({ chatStore, livePrices = {}, liveAt = null, range = '30d', now = Date.now(), isCancelled = () => false }) {
+    const priceStamp = `${liveAt || 0}:${Object.keys(livePrices || {}).length}`;
+    if (priceStamp !== this.lastPriceStamp) {
+      this.cache.clear();
+      this.lastPriceStamp = priceStamp;
+    }
+    const sessions = chatStore.list();
+    const seen = new Set();
+    const allRecords = [];
+    for (const s of sessions) {
+      if (isCancelled()) return null;
+      if (!s?.id) continue;
+      seen.add(s.id);
+      const stamp = `${s.updatedAt || ''}:${s.messageCount || 0}:${s.workContext?.category || s.workContext || ''}`;
+      const hit = this.cache.get(s.id);
+      if (hit && hit.stamp === stamp) {
+        for (const r of hit.records) allRecords.push(r);
+        continue;
+      }
+      let chat = null;
+      try {
+        chat = typeof chatStore.loadAsync === 'function' ? await chatStore.loadAsync(s.id) : chatStore.load(s.id);
+      } catch { /* skip unreadable snapshot */ }
+      if (isCancelled()) return null;
+      const records = chat ? extractChatRecords(chat, livePrices, now) : [];
+      this.cache.set(s.id, { stamp, records });
+      for (const r of records) allRecords.push(r);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    for (const id of this.cache.keys()) {
+      if (!seen.has(id)) this.cache.delete(id);
+    }
+    return summarizeRecords(allRecords, { range, now, liveAt });
+  }
 }
 
 module.exports = {

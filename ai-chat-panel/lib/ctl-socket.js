@@ -16,6 +16,12 @@ const WORKER_FORBIDDEN_OPS = new Set([
   'wt.create',
   'wt.new',
   'wt.remove',
+  'agent.delegate',
+  'lane.steer',
+  'lane.handoff',
+  'supervisor.start',
+  'supervisor.stop',
+  'supervisor.tick',
 ]);
 
 function makeSocketPath() {

@@ -93,7 +93,8 @@ try {
     return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
   });
   await page.addInitScript(() => {
-    window.acquireVsCodeApi = () => ({ postMessage() {}, getState: () => ({}), setState() {} });
+    window.__posted = [];
+    window.acquireVsCodeApi = () => ({ postMessage(msg) { window.__posted.push(msg); }, getState: () => ({}), setState: () => {} });
   });
 
   await page.goto(origin);
@@ -119,47 +120,48 @@ try {
   assert.match(logText, /Findings and recommendation/, 'must render result.md markdown directly');
   assert.match(logText, /Separate dropdown toggle from openProject/);
 
-  // 2. Verify regular chat .turn + .work-summary collapsed at Detail Level 3.
+  // 2. Verify 1:1 real chat renderer: .transcript > .turn with .msg-group-user (.has-shape), .msg-role, .work-summary, .msg-assistant + .msg-actions.
+  assert.equal(await page.locator('.agents-log.transcript').count(), 1, 'agents pane uses real .transcript container');
+  assert.equal(await page.locator('.agents-turn > .msg-group-user.has-shape').count(), 1, 'user prompt lives inside .turn with real speech-bubble SVG shape');
+  assert.equal(await page.locator('.agents-turn > .msg-role').count(), 1, 'agent turn renders real .msg-role header');
+  assert.match(await page.locator('.agents-turn > .msg-role').innerText(), /Claude Opus 5\.5/);
+  assert.equal(await page.locator('.agents-turn > .msg-assistant .msg-actions').count(), 1, 'assistant reply renders real Copy/Answer action row');
   const summary = page.locator('.agents-turn > .work-summary');
   assert.equal(await summary.count(), 1, 'steps folded into regular chat work-summary');
   assert.equal(await summary.isVisible(), true);
   assert.equal(await summary.evaluate((el) => el.open), false, 'collapsed by default at Detail Level 3');
 
-  // Capture Level 3 overview screenshot (Prompt -> Collapsed Steps -> Rendered Answer).
+  // Capture Level 3 overview screenshot (Real User Bubble -> Role -> Collapsed Steps -> Rendered Answer).
   const sheet = await page.locator('#agentsModal .fs-modal-sheet').boundingBox();
   await page.screenshot({
     path: path.join(outDir, 'agents-overview-level3-light.png'),
-    clip: { x: Math.max(0, sheet.x - 4), y: Math.max(0, sheet.y - 4), width: sheet.width + 8, height: Math.min(sheet.height + 8, 560) },
+    clip: { x: Math.max(0, sheet.x - 4), y: Math.max(0, sheet.y - 4), width: sheet.width + 8, height: Math.min(sheet.height + 8, 580) },
   });
 
-  // 3. Clicking "Show full prompt & steps" expands BOTH the prompt and the steps!
-  const moreBtn = page.locator('.agents-task-more');
-  await moreBtn.waitFor({ state: 'visible' });
-  await moreBtn.click();
+  // 3. Real Liquid Glass .msg-clamp-toggle expands & collapses long prompts identically to main chat.
+  const clampBtn = page.locator('.agents-turn .msg-user .msg-clamp-toggle');
+  await clampBtn.waitFor({ state: 'visible' });
+  await clampBtn.click();
   await page.waitForTimeout(120);
-  assert.equal(await page.locator('.agents-task').evaluate((el) => el.classList.contains('is-open')), true, 'prompt expanded');
-  assert.equal(await summary.evaluate((el) => el.open), true, 'Show full prompt button also expanded steps');
+  assert.equal(await page.locator('.agents-turn .msg-user').evaluate((el) => el.classList.contains('is-expanded')), true, 'prompt expanded via real clamp toggle');
 
   await page.screenshot({
     path: path.join(outDir, 'agents-overview-expanded-light.png'),
     clip: { x: Math.max(0, sheet.x - 4), y: Math.max(0, sheet.y - 4), width: sheet.width + 8, height: Math.min(sheet.height + 8, 660) },
   });
 
-  // Clicking "Show less" shrinks both back.
-  await moreBtn.click();
-  assert.equal(await page.locator('.agents-task').evaluate((el) => el.classList.contains('is-open')), false);
-  assert.equal(await summary.evaluate((el) => el.open), false);
+  await clampBtn.click();
+  assert.equal(await page.locator('.agents-turn .msg-user').evaluate((el) => el.classList.contains('is-expanded')), false, 'prompt collapsed back');
 
-  // 4. Clicking the prompt bubble directly expands just the prompt.
-  await page.locator('.agents-task .msg-body').click();
-  assert.equal(await page.locator('.agents-task').evaluate((el) => el.classList.contains('is-open')), true);
-  await page.locator('.agents-task .msg-body').click();
-  assert.equal(await page.locator('.agents-task').evaluate((el) => el.classList.contains('is-open')), false);
+  // 4. Shared transcript interactions work inside the Agents panel (clicking a file badge opens the file in VS Code).
+  await page.locator('.agents-turn .msg-assistant .file-badge').first().click();
+  const openedFile = await page.evaluate(() => window.__posted.findLast((m) => m.type === 'openFile'));
+  assert.ok(openedFile?.path, 'clicking a file badge in the Agents transcript posts openFile');
 
   // 5. Details slider works identically: Level 1 hides steps, Level 4 auto-opens steps, Level 3 collapses again!
   await send({ type: 'detailLevel', level: 1 });
   assert.equal(await summary.isVisible(), false, 'Detail Level 1 hides work-summary');
-  assert.equal(await page.locator('.agents-answer').isVisible(), true, 'Detail Level 1 still shows rendered answer');
+  assert.equal(await page.locator('.agents-turn .msg-assistant').isVisible(), true, 'Detail Level 1 still shows rendered answer');
 
   await send({ type: 'detailLevel', level: 4 });
   assert.equal(await summary.isVisible(), true, 'Detail Level 4 shows work-summary');
@@ -205,7 +207,7 @@ try {
   await page.locator('.agents-turn.is-done').waitFor();
   assert.equal(await liveLog.evaluate(el => el.isConnected), true, 'completion keeps the live log mounted');
   assert.equal(await page.locator('.agents-log .msg-pending').count(), 0);
-  assert.match(await page.locator('.agents-answer').innerText(), /Release verified/);
+  assert.match(await page.locator('.agents-turn .msg-assistant').last().innerText(), /Release verified/);
 
   assert.deepEqual(errors, []);
   console.log('agents overview ok');

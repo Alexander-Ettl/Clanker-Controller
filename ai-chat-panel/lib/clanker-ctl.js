@@ -144,6 +144,13 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
         'clanker-ctl queue split --lanes-json \'[{"id":"w1","prompt":"..."}]\' [--title "..."] [--no-merge] [--gate "npm test"]',
         'clanker-ctl wt list | new <name> | status',
         'clanker-ctl tree',
+        'clanker-ctl agent delegate --to "<model>" --task <name> --prompt "<text>" [--wait] [--timeout 540]',
+        'clanker-ctl preview open <http://127.0.0.1:PORT/...> [--title "Remotion Studio"] [--kind video-studio|web|cad]',
+        'clanker-ctl media list | add <path> | inspect <id-or-name>',
+        'clanker-ctl lane inspect [runId] [--lane <id>] [--with-snapshots]',
+        'clanker-ctl lane steer <laneId> --prompt "<instruction>" [--run <runId>] [--interrupt]',
+        'clanker-ctl lane handoff --from <srcLane> --to <dstLane> [--note "<text>"] [--run <runId>]',
+        'clanker-ctl supervisor start|stop|tick|status [runId] [--model <id>] [--interval 45] [--max-ticks 12]',
       ],
     });
     return 0;
@@ -195,6 +202,100 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
     else { stderr.write(`Unknown wt verb "${sub}".\n`); return 2; }
   } else if (group === 'tree') {
     op = 'tree.summary';
+  } else if (group === 'agent') {
+    if (sub === 'delegate' || sub === 'start' || sub === 'run') {
+      op = 'agent.delegate';
+      params = {
+        to: String(flags.to || arg1 || ''),
+        task: String(flags.task || ''),
+        prompt: String(flags.prompt || ''),
+        effort: flags.effort ? String(flags.effort) : undefined,
+        wait: sub === 'run' || Boolean(flags.wait),
+        ...(flags.timeout ? { timeoutSec: Number(flags.timeout) } : {}),
+        ...(flags.cwd ? { cwd: String(flags.cwd) } : {}),
+      };
+    } else {
+      stderr.write(`Unknown agent verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'preview') {
+    if (sub === 'open') {
+      op = 'preview.open';
+      params = {
+        url: String(arg1 || flags.url || ''),
+        ...(flags.title ? { title: String(flags.title) } : {}),
+        ...(flags.kind ? { kind: String(flags.kind) } : {}),
+      };
+    } else {
+      stderr.write(`Unknown preview verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'media') {
+    if (sub === 'list' || !sub) {
+      op = 'media.list';
+    } else if (sub === 'add') {
+      op = 'media.add';
+      params = { paths: [arg1 || flags.path || ''].filter(Boolean) };
+    } else if (sub === 'inspect') {
+      op = 'media.inspect';
+      params = { id: String(arg1 || flags.id || '') };
+    } else {
+      stderr.write(`Unknown media verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'lane') {
+    if (sub === 'inspect') {
+      op = 'lane.inspect';
+      params = {
+        ...(flags.run || arg1 ? { runId: String(flags.run || arg1) } : {}),
+        ...(flags.lane ? { laneId: String(flags.lane) } : {}),
+        withSnapshots: flags['with-snapshots'] !== 'false',
+      };
+    } else if (sub === 'steer') {
+      op = 'lane.steer';
+      params = {
+        ...(flags.run ? { runId: String(flags.run) } : {}),
+        laneId: String(flags.lane || arg1 || ''),
+        prompt: String(flags.prompt || ''),
+        interrupt: Boolean(flags.interrupt),
+        ...(flags.by ? { by: String(flags.by) } : { by: 'supervisor' }),
+      };
+    } else if (sub === 'handoff') {
+      op = 'lane.handoff';
+      params = {
+        ...(flags.run ? { runId: String(flags.run) } : {}),
+        fromLaneId: String(flags.from || arg1 || ''),
+        toLaneId: String(flags.to || pos[3] || ''),
+        note: String(flags.note || ''),
+      };
+    } else {
+      stderr.write(`Unknown lane verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'supervisor') {
+    if (sub === 'start') {
+      op = 'supervisor.start';
+      params = {
+        ...(flags.run || arg1 ? { runId: String(flags.run || arg1) } : {}),
+        ...(flags.model ? { model: String(flags.model) } : {}),
+        ...(flags.interval ? { intervalSec: Number(flags.interval) } : {}),
+        ...(flags['max-ticks'] ? { maxTicks: Number(flags['max-ticks']) } : {}),
+        ...(flags['auto-resolve'] !== undefined ? { autoResolveConflicts: flags['auto-resolve'] !== 'false' } : {}),
+        immediate: Boolean(flags.immediate),
+      };
+    } else if (sub === 'stop') {
+      op = 'supervisor.stop';
+      params = { ...(flags.run || arg1 ? { runId: String(flags.run || arg1) } : {}) };
+    } else if (sub === 'tick') {
+      op = 'supervisor.tick';
+      params = { ...(flags.run || arg1 ? { runId: String(flags.run || arg1) } : {}), force: Boolean(flags.force) };
+    } else if (sub === 'status' || !sub) {
+      op = 'supervisor.status';
+      params = { ...(flags.run || arg1 ? { runId: String(flags.run || arg1) } : {}) };
+    } else {
+      stderr.write(`Unknown supervisor verb "${sub}".\n`);
+      return 2;
+    }
   } else {
     stderr.write(`Unknown command "${group}". Run "clanker-ctl help".\n`);
     return 2;

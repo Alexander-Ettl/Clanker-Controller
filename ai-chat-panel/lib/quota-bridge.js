@@ -3,7 +3,7 @@
 // Shapes the raw readings from lib/quota-sources.js (Gemini, Claude, Codex) into the windows the
 // launcher gauges, chat headers and scheduler read, and keeps the last-known store on disk.
 
-const { getQuotas, onDidChangeQuotas: onRawQuotas, republishQuotas, pollQuotas } = require('./quota-sources.js');
+const { getQuotas, cachedQuotas: rawCachedQuotas, onDidChangeQuotas: onRawQuotas, republishQuotas, pollQuotas } = require('./quota-sources.js');
 const { DEFAULT: DEFAULT_ACCOUNT, accountId, accountLabel } = require('./gemini-accounts.js');
 const { resetsInMs } = require('../media/limit-notice.js');
 
@@ -177,6 +177,12 @@ async function readQuotas(sources) {
   return shapeQuotas(await getQuotas(sources));
 }
 
+/** Last polled snapshot when fresh within `maxAgeMs`, or null before the first read completes. */
+function cachedQuotas(maxAgeMs) {
+  const raw = rawCachedQuotas(maxAgeMs);
+  return raw ? shapeQuotas(raw) : null;
+}
+
 /** Live updates from one shared poll, so gauges move as tokens are spent. */
 function onDidChangeQuotas(listener) {
   return onRawQuotas((quotas) => listener(shapeQuotas(quotas), quotas));
@@ -185,4 +191,4 @@ function onDidChangeQuotas(listener) {
 /** Redraw every gauge from what is known now, then fetch fresh readings; used right after an account switch. */
 function refreshQuotas() { republishQuotas(); void pollQuotas(); }
 
-module.exports = { readQuotas, onDidChangeQuotas, shapeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas };
+module.exports = { readQuotas, cachedQuotas, onDidChangeQuotas, shapeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas };

@@ -194,11 +194,39 @@ try {
   await send({ type: 'liveCadProgress', active: false, settled: true });
   await page.waitForTimeout(250);
   assert.equal(await card.locator('.live-cad-pill').isVisible(), false);
+
+  // Regression check: .cad-stage must fill 100% of .live-cad-stage with zero bottom chin.
+  const chinCheck = await page.evaluate(() => {
+    const outer = document.querySelector('.live-cad-stage')?.getBoundingClientRect();
+    const inner = document.querySelector('.live-cad-viewport-wrap .cad-stage')?.getBoundingClientRect();
+    const canvas = document.querySelector('.live-cad-viewport-wrap .cad-canvas')?.getBoundingClientRect();
+    return {
+      outerH: outer?.height ?? 0,
+      innerH: inner?.height ?? 0,
+      canvasH: canvas?.height ?? 0,
+      bottomGap: outer && inner ? Math.abs((outer.y + outer.height) - (inner.y + inner.height)) : 999,
+    };
+  });
+  assert.ok(chinCheck.bottomGap < 1 && Math.abs(chinCheck.outerH - chinCheck.innerH) < 1 && Math.abs(chinCheck.outerH - chinCheck.canvasH) < 1,
+    `expected zero bottom chin in .live-cad-card, got ${JSON.stringify(chinCheck)}`);
+
   await card.screenshot({ path: path.join(outDir, 'live-cad-ready-dark.png') });
 
   await page.evaluate(() => document.body.classList.add('vscode-light'));
   await page.waitForTimeout(80);
   await card.screenshot({ path: path.join(outDir, 'live-cad-ready-light.png') });
+
+  // Open viewer settings drawer to verify detected source program (SolidCraft) + save per-program orientation + Auto pill
+  await card.locator('.cad-view-btn[data-action="settings"]').click();
+  await page.waitForTimeout(120);
+  const drawerText = await card.locator('.cad-tool-drawer').textContent();
+  assert.match(drawerText || '', /SolidCraft/, 'viewer settings drawer displays detected source program');
+  await card.screenshot({ path: path.join(outDir, 'live-cad-orient-drawer-light.png') });
+  await card.locator('.cad-tool-drawer [data-action="save-program-orientation"]').click();
+  await page.waitForTimeout(80);
+  const savedProgMsg = await page.evaluate(() => window.sent.findLast((m) => m.type === 'setCadProgramOrientation'));
+  assert.equal(savedProgMsg?.programId, 'solidcraft', 'Save for SolidCraft persists per-program orientation');
+  await card.locator('.cad-view-btn[data-action="settings"]').click();
   await page.evaluate(() => document.body.classList.remove('vscode-light'));
 
   // Test collapse & expand + narrow 360px layout
@@ -209,6 +237,12 @@ try {
 
   await page.setViewportSize({ width: 360, height: 760 });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const narrowChin = await page.evaluate(() => {
+    const outer = document.querySelector('.live-cad-stage')?.getBoundingClientRect();
+    const inner = document.querySelector('.live-cad-viewport-wrap .cad-stage')?.getBoundingClientRect();
+    return { outerH: outer?.height ?? 0, innerH: inner?.height ?? 0 };
+  });
+  assert.ok(Math.abs(narrowChin.outerH - narrowChin.innerH) < 1, `narrow 360px .live-cad-card must have zero bottom chin, got ${JSON.stringify(narrowChin)}`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert.equal(overflow, false, 'narrow 360px layout must not overflow');
 

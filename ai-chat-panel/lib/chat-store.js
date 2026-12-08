@@ -14,8 +14,8 @@ const { findHistoryMatch, normalize } = require('./chat-find');
 /** @typedef {import('../types/chat').ChatMessage} ChatMessage */
 /** @typedef {import('../types/chat').ChatSummary} ChatSummary */
 /** @typedef {{ trusted?: string | null, recovery?: import('./chat-recovery').ChatRecovery }} CommitOptions */
-/** @typedef {{ chat: Chat, settled: number, due: number, timer: ReturnType<typeof setTimeout> | null }} PendingCheckpoint */
-/** @typedef {{ chat: Chat, promise?: Promise<void>, error?: unknown }} ChatWrite */
+/** @typedef {{ chat: Chat, settled: number, due: number, timer: ReturnType<typeof setTimeout> | null, skipRecovery?: boolean }} PendingCheckpoint */
+/** @typedef {{ chat: Chat, settled?: number, promise?: Promise<void>, error?: unknown }} ChatWrite */
 /** @typedef {{ count: number, first: ChatMessage | undefined, last: ChatMessage | undefined, at: number, bytes: Buffer }} SettledHead */
 /** @typedef {{ stamp: string, summary: ChatSummary, files: string[] }} CachedSummary */
 /** @typedef {{ stamp: string, id: string, messages: Array<{ role: 'user' | 'assistant', agent: string | null, text: string }> }} CachedSearchMessages */
@@ -113,7 +113,10 @@ const BACKUP_EVERY_MS = 15000;
 const CHECKPOINT_MS = 250;
 const HEAD_MAX_AGE_MS = 60000; // the cached history is rebuilt at least this often, a bound on any staleness
 const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-chat usage never hoards RAM
-const HEAD_MAX_BYTES = 24 * 1024 * 1024;
+// A head over this size is not kept, so every checkpoint stringifies the whole chat again on the extension host's thread
+// (about 700 ms for a 94 MB chat, every ~2 s while a turn runs). The open chat's objects already take several times
+// their serialised size, so keeping its bytes costs little; the OOM guard's trimMemory() drops them under pressure.
+const HEAD_MAX_BYTES = 256 * 1024 * 1024;
 const SUMMARY_SCHEMA = 3; // bump when the shape of a cached summary changes, so an older index is ignored
 const INDEX_WRITE_DELAY_MS = 2000;
 const MESSAGES_TOKEN = `__clanker_messages_${crypto.randomUUID()}__`;
@@ -160,27 +163,37 @@ function isRenameContention(error) {
   return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
 }
 
-/** @param {string} file @param {unknown} chat @param {import('./chat-recovery').ChatRecovery} [recovery] */
-function writeChat(file, chat, recovery) {
-  const text = JSON.stringify(chat);
+/** @param {string} file @param {unknown} chat @param {import('./chat-recovery').ChatRecovery} [recovery] @param {{ trusted?: string | null }} [options] */
+function writeChat(file, chat, recovery, options) {
+  const payload = typeof chat === 'string' || Buffer.isBuffer(chat) || Array.isArray(chat) ? chat : JSON.stringify(chat);
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     const fd = fs.openSync(temporary, 'wx');
-    try { fs.writeFileSync(fd, recovery ? recovery.signed(text) : text, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    commitChat(file, temporary, { recovery });
+    try {
+      if (Array.isArray(payload)) {
+        const parts = recovery ? recovery.signParts(payload) : payload;
+        for (const part of parts) fs.writeFileSync(fd, part);
+      } else {
+        fs.writeFileSync(fd, recovery ? recovery.signed(payload) : payload, 'utf8');
+      }
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    commitChat(file, temporary, { trusted: options?.trusted || null, recovery });
   } finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
 }
 
 /**
  * @param {string} file
- * @param {unknown} chat a chat to stringify, or its snapshot already as text or bytes
+ * @param {unknown} chat a chat to stringify, or its snapshot already as text, bytes, or zero-copy Buffer parts
  * @param {() => boolean} isCurrent
  * @param {CommitOptions} [options]
  * @returns {Promise<boolean>}
  */
 async function writeChatAsync(file, chat, isCurrent, options) {
-  const text = typeof chat === 'string' || Buffer.isBuffer(chat) ? chat : JSON.stringify(chat);
-  const parts = options?.recovery ? await options.recovery.signCheckpoint(text) : [text];
+  const payload = typeof chat === 'string' || Buffer.isBuffer(chat) || Array.isArray(chat) ? chat : JSON.stringify(chat);
+  const parts = options?.recovery
+    ? await options.recovery.signCheckpoint(payload)
+    : (Array.isArray(payload) ? payload : [payload]);
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     const fd = await fs.promises.open(temporary, 'wx');
@@ -280,6 +293,8 @@ class ChatStore {
     this.summaries = new Map(); // metadata only; never retain full transcripts or tool output
     /** @type {Map<string, CachedSearchMessages>} */
     this.searchCache = new Map(); // lightweight user/assistant text only (no tool outputs), keyed by snapshot file
+    /** @type {Map<string, { stamp: string, held: boolean, projectId: string | null, worktree: Chat['worktree'] | null, turnQueue: { paused?: boolean, order?: string[], turns?: { id: string }[] } }>} */
+    this.scheduleStates = new Map(); // lightweight scheduler gate state, keyed by chat id + file stamp
     /** @type {Map<string, string>} */
     this.transcripts = new Map(); // chat id -> hash of the transcript last written, so an unchanged chat is not rewritten
     // The summaries are also kept on disk, keyed by each snapshot's stamp. Without it the first listing after a restart parsed every
@@ -417,16 +432,21 @@ class ChatStore {
     }
   }
 
-  /** @param {Chat} chat @returns {Chat} */
-  save(chat) {
+  /** @param {Chat} chat @param {{ settled?: number }} [options] @returns {Chat} */
+  save(chat, { settled = 0 } = {}) {
     /** @type {Chat} */
     const clean = { ...chat, id: safeId(chat.id), updatedAt: stamp(), messages: Array.isArray(chat.messages) ? chat.messages : [] };
     const file = this.fileFor(clean.id);
-    writeChat(file, this.outputs.encode(clean), this.recovery);
-    this.recovery?.enqueue(file, validateChat(file));
-    this.cancelCheckpoint(chat.id);
+    const trusted = this.stamps.get(file) || null;
+    const payload = settled > 0 ? this.serialise(clean, settled) : this.outputs.encode(clean);
+    writeChat(file, payload, this.recovery, { trusted });
+    const nextStamp = snapshotStamp(file);
+    if (ownedByAnotherHost(clean)) this.stamps.delete(file);
+    else this.stamps.set(file, nextStamp);
+    this.recovery?.enqueue(file, validateChat(file), { chat: clean });
+    this.cancelCheckpoint(chat.id, { keepHead: settled > 0 });
     this.outputs.release(clean);
-    this.cacheSummary(file, clean);
+    this.cacheSummary(file, clean, nextStamp);
     return clean;
   }
 
@@ -436,17 +456,18 @@ class ChatStore {
   // checkpoints, so a long chat is not stringified again for every few words of the reply. Whatever edits one of those messages
   // in place must save() the chat (which drops the kept form) rather than checkpoint it. `delay` brings a checkpoint
   // forward (tool boundaries), never beyond the throttle.
-  /** @param {Chat} chat @param {{ settled?: number, delay?: number }} [options] */
-  checkpoint(chat, { settled = 0, delay = CHECKPOINT_MS } = {}) {
+  /** @param {Chat} chat @param {{ settled?: number, delay?: number, skipRecovery?: boolean }} [options] */
+  checkpoint(chat, { settled = 0, delay = CHECKPOINT_MS, skipRecovery = false } = {}) {
     const wait = delay === 0 ? 0 : Math.max(delay, this.writeCost.get(chat.id) || 0); // delay 0 (a new session id) is never held back by the cost of earlier writes
     const pending = this.checkpoints.get(chat.id);
     if (pending) {
       pending.chat = chat; pending.settled = settled;
+      if (!skipRecovery) pending.skipRecovery = false;
       if (!(wait < pending.due - Date.now())) return;
       if (pending.timer) clearTimeout(pending.timer);
     }
     /** @type {PendingCheckpoint} */
-    const entry = pending || { chat, settled, due: 0, timer: null };
+    const entry = pending || { chat, settled, due: 0, timer: null, skipRecovery };
     entry.due = Date.now() + wait;
     entry.timer = setTimeout(() => this.runCheckpoint(entry), wait);
     entry.timer.unref?.();
@@ -457,10 +478,10 @@ class ChatStore {
   runCheckpoint(entry) {
     const id = entry.chat.id;
     if (this.checkpoints.get(id) !== entry) return;
-    const { chat: latest, settled } = entry;
+    const { chat: latest, settled, skipRecovery = false } = entry;
     this.checkpoints.delete(id);
     /** @type {ChatWrite} */
-    const write = { chat: latest };
+    const write = { chat: latest, settled };
     const previous = this.writes.get(id);
     this.writes.set(id, write);
     write.promise = (async () => {
@@ -473,8 +494,9 @@ class ChatStore {
       const text = this.serialise(clean, settled);
       if (await writeChatAsync(file, text, () => this.writes.get(id) === write, { trusted, recovery: this.recovery })) {
         const nextStamp = snapshotStamp(file);
-        this.stamps.set(file, nextStamp);
-        this.recovery?.enqueue(file, validateChat(file), { checkpoint: true });
+        if (ownedByAnotherHost(clean)) this.stamps.delete(file);
+        else this.stamps.set(file, nextStamp);
+        if (!skipRecovery) this.recovery?.enqueue(file, validateChat(file), { checkpoint: true, chat: clean });
         this.outputs.release(clean);
         this.cacheSummary(file, clean, nextStamp);
         this.writeCost.set(id, Math.min(2000, Math.round((Date.now() - started) * 1.5)));
@@ -487,9 +509,9 @@ class ChatStore {
   }
 
   /**
-   * The snapshot (text, or bytes when the settled history is reused). With `settled`, the first `settled` messages come
-   * from the previous serialisation when it is still valid.
-   * @param {Chat} chat @param {number} settled @returns {string | Buffer}
+   * The snapshot (text, or zero-copy Buffer parts when the settled history is reused). With `settled`, the first
+   * `settled` messages come from the previous serialisation without copying or reallocating the settled Buffer.
+   * @param {Chat} chat @param {number} settled @returns {string | Buffer[]}
    */
   serialise(chat, settled) {
     const messages = chat.messages || [];
@@ -514,8 +536,12 @@ class ChatStore {
     const at = shell.indexOf(`"${MESSAGES_TOKEN}"`);
     if (at < 0) return JSON.stringify(this.outputs.encode(chat));
     const rest = tail.messages.map(message => JSON.stringify(message)).join(',');
-    // Bytes, not text: the settled part is encoded to UTF-8 once, not at every write.
-    return Buffer.concat([Buffer.from(`${shell.slice(0, at)}[`, 'utf8'), head.bytes, Buffer.from(`${head.bytes.length && rest ? ',' : ''}${rest}]${shell.slice(at + MESSAGES_TOKEN.length + 2)}`, 'utf8')]);
+    // Zero-copy byte slices: the settled buffer is written directly without concatenating multi-MB snapshots.
+    return [
+      Buffer.from(`${shell.slice(0, at)}[`, 'utf8'),
+      head.bytes,
+      Buffer.from(`${head.bytes.length && rest ? ',' : ''}${rest}]${shell.slice(at + MESSAGES_TOKEN.length + 2)}`, 'utf8'),
+    ];
   }
 
   /**
@@ -550,47 +576,114 @@ class ChatStore {
     }
   }
 
-  /** Releases regenerable in-memory buffers (settled heads, search text cache and tool-output cache) under memory pressure. */
-  trimMemory() {
-    this.heads.clear();
+  /** Releases regenerable in-memory buffers (settled heads, search text cache and tool-output cache) under memory pressure.
+   *  `scheduleStates` (~200 B/chat) is intentionally retained because dropping it forces the watchdog to re-parse multi-MB chats.
+   *  @param {{ critical?: boolean }} [options] */
+  trimMemory({ critical = true } = {}) {
+    if (critical) this.heads.clear();
     this.searchCache.clear();
     this.outputs.clearCache();
   }
 
-  /** @param {string} id */
-  cancelCheckpoint(id) {
+  /** Updates the in-memory schedule-state entry after a local turnQueue mutation without waiting for async disk commit. @param {Chat} chat */
+  noteScheduleState(chat) {
+    if (!chat?.id) return;
+    const file = this.cachedFile(chat.id);
+    this.scheduleStates.set(chat.id, { stamp: snapshotStamp(file), ...extractScheduleState(chat) });
+  }
+
+  /**
+   * Lightweight scheduler gate state (paused/in-progress/question hold and queue order), cached by file stamp so
+   * periodic watchdog ticks never re-read and JSON.parse multi-MB idle chats from disk.
+   * @param {string} id
+   */
+  scheduleState(id) {
+    if (!id) return { held: true, projectId: null, worktree: null, turnQueue: {} };
+    const file = this.cachedFile(id);
+    const stamp = snapshotStamp(file);
+    const cached = this.scheduleStates.get(id);
+    if (cached && cached.stamp === stamp) return cached;
+    const chat = this.load(id);
+    const state = { stamp: snapshotStamp(file), ...extractScheduleState(chat) };
+    this.scheduleStates.set(id, state);
+    return state;
+  }
+
+  /** @param {string} id @param {{ keepHead?: boolean }} [options] */
+  cancelCheckpoint(id, { keepHead = false } = {}) {
     const timer = this.checkpoints.get(id)?.timer;
     if (timer) clearTimeout(timer);
     this.checkpoints.delete(id);
     this.writes.delete(id);
-    this.heads.delete(id);
+    if (!keepHead) this.heads.delete(id);
     this.writeCost.delete(id);
   }
 
   /** @param {string | null} [id] */
   flush(id = null) {
-    const dirty = new Map([...this.writes.values(), ...this.checkpoints.values()].map(({ chat }) => [chat.id, chat]));
-    for (const chat of dirty.values()) if (id === null || chat.id === id) this.save(chat);
+    /** @type {Map<string, { chat: Chat, settled: number }>} */
+    const dirty = new Map([...this.writes.values(), ...this.checkpoints.values()].map(({ chat, settled = 0 }) => [chat.id, { chat, settled }]));
+    for (const { chat, settled } of dirty.values()) if (id === null || chat.id === id) this.save(chat, { settled });
   }
 
   /** @param {string} file @param {Chat} chat @param {string} [stamp] @returns {CachedSummary} */
   cacheSummary(file, chat, stamp = snapshotStamp(file)) {
     const messages = chat.messages || [];
     const title = chat.title || deriveFallbackTitle(messages);
+    // Single pass over `messages` instead of 7 separate scans/array allocations per checkpoint.
+    /** @type {Set<string>} */
+    const modelSet = new Set();
+    /** @type {Set<string>} */
+    const fileSet = new Set();
+    /** @type {string | null} */
+    let latestAgent = null;
+    let messageCount = 0;
+    let anyInProgress = false;
+    let assistantInProgress = false;
+    let newestAt = '';
+    /** @type {ChatMessage | null} */
+    let lastTextMsg = null;
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const role = m.role;
+      if (m.inProgress) {
+        anyInProgress = true;
+        if (role === 'assistant' && m.inProgress === true) assistantInProgress = true;
+      }
+      if (role !== 'thought' && m.agent && providers.has(m.agent)) modelSet.add(m.agent);
+      if (role === 'user' || role === 'assistant') {
+        messageCount++;
+        if (typeof m.at === 'string' && m.at > newestAt) newestAt = m.at;
+        if (typeof m.text === 'string' && m.text.trim()) lastTextMsg = m;
+        if (role === 'assistant' && !m.compact && m.agent && providers.has(m.agent)) latestAgent = m.agent;
+      } else if (role === 'tool' && typeof m.event?.file === 'string') {
+        const f = String(m.event.file);
+        fileSet.delete(f);
+        fileSet.add(f);
+      }
+    }
+    const lastMessage = lastTextMsg ? {
+      role: /** @type {'user' | 'assistant'} */ (lastTextMsg.role),
+      agent: lastTextMsg.agent || null,
+      modelLabel: lastTextMsg.modelLabel || null,
+      text: String(lastTextMsg.text).trim().slice(0, 400),
+      at: lastTextMsg.at || null,
+    } : null;
+    const updatedAt = anyInProgress ? chat.updatedAt : (newestAt && newestAt < String(chat.updatedAt) ? newestAt : chat.updatedAt);
     /** @type {ChatSummary} */
     const summary = {
       id: chat.id, projectId: chat.projectId || null, title, customTitle: Boolean(chat.customTitle),
-      lastMessage: findLastMessage(messages), createdAt: chat.createdAt, updatedAt: lastActivityAt(chat),
+      lastMessage, createdAt: chat.createdAt, updatedAt,
       lastRunAt: chat.lastRunAt, telegramTopicId: chat.telegramTopicId, telegramChatId: chat.telegramChatId,
       preview: title,
-      models: [...new Set(/** @type {string[]} */ (messages.filter(message => message.role !== 'thought').map(message => message.agent).filter(agent => agent && providers.has(agent))))],
+      models: [...modelSet],
       // `models` lists agents by first appearance; the rail shows who actually worked last (Claude, Codex, Claude: Claude).
-      latestAgent: messages.findLast(message => message.role === 'assistant' && !message.compact && providers.has(message.agent || ''))?.agent || null,
+      latestAgent,
       workContext: readStored(chat.workContext),
-      messageCount: messages.filter(message => message.role === 'user' || message.role === 'assistant').length,
+      messageCount,
       hasTypedMessage: Boolean(chat.textEntered || chat.draft?.length || chat.draftAttachments?.length),
       empty: messages.length === 0 && !chat.turnQueue?.turns?.length,
-      recoveryPending: messages.some(message => message.role === 'assistant' && message.inProgress === true)
+      recoveryPending: assistantInProgress
         || chat.turnQueue?.turns?.some(turn => turn.restartRecovery === true) || false,
       ...(chat.forkedFrom ? { forkedFrom: chat.forkedFrom } : {}),
       ...(chat.mergedInto ? { mergedInto: chat.mergedInto } : {}),
@@ -602,9 +695,10 @@ class ChatStore {
       ...(chat.worktree?.branch ? { worktreeBranch: chat.worktree.branch } : {}),
       ...(chat.worktree?.path ? { worktreePath: chat.worktree.path } : {}),
     };
-    const files = [...new Set(messages.filter(message => message.role === 'tool' && typeof message.event?.file === 'string').map(message => String(message.event?.file)).reverse())];
+    const files = [...fileSet].reverse();
     const cached = { stamp, summary, files };
     this.summaries.set(file, cached);
+    this.scheduleStates.set(chat.id, { stamp, ...extractScheduleState(chat) });
     this.searchCache.delete(file);
     this.indexDirty = true;
     return cached;
@@ -709,9 +803,20 @@ class ChatStore {
   /** @param {string} id @returns {Chat | null} */
   load(id) {
     const file = this.cachedFile(id);
+    const before = snapshotStamp(file);
     try {
-      const chat = this.readSnapshot(file);
+      let chat;
+      let recovered = false;
+      if (this.recovery?.deleted(file)) return null;
+      try { chat = readChat(file, this.recovery); } catch {
+        chat = this.readSnapshot(file);
+        recovered = true;
+      }
       if (!chat) return null;
+      if (!recovered && before !== '0:0|0:0' && snapshotStamp(file) === before) {
+        if (!ownedByAnotherHost(chat)) this.stamps.set(file, before);
+        this.scheduleStates.set(id, { stamp: before, ...extractScheduleState(chat) });
+      }
       this.recovery?.restoreAssets(chat);
       return this.outputs.decode(chat);
     } catch { return null; }
@@ -724,9 +829,14 @@ class ChatStore {
    */
   async loadAsync(id) {
     const file = this.cachedFile(id);
+    const before = snapshotStamp(file);
     try {
       const result = await this.readSnapshotAsync(file);
       if (!result?.chat) return null;
+      if (!result.recovered && before !== '0:0|0:0' && snapshotStamp(file) === before) {
+        if (!ownedByAnotherHost(result.chat)) this.stamps.set(file, before);
+        this.scheduleStates.set(id, { stamp: before, ...extractScheduleState(result.chat) });
+      }
       if (result.recovered) this.recovery?.restoreAssets(result.chat);
       return this.outputs.decode(result.chat);
     } catch { return null; }
@@ -749,7 +859,7 @@ class ChatStore {
     }
     const file = this.fileFor(chat.id);
     writeChat(file, this.outputs.encode(chat), this.recovery);
-    this.recovery?.enqueue(file, validateChat(file));
+    this.recovery?.enqueue(file, validateChat(file), { chat });
     this.cancelCheckpoint(chat.id);
     this.outputs.release(chat);
     this.cacheSummary(file, chat);
@@ -796,6 +906,7 @@ class ChatStore {
     for (const target of [file, file + '.bak', this.transcriptFile(id)]) if (fs.existsSync(target)) fs.unlinkSync(target);
     this.summaries.delete(file);
     this.searchCache.delete(file);
+    this.scheduleStates.delete(id);
     this.transcripts.delete(id);
     this.paths.delete(id);
     this.stamps.delete(file);
@@ -942,6 +1053,22 @@ function markActive(sessions, live = new Map(), now = Date.now()) {
 function scheduledChatHeld(chat) {
   return !chat || chat.turnQueue?.paused || chat.messages.some(entry => (entry.role === 'assistant' && entry.inProgress === true)
     || (entry.event?.deferred && entry.event.type === 'question_required' && !entry.event.settled));
+}
+
+/** @param {Chat | null} chat */
+function extractScheduleState(chat) {
+  if (!chat) return { held: true, projectId: null, worktree: null, turnQueue: {} };
+  const tq = chat.turnQueue;
+  return {
+    held: Boolean(scheduledChatHeld(chat)),
+    projectId: chat.projectId || null,
+    worktree: chat.worktree ? { ...chat.worktree } : null,
+    turnQueue: tq ? {
+      paused: Boolean(tq.paused),
+      ...(Array.isArray(tq.order) ? { order: tq.order.slice() } : {}),
+      turns: Array.isArray(tq.turns) ? tq.turns.map(turn => ({ id: turn.id })) : [],
+    } : {},
+  };
 }
 
 module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost };

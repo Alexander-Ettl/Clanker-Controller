@@ -52,24 +52,26 @@ body.rail-collapsed > .rail {
   overflow: hidden;
 }
 
-/* Drag hit area just inside the divider, with a handle at the midpoint. */
+/* Drag hit area straddling the divider, layered underneath sidebar controls and hover flyouts so moving onto
+   a hover pill/card never hits the handle; lifts only while actively dragging. */
 .rail-resizer {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
-  width: 8px;
-  z-index: 30;
+  left: -3px;
+  width: 7px;
+  z-index: 1;
   cursor: col-resize;
   touch-action: none;
   outline: 0;
 }
+body.rail-resizing .rail-resizer { z-index: 30; }
 .rail-resizer::before {
   content: '';
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  left: 3px;
   width: 2px;
   border-radius: 2px;
   background: var(--accent);
@@ -79,7 +81,7 @@ body.rail-collapsed > .rail {
 .rail-resizer-grip {
   position: absolute;
   top: 50%;
-  left: 0;
+  left: 2px;
   width: 4px;
   height: 30px;
   border-radius: 999px;
@@ -150,7 +152,10 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail-reopen-btn {
   flex-direction: column;
   align-items: center;
   overflow: visible;
+  pointer-events: none;
 }
+.rail-top > *,
+.rail-bottom > * { pointer-events: auto; }
 .rail-top {
   gap: 7px;
   padding: 8px 6px 9px 7px;
@@ -281,7 +286,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
    and concentric corner: outer radius = tile radius + padding + border). The chat's own project has the white rim; a
    ring turns around the project the agent is editing right now and glides when it moves on (main.js). The "Manage"
    button under it renames, relocates and lists. */
-.project-toolbar.is-rail { flex-direction: column; align-items: center; gap: 6px; margin: auto 0; max-width: none; }
+.project-toolbar.is-rail { flex-direction: column; align-items: center; gap: 6px; margin: auto 0; max-width: none; pointer-events: none; }
+.project-toolbar.is-rail > * { pointer-events: auto; }
 .project-toolbar.is-rail .project-picker { width: 100%; box-sizing: border-box; padding: 5px 6px; border-radius: 12px; text-align: center; font-size: 10px; color: var(--text-secondary); }
 .project-pill { display: none; }
 .project-toolbar.is-rail .project-pill {
@@ -1233,7 +1239,8 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring::after 
     inset 0 0 0 1px rgb(var(--ink) / 0.045),
     0 3px 8px -3px rgb(0 0 0 / calc(0.14 * var(--shadow-k)));
 }
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring > svg { overflow: visible; filter: url(#ring-tube); }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring > svg { overflow: visible; }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-cards:not(.is-loading) .model-card:not(.is-loading) .ring > svg { filter: url(#ring-tube); }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .ring-logo { filter: drop-shadow(0 1px 1px rgb(0 0 0 / calc(0.16 * var(--shadow-k)))); }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card:not(.is-faulty) :is(.ring-track, .seg-track) { stroke: rgb(var(--ink) / 0.055); }
 /* Light: pastel gel, the agent's colour lifted toward white so the arc is airy instead of heavy. */
@@ -1527,21 +1534,17 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .model-card-reset { font-size: 8.5px; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
 .model-card-reset:empty { display: none; }
 
-/* Loading (first quotas, an account switch): the tracks stay, the fills step aside, and one arc per ring sweeps its track,
-   stretching and contracting as it turns; the 5h arc runs clockwise, the week arc against it, half a beat apart. */
+/* Loading (first quotas, an account switch): the tracks stay, the fills step aside, and one arc per ring turns along its
+   track — the 5h arc clockwise, the week arc against it. Rotate-only (no stroke-dasharray animation, no SVG filter while
+   spinning) so loading stays off the layout/recalc path. */
 .ring-loader { opacity: 0; transition: opacity 0.25s var(--eo-ease); }
 .ring-loader circle { stroke: color-mix(in srgb, var(--agent) 72%, #8e8e93); stroke-dasharray: 28 72; transform-box: fill-box; transform-origin: center; }
 .ring-loader circle + circle { stroke: color-mix(in srgb, var(--agent) 45%, #8e8e93); }
 .is-loading .ring-loader { opacity: 1; }
-.is-loading .ring-loader circle { animation: ring-load-sweep 1.5s cubic-bezier(0.45, 0, 0.2, 1) 4, ring-load-turn 2.2s linear 3; }
-.is-loading .ring-loader circle + circle { animation-delay: -0.75s, 0s; animation-direction: normal, reverse; animation-duration: 1.5s, 3s; }
+.is-loading .ring-loader circle { animation: ring-load-turn 1.4s linear 4; }
+.is-loading .ring-loader circle + circle { animation-direction: reverse; animation-duration: 2.1s; animation-iteration-count: 3; }
 .is-loading :is(.ring-fill, .ring-split) { opacity: 0; }
 .model-card.is-loading.is-split .ring > svg > .ring-track { display: inline; }
-@keyframes ring-load-sweep {
-  0% { stroke-dasharray: 8 92; stroke-dashoffset: 0; }
-  50% { stroke-dasharray: 44 56; stroke-dashoffset: -20; }
-  100% { stroke-dasharray: 8 92; stroke-dashoffset: -100; }
-}
 @keyframes ring-load-turn { to { rotate: 360deg; } }
 .is-loading .model-card-5h { visibility: hidden; } /* no placeholder under the rings; it keeps its height so the rail does not jump when the numbers arrive */
 .is-loading .model-card-reset { display: none; }

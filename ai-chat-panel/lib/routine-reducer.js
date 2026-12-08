@@ -65,6 +65,9 @@ function createRunState({
           changedFiles: [],
           violations: [],
           currentTool: null,
+          preview: null,
+          steers: [],
+          handoffs: [],
           summary: null,
           error: null,
           startedAt: null,
@@ -123,6 +126,17 @@ function createRunState({
       turnsDispatched: 0,
       retriesUsed: 0,
       gatesRun: 0,
+    },
+    supervisor: {
+      enabled: false,
+      model: null,
+      intervalSec: 45,
+      maxTicks: 12,
+      tickCount: 0,
+      status: 'idle',
+      autoResolveConflicts: true,
+      lastTickAt: null,
+      lastNote: null,
     },
     createdAt,
     startedAt: null,
@@ -691,6 +705,67 @@ function reduceRoutine(prevState, event) {
           lane.currentTool = null;
         }
       }
+      break;
+    }
+
+    case 'LANE_PREVIEW_UPDATE': {
+      const lane = state.lanes[event.laneId];
+      if (!lane || !event.preview || typeof event.preview !== 'object') break;
+      const p = event.preview;
+      lane.preview = {
+        kind: String(p.kind || 'web').slice(0, 16),
+        label: String(p.label || '').slice(0, 80),
+        path: p.path ? String(p.path) : null,
+        imagePath: p.imagePath ? String(p.imagePath) : null,
+        imageUri: p.imageUri ? String(p.imageUri) : null,
+        url: p.url ? String(p.url) : null,
+        status: p.status ? String(p.status).slice(0, 32) : null,
+        detail: p.detail ? String(p.detail).slice(0, 120) : null,
+        updatedAt: ts,
+      };
+      break;
+    }
+
+    case 'LANE_STEERED': {
+      const lane = state.lanes[event.laneId];
+      if (!lane) break;
+      lane.steers = Array.isArray(lane.steers) ? lane.steers : [];
+      lane.steers.push({
+        by: String(event.by || 'user').slice(0, 40),
+        note: String(event.prompt || '').trim().slice(0, 200),
+        at: ts,
+      });
+      if (lane.steers.length > 8) lane.steers = lane.steers.slice(-8);
+      break;
+    }
+
+    case 'LANE_HANDOFF': {
+      const lane = state.lanes[event.toLaneId];
+      if (!lane) break;
+      lane.handoffs = Array.isArray(lane.handoffs) ? lane.handoffs : [];
+      lane.handoffs.push({
+        fromLaneId: String(event.fromLaneId || ''),
+        note: String(event.note || '').trim().slice(0, 180),
+        at: ts,
+      });
+      if (lane.handoffs.length > 8) lane.handoffs = lane.handoffs.slice(-8);
+      break;
+    }
+
+    case 'SUPERVISOR_UPDATE': {
+      const prev = state.supervisor || {};
+      const patch = event.patch && typeof event.patch === 'object' ? event.patch : {};
+      state.supervisor = {
+        enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : Boolean(prev.enabled),
+        model: patch.model !== undefined ? (patch.model ? String(patch.model) : null) : (prev.model || null),
+        intervalSec: Number.isFinite(Number(patch.intervalSec)) ? Math.max(10, Math.min(600, Math.round(Number(patch.intervalSec)))) : (prev.intervalSec || 45),
+        maxTicks: Number.isFinite(Number(patch.maxTicks)) ? Math.max(1, Math.min(60, Math.round(Number(patch.maxTicks)))) : (prev.maxTicks || 12),
+        tickCount: Number.isFinite(Number(patch.tickCount)) ? Math.max(0, Math.round(Number(patch.tickCount))) : (prev.tickCount || 0),
+        status: patch.status !== undefined ? String(patch.status).slice(0, 32) : (prev.status || 'idle'),
+        autoResolveConflicts: patch.autoResolveConflicts !== undefined ? Boolean(patch.autoResolveConflicts) : (prev.autoResolveConflicts !== false),
+        lastTickAt: patch.lastTickAt !== undefined ? patch.lastTickAt : (prev.lastTickAt || null),
+        lastNote: patch.lastNote !== undefined ? (patch.lastNote ? String(patch.lastNote).slice(0, 200) : null) : (prev.lastNote || null),
+      };
       break;
     }
   }

@@ -3,11 +3,12 @@
 // Cross-platform activity indicator for Clanker Controller:
 // 1. Summarizes live running agents/tools and pending approvals/questions/routine gates
 //    for the VS Code bottom status bar item (all platforms).
-// 2. Mirrors running progress and approval count badges onto the OS taskbar icon:
-//    - Linux (KDE Plasma / GNOME / Unity): persistent session D-Bus Unity LauncherEntry signal
-//      (progress bar while running; Discord-style numeric badge + urgent hint on approval).
+// 2. Mirrors running activity and approval count badges onto the OS taskbar:
+//    - Linux (KDE Plasma): native indeterminate JobViewV3 (smooth 60fps spinning loading circle
+//      in the taskbar without choppy progress-bar fills on the app tile); non-KDE falls back to
+//      a clean static count badge. Approvals use Unity LauncherEntry numeric badge + urgent hint.
 //    - Windows: persistent hidden PowerShell helper using Win32 ITaskbarList3
-//      (TBPF_INDETERMINATE loading sweep while running; amber TBPF_PAUSED + 16x16 count overlay on approval).
+//      (smooth 16x16 circular loading ring overlay while running; amber TBPF_PAUSED + count badge on approval).
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -15,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const LINUX_DBUS_BRIDGE = String.raw`
-import json, sys, threading, time
+import json, sys
 try:
     from gi.repository import Gio, GLib
 except Exception:
@@ -28,19 +29,31 @@ except Exception:
 
 PATH = "/com/canonical/Unity/LauncherEntry/clanker"
 IFACE = "com.canonical.Unity.LauncherEntry"
-lock = threading.Lock()
-state = {"mode": "idle", "count": 0, "appUri": "application://code.desktop", "seq": 0}
-stop_evt = threading.Event()
+JOB_BUS = "org.kde.JobViewServer"
+JOB_PATH = "/JobViewServer"
+JOB_SERVER_IFACE = "org.kde.JobViewServerV2"
+JOB_VIEW_IFACE = "org.kde.JobViewV3"
 
-def emit(app_uri, props):
+state = {"mode": "idle", "count": 0, "runningCount": 0, "appUri": "application://code.desktop"}
+active_job_path = None
+
+def desktop_entry_from_uri(app_uri):
+    name = str(app_uri or "application://code.desktop")
+    if name.startswith("application://"):
+        name = name[len("application://"):]
+    if name.endswith(".desktop"):
+        name = name[:-len(".desktop")]
+    return name or "code"
+
+def emit_unity(app_uri, props):
     try:
         conn.emit_signal(None, PATH, IFACE, "Update", GLib.Variant("(sa{sv})", (app_uri, props)))
         conn.flush_sync(None)
     except Exception:
         pass
 
-def clear(app_uri):
-    emit(app_uri, {
+def clear_unity(app_uri):
+    emit_unity(app_uri, {
         "progress-visible": GLib.Variant("b", False),
         "progress": GLib.Variant("d", 0.0),
         "count-visible": GLib.Variant("b", False),
@@ -48,13 +61,76 @@ def clear(app_uri):
         "urgent": GLib.Variant("b", False),
     })
 
-def apply_current(step=0):
-    with lock:
-        mode = state["mode"]
-        count = int(state["count"] or 0)
-        app_uri = state["appUri"]
+def close_kde_job():
+    global active_job_path
+    if not active_job_path:
+        return
+    tracker = active_job_path
+    active_job_path = None
+    try:
+        conn.call_sync(
+            JOB_BUS,
+            tracker,
+            JOB_VIEW_IFACE,
+            "terminate",
+            GLib.Variant("(usa{sv})", (0, "", {"transient": GLib.Variant("b", True)})),
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            1500,
+            None,
+        )
+    except Exception:
+        pass
+
+def update_kde_job(app_uri, running_count):
+    global active_job_path
+    entry = desktop_entry_from_uri(app_uri)
+    label = f"{running_count} agents running" if running_count > 1 else "Running"
+    try:
+        if not active_job_path:
+            res = conn.call_sync(
+                JOB_BUS,
+                JOB_PATH,
+                JOB_SERVER_IFACE,
+                "requestView",
+                GLib.Variant("(sia{sv})", (entry, 0, {
+                    "transient": GLib.Variant("b", True),
+                    "immediateNotification": GLib.Variant("b", False),
+                })),
+                GLib.VariantType("(o)"),
+                Gio.DBusCallFlags.NO_AUTO_START,
+                1500,
+                None,
+            )
+            active_job_path = res.unpack()[0]
+        conn.call_sync(
+            JOB_BUS,
+            active_job_path,
+            JOB_VIEW_IFACE,
+            "update",
+            GLib.Variant("(a{sv})", ({
+                "title": GLib.Variant("s", "Clanker Controller"),
+                "descriptionLabel1": GLib.Variant("s", "Status"),
+                "descriptionValue1": GLib.Variant("s", label),
+            },)),
+            None,
+            Gio.DBusCallFlags.NO_AUTO_START,
+            1500,
+            None,
+        )
+        return True
+    except Exception:
+        active_job_path = None
+        return False
+
+def apply_current():
+    mode = state["mode"]
+    count = int(state["count"] or 0)
+    running_count = max(1, int(state["runningCount"] or 0))
+    app_uri = state["appUri"]
     if mode == "approval" and count > 0:
-        emit(app_uri, {
+        close_kde_job()
+        emit_unity(app_uri, {
             "progress-visible": GLib.Variant("b", False),
             "progress": GLib.Variant("d", 0.0),
             "count-visible": GLib.Variant("b", True),
@@ -62,29 +138,21 @@ def apply_current(step=0):
             "urgent": GLib.Variant("b", True),
         })
     elif mode == "running":
-        # Gentle animated progress sweep so KDE Plasma shows live activity on the taskbar icon.
-        waves = (0.22, 0.42, 0.64, 0.84, 0.62, 0.40)
-        emit(app_uri, {
-            "progress-visible": GLib.Variant("b", True),
-            "progress": GLib.Variant("d", waves[step % len(waves)]),
-            "count-visible": GLib.Variant("b", False),
-            "count": GLib.Variant("x", 0),
-            "urgent": GLib.Variant("b", False),
-        })
+        # Prefer KDE's native 60fps spinning loading circle via JobViewV3; keep Unity progress bar off.
+        if update_kde_job(app_uri, running_count):
+            clear_unity(app_uri)
+        else:
+            # Non-KDE fallback (GNOME/Unity): crisp static running count badge instead of a choppy progress bar.
+            emit_unity(app_uri, {
+                "progress-visible": GLib.Variant("b", False),
+                "progress": GLib.Variant("d", 0.0),
+                "count-visible": GLib.Variant("b", True),
+                "count": GLib.Variant("x", running_count),
+                "urgent": GLib.Variant("b", False),
+            })
     else:
-        clear(app_uri)
-
-def pulse_loop():
-    step = 0
-    while not stop_evt.wait(0.85):
-        with lock:
-            running = state["mode"] == "running"
-        if running:
-            step += 1
-            apply_current(step)
-
-t = threading.Thread(target=pulse_loop, daemon=True)
-t.start()
+        close_kde_job()
+        clear_unity(app_uri)
 
 try:
     for line in sys.stdin:
@@ -97,17 +165,15 @@ try:
             continue
         if msg.get("cmd") == "quit":
             break
-        with lock:
-            state["mode"] = msg.get("state", "idle")
-            state["count"] = int(msg.get("count") or 0)
-            if msg.get("appUri"):
-                state["appUri"] = msg["appUri"]
-        apply_current(0)
+        state["mode"] = msg.get("state", "idle")
+        state["count"] = int(msg.get("count") or 0)
+        state["runningCount"] = int(msg.get("runningCount") or 0)
+        if msg.get("appUri"):
+            state["appUri"] = msg["appUri"]
+        apply_current()
 finally:
-    stop_evt.set()
-    with lock:
-        app_uri = state["appUri"]
-    clear(app_uri)
+    close_kde_job()
+    clear_unity(state["appUri"])
 `;
 
 const WIN32_TASKBAR_BRIDGE = String.raw`
@@ -118,6 +184,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Timers;
 
 public static class ClankerTaskbar {
   [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -147,8 +214,12 @@ public static class ClankerTaskbar {
   [DllImport("user32.dll", SetLastError = true)]
   private static extern bool DestroyIcon(IntPtr hIcon);
 
+  private static readonly object _sync = new object();
   private static ITaskbarList3 _tb;
   private static IntPtr _lastIcon = IntPtr.Zero;
+  private static IntPtr _spinHwnd = IntPtr.Zero;
+  private static Timer _spinTimer;
+  private static int _spinStep = 0;
 
   private static ITaskbarList3 Tb() {
     if (_tb == null) {
@@ -158,38 +229,85 @@ public static class ClankerTaskbar {
     return _tb;
   }
 
-  private static void ClearIcon(IntPtr hwnd) {
-    Tb().SetOverlayIcon(hwnd, IntPtr.Zero, "");
-    if (_lastIcon != IntPtr.Zero) { DestroyIcon(_lastIcon); _lastIcon = IntPtr.Zero; }
+  private static void StopSpinnerLocked() {
+    if (_spinTimer != null) {
+      _spinTimer.Stop();
+      _spinTimer.Dispose();
+      _spinTimer = null;
+    }
+    _spinHwnd = IntPtr.Zero;
+  }
+
+  private static void SetIconLocked(IntPtr hwnd, IntPtr nextIcon, string desc) {
+    Tb().SetOverlayIcon(hwnd, nextIcon, desc);
+    if (_lastIcon != IntPtr.Zero) { DestroyIcon(_lastIcon); }
+    _lastIcon = nextIcon;
+  }
+
+  private static void ClearIconLocked(IntPtr hwnd) {
+    SetIconLocked(hwnd, IntPtr.Zero, "");
+  }
+
+  private static void RenderSpinnerFrameLocked(IntPtr hwnd, int step) {
+    using (var bmp = new Bitmap(16, 16))
+    using (var g = Graphics.FromImage(bmp)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      using (var bg = new SolidBrush(Color.FromArgb(220, 22, 26, 34))) {
+        g.FillEllipse(bg, 0, 0, 15, 15);
+      }
+      using (var track = new Pen(Color.FromArgb(75, 255, 255, 255), 2.1f)) {
+        g.DrawEllipse(track, 2.5f, 2.5f, 10f, 10f);
+      }
+      using (var arc = new Pen(Color.FromArgb(255, 56, 189, 248), 2.2f)) {
+        arc.StartCap = LineCap.Round;
+        arc.EndCap = LineCap.Round;
+        g.DrawArc(arc, 2.5f, 2.5f, 10f, 10f, (step * 30) % 360, 240);
+      }
+      SetIconLocked(hwnd, bmp.GetHicon(), "Clanker running");
+    }
   }
 
   public static void Apply(IntPtr hwnd, string state, int count) {
     if (hwnd == IntPtr.Zero) return;
-    if (state == "approval" && count > 0) {
-      Tb().SetProgressState(hwnd, 8); // TBPF_PAUSED (amber highlight)
-      Tb().SetProgressValue(hwnd, 100, 100);
-      ClearIcon(hwnd);
-      using (var bmp = new Bitmap(16, 16))
-      using (var g = Graphics.FromImage(bmp)) {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var bg = new SolidBrush(Color.FromArgb(255, 245, 158, 11))) {
-          g.FillEllipse(bg, 0, 0, 15, 15);
+    lock (_sync) {
+      StopSpinnerLocked();
+      if (state == "approval" && count > 0) {
+        Tb().SetProgressState(hwnd, 8); // TBPF_PAUSED (amber highlight)
+        Tb().SetProgressValue(hwnd, 100, 100);
+        using (var bmp = new Bitmap(16, 16))
+        using (var g = Graphics.FromImage(bmp)) {
+          g.SmoothingMode = SmoothingMode.AntiAlias;
+          using (var bg = new SolidBrush(Color.FromArgb(255, 245, 158, 11))) {
+            g.FillEllipse(bg, 0, 0, 15, 15);
+          }
+          string label = count > 9 ? "9+" : count.ToString();
+          using (var font = new Font("Segoe UI", label.Length > 1 ? 6.5f : 8.5f, FontStyle.Bold, GraphicsUnit.Point))
+          using (var fg = new SolidBrush(Color.FromArgb(255, 20, 20, 24)))
+          using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
+            g.DrawString(label, font, fg, new RectangleF(0, 0, 16, 16), sf);
+          }
+          SetIconLocked(hwnd, bmp.GetHicon(), "Clanker approval required");
         }
-        string label = count > 9 ? "9+" : count.ToString();
-        using (var font = new Font("Segoe UI", label.Length > 1 ? 6.5f : 8.5f, FontStyle.Bold, GraphicsUnit.Point))
-        using (var fg = new SolidBrush(Color.FromArgb(255, 20, 20, 24)))
-        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
-          g.DrawString(label, font, fg, new RectangleF(0, 0, 16, 16), sf);
-        }
-        _lastIcon = bmp.GetHicon();
-        Tb().SetOverlayIcon(hwnd, _lastIcon, "Clanker approval required");
+      } else if (state == "running") {
+        // Smooth circular loading ring overlay instead of full-tile progress sweep.
+        Tb().SetProgressState(hwnd, 0); // TBPF_NOPROGRESS
+        _spinHwnd = hwnd;
+        _spinStep = 0;
+        RenderSpinnerFrameLocked(hwnd, 0);
+        _spinTimer = new Timer(75);
+        _spinTimer.AutoReset = true;
+        _spinTimer.Elapsed += (s, e) => {
+          lock (_sync) {
+            if (_spinHwnd == IntPtr.Zero) return;
+            _spinStep = (_spinStep + 1) % 12;
+            RenderSpinnerFrameLocked(_spinHwnd, _spinStep);
+          }
+        };
+        _spinTimer.Start();
+      } else {
+        ClearIconLocked(hwnd);
+        Tb().SetProgressState(hwnd, 0); // TBPF_NOPROGRESS
       }
-    } else if (state == "running") {
-      ClearIcon(hwnd);
-      Tb().SetProgressState(hwnd, 1); // TBPF_INDETERMINATE (green loading sweep)
-    } else {
-      ClearIcon(hwnd);
-      Tb().SetProgressState(hwnd, 0); // TBPF_NOPROGRESS
     }
   }
 }
@@ -485,11 +603,12 @@ function createTaskbarBridge({
     if (disposed || !supported) return;
     const isEnabled = typeof enabled === 'function' ? Boolean(enabled()) : Boolean(enabled);
     const effective = isEnabled
-      ? { state: taskbarState?.state || 'idle', count: Number(taskbarState?.count) || 0 }
-      : { state: 'idle', count: 0 };
+      ? { state: taskbarState?.state || 'idle', count: Number(taskbarState?.count) || 0, runningCount: Number(taskbarState?.runningCount) || 0 }
+      : { state: 'idle', count: 0, runningCount: 0 };
     const payload = {
       state: effective.state,
       count: effective.count,
+      runningCount: effective.runningCount,
       ...(appUri ? { appUri } : {}),
     };
     const key = JSON.stringify(payload);
@@ -536,4 +655,6 @@ module.exports = {
   resolveLinuxDesktopUri,
   summarizeActivity,
   createTaskbarBridge,
+  LINUX_DBUS_BRIDGE,
+  WIN32_TASKBAR_BRIDGE,
 };

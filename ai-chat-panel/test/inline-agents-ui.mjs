@@ -193,11 +193,43 @@ try {
       const forkPaths = council.querySelectorAll('.ia-manifold.is-fork path.ia-manifold-path[data-agent]').length;
       const convergePaths = council.querySelectorAll('.ia-manifold.is-converge path.ia-manifold-path[data-agent]').length;
       const cols = council.querySelectorAll('.ia-col').length;
+      const diamondRect = council.querySelector('.ia-head .ia-node-diamond').getBoundingClientRect();
+      const headIconRect = council.querySelector('.ia-head-icon').getBoundingClientRect();
+      const diamondCenterY = diamondRect.top + diamondRect.height / 2;
+      const headIconCenterY = headIconRect.top + headIconRect.height / 2;
+      const headTitle = council.querySelector('.ia-head-title').textContent;
+      const colNames = [...council.querySelectorAll('.ia-col-name')].map((el) => el.textContent);
+      const colTopsHidden = [...council.querySelectorAll('.ia-col-top')].every((el) => el.hidden);
+      const modelRowsInline = [...council.querySelectorAll('.ia-col-model')].every((row) => {
+        const icon = row.querySelector('.ia-mark svg');
+        const label = row.querySelector('.ia-col-model-text');
+        if (!icon || !label) return false;
+        const ir = icon.getBoundingClientRect();
+        const lr = label.getBoundingClientRect();
+        return lr.left >= ir.right - 1 && Math.abs((ir.top + ir.height / 2) - (lr.top + lr.height / 2)) <= 3;
+      });
+      const runningCol = council.querySelector('.ia-col[data-agent-id="council-gemini"]');
+      const doneCol = council.querySelector('.ia-col[data-agent-id="council-claude"]');
+      const runningSpinnerVisible = !runningCol.querySelector('.ia-spinner').hidden;
+      const runningDotHidden = runningCol.querySelector('.ia-dot').hidden;
+      const runningStatusLabel = runningCol.querySelector('.ia-col-status-label').textContent;
+      const doneSpinnerHidden = doneCol.querySelector('.ia-spinner').hidden;
+      const doneDotVisible = !doneCol.querySelector('.ia-dot').hidden;
       return {
         children,
         blockCount: blocks.length,
         singleAlignedLeft: Math.abs(singleRect.left - turnRect.left) <= 1.5,
         councilAlignedLeft: Math.abs(councilRect.left - turnRect.left) <= 1.5,
+        diamondIconDeltaY: Math.abs(diamondCenterY - headIconCenterY),
+        headTitle,
+        colNames,
+        colTopsHidden,
+        modelRowsInline,
+        runningSpinnerVisible,
+        runningDotHidden,
+        runningStatusLabel,
+        doneSpinnerHidden,
+        doneDotVisible,
         hasSingleBtn: Boolean(single.querySelector('.ia-single-btn')),
         hasCouncilGroup: Boolean(council.querySelector('.ia-group')),
         forkPaths,
@@ -208,14 +240,35 @@ try {
     assert.equal(inlineCheck.blockCount, 2, `${theme}: 2 inline agent blocks (single + council)`);
     assert.equal(inlineCheck.singleAlignedLeft, true, `${theme}: single agent block aligned to .turn spine`);
     assert.equal(inlineCheck.councilAlignedLeft, true, `${theme}: council block aligned to .turn spine`);
+    assert.ok(inlineCheck.diamondIconDeltaY <= 1.25, `${theme}: split diamond aligned vertically with Council icon (delta=${inlineCheck.diamondIconDeltaY.toFixed(2)}px)`);
+    assert.match(inlineCheck.headTitle, /Council · Review top-right Agents button/i, `${theme}: council header shows shared human-readable prompt title`);
+    assert.equal(inlineCheck.colTopsHidden, true, `${theme}: shared-topic council cards avoid repeating the identical heading 3x`);
+    assert.ok(inlineCheck.colNames.every((n) => !/council-ui/i.test(n)), `${theme}: raw AI slugs replaced with human-readable titles (${JSON.stringify(inlineCheck.colNames)})`);
+    assert.equal(inlineCheck.modelRowsInline, true, `${theme}: provider icon and model name sit side-by-side`);
+    assert.equal(inlineCheck.runningSpinnerVisible, true, `${theme}: running card uses standard .pending-orb spinner`);
+    assert.equal(inlineCheck.runningDotHidden, true, `${theme}: running card hides static running dot`);
+    assert.match(inlineCheck.runningStatusLabel, /^Running tool · View$/, `${theme}: running card mirrors .msg-pending status label`);
+    assert.equal(inlineCheck.doneSpinnerHidden, true, `${theme}: finished card hides spinner`);
+    assert.equal(inlineCheck.doneDotVisible, true, `${theme}: finished card shows settled dot`);
     assert.equal(inlineCheck.hasSingleBtn, true);
     assert.equal(inlineCheck.hasCouncilGroup, true);
     assert.equal(inlineCheck.cols, 3, `${theme}: 3 council columns`);
     assert.equal(inlineCheck.forkPaths, 3, `${theme}: 3 dashed fork Bezier splines`);
     assert.equal(inlineCheck.convergePaths, 2, `${theme}: 2 dashed converge Bezier splines for the 2 finished reviewers`);
 
-    // Capture full-panel review screenshot + tightly cropped top-right rail + tightly cropped inline turn
+    // Capture full-panel review screenshot + tightly cropped top-right rail + tightly cropped inline turn + tight council crop
     await page.screenshot({ path: path.join(outDir, `inline-agents-full-${theme}.png`) });
+
+    const councilBox = await page.locator('.ia-group').first().boundingBox();
+    await page.screenshot({
+      path: path.join(outDir, `inline-agents-council-${theme}.png`),
+      clip: {
+        x: Math.max(0, councilBox.x - 10),
+        y: Math.max(0, councilBox.y - 8),
+        width: Math.min(820 - Math.max(0, councilBox.x - 10), councilBox.width + 20),
+        height: Math.min(860 - Math.max(0, councilBox.y - 8), councilBox.height + 16),
+      },
+    });
 
     const turnBox = await page.locator('#transcript > .turn').boundingBox();
     await page.screenshot({
@@ -263,13 +316,17 @@ try {
     const narrowCheck = await page.evaluate(() => {
       const group = document.querySelector('.ia-group');
       const grid = group.querySelector('.ia-grid');
+      const iconRect = group.querySelector('.ia-head-icon').getBoundingClientRect();
+      const titleRect = group.querySelector('.ia-head-title').getBoundingClientRect();
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
         colsVar: grid.style.getPropertyValue('--ia-cols'),
         groupWidth: Math.round(group.getBoundingClientRect().width),
+        headLeadSameRow: Math.abs((iconRect.top + iconRect.height / 2) - (titleRect.top + titleRect.height / 2)) <= 3,
       };
     });
     assert.equal(narrowCheck.overflowX, false, `${theme}: zero horizontal overflow at 380px`);
+    assert.equal(narrowCheck.headLeadSameRow, true, `${theme}: council icon and title stay on the same line at 380px`);
     if (theme === 'dark') {
       const narrowTurn = await page.locator('#transcript > .turn').boundingBox();
       await page.screenshot({
@@ -306,7 +363,196 @@ try {
   assert.deepEqual(panelProblems, [], 'panel mode: no page errors');
   await panelPage.close();
 
-  console.log('Inline agents & top-right Agents button UI verification passed (dark, light, narrow, panel).');
+  // Regression: opening a chat replays its whole subagent log (a real one: 657 events, 22 agents, 2 MB). Rendering the inline
+  // cards and splines per event re-laid out the page hundreds of times and froze the window for seconds; one render per frame.
+  const { page: replayPage, problems: replayProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
+  await replayPage.clock.resume();
+  const replayMs = await replayPage.evaluate(() => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: { id: 'replay-1', modelId: 'auto', messages: [{ role: 'user', text: 'Council' }, { role: 'assistant', agent: 'claude', text: 'Started.' }] } } }));
+    const base = Date.now() - 600_000;
+    const events = [];
+    for (let a = 0; a < 22; a++) {
+      const id = `bridge:/work/council-${a}`;
+      events.push({ type: 'subagent_start', id, agent: ['claude', 'codex', 'gemini'][a % 3], external: true, description: `Council seat ${a}`, subagentType: 'council', launchedAt: base + a, at: base + a });
+      for (let e = 0; e < 28; e++) events.push({ type: 'subagent_event', id, at: base + a * 100 + e, event: e % 2 ? { type: 'tool_end', toolId: `t${e}`, output: 'x'.repeat(2000) } : { type: 'tool_start', toolId: `t${e + 1}`, name: 'Bash', command: 'npm test' } });
+      events.push({ type: 'subagent_end', id, at: base + a * 100 + 99, output: 'Verdict: fine.' });
+    }
+    const started = performance.now();
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'subagentReplay', events } }));
+    return performance.now() - started;
+  });
+  await replayPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const replayCols = await replayPage.evaluate(() => document.querySelectorAll('.ia-col').length);
+  assert.ok(replayCols >= 22, `replay: all 22 agents get inline columns (got ${replayCols})`);
+  assert.ok(replayMs < 1500, `replay: 660 subagent events dispatch in ${Math.round(replayMs)} ms (inline cards render once per frame, not per event)`);
+  assert.deepEqual(replayProblems, [], 'replay: no page errors');
+  await replayPage.close();
+
+  // Regression: multi-turn reload & paginated history — inline agents and historical routine pointers must stay
+  // inside their own turn right next to the tools/thinking steps that spawned them (BEFORE that turn's final reply),
+  // NEVER dumped in a stack after the newest message.
+  const { page: histPage, problems: histProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
+  const sendHist = (data) => histPage.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+  const t0 = Date.parse('2026-12-08T01:00:00.000Z');
+  const t1 = Date.parse('2026-12-08T01:20:00.000Z');
+  const t2 = Date.parse('2026-12-08T01:40:00.000Z');
+
+  // Initial tail load (historyStart: 4 -> Turn 0 & Routine 0 are in unloaded earlier history!)
+  await sendHist({
+    type: 'chatLoaded',
+    chat: {
+      id: 'hist-1',
+      modelId: 'gemini:gemini-4-neon-high',
+      historyStart: 4,
+      historyUserStart: 1,
+      messages: [
+        { role: 'user', text: 'Run a 2-vendor review on the composer layout.', at: new Date(t1).toISOString() },
+        {
+          role: 'assistant',
+          agent: 'gemini',
+          modelLabel: 'Gemini 4 Neon High',
+          text: 'Starting the review.\n\nBoth reviewers agreed on moving the Agents button out of the composer.',
+          at: new Date(t1 + 90_000).toISOString(),
+        },
+        { role: 'thought', offset: 20, startedAt: t1 + 2_000, durationMs: 3_000, text: 'Spawning Claude and Codex to inspect the composer bar.' },
+        {
+          role: 'tool',
+          offset: 20,
+          startedAt: t1 + 6_000,
+          durationMs: 2_000,
+          done: true,
+          event: { toolId: 'bash-council-1', name: 'Bash', command: 'clanker-agent start --task hist-council-claude && clanker-agent start --task hist-council-codex', output: 'started' },
+        },
+        { role: 'user', text: 'Great, summarize the status now.', at: new Date(t2).toISOString() },
+        {
+          role: 'assistant',
+          agent: 'gemini',
+          modelLabel: 'Gemini 4 Neon High',
+          text: 'Everything is verified and ready to reload.',
+          at: new Date(t2 + 12_000).toISOString(),
+        },
+      ],
+    },
+  });
+  await sendHist({ type: 'detailLevel', level: 3 });
+
+  // Replay historical routine from unloaded Turn 0 with appendIfMissing: false (matching extension.js postRoutineSnapshots)
+  const oldRoutine = {
+    runId: 'rtn-old-slice2',
+    routineId: 'slice2',
+    title: 'Slice 2 · Historical Routine',
+    status: 'done',
+    parentChatId: 'hist-1',
+    createdAt: new Date(t0 + 10_000).toISOString(),
+    updatedAt: new Date(t0 + 40_000).toISOString(),
+    routine: { id: 'slice2', title: 'Slice 2 · Historical Routine', steps: [{ id: 's1', kind: 'split', lanes: [{ id: 'w1', title: 'Daemon', model: 'claude-opus-5-5-high' }] }] },
+    stepStates: { s1: { status: 'done' } },
+    lanes: { w1: { id: 'w1', title: 'Daemon', status: 'merged', worktree: { branch: 'clanker/rtn-old-w1' }, changedFiles: ['a.rs'] } },
+  };
+  await sendHist({ type: 'routineSnapshot', chatId: 'hist-1', run: oldRoutine, appendIfMissing: false });
+
+  // Replay subagents from BOTH unloaded Turn 0 and loaded Turn 1!
+  await sendHist({
+    type: 'subagentReplay',
+    events: [
+      { type: 'subagent_start', id: 'bridge:/work/old-turn0-agent', agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', external: true, description: 'old-turn0-agent', subagentType: 'Cross-vendor task', launchedAt: t0 + 5_000, at: t0 + 5_000 },
+      { type: 'subagent_end', id: 'bridge:/work/old-turn0-agent', agent: 'codex', external: true, at: t0 + 25_000, durationMs: 20_000, output: 'Old turn 0 finding.' },
+      { type: 'subagent_start', id: 'bridge:/work/hist-council-claude', agent: 'claude', model: 'claude-opus-5-5', effort: 'high', external: true, description: 'hist-council-claude', subagentType: 'council', launchedAt: t1 + 7_000, at: t1 + 7_000 },
+      { type: 'subagent_end', id: 'bridge:/work/hist-council-claude', agent: 'claude', external: true, at: t1 + 35_000, durationMs: 28_000, output: 'Move #agentsBtn to the top-right rail.' },
+      { type: 'subagent_start', id: 'bridge:/work/hist-council-codex', agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', external: true, description: 'hist-council-codex', subagentType: 'council', launchedAt: t1 + 7_500, at: t1 + 7_500 },
+      { type: 'subagent_end', id: 'bridge:/work/hist-council-codex', agent: 'codex', external: true, at: t1 + 38_000, durationMs: 30_500, output: 'Keep inline agent cards aligned with steps.' },
+    ],
+  });
+  await histPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+  const histCheck = await histPage.evaluate(() => {
+    const turns = [...document.querySelectorAll('#transcript > .turn')];
+    const t1El = turns[0];
+    const t2El = turns[1];
+    const t1Kids = [...t1El.children];
+    const inlineIdx = t1Kids.findIndex((el) => el.classList.contains('inline-agents'));
+    const lastReplyIdx = t1Kids.findLastIndex((el) => el.classList.contains('msg-assistant'));
+    const workIdx = t1Kids.findIndex((el) => el.classList.contains('work-summary'));
+    return {
+      turnCount: turns.length,
+      t1InlineCount: t1El.querySelectorAll(':scope > .inline-agents').length,
+      t2InlineCount: t2El.querySelectorAll(':scope > .inline-agents').length,
+      inlineAfterWork: workIdx >= 0 && inlineIdx > workIdx,
+      inlineBeforeFinalReply: inlineIdx >= 0 && lastReplyIdx > inlineIdx,
+      dumpedRoutineCount: document.querySelectorAll('#transcript > .routine-block').length,
+      unloadedAgentRendered: Boolean(document.querySelector('[data-agent-id="bridge:/work/old-turn0-agent"]')),
+      agentsBadge: document.getElementById('agentsBadge')?.textContent,
+    };
+  });
+  assert.equal(histCheck.turnCount, 2, 'hist: 2 turns in initial tail');
+  assert.equal(histCheck.t1InlineCount, 1, 'hist: Turn 1 holds its own Council inline');
+  assert.equal(histCheck.t2InlineCount, 0, 'hist: Turn 2 (latest turn) has ZERO stale agents dumped on it');
+  assert.equal(histCheck.inlineAfterWork, true, 'hist: Turn 1 Council sits right after its tool/thinking steps');
+  assert.equal(histCheck.inlineBeforeFinalReply, true, 'hist: Turn 1 Council sits BEFORE Turn 1 final assistant reply');
+  assert.equal(histCheck.dumpedRoutineCount, 0, 'hist: historical routine from unloaded Turn 0 is NOT dumped at the bottom');
+  assert.equal(histCheck.unloadedAgentRendered, false, 'hist: agent from unloaded Turn 0 is NOT dumped onto Turn 1/2');
+  assert.equal(histCheck.agentsBadge, '4', 'hist: top-right Agents badge still counts all chat agents including unloaded history');
+
+  // Capture tightly cropped screenshot of the multi-turn reload!
+  const histTurnsBox = await histPage.evaluate(() => {
+    const turns = [...document.querySelectorAll('#transcript > .turn')];
+    const r1 = turns[0].getBoundingClientRect();
+    const r2 = turns[1].getBoundingClientRect();
+    return { x: Math.min(r1.x, r2.x), y: r1.y, width: Math.max(r1.width, r2.width), height: r2.bottom - r1.y };
+  });
+  await histPage.screenshot({
+    path: path.join(outDir, 'inline-agents-multiturn-dark.png'),
+    clip: {
+      x: Math.max(0, histTurnsBox.x - 10),
+      y: Math.max(0, histTurnsBox.y - 8),
+      width: Math.min(820 - Math.max(0, histTurnsBox.x - 10), histTurnsBox.width + 20),
+      height: Math.min(860 - Math.max(0, histTurnsBox.y - 8), histTurnsBox.height + 16),
+    },
+  });
+
+  // Now simulate scrolling up and receiving Turn 0 + Routine 0 via chatHistory prepend!
+  await histPage.evaluate(() => {
+    const t = document.getElementById('transcript');
+    t.scrollTop = 0;
+    t.dispatchEvent(new Event('scroll'));
+  });
+  await histPage.waitForFunction(() => window.sent.some((m) => m.type === 'requestChatHistory' && m.chatId === 'hist-1'));
+  const reqId = await histPage.evaluate(() => window.sent.findLast((m) => m.type === 'requestChatHistory' && m.chatId === 'hist-1')?.requestId);
+  await sendHist({
+    type: 'chatHistory',
+    chatId: 'hist-1',
+    requestId: reqId,
+    rangeStart: 0,
+    rangeEnd: 4,
+    historyStart: 0,
+    historyEnd: 4,
+    historyUserStart: 0,
+    historyUserEnd: 1,
+    messages: [
+      { role: 'user', text: 'Kick off historical turn 0 and Slice 2 routine.', at: new Date(t0).toISOString() },
+      { role: 'assistant', agent: 'claude', modelLabel: 'Claude Opus High', text: 'Turn 0 finished.', at: new Date(t0 + 30_000).toISOString() },
+      { role: 'routine', runId: 'rtn-old-slice2', routineId: 'slice2', title: 'Slice 2 · Historical Routine', at: new Date(t0 + 10_000).toISOString() },
+    ],
+  });
+  await histPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const afterPrepend = await histPage.evaluate(() => {
+    const kids = [...document.getElementById('transcript').children];
+    const t0El = kids.find((el) => el.classList.contains('turn'));
+    const routineIdx = kids.findIndex((el) => el.classList.contains('routine-block') && el.dataset.runId === 'rtn-old-slice2');
+    const lastTurnIdx = kids.findLastIndex((el) => el.classList.contains('turn'));
+    return {
+      t0HasAgent: Boolean(t0El?.querySelector('[data-agent-id="bridge:/work/old-turn0-agent"]')),
+      routineBeforeLatestTurn: routineIdx >= 0 && routineIdx < lastTurnIdx,
+      t2StillClean: kids[lastTurnIdx]?.querySelectorAll(':scope > .inline-agents').length === 0,
+    };
+  });
+  assert.equal(afterPrepend.t0HasAgent, true, 'prepend: Turn 0 agent snaps into Turn 0 once Turn 0 loads');
+  assert.equal(afterPrepend.routineBeforeLatestTurn, true, 'prepend: Slice 2 routine renders in its historical slot before Turn 1/2');
+  assert.equal(afterPrepend.t2StillClean, true, 'prepend: latest Turn 2 remains completely clean');
+  assert.deepEqual(histProblems, [], 'hist: no page errors');
+  await histPage.close();
+
+  console.log('Inline agents & top-right Agents button UI verification passed (dark, light, narrow, panel, replay, multiturn).');
 } finally {
   await browser.close();
 }

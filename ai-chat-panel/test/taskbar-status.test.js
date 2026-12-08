@@ -9,6 +9,8 @@ const {
   resolveLinuxDesktopUri,
   summarizeActivity,
   createTaskbarBridge,
+  LINUX_DBUS_BRIDGE,
+  WIN32_TASKBAR_BRIDGE,
 } = require('../lib/taskbar-status.js');
 
 test('resolveLinuxDesktopUri selects matching .desktop file for VS Code, Insiders, and Antigravity', () => {
@@ -128,4 +130,12 @@ test('createTaskbarBridge lazily spawns on Linux/Windows, deduplicates payloads,
     bridge.dispose();
     assert.equal(lines.at(-1).cmd, 'quit');
   }
+});
+
+test('OS taskbar helpers use smooth loading circles instead of choppy progress-bar sweeps', () => {
+  assert.match(LINUX_DBUS_BRIDGE, /org\.kde\.JobViewServerV2/, 'Linux helper registers KDE native indeterminate spinner');
+  assert.match(LINUX_DBUS_BRIDGE, /org\.kde\.JobViewV3/, 'Linux helper updates & terminates KDE JobView cleanly');
+  assert.doesNotMatch(LINUX_DBUS_BRIDGE, /waves\s*=/, 'choppy 0.85s Unity progress sweep is removed');
+  assert.match(WIN32_TASKBAR_BRIDGE, /DrawArc/, 'Windows helper draws a circular loading ring overlay');
+  assert.doesNotMatch(WIN32_TASKBAR_BRIDGE, /TBPF_INDETERMINATE/, 'Windows helper replaces blocky progress bar sweep');
 });

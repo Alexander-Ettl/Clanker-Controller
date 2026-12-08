@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -314,6 +314,16 @@
                     ],
                     "default": "z",
                     "markdownDescription": "Default height (up) axis for 3D CAD previews. You can also switch it per model from the 3D viewer's settings button."
+                },
+                "aiChatPanel.cadAutoOrient": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Automatically detect the vertical (up) axis and hero camera angle for 3D parts, assemblies, and scenes when no per-program orientation is saved."
+                },
+                "aiChatPanel.cadProgramOrientations": {
+                    "type": "object",
+                    "default": {},
+                    "markdownDescription": "Saved 3D orientation profiles keyed by source program ID (for example `blender`, `solidcraft`, `stepcraft`, `solidworks`, `bambu-studio`). Each entry stores `{ upAxis, yaw?, pitch?, label? }` and is recalled automatically whenever a model from that program opens."
                 },
                 "aiChatPanel.antigravityRing": {
                     "type": "string",

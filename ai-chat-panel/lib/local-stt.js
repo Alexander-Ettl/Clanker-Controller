@@ -574,6 +574,63 @@ class LocalSttManager {
       if (input.temp) fs.rm(input.file, { force: true }, () => {});
     }
   }
+
+  /** Word/segment-timed local Whisper transcription (`-ojf`, no `-nt`) for video captions & transcript scrubbing. */
+  async transcribeTimed(audioPath, { modelId = DEFAULT_LOCAL_MODEL, vocabularyPrompt = '', language = '', ffmpeg = 'ffmpeg', signal } = {}) {
+    const runtime = this.findRuntime();
+    if (!runtime) {
+      throw new Error('Local transcription runtime (whisper-cli) is not installed. Open Chat Settings > Voice and click Install & download.');
+    }
+    const model = modelById(modelId);
+    const modelFile = this.modelPath(model.id);
+    if (!this.isModelInstalled(model.id)) {
+      throw new Error(`Local model "${model.label}" is not downloaded yet. Open Chat Settings > Voice and click Download model.`);
+    }
+    const input = await this.ensureWavInput(audioPath, ffmpeg);
+    const outBase = path.join(os.tmpdir(), `clanker-stt-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+    const jsonFile = `${outBase}.json`;
+    try {
+      const lang = language || model.language || 'auto';
+      const args = ['-m', modelFile, '-f', input.file, '-l', lang, '-ojf', '-of', outBase, '-np'];
+      if (vocabularyPrompt) args.push('--prompt', vocabularyPrompt);
+      await runProcess(runtime.path, args, {
+        env: this.env,
+        spawnImpl: this.spawnImpl,
+        timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+        signal,
+      });
+      const raw = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
+      const segments = [];
+      const words = [];
+      for (const item of Array.isArray(raw?.transcription) ? raw.transcription : []) {
+        const segText = String(item?.text || '').trim();
+        const segStart = Number(item?.offsets?.from) / 1000;
+        const segEnd = Number(item?.offsets?.to) / 1000;
+        if (segText) {
+          segments.push({
+            text: segText,
+            start: Number.isFinite(segStart) ? Number(segStart.toFixed(3)) : 0,
+            end: Number.isFinite(segEnd) ? Number(segEnd.toFixed(3)) : 0,
+          });
+        }
+        if (Array.isArray(item?.tokens)) {
+          for (const tok of item.tokens) {
+            const w = String(tok?.text || '').trim();
+            if (!w || /^\[.*\]$/.test(w)) continue;
+            const s = Number(tok?.offsets?.from) / 1000;
+            const e = Number(tok?.offsets?.to) / 1000;
+            if (Number.isFinite(s) && Number.isFinite(e)) {
+              words.push({ word: w, start: Number(s.toFixed(3)), end: Number(e.toFixed(3)) });
+            }
+          }
+        }
+      }
+      return { text: segments.map((s) => s.text).join(' ').trim(), words, segments };
+    } finally {
+      if (input.temp) fs.rm(input.file, { force: true }, () => {});
+      fs.rm(jsonFile, { force: true }, () => {});
+    }
+  }
 }
 
 module.exports = {

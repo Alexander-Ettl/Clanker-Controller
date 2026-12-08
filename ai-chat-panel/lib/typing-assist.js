@@ -7,6 +7,7 @@ const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decis
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
 
 const DEFAULTS = Object.freeze({ spelling: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
+const GRAMMAR_RETRY_MS = 60_000;
 const PROMPT_EXAMPLES = 'User: Fix the layout of the settings panel.\nUser: Prüfe die Reihenfolge der Projekte.\nUser: ';
 function preferences(value = {}) {
   return {
@@ -83,6 +84,7 @@ class TypingAssist {
     this.cache = path.join(resolveLocalDecisionDir(), 'dictionaries');
     this.pending = new Map();
     this.id = 0;
+    this.grammarRetryAt = 0;
   }
   spell(payload, signal) {
     signal?.throwIfAborted();
@@ -121,17 +123,24 @@ class TypingAssist {
     });
   }
   async grammar(text, language, signal) {
-    const response = await fetch('http://127.0.0.1:8081/v2/check', {
-      method: 'POST', redirect: 'error', body: new URLSearchParams({ text, language, ...(language === 'auto' ? { preferredVariants: 'en-US,de-DE' } : {}) }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(1600)]),
-    });
-    if (!response.ok) throw new Error(`LanguageTool returned HTTP ${response.status}.`);
-    const { matches } = await response.json();
-    return (matches || []).slice(0, 30).flatMap(({ offset, length, message, replacements }) =>
-      Number.isInteger(offset) && Number.isInteger(length) && offset >= 0 && length > 0 && offset + length <= text.length
-        && text.slice(offset, offset + length).trim()
-        ? [{ start: offset, end: offset + length, grammar: String(message).slice(0, 240), suggestions: (replacements || []).slice(0, 5).map(item => String(item.value).slice(0, 120)) }]
-        : []);
+    if (Date.now() < this.grammarRetryAt) return [];
+    try {
+      const response = await fetch('http://127.0.0.1:8081/v2/check', {
+        method: 'POST', redirect: 'error', body: new URLSearchParams({ text, language, ...(language === 'auto' ? { preferredVariants: 'en-US,de-DE' } : {}) }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(1600)]),
+      });
+      if (!response.ok) throw new Error(`LanguageTool returned HTTP ${response.status}.`);
+      this.grammarRetryAt = 0;
+      const { matches } = await response.json();
+      return (matches || []).slice(0, 30).flatMap(({ offset, length, message, replacements }) =>
+        Number.isInteger(offset) && Number.isInteger(length) && offset >= 0 && length > 0 && offset + length <= text.length
+          && text.slice(offset, offset + length).trim()
+          ? [{ start: offset, end: offset + length, grammar: String(message).slice(0, 240), suggestions: (replacements || []).slice(0, 5).map(item => String(item.value).slice(0, 120)) }]
+          : []);
+    } catch (error) {
+      if (!signal?.aborted) this.grammarRetryAt = Date.now() + GRAMMAR_RETRY_MS;
+      throw error;
+    }
   }
   async complete(text, target, prefs, signal, remote) {
     const suffix = text.slice(-1200);

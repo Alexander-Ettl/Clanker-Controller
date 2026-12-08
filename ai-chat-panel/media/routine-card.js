@@ -13,6 +13,10 @@
   const MERGE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M4.5 5v1.5c0 2 3.5 2 3.5 4.5M11.5 5v1.5c0 2-3.5 2-3.5 4.5"/></svg>';
   const GATE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 13 4.3v3.5c0 3-2.1 5-5 6-2.9-1-5-3-5-6V4.3z"/><path d="m5.8 8.1 1.5 1.5 3-3.1"/></svg>';
   const AGENTS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="10" height="8" rx="2.5"/><path d="M8 5V2.75M1.75 8.25v2M14.25 8.25v2"/><circle cx="6.1" cy="8.75" r="0.85" fill="currentColor"/><circle cx="9.9" cy="8.75" r="0.85" fill="currentColor"/></svg>';
+  const STEER_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m10.6 5.4-1.6 3.6-3.6 1.6 1.6-3.6z"/></svg>';
+  const HANDOFF_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M9.2 4.6 12.6 8l-3.4 3.4"/></svg>';
+  const SUPERVISOR_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8s2.4-4 6.2-4 6.2 4 6.2 4-2.4 4-6.2 4-6.2-4-6.2-4z"/><circle cx="8" cy="8" r="1.8"/></svg>';
+  const PREVIEW_KIND_LABELS = { cad: 'CAD', pcb: 'PCB', web: 'WEB', video: 'VID', test: 'TEST' };
 
   const TERMINAL_STATUSES = new Set(['done', 'failed', 'cancelled', 'capped']);
 
@@ -53,7 +57,7 @@
   function shortModel(model) {
     if (!model || model === 'auto') return 'Auto';
     return String(model)
-      .replace(/^gemini:/, '')
+      .replace(/^(?:gemini|claude|codex|copilot):/i, '')
       .replace(/(\d)-(\d)/g, '$1.$2')
       .replace(/^claude-/i, 'Claude ')
       .replace(/^gpt-/i, 'GPT ')
@@ -62,6 +66,17 @@
       .replace(/\b([a-z])/g, (ch) => ch.toUpperCase())
       .replace(/\bGpt\b/g, 'GPT')
       .slice(0, 26);
+  }
+
+  function formatLaneTool(rawTool) {
+    const t = String(rawTool || '').trim();
+    if (!t) return 'Thinking';
+    const lower = t.toLowerCase();
+    if (/(?:^|_)(?:bash|shell|command|exec|run_command|terminal)$/.test(lower)) return 'Running command';
+    if (/(?:^|_)(?:edit_file|write_file|replace|patch|edit)$/.test(lower)) return 'Editing';
+    if (/(?:^|_)(?:read_file|view_file|read)$/.test(lower)) return 'Reading';
+    if (/(?:^|_)(?:grep|search|find|rg|glob)$/.test(lower)) return 'Searching';
+    return t.replace(/[_-]+/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase());
   }
 
   function formatDuration(ms) {
@@ -191,6 +206,178 @@
 
     hoverCard.addEventListener('mouseenter', () => clearTimeout(hoverHideTimer));
     hoverCard.addEventListener('mouseleave', () => hideHoverCard(false));
+
+    // Floating Liquid Glass popover for 1-click Steer Lane & Pass Context -> Sibling Lane (ORCH-01).
+    const orchPopover = document.createElement('div');
+    orchPopover.className = 'rtn-orch-popover';
+    orchPopover.setAttribute('role', 'dialog');
+    orchPopover.hidden = true;
+    document.body.appendChild(orchPopover);
+    let orchReturnFocus = null;
+
+    function closeOrchPopover(restoreFocus = false) {
+      if (orchPopover.hidden) return;
+      orchPopover.hidden = true;
+      orchPopover.replaceChildren();
+      if (restoreFocus && orchReturnFocus?.isConnected) orchReturnFocus.focus({ preventScroll: true });
+      orchReturnFocus = null;
+    }
+
+    document.addEventListener('pointerdown', (event) => {
+      if (!orchPopover.hidden && !orchPopover.contains(event.target) && !event.target.closest?.('.rtn-orch-trigger')) {
+        closeOrchPopover(false);
+      }
+      if (!hoverCard.hidden && !hoverCard.contains(event.target)) {
+        hideHoverCard(true);
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if (!orchPopover.hidden) { event.preventDefault(); closeOrchPopover(true); }
+        if (!hoverCard.hidden) hideHoverCard(true);
+      }
+    });
+
+    function positionOrchPopover(anchor) {
+      if (!anchor?.isConnected) return;
+      const pad = 10;
+      const rect = anchor.getBoundingClientRect();
+      const w = orchPopover.offsetWidth || 288;
+      const h = orchPopover.offsetHeight || 168;
+      const left = Math.max(pad, Math.min(rect.left, window.innerWidth - w - pad));
+      const spaceBelow = window.innerHeight - rect.bottom - pad;
+      const top = spaceBelow >= h + 8 ? rect.bottom + 6 : Math.max(pad, rect.top - h - 6);
+      orchPopover.style.left = `${Math.round(left)}px`;
+      orchPopover.style.top = `${Math.round(top)}px`;
+    }
+
+    function openSteerPopover(anchor, run, lane) {
+      hideHoverCard(true);
+      orchReturnFocus = anchor;
+      orchPopover.replaceChildren();
+      orchPopover.setAttribute('aria-label', `Steer ${lane.title || lane.id}`);
+
+      const head = document.createElement('div');
+      head.className = 'rtn-orch-head';
+      head.innerHTML = `${STEER_SVG}<span class="rtn-orch-title"></span>`;
+      head.querySelector('.rtn-orch-title').textContent = `Steer ${lane.title || lane.id}`;
+
+      const input = document.createElement('textarea');
+      input.className = 'rtn-orch-input';
+      input.rows = 2;
+      input.placeholder = 'Send a live course-correction to this lane…';
+      input.setAttribute('aria-label', 'Steering instruction');
+
+      const foot = document.createElement('div');
+      foot.className = 'rtn-orch-foot';
+      const intLabel = document.createElement('label');
+      intLabel.className = 'rtn-orch-check';
+      const intCb = document.createElement('input');
+      intCb.type = 'checkbox';
+      intLabel.append(intCb, document.createTextNode('Interrupt step'));
+
+      const btns = document.createElement('div');
+      btns.className = 'rtn-orch-btns';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'rtn-mini';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => closeOrchPopover(true));
+
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'rtn-mini is-accent';
+      sendBtn.textContent = 'Steer lane';
+      const submit = () => {
+        const prompt = input.value.trim();
+        if (!prompt) { input.focus(); return; }
+        postAction('steerLane', { runId: run.runId, laneId: lane.id, prompt, interrupt: intCb.checked });
+        closeOrchPopover(true);
+      };
+      sendBtn.addEventListener('click', submit);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+      });
+
+      btns.append(cancelBtn, sendBtn);
+      foot.append(intLabel, btns);
+      orchPopover.append(head, input, foot);
+      orchPopover.hidden = false;
+      positionOrchPopover(anchor);
+      input.focus();
+    }
+
+    function openHandoffPopover(anchor, run, lane, siblingLanes) {
+      hideHoverCard(true);
+      if (!siblingLanes.length) return;
+      orchReturnFocus = anchor;
+      orchPopover.replaceChildren();
+      orchPopover.setAttribute('aria-label', `Pass context from ${lane.title || lane.id}`);
+
+      const head = document.createElement('div');
+      head.className = 'rtn-orch-head';
+      head.innerHTML = `${HANDOFF_SVG}<span class="rtn-orch-title"></span>`;
+      head.querySelector('.rtn-orch-title').textContent = `Pass context from ${lane.title || lane.id}`;
+
+      let selectedTarget = siblingLanes[0].id;
+      const targetsWrap = document.createElement('div');
+      targetsWrap.className = 'rtn-orch-targets';
+      targetsWrap.setAttribute('role', 'radiogroup');
+      targetsWrap.setAttribute('aria-label', 'Target lane');
+      for (const sib of siblingLanes) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `rtn-orch-target${sib.id === selectedTarget ? ' is-selected' : ''}`;
+        pill.dataset.targetLane = sib.id;
+        pill.setAttribute('role', 'radio');
+        pill.setAttribute('aria-checked', String(sib.id === selectedTarget));
+        pill.textContent = sib.title || sib.id;
+        pill.addEventListener('click', () => {
+          selectedTarget = sib.id;
+          for (const b of targetsWrap.children) {
+            const on = b.dataset.targetLane === selectedTarget;
+            b.classList.toggle('is-selected', on);
+            b.setAttribute('aria-checked', String(on));
+          }
+        });
+        targetsWrap.appendChild(pill);
+      }
+
+      const noteInput = document.createElement('input');
+      noteInput.type = 'text';
+      noteInput.className = 'rtn-orch-note';
+      noteInput.placeholder = 'Optional note (e.g. hole pitch changed to 42mm)…';
+      noteInput.setAttribute('aria-label', 'Handoff note');
+
+      const foot = document.createElement('div');
+      foot.className = 'rtn-orch-foot';
+      const hint = document.createElement('span');
+      hint.className = 'rtn-orch-hint';
+      hint.textContent = lane.preview ? 'Includes latest preview + diff' : 'Includes summary + files';
+      const btns = document.createElement('div');
+      btns.className = 'rtn-orch-btns';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'rtn-mini';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => closeOrchPopover(true));
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'rtn-mini is-accent';
+      sendBtn.textContent = 'Pass context';
+      const submit = () => {
+        postAction('handoffLane', { runId: run.runId, fromLaneId: lane.id, toLaneId: selectedTarget, note: noteInput.value.trim() });
+        closeOrchPopover(true);
+      };
+      sendBtn.addEventListener('click', submit);
+      noteInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+      btns.append(cancelBtn, sendBtn);
+      foot.append(hint, btns);
+      orchPopover.append(head, targetsWrap, noteInput, foot);
+      orchPopover.hidden = false;
+      positionOrchPopover(anchor);
+      noteInput.focus();
+    }
 
     function positionHoverCard(anchor) {
       if (!anchor?.isConnected) return;
@@ -472,9 +659,15 @@
 
       const actions = document.createElement('div');
       actions.className = 'rtn-banner-actions';
+      const autoBtn = document.createElement('button');
+      autoBtn.type = 'button';
+      autoBtn.className = 'rtn-btn is-accent';
+      autoBtn.textContent = 'Auto-resolve (AI)';
+      autoBtn.addEventListener('click', () => postAction('autoResolveConflict', { runId: run.runId }));
+
       const resolvedBtn = document.createElement('button');
       resolvedBtn.type = 'button';
-      resolvedBtn.className = 'rtn-btn is-accent';
+      resolvedBtn.className = 'rtn-btn';
       resolvedBtn.textContent = 'Resolved · Retry merge';
       resolvedBtn.addEventListener('click', () => postAction('conflictResolved', { runId: run.runId }));
 
@@ -496,7 +689,7 @@
       skipBtn.textContent = 'Skip';
       skipBtn.addEventListener('click', () => postAction('skip', { runId: run.runId }));
 
-      actions.append(resolvedBtn, openLane, openStg, skipBtn);
+      actions.append(autoBtn, resolvedBtn, openLane, openStg, skipBtn);
       box.append(head, detail, actions);
       return box;
     }
@@ -543,23 +736,135 @@
 
       const modelEl = document.createElement('div');
       modelEl.className = 'rtn-lane-model';
-      const mDot = document.createElement('span');
-      mDot.className = 'rtn-lane-model-dot';
-      mDot.setAttribute('aria-hidden', 'true');
+      const providerSvg = window.AGENT_ICONS?.[agent];
+      if (providerSvg) {
+        const mIcon = document.createElement('span');
+        mIcon.className = 'rtn-lane-model-icon';
+        mIcon.setAttribute('aria-hidden', 'true');
+        mIcon.innerHTML = providerSvg;
+        modelEl.append(mIcon);
+      } else {
+        const mDot = document.createElement('span');
+        mDot.className = 'rtn-lane-model-dot';
+        mDot.setAttribute('aria-hidden', 'true');
+        modelEl.append(mDot);
+      }
       const mName = document.createElement('span');
+      mName.className = 'rtn-lane-model-name';
       mName.textContent = shortModel(modelId);
-      modelEl.append(mDot, mName);
+      modelEl.append(mName);
 
       const stateEl = document.createElement('div');
       stateEl.className = 'rtn-lane-state';
-      const stateParts = [];
-      if (lane.currentTool && lane.status === 'running') stateParts.push(lane.currentTool);
-      else stateParts.push(STATUS_LABELS[lane.status] || lane.status);
-      if (lane.changedFiles?.length) stateParts.push(`${lane.changedFiles.length} file${lane.changedFiles.length === 1 ? '' : 's'}`);
-      stateEl.textContent = stateParts.join(' · ');
+      const isWorking = lane.status === 'running' || lane.status === 'verifying';
+      if (isWorking) {
+        const spinner = document.createElement('span');
+        spinner.className = 'pending-orb rtn-spinner';
+        spinner.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span');
+        label.className = 'rtn-lane-state-label pending-label';
+        label.textContent = lane.status === 'verifying' ? 'Verifying' : formatLaneTool(lane.currentTool);
+        stateEl.append(spinner, label);
+        if (lane.changedFiles?.length) {
+          const filesEl = document.createElement('span');
+          filesEl.className = 'rtn-lane-state-meta';
+          filesEl.textContent = `· ${lane.changedFiles.length} file${lane.changedFiles.length === 1 ? '' : 's'}`;
+          stateEl.append(filesEl);
+        }
+      } else {
+        const stateParts = [STATUS_LABELS[lane.status] || lane.status];
+        if (lane.changedFiles?.length) stateParts.push(`${lane.changedFiles.length} file${lane.changedFiles.length === 1 ? '' : 's'}`);
+        stateEl.textContent = stateParts.join(' · ');
+      }
 
       trigger.append(titleRow, modelEl, stateEl);
       col.append(spine, node, trigger);
+
+      // Per-lane live preview thumbnail / status tile (ORCH-01 Slice 1: CAD, PCB, Web, Video, Test)
+      if (lane.preview) {
+        const pv = lane.preview;
+        const kind = String(pv.kind || 'web').toLowerCase();
+        const badgeLabel = PREVIEW_KIND_LABELS[kind] || kind.toUpperCase();
+        const pvBtn = document.createElement('button');
+        pvBtn.type = 'button';
+        pvBtn.className = `rtn-lane-preview is-${kind}${pv.imageUri ? ' has-thumb' : ' is-strip'}${pv.status === 'fail' ? ' is-fail' : pv.status === 'pass' || pv.status === 'live' ? ' is-pass' : ''}`;
+        pvBtn.title = `Open ${badgeLabel} preview: ${pv.label || pv.detail || pv.url || ''}`;
+        pvBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          hideHoverCard(true);
+          postAction('openLanePreview', { runId: run.runId, laneId: lane.id });
+        });
+        if (pv.imageUri) {
+          const img = document.createElement('img');
+          img.className = 'rtn-lane-preview-img';
+          img.src = pv.imageUri;
+          img.alt = `${lane.title || lane.id} ${badgeLabel} preview`;
+          img.loading = 'lazy';
+          const overlay = document.createElement('span');
+          overlay.className = 'rtn-lane-preview-overlay';
+          const tag = document.createElement('span');
+          tag.className = `rtn-lane-preview-tag is-${kind}`;
+          tag.textContent = badgeLabel;
+          const cap = document.createElement('span');
+          cap.className = 'rtn-lane-preview-cap';
+          cap.textContent = pv.label || pv.detail || '';
+          overlay.append(tag, cap);
+          pvBtn.append(img, overlay);
+        } else {
+          const tag = document.createElement('span');
+          tag.className = `rtn-lane-preview-tag is-${kind}`;
+          tag.textContent = badgeLabel;
+          const dot = document.createElement('span');
+          dot.className = `rtn-lane-preview-dot is-${pv.status === 'fail' ? 'err' : pv.status === 'pass' || pv.status === 'live' ? 'ok' : 'run'}`;
+          dot.setAttribute('aria-hidden', 'true');
+          const cap = document.createElement('span');
+          cap.className = 'rtn-lane-preview-cap';
+          cap.textContent = pv.detail || pv.label || pv.url || 'Ready';
+          pvBtn.append(tag, dot, cap);
+        }
+        col.appendChild(pvBtn);
+      }
+
+      // Cross-lane steer / handoff activity badge
+      if (lane.handoffs?.length || lane.steers?.length) {
+        const lastH = lane.handoffs?.[lane.handoffs.length - 1];
+        const lastS = lane.steers?.[lane.steers.length - 1];
+        const badge = document.createElement('div');
+        badge.className = 'rtn-lane-orch-badge';
+        if (lastH && (!lastS || Date.parse(lastH.at || '') >= Date.parse(lastS.at || ''))) {
+          const fromTitle = run.lanes?.[lastH.fromLaneId]?.title || lastH.fromLaneId;
+          badge.textContent = `↳ from ${fromTitle}`;
+          badge.title = lastH.note || badge.textContent;
+        } else if (lastS) {
+          badge.textContent = `Steered${lane.steers.length > 1 ? ` ×${lane.steers.length}` : ''}`;
+          badge.title = `${lastS.by}: ${lastS.note}`;
+        }
+        col.appendChild(badge);
+      }
+
+      // 1-click Steer & Pass context controls right on the lane card (ORCH-01 Slice 1)
+      const siblingLanes = (step.lanes || []).filter((d) => d.id !== lane.id).map((d) => run.lanes?.[d.id] || d);
+      if (!TERMINAL_STATUSES.has(run.status)) {
+        const orchBar = document.createElement('div');
+        orchBar.className = 'rtn-lane-orch-bar';
+        const steerBtn = document.createElement('button');
+        steerBtn.type = 'button';
+        steerBtn.className = 'rtn-orch-btn rtn-orch-trigger';
+        steerBtn.innerHTML = `${STEER_SVG}<span>Steer</span>`;
+        steerBtn.title = `Steer ${lane.title || lane.id} mid-flight`;
+        steerBtn.addEventListener('click', (e) => { e.stopPropagation(); openSteerPopover(steerBtn, run, lane); });
+        orchBar.appendChild(steerBtn);
+        if (siblingLanes.length) {
+          const passBtn = document.createElement('button');
+          passBtn.type = 'button';
+          passBtn.className = 'rtn-orch-btn rtn-orch-trigger';
+          passBtn.innerHTML = `${HANDOFF_SVG}<span>Pass</span>`;
+          passBtn.title = `Pass context from ${lane.title || lane.id} to a sibling lane`;
+          passBtn.addEventListener('click', (e) => { e.stopPropagation(); openHandoffPopover(passBtn, run, lane, siblingLanes); });
+          orchBar.appendChild(passBtn);
+        }
+        col.appendChild(orchBar);
+      }
 
       // Detail-level 4 & 5 inline metadata
       if (lane.worktree?.branch || laneDef.allow?.length) {
@@ -796,13 +1101,22 @@
             drawPath(`M ${MAIN_SPINE_X.toFixed(2)} 0 L ${MAIN_SPINE_X.toFixed(2)} ${(busY - r0).toFixed(2)} Q ${MAIN_SPINE_X.toFixed(2)} ${busY.toFixed(2)} ${(MAIN_SPINE_X + r0).toFixed(2)} ${busY.toFixed(2)} L ${trunkEnd.toFixed(2)} ${busY.toFixed(2)}`, 'muted', '');
           }
           // Each lane drops cleanly from the bus in its own provider color without overwriting siblings
-          for (const t of targets) {
+          const firstDraw = !wrap.dataset.forkDrawn;
+          wrap.dataset.forkDrawn = '1';
+          for (let idx = 0; idx < targets.length; idx++) {
+            const t = targets[idx];
             const dx = t.cx - MAIN_SPINE_X;
             const r = Math.min(7, Math.abs(dx) / 2, busY - 1, MANIFOLD_H - busY - 1);
             const d = Math.abs(dx) < 1.5
               ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`
               : `M ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${t.cx.toFixed(2)} ${(busY + r).toFixed(2)} L ${t.cx.toFixed(2)} ${MANIFOLD_H}`;
-            drawPath(d, t.tone, t.agent);
+            drawPath(d, t.tone, t.agent, firstDraw ? 'is-fork-draw' : '');
+            if (t.tone === 'run') {
+              const fullD = Math.abs(dx) < 1.5
+                ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`
+                : `M ${MAIN_SPINE_X.toFixed(2)} 0 L ${MAIN_SPINE_X.toFixed(2)} ${(busY - r).toFixed(2)} Q ${MAIN_SPINE_X.toFixed(2)} ${busY.toFixed(2)} ${(MAIN_SPINE_X + r).toFixed(2)} ${busY.toFixed(2)} L ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${t.cx.toFixed(2)} ${(busY + r).toFixed(2)} L ${t.cx.toFixed(2)} ${MANIFOLD_H}`;
+              drawPath(fullD, t.tone, t.agent, 'rtn-manifold-pulse is-fork-pulse');
+            }
             if (t.isBundle) {
               const bx1 = Math.min(width - 4, t.cx + 5);
               const bx2 = Math.min(width - 2, t.cx + 10);
@@ -829,6 +1143,12 @@
                 ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`
                 : `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${(busY - r).toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)}`;
               drawPath(d, t.tone, t.agent);
+              if (t.tone === 'ok' || t.tone === 'run') {
+                const convD = Math.abs(dx) < 1.5
+                  ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${MANIFOLD_H}`
+                  : `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${(busY - r).toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} L ${(MAIN_SPINE_X + r).toFixed(2)} ${busY.toFixed(2)} Q ${MAIN_SPINE_X.toFixed(2)} ${busY.toFixed(2)} ${MAIN_SPINE_X.toFixed(2)} ${(busY + r).toFixed(2)} L ${MAIN_SPINE_X.toFixed(2)} ${MANIFOLD_H}`;
+                drawPath(convD, t.tone, t.agent, 'rtn-manifold-pulse is-merge-pulse');
+              }
               if (t.isBundle) {
                 const bx1 = Math.min(width - 4, t.cx + 5);
                 drawPath(`M ${bx1.toFixed(2)} 0 L ${bx1.toFixed(2)} ${(busY - r).toFixed(2)} Q ${bx1.toFixed(2)} ${busY.toFixed(2)} ${(bx1 - r).toFixed(2)} ${busY.toFixed(2)} L ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)}`, t.tone, t.agent, 'is-ghost');
@@ -843,6 +1163,7 @@
     }
 
     function renderCardContents(card, run) {
+      if (hoverTargetEl && card.contains(hoverTargetEl)) hideHoverCard(true);
       card.replaceChildren();
       card.dataset.status = run.status;
       const cardWidth = card.clientWidth || transcriptEl?.clientWidth || 640;
@@ -883,6 +1204,31 @@
 
       const controls = document.createElement('div');
       controls.className = 'rtn-controls';
+      if (totalLanes > 1 && !TERMINAL_STATUSES.has(run.status)) {
+        const sup = run.supervisor || {};
+        const supBtn = document.createElement('button');
+        supBtn.type = 'button';
+        supBtn.className = `rtn-ghost-btn rtn-sup-btn${sup.enabled ? ' is-watching' : ''}`;
+        const supLabel = sup.enabled
+          ? (sup.status === 'inspecting' ? 'Inspecting…' : sup.status === 'resolving_conflict' ? 'Resolving…' : `Supervisor${sup.tickCount ? ` #${sup.tickCount}` : ''}`)
+          : 'Supervise';
+        supBtn.innerHTML = `${SUPERVISOR_SVG}<span>${supLabel}</span>`;
+        supBtn.title = sup.enabled
+          ? `AI Supervisor active (${shortModel(sup.model || 'gemini:gemini-4-neon-high')}, every ${sup.intervalSec || 45}s). Click to pause.`
+          : 'Start AI Supervisor to watch lanes, catch mismatches, and auto-resolve conflicts';
+        supBtn.setAttribute('aria-pressed', String(Boolean(sup.enabled)));
+        supBtn.addEventListener('click', () => postAction('toggleSupervisor', { runId: run.runId }));
+        controls.appendChild(supBtn);
+        if (sup.enabled && sup.status !== 'inspecting') {
+          const tickBtn = document.createElement('button');
+          tickBtn.type = 'button';
+          tickBtn.className = 'rtn-ghost-btn';
+          tickBtn.textContent = 'Check';
+          tickBtn.title = 'Run a supervisor inspection tick now';
+          tickBtn.addEventListener('click', () => postAction('supervisorTick', { runId: run.runId }));
+          controls.appendChild(tickBtn);
+        }
+      }
       if (totalLanes > 0 && typeof onOpenAgents === 'function') {
         const agBtn = document.createElement('button');
         agBtn.type = 'button';
@@ -919,6 +1265,17 @@
 
       head.append(headNode, titleGroup, controls);
       card.appendChild(head);
+
+      // Quiet supervisor status line directly on the spine when watching
+      if (run.supervisor?.lastNote && (run.supervisor.enabled || run.supervisor.tickCount > 0)) {
+        const supNote = document.createElement('div');
+        supNote.className = 'rtn-sup-note';
+        const supModel = shortModel(run.supervisor.model || 'gemini:gemini-4-neon-high');
+        supNote.innerHTML = `<span class="rtn-sup-dot${run.supervisor.enabled ? ' is-live' : ''}" aria-hidden="true"></span><span class="rtn-sup-note-who"></span><span class="rtn-sup-note-text"></span>`;
+        supNote.querySelector('.rtn-sup-note-who').textContent = `${supModel}:`;
+        supNote.querySelector('.rtn-sup-note-text').textContent = run.supervisor.lastNote;
+        card.appendChild(supNote);
+      }
 
       // 2. Inline spine notices (Gate approval / Conflict / Quota hold)
       if (run.status === 'awaiting_gate_trust') card.appendChild(buildGateTrustNotice(run));

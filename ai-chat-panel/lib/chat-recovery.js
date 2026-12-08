@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SUFFIX, readMarkup } = require('./markup.js');
+const { lazyOutputRef } = require('./tool-output-store.js');
 
 const SEAL = Buffer.from(',"_clankerSeal":"');
 const END = Buffer.from('"}');
@@ -88,7 +89,44 @@ class ChatRecovery {
     return this.signingKey;
   }
 
+  /** Normalizes a snapshot (string, Buffer, or zero-copy Buffer[] parts) into non-empty body slices without the trailing `}`. */
+  bodyParts(value) {
+    const raw = Array.isArray(value)
+      ? value.map(part => (Buffer.isBuffer(part) ? part : Buffer.from(part)))
+      : [Buffer.isBuffer(value) ? value : Buffer.from(value)];
+    const parts = raw.filter(part => part.length > 0);
+    if (!parts.length) return [];
+    const last = parts[parts.length - 1];
+    if (last.length > 1) parts[parts.length - 1] = last.subarray(0, -1);
+    else parts.pop();
+    return parts;
+  }
+
+  /** Zero-copy synchronous signing for multi-part snapshots (avoids concatenating 90+ MB buffers). */
+  signParts(value) {
+    const parts = this.bodyParts(value);
+    const hmac = crypto.createHmac('sha256', this.key);
+    for (const part of parts) hmac.update(part);
+    return [...parts, footer(hmac.digest())];
+  }
+
   async signCheckpoint(value) {
+    if (Array.isArray(value)) {
+      const parts = this.bodyParts(value);
+      const hmac = crypto.createHmac('sha256', this.key);
+      const CHUNK = 4 * 1024 * 1024;
+      for (const part of parts) {
+        if (part.length <= CHUNK) {
+          hmac.update(part);
+          continue;
+        }
+        for (let offset = 0; offset < part.length; offset += CHUNK) {
+          hmac.update(part.subarray(offset, Math.min(part.length, offset + CHUNK)));
+          if (offset + CHUNK < part.length) await new Promise(resolve => setImmediate(resolve));
+        }
+      }
+      return [...parts, footer(hmac.digest())];
+    }
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
     const body = bytes.subarray(0, -1);
     const digest = Buffer.from(await crypto.webcrypto.subtle.sign('HMAC', await this.getCryptoKey(), body));
@@ -96,6 +134,7 @@ class ChatRecovery {
   }
 
   signed(value) {
+    if (Array.isArray(value)) return Buffer.concat(this.signParts(value));
     const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
     const body = bytes.subarray(0, -1);
     return Buffer.concat([body, footer(this.digest(body))]);
@@ -240,7 +279,7 @@ class ChatRecovery {
     const files = new Set();
     for (const message of chat.messages) {
       for (const file of message.attachments || []) files.add(file);
-      const ref = message.event?.outputBlob?.sha256;
+      const ref = message.event?.outputBlob?.sha256 || lazyOutputRef(message.event)?.sha256;
       if (/^[0-9a-f]{64}$/.test(ref)) files.add(path.join(this.sessionDir, 'chats', 'tool-output', ref + '.gz'));
     }
     for (const file of chat.draftAttachments || []) files.add(file);
@@ -277,11 +316,12 @@ class ChatRecovery {
     }
   }
 
-  enqueue(file, validate, { seed = false, checkpoint = false } = {}) {
+  /** @param {string} file @param {(bytes: Buffer) => any} validate @param {{ seed?: boolean, checkpoint?: boolean, chat?: any }} [options] */
+  enqueue(file, validate, { seed = false, checkpoint = false, chat = null } = {}) {
     const archive = this.file(file);
     if (checkpoint && Date.now() - (this.lastCheckpoint.get(archive) || 0) < CHECKPOINT_BACKUP_MS) return;
     this.lastCheckpoint.set(archive, Date.now());
-    this.pending.set(archive, { file, validate, seed });
+    this.pending.set(archive, { file, validate, seed, chat });
     this.start();
   }
 
@@ -297,16 +337,21 @@ class ChatRecovery {
     while (this.pending.size) {
       const [archive, job] = this.pending.entries().next().value;
       this.pending.delete(archive);
-      const { file, validate, seed } = job;
+      const { file, validate, seed, chat: knownChat } = job;
       const temporary = `${archive}.${crypto.randomUUID()}.tmp`;
       try {
         const original = stamp(file);
         if (!original || this.deleted(file) || (seed && fs.existsSync(archive))) continue;
         // On Windows a synchronous chat save can race this reader. Close the handle before yielding to a writer.
         const raw = process.platform === 'win32' ? fs.readFileSync(file) : await fs.promises.readFile(file);
-        const { bytes, sealed } = this.inspect(raw);
+        const { bytes, sealed } = await this.inspectAsync(raw);
         if (!sealed && (!seed || fs.existsSync(archive + '.bak'))) continue;
-        const chat = validate(bytes);
+        // A sealed snapshot just committed by ChatStore already has its validated in-memory `chat`; skip a
+        // duplicate 90+ MB JSON.parse (+445 MB V8 heap spike) when the verified filename ID matches.
+        const expectedId = path.basename(file).replace(/^\d+_/, '').replace(/\.json(?:\.bak)?$/, '');
+        const chat = sealed && knownChat && knownChat.id === expectedId && Array.isArray(knownChat.messages)
+          ? knownChat
+          : validate(bytes);
         for (const asset of this.assets(chat)) {
           const from = path.join(this.sessionDir, asset);
           const to = path.join(this.dir, asset);

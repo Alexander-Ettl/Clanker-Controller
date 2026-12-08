@@ -14,7 +14,7 @@ const { repairStorage, describe: describeRepair } = require('./lib/repair.js');
 const { createSettingsFile, schemaFrom: settingsSchemaFrom, SCHEMA_FILE: SETTINGS_SCHEMA_FILE, applyRecommendedSettings } = require('./lib/settings-file.js');
 const log = require('./lib/log.js'); // the Logs popup and the "Clanker Controller" output channel
 const { ResetCredits } = require('./lib/reset-credits.js');
-const { readQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.js');
+const { readQuotas, cachedQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.js');
 const { stopOwnHub, resetConnection: resetQuotaConnection } = require('./lib/antigravity-quota.js');
 const { probeClaudeUsage } = require('./lib/claude-usage.js');
 const { configureCliTelemetry } = require('./lib/cli-telemetry.js');
@@ -60,6 +60,232 @@ const { openSecureTransfer } = require('./lib/secure-transfer-panel.js');
 const { ChatRecovery } = require('./lib/chat-recovery.js');
 const { writeMicroHandoff, formatMicroHandoffPrompt } = require('./lib/handoff.js');
 const toolQuote = require('./lib/tool-quote.js');
+const composerMentions = require('./media/composer-mentions.js');
+const { GithubRefService } = require('./lib/github-refs.js');
+const contactsStore = require('./lib/contacts.js');
+const { MediaBinStore, VIDEO_EXT_RE, readVideoHarnessDoc } = require('./lib/media-bin.js');
+const { summarizeOtioFile } = require('./lib/otio-summary.js');
+const videoPresets = require('./lib/video-presets.js');
+const videoRoutines = require('./lib/video-routines.js');
+const { detectLanePreviewFromEvent, buildLaneHandoffPrompt, LaneSupervisor } = require('./lib/lane-supervisor.js');
+
+let sharedMediaBin = null;
+function getMediaBin(sessionDir) {
+  if (!sharedMediaBin) {
+    sharedMediaBin = new MediaBinStore({
+      storageDir: sessionDir ? path.join(sessionDir, 'media-bins') : undefined,
+    });
+  }
+  return sharedMediaBin;
+}
+function mediaProjectKey(run, fallbackWorkspaceDir = '') {
+  return run?.chat?.projectId || run?.deps?.workspaceDir || fallbackWorkspaceDir || 'default';
+}
+
+let sharedGithubRefs = null;
+function getGithubRefs(sessionDir) {
+  if (!sharedGithubRefs) {
+    sharedGithubRefs = new GithubRefService({
+      cacheFile: sessionDir ? path.join(sessionDir, 'github-refs-cache.json') : null,
+    });
+  }
+  return sharedGithubRefs;
+}
+const contactsFile = (sessionDir) => (sessionDir ? path.join(sessionDir, 'contacts.json') : null);
+
+async function resolveLiveContextChip(run, kind) {
+  const cwd = run.deps.workspaceDir || null;
+  if (kind === 'selection') {
+    const editor = vscode.window?.activeTextEditor;
+    if (!editor || editor.selection.isEmpty) return { token: '@selection', summary: 'No active editor selection.' };
+    const doc = editor.document;
+    const rel = cwd && doc.uri.fsPath ? path.relative(cwd, doc.uri.fsPath) : (doc.uri.fsPath || doc.fileName || 'editor');
+    const startLine = editor.selection.start.line + 1;
+    const endLine = editor.selection.end.line + 1;
+    const selected = doc.getText(editor.selection).slice(0, 12000);
+    return { token: '@selection', summary: `${rel}:${startLine}-${endLine}`, content: selected };
+  }
+  if (kind === 'problems') {
+    const all = typeof vscode.languages?.getDiagnostics === 'function' ? vscode.languages.getDiagnostics() : [];
+    const lines = [];
+    for (const [uri, diags] of all) {
+      for (const d of diags || []) {
+        if (d.severity > 1) continue; // Error (0) and Warning (1)
+        const rel = cwd && uri?.fsPath ? path.relative(cwd, uri.fsPath) : (uri?.fsPath || '');
+        const sev = d.severity === 0 ? 'ERR' : 'WARN';
+        const line = (d.range?.start?.line ?? 0) + 1;
+        lines.push(`${sev} ${rel}:${line} ${d.message}`);
+        if (lines.length >= 25) break;
+      }
+      if (lines.length >= 25) break;
+    }
+    return { token: '@problems', summary: lines.length ? `${lines.length} workspace diagnostics` : 'No workspace errors or warnings.', content: lines.join('\n') };
+  }
+  if (kind === 'diff') {
+    if (!cwd) return { token: '@diff', summary: 'No workspace directory.' };
+    try {
+      const diff = await gitTree.execGit(cwd, ['diff', 'HEAD', '--stat', '-p']).catch(() => gitTree.execGit(cwd, ['diff']));
+      const clipped = String(diff || '').trim().slice(0, 14000);
+      return { token: '@diff', summary: clipped ? `Working tree diff in ${path.basename(cwd)}` : 'Working tree is clean.', content: clipped };
+    } catch {
+      return { token: '@diff', summary: 'Not a git repository or git diff unavailable.' };
+    }
+  }
+  if (kind === 'terminal') {
+    const active = vscode.window?.activeTerminal;
+    const lastShell = [...(run.chat?.messages || [])].reverse().find((m) => m.role === 'tool' && /^(?:bash|shell|run_command|powershell|command_execution)$/i.test(String(m.event?.name || '')));
+    const parts = [];
+    if (active?.name) parts.push(`Active VS Code terminal: ${active.name}`);
+    if (lastShell?.event) {
+      parts.push(`Last shell command: ${lastShell.event.command || ''}`);
+      if (lastShell.event.output) parts.push(String(lastShell.event.output).slice(-4000));
+    }
+    return { token: '@terminal', summary: parts.length ? 'Terminal & latest shell output' : 'No active terminal output.', content: parts.join('\n') };
+  }
+  if (kind === 'view') {
+    const renderPath = run.cadLiveTracker?.lastRenderPath || '';
+    const modelPath = run.cadLiveTracker?.lastModelPath || '';
+    const videoFramePath = run.lastVideoFramePath || '';
+    const attach = renderPath && fs.existsSync(renderPath)
+      ? renderPath
+      : (videoFramePath && fs.existsSync(videoFramePath) ? videoFramePath : '');
+    const isVideoView = !renderPath && Boolean(attach && attach === videoFramePath);
+    const summary = attach
+      ? (isVideoView ? `Video frame snapshot: ${path.basename(attach)}` : `CAD render snapshot: ${path.basename(attach)}`)
+      : modelPath
+        ? `Active CAD model: ${path.basename(modelPath)}`
+        : 'No active CAD or video view snapshot.';
+    const content = [modelPath ? `Model: ${modelPath}` : '', renderPath ? `Render: ${renderPath}` : '', isVideoView ? `Video frame: ${videoFramePath}` : ''].filter(Boolean).join('\n');
+    return { token: '@view', summary, content, attachPath: attach };
+  }
+  return null;
+}
+
+function collectTurnMentionContext(run, message, text) {
+  const entities = Array.isArray(message.mentions) ? message.mentions : [];
+  const contacts = contactsStore.list(contactsFile(run.deps.sessionDir));
+  const shareIntent = message.shareIntent?.handle
+    ? { ...message.shareIntent, contact: contactsStore.findByHandle(contactsFile(run.deps.sessionDir), message.shareIntent.handle) }
+    : composerMentions.detectShareDirective(text, contacts);
+
+  // 1. Live IDE & CAD context chips (@selection, @problems, @diff, @terminal, @view)
+  const wantedContexts = new Set();
+  for (const e of entities) if (e.kind === 'context') wantedContexts.add(String(e.meta?.id || e.token.slice(1)).toLowerCase());
+  for (const m of text.matchAll(/(?:^|[\s([{"'])@(selection|problems|diff|terminal|view)\b/gi)) wantedContexts.add(m[1].toLowerCase());
+
+  // 2. #PR / #Issue / branch / commit refs
+  const refEntities = entities.filter((e) => ['pr', 'issue', 'branch', 'commit'].includes(e.kind));
+  const seenRefNum = new Set(refEntities.filter((e) => e.meta?.number).map((e) => Number(e.meta.number)));
+  for (const m of text.matchAll(/(?:^|[\s([{"'])#([1-9]\d{0,5})\b/g)) {
+    const num = Number(m[1]);
+    if (!seenRefNum.has(num)) {
+      seenRefNum.add(num);
+      refEntities.push({ kind: 'pr', token: `#${num}`, label: `#${num}`, meta: { number: num } });
+    }
+  }
+
+  // 3. @project, @chat, @wt / @lane, @clip / @tc / @shot (purely synchronous)
+  const resolvedProjects = [];
+  const resolvedChats = [];
+  const resolvedWorktrees = [];
+  const resolvedClips = [];
+  const resolvedTimecodes = [];
+  const resolvedShots = [];
+  const bin = getMediaBin(run.deps.sessionDir);
+  const binKey = mediaProjectKey(run);
+  const seenClipIds = new Set();
+  const pushClip = (clip) => {
+    if (!clip || seenClipIds.has(clip.id)) return;
+    seenClipIds.add(clip.id);
+    resolvedClips.push(clip);
+  };
+  for (const e of entities) {
+    if (e.kind === 'project' && e.meta?.root) resolvedProjects.push({ name: e.label || e.meta.name, root: e.meta.root });
+    else if (e.kind === 'chat' && e.meta?.chatId) resolvedChats.push({ id: e.meta.chatId, title: e.label || e.meta.title || e.meta.chatId, excerpt: e.meta.excerpt || '' });
+    else if ((e.kind === 'worktree' || e.kind === 'lane') && (e.meta?.branch || e.meta?.path || e.label)) {
+      resolvedWorktrees.push({ branch: e.meta?.branch || e.label, path: e.meta?.path || '', dirty: e.meta?.dirty || 0 });
+    } else if (e.kind === 'clip') {
+      const found = bin.get(binKey, e.meta?.id || e.meta?.name || String(e.token || '').replace(/^@clip:/i, ''));
+      if (found) pushClip(found);
+      else if (e.meta?.path) pushClip(e.meta);
+    } else if (e.kind === 'tc') {
+      resolvedTimecodes.push(e.meta?.value || String(e.token || '').replace(/^@tc:/i, ''));
+    } else if (e.kind === 'shot') {
+      resolvedShots.push(e.meta || { id: String(e.token || '').replace(/^@shot:/i, '') });
+    }
+  }
+  for (const m of text.matchAll(/(?:^|[\s([{"'])@clip:([A-Za-z0-9._-]+)/gi)) {
+    const found = bin.get(binKey, m[1]);
+    if (found) pushClip(found);
+  }
+  for (const m of text.matchAll(/(?:^|[\s([{"'])@tc:([0-9:.–-]+)/gi)) {
+    if (!resolvedTimecodes.includes(m[1])) resolvedTimecodes.push(m[1]);
+  }
+  for (const m of text.matchAll(/(?:^|[\s([{"'])@shot:([A-Za-z0-9._-]+)/gi)) {
+    const id = m[1];
+    if (!resolvedShots.some((s) => (s.id || s) === id)) {
+      let matched = null;
+      for (const clip of bin.list(binKey)) {
+        const hit = (clip.shots || []).find((s) => String(s.id || '').toLowerCase() === id.toLowerCase());
+        if (hit) { matched = { ...hit, clip: clip.name }; break; }
+      }
+      resolvedShots.push(matched || { id });
+    }
+  }
+  const hasVideoAttachments = (message.attachments || []).some((a) => VIDEO_EXT_RE.test(String(a?.path || a || '')));
+  const videoHarness = (resolvedClips.length || resolvedTimecodes.length || resolvedShots.length || hasVideoAttachments)
+    ? readVideoHarnessDoc(run.deps.workspaceDir)
+    : null;
+
+  const finish = (resolvedContexts, resolvedRefs, extraAttachments) => ({
+    directivePrefix: composerMentions.buildMentionDirectives({
+      text,
+      entities,
+      models: AVAILABLE_MODELS,
+      resolvedRefs,
+      resolvedContexts,
+      resolvedProjects,
+      resolvedChats,
+      resolvedWorktrees,
+      resolvedClips,
+      resolvedTimecodes,
+      resolvedShots,
+      videoHarness,
+      shareIntent,
+    }),
+    shareIntent,
+    extraAttachments,
+  });
+
+  // Fast synchronous path: zero extra microtasks when the turn has no live context or GitHub #ref lookups.
+  if (!wantedContexts.size && !(refEntities.length && run.deps.workspaceDir)) {
+    return finish([], [], []);
+  }
+
+  return (async () => {
+    const resolvedContexts = [];
+    const extraAttachments = [];
+    for (const ctxId of wantedContexts) {
+      const item = await resolveLiveContextChip(run, ctxId).catch(() => null);
+      if (item) {
+        resolvedContexts.push(item);
+        if (item.attachPath) extraAttachments.push(item.attachPath);
+      }
+    }
+    const resolvedRefs = [];
+    if (refEntities.length && run.deps.workspaceDir) {
+      const svc = getGithubRefs(run.deps.sessionDir);
+      const cached = await svc.query(run.deps.workspaceDir, '').catch(() => ({ items: [] }));
+      for (const ref of refEntities.slice(0, 6)) {
+        const num = Number(ref.meta?.number);
+        const fromCache = num ? (cached.items || []).find((i) => i.number === num) : null;
+        if (fromCache) resolvedRefs.push(fromCache);
+        else if (ref.meta?.title || ref.meta?.url) resolvedRefs.push({ kind: ref.kind, number: num || undefined, label: ref.label, token: ref.token, ...ref.meta });
+      }
+    }
+    return finish(resolvedContexts, resolvedRefs, extraAttachments);
+  })();
+}
 
 // The Routing tab's setup guides link here by key, so the webview can't open arbitrary addresses.
 const ROUTING_LINKS = {
@@ -186,7 +412,7 @@ const { shouldMatchSkills, eligibleSkills, buildSkillQuestion, alreadyUsedSkills
 const { normalizeComposerLayout, togglePin, pinnedSkills, reconcileSkillPins } = require('./lib/composer-layout.js');
 const { connectCompare } = require('./lib/atlas-compare');
 const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
-const { CostMeter, chatTotal, chatCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
+const { CostMeter, chatTotal, chatCost, turnCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
 const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface, checkOnline } = require('./lib/provider-access.js');
 const { recordProviderNotice, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./lib/turn-record.js');
@@ -276,6 +502,26 @@ const cadUpAxis = () => {
   const value = vscode.workspace.getConfiguration('aiChatPanel').get('cadUpAxis', 'z');
   return CAD_UP_AXES.includes(value) ? value : 'z';
 };
+const cadAutoOrient = () => vscode.workspace.getConfiguration('aiChatPanel').get('cadAutoOrient', true) !== false;
+const sanitizeCadProgramOrientations = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    const id = String(key || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48);
+    if (!id || !entry || typeof entry !== 'object') continue;
+    const upAxis = String(entry.upAxis || '').toLowerCase();
+    if (!CAD_UP_AXES.includes(upAxis)) continue;
+    const clean = { upAxis };
+    if (typeof entry.label === 'string' && entry.label.trim()) clean.label = entry.label.trim().slice(0, 64);
+    if (Number.isFinite(entry.yaw)) clean.yaw = Number(entry.yaw);
+    if (Number.isFinite(entry.pitch)) clean.pitch = Math.max(-1.55, Math.min(1.55, Number(entry.pitch)));
+    out[id] = clean;
+  }
+  return out;
+};
+const cadProgramOrientations = () => sanitizeCadProgramOrientations(
+  vscode.workspace.getConfiguration('aiChatPanel').get('cadProgramOrientations', {}),
+);
 // Native titles come first in both automatic modes.
 const CHAT_NAME_SOURCES = ['agent', 'groq', 'local'];
 const chatNameSource = () => {
@@ -372,12 +618,13 @@ const QUOTA_POLL_MS = 5000;
 const WATCHDOG_POLL_MS = 15000; // a timer that reaches 0 should not wait up to a minute for the next look
 
 class SchedulerWatchdog {
-  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, isAgentEnabled, projects, authGate, chooseAutoTask }) {
+  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, getChatMeta, isAgentEnabled, projects, authGate, chooseAutoTask }) {
     this.projects = projects; this.authGate = authGate || null; this.chooseAutoTask = chooseAutoTask || null;
     this.knowledge = knowledge;
     this.launchRoutine = launchRoutine || null;
     this.isChatBusy = isChatBusy || (() => false);
-    this.getQueueState = getQueueState || (id => chatStore?.load(id)?.turnQueue || {});
+    this.getQueueState = getQueueState || (id => (chatStore?.scheduleState ? chatStore.scheduleState(id).turnQueue : chatStore?.load(id)?.turnQueue || {}));
+    this.getChatMeta = getChatMeta || (id => (chatStore?.scheduleState ? chatStore.scheduleState(id) : chatStore?.load(id) || null));
     this.isAgentEnabled = isAgentEnabled || (() => true);
     this.notify = notify || null;
     this.getModelSettings = getModelSettings;
@@ -501,9 +748,10 @@ class SchedulerWatchdog {
   }
   async dispatch(task, autoAgents) {
     if (!this.taskEnabled(task)) throw new Error('This CLI was removed from Clanker. Add it in Settings before running this task.');
-    const projectId = task.projectId || (task.chatId && this.chatStore?.load(task.chatId)?.projectId);
-    const context = this.projects?.context(projectId, { worktree: task.chatId ? this.chatStore?.load(task.chatId)?.worktree : null });
-    if (task.chatId && task.projectId && this.chatStore?.load(task.chatId)?.projectId !== task.projectId) throw new Error('Scheduled task project does not match its conversation.');
+    const chatMeta = task.chatId ? this.getChatMeta(task.chatId) : null;
+    const projectId = task.projectId || chatMeta?.projectId;
+    const context = this.projects?.context(projectId, { worktree: chatMeta?.worktree || null });
+    if (task.chatId && task.projectId && chatMeta?.projectId !== task.projectId) throw new Error('Scheduled task project does not match its conversation.');
     await this.waitForMemory?.(); // likewise a scheduled prompt: see ChatRun's queue drain
     const auto = task.model === 'auto' || task.modelId === 'auto';
     const enabled = auto ? autoAgents ?? await this.checkAutoAgents() : null;
@@ -568,8 +816,8 @@ class SchedulerWatchdog {
   projectAvailable(task) {
     if (!this.projects) return true;
     try {
-      const chat = task.chatId && this.chatStore?.load(task.chatId);
-      this.projects.context(task.projectId || chat?.projectId, { worktree: chat?.worktree });
+      const chat = task.chatId ? this.getChatMeta(task.chatId) : null;
+      this.projects.context(task.projectId || chat?.projectId, { worktree: chat?.worktree || null });
       return true;
     } catch { return false; }
   }
@@ -582,7 +830,7 @@ class SchedulerWatchdog {
     }
     if (event.type === 'tool_start' && this.chat) {
       if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
-      if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
+      if (!Number.isFinite(event.startedAt)) event.startedAt = Date.now();
       this.chat.messages.push({ role: 'tool', event, offset: this.reply?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
       this.chat = this.chatStore.save(this.chat);
     }
@@ -865,7 +1113,8 @@ const { officePdf, formats: officeFormats, iworkFormats, packIworkBundle } = req
 const { blendToGlb, renderBlenderPreview, BLENDER_RENDER_EXTS } = require('./lib/blender-preview');
 const ATTACHMENT_TYPES = {
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.mts': 'video/mp2t', '.m2ts': 'video/mp2t',
+  '.otio': 'application/vnd.opentimelineio+json',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4', '.m4r': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.aiff': 'audio/aiff', '.aif': 'audio/aiff', '.wma': 'audio/x-ms-wma', '.weba': 'audio/webm', '.mka': 'audio/x-matroska', '.amr': 'audio/amr', '.caf': 'audio/x-caf', '.alac': 'audio/mp4', '.mp2': 'audio/mpeg', '.ac3': 'audio/ac3',
   '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1168,7 +1417,11 @@ class ChatRun {
     this.subagentLogBytes = 0;
     this.previewTracker = createPreviewTracker();
     this.cadLiveTracker = createCadLiveTracker();
-    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null });
+    const liveCostPricer = (turn) => {
+      const meter = deps.getCostMeter?.();
+      return meter ? meter.turnCost(turn) : turnCost(turn);
+    };
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.ensureCtlEnv();
     // The chat's API value so far (api-cost.js). Chats saved before it was kept, or before the last pricing fix, get theirs rebuilt from their replies.
@@ -1242,9 +1495,20 @@ class ChatRun {
   focus(host) { this.flushDelta(); this.hosts.delete(host); this.hosts.add(host); }
   /** A turn one window started: the others repaint with your message and the empty reply, then follow the stream. */
   syncWindows(origin) { for (const host of this.hosts) if (host !== origin) host.replay(); }
-  save() {
-    this.chat = this.deps.chatStore.save(this.chat);
+  save(options) {
+    this.chat = this.deps.chatStore.save(this.chat, options);
     this.retitle();
+  }
+  /** Non-blocking settled checkpoint for huge chats so queue clicks and turn starts never stall the host; small chats save synchronously. */
+  saveSoon() {
+    const settled = this.settledCount();
+    if (this.chat.messages.length >= 500 && typeof this.deps.chatStore.checkpoint === 'function') {
+      this.deps.chatStore.noteScheduleState?.(this.chat);
+      this.deps.chatStore.checkpoint(this.chat, { settled, delay: 0 });
+      this.retitle();
+      return;
+    }
+    this.save({ settled });
   }
   /** The messages before the running turn's user message cannot change until it ends (an idle chat's never do); the store keeps their serialised form between checkpoints. */
   settledCount() {
@@ -1285,21 +1549,42 @@ class ChatRun {
     }
     const handoff = !reply.compact && !run.codexCommand && contextHandoff(this.chat.messages, reply);
     if (handoff) user.contextHandoff = handoff;
+    if (agent === 'gemini' && !reply.compact) {
+      const apiMod = require('./lib/gemini-api-keys.js');
+      const apiPool = this.deps.geminiApiKeys || apiMod.getCurrent();
+      const effModel = run.model || this.deps.getModels?.()?.gemini || defaultModel('gemini')?.model;
+      if (apiPool && apiMod.covers(effModel)) {
+        const keyPlan = apiPool.plan(effModel, run.billing || {});
+        if (!keyPlan?.blocked) {
+          const nextRoute = keyPlan?.use
+            ? { mode: 'api', keyId: keyPlan.id, hint: keyPlan.hint || '', label: keyPlan.label || '' }
+            : { mode: 'subscription' };
+          const prevRoute = this.chat.geminiBillingRoute || null;
+          const reason = keyPlan?.use
+            ? (run.billing?.keyId ? (prevRoute?.mode === 'api' ? 'Key cap reached' : 'Quota reached') : (keyPlan.switchNotice ? 'Quota reached' : 'API priority'))
+            : (keyPlan?.fallbackNotice ? 'API cap reached' : 'Usage reset');
+          const billingSwitch = apiMod.describeBillingTransition(prevRoute, nextRoute, { reason });
+          this.chat.geminiBillingRoute = nextRoute;
+          if (billingSwitch) user.billingSwitch = billingSwitch;
+        }
+        run.billing = { ...(run.billing || {}), suppressNotice: true };
+      }
+    }
     this.chat.messages.push(user);
     reply.inProgress = true;
     reply.hostPid = process.pid;
     this.activeAssistantMessage = reply;
     this.chat.messages.push(reply);
     this.chat.lastRunAt = new Date().toISOString();
-    this.save();
+    this.saveSoon();
     if (!reply.compact) this.considerWorkContext(); // the category is predicted from the prompt as soon as it is sent
     if (!reply.compact && this.authHold && !this.authHold.bannerDismissed) {
       this.authHold.bannerDismissed = true;
       this.postAuthHold(null);
     }
     // Confirm local sends too: a replay during planning may have replaced their optimistic bubble.
-    if (user.clientTurnId || user.scheduled || user.pipelineBuild || user.queued || user.contextHandoff || user.autoSkill || user.questionAnswer) {
-      for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff, ...(user.autoSkill ? { autoSkill: user.autoSkill } : {}), ...(user.questionAnswer ? { questionAnswer: user.questionAnswer } : {}) });
+    if (user.clientTurnId || user.scheduled || user.pipelineBuild || user.queued || user.contextHandoff || user.billingSwitch || user.autoSkill || user.questionAnswer) {
+      for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff, ...(user.billingSwitch ? { billingSwitch: user.billingSwitch } : {}), ...(user.autoSkill ? { autoSkill: user.autoSkill } : {}), ...(user.questionAnswer ? { questionAnswer: user.questionAnswer } : {}) });
     }
     this.turn = { ...routing, startedAt: Date.now() };
     this.post({ type: 'routing', ...routing });
@@ -1331,7 +1616,7 @@ class ChatRun {
       projectId: this.chat.projectId || null,
       repoRoot: this.deps.projectRoot || this.deps.workspaceDir || null,
       workspaceDir: this.deps.workspaceDir || null,
-      isWorker: Boolean(this.chat.routineRunId),
+      isWorker: Boolean(this.chat.routineRunId) && this.chat.routineRole !== 'supervisor',
     });
     this.activeCtlToken = issued.token;
     this.streamEngine.chatEnv = { ...(this.streamEngine.chatEnv || {}), ...issued.env };
@@ -1466,7 +1751,7 @@ class ChatRun {
     this.chat.messages.push(user, reply);
     this.activeAssistantMessage = reply;
     this.chat.lastRunAt = new Date().toISOString();
-    this.save();
+    this.saveSoon();
     this.considerWorkContext();
     this.turn = { agentId: 'claude', modelLabel: label, startedAt: Date.now(), remote: true };
     this.post({ type: 'userMessage', text, at: user.at, background });
@@ -1485,7 +1770,7 @@ class ChatRun {
   }
   queueChanged() {
     this.chat.turnQueue = this.queueState();
-    this.save();
+    this.saveSoon();
     this.notifyQueueChanged();
   }
   notifyQueueChanged() {
@@ -2243,9 +2528,21 @@ class ChatRun {
       const activeProfile = this.chat.customAgent ? customAgents.discoverCustomAgents({ workspaceDir: this.deps.workspaceDir }).find((a) => a.name.toLowerCase() === String(this.chat.customAgent).toLowerCase()) : null;
       if (activeProfile?.model && selected === 'auto' && !message.modelId) selected = activeProfile.model;
       const profilePrefix = activeProfile ? `CUSTOM AGENT PROFILE (${activeProfile.name}):\n${activeProfile.body}${activeProfile.tools.length ? `\nPreferred tools: ${activeProfile.tools.join(', ')}` : ''}` : '';
+      let mentionContext;
+      try {
+        const rawCtx = collectTurnMentionContext(this, message, text);
+        mentionContext = typeof rawCtx?.then === 'function' ? await rawCtx : rawCtx;
+      } catch {
+        mentionContext = { directivePrefix: '', shareIntent: null, extraAttachments: [] };
+      }
+      if (mentionContext.extraAttachments?.length) {
+        const existingAtts = Array.isArray(message.attachments) ? message.attachments : [];
+        message = { ...message, attachments: [...new Set([...existingAtts, ...mentionContext.extraAttachments])] };
+      }
+      this.pendingShareIntent = mentionContext.shareIntent || null;
       const planPrefix = message.planMode ? PLAN_MODE_PREFIX : '';
       const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? ARCHITECT_PREFIX : '';
-      const combinedPrefix = [profilePrefix, planPrefix, basePrefix].filter(Boolean).join('\n\n') || undefined;
+      const combinedPrefix = [profilePrefix, planPrefix, basePrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
       const extras = message.pipelineBuild ? { promptPrefix: combinedPrefix, promptSuffix: message.promptSuffix }
         : message.pipeline ? { promptPrefix: combinedPrefix, promptSuffix: undefined }
           : { promptPrefix: combinedPrefix, promptSuffix: message.verify ? verifyInstruction(verifyCommand) : undefined };
@@ -2390,7 +2687,7 @@ class ChatRun {
     if (!described) return;
     const record = { kind: info.kind, ...described, at: new Date().toISOString() };
     reply.contextResets = [...seen, record].slice(-4);
-    this.save();
+    this.saveSoon();
     this.post({ type: 'contextReset', ...record, agent: info.agent });
   }
 
@@ -2568,7 +2865,7 @@ class ChatRun {
     // `offset`: how much reply text came before this tool, so a reload shows them in order.
     if (event.type === 'tool_start') {
       if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
-      if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
+      if (!Number.isFinite(event.startedAt)) event.startedAt = Date.now();
       const existing = event.update && event.toolId
         ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId)
         : null;
@@ -2834,11 +3131,32 @@ class ChatRun {
       if (event.interrupted && this.activeAssistantMessage) this.activeAssistantMessage.interrupted = true;
       this.chat.lastRunAt = new Date().toISOString();
       this.chat.taskState = taskState(this.chat.messages);
-      this.save();
+      this.save({ settled: this.settledCount() });
+      const finishedShareIntent = this.pendingShareIntent;
+      this.pendingShareIntent = null;
+      const finishedReplyText = this.activeAssistantMessage?.text || '';
+      const finishedUserIndex = (() => {
+        const turns = [...chatShare.completedTurns(this.chat.messages).keys()];
+        return turns.length ? turns[turns.length - 1] : -1;
+      })();
       this.activeAssistantMessage = null;
       this.turn = null;
       this.pending.clear();
       if (finishedPlanMode) this.pendingPlanReview = true;
+      if (finishedShareIntent && !event.interrupted && finishedReplyText.trim() && finishedUserIndex >= 0) {
+        const preview = chatShare.buildPostTurnPreview(finishedReplyText, { workspaceDir: this.deps.workspaceDir || '' });
+        this.post({
+          type: 'postTurnShareOffer',
+          chatId: this.chat.id,
+          turnIndex: finishedUserIndex,
+          recipient: finishedShareIntent.handle,
+          contact: finishedShareIntent.contact || null,
+          preview: preview.text,
+          redactedCount: preview.total,
+          redactedCounts: preview.counts,
+          replyOnly: true,
+        });
+      }
       if (undoCount && finishedRepoTrusted && this.deps.workspaceDir) {
         const trustStore = repoTrustFile(this.deps.sessionDir);
         const stillTrusted = !trustStore || repoTrust.checkRepoTrust(trustStore, this.deps.workspaceDir).trusted;
@@ -2932,7 +3250,6 @@ class ChatWindowHost {
     panel.onDidDispose(() => this.closePanel());
     panel.onDidChangeViewState?.(() => this.postWebviewVisibility());
 
-    void this.pushQuotas();
     void this.pushRoutingMode();
     this.postHistory();
     this.attach(run);
@@ -2941,7 +3258,6 @@ class ChatWindowHost {
     const meter = deps.getCostMeter?.();
     if (meter) panel.webview.postMessage(meter.message());
     void this.pushSchedulerQueue();
-    this.pollTimer = setInterval(() => this.pushQuotas(), QUOTA_POLL_MS);
   }
 
   postWebviewVisibility() {
@@ -3095,22 +3411,40 @@ class ChatWindowHost {
           .then(completion => { if (completion) post({ target, completions: [...new Set([...local, completion])].slice(0, 3) }); }).catch(() => {});
       }
     } else post({ completions: [] });
+    const warned = (this._typingAssistWarned ||= new Set());
     if (prefs.spelling) {
       const tokens = spellTargets(text, cursor, terms);
       if (tokens.length) {
         try {
           const wrong = new Set(await typingAssist.spell({ check: [...new Set(tokens.map(token => token.word))] }, signal));
-          post({ spelling: tokens.filter(token => wrong.has(token.word)), spellingError: '' });
-        } catch { post({ spelling: [], spellingError: 'Spelling dictionary unavailable. Check your connection and retry.' }); }
+          warned.delete('spelling');
+          post({ spelling: tokens.filter(token => wrong.has(token.word)) });
+        } catch (error) {
+          if (!signal.aborted) {
+            if (!warned.has('spelling')) {
+              warned.add('spelling');
+              log.warn('typing-assist', 'Spelling dictionary unavailable:', error?.message || error);
+            }
+            post({ spelling: [] });
+          }
+        }
       } else post({ spelling: [] });
     }
     if (prefs.grammar && /[.!?]\s*$/.test(text)) {
       try {
         const prose = maskTypingProse(text);
         const matches = await typingAssist.grammar(prose, prefs.grammarLanguage, signal);
-        post({ grammar: matches.filter(({ start, end }) => prose.slice(start, end) === text.slice(start, end)), grammarError: '' });
+        if (warned.delete('grammar')) log.info('typing-assist', 'LanguageTool reconnected on 127.0.0.1:8081.');
+        post({ grammar: matches.filter(({ start, end }) => prose.slice(start, end) === text.slice(start, end)) });
+      } catch (error) {
+        if (!signal.aborted) {
+          if (!warned.has('grammar')) {
+            warned.add('grammar');
+            log.warn('typing-assist', 'LanguageTool unavailable on 127.0.0.1:8081:', error?.message || error);
+          }
+          post({ grammar: [] });
+        }
       }
-      catch { if (!signal.aborted) post({ grammar: [], grammarError: 'LanguageTool is unavailable on 127.0.0.1:8081. Start it or turn off Grammar in Settings → Typing.' }); }
     }
   }
 
@@ -3215,6 +3549,7 @@ class ChatWindowHost {
         this.webviewReady = true;
         if (feedbackService) this.panel.webview.postMessage({ type: 'feedbackInbox', reports: feedbackService.store.list() });
         this.postWebviewVisibility();
+        void this.pushQuotas({ force: true });
         if (this.atlas) this.panel.webview.postMessage({ type: 'atlasComposer', feature: 'connected' });
         this.replay();
         this.postHistory();
@@ -3265,9 +3600,12 @@ class ChatWindowHost {
         }
         delete chat.hasTypedMessage;
         if (message.dropId) {
-          this.run.chat = this.deps.chatStore.save(chat);
+          this.run.chat = this.deps.chatStore.save(chat, { settled: this.run.settledCount() });
           this.pendingDrops.delete(message.dropId);
-        } else this.deps.chatStore.checkpoint(chat, { settled: this.run.settledCount() });
+        } else {
+          const large = chat.messages.length >= 500;
+          this.deps.chatStore.checkpoint(chat, { settled: this.run.settledCount(), ...(large ? { delay: 3000, skipRecovery: true } : {}) });
+        }
         break;
       }
       case 'stop': this.run.stop(); break;
@@ -3424,6 +3762,66 @@ class ChatWindowHost {
       case 'renameAttachment': this.renameAttachment(message.path, message.name); break;
       case 'saveMarkup': await this.saveMarkup(message); break;
       case 'savePdfReview': await this.savePdfReview(message); break;
+      case 'requestMediaBin': {
+        const bin = getMediaBin(this.deps.sessionDir);
+        const key = mediaProjectKey(this.run, this.deps.workspaceDir);
+        this.panel?.webview.postMessage({ type: 'mediaBinUpdated', clips: bin.list(key), mediaRoot: bin.mediaRootFor(key), manifestPath: bin.manifestPath(key) });
+        break;
+      }
+      case 'addMediaBin': {
+        const bin = getMediaBin(this.deps.sessionDir);
+        const key = mediaProjectKey(this.run, this.deps.workspaceDir);
+        const paths = Array.isArray(message.paths) ? message.paths : (message.path ? [message.path] : []);
+        const res = await bin.add(key, paths, { probe: true });
+        this.panel?.webview.postMessage({ type: 'mediaBinUpdated', clips: res.clips, added: res.added, mediaRoot: bin.mediaRootFor(key), manifestPath: bin.manifestPath(key) });
+        break;
+      }
+      case 'removeMediaBin': {
+        const bin = getMediaBin(this.deps.sessionDir);
+        const key = mediaProjectKey(this.run, this.deps.workspaceDir);
+        const clips = bin.remove(key, message.id);
+        this.panel?.webview.postMessage({ type: 'mediaBinUpdated', clips, mediaRoot: bin.mediaRootFor(key), manifestPath: bin.manifestPath(key) });
+        break;
+      }
+      case 'requestVideoPresets': {
+        const tools = await videoPresets.probeVideoTools().catch(() => ({ ffmpeg: { ok: false }, ffprobe: { ok: false }, uvx: { ok: false } }));
+        const ws = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
+        const hasHarnessDoc = Boolean(ws && fs.existsSync(path.join(ws, 'VIDEO_HARNESS.md')));
+        const installedRoutines = videoRoutines.VIDEO_ROUTINE_TEMPLATES
+          .filter((t) => ws && fs.existsSync(path.join(ws, '.clanker', 'routines', t.filename)))
+          .map((t) => t.id);
+        this.panel?.webview.postMessage({
+          type: 'videoPresets',
+          tools,
+          skillPresets: videoPresets.VIDEO_SKILL_PRESETS,
+          mcpPresets: videoPresets.VIDEO_MCP_PRESETS,
+          routineTemplates: videoRoutines.VIDEO_ROUTINE_TEMPLATES.map(({ markdown: _m, ...rest }) => rest),
+          installedRoutines,
+          hasHarnessDoc,
+          workspaceReady: Boolean(ws),
+        });
+        break;
+      }
+      case 'createVideoHarnessDoc': {
+        const ws = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
+        try {
+          const result = videoPresets.writeStarterVideoHarness(ws);
+          this.panel?.webview.postMessage({ type: 'videoHarnessDocResult', ...result });
+        } catch (err) {
+          this.panel?.webview.postMessage({ type: 'videoHarnessDocResult', error: err?.message || 'Could not create VIDEO_HARNESS.md.' });
+        }
+        break;
+      }
+      case 'installVideoRoutineTemplate': {
+        const ws = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
+        try {
+          const result = videoRoutines.installVideoRoutineTemplate(ws, message.id, { overwrite: Boolean(message.overwrite) });
+          this.panel?.webview.postMessage({ type: 'videoRoutineInstalled', id: message.id, ...result });
+        } catch (err) {
+          this.panel?.webview.postMessage({ type: 'videoRoutineInstalled', id: message.id, error: err?.message || 'Could not install routine template.' });
+        }
+        break;
+      }
       case 'setDetailLevel': {
         setDetailLevelEverywhere(this.deps.chatWindowManager.hosts, message.level);
         break;
@@ -3571,6 +3969,130 @@ class ChatWindowHost {
         break;
       }
       case 'queryFiles': await this.postWorkspaceFiles(); break;
+      case 'queryGithubRefs': {
+        const run = this.run;
+        const repoRoot = run?.deps?.workspaceDir || this.deps.workspaceDir;
+        const svc = getGithubRefs(this.deps.sessionDir);
+        const res = await svc.query(repoRoot, message.query || '', {
+          onUpdate: (fresh) => {
+            if (this.run === run) {
+              this.panel.webview.postMessage({ type: 'githubRefs', requestId: message.requestId, chatId: run.chat.id, ...fresh });
+            }
+          },
+        }).catch(() => ({ items: [], source: 'local', offline: true }));
+        if (this.run === run) {
+          this.panel.webview.postMessage({ type: 'githubRefs', requestId: message.requestId, chatId: run.chat.id, ...res });
+        }
+        break;
+      }
+      case 'inspectGithubRef': {
+        const run = this.run;
+        const repoRoot = run?.deps?.workspaceDir || this.deps.workspaceDir;
+        const svc = getGithubRefs(this.deps.sessionDir);
+        try {
+          const detail = await svc.inspect(repoRoot, { kind: message.kind || 'pr', number: message.number, url: message.url || '' });
+          if (this.run === run) {
+            this.panel.webview.postMessage({ type: 'githubRefDetail', requestId: message.requestId, chatId: run.chat.id, detail });
+          }
+        } catch (error) {
+          if (this.run === run) {
+            this.panel.webview.postMessage({ type: 'githubRefDetail', requestId: message.requestId, chatId: run.chat.id, error: error.message });
+          }
+        }
+        break;
+      }
+      case 'queryWorktreeMentions': {
+        const run = this.run;
+        const repoRoot = run?.deps?.workspaceDir || this.deps.workspaceDir;
+        let worktrees = [];
+        if (repoRoot) {
+          worktrees = await chatWorktree.listAllWorktreesAsync(repoRoot).catch(() => []);
+        }
+        const routines = this.deps.chatWindowManager?.ensureRoutines?.();
+        const lanes = [];
+        for (const r of routines?.list?.({ parentChatId: run.chat.id }) || []) {
+          for (const [laneId, lane] of Object.entries(r.lanes || {})) {
+            lanes.push({ id: laneId, title: lane.title || laneId, branch: lane.worktree?.branch || '', path: lane.worktree?.path || '', status: lane.status });
+          }
+        }
+        if (this.run === run) {
+          this.panel.webview.postMessage({
+            type: 'worktreeMentions',
+            chatId: run.chat.id,
+            worktrees: worktrees.map((w) => ({ branch: w.branch || 'detached', path: w.path, isMain: w.isMain, managed: w.managed })),
+            lanes,
+          });
+        }
+        break;
+      }
+      case 'contactsList': {
+        this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)) });
+        break;
+      }
+      case 'contactsAdd': {
+        try {
+          const added = contactsStore.add(contactsFile(this.deps.sessionDir), message.contact || message);
+          this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)), added });
+        } catch (error) {
+          this.panel.webview.postMessage({ type: 'notice', text: error.message });
+        }
+        break;
+      }
+      case 'contactsRemove': {
+        contactsStore.remove(contactsFile(this.deps.sessionDir), message.id || message.handle);
+        this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)) });
+        break;
+      }
+      case 'postTurnShareAction': {
+        const id = message.chatId || this.run?.chat?.id;
+        const chat = this.deps.chatWindowManager?.runs.get(id)?.chat || (id ? await this.deps.chatStore.loadAsync(id) : null);
+        if (!chat) break;
+        const project = this.deps.projects?.get(chat.projectId);
+        const config = this.deps.routing?.getConfig?.();
+        if (project?.private || chat.private || (config && require('./lib/routing').privateProject({
+          project: chat.projectId || this.deps.workspaceDir,
+          project_aliases: [project?.name, project?.root, chat.projectRoot, this.deps.workspaceDir],
+        }, config))) {
+          this.panel.webview.postMessage({ type: 'postTurnShareResult', requestId: message.requestId, error: 'Sharing is disabled for this private project.' });
+          break;
+        }
+        try {
+          const { bundle } = await chatShare.buildShare(
+            chat,
+            [Number(message.turnIndex)],
+            { replyOnly: message.replyOnly !== false, extraRules: true, thoughts: false, tools: false, attachments: false },
+            { workspaceDir: this.deps.workspaceDir || '', attachmentsDir: this.deps.attachmentsDir },
+          );
+          if (message.action === 'copy') {
+            await vscode.env.clipboard.writeText(chatShare.shareMarkdown(bundle));
+            this.panel.webview.postMessage({ type: 'postTurnShareResult', requestId: message.requestId, state: 'copied', recipient: message.recipient || '' });
+          } else if (message.action === 'save') {
+            const slug = String(message.recipient || 'share').toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+            const target = await vscode.window.showSaveDialog({
+              defaultUri: vscode.Uri.file(path.join(os.homedir(), `reply-for-${slug}.clanker-share`)),
+              saveLabel: 'Save share',
+              filters: { 'Clanker share': ['clanker-share'] },
+            });
+            if (!target) {
+              this.panel.webview.postMessage({ type: 'postTurnShareResult', requestId: message.requestId, state: 'cancelled' });
+              break;
+            }
+            if (target.scheme !== 'file') throw new Error('Choose a local file.');
+            await fs.promises.writeFile(target.fsPath, JSON.stringify(bundle), { mode: 0o600 });
+            this.panel.webview.postMessage({ type: 'postTurnShareResult', requestId: message.requestId, state: 'saved', recipient: message.recipient || '' });
+          }
+        } catch (error) {
+          this.panel.webview.postMessage({ type: 'postTurnShareResult', requestId: message.requestId, error: error.message });
+        }
+        break;
+      }
+      case 'openExternalUrl': {
+        const raw = String(message.url || '').trim();
+        if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/\d+(?:[/?#][^\s]*)?$/i.test(raw)) {
+          void vscode.env.openExternal(vscode.Uri.parse(raw));
+        }
+        break;
+      }
       case 'querySlashCommands': {
         const run = this.run;
         const commands = await this.deps.slashCommands.list();
@@ -4162,6 +4684,7 @@ class ChatWindowHost {
     this.postTurnQueue();
     this.postRoutineSnapshots();
     this.postActiveEditorFile({ force: true });
+    this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)) });
     void run.drain();
     const hold = run.authHold && !run.authHold.bannerDismissed && this.deps.authGate?.incident(run.authHold.agent);
     if (hold) this.panel.webview.postMessage(run.authHoldMessage(hold));
@@ -4371,6 +4894,7 @@ class ChatWindowHost {
 
   /** Sends the Onshape-style unified Git + Conversation tree payload and keeps it synced with VS Code Source Control. */
   async sendGitTree({ branchFilter = 'all', limit = gitTree.DEFAULT_PAGE_SIZE, focusChatId = null } = {}) {
+    const seq = (this.gitTreeSeq = (this.gitTreeSeq || 0) + 1);
     this.gitTreeOpen = true;
     this.gitTreeFilter = branchFilter === 'active' ? 'active' : 'all';
     this.gitTreeLimit = Number(limit) || gitTree.DEFAULT_PAGE_SIZE;
@@ -4390,7 +4914,7 @@ class ChatWindowHost {
       });
       tree.focusChatId = this.gitTreeFocusChatId;
       tree.familyChatIds = [...familyIds];
-      if (this.panelDisposed) return;
+      if (this.panelDisposed || !this.gitTreeOpen || this.gitTreeSeq !== seq) return;
       this.panel.webview.postMessage({ type: 'gitTreeData', tree });
       // Attach live VS Code Source Control + .git watcher while the tree modal is open.
       if (tree.mode === 'git' && tree.repoRoot && this.gitTreeWatchRoot !== tree.repoRoot) {
@@ -4866,18 +5390,20 @@ class ChatWindowHost {
   postRoutineSnapshots() {
     const routines = this.deps.chatWindowManager?.ensureRoutines?.();
     if (!routines) return;
+    const TERMINAL = new Set(['done', 'failed', 'cancelled']);
     const seen = new Set();
     for (const msg of this.chat.messages || []) {
       if (msg.role === 'routine' && msg.runId && !seen.has(msg.runId)) {
         seen.add(msg.runId);
         const state = routines.get(msg.runId);
-        if (state) this.panel.webview.postMessage({ type: 'routineSnapshot', chatId: this.chat.id, run: state });
+        // Stored pointers render in-place when their history slice is in the DOM (never dumped at the bottom).
+        if (state) this.panel.webview.postMessage({ type: 'routineSnapshot', chatId: this.chat.id, run: state, appendIfMissing: false });
       }
     }
     for (const run of routines.list({ parentChatId: this.chat.id })) {
       if (!seen.has(run.runId)) {
         seen.add(run.runId);
-        this.panel.webview.postMessage({ type: 'routineSnapshot', chatId: this.chat.id, run });
+        this.panel.webview.postMessage({ type: 'routineSnapshot', chatId: this.chat.id, run, appendIfMissing: !TERMINAL.has(run.status) });
       }
     }
   }
@@ -5092,6 +5618,52 @@ class ChatWindowHost {
           const run = routines.get(runId);
           if (run?.stagingWorktree?.path) {
             await this.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: run.stagingWorktree.path, branch: run.stagingWorktree.branch });
+          }
+          return;
+        }
+        case 'steerLane': {
+          await this.deps.chatWindowManager.steerRoutineLane(runId, message.laneId, {
+            prompt: message.prompt,
+            by: 'user',
+            interrupt: Boolean(message.interrupt),
+          });
+          return;
+        }
+        case 'handoffLane': {
+          await this.deps.chatWindowManager.handoffRoutineLane(runId, {
+            fromLaneId: message.fromLaneId,
+            toLaneId: message.toLaneId,
+            note: message.note || '',
+          });
+          return;
+        }
+        case 'toggleSupervisor': {
+          const sup = this.deps.chatWindowManager.ensureSupervisor();
+          if (!sup) return;
+          const run = routines.get(runId);
+          if (run?.supervisor?.enabled) sup.stop(runId, 'Paused by user');
+          else sup.start(runId, { model: message.model || this.activeModelId || 'gemini:gemini-4-neon-high', intervalSec: Number(message.intervalSec) || 45, autoResolveConflicts: true });
+          return;
+        }
+        case 'supervisorTick': {
+          const sup = this.deps.chatWindowManager.ensureSupervisor();
+          if (sup) void sup.tick(runId, { force: true });
+          return;
+        }
+        case 'autoResolveConflict': {
+          const sup = this.deps.chatWindowManager.ensureSupervisor();
+          if (sup) void sup.tick(runId, { force: true });
+          return;
+        }
+        case 'openLanePreview': {
+          const run = routines.get(runId);
+          const p = run?.lanes?.[message.laneId]?.preview;
+          if (p?.url && isLoopbackHttpUrl(p.url)) {
+            this.deps.livePreview?.open?.({ url: p.url, title: p.label || 'Lane Preview', kind: p.kind === 'cad' ? 'cad' : 'web', preserveFocus: true, viewColumn: vscode.ViewColumn.Beside });
+          } else if (p?.imagePath && fs.existsSync(p.imagePath)) {
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(p.imagePath));
+          } else if (p?.path && fs.existsSync(p.path)) {
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(p.path));
           }
           return;
         }
@@ -5703,7 +6275,9 @@ class ChatWindowHost {
   /** Click on the composer's open-file recommendation: routes media/CAD/docs to attachments and code/text to @-mentions. */
   async attachSuggestedFile({ chatId, uri } = {}) {
     const raw = typeof uri === 'string' ? uri.trim() : '';
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     let ok = false;
     if (run && /^file:/i.test(raw)) {
       ok = await this.dropIdeUris({ uris: [raw], chatId: run.chat.id });
@@ -5783,7 +6357,9 @@ class ChatWindowHost {
   }
   /** Handles Explorer / editor / tree drops: media, CAD and documents attach like Dolphin; code, folders and projects become @-mentions. */
   async dropIdeUris({ uris, chatId, uriDropId } = {}) {
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     if (!run || !Array.isArray(uris) || !uris.length) return false;
     const { fileURLToPath } = require('node:url');
     const ATTACH_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico', 'pdf', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'wav', 'mp3', 'm4a', 'm4b', 'm4r', 'aac', 'ogg', 'oga', 'opus', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3', 'mp4', 'webm', 'mov', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'pages', 'numbers', 'key']);
@@ -6041,6 +6617,14 @@ class ChatWindowHost {
         const hash = crypto.createHash('sha256').update(`${stat.size}:${text}`).digest('hex').slice(0, 16);
         return reply({ ...preview, kind: 'table', hash, text, truncated: stat.size > Math.min(bytes.length, TABLE_SNIPPET_BYTES) });
       }
+      if (ext === '.otio') {
+        try {
+          const otio = summarizeOtioFile(resolved);
+          return reply({ kind: 'otio', mime, name, size: stat.size, path: resolved, otio });
+        } catch (err) {
+          return reply({ error: err?.message || 'Could not parse .otio timeline.', path: resolved });
+        }
+      }
       const kind = mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'pdf' : CAD_PREVIEW_EXTS.has(ext) ? 'cad' : undefined;
       const tooLarge = () => reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
       const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
@@ -6071,13 +6655,25 @@ class ChatWindowHost {
           }
         } catch {}
       }
-      // The editor's media stack cannot open WebM/MKV and plays AAC in MP4 silently: serve a cached MP4 it can play.
+      // The editor's media stack cannot open WebM/MKV and plays AAC in MP4 silently: serve a cached MP4 / scrub proxy it can play.
       let needsFfmpeg = false;
+      let videoMeta = null;
       if (kind === 'video') {
         const ffmpeg = (() => { try { return this.deps.voiceCapture?.ffmpeg?.() || 'ffmpeg'; } catch { return 'ffmpeg'; } })();
         const playable = await playableVideo(resolved, stat, { ffmpeg });
-        if (playable.converted) { servePath = playable.path; serveMime = 'video/mp4'; convertedFormat = 'mp4'; }
+        if (playable.converted) { servePath = playable.path; serveMime = 'video/mp4'; convertedFormat = playable.proxy ? 'proxy-mp4' : 'mp4'; }
         needsFfmpeg = Boolean(playable.missingFfmpeg);
+        const binClip = getMediaBin(this.deps.sessionDir).get(mediaProjectKey(this.run, this.deps.workspaceDir), resolved);
+        let transcript = null;
+        if (binClip?.transcriptPath && fs.existsSync(binClip.transcriptPath)) {
+          try { transcript = JSON.parse(fs.readFileSync(binClip.transcriptPath, 'utf8')); } catch {}
+        }
+        videoMeta = {
+          ...(playable.proxy ? { proxy: true } : {}),
+          ...(playable.probe?.fps ? { fps: playable.probe.fps } : {}),
+          ...(playable.probe ? { probe: playable.probe } : {}),
+          ...(transcript ? { transcript } : {}),
+        };
       }
       if (ext === '.blend') {
         try {
@@ -6125,13 +6721,13 @@ class ChatWindowHost {
       const uri = await this.previewUri(servePath, serveStat);
       const revision = kind === 'pdf' ? { revision: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` } : {};
       if (uri) {
-        return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, ...revision, ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
+        return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, ...revision, ...(videoMeta || {}), ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
       }
       if (this.panelDisposed) return;
       if (serveStat.size > PREVIEW_MAX_BYTES) return tooLarge();
       const bytes = await fs.promises.readFile(servePath);
       if (!hash) hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-      return reply({ uri: `data:${serveMime};base64,${bytes.toString('base64')}`, mime: serveMime, kind, name, size: stat.size, path: resolved, hash, ...revision, ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
+      return reply({ uri: `data:${serveMime};base64,${bytes.toString('base64')}`, mime: serveMime, kind, name, size: stat.size, path: resolved, hash, ...revision, ...(videoMeta || {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
     } catch (error) { reply({ error: error.message || 'Could not read the file' }); }
   }
   /** Right-click "Reveal in Dolphin / Explorer / Finder": highlights the file in the OS file manager for drag-and-drop. */
@@ -6229,7 +6825,9 @@ class ChatWindowHost {
     const payload = data.replace(/^data:[^,]+,/, '');
     const sizeError = `This file exceeds the ${ATTACHMENT_LIMIT_MIB} MiB upload limit.`;
     if (payload.length > 4 * Math.ceil(MAX_ATTACHMENT_BYTES / 3)) { failed(sizeError); return; }
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     if (!run) { failed('The attachment’s chat is no longer available.'); return; }
     const filename = path.basename(String(name || 'attachment.bin')).replace(/[^a-zA-Z0-9._-]/g, '_');
     const file = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${filename}`);
@@ -6241,7 +6839,9 @@ class ChatWindowHost {
     } catch (error) { failed(`Could not save attachment (${error.message}).`); }
   }
   async pickAttachments({ chatId } = {}) {
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     if (!run) return;
     const files = await vscode.window.showOpenDialog({ canSelectMany: true, openLabel: 'Attach', filters: { 'All files': ['*'], Images: ['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico'], Documents: ['md', 'json', 'jsonl', 'csv', 'tsv', 'yaml', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'pages', 'numbers', 'key', 'ts', 'js', 'txt', 'log'], 'Audio and video': ['mp3', 'wav', 'm4a', 'm4b', 'm4r', 'aac', 'ogg', 'oga', 'opus', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3', 'mp4', 'webm', 'mov'] } });
     for (const uri of files || []) {
@@ -6257,7 +6857,9 @@ class ChatWindowHost {
   }
   /** Local file URIs dropped or pasted from an OS file manager (e.g. Linux Dolphin/GTK text/uri-list): regular files attach, folders become @-mentions. */
   async attachUris({ uris, chatId, uriDropId } = {}) {
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     if (!run || !Array.isArray(uris) || !uris.length) return false;
     const { fileURLToPath } = require('node:url');
     const dirs = [];
@@ -6275,6 +6877,19 @@ class ChatWindowHost {
       if (!stat.isFile()) continue;
       const limit = /\.obj$/i.test(fsPath) ? LARGE_OBJ_LIMIT_MIB : ATTACHMENT_LIMIT_MIB;
       if (stat.size > limit * 1048576) {
+        // Large video files register by reference in the project Media Bin instead of copying gigabytes into attachment storage.
+        if (VIDEO_EXT_RE.test(fsPath)) {
+          const bin = getMediaBin(this.deps.sessionDir);
+          const key = mediaProjectKey(run, this.deps.workspaceDir);
+          const { added, clips } = await bin.add(key, [fsPath], { probe: true });
+          const clip = added[0];
+          if (clip && !this.panelDisposed) {
+            this.panel.webview.postMessage({ type: 'mediaBinUpdated', clips, added, mediaRoot: bin.mediaRootFor(key), manifestPath: bin.manifestPath(key) });
+            this.panel.webview.postMessage({ type: 'mediaBinClipAttached', chatId: run.chat.id, uriDropId, clip });
+            saved++;
+          }
+          continue;
+        }
         if (!this.panelDisposed) this.panel.webview.postMessage({ type: 'attachmentFailed', chatId: run.chat.id, uriDropId, error: `${path.basename(fsPath)} exceeds ${limit} MiB.` });
         continue;
       }
@@ -6326,8 +6941,10 @@ class ChatWindowHost {
    * overwritten. Re-marking an already marked image starts again from its original and replaces only the flattened copy.
    * Sending no marks puts the original back.
    */
-  async saveMarkup({ chatId, path: file, data, blankData, markup, source, page, cad } = {}) {
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+  async saveMarkup({ chatId, path: file, data, blankData, markup, source, page, cad, video } = {}) {
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     if (!run) return;
     const isSketch = source === 'sketch';
     const isChatImage = source === 'chat';
@@ -6367,30 +6984,33 @@ class ChatWindowHost {
     }
     const previous = isChatImage ? null : readMarkup(safe);
     const original = previous && fs.existsSync(previous.original) ? previous.original : safe;
-    const clean = cleanMarkup({ ...(markup || {}), ...(previous?.sketch ? { sketch: true } : {}), ...(pageNum ? { page: pageNum } : {}), ...(cad ? { cad } : {}) });
+    const clean = cleanMarkup({ ...(markup || {}), ...(previous?.sketch ? { sketch: true } : {}), ...(pageNum ? { page: pageNum } : {}), ...(cad ? { cad } : {}), ...(video ? { video } : {}) });
     if (!clean) return;
     const post = (attachment) => this.panel.webview.postMessage(
-      isChatImage || Boolean(cad)
+      isChatImage || Boolean(cad) || Boolean(video)
         ? { type: 'attachmentSaved', chatId: run.chat.id, attachment }
         : { type: 'attachmentMarkedUp', chatId: run.chat.id, from: file, attachment },
     );
     try {
-      if (!clean?.items.length && !clean?.cad) { if (!isChatImage) post(this.attachmentMetadata(original)); return; }
+      if (!clean?.items.length && !clean?.cad && !clean?.video) { if (!isChatImage) post(this.attachmentMetadata(original)); return; }
       if (typeof data !== 'string' || data.length > 40 * 1024 * 1024) return;
       fs.mkdirSync(run.deps.attachmentsDir, { recursive: true });
-      const base = cleanAttachmentName(path.basename(original)).replace(/\.[^.]+$/, '').replace(/-(?:p\d+-|cad-)?(?:markup|edited|canvas)$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'image';
-      const suffix = clean.sketch ? '' : clean.cad ? '-cad-edited' : isChatImage ? `${pageNum ? `-p${pageNum}` : ''}-edited` : '-markup';
+      const base = cleanAttachmentName(path.basename(original)).replace(/\.[^.]+$/, '').replace(/-(?:p\d+-|cad-|frame-)?(?:markup|edited|canvas)$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'image';
+      const suffix = clean.sketch ? '' : clean.cad ? '-cad-edited' : clean.video ? '-frame-edited' : isChatImage ? `${pageNum ? `-p${pageNum}` : ''}-edited` : '-markup';
       const target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${base}${suffix}.png`);
       const png = Buffer.from(data.replace(/^data:[^,]+,/, ''), 'base64');
       if (!png.subarray(0, 8).equals(pngSig)) return;
       fs.writeFileSync(target, png);
       writeMarkup(target, original, clean);
+      if (clean.video) run.lastVideoFramePath = target;
       post(this.attachmentMetadata(target));
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: could not save the markup (${error.message}).`); }
   }
   async savePdfReview({ chatId, path: file, review, requestId, revision } = {}) {
     const reply = (error) => this.panel.webview.postMessage({ type: 'pdfReviewSaved', requestId, error });
-    const run = chatId ? this.deps.chatWindowManager.runFor(chatId) : this.run;
+    const run = !chatId || chatId === this.chat?.id
+      ? this.run
+      : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     let target, created = false;
     try {
       if (!run || typeof file !== 'string' || !file) throw new Error('The review source is unavailable.');
@@ -6613,7 +7233,11 @@ class ChatWindowHost {
     const localModel = cfg.get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
     const ffmpeg = this.deps.voiceCapture.ffmpeg();
     const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
-    const terms = await voiceVocabulary(this.chat.projectId, projectName);
+    const baseTerms = await voiceVocabulary(this.chat.projectId, projectName);
+    const terms = voiceDictionary.seedEntityTerms(baseTerms, {
+      models: AVAILABLE_MODELS,
+      contacts: contactsStore.list(contactsFile(this.deps.sessionDir)),
+    });
     const vocabularyPrompt = voiceDictionary.whisperPrompt(terms, { projectName });
     const dictionaryTerms = terms.slice(0, voiceDictionary.LIMITS.cleanupTerms);
     const aliases = voiceDictionary.learnedAliases(voicePaths(), this.chat.projectId || '');
@@ -6886,8 +7510,20 @@ class ChatWindowHost {
   }
 
   async pushQuotas({ quotas = null, force = false } = {}) {
-    if (this.panelDisposed || (!force && this.panel.visible === false)) return;
-    const next = quotas || await readQuotas();
+    if (this.panelDisposed || (!force && (this.panel.visible === false || !this.webviewReady))) return;
+    if (!quotas && force) {
+      const warm = cachedQuotas?.(60_000);
+      if (warm) {
+        this.lastQuotasJson = JSON.stringify(warm);
+        this.panel.webview.postMessage({ type: 'quotas', quotas: warm });
+        if (cachedQuotas?.(QUOTA_POLL_MS)) return;
+      }
+    }
+    let next = quotas;
+    if (!next) {
+      try { next = await readQuotas(); } catch { return; }
+    }
+    if (this.panelDisposed) return;
     const json = JSON.stringify(next);
     if (!force && json === this.lastQuotasJson) return;
     this.lastQuotasJson = json;
@@ -6949,6 +7585,7 @@ class ChatWindowHost {
   renderHtml(webview, run = this.run) {
     const initialQueueLoading = this.pendingQueueCount(run);
     const composerFeaturesUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-features.js'));
+    const composerMentionsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-mentions.js'));
     const proseMaskUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'prose-mask.js'));
     const typingAssistUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'typing-assist.js'));
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'main.js'));
@@ -7078,7 +7715,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   </div>
 
   <script nonce="${nonce}" src="${errorReportUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')};</script>
@@ -7115,6 +7752,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 <script defer nonce="${nonce}" src="${logViewerUri}"></script>
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
 <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
+<script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
 <script defer nonce="${nonce}" src="${gitTreeUri}"></script>
 <script defer nonce="${nonce}" src="${routineUri}"></script>
 <script defer nonce="${nonce}" src="${proseMaskUri}"></script>
@@ -7346,6 +7984,118 @@ class ChatWindowManager {
               worktrees: wts.map((w) => ({ branch: w.branch || 'detached', managed: w.managed, isMain: w.isMain })),
             };
           }
+          case 'agent.delegate': {
+            const to = String(params.to || '').trim();
+            const prompt = String(params.prompt || '').trim();
+            if (!to || !prompt) throw new Error('agent.delegate requires "to" (model) and "prompt".');
+            const cwd = params.cwd ? path.resolve(params.cwd) : (ctx.workspaceDir || repoRoot || process.cwd());
+            const started = await clankerAgent.start({
+              cwd,
+              from: ctx.chatId,
+              to,
+              effort: params.effort || undefined,
+              task: String(params.task || `delegate-${Date.now()}`),
+              prompt,
+            });
+            if (params.wait) {
+              const waited = await clankerAgent.wait({
+                cwd,
+                tasks: [started.id],
+                timeout: Number(params.timeoutSec) || 540,
+              });
+              return { ...started, waited };
+            }
+            return started;
+          }
+          case 'preview.open': {
+            const url = String(params.url || '').trim();
+            if (!isLoopbackHttpUrl(url)) throw new Error('preview.open only accepts http://127.0.0.1, http://localhost, or http://[::1] URLs.');
+            const title = String(params.title || 'Live Preview').trim().slice(0, 80);
+            const kind = String(params.kind || 'video-studio').trim().slice(0, 32);
+            const opened = Boolean(this.deps.livePreview?.open?.({
+              url,
+              title,
+              kind,
+              preserveFocus: true,
+              viewColumn: vscode.ViewColumn.Beside,
+            }));
+            return { opened, url, title, kind };
+          }
+          case 'media.list': {
+            const bin = getMediaBin(this.deps.sessionDir);
+            const key = ctx.projectId || ctx.workspaceDir || 'default';
+            return {
+              clips: bin.list(key),
+              mediaRoot: bin.mediaRootFor(key),
+              manifestPath: bin.manifestPath(key),
+            };
+          }
+          case 'media.add': {
+            const bin = getMediaBin(this.deps.sessionDir);
+            const key = ctx.projectId || ctx.workspaceDir || 'default';
+            const paths = Array.isArray(params.paths) ? params.paths : (params.path ? [params.path] : []);
+            if (!paths.length) throw new Error('media.add requires "path" or "paths".');
+            const res = await bin.add(key, paths, { probe: true });
+            return {
+              added: res.added,
+              clips: res.clips,
+              mediaRoot: bin.mediaRootFor(key),
+              manifestPath: bin.manifestPath(key),
+            };
+          }
+          case 'media.inspect': {
+            const bin = getMediaBin(this.deps.sessionDir);
+            const key = ctx.projectId || ctx.workspaceDir || 'default';
+            const clip = bin.get(key, params.id || params.path || '');
+            if (!clip) throw new Error(`Clip not found in Media Bin: ${params.id || params.path || ''}`);
+            return clip;
+          }
+          case 'lane.inspect': {
+            const routines = this.ensureRoutines();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
+            if (!runId) throw new Error('No routine run found for this chat.');
+            return await this.inspectRoutineLanes(runId, { laneId: params.laneId || null, withSnapshots: params.withSnapshots !== false });
+          }
+          case 'lane.steer': {
+            const routines = this.ensureRoutines();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
+            if (!runId) throw new Error('No routine run found for this chat.');
+            return await this.steerRoutineLane(runId, params.laneId, { prompt: params.prompt, by: params.by || 'supervisor', interrupt: Boolean(params.interrupt) });
+          }
+          case 'lane.handoff': {
+            const routines = this.ensureRoutines();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
+            if (!runId) throw new Error('No routine run found for this chat.');
+            return await this.handoffRoutineLane(runId, { fromLaneId: params.fromLaneId, toLaneId: params.toLaneId, note: params.note || '' });
+          }
+          case 'supervisor.start': {
+            const routines = this.ensureRoutines();
+            const sup = this.ensureSupervisor();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId;
+            if (!runId || !sup) throw new Error('No active routine run to supervise.');
+            return sup.start(runId, params);
+          }
+          case 'supervisor.stop': {
+            const routines = this.ensureRoutines();
+            const sup = this.ensureSupervisor();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
+            if (!runId || !sup) throw new Error('No routine run found.');
+            return sup.stop(runId, 'Stopped via clanker-ctl');
+          }
+          case 'supervisor.tick': {
+            const routines = this.ensureRoutines();
+            const sup = this.ensureSupervisor();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId;
+            if (!runId || !sup) throw new Error('No active routine run to inspect.');
+            return await sup.tick(runId, { force: Boolean(params.force) });
+          }
+          case 'supervisor.status': {
+            const routines = this.ensureRoutines();
+            const sup = this.ensureSupervisor();
+            const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
+            if (!runId || !sup) return { enabled: false, status: 'idle' };
+            return sup.status(runId);
+          }
           default:
             throw new Error(`Unknown operation "${op}".`);
         }
@@ -7366,6 +8116,16 @@ class ChatWindowManager {
       sessionDir: this.deps.sessionDir,
       hostAdapter: {
         extensionPath: typeof this.extensionUri === 'string' ? this.extensionUri : this.extensionUri?.fsPath || null,
+        getMediaBinEnv(run) {
+          const bin = getMediaBin(manager.deps.sessionDir);
+          const key = run?.projectId || run?.workspaceDir || 'default';
+          const mediaRoot = bin.mediaRootFor(key);
+          const manifestPath = bin.manifestPath(key);
+          const out = {};
+          if (mediaRoot) out.CLANKER_MEDIA_DIR = mediaRoot;
+          if (manifestPath && fs.existsSync(manifestPath)) out.CLANKER_MEDIA_MANIFEST = manifestPath;
+          return out;
+        },
         runTurn({ run, lane, laneState, workspaceDir, modelId, prompt, env, onStarted, onTool }) {
           return new Promise((resolve) => {
             let childChat = laneState.chatId ? manager.deps.chatStore.load(laneState.chatId) : null;
@@ -7401,7 +8161,27 @@ class ChatWindowManager {
               }
               if (event.type === 'tool_start') {
                 onTool?.(event.title || event.name || 'tool');
-              } else if (event.type === 'limit') {
+              } else if (event.type === 'tool_end' || event.livePreview) {
+                const detected = detectLanePreviewFromEvent(event, {
+                  workspaceDir: workspaceDir || laneState.worktree?.path || '',
+                  cadRenderPath: childRun.cadLiveTracker?.lastRenderPath || '',
+                });
+                if (detected) {
+                  let imageUri = null;
+                  if (detected.imagePath && fs.existsSync(detected.imagePath)) {
+                    try {
+                      const st = fs.statSync(detected.imagePath);
+                      if (st.isFile() && st.size > 0 && st.size <= 512 * 1024) {
+                        const ext = path.extname(detected.imagePath).toLowerCase();
+                        const mime = ATTACHMENT_TYPES[ext] || 'image/png';
+                        imageUri = `data:${mime};base64,${fs.readFileSync(detected.imagePath).toString('base64')}`;
+                      }
+                    } catch { /* skip thumbnail */ }
+                  }
+                  manager.routines?.updateLanePreview(run.runId, lane.id, { ...detected, ...(imageUri ? { imageUri } : {}) });
+                }
+              }
+              if (event.type === 'limit') {
                 done({ ok: false, quotaHold: { agent: event.agent || modelId, resetsAt: event.resetsAt || null, reason: event.text || 'Provider quota reached.' } });
               } else if (event.type === 'turn_complete') {
                 const lastReply = childRun.chat.messages.findLast((m) => m.role === 'assistant' && !m.compact);
@@ -7435,7 +8215,11 @@ class ChatWindowManager {
           manager.reconcileMergedRoutineLanes(state);
           manager.broadcastRoutine(state);
           manager.deps.onActivityChanged?.();
+          if (state.status === 'waiting_conflict' && state.supervisor?.enabled && state.supervisor?.autoResolveConflicts !== false) {
+            void manager.supervisor?.tick(state.runId, { force: true }).catch(() => {});
+          }
           if (routineReducer.TERMINAL_RUN_STATUSES.has(state.status)) {
+            manager.supervisor?.stopTimer(state.runId);
             const parentRun = manager.runs.get(state.parentChatId);
             if (parentRun) {
               parentRun.queueChanged();
@@ -7449,6 +8233,234 @@ class ChatWindowManager {
       this.reconcileMergedRoutineLanes(existing);
     }
     return this.routines;
+  }
+
+  /** Lazily creates the bounded AI Supervisor (ORCH-01) bound to this manager's routines & child ChatRuns. */
+  ensureSupervisor() {
+    if (this.supervisor) return this.supervisor;
+    const routines = this.ensureRoutines();
+    if (!routines) return null;
+    const manager = this;
+    this.supervisor = new LaneSupervisor({
+      routines,
+      adapter: {
+        inspectLanes: (run, opts) => manager.inspectRoutineLanes(run.runId, opts),
+        runSupervisorTurn: ({ run, modelId, prompt, attachments = [] }) => new Promise((resolve) => {
+          const supChatId = `sup-${run.runId}`;
+          let chat = manager.deps.chatStore.load(supChatId);
+          if (!chat) {
+            chat = manager.deps.chatStore.save({
+              ...manager.deps.chatStore.create(),
+              id: supChatId,
+              projectId: run.projectId || null,
+              title: `Supervisor · ${run.title}`.slice(0, 80),
+              forkedFrom: run.parentChatId,
+              routineRunId: run.runId,
+              routineRole: 'supervisor',
+            });
+          }
+          const supRun = manager.runFor(chat.id, run.projectId || null);
+          if (!supRun) return resolve({ ok: false, summary: 'Supervisor chat unavailable.' });
+          let settled = false;
+          const finish = (out) => {
+            if (settled) return;
+            settled = true;
+            supRun.routineObservers?.delete(obs);
+            resolve(out);
+          };
+          const obs = (event) => {
+            if (event.type === 'turn_complete') {
+              const lastReply = supRun.chat.messages.findLast((m) => m.role === 'assistant' && !m.compact);
+              finish({ ok: !event.interrupted, summary: String(lastReply?.text || '').trim().slice(0, 220) || 'Supervisor checked all lanes.' });
+            }
+          };
+          supRun.routineObservers ||= new Set();
+          supRun.routineObservers.add(obs);
+          supRun.enqueue({
+            id: crypto.randomUUID(),
+            text: prompt,
+            modelId: modelId || 'gemini:gemini-4-neon-high',
+            attachments: attachments.filter((p) => fs.existsSync(p)),
+            queued: true,
+            routineRunId: run.runId,
+          });
+        }),
+        resolveConflictTurn: ({ run, conflict, modelId }) => new Promise((resolve) => {
+          const worktreePath = run.stagingWorktree?.path || run.repoRoot;
+          if (!worktreePath) return resolve({ ok: false, resolved: false, summary: 'No staging worktree available.' });
+          const resChatId = `resolve-${run.runId}`;
+          let chat = manager.deps.chatStore.load(resChatId);
+          if (!chat) {
+            chat = manager.deps.chatStore.save({
+              ...manager.deps.chatStore.create(),
+              id: resChatId,
+              projectId: run.projectId || null,
+              title: `Conflict Resolver · ${run.title}`.slice(0, 80),
+              forkedFrom: run.parentChatId,
+              routineRunId: run.runId,
+              worktree: run.stagingWorktree ? { ...run.stagingWorktree } : undefined,
+            });
+          }
+          const resRun = manager.runFor(chat.id, run.projectId || null);
+          if (!resRun) return resolve({ ok: false, resolved: false, summary: 'Resolver chat unavailable.' });
+          const filesList = (conflict.files || []).join(', ');
+          const prompt = [
+            `A merge conflict occurred while merging lane "${conflict.laneId}" (${conflict.branch || 'branch'}) into staging.`,
+            filesList ? `Conflicted files: ${filesList}` : '',
+            'Inspect the conflict markers in the staging worktree, reconcile both sides preserving intent from all parallel lanes, run `git add` on resolved files, and complete the merge cleanly without destroying unrelated changes.',
+          ].filter(Boolean).join('\n\n');
+          let settled = false;
+          const finish = async (interrupted) => {
+            if (settled) return;
+            settled = true;
+            resRun.routineObservers?.delete(obs);
+            let clean = false;
+            try {
+              const status = await gitTree.execGit(worktreePath, ['status', '--porcelain']);
+              clean = !/^(?:UU|AA|DD|AU|UA|DU|UD)\s/m.test(String(status || ''));
+            } catch { clean = false; }
+            const lastReply = resRun.chat.messages.findLast((m) => m.role === 'assistant' && !m.compact);
+            resolve({ ok: !interrupted, resolved: !interrupted && clean, summary: String(lastReply?.text || '').trim().slice(0, 200) });
+          };
+          const obs = (event) => {
+            if (event.type === 'turn_complete') void finish(Boolean(event.interrupted));
+          };
+          resRun.routineObservers ||= new Set();
+          resRun.routineObservers.add(obs);
+          resRun.enqueue({
+            id: crypto.randomUUID(),
+            text: prompt,
+            modelId: modelId || 'gemini:gemini-4-neon-high',
+            attachments: [],
+            queued: true,
+            routineRunId: run.runId,
+          });
+        }),
+      },
+    });
+    return this.supervisor;
+  }
+
+  /** Inspects one or all worker lanes of a routine run, returning structured status, latest reply excerpt, and rendered preview snapshot paths. */
+  async inspectRoutineLanes(runId, { laneId = null, withSnapshots = true } = {}) {
+    const routines = this.ensureRoutines();
+    const run = routines?.get(runId);
+    if (!run) throw new Error(`Unknown routine run "${runId}".`);
+    const lanes = laneId
+      ? [run.lanes?.[laneId]].filter(Boolean)
+      : Object.values(run.lanes || {});
+    if (laneId && !lanes.length) throw new Error(`Unknown lane "${laneId}" in run "${runId}".`);
+    const out = [];
+    for (const lane of lanes) {
+      const childRun = lane.chatId ? this.runs.get(lane.chatId) : null;
+      const chat = childRun?.chat || (lane.chatId ? this.deps.chatStore.load(lane.chatId) : null);
+      const lastReply = [...(chat?.messages || [])].reverse().find((m) => m.role === 'assistant' && !m.compact);
+      let snapshotPath = lane.preview?.imagePath || childRun?.cadLiveTracker?.lastRenderPath || null;
+      if (snapshotPath && !fs.existsSync(snapshotPath)) snapshotPath = null;
+      out.push({
+        id: lane.id,
+        title: lane.title,
+        status: lane.status,
+        model: lane.model,
+        chatId: lane.chatId,
+        branch: lane.worktree?.branch || null,
+        worktreePath: lane.worktree?.path || null,
+        currentTool: lane.currentTool || null,
+        changedFiles: lane.changedFiles || [],
+        violations: lane.violations || [],
+        preview: lane.preview ? { kind: lane.preview.kind, label: lane.preview.label, path: lane.preview.path, url: lane.preview.url, status: lane.preview.status, detail: lane.preview.detail } : null,
+        snapshotPath: withSnapshots ? snapshotPath : null,
+        lastExcerpt: String(lastReply?.text || lane.summary || '').trim().slice(0, 600),
+        steers: lane.steers || [],
+        handoffs: lane.handoffs || [],
+      });
+    }
+    return laneId ? out[0] : out;
+  }
+
+  /** Injects a live steering instruction into a worker lane's child ChatRun. */
+  async steerRoutineLane(runId, laneId, { prompt = '', by = 'user', interrupt = false } = {}) {
+    const routines = this.ensureRoutines();
+    const run = routines?.get(runId);
+    const lane = run?.lanes?.[laneId];
+    const clean = String(prompt || '').trim();
+    if (!run || !lane) throw new Error(`Unknown lane "${laneId}" in run "${runId}".`);
+    if (!clean) throw new Error('Steer instruction cannot be empty.');
+    let chatId = lane.chatId;
+    if (!chatId) {
+      const created = this.deps.chatStore.save({
+        ...this.deps.chatStore.create(),
+        projectId: run.projectId || null,
+        title: `${run.title} · ${lane.title}`.slice(0, 80),
+        forkedFrom: run.parentChatId,
+        routineRunId: run.runId,
+        routineLaneId: lane.id,
+        ...(lane.worktree ? { worktree: { ...lane.worktree }, gitBranch: lane.worktree.branch } : {}),
+      });
+      chatId = created.id;
+    }
+    const childRun = this.runFor(chatId, run.projectId || null);
+    if (!childRun) throw new Error(`Could not open child chat for lane "${laneId}".`);
+    if (interrupt && (childRun.turn || childRun.starting)) childRun.interrupt();
+    childRun.enqueue({
+      id: crypto.randomUUID(),
+      text: `[Live Steer from ${by}]\n${clean}`,
+      modelId: lane.model || run.routine?.defaults?.model || 'auto',
+      attachments: [],
+      queued: true,
+      routineId: run.routineId,
+      routineRunId: run.runId,
+      routineLaneId: lane.id,
+    });
+    routines.recordLaneSteer(runId, laneId, { by, prompt: clean });
+    return { ok: true, runId, laneId, chatId, steered: true };
+  }
+
+  /** Packages context (summary, changed files, preview snapshot) from one lane and injects it into a sibling lane. */
+  async handoffRoutineLane(runId, { fromLaneId, toLaneId, note = '' } = {}) {
+    const routines = this.ensureRoutines();
+    const run = routines?.get(runId);
+    const fromLane = run?.lanes?.[fromLaneId];
+    const toLane = run?.lanes?.[toLaneId];
+    if (!run || !fromLane || !toLane) throw new Error(`Invalid lane handoff "${fromLaneId}" → "${toLaneId}" in run "${runId}".`);
+    if (fromLaneId === toLaneId) throw new Error('Source and target lanes must be different.');
+    const inspected = await this.inspectRoutineLanes(runId, { laneId: fromLaneId, withSnapshots: true });
+    const prompt = buildLaneHandoffPrompt({
+      fromLane,
+      toLane,
+      note,
+      summary: inspected?.lastExcerpt || fromLane.summary || '',
+      changedFiles: fromLane.changedFiles || [],
+      preview: fromLane.preview || null,
+    });
+    const attachments = inspected?.snapshotPath && fs.existsSync(inspected.snapshotPath) ? [inspected.snapshotPath] : [];
+    let chatId = toLane.chatId;
+    if (!chatId) {
+      const created = this.deps.chatStore.save({
+        ...this.deps.chatStore.create(),
+        projectId: run.projectId || null,
+        title: `${run.title} · ${toLane.title}`.slice(0, 80),
+        forkedFrom: run.parentChatId,
+        routineRunId: run.runId,
+        routineLaneId: toLane.id,
+        ...(toLane.worktree ? { worktree: { ...toLane.worktree }, gitBranch: toLane.worktree.branch } : {}),
+      });
+      chatId = created.id;
+    }
+    const childRun = this.runFor(chatId, run.projectId || null);
+    if (!childRun) throw new Error(`Could not open child chat for lane "${toLaneId}".`);
+    childRun.enqueue({
+      id: crypto.randomUUID(),
+      text: prompt,
+      modelId: toLane.model || run.routine?.defaults?.model || 'auto',
+      attachments,
+      queued: true,
+      routineId: run.routineId,
+      routineRunId: run.runId,
+      routineLaneId: toLane.id,
+    });
+    routines.recordLaneHandoff(runId, { fromLaneId, toLaneId, note: note || `Context from ${fromLane.title || fromLaneId}` });
+    return { ok: true, runId, fromLaneId, toLaneId, attachments: attachments.length };
   }
 
   /** Marks merged routine lane chats with `mergedInto` so #treeBtn and Versions & History drop merged worktrees from the active count. */
@@ -7927,11 +8939,13 @@ class ChatWindowManager {
     const projectOf = this.deps.projects?.resolver();
     const sessions = (rawSessions || this.deps.chatStore.list(projectOf)).filter(session => !session.empty || session.hasTypedMessage || session.id === activeId || this.runs.get(session.id)?.starting || live.has(session.id) || scheduledIds.has(session.id));
     const pins = this.chatPins();
+    // One registry read per listing: projects.get() re-reads and verifies projects.json on every call (4 calls per chat per refresh).
+    const projectNames = new Map((this.deps.projects?.list() || []).map((project) => [project.id, project.name]));
     return markActive(sessions, live, now).map((session) => ({
       ...session,
-      projectName: this.deps.projects?.get(session.projectId)?.name || (this.deps.projects ? 'Choose project' : null),
+      projectName: projectNames.get(session.projectId) || (this.deps.projects ? 'Choose project' : null),
       // Every project the chat worked in, the latest first; the chat's own project stands in until a tool has touched a file.
-      projectNames: [...new Set([...session.touchedProjectIds, session.projectId])].map(id => this.deps.projects?.get(id)?.name).filter(Boolean),
+      projectNames: [...new Set([...session.touchedProjectIds, session.projectId])].map(id => projectNames.get(id)).filter(Boolean),
       open: openIds.has(session.id),
       selected: session.id === selectedId,
       scheduled: scheduledIds.has(session.id),
@@ -8447,7 +9461,8 @@ class ChatWindowManager {
   /** Also holds scheduled work while an unanswered deferred question is saved in an unloaded chat. */
   isChatBusy(chatId, scheduled = null) {
     const run = this.runs.get(chatId);
-    return Boolean(run ? (run.turn || run.starting || run.schedulingReset || run.externalCodexTurn || run.waitingQuestion || run.queuePaused || run.authHold || (!scheduled && run.queue.length)) : scheduledChatHeld(this.deps.chatStore.load(chatId)));
+    if (run) return Boolean(run.turn || run.starting || run.schedulingReset || run.externalCodexTurn || run.waitingQuestion || run.queuePaused || run.authHold || (!scheduled && run.queue.length));
+    return Boolean(this.deps.chatStore.scheduleState ? this.deps.chatStore.scheduleState(chatId).held : scheduledChatHeld(this.deps.chatStore.load(chatId)));
   }
 
   /** A scheduled task bound to a chat (limit-reset "continue"): queued into that chat, false if the chat is gone. */
@@ -8764,7 +9779,42 @@ class LauncherViewProvider {
       case 'connectAllClis': void this.deps.cliAccounts.connectAll(); break;
       case 'removeCli': void this.deps.cliAccounts.remove(message.agent); break;
       case 'geminiAccount': void this.deps.geminiAccounts.act(message); break;
-      case 'geminiApiKey': void this.deps.geminiApiKeys?.act(message).then((result) => { if (result?.error) this.view?.webview.postMessage({ type: 'geminiApiKeyError', text: result.error }); }); break;
+      case 'geminiApiKey': {
+        const pool = this.deps.geminiApiKeys;
+        if (!pool) {
+          if (message?.op === 'refresh') this.view?.webview.postMessage({ type: 'geminiApiKeyRefreshed', ok: false, checkedAt: Date.now() });
+          break;
+        }
+        const hooks = message?.op === 'refresh' ? {
+          refreshPrices: async () => {
+            const meter = this.deps.getCostMeter?.();
+            if (!meter) return;
+            await meter.refreshPrices(MODEL_CATALOG.map((entry) => entry.model), { force: true, timeoutMs: 4000 });
+            meter.broadcast(meter.message());
+          },
+          syncActive: () => {
+            const engines = [
+              ...[...(this.deps.chatWindowManager?.runs?.values() || [])].map((run) => run.streamEngine),
+              this.deps.watchdog?.engine,
+            ].filter(Boolean);
+            for (const eng of engines) {
+              const nodeEng = eng._nodeEngine || eng;
+              if (nodeEng?.keyTurn && !nodeEng.keyTurn.settled && nodeEng.child && typeof nodeEng.checkKeyTurnCap === 'function') {
+                try { nodeEng.checkKeyTurnCap(nodeEng.child, { force: true }); } catch { /* ignore */ }
+              }
+            }
+          },
+        } : undefined;
+        void pool.act(message, hooks).then((result) => {
+          if (result?.error) this.view?.webview.postMessage({ type: 'geminiApiKeyError', text: result.error });
+          if (message?.op === 'refresh') {
+            this.view?.webview.postMessage({ type: 'geminiApiKeyRefreshed', ok: Boolean(result?.ok), checkedAt: result?.checkedAt || Date.now() });
+          }
+        }).catch(() => {
+          if (message?.op === 'refresh') this.view?.webview.postMessage({ type: 'geminiApiKeyRefreshed', ok: false, checkedAt: Date.now() });
+        });
+        break;
+      }
       case 'providerAccount': void this.deps.providerAccounts?.[message.agent]?.act(message); break;
       case 'accountUsage': { // "Show usage" on an account pill: read without switching (lib/account-usage.js)
         const { agent, id } = message;
@@ -8914,14 +9964,21 @@ class LauncherViewProvider {
       case 'requestUsageHistory': {
         this.usageHistory ||= new UsageHistoryAggregator();
         if (message.force) this.usageHistory.cache.clear();
+        const seq = (this.usageHistorySeq = (this.usageHistorySeq || 0) + 1);
         const meter = this.deps.getCostMeter?.();
-        const data = this.usageHistory.computeFromStore({
+        void this.usageHistory.computeFromStoreAsync({
           chatStore: this.deps.chatStore,
           livePrices: meter?.live?.prices || {},
           liveAt: meter?.live?.fetchedAt || null,
           range: message.range || '30d',
+          isCancelled: () => seq !== this.usageHistorySeq || !this.view,
+        }).then((data) => {
+          if (!data || seq !== this.usageHistorySeq) return;
+          this.view?.webview.postMessage({ type: 'usageHistory', data });
+        }, (error) => {
+          log.error('usage history', 'Could not compute usage history:', error);
+          if (seq === this.usageHistorySeq) this.view?.webview.postMessage({ type: 'usageHistory', error: error?.message || 'Could not read usage history.' });
         });
-        this.view?.webview.postMessage({ type: 'usageHistory', data });
         break;
       }
       case 'addReset': this.deps.resetCredits.addManual({ provider: String(message.provider), title: message.title, expiresAt: Number(message.expiresAt) }); this.deps.broadcastResets(); break;
@@ -8963,6 +10020,32 @@ class LauncherViewProvider {
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setCadUpAxis': if (CAD_UP_AXES.includes(message.axis)) void vscode.workspace.getConfiguration('aiChatPanel').update('cadUpAxis', message.axis, vscode.ConfigurationTarget.Global); break;
+      case 'setCadAutoOrient': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('cadAutoOrient', message.enabled, vscode.ConfigurationTarget.Global); break;
+      case 'setCadProgramOrientation': {
+        const id = String(message.programId || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48);
+        const upAxis = String(message.upAxis || '').toLowerCase();
+        if (id && CAD_UP_AXES.includes(upAxis)) {
+          const next = { ...cadProgramOrientations() };
+          const entry = { upAxis };
+          if (typeof message.label === 'string' && message.label.trim()) entry.label = message.label.trim().slice(0, 64);
+          if (Number.isFinite(message.yaw)) entry.yaw = Number(message.yaw);
+          if (Number.isFinite(message.pitch)) entry.pitch = Math.max(-1.55, Math.min(1.55, Number(message.pitch)));
+          next[id] = entry;
+          void vscode.workspace.getConfiguration('aiChatPanel').update('cadProgramOrientations', next, vscode.ConfigurationTarget.Global);
+        }
+        break;
+      }
+      case 'deleteCadProgramOrientation': {
+        const id = String(message.programId || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48);
+        if (id) {
+          const next = { ...cadProgramOrientations() };
+          if (Object.hasOwn(next, id)) {
+            delete next[id];
+            void vscode.workspace.getConfiguration('aiChatPanel').update('cadProgramOrientations', next, vscode.ConfigurationTarget.Global);
+          }
+        }
+        break;
+      }
       case 'setTimeFormat': {
         if (message.format) {
           void vscode.workspace.getConfiguration('aiChatPanel').update('timeFormat', message.format, vscode.ConfigurationTarget.Global);
@@ -10348,6 +11431,22 @@ function activate(context) {
       }
       void launcher?.pushFleet();
     }
+    if (event.affectsConfiguration('aiChatPanel.cadAutoOrient')) {
+      const enabled = cadAutoOrient();
+      for (const host of chatWindowManager?.hosts || []) {
+        host.panel.webview.postMessage({ type: 'cadAutoOrient', enabled });
+        void host.settingsPane?.pushFleet();
+      }
+      void launcher?.pushFleet();
+    }
+    if (event.affectsConfiguration('aiChatPanel.cadProgramOrientations')) {
+      const orientations = cadProgramOrientations();
+      for (const host of chatWindowManager?.hosts || []) {
+        host.panel.webview.postMessage({ type: 'cadProgramOrientations', orientations });
+        void host.settingsPane?.pushFleet();
+      }
+      void launcher?.pushFleet();
+    }
     if (event.affectsConfiguration('aiChatPanel.sessionWarmup')) {
       void sessionWarmup.tick();
       void launcher?.pushFleet();
@@ -10437,12 +11536,20 @@ function activate(context) {
           });
       return started?.runId || null;
     },
-    isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task), getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || chatStore.load(id)?.turnQueue || {}, authGate,
+    isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task),
+    getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || (chatStore.scheduleState ? chatStore.scheduleState(id).turnQueue : chatStore.load(id)?.turnQueue || {}),
+    getChatMeta: id => {
+      const run = chatWindowManager?.runs.get(id);
+      if (run) return { projectId: run.chat.projectId || null, worktree: run.chat.worktree || null };
+      return chatStore.scheduleState ? chatStore.scheduleState(id) : (chatStore.load(id) || null);
+    },
+    authGate,
     chooseAutoTask: async (task, quotas, enabled) => {
       const candidates = MODEL_CATALOG.filter((entry) => enabled.includes(entry.agent));
       if (routing?.router && candidates.length) {
         const attachments = (task.attachments || []).map((a) => a.absolutePath || a.relativePath);
-        const decision = await routing.router.route({ prompt: continuedPrompt(task.chatId && chatStore.load(task.chatId)?.messages, task.prompt), project: task.projectId || workspaceDir, stack: projectStack(task.workspaceDir || workspaceDir), language: vscode.env.language, recent_work: [], screenshot: routedImages(attachments).length > 0, attachments }, candidates, quotas);
+        const existingMessages = task.chatId && (chatWindowManager?.runs.get(task.chatId)?.chat?.messages || chatStore.load(task.chatId)?.messages);
+        const decision = await routing.router.route({ prompt: continuedPrompt(existingMessages, task.prompt), project: task.projectId || workspaceDir, stack: projectStack(task.workspaceDir || workspaceDir), language: vscode.env.language, recent_work: [], screenshot: routedImages(attachments).length > 0, attachments }, candidates, quotas);
         const picked = modelOption(decision.pick);
         if (picked) return { agent: picked.agent, modelId: picked.id };
       }
@@ -10682,6 +11789,8 @@ function activate(context) {
     timeFormat: vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h'),
     antigravityRing: antigravityRing(),
     cadUpAxis: cadUpAxis(),
+    cadAutoOrient: cadAutoOrient(),
+    cadProgramOrientations: cadProgramOrientations(),
     chatNames: chatNameSource(),
     localTextModel: getLocalModel(),
     groqTextModel: getGroqModel(),
@@ -10770,8 +11879,8 @@ function activate(context) {
     if (!watchdog.activeTaskId && !watchdog.running && watchdog.engine?.releaseIdleWarm?.()) closed++;
     return closed;
   };
-  const trimHostMemory = () => {
-    chatStore.trimMemory?.();
+  const trimHostMemory = (options = {}) => {
+    chatStore.trimMemory?.(options);
     chatFind.clear?.();
     chatWindowManager.clearIdleChats?.();
     for (const run of [...chatWindowManager.runs.values()]) chatWindowManager.release(run, { cache: false });

@@ -25,6 +25,13 @@ Read this file after the root [README](README.md). Summarize **Interrupted**, **
 
 ## Ready
 
+### ORCH-01 · Live Multi-Discipline Orchestration, Per-Lane Previews & Supervisor Steering (2026-12-08)
+
+Parallel worktree splits for multi-discipline work (e.g. CAD + PCB + firmware, or frontend + backend + tests) with live visual inspection and mid-flight orchestration.
+
+- [x] **Slice 1 (Visual + Interactive):** Per-lane live preview thumbnails (CAD/PCB/web/test) inside `.rtn-lane-col`, animated fork/converge motion on the book-spline, and 1-click **Steer** + **Pass context → Lane** popovers directly from the routine card. [Webview verification](ai-chat-panel/test/orch-lanes-ui.mjs)
+- [x] **Slice 2 (AI Supervisor):** `lane.inspect` (with rendered image snapshots), `lane.steer`, and `lane.handoff` on `ctl-socket.js` / `clanker-ctl` + a bounded supervisor tick mode (`lib/lane-supervisor.js`) so a frontier model (Neon / Opus / Sol) can watch fast workers (Hydrogen / Haiku / Mini), catch cross-discipline mismatches early, and auto-resolve merge conflicts. [Unit & ctl verification](ai-chat-panel/test/orch-supervisor.test.js)
+
 ### LEGAL-01 · Provider terms and German/EU V1 release review
 
 - [x] Remove direct Claude OAuth quota polling from both extensions and remove Claude subscription-token support from new Google Cloud warm-up deployments. Document cleanup for previously deployed jobs.
@@ -568,8 +575,9 @@ Parked for the v1 build, not being implemented yet. A switch that lets Clanker C
 Parked for the v1 build. The requested opt-out design needs review under [LEGAL-01](#legal-01--provider-terms-and-germaneu-v1-release-review). Use opt-in for optional collection involving terminal storage or access unless a documented legal exception applies. Keep the payload public and let users stop collection in Settings.
 
 - [ ] **Reference schema first:** Before designing or implementing this feature, **ask the user for the telemetry file** that Theo (T3 Code) / the Codex lead released on Twitter/X during the T3 Code telemetry controversy, and use it as the concrete reference for which harmless fields to collect.
-- [ ] **Strict non-sensitive scope:** Collect only harmless product-usage signals (no prompts, chat transcripts, code, file paths, project names, emails, or secrets). Document the exact payload schema publicly so users can inspect everything sent.
+- [ ] **Strict non-sensitive scope:** Collect only harmless product-usage signals — including an anonymous per-install random ID plus the user's optional self-selected **profession/field** and **role/level** from `ONBOARD-03` (to see who uses Clanker and where adoption blind spots are) — with no prompts, chat transcripts, code, file paths, project names, emails, or secrets. Document the exact payload schema publicly so users can inspect everything sent.
 - [ ] **One-click disable in Settings:** Add a clear toggle in Chat Settings (separate from the existing CLI provider telemetry switch) to disable Clanker Controller's own telemetry immediately.
+- [ ] **LEGAL-01 check on install ID + opt-out:** Confirm under German/EU law (GDPR + TDDDG § 25) whether a persistent random install ID + opt-out default requires opt-in consent in the EU or rotating/aggregate-only handling.
 
 **Done when:** harmless telemetry is defined against the user-provided reference file, publicly documented, ships with a verified one-click disable switch in Settings, and never transmits sensitive user or project data.
 
@@ -674,6 +682,16 @@ User request recorded 2026-10-22; design before implementation.
 - [ ] Offer **Skip** and **Close** throughout. Remember the first-run invitation state so it does not keep reopening. Keep **Start walkthrough** in Settings and show a small reminder there after dismissal so the user can return on their own time.
 
 **Done when:** a first-time user with one connected CLI sees the invitation after setup, can dismiss it at any point, and can restart from Settings after reloading the editor.
+
+### ONBOARD-03 · Profession & role-based onboarding presets (V1, 2026-12-08)
+
+Parked for the V1 rollout. After connecting a CLI (and optional Cloudflare/Groq routing), let first-time users optionally pick their **field** (e.g., Software Engineering, Hardware/Mechatronics, Law, Medicine/Clinic, Research, Creative/Media, Business, Other) and **position/level** (e.g., Student, IC/Practitioner, Senior/Lead, Manager/Founder) so Clanker can recommend tailored settings instead of assuming every user is a developer.
+
+- [ ] **Initial V1 default & presets:** Keep the engineering/coding preset sharp and front-and-center for the initial Rust-rewrite launch, while defining clean presets for non-coding knowledge workers (e.g., calmer detail level, document/PDF/voice/writing defaults, hiding git/worktree chrome unless needed, and curated starter skills).
+- [ ] **Transparent recommendation step:** Show which settings will be turned on or off for the chosen profile (reusing the existing `SETUP_OPTIONS` / impact-row pattern in [settings.js](ai-chat-panel/media/settings.js)) with one-click skip and full override anytime in Settings.
+- [ ] **Optional telemetry handoff:** Persist the selected `{ field, level }` locally and feed it into [TELEMETRY-01](#telemetry-01--opt-out-harmless-product-telemetry-v1-feature-request-2026-12-02) only when product telemetry is active (with clear opt-out/opt-in controls per `LEGAL-01`).
+
+**Done when:** first-run setup offers an optional field + level selector, previews and applies tailored setting recommendations, remains editable in Settings, and cleanly feeds the anonymized profile fields into `TELEMETRY-01` when enabled.
 
 ### HOST-UI-01 · Decide how Clanker should look across apps (V1)
 

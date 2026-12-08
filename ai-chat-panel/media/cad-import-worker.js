@@ -29,7 +29,7 @@ function buildOcctAssemblyTree(root, parts) {
   return tree.some((n) => n.kind === 'assembly') ? tree : null;
 }
 
-function importBrep(occt, bytes, format) {
+function importBrep(occt, bytes, format, name = '') {
   const read = format === 'IGES' ? occt.ReadIgesFile : occt.ReadStepFile;
   const result = read(bytes, { linearDeflection: 0.001, angularDeflection: 0.5 });
   if (!result.success || !result.meshes.length) return null;
@@ -62,7 +62,9 @@ function importBrep(occt, bytes, format) {
     }
   }
   const assemblyTree = buildOcctAssemblyTree(result.root, parts);
-  return cadParsers.finalizeScene({ mode: '3d', format, parts, triList, triFacesList: faceBase > 0 ? triFacesList : null, assemblyTree });
+  const hints = format === 'IGES' ? cadParsers.extractIgesProgramHints(bytes) : cadParsers.extractStepProgramHints(bytes);
+  const sourceProgram = cadParsers.detectSourceProgram(hints, { name, format });
+  return cadParsers.finalizeScene({ mode: '3d', format, parts, triList, triFacesList: faceBase > 0 ? triFacesList : null, assemblyTree, sourceProgram });
 }
 
 function weldBucketVertices(vertices, triCount) {
@@ -163,6 +165,7 @@ async function simplifyScene(scene, budget = 500000) {
   const reduced = cadParsers.finalizeScene({
     mode: scene.mode, format: scene.format, unit: scene.unit, parts: scene.parts, triList, triGroupsList, edges: scene.edges,
     assemblyTree: scene.assemblyTree,
+    sourceProgram: scene.sourceProgram,
     note: 'Simplified preview · approximate measurements',
   });
   reduced.bounds = scene.bounds;
@@ -180,7 +183,7 @@ globalThis.onmessage = async ({ data: { body, name, formatOverride, wasmUrl, was
       if (format === 'IGES' || format === 'STEP') {
         try {
           const occt = await occtimportjs({ ...(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl }), print() {}, printErr() {} });
-          scene = importBrep(occt, bytes, format);
+          scene = importBrep(occt, bytes, format, name);
         } catch { /* fall back to JS B-Rep parser for partial/synthetic STEP snippets */ }
       }
       scene ||= cadParsers.parseCad(bytes, name, formatOverride);

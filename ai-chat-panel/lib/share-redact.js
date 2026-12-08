@@ -57,11 +57,13 @@ function redactPersonalData(contents, { skipFixtures = true } = {}) {
 
 const SECRET_RULES = [
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g,
+  /\b(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-nistp(?:256|384|521))\s+[A-Za-z0-9+/=]{24,}(?:\s+\S+)?/g,
+  /\bhttps:\/\/(?:hooks\.slack\.com\/services\/[A-Za-z0-9/_-]+|discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+)/gi,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
   /\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis(?:s)?|amqps?|mssql|rediss|https?):\/\/)[^\s/@]+@/gi,
   /\b((?:AccountKey|SharedAccessKey|SharedAccessSignature|AWS_SECRET_ACCESS_KEY|Password|Pwd)\s*=\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^;\s]+)/gi,
-  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|AQ\.[0-9A-Za-z_-]{27,}|xox[abprs]-[A-Za-z0-9-]{10,}|gsk_[A-Za-z0-9]{20,})\b/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|AQ\.[0-9A-Za-z_-]{27,}|xox[abprs]-[A-Za-z0-9-]{10,}|gsk_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{16,}|pk_live_[A-Za-z0-9]{16,})\b/g,
   /\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
   /((?:api[_-]?key|token|secret|password|passwd|authorization)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*')/gi,
   /((?:api[_-]?key|token|secret|password|passwd|authorization)["']?\s*[:=]\s*)[^\s"',;]{6,}/gi,
@@ -82,14 +84,37 @@ function redactSecrets(text, note, preserveLines = false) {
   return text;
 }
 
-function scrub(value) {
-  let text = redactSecrets(String(value ?? ''));
+const LAN_IP = /\b(?:10\.(?:\d{1,3}\.){2}\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/g;
+
+function scrubWithStats(value, { extraRules = false } = {}) {
+  const counts = { secret: 0, email: 0, iban: 0, phone: 0, path: 0, ip: 0 };
+  let text = redactSecrets(String(value ?? ''), () => { counts.secret++; });
   const home = os.homedir();
   if (home.length > 2) {
-    for (const prefix of new Set([home, home.replaceAll('\\', '/')])) text = text.split(prefix).join('~');
+    for (const prefix of new Set([home, home.replaceAll('\\', '/')])) {
+      if (text.includes(prefix)) {
+        const parts = text.split(prefix);
+        counts.path += parts.length - 1;
+        text = parts.join('~');
+      }
+    }
   }
-  text = text.replace(/[\w.+-]+@(?:[\w-]+\.)+[\w-]+/g, '[email]');
-  return redactPersonalData(new Map([['text', text]]), { skipFixtures: false }).contents.get('text');
+  if (extraRules) {
+    text = text.replace(/file:\/\/\/[^\s)"'>]+/gi, () => { counts.path++; return '[local-path]'; });
+    text = text.replace(LAN_IP, () => { counts.ip++; return '[lan-ip]'; });
+  }
+  text = text.replace(/[\w.+-]+@(?:[\w-]+\.)+[\w-]+/g, () => { counts.email++; return '[email]'; });
+  const res = redactPersonalData(new Map([['text', text]]), { skipFixtures: false });
+  counts.email += res.counts.email || 0;
+  counts.iban += res.counts.iban || 0;
+  counts.phone += res.counts.phone || 0;
+  counts.secret += res.counts.secret || 0;
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  return { text: res.contents.get('text'), counts, total };
 }
 
-module.exports = { scrub, redactPersonalData, validIban, TEST_PATH };
+function scrub(value, options) {
+  return scrubWithStats(value, options).text;
+}
+
+module.exports = { scrub, scrubWithStats, redactPersonalData, validIban, TEST_PATH };

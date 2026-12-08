@@ -130,3 +130,36 @@ test('UsageHistoryAggregator caches unchanged chats by stamp and refreshes when 
   assert.equal(loads, 2, 'updated chat invalidates cache entry');
   assert.equal(r3.totals.turns, 2);
 });
+
+test('UsageHistoryAggregator.computeFromStoreAsync loads asynchronously, skips bad chats, and honors cancellation', async () => {
+  let asyncLoads = 0;
+  const backing = new Map([
+    ['c1', { id: 'c1', updatedAt: '2026-12-07T10:00:00Z', workContext: { category: 'testing' }, messages: [{ role: 'assistant', agent: 'claude', model: 'claude-opus-5-5-high', at: '2026-12-07T10:00:00Z', usage: { fresh: 10_000, cachedInput: 100_000, cacheWrite: 0, output: 5_000 } }] }],
+    ['c2', { id: 'c2', updatedAt: '2026-12-07T11:00:00Z', workContext: { category: 'testing' }, messages: [{ role: 'assistant', agent: 'codex', model: 'gpt-5.4', at: '2026-12-07T11:00:00Z', usage: { fresh: 5_000, cachedInput: 50_000, cacheWrite: 0, output: 2_000 } }] }],
+  ]);
+  const chatStore = {
+    list: () => [
+      { id: 'c1', updatedAt: '2026-12-07T10:00:00Z', messageCount: 1, workContext: { category: 'testing' } },
+      { id: 'broken', updatedAt: '2026-12-07T10:30:00Z', messageCount: 1 },
+      { id: 'c2', updatedAt: '2026-12-07T11:00:00Z', messageCount: 1, workContext: { category: 'testing' } },
+    ],
+    loadAsync: async (id) => {
+      asyncLoads += 1;
+      if (id === 'broken') throw new Error('corrupt');
+      return backing.get(id) || null;
+    },
+  };
+  const agg = new UsageHistoryAggregator();
+  const res = await agg.computeFromStoreAsync({ chatStore, range: '30d', now: Date.parse('2026-12-08T00:00:00Z') });
+  assert.equal(asyncLoads, 3);
+  assert.equal(res.totals.turns, 2);
+
+  let cancelled = false;
+  const aborted = await agg.computeFromStoreAsync({
+    chatStore,
+    range: '30d',
+    now: Date.parse('2026-12-08T00:00:00Z'),
+    isCancelled: () => { const prev = cancelled; cancelled = true; return prev; },
+  });
+  assert.equal(aborted, null);
+});

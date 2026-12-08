@@ -2,7 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { scrub } = require('./share-redact');
+const { scrub, scrubWithStats } = require('./share-redact');
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const ATTACHMENT_BYTES = 128 * 1024;
@@ -27,12 +27,12 @@ function completedTurns(messages) {
   return turns;
 }
 
-function safeText(value, workspaceDir) {
+function safeText(value, workspaceDir, { extraRules = false } = {}) {
   let text = typeof value === 'string' ? value : '';
   if (workspaceDir && workspaceDir.length > 3) {
     for (const root of new Set([workspaceDir, workspaceDir.replaceAll('\\', '/')])) text = text.split(root).join('[workspace]');
   }
-  return scrub(text);
+  return scrub(text, { extraRules });
 }
 
 async function readBounded(file, limit) {
@@ -84,22 +84,29 @@ async function buildShare(chat, selected, options, { workspaceDir, attachmentsDi
       if (bytes > MAX_BYTES || turn.length >= 1000) throw new Error('This share is too large. Select fewer turns or details.');
       turn.push(item);
     };
+    const replyOnly = options?.replyOnly === true;
+    const extraRules = options?.extraRules === true;
     for (const message of messages) {
       if (message.role === 'user') {
-        add('user', message.text);
-        if (options.attachments === true) {
-          for (const file of message.attachments || []) {
-            const text = await textAttachment(file, attachmentsDir);
-            if (text === null) omittedAttachments++;
-            else add('attachment', text, path.basename(file).replace(/^\d+_/, ''));
+        if (!replyOnly) {
+          add('user', message.text);
+          if (options.attachments === true) {
+            for (const file of message.attachments || []) {
+              const text = await textAttachment(file, attachmentsDir);
+              if (text === null) omittedAttachments++;
+              else add('attachment', text, path.basename(file).replace(/^\d+_/, ''));
+            }
           }
         }
-      } else if (message.role === 'assistant' && !message.compact) add('assistant', message.text);
-      else if (message.role === 'thought' && options.thoughts === true && message.done !== false) add('thought', message.text);
-      else if (message.role === 'tool' && options.tools === true && message.done !== false) {
+      } else if (message.role === 'assistant' && !message.compact) add('assistant', extraRules ? safeText(message.text, workspaceDir, { extraRules: true }) : message.text);
+      else if (!replyOnly && message.role === 'thought' && options.thoughts === true && message.done !== false) add('thought', message.text);
+      else if (!replyOnly && message.role === 'tool' && options.tools === true && message.done !== false) {
         const { output, diff, name } = message.event || {};
         add('tool', [output, diff].filter(value => typeof value === 'string' && value).join('\n\n'), name);
       }
+    }
+    if (replyOnly && !turn.some((item) => item.role === 'user')) {
+      turn.unshift({ role: 'user', text: 'Shared reply' });
     }
     turns.push(turn);
     if (turns.length > 500) throw new Error('Select up to 500 turns.');
@@ -155,4 +162,24 @@ function forkMessages(bundle) {
   });
 }
 
-module.exports = { safeText, completedTurns, buildShare, parseShare, readBounded, shareMarkdown, forkMessages, MAX_BYTES };
+function buildPostTurnPreview(replyText, { workspaceDir = '' } = {}) {
+  let text = typeof replyText === 'string' ? replyText : '';
+  let workspaceHits = 0;
+  if (workspaceDir && workspaceDir.length > 3) {
+    for (const root of new Set([workspaceDir, workspaceDir.replaceAll('\\', '/')])) {
+      if (text.includes(root)) {
+        const parts = text.split(root);
+        workspaceHits += parts.length - 1;
+        text = parts.join('[workspace]');
+      }
+    }
+  }
+  const res = scrubWithStats(text, { extraRules: true });
+  return {
+    text: res.text,
+    counts: { ...res.counts, path: (res.counts.path || 0) + workspaceHits },
+    total: res.total + workspaceHits,
+  };
+}
+
+module.exports = { safeText, completedTurns, buildShare, buildPostTurnPreview, parseShare, readBounded, shareMarkdown, forkMessages, MAX_BYTES };

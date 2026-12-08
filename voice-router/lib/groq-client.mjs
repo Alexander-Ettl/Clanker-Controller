@@ -337,7 +337,12 @@ export async function transcribeAudio(filePath, options = {}) {
   const form = new FormData();
   form.append('file', new Blob([buffer]), path.basename(filePath));
   form.append('model', options.model || process.env.GROQ_WHISPER_MODEL || DEFAULT_TRANSCRIPTION_MODEL);
-  form.append('response_format', options.verbose ? 'verbose_json' : 'text');
+  const wantVerbose = Boolean(options.verbose || options.wordTimestamps);
+  form.append('response_format', wantVerbose ? 'verbose_json' : 'text');
+  if (options.wordTimestamps) {
+    form.append('timestamp_granularities[]', 'word');
+    form.append('timestamp_granularities[]', 'segment');
+  }
   form.append('temperature', '0');
   if (options.language) form.append('language', options.language);
   if (options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
@@ -355,7 +360,7 @@ export async function transcribeAudio(filePath, options = {}) {
     throw new Error(`Groq transcription error ${response.status}: ${body}`);
   }
 
-  return options.verbose ? response.json() : (await response.text()).trim();
+  return wantVerbose ? response.json() : (await response.text()).trim();
 }
 
 /** Stage 2/3: single-pass cleaner + intent classifier via Groq chat completions. */

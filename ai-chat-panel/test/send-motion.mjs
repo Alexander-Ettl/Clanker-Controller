@@ -180,6 +180,31 @@ try {
     await page.waitForTimeout(250);
     const heldAt = await page.evaluate(() => document.querySelector('.transcript').scrollTop);
     assert.ok(Math.abs(heldAt - scrolledUpTo) <= 2, `manual scroll up must stay released (${scrolledUpTo} -> ${heldAt})`);
+
+    // New incoming user messages (queued turn, continue, background) and error cards must NOT yank a scrolled-up reader to the bottom.
+    await page.evaluate(() => {
+      const send = data => window.dispatchEvent(new MessageEvent('message', { data }));
+      send({ type: 'turn_complete', chatId: 'queue-dequeue', interrupted: false });
+      send({ type: 'userMessage', chatId: 'queue-dequeue', text: 'Next queued prompt arrives while reading older messages', clientTurnId: 'q-while-up' });
+      send({ type: 'delta', chatId: 'queue-dequeue', agent: 'claude', text: 'Fresh assistant reply.\n\n'.repeat(12) });
+      send({ type: 'upstream_error', chatId: 'queue-dequeue', agent: 'claude', detail: 'Temporary upstream hiccup' });
+    });
+    await page.waitForTimeout(450);
+    const stillHeldAt = await page.evaluate(() => document.querySelector('.transcript').scrollTop);
+    assert.ok(Math.abs(stillHeldAt - scrolledUpTo) <= 2, `incoming userMessage + delta + error card must not force-scroll scrolled-up reader (${scrolledUpTo} -> ${stillHeldAt})`);
+
+    // Scrolling back down to the bottom re-engages auto-scroll for new streaming output.
+    await page.evaluate(() => {
+      const transcript = document.querySelector('.transcript');
+      transcript.scrollTop = transcript.scrollHeight;
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'delta', chatId: 'queue-dequeue', agent: 'claude', text: 'Auto-scroll resumes once back at bottom.\n\n'.repeat(8) } }));
+    });
+    await page.waitForTimeout(300);
+    const resumed = await tailState(page);
+    assert.ok(resumed.gap <= 2, `auto-scroll must resume once reader returns to bottom (gap=${resumed.gap})`);
     await page.close();
   }
 

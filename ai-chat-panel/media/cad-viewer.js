@@ -235,6 +235,28 @@
   const HATCH_PX = 13; // hatch period along the plane's diagonal, in screen pixels at the orbit target
   const normUpAxis = (a) => (a === 'x' || a === 'y' || a === 'z' ? a : 'z');
   const defaultUpAxis = () => normUpAxis(window.CAD_UP_AXIS);
+  const autoOrientEnabled = () => window.CAD_AUTO_ORIENT !== false;
+  const programOrientationsMap = () => (window.CAD_PROGRAM_ORIENTATIONS && typeof window.CAD_PROGRAM_ORIENTATIONS === 'object' ? window.CAD_PROGRAM_ORIENTATIONS : {});
+  const PROGRAM_PRESET_CHOICES = [
+    ['blender', 'Blender'],
+    ['solidcraft', 'SolidCraft'],
+    ['stepcraft', 'Stepcraft'],
+    ['bambu-studio', 'Bambu Studio'],
+    ['prusaslicer', 'PrusaSlicer'],
+    ['orcaslicer', 'OrcaSlicer'],
+    ['solidworks', 'SolidWorks'],
+    ['fusion', 'Fusion 360'],
+    ['freecad', 'FreeCAD'],
+    ['onshape', 'Onshape'],
+    ['rhino', 'Rhino'],
+    ['openscad', 'OpenSCAD'],
+    ['maya', 'Maya'],
+    ['cinema4d', 'Cinema 4D'],
+    ['inventor', 'Inventor'],
+    ['creo', 'PTC Creo'],
+    ['catia', 'CATIA'],
+    ['siemens-nx', 'Siemens NX'],
+  ];
   // Cyclic right-handed frame (u, v, w): w is vertical height, (u, v) is the horizontal floor.
   const upFrame = (upAxis) => {
     const w = AXIS_INDEX[normUpAxis(upAxis)];
@@ -969,9 +991,11 @@
       }
       // If a section cut is active, strongly prefer viewing the exposed cut face!
       const clipBonus = clip ? Math.max(0, dot3(clip.n, dir)) * Math.max(1, featureScore * 0.6) : 0;
-      // Gentle tie-breaker toward classic front-right iso (+0.56).
-      const classicBias = yaw === candidates[0] ? 1.02 : 1.0;
-      const score = (featureScore + visArea * 1e-4 + clipBonus) * classicBias;
+      // Scale-invariant area term (independent of mm vs m units) + gentle front-hemisphere preference so symmetric parts face FRONT.
+      const areaScale = Math.max(1e-6, bounds.radius * bounds.radius);
+      const normVisArea = (visArea / areaScale) * Math.max(1, featureScore * 0.25);
+      const frontBias = yaw === candidates[0] ? 1.06 : yaw === candidates[3] ? 1.04 : 1.0;
+      const score = (featureScore + normVisArea + clipBonus) * frontBias;
       if (score > bestScore) { bestScore = score; bestYaw = yaw; }
     }
     return { yaw: bestYaw, pitch };
@@ -6287,7 +6311,7 @@
   };
 
   // ---------- Viewport Widget ----------
-  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, onMarkup, onAttachView, onAnswerSelection, onBlenderRender }) {
+  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, sourceHint = '', onMarkup, onAttachView, onAnswerSelection, onBlenderRender }) {
     const hooks = { onMarkup, onAttachView, onAnswerSelection, onBlenderRender };
     const sourcePath = filePath || '';
     const isBlendFile = /\.blend$/i.test(sourcePath || name || '');
@@ -6370,6 +6394,8 @@
       panY: Number.isFinite(initialCamera?.panY) ? initialCamera.panY : 0,
       renderMode: typeof initialCamera?.renderMode === 'string' && initialCamera.renderMode ? initialCamera.renderMode : 'studio',
       upAxis: initialCamera?.upAxis ? normUpAxis(initialCamera.upAxis) : defaultUpAxis(),
+      orientation: { source: 'global-default', program: null, reason: '', confidence: 0 },
+      userOrbited: false,
       tool: 'orbit', // 'orbit' | 'brush' | 'fill' | 'eraser' | 'measure'
       regionTool: false,
       dragging: false,
@@ -7001,8 +7027,11 @@
       schedule();
     };
 
-    const setUpAxis = (axis) => {
+    const setUpAxis = (axis, { keepSource = false } = {}) => {
       const next = normUpAxis(axis);
+      if (!keepSource && state.orientation) {
+        state.orientation = { ...state.orientation, source: 'manual', reason: 'Manual' };
+      }
       if (state.upAxis === next) {
         syncViewButtons();
         if (state.panel === 'settings') buildToolDrawer();
@@ -7018,6 +7047,31 @@
       syncViewButtons();
       if (state.panel === 'settings') buildToolDrawer();
       schedule();
+    };
+
+    const applyAutoOrient = ({ animate = true } = {}) => {
+      if (!scene || scene.mode !== '3d') return null;
+      const program = state.orientation?.program || scene.sourceProgram || null;
+      const auto = globalThis.cadParsers?.detectAutoOrientation?.(scene, {
+        defaultUpAxis: defaultUpAxis(),
+        programDefaultUpAxis: program?.defaultUpAxis || null,
+      }) || { upAxis: defaultUpAxis(), confidence: 0, reason: 'default' };
+      const nextAxis = normUpAxis(auto.upAxis);
+      state.orientation = {
+        source: auto.confidence >= 0.08 ? 'auto' : (program?.defaultUpAxis ? 'program-default' : 'global-default'),
+        program,
+        reason: auto.reason,
+        confidence: auto.confidence,
+      };
+      state.userOrbited = false;
+      setUpAxis(nextAxis, { keepSource: true });
+      const av = computeAutoView(scene, state);
+      if (av) {
+        if (animate) animateView(av);
+        else { state.yaw = av.yaw; state.pitch = av.pitch; schedule(); }
+      }
+      if (state.panel === 'settings') buildToolDrawer();
+      return state.orientation;
     };
 
     const setSectionAxis = (axis) => {
@@ -7465,6 +7519,36 @@
       }
       if (state.panel === 'settings') {
         const saved = defaultUpAxis();
+        const orient = state.orientation || {};
+        const prog = orient.program || scene?.sourceProgram || null;
+        const progStore = programOrientationsMap();
+        const progSaved = prog ? progStore[prog.id] : null;
+        const angleMatches = (entry) => {
+          if (!entry) return false;
+          if (!state.userOrbited) return entry.yaw == null && entry.pitch == null;
+          return Number.isFinite(entry.yaw) && Number.isFinite(entry.pitch)
+            && Math.abs(entry.yaw - state.yaw) < 0.03 && Math.abs(entry.pitch - state.pitch) < 0.03;
+        };
+        const progMatches = Boolean(progSaved && progSaved.upAxis === state.upAxis && angleMatches(progSaved));
+        const saveProgramEntry = (programId, label) => {
+          const entry = {
+            programId,
+            label,
+            upAxis: state.upAxis,
+            ...(state.userOrbited ? { yaw: Number(state.yaw.toFixed(4)), pitch: Number(state.pitch.toFixed(4)) } : {}),
+          };
+          const nextMap = { ...programOrientationsMap(), [programId]: { upAxis: entry.upAxis, label: entry.label, ...(entry.yaw != null ? { yaw: entry.yaw, pitch: entry.pitch } : {}) } };
+          window.CAD_PROGRAM_ORIENTATIONS = nextMap;
+          state.orientation = {
+            source: 'program-saved',
+            program: { id: programId, label, defaultUpAxis: prog?.defaultUpAxis || state.upAxis },
+            reason: `Saved for ${label}`,
+            confidence: 1,
+          };
+          window.dispatchEvent(new CustomEvent('cad-program-orientation-save', { detail: entry }));
+          buildToolDrawer();
+        };
+
         toolDrawer.append(drawerHead('Viewer settings'));
         toolDrawer.append(el('div', 'cad-drawer-label', 'Render style'));
         const modeGrid = el('div', 'cad-drawer-pills is-3');
@@ -7480,15 +7564,93 @@
           modeGrid.append(b);
         }
         toolDrawer.append(modeGrid);
-        toolDrawer.append(el('div', 'cad-drawer-label', 'Height axis (up)'));
-        toolDrawer.append(axisPills(state.upAxis, (axis) => setUpAxis(axis), saved, {
+
+        const axisHead = el('div', 'cad-drawer-row');
+        axisHead.append(el('div', 'cad-drawer-label', 'Height axis (up)'));
+        const badgeText = orient.source === 'program-saved' ? 'Saved'
+          : orient.source === 'auto' ? 'Auto'
+          : orient.source === 'manual' ? 'Manual'
+          : orient.source === 'program-default' ? 'App std'
+          : 'Default';
+        const badge = el('span', 'cad-orient-badge', badgeText);
+        if (orient.reason || prog) badge.title = prog ? `${prog.label} · ${orient.reason || badgeText}` : (orient.reason || badgeText);
+        axisHead.append(badge);
+        toolDrawer.append(axisHead);
+
+        const hintAxis = progSaved?.upAxis || saved;
+        toolDrawer.append(axisPills(state.upAxis, (axis) => setUpAxis(axis), hintAxis, {
           ariaLabel: 'Height axis',
-          hintLabel: 'def',
-          hintTitle: (a) => `${a.toUpperCase()} — saved default height axis`,
+          hintLabel: progSaved ? 'app' : 'def',
+          hintTitle: (a) => progSaved
+            ? `${a.toUpperCase()} — saved for ${prog.label}`
+            : `${a.toUpperCase()} — saved default height axis`,
         }));
+
+        // Per-program orientation recall / save
+        if (prog) {
+          const progRow = el('div', progSaved ? 'cad-drawer-pills cad-prog-row' : 'cad-drawer-pills is-1');
+          const progBtn = drawerPill(
+            progMatches ? `Saved for ${prog.label}` : (progSaved ? `Update ${prog.label}` : `Save for ${prog.label}`),
+            progMatches
+              ? `Clanker Controller automatically recalls this orientation for ${prog.label} models`
+              : `Remember ${state.upAxis.toUpperCase()}-up${state.userOrbited ? ' and view angle' : ''} for ${prog.label} models`,
+            () => {
+              saveProgramEntry(prog.id, prog.label);
+              toolDrawer.querySelector('[data-action="save-program-orientation"]')?.focus();
+            },
+          );
+          progBtn.dataset.action = 'save-program-orientation';
+          progBtn.disabled = progMatches;
+          progRow.append(progBtn);
+          if (progSaved) {
+            const clearBtn = drawerPill('×', `Forget saved orientation for ${prog.label}`, () => {
+              const nextMap = { ...programOrientationsMap() };
+              delete nextMap[prog.id];
+              window.CAD_PROGRAM_ORIENTATIONS = nextMap;
+              window.dispatchEvent(new CustomEvent('cad-program-orientation-delete', { detail: { programId: prog.id } }));
+              applyAutoOrient({ animate: true });
+            });
+            clearBtn.classList.add('cad-prog-clear');
+            clearBtn.dataset.action = 'delete-program-orientation';
+            clearBtn.setAttribute('aria-label', `Forget saved orientation for ${prog.label}`);
+            progRow.append(clearBtn);
+          }
+          toolDrawer.append(progRow);
+        } else {
+          const sel = document.createElement('select');
+          sel.className = 'cad-drawer-select';
+          sel.dataset.action = 'assign-program-orientation';
+          sel.setAttribute('aria-label', 'Save orientation for program');
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent = `Save ${state.upAxis.toUpperCase()}-up for program…`;
+          sel.append(placeholder);
+          for (const [pid, plabel] of PROGRAM_PRESET_CHOICES) {
+            const opt = document.createElement('option');
+            opt.value = pid;
+            const existing = progStore[pid];
+            opt.textContent = existing ? `${plabel} (${existing.upAxis.toUpperCase()})` : plabel;
+            sel.append(opt);
+          }
+          sel.addEventListener('change', () => {
+            const pid = sel.value;
+            if (!pid) return;
+            const entry = PROGRAM_PRESET_CHOICES.find(([id]) => id === pid);
+            if (entry) saveProgramEntry(entry[0], entry[1]);
+          });
+          toolDrawer.append(sel);
+        }
+
         const isDefault = state.upAxis === saved;
         const canOpenAll = typeof window.CLANKER_OPEN_SETTINGS === 'function';
-        const acts = el('div', canOpenAll ? 'cad-drawer-pills' : 'cad-drawer-pills is-1');
+        const acts = el('div', canOpenAll ? 'cad-drawer-pills is-3' : 'cad-drawer-pills');
+        const autoBtn = drawerPill('Auto', 'Auto-orient height axis and hero angle from geometry', () => {
+          applyAutoOrient({ animate: true });
+          toolDrawer.querySelector('[data-action="auto-orient"]')?.focus();
+        });
+        autoBtn.dataset.action = 'auto-orient';
+        acts.append(autoBtn);
+
         const saveBtn = drawerPill(
           isDefault ? 'Default' : 'Set default',
           isDefault ? `${state.upAxis.toUpperCase()} is already the default height axis` : `Use ${state.upAxis.toUpperCase()} as the default height axis in Clanker Controller`,
@@ -7503,14 +7665,16 @@
         saveBtn.disabled = isDefault;
         acts.append(saveBtn);
         if (canOpenAll) {
-          const allBtn = drawerPill('All settings', 'Open Clanker Controller settings', () => {
+          const allBtn = drawerPill('Settings', 'Open Clanker Controller settings', () => {
             window.CLANKER_OPEN_SETTINGS('look', '.cad-axis-picker');
           });
           allBtn.dataset.action = 'open-settings';
           acts.append(allBtn);
         }
         toolDrawer.append(acts);
-        toolDrawer.append(el('div', 'cad-drawer-hint', 'Turns floor, lighting, and ViewCube.'));
+        toolDrawer.append(el('div', 'cad-drawer-hint', orient.reason
+          ? `${orient.reason} · turns floor, lighting, and ViewCube.`
+          : 'Turns floor, lighting, and ViewCube.'));
         return;
       }
       if (state.panel === 'section') {
@@ -8592,6 +8756,7 @@
         } else {
           state.yaw -= x * 0.12;
           state.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, state.pitch + y * 0.12));
+          state.userOrbited = true;
         }
       } else if (['+', '=', '-'].includes(event.key)) {
         const rect = canvas.getBoundingClientRect();
@@ -8820,6 +8985,7 @@
       if (drag.mode === 'orbit' || drag.mode === 'measure-or-orbit' || drag.mode === 'gizmo') {
         state.yaw = drag.yaw - dx * 0.0085;
         state.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, drag.pitch + dy * 0.0085));
+        state.userOrbited = true;
       } else {
         state.panX = drag.panX + dx;
         state.panY = drag.panY + dy;
@@ -9004,6 +9170,26 @@
       if (scene.mode === '3d') {
         const triCount = scene.triParts.length;
         state.fillPaint = new Float32Array(Math.max(1, triCount * 3) * 4);
+        const resolved = globalThis.cadParsers?.resolveSceneOrientation?.(scene, {
+          programOrientations: programOrientationsMap(),
+          defaultUpAxis: defaultUpAxis(),
+          autoOrient: autoOrientEnabled(),
+          sourceHint,
+          name: sourcePath || name,
+        });
+        if (resolved) {
+          state.orientation = resolved;
+          if (!initialCamera?.upAxis) state.upAxis = normUpAxis(resolved.upAxis);
+          if (!Number.isFinite(initialCamera?.yaw) && !Number.isFinite(initialCamera?.pitch)) {
+            if (Number.isFinite(resolved.yaw) && Number.isFinite(resolved.pitch)) {
+              state.yaw = resolved.yaw;
+              state.pitch = resolved.pitch;
+            } else {
+              const av = computeAutoView(scene, state);
+              if (av) { state.yaw = av.yaw; state.pitch = av.pitch; }
+            }
+          }
+        }
       }
       if (scene.previewImage) {
         previewImg = new Image();
@@ -9113,10 +9299,28 @@
       renderMode: state.renderMode,
       upAxis: state.upAxis,
     });
+    const syncProgramOrientations = () => {
+      if (!scene || scene.mode !== '3d') return;
+      const prog = state.orientation?.program || scene.sourceProgram;
+      const saved = prog ? programOrientationsMap()[prog.id] : null;
+      if (saved && (saved.upAxis === 'x' || saved.upAxis === 'y' || saved.upAxis === 'z')) {
+        state.orientation = {
+          source: 'program-saved',
+          program: prog,
+          reason: `Saved for ${saved.label || prog.label}`,
+          confidence: 1,
+        };
+        setUpAxis(saved.upAxis, { keepSource: true });
+        if (Number.isFinite(saved.yaw) && Number.isFinite(saved.pitch)) {
+          animateView({ yaw: saved.yaw, pitch: saved.pitch });
+        }
+      }
+      if (state.panel === 'settings') buildToolDrawer();
+    };
     const api = {
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
       pickReviewPoint, clearReviewPoint,
-      setTool, animateView, setSection, setExplode, setUpAxis, setRenderMode, setCompact, setHooks, resize: schedule,
+      setTool, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, setRenderMode, setCompact, setHooks, resize: schedule,
       undo: performUndo, redo: performRedo,
       getVisibleBounds, getAutoView, getCamera,
       get2DStats, state,
@@ -9130,6 +9334,15 @@
     const next = normUpAxis(axis);
     window.CAD_UP_AXIS = next;
     for (const vp of activeViewports) vp.setUpAxis(next);
+  }
+
+  function setProgramOrientations(map) {
+    window.CAD_PROGRAM_ORIENTATIONS = map && typeof map === 'object' ? { ...map } : {};
+    for (const vp of activeViewports) vp.syncProgramOrientations?.();
+  }
+
+  function setAutoOrient(enabled) {
+    window.CAD_AUTO_ORIENT = enabled !== false;
   }
 
   async function thumbnail(uri, name, formatOverride = '') {
@@ -9150,6 +9363,21 @@
       scene.parts.forEach((p, idx) => { if (p.hidden) state.hiddenParts.add(idx); });
     }
     if (scene.mode === '3d') {
+      const resolved = globalThis.cadParsers?.resolveSceneOrientation?.(scene, {
+        programOrientations: programOrientationsMap(),
+        defaultUpAxis: defaultUpAxis(),
+        autoOrient: autoOrientEnabled(),
+        name,
+      });
+      if (resolved) {
+        state.upAxis = normUpAxis(resolved.upAxis);
+        if (Number.isFinite(resolved.yaw) && Number.isFinite(resolved.pitch)) {
+          state.yaw = resolved.yaw; state.pitch = resolved.pitch;
+        } else {
+          const av = computeAutoView(scene, state);
+          if (av) { state.yaw = av.yaw; state.pitch = av.pitch; }
+        }
+      }
       const renderer = createWebGLRenderer(canvas);
       if (renderer) {
         renderer.render(scene, state, 120, 90, 1, false);
@@ -9166,7 +9394,7 @@
   }
 
   window.cadViewer = {
-    createViewport, thumbnail, formatBounds, setDefaultUpAxis,
+    createViewport, thumbnail, formatBounds, setDefaultUpAxis, setProgramOrientations, setAutoOrient, PROGRAM_PRESET_CHOICES,
     _internal: {
       buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel,
       compile2DScene, get2DSpatialIndex, pick2DPartAt, find2DSnap, render2DStatic, render2DOverlay, render2DScene, compute2DView,

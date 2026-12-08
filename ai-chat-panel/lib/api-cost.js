@@ -301,21 +301,22 @@ class CostMeter {
     };
   }
 
-  /** Refreshes the live copy for these models when it is a day old (or misses one). Never throws. */
-  async refreshPrices(models) {
+  /** Refreshes the live copy for these models when it is a day old (or misses one), or immediately when forced. Never throws. */
+  async refreshPrices(models, { force = false, timeoutMs = 20000 } = {}) {
     const wanted = [...new Set(models.flatMap(idsFor))];
     const fresh = this.now() - (this.live.fetchedAt || 0) < FEED_MAX_AGE;
-    if (!this.livePrices() || (fresh && wanted.every((id) => id in this.live.prices || PRICES[id]))) return;
+    if (!this.livePrices() || (!force && fresh && wanted.every((id) => id in this.live.prices || PRICES[id]))) return false;
     try {
-      const res = await this.fetchImpl(FEED_URL, { signal: AbortSignal.timeout(20000) });
-      if (!res.ok) return;
+      const res = await this.fetchImpl(FEED_URL, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return false;
       const table = await res.json();
       const prices = {};
       for (const id of wanted) { const price = fromLitellm(table, id); if (price) prices[id] = price; }
       this.live = { fetchedAt: this.now(), prices };
       this.priceStore.set(this.live);
       this.broadcast(this.message());
-    } catch { /* offline or blocked: the bundled table stands */ }
+      return true;
+    } catch { return false; /* offline or blocked: the bundled table stands */ }
   }
 }
 

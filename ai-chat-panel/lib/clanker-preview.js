@@ -107,8 +107,8 @@ function publish({ home = homeDir(), script = __filename, nodeBin = process.exec
   return file;
 }
 
-/** Reads the user's preferred CAD up-axis from clanker-settings.json if present. */
-function readDefaultUpAxis() {
+/** Reads the user's CAD orientation settings from clanker-settings.json if present. */
+function readCadOrientationSettings() {
   const candidates = [
     process.env.CLANKER_SETTINGS_FILE,
     path.join(os.homedir(), '.config', 'Code', 'User', 'globalStorage', 'clanker-controller-data', 'session', 'clanker-settings.json'),
@@ -118,11 +118,19 @@ function readDefaultUpAxis() {
   for (const file of candidates) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const axis = String(parsed?.['aiChatPanel.cadUpAxis'] || '').toLowerCase();
-      if (axis === 'x' || axis === 'y' || axis === 'z') return axis;
+      const rawAxis = String(parsed?.['aiChatPanel.cadUpAxis'] || '').toLowerCase();
+      const upAxis = rawAxis === 'x' || rawAxis === 'y' || rawAxis === 'z' ? rawAxis : 'z';
+      const autoOrient = parsed?.['aiChatPanel.cadAutoOrient'] !== false;
+      const programOrientations = parsed?.['aiChatPanel.cadProgramOrientations'] && typeof parsed['aiChatPanel.cadProgramOrientations'] === 'object'
+        ? parsed['aiChatPanel.cadProgramOrientations']
+        : {};
+      return { upAxis, autoOrient, programOrientations };
     } catch { /* ignore missing/unreadable settings */ }
   }
-  return 'z';
+  return { upAxis: 'z', autoOrient: true, programOrientations: {} };
+}
+function readDefaultUpAxis() {
+  return readCadOrientationSettings().upAxis;
 }
 
 function loadPlaywright() {
@@ -597,7 +605,9 @@ async function runSvgAction(cmd, file, opts) {
 
 async function runCadSession(cmd, file, opts) {
   const { servePath, formatOverride, cleanup } = maybeConvertDwg(file);
-  const upAxis = opts.up || readDefaultUpAxis();
+  const cadSettings = readCadOrientationSettings();
+  const explicitUpAxis = opts.up || null;
+  const upAxis = explicitUpAxis || cadSettings.upAxis;
   const mode = RENDER_MODES.has(opts.mode) ? opts.mode : 'studio';
   const theme = opts.theme === 'dark' ? 'dark' : 'light';
   const fileName = path.basename(file);
@@ -627,14 +637,16 @@ async function runCadSession(cmd, file, opts) {
         return route.fulfill({ status: 404 });
       });
       await Promise.race([page.goto(`${origin}/`, { waitUntil: 'load' }), crashPromise]);
-      await Promise.race([page.evaluate(({ theme, upAxis }) => {
+      await Promise.race([page.evaluate(({ theme, upAxis, autoOrient, programOrientations }) => {
         document.body.classList.toggle('vscode-light', theme === 'light');
         document.body.classList.toggle('vscode-dark', theme === 'dark');
         window.CAD_UP_AXIS = upAxis;
-      }, { theme, upAxis }), crashPromise]);
+        window.CAD_AUTO_ORIENT = autoOrient;
+        window.CAD_PROGRAM_ORIENTATIONS = programOrientations;
+      }, { theme, upAxis, autoOrient: cadSettings.autoOrient, programOrientations: cadSettings.programOrientations }), crashPromise]);
 
       // Load the CAD scene through Clanker's exact cad-viewer.js + cad-parsers.js + OCCT WASM worker.
-      const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, upAxis, mode, only, hide, section, sectionPlane, explode }) => {
+      const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, explicitUpAxis, mode, only, hide, section, sectionPlane, explode }) => {
         const host = document.getElementById('host');
         const vp = window.cadViewer.createViewport({ uri: '/file', name: fileName, format: formatOverride, size });
         host.appendChild(vp.element);
@@ -645,7 +657,8 @@ async function runCadSession(cmd, file, opts) {
         }
         window.__vp = vp;
         window.__scene = scene;
-        vp.setUpAxis(upAxis);
+        if (explicitUpAxis) vp.setUpAxis(explicitUpAxis);
+        const resolvedUpAxis = vp.state.upAxis;
         if (scene.mode === '3d') {
           vp.setRenderMode(mode);
         }
@@ -756,7 +769,9 @@ async function runCadSession(cmd, file, opts) {
           format: scene.format,
           mode: scene.mode,
           unit: scene.unit || 'mm',
-          upAxis,
+          upAxis: resolvedUpAxis,
+          ...(scene.sourceProgram ? { sourceProgram: { id: scene.sourceProgram.id, label: scene.sourceProgram.label } } : {}),
+          ...(vp.state.orientation ? { orientation: { source: vp.state.orientation.source, reason: vp.state.orientation.reason || '' } } : {}),
           note: scene.note || null,
           bounds: {
             min: scene.bounds.min.map((n) => round(n, 3)),
@@ -781,7 +796,7 @@ async function runCadSession(cmd, file, opts) {
         fileName,
         formatOverride,
         size: fileBytes.length,
-        upAxis,
+        explicitUpAxis,
         mode,
         only: opts.only,
         hide: opts.hide,
@@ -1065,6 +1080,10 @@ function printHelp() {
 }
 
 async function main(argv) {
+  if (argv[0] === 'video') {
+    const { runVideoCli } = require('./video-cli.js');
+    return runVideoCli(argv.slice(1));
+  }
   const { cmd, file, opts } = parseArgs(argv);
   if (cmd === 'help') { printHelp(); return 0; }
   if (cmd === 'formats') {

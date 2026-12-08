@@ -64,6 +64,45 @@ try {
     await provider.scrollIntoViewIfNeeded();
     await provider.screenshot({ path: path.join(outDir, `keys-${theme}-${width}.png`) });
 
+    // Manual refresh button: triggers op: 'refresh', spins, then settles to reassuring "Up to date" when unchanged
+    // and "Updated" + "live" when spend changes.
+    const refreshBtn = box.locator('.cs-apikeys-refresh');
+    assert.equal(await refreshBtn.count(), 1);
+    assert.equal(await refreshBtn.isVisible(), true);
+    await refreshBtn.click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiApiKey')), { type: 'geminiApiKey', op: 'refresh' });
+    assert.equal(await refreshBtn.evaluate((el) => el.classList.contains('is-spinning')), true);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /checking…/);
+    const nowTs = Date.now();
+    await send({ type: 'geminiApiKeyRefreshed', ok: true, checkedAt: nowTs });
+    await page.waitForTimeout(480);
+    assert.equal(await box.locator('.cs-apikeys-refresh').evaluate((el) => el.classList.contains('is-fresh')), true);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /Up to date/);
+    await box.locator('.cs-apikeys-head').screenshot({ path: path.join(outDir, `refresh-head-${theme}-${width}.png`) });
+    await box.screenshot({ path: path.join(outDir, `keys-refreshed-${theme}-${width}.png`) });
+
+    // Clicking again with an actual spend update shows "Updated" and reflects live in-flight spend.
+    await box.locator('.cs-apikeys-refresh').click();
+    const updatedKeys = KEYS.map((k, idx) => (idx === 1 ? { ...k, spentUsd: 6.45, remainingUsd: 1.55, inflightUsd: 0.55 } : k));
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false,
+      geminiApi: { ...api, keys: updatedKeys, spentUsd: 15.7, remainingUsd: 16.3, inflightUsd: 0.55, checkedAt: nowTs + 1000 },
+      profiles: {
+        gemini: {
+          active: 'default', switching: false,
+          accounts: [
+            { id: 'default', label: 'Default', signedInAs: 'me@gmail.com' },
+            { id: 'work', label: 'Work', signedInAs: 'work@company.com' },
+          ],
+        },
+      },
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    await send({ type: 'geminiApiKeyRefreshed', ok: true, checkedAt: nowTs + 1000 });
+    await page.waitForTimeout(480);
+    assert.match(await box.locator('.cs-apikeys-sum').innerText(), /\$15\.70 of \$32 this week.*Updated/);
+    assert.match(await box.locator('.cs-apikey').nth(1).locator('.cs-apikey-spent').innerText(), /\$6\.45 \/ \$8 · live/);
+
     // Priority selector and auto-switch / automation switches toggle cleanly.
     const prioritySelect = box.locator('.cs-apikeys-priority-select');
     assert.equal(await prioritySelect.inputValue(), 'auto');

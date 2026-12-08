@@ -5,7 +5,8 @@ const crypto = require('node:crypto');
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const CAD_VIEW_LINE_RE = /\bview:\s*(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/[^\s"'<>]+)/gi;
 const CAD_JSON_URL_RE = /"url"\s*:\s*"(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/[^"]+)"/gi;
-const SERVER_READY_URL_RE = /\b(?:local|server|listening|running|serving|preview|open|ready|url|viewer)\b[^\n\r]{0,40}?(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/[^\s"'<>)\]]*)?)/gi;
+const SERVER_READY_URL_RE = /\b(?:local|server|listening|running|serving|preview|open|ready|url|viewer|studio)\b[^\n\r]{0,48}?(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+(?:\/[^\s"'<>)\]]*)?)/gi;
+const VIDEO_STUDIO_RE = /\b(?:remotion(?:\s+studio)?|hyperframes(?:\s+(?:studio|preview))?|agentcut)\b/i;
 const NON_UI_LINE_RE = /language server|\/api\/|\/v[0-9]+\/|\/graphql\b|\/health\b|\/metrics\b|\bcurl\s|\bwget\s|\bjsonrpc\b|\bmcp\b/i;
 const NON_UI_EXT_RE = /\.(?:json|js|mjs|cjs|css|map|wasm|xml|txt|log)$/i;
 
@@ -146,7 +147,18 @@ function detectLivePreview(event, tracker = null) {
     return null;
   }
 
-  // 4. General local web / dev server URLs printed by tools (Astro, Vite, Next, UI Atlas, etc.).
+  // 4. Video Studio loopback servers (Remotion Studio, HyperFrames Studio, AgentCut): auto-open with Studio badge.
+  const combinedHint = `${name} ${command} ${output.slice(0, 600)}`;
+  const isVideoStudio = VIDEO_STUDIO_RE.test(combinedHint);
+  const studioName = /remotion/i.test(combinedHint)
+    ? 'Remotion Studio'
+    : /hyperframes/i.test(combinedHint)
+      ? 'HyperFrames Studio'
+      : /agentcut/i.test(combinedHint)
+        ? 'AgentCut Studio'
+        : 'Video Studio';
+
+  // 5. General local web / dev server URLs printed by tools (Remotion Studio, HyperFrames, Astro, Vite, Next, UI Atlas, etc.).
   for (const line of output.split(/\r?\n/)) {
     if (!line || NON_UI_LINE_RE.test(line)) continue;
     SERVER_READY_URL_RE.lastIndex = 0;
@@ -160,10 +172,12 @@ function detectLivePreview(event, tracker = null) {
       return {
         url: candidate,
         displayUrl: redactPreviewUrl(candidate),
-        title: cleanTitle(`Live Preview · :${parsed.port}`, 'Live Preview'),
-        kind: 'web',
+        title: isVideoStudio
+          ? cleanTitle(`${studioName} · :${parsed.port}`, studioName)
+          : cleanTitle(`Live Preview · :${parsed.port}`, 'Live Preview'),
+        kind: isVideoStudio ? 'video-studio' : 'web',
         modelId: '',
-        autoOpen: false,
+        autoOpen: isVideoStudio,
       };
     } catch { /* ignore */ }
   }

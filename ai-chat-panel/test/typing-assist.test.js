@@ -85,3 +85,27 @@ test('grammar uses the loopback server and filters invalid ranges', async t => {
     { start: 0, end: 3, grammar: 'Test', suggestions: ['Ich'] },
   ]);
 });
+
+test('grammar backs off quietly when LanguageTool is offline and reconnects after cooldown', async t => {
+  const { TypingAssist } = require('../lib/typing-assist');
+  let calls = 0, online = false;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    if (!online) throw new Error('ECONNREFUSED');
+    return { ok: true, json: async () => ({ matches: [{ offset: 0, length: 3, message: 'Recovered', replacements: [] }] }) };
+  });
+  const typing = new TypingAssist();
+  const signal = new AbortController().signal;
+  await assert.rejects(() => typing.grammar('First sentence.', 'auto', signal), /ECONNREFUSED/);
+  assert.equal(calls, 1);
+  // During cooldown, returns [] quietly without hitting localhost again.
+  assert.deepEqual(await typing.grammar('Second sentence.', 'auto', signal), []);
+  assert.equal(calls, 1);
+  // Once cooldown expires and server is online, reconnects automatically.
+  typing.grammarRetryAt = 0;
+  online = true;
+  assert.deepEqual(await typing.grammar('Ihc bin hier.', 'auto', signal), [
+    { start: 0, end: 3, grammar: 'Recovered', suggestions: [] },
+  ]);
+  assert.equal(calls, 2);
+});

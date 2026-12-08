@@ -194,3 +194,86 @@ test('Manage Chats: ChatStore.searchMessages filters by user prompts and AI repl
 
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('ChatStore.scheduleState caches hold/queue metadata by file stamp without re-reading unchanged chats', () => {
+  const { ChatStore } = require('../lib/chat-store.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-schedule-state-'));
+  const store = new ChatStore(root);
+  const chat = store.create();
+  chat.turnQueue = { paused: true, order: ['turn:a'], turns: [{ id: 'a', text: 'later' }] };
+  store.save(chat);
+
+  // Fresh store instance simulates a cold restart where the chat is not yet open in memory.
+  const cold = new ChatStore(root);
+  let loads = 0;
+  const origLoad = cold.load.bind(cold);
+  cold.load = (id) => { loads += 1; return origLoad(id); };
+
+  const first = cold.scheduleState(chat.id);
+  assert.equal(loads, 1);
+  assert.equal(first.held, true);
+  assert.equal(first.turnQueue.paused, true);
+  assert.deepEqual(first.turnQueue.turns, [{ id: 'a' }]);
+
+  const second = cold.scheduleState(chat.id);
+  assert.equal(loads, 1, 'unchanged file stamp must hit cache without re-reading');
+  assert.equal(second.held, true);
+
+  // An update on disk invalidates the cached stamp.
+  chat.turnQueue = { paused: false, order: [], turns: [] };
+  store.save(chat);
+  const afterSave = cold.scheduleState(chat.id);
+  assert.equal(loads, 2, 'modified file stamp refreshes schedule state');
+  assert.equal(afterSave.held, false);
+  assert.equal(afterSave.turnQueue.paused, false);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on soft trim; save(settled) trusts loaded stamps', (t) => {
+  const { ChatStore } = require('../lib/chat-store.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-trim-settled-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const store = new ChatStore(root);
+  const chat = store.create();
+  chat.messages = [
+    { role: 'user', text: 'first' },
+    { role: 'assistant', text: 'reply' },
+  ];
+  chat.turnQueue = { paused: true, turns: [{ id: 'q1', text: 'queued' }] };
+  store.save(chat);
+
+  const reopened = new ChatStore(root);
+  const loaded = reopened.load(chat.id);
+  assert.ok(loaded);
+  assert.equal(reopened.scheduleStates.has(chat.id), true, 'load() seeds scheduleStates');
+
+  // First settled save builds the head cache and skips re-reading the trusted snapshot.
+  const file = reopened.fileFor(chat.id);
+  const origRead = fs.readFileSync;
+  let primaryReads = 0;
+  t.mock.method(fs, 'readFileSync', (...args) => {
+    if (args[0] === file) primaryReads += 1;
+    return origRead(...args);
+  });
+  reopened.save(loaded, { settled: loaded.messages.length });
+  assert.equal(primaryReads, 0, 'trusted stamp from load() skips re-reading primary snapshot on save()');
+  assert.equal(reopened.heads.has(chat.id), true, 'save({ settled }) populates settled head cache');
+
+  // Soft trim preserves both scheduleStates and settled heads.
+  reopened.trimMemory({ critical: false });
+  assert.equal(reopened.scheduleStates.has(chat.id), true);
+  assert.equal(reopened.heads.has(chat.id), true);
+
+  // Critical trim drops settled heads to reclaim RAM, but still preserves tiny scheduleStates.
+  reopened.trimMemory({ critical: true });
+  assert.equal(reopened.scheduleStates.has(chat.id), true);
+  assert.equal(reopened.heads.has(chat.id), false);
+
+  // scheduleState includes projectId and worktree metadata so watchdog ticks never load full chats.
+  const meta = reopened.scheduleState(chat.id);
+  assert.equal(meta.projectId, null);
+  assert.equal(meta.worktree, null);
+  assert.equal(meta.held, true);
+});

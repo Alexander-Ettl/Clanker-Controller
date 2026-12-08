@@ -121,6 +121,26 @@
           }
         }
       ]
+    },
+    "supervisor": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "model": { "type": ["string", "null"] },
+            "intervalSec": { "type": "integer", "minimum": 10, "maximum": 600 },
+            "maxTicks": { "type": "integer", "minimum": 1, "maximum": 60 },
+            "tickCount": { "type": "integer", "minimum": 0 },
+            "status": { "type": "string" },
+            "autoResolveConflicts": { "type": "boolean" },
+            "lastTickAt": { "type": ["string", "null"] },
+            "lastNote": { "type": ["string", "null"] }
+          }
+        }
+      ]
     }
   },
   "$defs": {
@@ -191,6 +211,50 @@
         "changedFiles": { "type": "array", "items": { "type": "string" } },
         "violations": { "type": "array", "items": { "type": "string" } },
         "currentTool": { "type": ["string", "null"] },
+        "preview": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "type": "string" },
+                "label": { "type": "string" },
+                "path": { "type": ["string", "null"] },
+                "imagePath": { "type": ["string", "null"] },
+                "imageUri": { "type": ["string", "null"] },
+                "url": { "type": ["string", "null"] },
+                "status": { "type": ["string", "null"] },
+                "detail": { "type": ["string", "null"] },
+                "updatedAt": { "type": ["string", "null"] }
+              }
+            }
+          ]
+        },
+        "steers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "by": { "type": "string" },
+              "note": { "type": "string" },
+              "at": { "type": "string" }
+            }
+          }
+        },
+        "handoffs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fromLaneId": { "type": "string" },
+              "note": { "type": "string" },
+              "at": { "type": "string" }
+            }
+          }
+        },
         "summary": { "type": ["string", "null"] },
         "error": { "type": ["string", "null"] },
         "startedAt": { "type": ["string", "null"] },

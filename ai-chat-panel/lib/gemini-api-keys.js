@@ -17,7 +17,9 @@ const UNPRICED_TURN_USD = 0.8; // charged when a turn reports no usable usage (m
 const KEY_SHAPE = /^(?:AQ\.[A-Za-z0-9_-]{27,}|[A-Za-z0-9_-]{30,})$/;
 const NEON = /^(?:gemini:)?gemini-4-neon(?:-|$)/i;
 const PRIORITIES = ['auto', 'api-first', 'subscription-first'];
-const AUTO_SUB_LOW_PCT = 15;
+// Drain Antigravity subscription all the way to 0% before spilling to API keys; mid-turn exhaustion
+// auto-continues seamlessly on an API key without stranding the last 1–14% of every 5-hour window.
+const AUTO_SUB_LOW_PCT = 0;
 
 const round = (n) => Math.round(n * 10000) / 10000;
 const secretName = (id) => `geminiApiKey.${id}`;
@@ -64,6 +66,8 @@ class GeminiApiKeys {
     this.secretsCache = new Map(); // id -> key; filled by load(), so a turn can pick a key synchronously
     this.inflight = new Map(); // turnId -> { keyId, usd }
     this.recordedTurns = new Set(); // idempotent settlement guard per turnId
+    this.lastCheckedAt = null;
+    this.lastInflightPushAt = 0;
   }
 
   /** Reads every key from SecretStorage once at start-up. A key missing there (a cleared keychain) drops off the list. */
@@ -135,11 +139,93 @@ class GeminiApiKeys {
   updateInflight(turnId, usd) {
     const entry = this.inflight.get(turnId);
     if (!entry) return;
-    entry.usd = Math.max(entry.usd, round(Number(usd) || 0));
+    const prev = entry.usd;
+    const next = Math.max(prev, round(Number(usd) || 0));
+    if (next === prev) return;
+    entry.usd = next;
+    const now = this.now();
+    if (next - prev >= 0.01 && now - this.lastInflightPushAt >= 2500) {
+      this.lastInflightPushAt = now;
+      this.onChange();
+    }
   }
 
   release(turnId) {
     if (turnId) this.inflight.delete(turnId);
+  }
+
+  /** Reconciles the current period's ledger with persisted storage and clears expired cooldowns/periods. */
+  syncFromStore() {
+    const now = this.now();
+    const currentSince = this.since();
+    let changed = false;
+    const saved = this.store.get?.() || null;
+    if (saved && typeof saved === 'object' && saved.ledger && typeof saved.ledger === 'object') {
+      for (const { id } of this.keys) {
+        const stored = saved.ledger[id];
+        if (!stored || stored.since !== currentSince) continue;
+        const local = this.ledger[id];
+        if (!local || local.since !== currentSince) {
+          this.ledger[id] = { ...stored };
+          changed = true;
+          continue;
+        }
+        const mergedUsd = Math.max(Number(local.usd) || 0, Number(stored.usd) || 0);
+        const mergedTurns = Math.max(Number(local.turns) || 0, Number(stored.turns) || 0);
+        const mergedEst = Math.max(Number(local.estimated) || 0, Number(stored.estimated) || 0);
+        const mergedCooldown = Math.max(Number(local.cooldownUntil) || 0, Number(stored.cooldownUntil) || 0);
+        if (mergedUsd !== local.usd || mergedTurns !== local.turns || mergedEst !== (local.estimated || 0) || mergedCooldown !== (Number(local.cooldownUntil) || 0)) {
+          this.ledger[id] = {
+            ...local,
+            usd: round(mergedUsd),
+            turns: mergedTurns,
+            estimated: mergedEst,
+            ...(mergedCooldown > now ? { cooldownUntil: mergedCooldown, ...(stored.cooldownReason && !local.cooldownReason ? { cooldownReason: stored.cooldownReason } : {}) } : {}),
+          };
+          changed = true;
+        }
+      }
+    }
+    for (const [id, row] of Object.entries(this.ledger)) {
+      if (!row || row.since !== currentSince) {
+        delete this.ledger[id];
+        changed = true;
+        continue;
+      }
+      if (row.cooldownUntil && Number(row.cooldownUntil) <= now) {
+        const next = { ...row };
+        delete next.cooldownUntil;
+        delete next.cooldownReason;
+        this.ledger[id] = next;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Immediately recalculates all key spend: reconciles persisted ledger/cooldowns, optionally refreshes
+   * live pricing and polls active in-flight turns, stamps `lastCheckedAt`, and pushes a fresh snapshot.
+   */
+  async refresh({ syncActive = null, refreshPrices = null } = {}) {
+    let dirty = this.syncFromStore();
+    if (typeof refreshPrices === 'function') {
+      try { await refreshPrices(); } catch { /* offline or unavailable: bundled prices stand */ }
+    }
+    if (typeof syncActive === 'function') {
+      try { await syncActive(); } catch { /* active run poll failed: keep last known spend */ }
+    }
+    if (this.syncFromStore()) dirty = true;
+    this.lastCheckedAt = this.now();
+    if (dirty) {
+      await this.store.set({
+        enabled: this.enabled, allowAutomation: this.allowAutomation,
+        priority: this.priority, autoSwitch: this.autoSwitch,
+        capUsd: this.capUsd, period: this.period, keys: this.keys, ledger: this.ledger,
+      });
+    }
+    this.onChange();
+    return { ok: true, checkedAt: this.lastCheckedAt, snapshot: this.snapshot() };
   }
 
   async add(label, key, accountId = null) {
@@ -277,23 +363,16 @@ class GeminiApiKeys {
       return { use: false };
     }
     if (this.priority === 'auto') {
-      // Save API budget: stay on Antigravity subscription while quota is healthy (>= 15%) or unknown;
-      // spill to API keys when subscription quota is low or exhausted.
-      if (subPct === null || subPct >= AUTO_SUB_LOW_PCT) return { use: false };
+      // Save API budget: stay on Antigravity subscription even at 1% so every 5-hour window is
+      // fully used; only start on API keys once subscription quota reaches 0% (a turn that hits 0%
+      // mid-flight automatically continues on an API key via extension.js spill-to-API).
+      if (subPct === null || subPct > AUTO_SUB_LOW_PCT) return { use: false };
       if (!this.autoSwitch) return { use: false };
       const key = this.pick();
       if (key) {
         return {
           use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd,
-          switchNotice: subPct === 0
-            ? `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota reached.`
-            : `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota low (${subPct}%).`,
-        };
-      }
-      if (subPct > 0) {
-        return {
-          use: false, resetsAt,
-          fallbackNotice: `Ran on Antigravity subscription: every Gemini API key reached its $${this.capUsd} cap.`,
+          switchNotice: `Switched to Gemini API key (${keyTag(key)}) — Antigravity subscription quota reached.`,
         };
       }
       return { use: false };
@@ -343,7 +422,7 @@ class GeminiApiKeys {
   }
 
   /** The Settings card's actions. */
-  async act({ op, id, label, key, accountId, on, usd, period, priority } = {}) {
+  async act({ op, id, label, key, accountId, on, usd, period, priority } = {}, hooks = {}) {
     if (op === 'add') return this.add(label, key, accountId);
     if (op === 'remove') return { ok: await this.remove(id) };
     if (op === 'rename') return { ok: await this.rename(id, label) };
@@ -354,6 +433,7 @@ class GeminiApiKeys {
     if (op === 'autoSwitch') return { ok: (await this.setAutoSwitch(on), true) };
     if (op === 'cap') return (await this.setCap(usd)) ? { ok: true } : { ok: false, error: 'Enter a cap in dollars, for example 8.' };
     if (op === 'period') return { ok: (await this.setPeriod(period), true) };
+    if (op === 'refresh') return this.refresh(hooks);
     return { ok: false };
   }
 
@@ -361,8 +441,10 @@ class GeminiApiKeys {
     const now = this.now();
     const byAccount = {};
     const keys = this.keys.map(({ id, label, hint, accountId }) => {
-      const spentUsd = this.spent(id);
-      const remainingUsd = this.remaining(id, { includeInflight: false });
+      const settledUsd = this.spent(id);
+      const inflightUsd = this.inflightForKey(id);
+      const spentUsd = round(settledUsd + inflightUsd);
+      const remainingUsd = this.remaining(id, { includeInflight: true });
       const ratio = spentUsd / this.capUsd;
       const cooledDown = this.isCooledDown(id);
       const state = cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
@@ -376,7 +458,8 @@ class GeminiApiKeys {
       }
       return {
         id, label, hint: hint || '', ...(accountId ? { accountId } : {}),
-        spentUsd: round(spentUsd), remainingUsd: round(remainingUsd), capUsd: this.capUsd,
+        spentUsd, remainingUsd: round(remainingUsd), capUsd: this.capUsd,
+        ...(inflightUsd > 0 ? { inflightUsd } : {}),
         turns: this.row(id).turns, estimated: this.row(id).estimated || 0, state,
       };
     });
@@ -385,6 +468,7 @@ class GeminiApiKeys {
       acc.state = acc.remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
     }
     const spentUsd = round(keys.reduce((sum, k) => sum + k.spentUsd, 0));
+    const inflightUsd = round(keys.reduce((sum, k) => sum + (k.inflightUsd || 0), 0));
     const budgetUsd = round(this.capUsd * keys.length);
     const remainingUsd = round(keys.reduce((sum, k) => sum + k.remainingUsd, 0));
     const unlinkedRemainingUsd = round(keys.filter((k) => !k.accountId).reduce((sum, k) => sum + k.remainingUsd, 0));
@@ -394,6 +478,8 @@ class GeminiApiKeys {
       capUsd: this.capUsd, period: this.period,
       resetsAt: periodEnd(this.period, now).toISOString(), keys, byAccount,
       spentUsd, budgetUsd, remainingUsd, unlinkedRemainingUsd,
+      ...(inflightUsd > 0 ? { inflightUsd } : {}),
+      ...(this.lastCheckedAt ? { checkedAt: this.lastCheckedAt } : {}),
     };
   }
 }
@@ -402,4 +488,46 @@ let current = null;
 const setCurrent = (instance) => { current = instance; };
 const getCurrent = () => current;
 
-module.exports = { GeminiApiKeys, covers, periodStart, periodEnd, setCurrent, getCurrent, subQuotaPct, DEFAULT_CAP_USD, MIN_START_USD, UNPRICED_TURN_USD, MAX_KEYS, PRIORITIES, AUTO_SUB_LOW_PCT };
+/**
+ * Computes a one-time transition descriptor when a chat's Gemini billing route actually changes
+ * (Antigravity CLI <-> Gemini API key, or API key A -> API key B). Returns null when staying
+ * on the same route (or starting normally on Antigravity CLI) so prompts never repeat the notice.
+ */
+function describeBillingTransition(prevRoute, nextRoute, { reason = '' } = {}) {
+  if (!nextRoute || !nextRoute.mode) return null;
+  const prev = prevRoute && prevRoute.mode ? prevRoute : null;
+  if (!prev) {
+    if (nextRoute.mode !== 'api') return null;
+    return {
+      from: { mode: 'subscription', label: 'Antigravity CLI' },
+      to: { mode: 'api', label: 'Gemini API', ...(nextRoute.hint ? { hint: nextRoute.hint } : {}) },
+      reason: reason || 'Quota reached',
+    };
+  }
+  const sameRoute = prev.mode === nextRoute.mode && (nextRoute.mode !== 'api' || (prev.keyId || '') === (nextRoute.keyId || ''));
+  if (sameRoute) return null;
+  if (prev.mode === 'subscription' && nextRoute.mode === 'api') {
+    return {
+      from: { mode: 'subscription', label: 'Antigravity CLI' },
+      to: { mode: 'api', label: 'Gemini API', ...(nextRoute.hint ? { hint: nextRoute.hint } : {}) },
+      reason: reason || 'Quota reached',
+    };
+  }
+  if (prev.mode === 'api' && nextRoute.mode === 'subscription') {
+    return {
+      from: { mode: 'api', label: 'Gemini API', ...(prev.hint ? { hint: prev.hint } : {}) },
+      to: { mode: 'subscription', label: 'Antigravity CLI' },
+      reason: reason || 'Usage reset',
+    };
+  }
+  if (prev.mode === 'api' && nextRoute.mode === 'api') {
+    return {
+      from: { mode: 'api', label: 'Gemini API', ...(prev.hint ? { hint: prev.hint } : {}) },
+      to: { mode: 'api', label: 'Gemini API', ...(nextRoute.hint ? { hint: nextRoute.hint } : {}) },
+      reason: reason || 'Key cap reached',
+    };
+  }
+  return null;
+}
+
+module.exports = { GeminiApiKeys, covers, periodStart, periodEnd, setCurrent, getCurrent, subQuotaPct, describeBillingTransition, DEFAULT_CAP_USD, MIN_START_USD, UNPRICED_TURN_USD, MAX_KEYS, PRIORITIES, AUTO_SUB_LOW_PCT };

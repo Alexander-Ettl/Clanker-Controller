@@ -681,11 +681,28 @@
       if (dockH !== lastDockH) setDockH(dockH);
     })).observe(row);
 
-    // The textarea rewrites its own height on every keystroke; if that changes the dock's size the ResizeObserver says so.
-    const watch = gl.observe(new MutationObserver((list) => { if (list.some((m) => !(m.type === 'attributes' && m.target.tagName === 'TEXTAREA'))) kick(); }));
+    const watchedChildren = new WeakSet();
+    const childResize = gl.observe(new ResizeObserver(() => kick()));
+    const childWatch = gl.observe(new MutationObserver(() => kick()));
+    const watchChildren = () => {
+      for (const el of row.children) {
+        if (watchedChildren.has(el)) continue;
+        watchedChildren.add(el);
+        childResize.observe(el);
+        childWatch.observe(el, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+      }
+    };
+    let cachedMenus = null;
+    const watch = gl.observe(new MutationObserver((list) => {
+      for (const m of list) {
+        if (m.type === 'childList' && m.target === row) watchChildren();
+        if (m.type === 'childList' && m.target === doc.body) cachedMenus = null;
+      }
+      kick();
+    }));
     // Every .model-menu (model picker, permissions, the @ and / lists) rests on the composer and shares the upper slab; only an open one
     // has any opacity, so the silhouette is the composer plus whichever is showing.
-    const menusOf = () => [...doc.querySelectorAll('.model-menu')];
+    const menusOf = () => cachedMenus || (cachedMenus = [...doc.querySelectorAll('.model-menu')]);
     const watchedMenus = new WeakSet();
     const menuResize = gl.observe(new ResizeObserver(() => kick())); // a list's height follows what is typed, with no class change to say so
     function draw() {
@@ -706,6 +723,7 @@
       const composerR = composerEl ? Math.min(parseFloat(getComputedStyle(composerEl).borderTopLeftRadius) || 0, anchor.width / 2, anchor.height / 2) : 0;
       const found = [];
       for (const [el, flat] of rects) {
+        if (el.hidden) continue;
         if (!(el.offsetWidth > 0 && el.offsetHeight > 0)) continue;
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
@@ -912,12 +930,16 @@
     // than redrawing the dock). Ask every few frames instead: a dock that has just stopped is redrawn a few more times
     // against an unchanged signature, which returns early.
     const ANIM_CHECK_EVERY = 6;
+    const NON_GEOM_PROP = /^(?:color|background-color|border(?:-[a-z]+)?-color|box-shadow|outline-color|fill|stroke)$/;
+    const isGeomAnim = (a) => a.playState === 'running'
+      && a.effect.getTiming().iterations !== Infinity
+      && !(a.transitionProperty && NON_GEOM_PROP.test(a.transitionProperty));
     let ticks = 0, moving = true;
     function follow() {
       frame = 0;
       if (!row.isConnected || !visible(doc)) { clearTimeout(settle); return; }
       draw();
-      if (ticks++ % ANIM_CHECK_EVERY === 0) moving = [row, ...row.children, ...menusOf()].some(el => el.getAnimations().some(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity));
+      if (ticks++ % ANIM_CHECK_EVERY === 0) moving = [row, ...row.children, ...menusOf()].some(el => el.getAnimations().some(isGeomAnim));
       if (moving) frame = requestAnimationFrame(follow);
       else { ticks = 0; moving = true; }
     }
@@ -931,11 +953,16 @@
       }
     });
     gl.observe(new ResizeObserver(kick)).observe(row);
-    watch.observe(row, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+    watchChildren();
+    watch.observe(row, { childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
     watch.observe(doc.body, { attributes: true, attributeFilter: ['class'] }); // theme changes
     watch.observe(doc.body, { childList: true }); // the model menu's stage is built after this script runs
     for (const type of ['animationstart', 'transitionrun', 'transitionend', 'animationend']) {
-      gl.listen(doc, type, (e) => { if (e.target.closest?.('.compose-row, .model-menu-stage')) kick(); }, true);
+      gl.listen(doc, type, (e) => {
+        if (e.propertyName && NON_GEOM_PROP.test(e.propertyName)) return;
+        const t = e.target;
+        if (t === row || t?.parentElement === row || t?.matches?.('.model-menu, .model-menu-stage')) kick();
+      }, true);
     }
     gl.listen(root, 'resize', kick);
     kick();

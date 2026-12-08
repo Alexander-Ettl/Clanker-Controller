@@ -258,6 +258,10 @@ class RoutineRunner {
   conflictResolved(runId) { return this.dispatch(runId, { type: 'CONFLICT_RESOLVED' }); }
   quotaHold(runId, { agent, resetsAt, reason }) { return this.dispatch(runId, { type: 'QUOTA_HOLD', agent, resetsAt, reason }); }
   quotaResumed(runId) { return this.dispatch(runId, { type: 'QUOTA_RESUMED' }); }
+  updateLanePreview(runId, laneId, preview) { return this.dispatch(runId, { type: 'LANE_PREVIEW_UPDATE', laneId, preview }); }
+  recordLaneSteer(runId, laneId, { by = 'user', prompt = '' } = {}) { return this.dispatch(runId, { type: 'LANE_STEERED', laneId, by, prompt }); }
+  recordLaneHandoff(runId, { fromLaneId, toLaneId, note = '' } = {}) { return this.dispatch(runId, { type: 'LANE_HANDOFF', fromLaneId, toLaneId, note }); }
+  updateSupervisor(runId, patch) { return this.dispatch(runId, { type: 'SUPERVISOR_UPDATE', patch }); }
 
   /** Resolves once the run reaches a non-running state (terminal, paused, waiting_conflict, waiting_quota, or awaiting_gate_trust). */
   waitForSettled(runId, { timeoutMs = 0 } = {}) {
@@ -315,6 +319,9 @@ class RoutineRunner {
   }
 
   buildEnv(run, { step = null, lane = null, worktreePath = null } = {}) {
+    const mediaInfo = typeof this.hostAdapter.getMediaBinEnv === 'function'
+      ? (this.hostAdapter.getMediaBinEnv(run) || {})
+      : {};
     const vars = {
       HOME: os.homedir(),
       REPO: run.repoRoot || '',
@@ -323,13 +330,21 @@ class RoutineRunner {
       STEP: step?.id || '',
       RUN_ID: run.runId,
       CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || '',
+      CLANKER_MEDIA_DIR: mediaInfo.CLANKER_MEDIA_DIR || '',
+      CLANKER_MEDIA_MANIFEST: mediaInfo.CLANKER_MEDIA_MANIFEST || '',
     };
     const defaultEnv = expandEnvTemplates(run.routine.defaults?.env || {}, vars);
     if (defaultEnv.CARGO_TARGET_DIR) vars.CARGO_TARGET_DIR = defaultEnv.CARGO_TARGET_DIR;
     const stepEnv = expandEnvTemplates(step?.env || {}, vars);
     if (stepEnv.CARGO_TARGET_DIR) vars.CARGO_TARGET_DIR = stepEnv.CARGO_TARGET_DIR;
     const laneEnv = expandEnvTemplates(lane?.env || {}, vars);
-    return { ...defaultEnv, ...stepEnv, ...laneEnv };
+    return {
+      ...(mediaInfo.CLANKER_MEDIA_DIR ? { CLANKER_MEDIA_DIR: mediaInfo.CLANKER_MEDIA_DIR } : {}),
+      ...(mediaInfo.CLANKER_MEDIA_MANIFEST ? { CLANKER_MEDIA_MANIFEST: mediaInfo.CLANKER_MEDIA_MANIFEST } : {}),
+      ...defaultEnv,
+      ...stepEnv,
+      ...laneEnv,
+    };
   }
 
   async executeEffect(runId, effect) {

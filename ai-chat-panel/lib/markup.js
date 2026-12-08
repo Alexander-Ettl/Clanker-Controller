@@ -63,6 +63,30 @@ function cleanCad(raw) {
   };
 }
 
+function cleanVideo(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const str = (v, max = 180) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const clipName = str(raw.clipName || raw.name, 120);
+  const clipPath = str(raw.clipPath || raw.path, 260);
+  const timecode = str(raw.timecode, 32);
+  const range = str(raw.range, 64);
+  const timeSec = finite(Number(raw.timeSec)) && Number(raw.timeSec) >= 0 ? Number(Number(raw.timeSec).toFixed(3)) : undefined;
+  const duration = finite(Number(raw.duration)) && Number(raw.duration) > 0 ? Number(Number(raw.duration).toFixed(3)) : undefined;
+  const fps = finite(Number(raw.fps)) && Number(raw.fps) > 0 ? Number(Number(raw.fps).toFixed(3)) : undefined;
+  const frame = Number.isInteger(Number(raw.frame)) && Number(raw.frame) >= 0 ? Number(raw.frame) : undefined;
+  if (!clipName && !clipPath && !timecode && timeSec === undefined && !range) return undefined;
+  return {
+    ...(clipName ? { clipName } : {}),
+    ...(clipPath ? { clipPath } : {}),
+    ...(timecode ? { timecode } : {}),
+    ...(timeSec !== undefined ? { timeSec } : {}),
+    ...(frame !== undefined ? { frame } : {}),
+    ...(fps !== undefined ? { fps } : {}),
+    ...(duration !== undefined ? { duration } : {}),
+    ...(range ? { range } : {}),
+  };
+}
+
 /** Whatever the webview sent, cut down to the shapes and sizes the prompt and the editor understand. */
 function cleanMarkup(raw) {
   const width = Math.round(Number(raw?.width)), height = Math.round(Number(raw?.height));
@@ -71,6 +95,7 @@ function cleanMarkup(raw) {
   const page = Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 10000 ? rawPage : undefined;
   const sketch = raw?.sketch === true;
   const cad = cleanCad(raw?.cad);
+  const video = cleanVideo(raw?.video);
   const canvas = cleanCanvas(raw?.canvas, width, height);
   const review = cleanReview(raw?.review);
   const items = [];
@@ -86,7 +111,7 @@ function cleanMarkup(raw) {
       if (points.length) items.push({ kind: item.kind, color, size, points });
     }
   }
-  return { version: 1, width, height, ...(sketch ? { sketch: true } : {}), ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), ...(review.length ? { review } : {}), items };
+  return { version: 1, width, height, ...(sketch ? { sketch: true } : {}), ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), ...(video ? { video } : {}), ...(review.length ? { review } : {}), items };
 }
 
 function readMarkup(file) {
@@ -182,8 +207,24 @@ function describeRegions(markup) {
 function markupPrompt(file) {
   const markup = readMarkup(file);
   if (markup?.review?.length) return `Review of ${markup.original}:\n${reviewPrompt(markup.review)}`;
-  if (!markup?.items.length && !markup?.cad) return '';
+  if (!markup?.items.length && !markup?.cad && !markup?.video) return '';
   const lines = describeRegions(markup);
+  if (markup.video) {
+    const v = markup.video;
+    const details = [
+      v.timecode ? `@ ${v.timecode}` : (v.timeSec !== undefined ? `@ ${v.timeSec}s` : ''),
+      v.frame !== undefined ? `frame ${v.frame}` : '',
+      v.fps ? `${v.fps} fps` : '',
+      v.range ? `range ${v.range}` : '',
+      `${markup.width}×${markup.height}px`,
+    ].filter(Boolean).join(', ');
+    const src = v.clipPath || markup.original;
+    return [
+      `Video frame markup: ${file} was captured from ${v.clipName || src} (${details}).`,
+      `The source video is at ${src}.${lines.length ? ' Marks, in percent of the frame from its top left corner:' : ''}`,
+      ...lines,
+    ].join('\n');
+  }
   if (markup.cad) {
     const c = markup.cad;
     const details = [

@@ -5,7 +5,8 @@
   'use strict';
 
   const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3']);
-  const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv']);
+  const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'mts', 'm2ts']);
+  const OTIO_EXTS = new Set(['otio']);
   const PDF_EXTS = new Set(['pdf']);
   const TABLE_EXTS = new Set(['csv', 'tsv']);
   const CAD_EXTS = new Set([
@@ -39,6 +40,7 @@
     const clean = String(ext || '').replace(/^\./, '').toLowerCase();
     if (AUDIO_EXTS.has(clean)) return 'audio';
     if (VIDEO_EXTS.has(clean)) return 'video';
+    if (OTIO_EXTS.has(clean)) return 'otio';
     if (PDF_EXTS.has(clean)) return 'pdf';
     if (/^(?:docx?|xlsx?|pptx|pages|numbers|key)$/.test(clean)) return 'office';
     if (TABLE_EXTS.has(clean)) return 'table';
@@ -907,14 +909,117 @@
     });
   }
 
-  function renderVideo(card, reply, { openFile, onDownload, onExpand }) {
+  function renderVideo(card, reply, { openFile, onDownload, onExpand, onAnswerRange, onMarkupVideo }) {
     const name = card.dataset.label || reply.name || 'Video';
     const filePath = reply.path || card.dataset.path;
+    const fps = Number(reply.fps || reply.probe?.fps) > 0 ? Number(reply.fps || reply.probe?.fps) : 30;
+    const frameStep = 1 / fps;
+
     const head = el('div', 'chat-media-head');
     const title = el('span', 'chat-media-name', name);
     title.title = name;
-    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
+    const meta = el('span', 'chat-media-meta', [reply.proxy ? 'Proxy' : '', formatBytes(reply.size)].filter(Boolean).join(' · '));
     const headActions = el('div', 'media-actions');
+
+    const stage = el('div', 'chat-video-stage');
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+    video.src = reply.uri;
+    const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
+    stage.append(video, overlay);
+
+    // Optional synced A/B compare pane (paired with reply.compareUri or another video card in the same turn)
+    let compareVideo = null;
+    let compareMode = false;
+    const compareBtn = el('button', 'media-pill media-ab-btn', 'A/B');
+    compareBtn.type = 'button';
+    compareBtn.title = 'Toggle synced A/B before/after compare';
+    compareBtn.setAttribute('aria-pressed', 'false');
+    const resolveCompareUri = () => {
+      if (reply.compareUri) return { uri: reply.compareUri, label: reply.compareName || 'Before' };
+      const turn = card.closest('.turn');
+      if (!turn) return null;
+      const peers = [...turn.querySelectorAll('.chat-media-card[data-media-kind="video"]')].filter((c) => c !== card && c._preview?.uri);
+      if (!peers.length) return null;
+      const prev = peers[peers.length - 1];
+      return { uri: prev._preview.uri, label: prev._preview.name || prev.dataset.label || 'Previous' };
+    };
+    const syncCompareBtnVisibility = () => {
+      compareBtn.hidden = !resolveCompareUri();
+    };
+    compareBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const target = resolveCompareUri();
+      if (!target) return;
+      compareMode = !compareMode;
+      compareBtn.classList.toggle('is-active', compareMode);
+      compareBtn.setAttribute('aria-pressed', String(compareMode));
+      stage.classList.toggle('is-ab-compare', compareMode);
+      if (compareMode) {
+        if (!compareVideo) {
+          compareVideo = document.createElement('video');
+          compareVideo.className = 'chat-video-compare';
+          compareVideo.preload = 'metadata';
+          compareVideo.playsInline = true;
+          compareVideo.muted = true;
+          stage.insertBefore(compareVideo, video);
+        }
+        compareVideo.src = target.uri;
+        compareVideo.title = target.label;
+        compareVideo.currentTime = video.currentTime || 0;
+        if (!video.paused) void compareVideo.play().catch(() => {});
+      } else if (compareVideo) {
+        compareVideo.pause();
+        compareVideo.remove();
+        compareVideo = null;
+      }
+    });
+
+    const captureCurrentFrame = () => {
+      if (!onMarkupVideo) return;
+      video.pause();
+      const w = video.videoWidth || 640;
+      const h = video.videoHeight || 360;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        try { ctx.drawImage(video, 0, 0, w, h); } catch { /* tainted fallback */ }
+      }
+      const timeSec = Number((video.currentTime || 0).toFixed(3));
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      const sel = getSelection();
+      const range = sel && dur ? `[${formatTimePrecise(sel[0] * dur)}–${formatTimePrecise(sel[1] * dur)}]` : '';
+      let dataUrl = '';
+      try { dataUrl = canvas.toDataURL('image/png'); } catch { return; }
+      onMarkupVideo({
+        path: filePath,
+        name,
+        snap: {
+          dataUrl,
+          width: w,
+          height: h,
+          video: {
+            clipPath: filePath,
+            clipName: name,
+            timeSec,
+            timecode: formatTimePrecise(timeSec),
+            frame: Math.round(timeSec * fps),
+            fps: Number(fps.toFixed(3)),
+            duration: dur ? Number(dur.toFixed(3)) : undefined,
+            range,
+          },
+        },
+      });
+    };
+
+    headActions.append(compareBtn);
+    if (onMarkupVideo && window.attachmentMarkup) {
+      headActions.append(iconBtn('chat-media-popout chat-media-markup', `Grab & mark up frame from ${name}`, ICONS.camera, captureCurrentFrame));
+    }
     if (onDownload) headActions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
     const expand = iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
       video.pause();
@@ -925,20 +1030,23 @@
     headActions.append(expand, popout);
     head.append(title, meta, headActions);
 
-    const stage = el('div', 'chat-video-stage');
-    const video = document.createElement('video');
-    video.preload = 'metadata';
-    video.playsInline = true;
-    video.src = reply.uri;
-    const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
-    stage.append(video, overlay);
-
     const controls = el('div', 'media-controls');
     const playBtn = iconBtn('media-icon-btn media-play-sm', 'Play', ICONS.play);
+    const stepBackBtn = el('button', 'media-pill media-frame-step', '‹');
+    stepBackBtn.type = 'button'; stepBackBtn.title = 'Previous frame (,)'; stepBackBtn.setAttribute('aria-label', 'Previous frame');
+    const stepFwdBtn = el('button', 'media-pill media-frame-step', '›');
+    stepFwdBtn.type = 'button'; stepFwdBtn.title = 'Next frame (.)'; stepFwdBtn.setAttribute('aria-label', 'Next frame');
+
+    const scrubWrap = el('div', 'media-video-scrub');
+    scrubWrap.title = 'Click to seek · Drag or Shift+Left/Right to quote a range · , / . step frame';
     const seek = document.createElement('input');
     seek.type = 'range'; seek.className = 'media-seek'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
-    seek.setAttribute('aria-label', `Seek ${name}`);
-    const timeEl = el('span', 'media-time', '0:00');
+    seek.setAttribute('aria-label', `Seek ${name}. Use comma or period to step frames, Shift+Left or Right to select a range.`);
+    const rangeHighlight = el('span', 'media-video-range-fill');
+    rangeHighlight.hidden = true;
+    scrubWrap.append(rangeHighlight, seek);
+
+    const timeEl = el('span', 'media-time', '0:00.0');
     const speedBtn = el('button', 'media-pill media-speed', '1×');
     speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
     const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);
@@ -946,7 +1054,7 @@
     const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
     muteBtn.setAttribute('aria-pressed', 'false');
     const volControl = buildVolumeControl(video, muteBtn);
-    controls.append(playBtn, seek, timeEl, speedBtn, loopBtn, volControl);
+    controls.append(playBtn, stepBackBtn, stepFwdBtn, scrubWrap, timeEl, speedBtn, loopBtn, volControl);
     if (typeof document !== 'undefined' && document.pictureInPictureEnabled && !video.disablePictureInPicture) {
       const pipBtn = iconBtn('media-icon-btn media-pip', 'Picture-in-Picture', ICONS.pip, () => {
         if (document.pictureInPictureElement === video) void document.exitPictureInPicture().catch(() => {});
@@ -955,25 +1063,266 @@
       controls.append(pipBtn);
     }
 
+    // Drag-to-select time range bar (mirrors audio range quoting → Answer in composer).
+    const rangeBar = el('div', 'media-range-bar');
+    rangeBar.hidden = true;
+    const rangeLabel = el('span', 'media-range-label');
+    const rangePlayBtn = iconBtn('media-range-btn media-range-play', 'Play selected range', ICONS.play);
+    const rangeAnswerBtn = el('button', 'media-range-answer');
+    rangeAnswerBtn.type = 'button';
+    rangeAnswerBtn.innerHTML = `${ICONS.reply}<span>Answer</span>`;
+    const rangeClearBtn = iconBtn('media-range-btn media-range-clear', 'Clear range', ICONS.close);
+    rangeBar.append(rangePlayBtn, rangeLabel, rangeAnswerBtn, rangeClearBtn);
+
+    let selA = null, selB = null, playingRange = false;
+    const getDuration = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : (Number(reply.probe?.duration) || 0));
+    const getSelection = () => {
+      if (selA === null || selB === null) return null;
+      const a = Math.max(0, Math.min(1, Math.min(selA, selB)));
+      const b = Math.max(0, Math.min(1, Math.max(selA, selB)));
+      return b - a >= 0.008 ? [a, b] : null;
+    };
+    const syncRangeUi = () => {
+      const sel = getSelection();
+      if (!sel) {
+        rangeBar.hidden = true;
+        rangeHighlight.hidden = true;
+        return;
+      }
+      const dur = getDuration();
+      rangeHighlight.hidden = false;
+      rangeHighlight.style.left = `${(sel[0] * 100).toFixed(2)}%`;
+      rangeHighlight.style.width = `${((sel[1] - sel[0]) * 100).toFixed(2)}%`;
+      rangeBar.hidden = false;
+      rangeLabel.textContent = dur
+        ? `[${formatTimePrecise(sel[0] * dur)}–${formatTimePrecise(sel[1] * dur)}] (${Math.max(0.1, (sel[1] - sel[0]) * dur).toFixed(1)}s)`
+        : `${Math.round(sel[0] * 100)}%–${Math.round(sel[1] * 100)}%`;
+    };
+    const clearSelection = () => { selA = selB = null; playingRange = false; syncRangeUi(); };
+    const stepBy = (deltaFrames) => {
+      video.pause();
+      const dur = getDuration();
+      const next = Math.max(0, Math.min(dur || Infinity, (video.currentTime || 0) + deltaFrames * frameStep));
+      video.currentTime = next;
+      if (compareVideo) compareVideo.currentTime = next;
+    };
+    stepBackBtn.addEventListener('click', (e) => { e.stopPropagation(); stepBy(-1); });
+    stepFwdBtn.addEventListener('click', (e) => { e.stopPropagation(); stepBy(1); });
+
+    seek.addEventListener('keydown', (event) => {
+      if (event.key === ',' || event.key === '<') { event.preventDefault(); stepBy(-1); return; }
+      if (event.key === '.' || event.key === '>') { event.preventDefault(); stepBy(1); return; }
+      if (event.key === 'Escape' && getSelection()) { event.preventDefault(); clearSelection(); return; }
+      if (event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        const dur = getDuration();
+        if (!dur) return;
+        event.preventDefault();
+        playingRange = false;
+        const cur = (video.currentTime || 0) / dur;
+        selA ??= cur;
+        selB = Math.max(0, Math.min(1, (selB ?? cur) + (event.key === 'ArrowLeft' ? -0.04 : 0.04)));
+        video.currentTime = selB * dur;
+        syncRangeUi();
+      }
+    });
+
+    // Shift-drag on the video seek bar selects a time range directly.
+    let draggingRange = false;
+    const fracFromPointer = (event) => {
+      const rect = scrubWrap.getBoundingClientRect();
+      return rect.width ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : 0;
+    };
+    scrubWrap.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      draggingRange = true;
+      selA = selB = fracFromPointer(event);
+      scrubWrap.setPointerCapture?.(event.pointerId);
+      syncRangeUi();
+    });
+    scrubWrap.addEventListener('pointermove', (event) => {
+      if (!draggingRange) return;
+      selB = fracFromPointer(event);
+      syncRangeUi();
+    });
+    scrubWrap.addEventListener('pointerup', (event) => {
+      if (!draggingRange) return;
+      draggingRange = false;
+      selB = fracFromPointer(event);
+      const sel = getSelection();
+      if (!sel) clearSelection();
+      else {
+        const dur = getDuration();
+        if (dur) video.currentTime = sel[0] * dur;
+        syncRangeUi();
+      }
+    });
+
+    rangePlayBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const sel = getSelection();
+      const dur = getDuration();
+      if (!sel || !dur) return;
+      playingRange = true;
+      video.currentTime = sel[0] * dur;
+      if (compareVideo) compareVideo.currentTime = video.currentTime;
+      pauseOthers(video);
+      void video.play().catch(() => {});
+    });
+    rangeAnswerBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const sel = getSelection();
+      if (!sel || !onAnswerRange) return;
+      const dur = getDuration();
+      onAnswerRange({
+        kind: 'video',
+        path: filePath,
+        name,
+        start: dur ? sel[0] * dur : 0,
+        end: dur ? sel[1] * dur : 0,
+        duration: dur,
+        startPct: sel[0],
+        endPct: sel[1],
+      });
+    });
+    rangeClearBtn.addEventListener('click', (event) => { event.stopPropagation(); clearSelection(); });
+
+    // Optional clickable word-level transcript strip (Slice 2)
+    let transcriptWrap = null;
+    const wordButtons = [];
+    const words = Array.isArray(reply.transcript?.words) ? reply.transcript.words : [];
+    if (words.length) {
+      transcriptWrap = el('div', 'media-video-transcript');
+      transcriptWrap.setAttribute('aria-label', `Word transcript for ${name}`);
+      for (const item of words.slice(0, 400)) {
+        const btn = el('button', 'media-transcript-word', item.word);
+        btn.type = 'button';
+        btn.dataset.start = String(item.start);
+        btn.dataset.end = String(item.end);
+        btn.title = `${formatTimePrecise(item.start)} — click to seek`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          video.currentTime = Number(item.start) || 0;
+          if (compareVideo) compareVideo.currentTime = video.currentTime;
+        });
+        wordButtons.push({ btn, start: Number(item.start) || 0, end: Number(item.end) || 0 });
+        transcriptWrap.append(btn, document.createTextNode(' '));
+      }
+    }
+
     card._videoEl = video;
-    card.replaceChildren(head, stage, controls);
+    const children = [head, stage, controls, rangeBar];
+    if (transcriptWrap) children.push(transcriptWrap);
+    card.replaceChildren(...children);
+    syncCompareBtnVisibility();
+
     const { togglePlay } = wireMediaTransport(video, {
       playBtn, seek, timeEl, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn, volumeWired: true,
-      onPlayChange: (playing) => card.classList.toggle('is-playing', playing),
+      onPlayChange: (playing) => {
+        card.classList.toggle('is-playing', playing);
+        if (compareVideo) {
+          if (playing) { compareVideo.currentTime = video.currentTime || 0; void compareVideo.play().catch(() => {}); }
+          else compareVideo.pause();
+        }
+      },
+      onTimeSync: (cur, dur) => {
+        timeEl.textContent = dur ? `${formatTimePrecise(cur)} / ${formatTimePrecise(dur)}` : formatTimePrecise(cur);
+        if (compareVideo && Math.abs((compareVideo.currentTime || 0) - cur) > 0.18) compareVideo.currentTime = cur;
+        const sel = getSelection();
+        if (playingRange && sel && dur && cur >= sel[1] * dur) {
+          if (video.loop) video.currentTime = sel[0] * dur;
+          else { video.pause(); video.currentTime = sel[0] * dur; playingRange = false; }
+        }
+        if (wordButtons.length) {
+          for (const w of wordButtons) {
+            const active = cur >= w.start && cur <= Math.max(w.end, w.start + 0.15);
+            w.btn.classList.toggle('is-active', active);
+          }
+        }
+      },
     });
     stage.addEventListener('click', (event) => { event.stopPropagation(); togglePlay(); });
     video.addEventListener('loadedmetadata', () => {
       const parts = [];
       if (video.videoWidth && video.videoHeight) parts.push(`${video.videoWidth}×${video.videoHeight}`);
+      if (fps) parts.push(`${Number(fps.toFixed(2))}fps`);
+      if (reply.proxy) parts.push('Proxy');
       if (reply.size) parts.push(formatBytes(reply.size));
       meta.textContent = parts.join(' · ');
+      syncCompareBtnVisibility();
     });
     video.addEventListener('error', () => {
       card.classList.add('is-error');
-      // WebM, MKV and most non-H.264 clips need ffmpeg to be converted for the editor's player.
       timeEl.textContent = reply.needsFfmpeg ? 'Needs ffmpeg' : 'Unavailable';
       if (reply.needsFfmpeg) timeEl.title = 'Install ffmpeg so Clanker can convert this video into a format VS Code can play.';
     });
+  }
+
+  function renderOtio(card, reply, { openFile, onImportOtio }) {
+    const summary = reply.otio;
+    if (!summary || !summary.ok) return false;
+    const name = summary.name || card.dataset.label || reply.name || 'Timeline.otio';
+    const filePath = reply.path || card.dataset.path;
+
+    const head = el('div', 'chat-media-head');
+    const badge = el('span', 'cad-format-badge otio-badge', 'OTIO');
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const metaParts = [
+      `${summary.videoTracks}V · ${summary.audioTracks}A`,
+      `${summary.clipCount} ${summary.clipCount === 1 ? 'clip' : 'clips'}`,
+      summary.durationSec ? formatTimePrecise(summary.durationSec) : '',
+      summary.fps ? `${summary.fps}fps` : '',
+    ].filter(Boolean);
+    const meta = el('span', 'chat-media-meta', metaParts.join(' · '));
+    const actions = el('div', 'media-actions');
+    if (onImportOtio) {
+      const remotionBtn = el('button', 'media-pill', 'Remotion');
+      remotionBtn.type = 'button';
+      remotionBtn.title = 'Insert Remotion OTIO import command into composer';
+      remotionBtn.addEventListener('click', (e) => { e.stopPropagation(); onImportOtio({ path: filePath, name }); });
+      actions.append(remotionBtn);
+    }
+    const openNleBtn = el('button', 'media-pill', 'Open NLE');
+    openNleBtn.type = 'button';
+    openNleBtn.title = 'Open timeline file in default app / editor';
+    openNleBtn.addEventListener('click', (e) => { e.stopPropagation(); openFile(filePath); });
+    actions.append(openNleBtn);
+    head.append(badge, title, meta, actions);
+
+    const tracksWrap = el('div', 'otio-tracks');
+    const totalDur = Math.max(0.1, summary.durationSec || 1);
+    for (const track of (summary.tracks || []).slice(0, 6)) {
+      const row = el('div', 'otio-track-row');
+      const label = el('span', 'otio-track-label', track.name);
+      const bar = el('div', 'otio-track-bar');
+      const trackClips = (summary.clips || []).filter((c) => c.track === track.name).slice(0, 24);
+      for (const clip of trackClips) {
+        const seg = el('span', `otio-clip-seg${/audio/i.test(track.kind) ? ' is-audio' : ''}${clip.missing ? ' is-missing' : ''}`);
+        seg.style.left = `${Math.min(99, (clip.startSec / totalDur) * 100).toFixed(2)}%`;
+        seg.style.width = `${Math.max(1.5, Math.min(100, (clip.durationSec / totalDur) * 100)).toFixed(2)}%`;
+        seg.title = `${clip.name} (${formatTimePrecise(clip.durationSec)})${clip.missing ? ' — missing media' : ''}`;
+        bar.append(seg);
+      }
+      row.append(label, bar);
+      tracksWrap.append(row);
+    }
+
+    const warnings = [];
+    if (summary.missingMedia?.length) {
+      warnings.push(`${summary.missingMedia.length} missing media ref${summary.missingMedia.length === 1 ? '' : 's'}`);
+    }
+    if (summary.bakedEffects?.length) {
+      warnings.push(`${summary.bakedEffects.length} prerendered/baked layer${summary.bakedEffects.length === 1 ? '' : 's'}`);
+    }
+    const nodes = [head, tracksWrap];
+    if (warnings.length) {
+      const warnEl = el('div', 'otio-warnings', warnings.join(' · '));
+      nodes.push(warnEl);
+    }
+    card.replaceChildren(...nodes);
+    return true;
   }
 
   function renderDocument(card, reply, { openFile, onDownload, onExpand, onMarkupPdf }) {
@@ -1145,6 +1494,7 @@
     const kind = reply.kind || card.dataset.mediaKind || kindForExt(card.dataset.ext);
     if (kind === 'audio' && reply.uri) renderAudio(card, reply, hooks);
     else if (kind === 'video' && reply.uri) renderVideo(card, reply, hooks);
+    else if (kind === 'otio' && reply.otio) { if (renderOtio(card, reply, hooks) === false) return false; }
     else if ((kind === 'pdf' || kind === 'office') && reply.uri) renderDocument(card, reply, hooks);
     else if (kind === 'cad' && reply.uri) { if (renderCad(card, reply, hooks) === false) return false; }
     else if (kind === 'table') { if (renderTable(card, reply, hooks) === false) return false; }

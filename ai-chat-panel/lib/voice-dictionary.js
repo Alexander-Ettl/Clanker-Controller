@@ -545,7 +545,25 @@ function usage(paths) {
   return { total: terms.length, enabled: terms.filter((entry) => entry.enabled).length, scanned: terms.filter(isScan).length, shared: terms.filter((entry) => !entry.projectId).length, byProject, limits: { entries: LIMITS.entries } };
 }
 
+/** Merges live entity names (model labels, @person handles, worktree branches) into Whisper conditioning terms without persisting them. */
+function seedEntityTerms(terms = [], { models = [], contacts = [], worktrees = [], limit = 16 } = {}) {
+  const seen = new Set((terms || []).map((t) => key(t)));
+  const extras = [];
+  const push = (raw) => {
+    const val = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!val || val.length < 2 || val.length > MAX_TERM_LENGTH) return;
+    const k = key(val);
+    if (seen.has(k) || extras.length >= limit) return;
+    seen.add(k);
+    extras.push(val);
+  };
+  for (const c of contacts || []) { push(c?.name); push(c?.handle); }
+  for (const m of models || []) { if (m?.id && m.id !== 'auto') push(m.label || m.model); }
+  for (const w of worktrees || []) push(w?.branch);
+  return [...(terms || []), ...extras];
+}
+
 module.exports = {
   LIMITS, SOURCES, MAX_TERM_LENGTH, AUTO_SCAN_INTERVAL_MS, listTerms, listEnabledTerms, addTerm: serialized(addTerm), recordCorrection: serialized(recordCorrection), updateTerm: serialized(updateTerm), removeTerm: serialized(removeTerm), moveTerm: serialized(moveTerm), removeScanned: serialized(removeScanned), applyScan: serialized(applyScan),
-  projectsNeedingScan, readOpenWhisprTerms, vocabulary, learnedAliases, promptTerms, whisperPrompt, mentionedTerms, recordUse: serialized(recordUse), suggestions, acceptSuggestion: serialized(acceptSuggestion), dismissSuggestion: serialized(dismissSuggestion), score, usage,
+  projectsNeedingScan, readOpenWhisprTerms, vocabulary, learnedAliases, promptTerms, whisperPrompt, seedEntityTerms, mentionedTerms, recordUse: serialized(recordUse), suggestions, acceptSuggestion: serialized(acceptSuggestion), dismissSuggestion: serialized(dismissSuggestion), score, usage,
 };

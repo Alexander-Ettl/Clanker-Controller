@@ -50,6 +50,28 @@ try {
       checked++;
     }
   }
+
+  // Regression: an active floating live CAD card or image-gen grid pinned below the reply must not split streamed deltas into separate bubbles.
+  const prose = CORPORA.prose;
+  await send({ type: 'chatLoaded', chat: { id: 'full-floating-tail', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', agent: 'gemini', text: prose }] }, running: null });
+  await frame();
+  const expectedProse = strip((await bodies()).join('|'));
+  await send({ type: 'chatLoaded', chat: { id: 'stream-live-cad', messages: [{ role: 'user', text: 'q' }] }, running: { agentId: 'gemini', modelLabel: 'Gemini', startedAt: 1 } });
+  await frame();
+  await send({ type: 'liveCadProgress', chatId: 'stream-live-cad', active: true, engine: 'cad', stepLabel: 'Building CAD model…' });
+  await frame();
+  for (let i = 0; i < prose.length; i += 7) {
+    await send({ type: 'delta', model: 'gemini', text: prose.slice(i, i + 7) });
+    if (i % 14 === 0) await frame();
+  }
+  await frame();
+  await send({ type: 'turn_complete', agent: 'gemini' });
+  await frame();
+  const cadBodies = await bodies();
+  assert.equal(cadBodies.length, 1, 'live CAD card must not split streamed deltas into multiple assistant bubbles');
+  assert.equal(strip(cadBodies[0]), expectedProse, 'streamed reply with active live CAD card matches full render');
+  checked++;
+
   assert.deepEqual(problems, [], 'no page errors');
   console.log(`Incremental streaming: ${checked} streamed replies match their full render.`);
 } finally { await browser.close(); }

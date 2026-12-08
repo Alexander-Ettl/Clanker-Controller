@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { GeminiApiKeys, covers, periodStart, periodEnd, UNPRICED_TURN_USD } = require('../lib/gemini-api-keys');
+const { GeminiApiKeys, covers, periodStart, periodEnd, describeBillingTransition, UNPRICED_TURN_USD } = require('../lib/gemini-api-keys');
 
 const KEYS = ['AIzaSyA' + 'a'.repeat(32), 'AIzaSyB' + 'b'.repeat(32), 'AIzaSyC' + 'c'.repeat(32), 'AIzaSyD' + 'd'.repeat(32)];
 const MONDAY = new Date(2026, 11, 7, 10, 0).getTime(); // Mon 2026-12-07 local
@@ -75,25 +75,24 @@ test('four keys at $8 each: in api-first mode a Neon turn runs on the key with t
   assert.match(switched.fallbackNotice, /Switched to Antigravity subscription/);
 });
 
-test('priority modes: auto saves API budget while subscription >= 15%, subscription-first spills at 0%, api-first drains API first', async () => {
+test('priority modes: auto & subscription-first drain subscription to 0% before spilling to API; api-first drains API first', async () => {
   const f = fixture();
   const pool = await four(f);
   assert.equal(pool.priority, 'auto', 'auto (save API budget) is the default');
   assert.equal(pool.autoSwitch, true, 'automatic switching is the default');
 
-  // Auto mode: healthy subscription (>= 15%) stays on subscription; low (< 15%) or 0% spills to API key.
+  // Auto mode: stays on Antigravity subscription all the way down to 1% so 5h quota is never stranded; spills at 0%.
   assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 60 } } }).use, false);
   assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 15 } } }).use, false);
-  const lowSpill = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 10 } } });
-  assert.equal(lowSpill.use, true);
-  assert.match(lowSpill.switchNotice, /subscription quota low \(10%\)/);
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 10 } } }).use, false);
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 1 } } }).use, false);
   const zeroSpill = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } });
   assert.equal(zeroSpill.use, true);
   assert.match(zeroSpill.switchNotice, /subscription quota reached/);
 
-  // Subscription-first mode: stays on subscription even at 10%, only spills at 0%.
+  // Subscription-first mode: stays on subscription even at 1%, only spills at 0%.
   assert.equal((await pool.act({ op: 'priority', priority: 'subscription-first' })).ok, true);
-  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 10 } } }).use, false);
+  assert.equal(pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 1 } } }).use, false);
   const subZero = pool.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } });
   assert.equal(subZero.use, true);
   assert.match(subZero.switchNotice, /subscription quota reached/);
@@ -177,4 +176,84 @@ test('caps, labels and removal; state survives a restart and a lost keychain ent
   assert.equal(await lost.remove(first.id), true);
   assert.equal(lost.snapshot().keys.length, 2);
   assert.ok(![...f.secrets.keys()].includes(`geminiApiKey.${first.id}`));
+});
+
+test('describeBillingTransition emits once per actual route change and stays quiet when route is unchanged', () => {
+  const sub = { mode: 'subscription' };
+  const apiA = { mode: 'api', keyId: 'k1', hint: 'nTBQ', label: 'Primary' };
+  const apiB = { mode: 'api', keyId: 'k2', hint: '9xYz', label: 'Backup' };
+
+  assert.equal(describeBillingTransition(null, sub), null, 'normal start on CLI emits no divider');
+  assert.equal(describeBillingTransition(sub, sub), null, 'staying on CLI emits no divider');
+
+  const toApi = describeBillingTransition(sub, apiA, { reason: 'Quota reached' });
+  assert.deepEqual(toApi, {
+    from: { mode: 'subscription', label: 'Antigravity CLI' },
+    to: { mode: 'api', label: 'Gemini API', hint: 'nTBQ' },
+    reason: 'Quota reached',
+  });
+
+  assert.equal(describeBillingTransition(apiA, apiA, { reason: 'Quota reached' }), null, 'subsequent prompt on same API key emits no divider');
+
+  const keySwap = describeBillingTransition(apiA, apiB, { reason: 'Key cap reached' });
+  assert.equal(keySwap.from.hint, 'nTBQ');
+  assert.equal(keySwap.to.hint, '9xYz');
+  assert.equal(keySwap.reason, 'Key cap reached');
+
+  const backToCli = describeBillingTransition(apiB, sub, { reason: 'Usage reset' });
+  assert.deepEqual(backToCli, {
+    from: { mode: 'api', label: 'Gemini API', hint: '9xYz' },
+    to: { mode: 'subscription', label: 'Antigravity CLI' },
+    reason: 'Usage reset',
+  });
+});
+
+test('refresh() reconciles live in-flight spend, clears expired cooldowns, merges store updates, and stamps checkedAt', async () => {
+  const f = fixture();
+  let changeCount = 0;
+  const pool = new GeminiApiKeys({
+    store: { get: () => f.saved(), set: (v) => { /* replaced below */ void v; } },
+    secrets: { get: async (k) => f.secrets.get(k), store: async (k, v) => { f.secrets.set(k, v); }, delete: async (k) => { f.secrets.delete(k); } },
+    now: () => f.clock.t,
+    onChange: () => { changeCount += 1; },
+  });
+  let backing;
+  pool.store = { get: () => backing, set: (v) => { backing = JSON.parse(JSON.stringify(v)); } };
+  await pool.add('Primary', KEYS[0]);
+  await pool.add('Backup', KEYS[1]);
+  const [first, second] = pool.snapshot().keys;
+
+  // Cooldown that expires before refresh should clear during refresh().
+  await pool.markExhausted(first.id, { cooldownMs: 60_000, reason: '429' });
+  assert.equal(pool.snapshot().keys[0].state, 'capped');
+
+  // Another window recorded $1.25 on Backup in shared storage.
+  backing.ledger[second.id] = { since: pool.since(), usd: 1.25, turns: 1, estimated: 0 };
+
+  // Advance clock past cooldown expiry and simulate a live in-flight turn discovered on refresh.
+  f.clock.t += 120_000;
+  let pricesRefreshed = false;
+  pool.reserve(first.id, 'live-turn-1', 0);
+  const beforeChanges = changeCount;
+  const res = await pool.act(
+    { op: 'refresh' },
+    {
+      refreshPrices: async () => { pricesRefreshed = true; },
+      syncActive: () => { pool.updateInflight('live-turn-1', 2.4); },
+    },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(pricesRefreshed, true);
+  assert.equal(res.checkedAt, f.clock.t);
+  assert.ok(changeCount > beforeChanges, 'refresh notifies listeners');
+
+  const snap = pool.snapshot();
+  assert.equal(snap.checkedAt, f.clock.t);
+  assert.equal(snap.keys[0].state, 'ok', 'expired cooldown cleared on refresh');
+  assert.equal(snap.keys[0].spentUsd, 2.4, 'live in-flight spend included in snapshot');
+  assert.equal(snap.keys[0].inflightUsd, 2.4);
+  assert.equal(snap.keys[0].remainingUsd, 5.6);
+  assert.equal(snap.keys[1].spentUsd, 1.25, 'merged higher spend from shared store');
+  assert.equal(snap.spentUsd, 3.65);
+  assert.equal(snap.inflightUsd, 2.4);
 });

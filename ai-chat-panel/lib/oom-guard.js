@@ -240,8 +240,8 @@ class OomGuard {
     this.scopeSupported = false;
     this.scopeProbed = false;
     this.scopeSeq = 0;
-    this.lastTrimAt = 0;
-    this.lastEmergencyAt = 0;
+    this.lastTrimAt = -Infinity;
+    this.lastEmergencyAt = -Infinity;
   }
 
   get supported() { return this.platform === 'linux'; }
@@ -369,18 +369,24 @@ class OomGuard {
       const stats = this.memory();
       const limit = this.ramLimitPercent();
       const now = this.now();
-      if (stats.usedPct >= limit - 10 && now - this.lastTrimAt >= 10000) {
+      const critical = stats.usedPct >= limit - 5;
+      const trimCooldownMs = critical ? 10000 : 60000;
+      let trimmedNow = false;
+      if (stats.usedPct >= limit - 10 && now - this.lastTrimAt >= trimCooldownMs) {
         this.lastTrimAt = now;
+        trimmedNow = true;
         const released = this.releaseIdle() || 0;
-        this.trimMemory();
-        if (released > 0 || stats.usedPct >= limit - 5) {
+        this.trimMemory({ critical });
+        if (released > 0 || critical) {
           this.log(`memory guard: RAM at ${stats.usedPct.toFixed(1)}% (limit ${limit}%, ${Math.round(stats.availableMb)} MB free); closed ${released} idle CLI(s) and trimmed caches`);
         }
       }
       if (stats.usedPct >= limit && now - this.lastEmergencyAt >= 5000) {
         // Re-check immediately after releasing idle CLIs and trimming caches.
-        this.releaseIdle();
-        this.trimMemory();
+        if (!trimmedNow) {
+          this.releaseIdle();
+          this.trimMemory({ critical: true });
+        }
         const after = this.memory();
         if (after.usedPct >= limit) {
           const stopped = this.stopLargestRunaway(after, limit);

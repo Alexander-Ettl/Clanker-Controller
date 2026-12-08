@@ -8,7 +8,7 @@
     return node;
   }
 
-  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast }) => {
+  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick }) => {
     const scrollHost = input.closest('.composer-input-scroll');
     const mirror = element('div', 'typing-mirror');
     mirror.setAttribute('aria-hidden', 'true');
@@ -25,8 +25,8 @@
     menu.setAttribute('aria-label', 'Text corrections');
     document.body.append(menu);
     let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
-    let skip = new Set(), held = false, dismissed = false, visible = false, owner, lastWidth = -1;
-    const toasted = new Set();
+    let skip = new Set(), held = false, dismissed = false, visible = false, owner, lastWidth = -1, measureCtx = null;
+    const loggedErrors = new Set();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
 
     function syncScroll() {
@@ -63,8 +63,18 @@
       }
       return null;
     }
+    let caretFrame = 0;
+    function scheduleEnsureCaretVisible() {
+      if (!scrollHost || caretFrame) return;
+      caretFrame = requestAnimationFrame(() => {
+        caretFrame = 0;
+        ensureCaretVisible();
+      });
+    }
     function ensureCaretVisible() {
       if (!scrollHost || document.activeElement !== input) return;
+      const inlineH = parseFloat(input.style.height);
+      if (!inlineH || inlineH <= 96) return; // single/short input never overflows the 140px scroll host
       if (scrollHost.scrollHeight <= scrollHost.clientHeight + 1) return;
       const rect = caretRectInInk(input.selectionEnd);
       if (!rect || rect.height <= 0) return;
@@ -84,40 +94,66 @@
     const canAccept = () => visible && hasCompletion();
     function paint() {
       const value = input.value;
-      const draw = draft === value ? issues() : [];
-      let at = 0;
-      const nodes = [];
-      for (const issue of draw) {
-        if (issue.start < at || issue.end > value.length) continue;
-        nodes.push(document.createTextNode(value.slice(at, issue.start)));
-        const mark = element('span', issue.word ? 'typing-spell' : 'typing-grammar', value.slice(issue.start, issue.end));
-        mark.issue = issue;
-        nodes.push(mark);
-        at = issue.end;
-      }
-      nodes.push(document.createTextNode(value.slice(at)));
+      const decorations = typeof getDecorations === 'function' ? (getDecorations(value) || []) : [];
+      const rawDraw = draft === value ? issues() : [];
+      // Mention pills win over spell/grammar underlines so @model, @file, #123 and $skill never squiggle as typos.
+      const draw = decorations.length
+        ? rawDraw.filter((issue) => !decorations.some((dec) => !(issue.end <= dec.start || issue.start >= dec.end)))
+        : rawDraw;
       const active = hasCompletion();
       let ghostFits = false;
-      if (active && ['ghost', 'both'].includes(prefs.prediction)) {
-        const ghost = options[0].slice(target.prefix.length);
-        const line = value.slice(value.lastIndexOf('\n') + 1);
-        // Keep the ghost on the same row so it cannot change the textarea's wrapping or scroll height.
-        const ctx = document.createElement('canvas').getContext('2d');
-        if (ctx) {
-          ctx.font = getComputedStyle(input).font;
-          const typedWidth = ctx.measureText(line).width;
-          ctx.font = `italic ${ctx.font}`;
-          if (typedWidth + ctx.measureText(ghost).width < input.clientWidth - 14) {
-            nodes.push(element('span', 'typing-ghost', ghost));
-            ghostFits = true;
+      if (!draw.length && !decorations.length && !active) {
+        const text = !value || value.endsWith('\n') ? `${value}\u200b` : value;
+        if (ink.childNodes.length === 1 && ink.firstChild.nodeType === 3) {
+          if (ink.firstChild.nodeValue !== text) ink.firstChild.nodeValue = text;
+        } else {
+          ink.replaceChildren(document.createTextNode(text));
+        }
+      } else {
+        const segments = [
+          ...decorations.map((dec) => ({ start: dec.start, end: dec.end, type: 'mention', dec })),
+          ...draw.map((issue) => ({ start: issue.start, end: issue.end, type: 'issue', issue })),
+        ].sort((a, b) => a.start - b.start);
+        let at = 0;
+        const nodes = [];
+        for (const seg of segments) {
+          if (seg.start < at || seg.end > value.length || seg.end <= seg.start) continue;
+          if (seg.start > at) nodes.push(document.createTextNode(value.slice(at, seg.start)));
+          if (seg.type === 'mention') {
+            const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end));
+            mark.dataset.kind = seg.dec.kind || 'file';
+            mark.mentionSpan = seg.dec;
+            nodes.push(mark);
+          } else {
+            const mark = element('span', seg.issue.word ? 'typing-spell' : 'typing-grammar', value.slice(seg.start, seg.end));
+            mark.issue = seg.issue;
+            nodes.push(mark);
+          }
+          at = seg.end;
+        }
+        if (at < value.length) nodes.push(document.createTextNode(value.slice(at)));
+        if (active && ['ghost', 'both'].includes(prefs.prediction)) {
+          const ghost = options[0].slice(target.prefix.length);
+          const line = value.slice(value.lastIndexOf('\n') + 1);
+          // Keep the ghost on the same row so it cannot change the textarea's wrapping or scroll height.
+          measureCtx ||= document.createElement('canvas').getContext('2d');
+          if (measureCtx) {
+            measureCtx.font = getComputedStyle(input).font;
+            const typedWidth = measureCtx.measureText(line).width;
+            measureCtx.font = `italic ${measureCtx.font}`;
+            if (typedWidth + measureCtx.measureText(ghost).width < input.clientWidth - 14) {
+              nodes.push(element('span', 'typing-ghost', ghost));
+              ghostFits = true;
+            }
           }
         }
+        if (!nodes.length || value.endsWith('\n')) nodes.push(document.createTextNode('\u200b'));
+        ink.replaceChildren(...nodes);
       }
-      if (!nodes.length || value.endsWith('\n')) nodes.push(document.createTextNode('\u200b'));
-      ink.replaceChildren(...nodes);
-      pills.hidden = !active || !['pills', 'both'].includes(prefs.prediction);
-      visible = ghostFits || !pills.hidden;
-      if (!pills.hidden) {
+      const hidePills = !active || !['pills', 'both'].includes(prefs.prediction);
+      if (pills.hidden !== hidePills) pills.hidden = hidePills;
+      visible = ghostFits || !hidePills;
+      if (!hidePills) {
         const strip = options.map((word, index) => {
           const button = element('button', 'typing-pill', word);
           button.onmousedown = event => event.preventDefault();
@@ -126,7 +162,9 @@
           return button;
         });
         pills.replaceChildren(...strip);
-      } else pills.replaceChildren();
+      } else if (pills.childNodes.length) {
+        pills.replaceChildren();
+      }
       syncScroll();
     }
     function close(refocus = false) {
@@ -196,6 +234,15 @@
       return [...ink.querySelectorAll('span')].find(mark => mark.issue && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
+    function mentionAt(event) {
+      if (!onMentionHover && !onMentionClick) return null;
+      if (scrollHost) {
+        const view = scrollHost.getBoundingClientRect();
+        if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
+      }
+      return [...ink.querySelectorAll('span.typing-mention')].find(mark => mark.mentionSpan && [...mark.getClientRects()]
+        .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
+    }
     function refresh({ keepIgnore = false } = {}) {
       clearTimeout(timer);
       post({ type: 'typingCancel' });
@@ -213,14 +260,14 @@
       }
     }
     input.spellcheck = false;
-    input.addEventListener('input', () => { refresh(); ensureCaretVisible(); });
+    input.addEventListener('input', () => { refresh(); scheduleEnsureCaretVisible(); });
     input.addEventListener('compositionstart', () => { composing = true; refresh(); });
-    input.addEventListener('compositionend', () => { composing = false; refresh(); ensureCaretVisible(); });
+    input.addEventListener('compositionend', () => { composing = false; refresh(); scheduleEnsureCaretVisible(); });
     input.addEventListener('focus', () => { held = false; paint(); });
     input.addEventListener('blur', () => { held = true; paint(); });
     if (!scrollHost) input.addEventListener('scroll', syncScroll);
-    input.addEventListener('select', () => { paint(); ensureCaretVisible(); });
-    input.addEventListener('keyup', () => { paint(); ensureCaretVisible(); });
+    input.addEventListener('select', () => { if (options.length || visible) paint(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('keyup', () => { if (options.length || visible) paint(); scheduleEnsureCaretVisible(); });
     input.addEventListener('contextmenu', event => {
       const mark = markAt(event);
       if (mark) {
@@ -228,11 +275,32 @@
         open(mark.issue, mark.getBoundingClientRect());
       }
     });
+    let lastHoveredMention = null;
+    if (onMentionHover) {
+      input.addEventListener('mousemove', event => {
+        const mark = mentionAt(event);
+        const span = mark?.mentionSpan || null;
+        if (span === lastHoveredMention) return;
+        lastHoveredMention = span;
+        onMentionHover(span, mark ? mark.getBoundingClientRect() : null);
+      });
+      input.addEventListener('mouseleave', () => {
+        if (!lastHoveredMention) return;
+        lastHoveredMention = null;
+        onMentionHover(null, null);
+      });
+    }
     input.addEventListener('click', event => {
       if (input.selectionStart !== input.selectionEnd) return;
       const mark = markAt(event);
       if (mark) open(mark.issue, mark.getBoundingClientRect());
-      else if (selected) close();
+      else {
+        if (selected) close();
+        if (onMentionClick && (event.ctrlKey || event.metaKey || event.altKey)) {
+          const hit = mentionAt(event);
+          if (hit?.mentionSpan) onMentionClick(hit.mentionSpan, hit.getBoundingClientRect());
+        }
+      }
     });
     input.addEventListener('keydown', event => {
       if (event.defaultPrevented || event.isComposing || composing || menusOpen()) return;
@@ -270,12 +338,15 @@
     return {
       prefs(next) {
         const changed = JSON.stringify(prefs) !== JSON.stringify(next);
-        if (next?.spelling && !prefs.spelling) toasted.delete('spelling');
-        if (next?.grammar && !prefs.grammar) toasted.delete('grammar');
+        if (next?.spelling && !prefs.spelling) loggedErrors.delete('spelling');
+        if (next?.grammar && !prefs.grammar) loggedErrors.delete('grammar');
         prefs = next;
         if (changed) refresh();
       },
       reset: refresh,
+      updateDecorations() {
+        paint();
+      },
       sync() {
         if (draft !== input.value) refresh();
       },
@@ -287,8 +358,8 @@
         if (message.completions) { options = message.completions; target = message.target; }
         for (const [key, field] of [['spelling', 'spellingError'], ['grammar', 'grammarError']]) {
           if (!(field in message)) continue;
-          if (!message[field]) toasted.delete(key);
-          else if (!toasted.has(key)) { toasted.add(key); toast(message[field]); }
+          if (!message[field]) loggedErrors.delete(key);
+          else if (!loggedErrors.has(key)) { loggedErrors.add(key); console.debug(`[typing-assist] ${message[field]}`); }
         }
         paint();
       },

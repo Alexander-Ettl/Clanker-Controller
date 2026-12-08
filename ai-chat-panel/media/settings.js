@@ -514,11 +514,48 @@
             </div>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">3D viewer height axis</span><span class="cs-desc">Which axis points up by default in 3D CAD previews (Z for mechanical CAD, Y for OBJ/SolidWorks/glTF). Can also be changed per model in the 3D viewer.</span></div>
+            <div class="cs-info"><span class="cs-title">3D viewer height axis</span><span class="cs-desc">Fallback vertical axis when no per-program orientation or geometry cue applies (Z for mechanical CAD, Y for SolidWorks/OBJ).</span></div>
             <div class="cad-axis-picker pill-track" role="radiogroup" aria-label="3D viewer height axis">
               <button class="cad-up-pill" data-axis="x" type="button" role="radio" aria-checked="false" title="X axis points up">X</button>
-              <button class="cad-up-pill" data-axis="y" type="button" role="radio" aria-checked="false" title="Y axis points up (OBJ, SolidWorks, Blender)">Y</button>
-              <button class="cad-up-pill active" data-axis="z" type="button" role="radio" aria-checked="true" title="Z axis points up (STEP, Fusion, FreeCAD)">Z</button>
+              <button class="cad-up-pill" data-axis="y" type="button" role="radio" aria-checked="false" title="Y axis points up (OBJ, SolidWorks, Maya)">Y</button>
+              <button class="cad-up-pill active" data-axis="z" type="button" role="radio" aria-checked="true" title="Z axis points up (STEP, Blender, SolidCraft, Fusion, FreeCAD)">Z</button>
+            </div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Auto-orient 3D previews</span><span class="cs-desc">Detect the vertical axis and hero angle from geometry whenever a file’s program has no saved orientation.</span></div>
+            <button class="cs-switch" id="cadAutoOrientSwitch" type="button" role="switch" aria-checked="true" aria-label="Auto-orient 3D previews"></button>
+          </div>
+          <div class="cs-row cs-cad-progs-row">
+            <div class="cs-info"><span class="cs-title">Per-program 3D orientations</span><span class="cs-desc">Saved height axis and camera angles recalled automatically for each CAD/3D program (e.g. Blender, SolidCraft, Stepcraft, SolidWorks).</span></div>
+            <div class="cad-prog-list" data-role="cadProgramOrientations"></div>
+            <div class="cad-prog-add">
+              <select class="cs-select cad-prog-select" id="cadProgAddSelect" aria-label="Add program orientation">
+                <option value="">Add program…</option>
+                <option value="blender">Blender</option>
+                <option value="solidcraft">SolidCraft</option>
+                <option value="stepcraft">Stepcraft</option>
+                <option value="bambu-studio">Bambu Studio</option>
+                <option value="prusaslicer">PrusaSlicer</option>
+                <option value="orcaslicer">OrcaSlicer</option>
+                <option value="solidworks">SolidWorks</option>
+                <option value="fusion">Fusion 360</option>
+                <option value="freecad">FreeCAD</option>
+                <option value="onshape">Onshape</option>
+                <option value="rhino">Rhino</option>
+                <option value="openscad">OpenSCAD</option>
+                <option value="maya">Maya</option>
+                <option value="cinema4d">Cinema 4D</option>
+                <option value="inventor">Inventor</option>
+                <option value="creo">PTC Creo</option>
+                <option value="catia">CATIA</option>
+                <option value="siemens-nx">Siemens NX</option>
+              </select>
+              <div class="pill-track cad-prog-add-axes" role="group" aria-label="Axis for added program">
+                <button class="cad-prog-add-axis" data-axis="x" type="button">X</button>
+                <button class="cad-prog-add-axis" data-axis="y" type="button">Y</button>
+                <button class="cad-prog-add-axis active" data-axis="z" type="button">Z</button>
+              </div>
+              <button class="cs-btn cad-prog-add-btn" id="cadProgAddBtn" type="button">Save</button>
             </div>
           </div>
         </section>
@@ -1234,6 +1271,7 @@
       <div class="cs-skill-nav" role="group" aria-label="Skills Browser view">
         <button class="cs-skill-chip" type="button" data-role="skillsInstalledTab" aria-pressed="true">Installed</button>
         <button class="cs-skill-chip" type="button" data-role="skillsDiscoverTab" aria-pressed="false">Discover</button>
+        <button class="cs-skill-chip" type="button" data-role="skillsVideoTab" aria-pressed="false">Video Harness</button>
         <button class="cs-btn is-small" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
       </div>
       <section class="cs-skill-import" aria-labelledby="skill-import-title">
@@ -1275,6 +1313,9 @@
         <p class="cs-note" role="status" data-role="skillDiscoverStatus"></p>
         <div class="cs-skill-list" data-role="skillDiscoverResults"></div>
         <button class="cs-btn" type="button" data-role="skillDiscoverMore" hidden>Show more</button>
+      </section>
+      <section class="cs-video-harness" aria-label="Video & Content Harness" data-role="skillsVideoHarness" hidden>
+        <p class="cs-note">Loading video toolchain &amp; harness presets…</p>
       </section>
       <section class="cs-skills" data-role="skillsCard">
         <div class="cs-model-tools cs-skill-tools">
@@ -2020,6 +2061,87 @@
       }
     };
     showCadUpAxis(window.CAD_UP_AXIS);
+    const cadAutoOrientBtn = $('cadAutoOrientSwitch');
+    const showCadAutoOrient = (enabled) => {
+      if (cadAutoOrientBtn) cadAutoOrientBtn.setAttribute('aria-checked', String(enabled !== false));
+    };
+    showCadAutoOrient(window.CAD_AUTO_ORIENT);
+    const cadProgListEl = body.querySelector('[data-role="cadProgramOrientations"]');
+    const cadProgAddSelect = $('cadProgAddSelect');
+    const cadProgAddBtn = $('cadProgAddBtn');
+    const cadProgAddAxisBtns = body.querySelectorAll('.cad-prog-add-axis');
+    let cadProgAddAxis = 'z';
+    const renderCadProgramOrientations = (map) => {
+      if (!cadProgListEl) return;
+      const entries = Object.entries(map && typeof map === 'object' ? map : {})
+        .filter(([, v]) => v && (v.upAxis === 'x' || v.upAxis === 'y' || v.upAxis === 'z'))
+        .sort((a, b) => (a[1].label || a[0]).localeCompare(b[1].label || b[0]));
+      cadProgListEl.innerHTML = '';
+      if (!entries.length) {
+        const empty = document.createElement('span');
+        empty.className = 'cad-prog-empty';
+        empty.textContent = 'None saved yet — auto-orient handles models until you save one.';
+        cadProgListEl.append(empty);
+        return;
+      }
+      for (const [id, entry] of entries) {
+        const chip = document.createElement('div');
+        chip.className = 'cad-prog-chip';
+        chip.dataset.programId = id;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'cad-prog-name';
+        nameEl.textContent = entry.label || id;
+        const axes = document.createElement('span');
+        axes.className = 'cad-prog-axes';
+        for (const ax of ['x', 'y', 'z']) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `cad-prog-ax${entry.upAxis === ax ? ' active' : ''}`;
+          b.textContent = ax.toUpperCase();
+          b.title = `Set ${entry.label || id} height axis to ${ax.toUpperCase()}`;
+          b.addEventListener('click', () => {
+            const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}), [id]: { ...entry, upAxis: ax } };
+            window.CAD_PROGRAM_ORIENTATIONS = next;
+            window.cadViewer?.setProgramOrientations?.(next);
+            renderCadProgramOrientations(next);
+            vscode.postMessage({
+              type: 'setCadProgramOrientation',
+              programId: id,
+              label: entry.label || id,
+              upAxis: ax,
+              ...(Number.isFinite(entry.yaw) ? { yaw: entry.yaw } : {}),
+              ...(Number.isFinite(entry.pitch) ? { pitch: entry.pitch } : {}),
+            });
+          });
+          axes.append(b);
+        }
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'cad-prog-rm';
+        rm.textContent = '×';
+        rm.title = `Remove saved orientation for ${entry.label || id}`;
+        rm.setAttribute('aria-label', `Remove ${entry.label || id}`);
+        rm.addEventListener('click', () => {
+          const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}) };
+          delete next[id];
+          window.CAD_PROGRAM_ORIENTATIONS = next;
+          window.cadViewer?.setProgramOrientations?.(next);
+          renderCadProgramOrientations(next);
+          vscode.postMessage({ type: 'deleteCadProgramOrientation', programId: id });
+        });
+        chip.append(nameEl, axes);
+        if (Number.isFinite(entry.yaw) && Number.isFinite(entry.pitch)) {
+          const ang = document.createElement('span');
+          ang.className = 'cad-prog-angle';
+          ang.textContent = 'view';
+          ang.title = 'Includes saved camera angle';
+          chip.append(ang);
+        }
+        chip.append(rm);
+        cadProgListEl.append(chip);
+      }
+    };
+    renderCadProgramOrientations(window.CAD_PROGRAM_ORIENTATIONS);
     let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
     const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
     const permissionPills = body.querySelectorAll('.permission-pill');
@@ -2105,6 +2227,56 @@
         vscode.postMessage({ type: 'requestProjectIcons' }); // the project list the scan buttons are made from
       }
     }
+    // Floating hover/focus tooltip for narrow icon-rail tabs (lives on the modal sheet so rail scroll never clips it).
+    const tabsEl = body.querySelector('.cs-tabs');
+    const tabTip = document.createElement('div');
+    tabTip.className = 'cs-tab-tip';
+    tabTip.setAttribute('role', 'tooltip');
+    tabTip.hidden = true;
+    tabTip.innerHTML = '<span class="cs-tab-tip-name"></span><span class="cs-tab-tip-meta"></span>';
+    const tabTipName = tabTip.querySelector('.cs-tab-tip-name');
+    const tabTipMeta = tabTip.querySelector('.cs-tab-tip-meta');
+    const modalRoot = body.closest?.('.fs-modal') || document.body;
+    modalRoot.appendChild(tabTip);
+    let tipTab = null;
+    const isIconRail = (tab) => {
+      const copy = tab?.querySelector('.cs-tab-copy');
+      return Boolean(copy && getComputedStyle(copy).display === 'none');
+    };
+    function hideTabTip() {
+      if (tipTab && tipTab.dataset.savedTitle !== undefined) {
+        tipTab.title = tipTab.dataset.savedTitle;
+        delete tipTab.dataset.savedTitle;
+      }
+      tipTab = null;
+      tabTip.hidden = true;
+    }
+    function showTabTip(tab) {
+      if (!tab?.isConnected || !isIconRail(tab)) { hideTabTip(); return; }
+      if (tipTab && tipTab !== tab && tipTab.dataset.savedTitle !== undefined) {
+        tipTab.title = tipTab.dataset.savedTitle;
+        delete tipTab.dataset.savedTitle;
+      }
+      tipTab = tab;
+      if (tab.title) {
+        tab.dataset.savedTitle = tab.title;
+        tab.removeAttribute('title');
+      }
+      tabTipName.textContent = tab.querySelector('.cs-tab-name')?.textContent?.trim() || tab.getAttribute('aria-label') || '';
+      tabTipMeta.textContent = tab.querySelector('.cs-tab-meta')?.textContent?.trim() || '';
+      tabTip.hidden = false;
+      const rect = tab.getBoundingClientRect();
+      const tipH = tabTip.offsetHeight || 28;
+      const top = Math.max(tipH / 2 + 8, Math.min(window.innerHeight - tipH / 2 - 8, rect.top + rect.height / 2));
+      const left = Math.min(window.innerWidth - (tabTip.offsetWidth || 120) - 8, rect.right + 10);
+      tabTip.style.top = `${Math.round(top)}px`;
+      tabTip.style.left = `${Math.round(Math.max(8, left))}px`;
+    }
+    tabsEl?.addEventListener('scroll', hideTabTip, { passive: true });
+    tabsEl?.addEventListener('pointerleave', hideTabTip);
+    body.parentElement?.addEventListener('scroll', hideTabTip, { passive: true });
+    window.addEventListener('resize', hideTabTip, { passive: true });
+
     tabs.forEach((tab, index) => {
       const pane = [...panes].find(pane => pane.dataset.pane === tab.dataset.tab);
       tab.id = `cs-tab-${tab.dataset.tab}`;
@@ -2112,7 +2284,11 @@
       tab.setAttribute('aria-controls', pane.id);
       pane.setAttribute('aria-labelledby', tab.id);
       tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
-      tab.addEventListener('click', () => showTab(tab.dataset.tab));
+      tab.addEventListener('pointerenter', () => showTabTip(tab));
+      tab.addEventListener('pointerleave', () => { if (tipTab === tab) hideTabTip(); });
+      tab.addEventListener('focus', () => showTabTip(tab));
+      tab.addEventListener('blur', () => { if (tipTab === tab) hideTabTip(); });
+      tab.addEventListener('click', () => { hideTabTip(); showTab(tab.dataset.tab); });
       tab.addEventListener('keydown', event => {
         let next;
         if (event.key === 'Home') next = 0;
@@ -2568,12 +2744,49 @@
     };
     // Gemini 4 Neon on the user's own Google AI Studio API keys: each key has its own cap per week (or month); the host
     // picks the key with the most room left for every turn (lib/gemini-api-keys.js). A key is never shown again after adding.
-    const apiUi = { key: '', accountId: null, cap: null, error: '', focus: null };
+    const apiUi = {
+      key: '', accountId: null, cap: null, error: '', focus: null,
+      refreshing: false, refreshStartedAt: 0, refreshBeforeKey: '',
+      refreshOutcome: '', checkedAt: 0, fresh: false,
+      refreshFinishTimer: null, refreshFallbackTimer: null, freshTimer: null,
+    };
     let lastGeminiApi = null;
     let lastApiValue = null;
     const money = (n) => `$${n >= 100 ? Math.round(n) : (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+    const apiSpendKey = (api) => (api ? `${api.spentUsd}|${api.remainingUsd}|${(api.keys || []).map((k) => `${k.id}:${k.spentUsd}:${k.state}:${k.inflightUsd || 0}`).join(',')}` : '');
+    const formatCheckTime = (ts) => {
+      if (!ts) return '';
+      try { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+      catch { return ''; }
+    };
+    const settleApiRefresh = ({ checkedAt = Date.now() } = {}) => {
+      clearTimeout(apiUi.refreshFallbackTimer);
+      apiUi.refreshFallbackTimer = null;
+      if (!apiUi.refreshing) {
+        if (checkedAt) { apiUi.checkedAt = checkedAt; renderProviders(); }
+        return;
+      }
+      clearTimeout(apiUi.refreshFinishTimer);
+      const wait = Math.max(0, 420 - (Date.now() - apiUi.refreshStartedAt));
+      apiUi.refreshFinishTimer = setTimeout(() => {
+        apiUi.refreshFinishTimer = null;
+        apiUi.refreshing = false;
+        const afterKey = apiSpendKey(lastGeminiApi);
+        apiUi.refreshOutcome = apiUi.refreshBeforeKey && afterKey && afterKey !== apiUi.refreshBeforeKey ? 'Updated' : 'Up to date';
+        apiUi.checkedAt = checkedAt || Date.now();
+        apiUi.fresh = true;
+        clearTimeout(apiUi.freshTimer);
+        apiUi.freshTimer = setTimeout(() => {
+          apiUi.freshTimer = null;
+          apiUi.fresh = false;
+          renderProviders();
+        }, 2400);
+        renderProviders();
+      }, wait);
+    };
     function apiCreditPanel(api, profile = null) {
       lastGeminiApi = api;
+      if (api.checkedAt && api.checkedAt > apiUi.checkedAt) apiUi.checkedAt = api.checkedAt;
       const send = (message) => vscode.postMessage({ type: 'geminiApiKey', ...message });
       const box = document.createElement('div');
       box.className = `cs-apikeys${api.keys.length && !api.enabled ? ' is-off' : ''}`;
@@ -2583,7 +2796,7 @@
       const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
       const head = document.createElement('div');
       head.className = 'cs-apikeys-head';
-      head.innerHTML = '<div class="cs-apikeys-head-info"><span class="cs-apikeys-head-title"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span></span><span class="cs-apikeys-sum"></span></div><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button>';
+      head.innerHTML = `<div class="cs-apikeys-head-info"><span class="cs-apikeys-head-title"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span></span><span class="cs-apikeys-sum"></span></div><div class="cs-apikeys-head-actions"><button type="button" class="cs-icon-btn cs-apikeys-refresh" aria-label="Recalculate API spend" hidden>${ICON.refresh}</button><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button></div>`;
       const toggle = head.querySelector('.cs-switch');
       toggle.setAttribute('aria-checked', String(Boolean(api.enabled)));
       toggle.disabled = !api.keys.length;
@@ -2595,6 +2808,34 @@
       };
       toggle.addEventListener('click', flipEnabled);
       head.querySelector('.cs-apikeys-head-info').addEventListener('click', flipEnabled);
+      const refreshBtn = head.querySelector('.cs-apikeys-refresh');
+      if (api.keys.length) {
+        refreshBtn.hidden = false;
+        const checkedTime = formatCheckTime(apiUi.checkedAt);
+        refreshBtn.classList.toggle('is-spinning', apiUi.refreshing);
+        refreshBtn.classList.toggle('is-fresh', !apiUi.refreshing && apiUi.fresh);
+        refreshBtn.innerHTML = !apiUi.refreshing && apiUi.fresh ? ICON.check : ICON.refresh;
+        refreshBtn.disabled = apiUi.refreshing;
+        if (apiUi.refreshing) refreshBtn.setAttribute('aria-busy', 'true');
+        else refreshBtn.removeAttribute('aria-busy');
+        refreshBtn.title = apiUi.refreshing
+          ? 'Recalculating API spend…'
+          : checkedTime ? `Recalculate API spend · last checked ${checkedTime}` : 'Recalculate API spend';
+        refreshBtn.addEventListener('click', () => {
+          if (apiUi.refreshing) return;
+          clearTimeout(apiUi.refreshFinishTimer);
+          clearTimeout(apiUi.refreshFallbackTimer);
+          clearTimeout(apiUi.freshTimer);
+          apiUi.refreshing = true;
+          apiUi.fresh = false;
+          apiUi.refreshOutcome = '';
+          apiUi.refreshStartedAt = Date.now();
+          apiUi.refreshBeforeKey = apiSpendKey(api);
+          renderProviders();
+          send({ op: 'refresh' });
+          apiUi.refreshFallbackTimer = setTimeout(() => settleApiRefresh({ checkedAt: Date.now() }), 6000);
+        });
+      }
       const chip = head.querySelector('.cs-apikeys-chip');
       if (api.keys.length) {
         const left = Number.isFinite(api.remainingUsd) ? api.remainingUsd : Math.max(0, (api.budgetUsd || 0) - (api.spentUsd || 0));
@@ -2603,7 +2844,23 @@
         chip.className = `cs-apikeys-chip is-${left <= 0 ? 'capped' : ratio >= 0.7 ? 'warn' : 'ok'}`;
         chip.textContent = left <= 0 ? 'Cap reached' : `${money(left)} left`;
       }
-      head.querySelector('.cs-apikeys-sum').textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
+      const sumEl = head.querySelector('.cs-apikeys-sum');
+      sumEl.textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
+      if (api.keys.length) {
+        const statusText = apiUi.refreshing
+          ? 'checking…'
+          : apiUi.fresh && apiUi.refreshOutcome
+            ? apiUi.refreshOutcome
+            : apiUi.checkedAt ? `checked ${formatCheckTime(apiUi.checkedAt)}` : '';
+        if (statusText) {
+          const checkedEl = document.createElement('span');
+          checkedEl.className = `cs-apikeys-checked${!apiUi.refreshing && apiUi.fresh ? ' is-fresh' : ''}`;
+          checkedEl.setAttribute('role', 'status');
+          checkedEl.setAttribute('aria-live', 'polite');
+          checkedEl.textContent = ` · ${statusText}`;
+          sumEl.append(checkedEl);
+        }
+      }
       box.append(head);
 
       const accounts = Array.isArray(profile?.accounts) ? profile.accounts : [];
@@ -2628,7 +2885,7 @@
           bar.setAttribute('aria-valuenow', String(pct));
           bar.setAttribute('aria-label', `${rowLabel}: ${pct}% of cap used`);
           bar.firstElementChild.style.width = `${pct}%`;
-          row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.estimated ? ' · est.' : ''}`;
+          row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}`;
           // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
           const trash = document.createElement('button');
           trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
@@ -3367,6 +3624,7 @@
       if (apiUi.focus) requestAnimationFrame(() => { const input = $('providers').querySelector(`.cs-apikeys-add [data-field="${apiUi.focus}"]`); if (input && document.activeElement !== input) input.focus({ preventScroll: true }); });
     }
     function geminiApiKeyError(text) { apiUi.error = text || ''; renderProviders(); }
+    function geminiApiKeyRefreshed(message = {}) { settleApiRefresh(message); }
     $('connectAllClis').addEventListener('click', () => vscode.postMessage({ type: 'connectAllClis' }));
     $('checkCliConnections').addEventListener('click', () => vscode.postMessage({ type: 'checkCliConnections' }));
 
@@ -3443,6 +3701,8 @@
         pill.setAttribute('aria-pressed', String(selected));
       }
       showCadUpAxis(services.cadUpAxis || window.CAD_UP_AXIS || 'z');
+      showCadAutoOrient(services.cadAutoOrient ?? window.CAD_AUTO_ORIENT);
+      renderCadProgramOrientations(services.cadProgramOrientations || window.CAD_PROGRAM_ORIENTATIONS || {});
       for (const pill of ringPills) pill.classList.toggle('active', pill.dataset.ring === (services.antigravityRing || 'split'));
       for (const pill of permissionPills) pill.classList.toggle('active', pill.dataset.mode === currentPermMode);
       renderPermissionSupport(currentPermMode);
@@ -3500,6 +3760,32 @@
       });
     }
     window.addEventListener('cad-up-axis-changed', (ev) => showCadUpAxis(ev.detail?.axis));
+    cadAutoOrientBtn?.addEventListener('click', () => {
+      const enabled = cadAutoOrientBtn.getAttribute('aria-checked') !== 'true';
+      showCadAutoOrient(enabled);
+      window.CAD_AUTO_ORIENT = enabled;
+      window.cadViewer?.setAutoOrient?.(enabled);
+      vscode.postMessage({ type: 'setCadAutoOrient', enabled });
+    });
+    window.addEventListener('cad-auto-orient-changed', (ev) => showCadAutoOrient(ev.detail?.enabled));
+    window.addEventListener('cad-program-orientations-changed', (ev) => renderCadProgramOrientations(ev.detail?.orientations));
+    for (const btn of cadProgAddAxisBtns) {
+      btn.addEventListener('click', () => {
+        cadProgAddAxis = btn.dataset.axis || 'z';
+        for (const b of cadProgAddAxisBtns) b.classList.toggle('active', b === btn);
+      });
+    }
+    cadProgAddBtn?.addEventListener('click', () => {
+      const id = cadProgAddSelect?.value || '';
+      if (!id) return;
+      const label = cadProgAddSelect.options[cadProgAddSelect.selectedIndex]?.textContent || id;
+      const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}), [id]: { upAxis: cadProgAddAxis, label } };
+      window.CAD_PROGRAM_ORIENTATIONS = next;
+      window.cadViewer?.setProgramOrientations?.(next);
+      renderCadProgramOrientations(next);
+      vscode.postMessage({ type: 'setCadProgramOrientation', programId: id, label, upAxis: cadProgAddAxis });
+      cadProgAddSelect.value = '';
+    });
     for (const pill of ringPills) {
       pill.addEventListener('click', () => {
         for (const p of ringPills) p.classList.remove('active');
@@ -5487,19 +5773,209 @@
       $('skillImportStatus').textContent = text;
       $('skillImportStatus').hidden = !text;
     };
-    function skillBrowserView(discover) {
+    function skillBrowserView(mode) {
+      const view = mode === true ? 'discover' : mode === false ? 'installed' : String(mode || 'installed');
       if (!$('skillViewer').hidden) { skillView.name = ''; skillView.flat = false; $('skillViewer').hidden = true; $('skillsCard').hidden = false; }
-      $('skillsInstalledTab').setAttribute('aria-pressed', String(!discover));
-      $('skillsDiscoverTab').setAttribute('aria-pressed', String(discover));
-      $('skillsCard').hidden = discover;
-      $('refreshSkills').hidden = discover;
-      $('skillsDiscover').hidden = !discover;
+      $('skillsInstalledTab').setAttribute('aria-pressed', String(view === 'installed'));
+      $('skillsDiscoverTab').setAttribute('aria-pressed', String(view === 'discover'));
+      $('skillsVideoTab').setAttribute('aria-pressed', String(view === 'video'));
+      $('skillsCard').hidden = view !== 'installed';
+      $('refreshSkills').hidden = view !== 'installed';
+      $('skillsDiscover').hidden = view !== 'discover';
+      $('skillsVideoHarness').hidden = view !== 'video';
     }
-    $('skillsInstalledTab').addEventListener('click', () => skillBrowserView(false));
+    let videoPresetsData = null;
+    function renderVideoHarness() {
+      const host = $('skillsVideoHarness');
+      if (!host) return;
+      if (!videoPresetsData) {
+        host.replaceChildren(Object.assign(document.createElement('p'), { className: 'cs-note', textContent: 'Checking local video toolchain & harness presets…' }));
+        return;
+      }
+      const d = videoPresetsData;
+      const installedSkills = new Set((skillsData?.skills || []).map((s) => String(s.name || '').toLowerCase()));
+      const installedRoutines = new Set(d.installedRoutines || []);
+      const frag = document.createDocumentFragment();
+
+      // 1. Toolchain + VIDEO_HARNESS.md starter card
+      const toolCard = document.createElement('div');
+      toolCard.className = 'cs-vh-card';
+      const toolHead = document.createElement('div');
+      toolHead.className = 'cs-vh-head';
+      const toolTitle = document.createElement('div');
+      toolTitle.className = 'cs-vh-title-wrap';
+      toolTitle.append(
+        Object.assign(document.createElement('h4'), { className: 'cs-vh-title', textContent: 'Local Video Toolchain & Harness' }),
+        Object.assign(document.createElement('p'), { className: 'cs-vh-sub', textContent: 'Zero-copy Media Bin, 540p scrub proxies, clanker-preview video CLI, and project VIDEO_HARNESS.md.' }),
+      );
+      const docBtn = document.createElement('button');
+      docBtn.type = 'button';
+      docBtn.className = d.hasHarnessDoc ? 'cs-btn is-small' : 'cs-btn is-small is-primary';
+      docBtn.textContent = d.hasHarnessDoc ? 'VIDEO_HARNESS.md ready' : 'Create VIDEO_HARNESS.md';
+      docBtn.disabled = !d.workspaceReady;
+      docBtn.addEventListener('click', () => vscode.postMessage({ type: 'createVideoHarnessDoc' }));
+      toolHead.append(toolTitle, docBtn);
+      const toolRow = document.createElement('div');
+      toolRow.className = 'cs-vh-tools';
+      for (const [bin, label] of [['ffmpeg', 'FFmpeg'], ['ffprobe', 'FFprobe'], ['uvx', 'uvx (Python MCP)']]) {
+        const ok = Boolean(d.tools?.[bin]?.available || d.tools?.[bin]?.ok);
+        const pill = document.createElement('span');
+        pill.className = `cs-vh-tool${ok ? ' is-ok' : ''}`;
+        pill.textContent = `${label}${ok ? ' · ready' : ' · missing'}`;
+        if (d.tools?.[bin]?.version) pill.title = d.tools[bin].version;
+        toolRow.append(pill);
+      }
+      const statusNote = document.createElement('p');
+      statusNote.className = 'cs-note cs-vh-status';
+      statusNote.hidden = !d.statusText;
+      statusNote.textContent = d.statusText || '';
+      toolCard.append(toolHead, toolRow, statusNote);
+      frag.append(toolCard);
+
+      // 2. Skill Presets
+      if (Array.isArray(d.skillPresets) && d.skillPresets.length) {
+        const sec = document.createElement('div');
+        sec.className = 'cs-vh-section';
+        sec.append(Object.assign(document.createElement('h5'), { className: 'cs-vh-sec-title', textContent: 'Video Skill Presets' }));
+        const grid = document.createElement('div');
+        grid.className = 'cs-vh-grid';
+        for (const p of d.skillPresets) {
+          const item = document.createElement('div');
+          item.className = 'cs-vh-item';
+          const top = document.createElement('div');
+          top.className = 'cs-vh-item-top';
+          top.append(
+            Object.assign(document.createElement('span'), { className: 'cs-vh-item-name', textContent: p.name }),
+            Object.assign(document.createElement('span'), { className: 'cs-vh-pill', textContent: p.tag || 'Skill' }),
+          );
+          const desc = Object.assign(document.createElement('p'), { className: 'cs-vh-item-desc', textContent: p.summary || p.description || '' });
+          const foot = document.createElement('div');
+          foot.className = 'cs-vh-item-foot';
+          const cmd = p.command || p.install || p.installSource || '';
+          const code = Object.assign(document.createElement('code'), { className: 'cs-vh-cmd', textContent: cmd });
+          const isInstalled = installedSkills.has(String(p.id || '').toLowerCase()) || installedSkills.has(String(p.name || '').toLowerCase());
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isInstalled ? 'cs-btn is-small' : 'cs-btn is-small is-primary';
+          btn.textContent = isInstalled ? 'Installed' : 'Review & Install';
+          btn.addEventListener('click', () => {
+            reviewSkill(p.installSource || cmd);
+            $('skillImportInput')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+          foot.append(code, btn);
+          item.append(top, desc, foot);
+          grid.append(item);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+
+      // 3. Stateful NLE & Media MCP Presets
+      if (Array.isArray(d.mcpPresets) && d.mcpPresets.length) {
+        const sec = document.createElement('div');
+        sec.className = 'cs-vh-section';
+        sec.append(Object.assign(document.createElement('h5'), { className: 'cs-vh-sec-title', textContent: 'NLE & Media MCP Servers' }));
+        const grid = document.createElement('div');
+        grid.className = 'cs-vh-grid';
+        for (const m of d.mcpPresets) {
+          const item = document.createElement('div');
+          item.className = 'cs-vh-item';
+          const top = document.createElement('div');
+          top.className = 'cs-vh-item-top';
+          top.append(
+            Object.assign(document.createElement('span'), { className: 'cs-vh-item-name', textContent: m.name }),
+            Object.assign(document.createElement('span'), { className: 'cs-vh-pill', textContent: m.transport || 'stdio' }),
+          );
+          const desc = Object.assign(document.createElement('p'), { className: 'cs-vh-item-desc', textContent: m.summary || m.description || '' });
+          const foot = document.createElement('div');
+          foot.className = 'cs-vh-item-foot';
+          const cmdText = [m.command, ...(m.args || [])].filter(Boolean).join(' ') || m.endpoint || m.url || '';
+          const code = Object.assign(document.createElement('code'), { className: 'cs-vh-cmd', textContent: cmdText });
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'cs-btn is-small';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', () => copyText(cmdText, () => {
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
+          }));
+          foot.append(code, copyBtn);
+          item.append(top, desc, foot);
+          grid.append(item);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+
+      // 4. Multi-Model Video Routines
+      if (Array.isArray(d.routineTemplates) && d.routineTemplates.length) {
+        const sec = document.createElement('div');
+        sec.className = 'cs-vh-section';
+        sec.append(Object.assign(document.createElement('h5'), { className: 'cs-vh-sec-title', textContent: 'Multi-Model Video Routines' }));
+        const grid = document.createElement('div');
+        grid.className = 'cs-vh-grid';
+        for (const r of d.routineTemplates) {
+          const item = document.createElement('div');
+          item.className = 'cs-vh-item';
+          const top = document.createElement('div');
+          top.className = 'cs-vh-item-top';
+          top.append(
+            Object.assign(document.createElement('span'), { className: 'cs-vh-item-name', textContent: r.title }),
+            Object.assign(document.createElement('span'), { className: 'cs-vh-pill', textContent: r.routing || 'Multi-model' }),
+          );
+          const desc = Object.assign(document.createElement('p'), { className: 'cs-vh-item-desc', textContent: r.summary || r.description || '' });
+          const foot = document.createElement('div');
+          foot.className = 'cs-vh-item-foot';
+          const fileTag = Object.assign(document.createElement('code'), { className: 'cs-vh-cmd', textContent: `.clanker/routines/${r.filename}` });
+          const isAdded = installedRoutines.has(r.id);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isAdded ? 'cs-btn is-small' : 'cs-btn is-small is-primary';
+          btn.textContent = isAdded ? 'Installed' : 'Install Routine';
+          btn.disabled = !d.workspaceReady;
+          btn.addEventListener('click', () => vscode.postMessage({ type: 'installVideoRoutineTemplate', id: r.id }));
+          foot.append(fileTag, btn);
+          item.append(top, desc, foot);
+          grid.append(item);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+      host.replaceChildren(frag);
+    }
+    function videoPresets(payload) {
+      videoPresetsData = { ...(videoPresetsData || {}), ...(payload || {}) };
+      renderVideoHarness();
+    }
+    function videoHarnessDocResult(payload) {
+      if (!videoPresetsData) videoPresetsData = {};
+      if (payload?.error) videoPresetsData.statusText = payload.error;
+      else {
+        videoPresetsData.hasHarnessDoc = true;
+        videoPresetsData.statusText = payload?.existed ? 'VIDEO_HARNESS.md already exists in this workspace.' : 'Created VIDEO_HARNESS.md in project root.';
+      }
+      renderVideoHarness();
+    }
+    function videoRoutineInstalled(payload) {
+      if (!videoPresetsData) videoPresetsData = {};
+      if (payload?.error) videoPresetsData.statusText = payload.error;
+      else {
+        const list = new Set(videoPresetsData.installedRoutines || []);
+        if (payload?.id) list.add(payload.id);
+        videoPresetsData.installedRoutines = [...list];
+        videoPresetsData.statusText = `Installed routine template: ${payload?.path || payload?.id}`;
+      }
+      renderVideoHarness();
+    }
+    $('skillsInstalledTab').addEventListener('click', () => skillBrowserView('installed'));
     $('skillsDiscoverTab').addEventListener('click', () => {
-      skillBrowserView(true);
+      skillBrowserView('discover');
       if (!discover.loaded) loadDiscover({ list: discover.list });
       $('skillDiscoverQuery').focus();
+    });
+    $('skillsVideoTab').addEventListener('click', () => {
+      skillBrowserView('video');
+      vscode.postMessage({ type: 'requestVideoPresets' });
     });
     // ---- Skill viewer: click a skill to read its files; a folder opens as a grid you click through. ----
     const skillView = { name: '', rel: '', request: 0, flat: false, source: false, current: null };
@@ -6527,7 +7003,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

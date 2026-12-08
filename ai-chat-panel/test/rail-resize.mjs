@@ -170,6 +170,24 @@ try {
   await page.mouse.dblclick(handle.x + handle.width / 2, 260);
   await page.waitForTimeout(280);
   assert.equal((await railState()).width, 58, 'double-click restores the slim rail');
+  // Sidebar hover flyouts must sit above .rail-resizer so sweeping left across the divider never steals hover.
+  const chatTile = page.locator('.history-item').first();
+  const chatBox = await chatTile.boundingBox();
+  if (chatBox) {
+    const slimHandle = await resizer.boundingBox();
+    await page.mouse.move(chatBox.x + chatBox.width / 2, chatBox.y + chatBox.height / 2);
+    await page.waitForTimeout(220);
+    await page.mouse.move(slimHandle.x + slimHandle.width / 2, chatBox.y + chatBox.height / 2, { steps: 4 });
+    await page.waitForTimeout(100);
+    const hoverCheck = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      const item = document.querySelector('.history-item');
+      const res = document.querySelector('.rail-resizer');
+      return { itemHovered: Boolean(item?.matches(':hover')), resizerHovered: Boolean(res?.matches(':hover')), hitItem: Boolean(item?.contains(el)) };
+    }, { x: slimHandle.x + slimHandle.width / 2, y: chatBox.y + chatBox.height / 2 });
+    assert.deepEqual(hoverCheck, { itemHovered: true, resizerHovered: false, hitItem: true }, 'hovered chat flyout must sit above the sidebar resize handle');
+    await page.mouse.move(100, 100);
+  }
   await resizer.focus();
   await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(280);
