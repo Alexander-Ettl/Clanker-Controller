@@ -24,7 +24,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | Area | Documents |
 |---|---|
 | Product capabilities | [Capabilities inventory](capabilities.md) |
-| UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md) |
+| UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [Stage canvas, multiplexing & portrait continuity](stage-and-multiplexing.md) |
 | Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
 | Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |
 | Loops | [Loop guide](loops.md) |

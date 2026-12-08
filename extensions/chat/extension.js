@@ -61,7 +61,7 @@ const { ChatRecovery } = require('./lib/chat-recovery.js');
 const { writeMicroHandoff, formatMicroHandoffPrompt } = require('./lib/handoff.js');
 const toolQuote = require('./lib/tool-quote.js');
 const composerMentions = require('./media/composer-mentions.js');
-const { GithubRefService } = require('./lib/github-refs.js');
+const { GithubRefService, parseGitHubUrl } = require('./lib/github-refs.js');
 const contactsStore = require('./lib/contacts.js');
 const { MediaBinStore, VIDEO_EXT_RE, readVideoHarnessDoc } = require('./lib/media-bin.js');
 const { summarizeOtioFile } = require('./lib/otio-summary.js');
@@ -420,7 +420,8 @@ const queueCompress = require('./lib/queue-compress.js');
 const { AuthGate } = require('./lib/auth-gate.js');
 const clankerAgent = require('./lib/clanker-agent.js');
 const clankerPreview = require('./lib/clanker-preview.js');
-const { createPreviewTracker, detectLivePreview, createLivePreviewManager, isLoopbackHttpUrl } = require('./lib/live-preview.js');
+const { createPreviewTracker, detectLivePreview, isLoopbackHttpUrl } = require('./lib/live-preview.js');
+const { createStageManager } = require('./lib/stage-manager.js');
 const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('./lib/cad-live-preview.js');
 const { showAuthPrompt } = require('./lib/auth-prompt.js');
 const { SchedulerQueue, ACTIVE_STATUSES, isDue, resetObserved, firstPrompt } = require('./lib/scheduler-queue.js');
@@ -2937,6 +2938,7 @@ class ChatRun {
       const cadArtifact = detectCadArtifact(mergedTool, this.cadLiveTracker, cwd);
       if (cadArtifact) {
         this.post({ type: 'liveCadUpdate', chatId: this.chat.id, ...cadArtifact });
+        if (cadArtifact.kind === 'model') void this.deps.stageManager?.updateCadIfOpen?.(cadArtifact);
       } else if (this.cadLiveTracker?.hasSession && this.cadLiveTracker.activeTools.size === 0) {
         this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, error: Boolean(event.error) });
       }
@@ -4016,13 +4018,49 @@ class ChatWindowHost {
       case 'openLivePreview': {
         if (!isLoopbackHttpUrl(message.url)) break;
         const viewColumn = this.panel?.sidebar ? vscode.ViewColumn.One : vscode.ViewColumn.Beside;
-        this.deps.livePreview?.open({
+        this.deps.stageManager?.openWeb({
           url: message.url,
           title: typeof message.title === 'string' && message.title.trim() ? message.title.trim() : 'Live Preview',
           displayUrl: typeof message.displayUrl === 'string' ? message.displayUrl : undefined,
           kind: message.kind === 'cad' ? 'cad' : 'web',
           preserveFocus: message.preserveFocus === true,
           viewColumn,
+          chatId: this.run?.chat?.id || '',
+          owner: 'user',
+        });
+        break;
+      }
+      case 'openCadStage': {
+        const rawPath = typeof message.path === 'string' ? message.path.trim() : '';
+        if (!rawPath) break;
+        const resolved = await resolveFileRef(rawPath, this.run?.deps?.workspaceDir || this.deps.workspaceDir);
+        if (!resolved) break;
+        const viewColumn = this.panel?.sidebar ? vscode.ViewColumn.One : vscode.ViewColumn.Beside;
+        await this.deps.stageManager?.openCad({
+          filePath: resolved,
+          name: typeof message.name === 'string' ? message.name : path.basename(resolved),
+          ext: typeof message.ext === 'string' ? message.ext : '',
+          sourceHint: typeof message.sourceHint === 'string' ? message.sourceHint : '',
+          preserveFocus: message.preserveFocus === true,
+          viewColumn,
+          chatId: this.run?.chat?.id || '',
+          owner: 'user',
+        });
+        break;
+      }
+      case 'openGithubStage': {
+        const repoRoot = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
+        const viewColumn = this.panel?.sidebar ? vscode.ViewColumn.One : vscode.ViewColumn.Beside;
+        await this.deps.stageManager?.openGithub({
+          repoRoot,
+          kind: typeof message.kind === 'string' ? message.kind : '',
+          number: message.number ? Number(message.number) : null,
+          url: typeof message.url === 'string' ? message.url : '',
+          tab: typeof message.tab === 'string' ? message.tab : '',
+          preserveFocus: message.preserveFocus === true,
+          viewColumn,
+          chatId: this.run?.chat?.id || '',
+          owner: 'user',
         });
         break;
       }
@@ -8158,6 +8196,70 @@ class ChatWindowManager {
             }));
             return { opened, url, title, kind };
           }
+          case 'stage.list': {
+            return { slots: this.deps.stageManager?.list?.() || [] };
+          }
+          case 'stage.open': {
+            const kind = String(params.kind || '').trim().toLowerCase();
+            const target = String(params.target || '').trim();
+            const slot = params.slot ? String(params.slot).trim() : undefined;
+            const title = params.title ? String(params.title).trim().slice(0, 80) : undefined;
+            if (!['web', 'cad', 'github', 'file'].includes(kind)) {
+              throw new Error('stage.open requires kind: web | cad | github | file.');
+            }
+            if (kind === 'web') {
+              if (!isLoopbackHttpUrl(target)) throw new Error('stage.open web only accepts loopback http://localhost or http://127.0.0.1 URLs.');
+              const rec = this.deps.stageManager?.openWeb?.({
+                url: target,
+                title: title || 'Live Preview',
+                slot,
+                preserveFocus: true,
+                viewColumn: vscode.ViewColumn.One,
+                chatId: ctx.chatId,
+                owner: ctx.chatId || 'agent',
+              });
+              return { opened: Boolean(rec), slot: rec };
+            }
+            if (kind === 'cad') {
+              const resolved = await resolveFileRef(target, cwd);
+              if (!resolved) throw new Error(`CAD file not found: ${target}`);
+              const rec = await this.deps.stageManager?.openCad?.({
+                filePath: resolved,
+                name: title || path.basename(resolved),
+                slot,
+                preserveFocus: true,
+                viewColumn: vscode.ViewColumn.One,
+                chatId: ctx.chatId,
+                owner: ctx.chatId || 'agent',
+              });
+              return { opened: Boolean(rec), slot: rec };
+            }
+            if (kind === 'github') {
+              const parsedUrl = parseGitHubUrl(target);
+              const numMatch = !parsedUrl ? /^#?(\d+)$/.exec(target) : null;
+              const rec = await this.deps.stageManager?.openGithub?.({
+                repoRoot: cwd,
+                kind: parsedUrl?.kind || '',
+                number: parsedUrl?.number || (numMatch ? Number(numMatch[1]) : null),
+                url: parsedUrl?.url || '',
+                slot,
+                preserveFocus: true,
+                viewColumn: vscode.ViewColumn.One,
+                chatId: ctx.chatId,
+                owner: ctx.chatId || 'agent',
+              });
+              return { opened: Boolean(rec), slot: rec };
+            }
+            const resolvedFile = await resolveFileRef(target, cwd);
+            if (!resolvedFile) throw new Error(`File not found: ${target}`);
+            await vscode.window.showTextDocument(vscode.Uri.file(resolvedFile), { viewColumn: vscode.ViewColumn.One, preserveFocus: true, preview: true });
+            return { opened: true, kind: 'file', target: resolvedFile };
+          }
+          case 'stage.close': {
+            const slot = String(params.slot || '').trim();
+            if (!slot) throw new Error('stage.close requires a slot id.');
+            return this.deps.stageManager?.close?.(slot, { requesterOwner: ctx.chatId || '', isWorker: Boolean(ctx.isWorker) }) || { closed: false, reason: 'unavailable' };
+          }
           case 'media.list': {
             const bin = getMediaBin(this.deps.sessionDir);
             const key = ctx.projectId || ctx.workspaceDir || 'default';
@@ -11404,8 +11506,70 @@ function activate(context) {
   }));
 
   let watchdog;
-  const livePreview = createLivePreviewManager(vscode);
-  context.subscriptions.push({ dispose: () => livePreview.dispose() });
+  const resolveCadForStage = async (filePath) => {
+    try {
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile()) return null;
+      const ext = path.extname(filePath).toLowerCase();
+      let servePath = filePath;
+      let serveMime = ATTACHMENT_TYPES[ext] || 'application/octet-stream';
+      let convertedFormat = ext.slice(1);
+      if (ext === '.blend') {
+        const glb = await blendToGlb(filePath, { limit: MAX_ATTACHMENT_BYTES });
+        servePath = glb.path;
+        serveMime = 'model/gltf-binary';
+        convertedFormat = 'glb';
+      }
+      const bytes = await fs.promises.readFile(servePath);
+      return {
+        uri: `data:${serveMime};base64,${bytes.toString('base64')}`,
+        name: path.basename(filePath),
+        path: filePath,
+        size: stat.size,
+        convertedFormat,
+      };
+    } catch {
+      return null;
+    }
+  };
+  const stageManager = createStageManager(vscode, {
+    extensionUri: context.extensionUri,
+    getCadSettings: () => ({
+      upAxis: cadUpAxis(),
+      autoOrient: cadAutoOrient(),
+      programOrientations: cadProgramOrientations(),
+    }),
+    resolveCadFile: resolveCadForStage,
+    getGithubRefs: () => getGithubRefs(SESSION_DIR),
+    onOpenFile: (filePath) => {
+      const host = chatWindowManager?.activeHost?.();
+      if (host) void host.openFile(filePath);
+      else void vscode.window.showTextDocument(vscode.Uri.file(filePath), { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
+    },
+    onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl }) => {
+      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
+      if (!host || !text) return;
+      host.postReplyQuote({
+        text,
+        source: 'github',
+        label: sourceLabel || 'Stage quote',
+        ...(sourceUrl ? { url: sourceUrl } : {}),
+      });
+    },
+    onAttachCadView: ({ chatId, path: filePath, name, snap }) => {
+      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
+      if (!host) return;
+      const label = `${name || 'CAD Stage'} view`;
+      host.postReplyQuote({
+        text: snap?.summary || `Current 3D Stage view of ${name || path.basename(filePath || 'model')}`,
+        source: 'cad',
+        label,
+        ...(filePath ? { filePath } : {}),
+      });
+    },
+  });
+  const livePreview = stageManager.asLivePreviewAdapter();
+  context.subscriptions.push({ dispose: () => stageManager.dispose() });
   const workspaceSync = createWorkspaceProjectSync({
     vscode,
     projects,
@@ -11435,7 +11599,7 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview,
+    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -11523,6 +11687,17 @@ function activate(context) {
   context.subscriptions.push(
     activityStatus,
     { dispose: () => taskbarBridge.dispose() },
+    vscode.commands.registerCommand('aiChatPanel.openGithubStage', async () => {
+      const host = chatWindowManager?.activeHost?.();
+      const repoRoot = host?.run?.deps?.workspaceDir || workspaceDir || '';
+      await stageManager.openGithub({
+        repoRoot,
+        preserveFocus: false,
+        viewColumn: vscode.ViewColumn.One,
+        chatId: host?.run?.chat?.id || '',
+        owner: 'user',
+      });
+    }),
     vscode.commands.registerCommand('aiChatPanel.focusActiveActivity', async () => {
       if (activityTargetChatId) {
         const existingHost = chatWindowManager?.hostFor?.(activityTargetChatId);

@@ -16769,6 +16769,7 @@
     }
     const targetPath = current?.filePath || entry.model?.filePath || entry.render?.filePath || '';
     const canExpand = Boolean((activeTab === '3d' && entry.model?.reply) || (activeTab === 'render' && (entry.render?.uri || entry.render?.reply?.uri)));
+    if (entry.stageBtn) entry.stageBtn.hidden = !(entry.model?.filePath);
     entry.expandBtn.hidden = !canExpand;
     entry.openBtn.hidden = !targetPath;
     entry.card.classList.toggle('is-busy', Boolean(entry.busy && !entry.settled));
@@ -16811,6 +16812,7 @@
             <button type="button" class="live-cad-switch-btn" data-mode="3d" aria-pressed="true">3D</button>
             <button type="button" class="live-cad-switch-btn" data-mode="render" aria-pressed="false">Render</button>
           </div>
+          <button type="button" class="live-cad-stage-btn" data-action="stage" title="Open on big-screen CAD Stage" aria-label="Open on big-screen CAD Stage" hidden>Stage</button>
           <button type="button" class="live-cad-icon-btn" data-action="expand" title="Expand preview" aria-label="Expand preview" hidden>${LIVE_CAD_EXPAND_SVG}</button>
           <button type="button" class="live-cad-icon-btn" data-action="open" title="Open in VS Code" aria-label="Open file in VS Code" hidden>${LIVE_CAD_OPEN_SVG}</button>
           <button type="button" class="live-cad-icon-btn live-cad-collapse" data-action="collapse" title="Collapse live preview" aria-label="Collapse live preview" aria-expanded="true">${LIVE_CAD_CHEVRON_SVG}</button>
@@ -16867,6 +16869,7 @@
       switcherEl: card.querySelector('.live-cad-switch'),
       tab3dBtn: card.querySelector('[data-mode="3d"]'),
       tabRenderBtn: card.querySelector('[data-mode="render"]'),
+      stageBtn: card.querySelector('[data-action="stage"]'),
       expandBtn: card.querySelector('[data-action="expand"]'),
       openBtn: card.querySelector('[data-action="open"]'),
       collapseBtn: card.querySelector('[data-action="collapse"]'),
@@ -16897,6 +16900,17 @@
       entry.collapseBtn.setAttribute('aria-expanded', String(!collapsed));
       entry.collapseBtn.title = collapsed ? 'Expand live preview' : 'Collapse live preview';
       if (!collapsed && entry.viewMode === '3d') entry.viewport?.resize?.();
+    });
+    entry.stageBtn.addEventListener('click', () => {
+      if (!entry.model?.filePath) return;
+      vscode.postMessage({
+        type: 'openCadStage',
+        path: entry.model.filePath,
+        name: entry.model.name || '',
+        ext: entry.model.ext || '',
+        sourceHint: entry.engine || '',
+        preserveFocus: false,
+      });
     });
     entry.openBtn.addEventListener('click', () => {
       const target = (entry.viewMode === 'render' ? entry.render?.filePath : entry.model?.filePath) || entry.model?.filePath || entry.render?.filePath;
@@ -19235,7 +19249,7 @@
     const besideBtn = document.createElement('button');
     besideBtn.type = 'button';
     besideBtn.className = 'live-preview-btn is-primary';
-    besideBtn.textContent = 'Open beside chat';
+    besideBtn.textContent = 'Open on Stage';
     besideBtn.addEventListener('click', () => {
       const cur = card._preview;
       vscode.postMessage({ type: 'openLivePreview', url: cur.url, title: cur.title, displayUrl: cur.displayUrl, kind: cur.kind, preserveFocus: false });

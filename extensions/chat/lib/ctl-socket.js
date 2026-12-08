@@ -22,6 +22,7 @@ const WORKER_FORBIDDEN_OPS = new Set([
   'supervisor.start',
   'supervisor.stop',
   'supervisor.tick',
+  'stage.close',
 ]);
 
 function makeSocketPath() {

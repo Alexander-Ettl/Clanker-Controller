@@ -79,6 +79,39 @@ function normalizeIssue(raw) {
   };
 }
 
+function normalizeComments(rawComments) {
+  if (!Array.isArray(rawComments)) return [];
+  return rawComments.slice(-30).map((c) => ({
+    author: String(c?.author?.login || c?.author?.name || c?.author || 'unknown').trim(),
+    body: typeof c?.body === 'string' ? c.body.slice(0, 3000) : '',
+    createdAt: String(c?.createdAt || c?.updatedAt || ''),
+    url: String(c?.url || ''),
+  }));
+}
+
+function normalizeChecks(rawChecks) {
+  if (!Array.isArray(rawChecks)) return [];
+  return rawChecks.slice(0, 20).map((c) => ({
+    name: String(c?.name || c?.context || 'check').trim(),
+    state: String(c?.state || c?.status || '').trim(),
+    conclusion: String(c?.conclusion || '').trim(),
+  }));
+}
+
+function normalizeRelease(raw) {
+  if (!raw || !raw.tagName) return null;
+  return {
+    kind: 'release',
+    tagName: String(raw.tagName).trim(),
+    name: String(raw.name || raw.tagName).trim(),
+    isLatest: Boolean(raw.isLatest),
+    isPrerelease: Boolean(raw.isPrerelease),
+    publishedAt: String(raw.publishedAt || raw.createdAt || ''),
+    url: String(raw.url || '').trim(),
+    body: typeof raw.body === 'string' ? raw.body.slice(0, 4000) : '',
+  };
+}
+
 function scoreItem(item, query) {
   const q = String(query || '').trim().toLowerCase().replace(/^#/, '');
   if (!q) return item.kind === 'pr' ? 100 : item.kind === 'issue' ? 80 : item.kind === 'branch' ? 40 : 20;
@@ -264,28 +297,59 @@ class GithubRefService {
     return { items, source: entry?.source || 'local', offline: Boolean(entry?.offline) };
   }
 
-  /** Fetches full PR/Issue details (including bounded unified diff for PRs) with offline cache fallback. */
+  /** Fetches recent GitHub releases for the repository (best-effort, offline-safe). */
+  async listReleases(repoRoot) {
+    if (!repoRoot) return [];
+    const key = repoKey(repoRoot);
+    const cached = this.mem.get(key);
+    if (cached?.releases && Date.now() - (cached.releasesFetchedAt || 0) <= CACHE_TTL_MS) {
+      return cached.releases;
+    }
+    try {
+      const out = await this.exec('gh', [
+        'release', 'list',
+        '--limit', '15',
+        '--json', 'tagName,name,isLatest,isPrerelease,publishedAt',
+      ], { cwd: repoRoot });
+      const parsed = JSON.parse(out || '[]');
+      const releases = Array.isArray(parsed) ? parsed.map(normalizeRelease).filter(Boolean) : [];
+      const entry = cached || { fetchedAt: 0, source: 'gh', items: [], details: {} };
+      entry.releases = releases;
+      entry.releasesFetchedAt = Date.now();
+      this.mem.set(key, entry);
+      this.saveDiskCache();
+      return releases;
+    } catch {
+      return cached?.releases || [];
+    }
+  }
+
+  /** Fetches full PR/Issue details (including comments, checks, and bounded unified diff for PRs) with offline cache fallback. */
   async inspect(repoRoot, { kind = 'pr', number, url = '' } = {}) {
     const num = Number(number);
     if (!Number.isFinite(num) || num <= 0) throw new Error('Invalid PR or issue number.');
     const key = repoKey(repoRoot);
     const cacheEntry = this.mem.get(key) || { fetchedAt: 0, source: 'local', items: [], details: {} };
-    const detailKey = `${kind}:${num}`;
-    const cachedDetail = cacheEntry.details?.[detailKey];
+    const detailKey = `${kind}:${url || num}`;
+    const cachedDetail = cacheEntry.details?.[detailKey] || cacheEntry.details?.[`${kind}:${num}`];
     const target = url || String(num);
     try {
       if (kind === 'pr') {
         const [metaOut, diffOut] = await Promise.all([
           this.exec('gh', [
             'pr', 'view', target,
-            '--json', 'number,title,state,author,headRefName,baseRefName,updatedAt,url,additions,deletions,changedFiles,body,labels,isDraft,files',
+            '--json', 'number,title,state,author,headRefName,baseRefName,updatedAt,url,additions,deletions,changedFiles,body,labels,isDraft,files,comments,statusCheckRollup',
           ], { cwd: repoRoot }),
           this.exec('gh', ['pr', 'diff', target], { cwd: repoRoot, maxBuffer: 4 * 1024 * 1024 }).catch(() => ''),
         ]);
         const raw = JSON.parse(metaOut || '{}');
+        const comments = normalizeComments(raw.comments);
         const detail = {
           ...normalizePr(raw),
           files: Array.isArray(raw.files) ? raw.files.slice(0, 60).map((f) => ({ path: f.path, additions: f.additions || 0, deletions: f.deletions || 0 })) : [],
+          comments,
+          commentsCount: comments.length,
+          checks: normalizeChecks(raw.statusCheckRollup),
           diff: diffOut.length > MAX_DIFF_BYTES ? `${diffOut.slice(0, MAX_DIFF_BYTES)}\n... (diff truncated)` : diffOut,
           fetchedAt: Date.now(),
         };
@@ -299,9 +363,11 @@ class GithubRefService {
         '--json', 'number,title,state,author,updatedAt,url,body,labels,comments',
       ], { cwd: repoRoot });
       const raw = JSON.parse(metaOut || '{}');
+      const comments = normalizeComments(raw.comments);
       const detail = {
         ...normalizeIssue(raw),
-        commentsCount: Array.isArray(raw.comments) ? raw.comments.length : 0,
+        comments,
+        commentsCount: comments.length,
         fetchedAt: Date.now(),
       };
       cacheEntry.details[detailKey] = detail;
@@ -328,6 +394,9 @@ module.exports = {
   parseGitHubUrl,
   normalizePr,
   normalizeIssue,
+  normalizeComments,
+  normalizeChecks,
+  normalizeRelease,
   scoreItem,
   CACHE_TTL_MS,
 };

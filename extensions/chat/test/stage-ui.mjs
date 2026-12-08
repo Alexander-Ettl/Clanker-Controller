@@ -1,0 +1,117 @@
+// Playwright visual & functional verification for Native GitHub Stage (with Select-to-Quote)
+// and Big-Screen CAD Stage webviews in both dark and light themes.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { chromium } from 'playwright';
+
+const require = createRequire(import.meta.url);
+const { renderGithubStageHtml, renderCadStageHtml } = require('../lib/stage-manager.js');
+
+const outDir = path.resolve('out/ui-review/stage');
+fs.mkdirSync(outDir, { recursive: true });
+
+const SAMPLE_ITEMS = [
+  {
+    kind: 'pr', number: 1, title: 'vscode and linux support', state: 'MERGED', author: 'jonas-hecht',
+    headRefName: 'vscode-and-linux-support', baseRefName: 'main', additions: 223, deletions: 2, changedFiles: 5,
+    url: 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/1',
+  },
+  {
+    kind: 'pr', number: 3, title: 'add light theme, follow theme of IDE', state: 'MERGED', author: 'jonas-hecht',
+    headRefName: 'light-theme', baseRefName: 'main', additions: 622, deletions: 474, changedFiles: 9,
+    url: 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/3',
+  },
+  {
+    kind: 'issue', number: 17, title: 'enhance wording for running prompt', state: 'OPEN', author: 'jonas-hecht',
+    url: 'https://github.com/Alexander-Ettl/Clanker-Controller/issues/17',
+    body: 'Instead of only showing "Thinking", rotate friendly running verbs while waiting for the model.',
+  },
+];
+const SAMPLE_DETAIL = {
+  ...SAMPLE_ITEMS[1],
+  body: 'Adds full VS Code light theme parity so Clanker Controller adapts cleanly to both dark and light IDE surfaces.\n\nIncludes contrast fixes for cards, buttons, and subtle dividers.',
+  labels: ['ui', 'theme'],
+  checks: [{ name: 'CI / check & test', conclusion: 'SUCCESS' }, { name: 'typecheck', conclusion: 'SUCCESS' }],
+  files: [
+    { path: 'extensions/chat/media/style.css', additions: 410, deletions: 320 },
+    { path: 'extensions/chat/media/settings.css', additions: 142, deletions: 98 },
+    { path: 'extensions/chat/media/main.js', additions: 70, deletions: 56 },
+  ],
+  comments: [
+    { author: 'jonas-hecht', createdAt: '2026-12-01T10:15:00Z', body: 'Tested in VS Code Light Modern and Light High Contrast — cards and buttons look crisp.' },
+    { author: 'Alexander-Ettl', createdAt: '2026-12-01T11:40:00Z', body: 'Merged! Love how clean the light surfaces feel now.' },
+  ],
+  diff: 'diff --git a/extensions/chat/media/style.css b/extensions/chat/media/style.css\n@@ -12,2 +12,4 @@\n+body.vscode-light { --chat-bg: #f6f6f7; }',
+};
+const SAMPLE_RELEASES = [
+  { kind: 'release', tagName: 'v0.5.2', name: 'Clanker Controller v0.5.2', isLatest: true, publishedAt: '2026-12-06T18:00:00Z', body: 'Live CAD previews, multi-vendor councils, and faster streaming.' },
+];
+
+const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
+try {
+  for (const theme of ['dark', 'light']) {
+    const page = await browser.newPage({ viewport: { width: 880, height: 640 } });
+    const postedMessages = [];
+    await page.exposeFunction('__recordPostMessage', (m) => postedMessages.push(m));
+    await page.addInitScript(() => {
+      window.acquireVsCodeApi = () => ({ postMessage: (m) => window.__recordPostMessage(m) });
+    });
+    await page.goto('about:blank');
+    const html = renderGithubStageHtml({
+      repoName: 'Alexander-Ettl/Clanker-Controller',
+      items: SAMPLE_ITEMS,
+      releases: SAMPLE_RELEASES,
+      selectedDetail: SAMPLE_DETAIL,
+      activeTab: 'prs',
+    });
+    await page.setContent(html, { waitUntil: 'load' });
+    if (theme === 'light') await page.evaluate(() => document.body.classList.add('vscode-light'));
+    await page.waitForTimeout(80);
+
+    // Programmatically select a sentence inside the PR comment and verify the floating "Quote to Clanker" pill appears!
+    await page.evaluate(() => {
+      const commentBody = document.querySelector('.gh-comment-body');
+      const range = document.createRange();
+      range.setStart(commentBody.firstChild, 0);
+      range.setEnd(commentBody.firstChild, 48);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.querySelector('#ghDetail').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await page.waitForTimeout(60);
+    const popVisible = await page.locator('#ghQuotePop').isVisible();
+    assert.equal(popVisible, true, `${theme}: floating Quote to Clanker pill appears on selection`);
+
+    await page.screenshot({ path: path.join(outDir, `github-stage-${theme}.png`) });
+
+    // Click "Quote to Clanker" and verify exact postMessage payload!
+    await page.locator('#ghQuotePop').click();
+    await page.waitForTimeout(40);
+    const posted = postedMessages.at(-1);
+    assert.equal(posted.type, 'quoteToChat');
+    assert.equal(posted.sourceLabel, 'PR #3');
+    assert.match(posted.text, /Tested in VS Code Light Modern/);
+
+    // Switch to Releases tab and verify release list renders cleanly.
+    await page.locator('.gh-tab[data-tab="releases"]').click();
+    assert.match(await page.locator('#ghList').innerText(), /v0\.5\.2/);
+
+    // Also render CAD Stage shell check (no script errors, crisp header + action buttons).
+    const cadHtml = renderCadStageHtml({
+      model: { name: 'enclosure_v4.step', filePath: '/tmp/enclosure_v4.step', ext: 'step', uri: 'data:text/plain;base64,QUFB' },
+      revision: 3,
+    });
+    await page.setContent(cadHtml, { waitUntil: 'load' });
+    if (theme === 'light') await page.evaluate(() => document.body.classList.add('vscode-light'));
+    assert.equal(await page.locator('#cadStageTitle').textContent(), 'enclosure_v4.step');
+    assert.equal(await page.locator('#cadStageRev').textContent(), 'rev 3');
+
+    await page.close();
+  }
+  console.log('stage-ui ok');
+} finally {
+  await browser.close();
+}

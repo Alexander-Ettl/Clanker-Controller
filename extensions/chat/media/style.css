@@ -6604,6 +6604,20 @@ body.vscode-light .live-preview-card {
   background: var(--accent);
   color: #fff;
 }
+.live-cad-stage-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 550 10.5px/1 var(--font-text);
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease);
+}
+.live-cad-stage-btn:hover { background: rgb(var(--ink) / 0.08); color: var(--text-primary); border-color: rgb(var(--ink) / 0.24); }
+.live-cad-stage-btn[hidden] { display: none; }
 .live-cad-icon-btn {
   width: 24px;
   height: 24px;

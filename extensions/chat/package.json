@@ -63,6 +63,7 @@
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
+            { "command": "aiChatPanel.openGithubStage", "title": "Clanker: Open GitHub Stage (PRs, Issues & Releases)" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
             {

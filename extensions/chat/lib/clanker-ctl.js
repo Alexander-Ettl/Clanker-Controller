@@ -146,6 +146,9 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
         'clanker-ctl tree',
         'clanker-ctl agent delegate --to "<model>" --task <name> --prompt "<text>" [--wait] [--timeout 540]',
         'clanker-ctl preview open <http://127.0.0.1:PORT/...> [--title "Remotion Studio"] [--kind video-studio|web|cad]',
+        'clanker-ctl stage list',
+        'clanker-ctl stage open <cad|web|github|file> <target> [--slot <id>] [--title "..."]',
+        'clanker-ctl stage close <slot>',
         'clanker-ctl media list | add <path> | inspect <id-or-name>',
         'clanker-ctl lane inspect [runId] [--lane <id>] [--with-snapshots]',
         'clanker-ctl lane steer <laneId> --prompt "<instruction>" [--run <runId>] [--interrupt]',
@@ -228,6 +231,24 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
       };
     } else {
       stderr.write(`Unknown preview verb "${sub}".\n`);
+      return 2;
+    }
+  } else if (group === 'stage') {
+    if (sub === 'list' || !sub) {
+      op = 'stage.list';
+    } else if (sub === 'open') {
+      op = 'stage.open';
+      params = {
+        kind: String(arg1 || flags.kind || '').toLowerCase(),
+        target: String(pos[3] || flags.target || flags.url || flags.path || ''),
+        ...(flags.slot ? { slot: String(flags.slot) } : {}),
+        ...(flags.title ? { title: String(flags.title) } : {}),
+      };
+    } else if (sub === 'close') {
+      op = 'stage.close';
+      params = { slot: String(arg1 || flags.slot || '') };
+    } else {
+      stderr.write(`Unknown stage verb "${sub}".\n`);
       return 2;
     }
   } else if (group === 'media') {
