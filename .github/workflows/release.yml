@@ -61,13 +61,13 @@ jobs:
         with:
           workspaces: rust
           key: release-clanker-core-${{ matrix.target }}
-      - name: Build stripped static clanker-core (${{ matrix.target }})
+      - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
         run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
-      - name: Upload clanker-core binary (${{ matrix.platform_key }})
+      - name: Upload Rust binaries (${{ matrix.platform_key }})
         uses: actions/upload-artifact@v4
         with:
           name: release-clanker-core-${{ matrix.platform_key }}
-          path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker-core*
+          path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker*
           retention-days: 1
 
   publish:

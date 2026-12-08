@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Builds stripped static `clanker-core` release binaries, stages them into
-// `<out-dir>/<platform>-<arch>/clanker-core[.exe]`, writes `<out-dir>/manifest.json`,
-// and verifies SHA-256 checksums + `--version` protocol handshake.
+// Builds stripped static `clanker-core` and `clankerd` release binaries, stages them into
+// `<out-dir>/<platform>-<arch>/{clanker-core,clankerd}[.exe]`, writes `<out-dir>/manifest.json`,
+// and verifies SHA-256 checksums + `--version` protocol handshakes.
 //
 // Usage:
 //   node scripts/build-rust-core.mjs [--target <triple|host>] [--out-dir <dir>] [--verify]
@@ -21,15 +21,15 @@ const RUST_DIR = path.join(ROOT, 'rust');
 const DEFAULT_OUT_DIR = path.join(ROOT, 'ai-chat-panel', 'bin');
 
 const TARGET_MAP = {
-  'x86_64-unknown-linux-musl': { platformKey: 'linux-x64', binName: 'clanker-core', isWindows: false, isMusl: true, isMsvc: false },
-  'x86_64-unknown-linux-gnu': { platformKey: 'linux-x64', binName: 'clanker-core', isWindows: false, isMusl: false, isMsvc: false },
-  'aarch64-unknown-linux-musl': { platformKey: 'linux-arm64', binName: 'clanker-core', isWindows: false, isMusl: true, isMsvc: false },
-  'aarch64-unknown-linux-gnu': { platformKey: 'linux-arm64', binName: 'clanker-core', isWindows: false, isMusl: false, isMsvc: false },
-  'x86_64-pc-windows-msvc': { platformKey: 'win32-x64', binName: 'clanker-core.exe', isWindows: true, isMusl: false, isMsvc: true },
-  'x86_64-pc-windows-gnu': { platformKey: 'win32-x64', binName: 'clanker-core.exe', isWindows: true, isMusl: false, isMsvc: false },
-  'aarch64-pc-windows-msvc': { platformKey: 'win32-arm64', binName: 'clanker-core.exe', isWindows: true, isMusl: false, isMsvc: true },
-  'x86_64-apple-darwin': { platformKey: 'darwin-x64', binName: 'clanker-core', isWindows: false, isMusl: false, isMsvc: false },
-  'aarch64-apple-darwin': { platformKey: 'darwin-arm64', binName: 'clanker-core', isWindows: false, isMusl: false, isMsvc: false },
+  'x86_64-unknown-linux-musl': { platformKey: 'linux-x64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: true, isMsvc: false },
+  'x86_64-unknown-linux-gnu': { platformKey: 'linux-x64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: false, isMsvc: false },
+  'aarch64-unknown-linux-musl': { platformKey: 'linux-arm64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: true, isMsvc: false },
+  'aarch64-unknown-linux-gnu': { platformKey: 'linux-arm64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: false, isMsvc: false },
+  'x86_64-pc-windows-msvc': { platformKey: 'win32-x64', binName: 'clanker-core.exe', daemonBinName: 'clankerd.exe', isWindows: true, isMusl: false, isMsvc: true },
+  'x86_64-pc-windows-gnu': { platformKey: 'win32-x64', binName: 'clanker-core.exe', daemonBinName: 'clankerd.exe', isWindows: true, isMusl: false, isMsvc: false },
+  'aarch64-pc-windows-msvc': { platformKey: 'win32-arm64', binName: 'clanker-core.exe', daemonBinName: 'clankerd.exe', isWindows: true, isMusl: false, isMsvc: true },
+  'x86_64-apple-darwin': { platformKey: 'darwin-x64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: false, isMsvc: false },
+  'aarch64-apple-darwin': { platformKey: 'darwin-arm64', binName: 'clanker-core', daemonBinName: 'clankerd', isWindows: false, isMusl: false, isMsvc: false },
 };
 
 const PLATFORM_KEY_RE = /^(linux|win32|darwin)-(x64|arm64)$/;
@@ -60,6 +60,7 @@ function resolveTargetSpec(targetArg) {
       cargoTarget: null,
       platformKey: `${process.platform}-${process.arch}`,
       binName: isWindows ? 'clanker-core.exe' : 'clanker-core',
+      daemonBinName: isWindows ? 'clankerd.exe' : 'clankerd',
       isWindows,
       isMusl: false,
       isMsvc: isWindows,
@@ -137,6 +138,7 @@ export function generateManifest(outDir, { version = readCargoVersion(), fixUnix
   }
 
   const binaries = {};
+  const daemons = {};
   const entries = fs.readdirSync(absOut, { withFileTypes: true })
     .filter((d) => d.isDirectory() && PLATFORM_KEY_RE.test(d.name))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -146,18 +148,31 @@ export function generateManifest(outDir, { version = readCargoVersion(), fixUnix
     const isWin = platformKey.startsWith('win32-');
     const binName = isWin ? 'clanker-core.exe' : 'clanker-core';
     const fullPath = path.join(absOut, platformKey, binName);
-    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) continue;
-
-    if (fixUnixPermissions && !isWin && process.platform !== 'win32') {
-      fs.chmodSync(fullPath, 0o755);
+    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+      if (fixUnixPermissions && !isWin && process.platform !== 'win32') {
+        fs.chmodSync(fullPath, 0o755);
+      }
+      const stat = fs.statSync(fullPath);
+      binaries[platformKey] = {
+        path: `${platformKey}/${binName}`,
+        sha256: sha256File(fullPath),
+        size: stat.size,
+      };
     }
 
-    const stat = fs.statSync(fullPath);
-    binaries[platformKey] = {
-      path: `${platformKey}/${binName}`,
-      sha256: sha256File(fullPath),
-      size: stat.size,
-    };
+    const daemonName = isWin ? 'clankerd.exe' : 'clankerd';
+    const daemonPath = path.join(absOut, platformKey, daemonName);
+    if (fs.existsSync(daemonPath) && fs.statSync(daemonPath).isFile()) {
+      if (fixUnixPermissions && !isWin && process.platform !== 'win32') {
+        fs.chmodSync(daemonPath, 0o755);
+      }
+      const stat = fs.statSync(daemonPath);
+      daemons[platformKey] = {
+        path: `${platformKey}/${daemonName}`,
+        sha256: sha256File(daemonPath),
+        size: stat.size,
+      };
+    }
   }
 
   if (Object.keys(binaries).length === 0) {
@@ -168,6 +183,7 @@ export function generateManifest(outDir, { version = readCargoVersion(), fixUnix
     protocolVersion: PROTOCOL_VERSION,
     version,
     binaries,
+    ...(Object.keys(daemons).length > 0 ? { daemons } : {}),
   };
 
   const manifestPath = path.join(absOut, 'manifest.json');
@@ -206,44 +222,58 @@ export function verifyManifestDir(binDir, {
     if (!manifest.binaries[required]) {
       throw new Error(`manifest.json missing required platform "${required}" (found: ${platformKeys.join(', ')})`);
     }
+    if (manifest.daemons && !manifest.daemons[required]) {
+      throw new Error(`manifest.json missing required clankerd platform "${required}"`);
+    }
   }
 
-  const verified = [];
-  for (const [platformKey, entry] of Object.entries(manifest.binaries)) {
+  const verifyEntry = (label, platformKey, entry) => {
     if (!entry || typeof entry.path !== 'string' || typeof entry.sha256 !== 'string' || !Number.isInteger(entry.size)) {
-      throw new Error(`Invalid manifest entry for ${platformKey}`);
+      throw new Error(`Invalid manifest ${label} entry for ${platformKey}`);
     }
     if (path.isAbsolute(entry.path) || entry.path.includes('..')) {
-      throw new Error(`Unsafe relative path in manifest for ${platformKey}: ${entry.path}`);
+      throw new Error(`Unsafe relative path in manifest ${label} for ${platformKey}: ${entry.path}`);
     }
     const resolved = path.resolve(absDir, ...entry.path.split('/'));
     if (!resolved.startsWith(absDir + path.sep)) {
-      throw new Error(`Manifest path escapes bin directory for ${platformKey}: ${entry.path}`);
+      throw new Error(`Manifest ${label} path escapes bin directory for ${platformKey}: ${entry.path}`);
     }
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
-      throw new Error(`Missing binary for ${platformKey}: ${resolved}`);
+      throw new Error(`Missing ${label} binary for ${platformKey}: ${resolved}`);
     }
 
     const stat = fs.statSync(resolved);
     if (stat.size !== entry.size) {
-      throw new Error(`Size mismatch for ${platformKey}: expected ${entry.size}, got ${stat.size}`);
+      throw new Error(`Size mismatch for ${label} ${platformKey}: expected ${entry.size}, got ${stat.size}`);
     }
 
     const actualSha = sha256File(resolved);
     if (actualSha !== entry.sha256.toLowerCase()) {
-      throw new Error(`SHA-256 mismatch for ${platformKey}: expected ${entry.sha256}, got ${actualSha}`);
+      throw new Error(`SHA-256 mismatch for ${label} ${platformKey}: expected ${entry.sha256}, got ${actualSha}`);
     }
 
     if (checkUnixExecutableBit && process.platform !== 'win32' && !platformKey.startsWith('win32-')) {
       if ((stat.mode & 0o111) === 0) {
-        throw new Error(`Unix binary is missing executable permission (+x): ${resolved}`);
+        throw new Error(`Unix ${label} binary is missing executable permission (+x): ${resolved}`);
       }
     }
 
-    verified.push({ platformKey, path: resolved, size: stat.size, sha256: actualSha });
+    return { platformKey, kind: label, path: resolved, size: stat.size, sha256: actualSha };
+  };
+
+  const verified = [];
+  for (const [platformKey, entry] of Object.entries(manifest.binaries)) {
+    verified.push(verifyEntry('clanker-core', platformKey, entry));
+  }
+  const verifiedDaemons = [];
+  if (manifest.daemons && typeof manifest.daemons === 'object' && !Array.isArray(manifest.daemons)) {
+    for (const [platformKey, entry] of Object.entries(manifest.daemons)) {
+      verifiedDaemons.push(verifyEntry('clankerd', platformKey, entry));
+    }
   }
 
   let handshake = null;
+  let daemonHandshake = null;
   if (verifyHostBinary) {
     const hostKey = `${process.platform}-${process.arch}`;
     const hostEntry = manifest.binaries[hostKey];
@@ -271,9 +301,37 @@ export function verifyManifestDir(binDir, {
     if (!Array.isArray(handshake.providers) || handshake.providers.length === 0) {
       throw new Error('Handshake missing non-empty providers array');
     }
+
+    const hostDaemonEntry = manifest.daemons?.[hostKey];
+    if (hostDaemonEntry) {
+      const hostDaemon = path.resolve(absDir, ...hostDaemonEntry.path.split('/'));
+      const rawDaemon = execFileSync(hostDaemon, ['--version'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const daemonLine = rawDaemon.split(/\r?\n/).find((l) => l.trim());
+      if (!daemonLine) {
+        throw new Error(`${hostDaemon} --version produced empty output`);
+      }
+      daemonHandshake = JSON.parse(daemonLine);
+      if (daemonHandshake.name !== 'clankerd') {
+        throw new Error(`Daemon handshake name=${daemonHandshake.name} (expected clankerd)`);
+      }
+      if (daemonHandshake.protocolVersion !== PROTOCOL_VERSION) {
+        throw new Error(`Daemon handshake protocolVersion=${daemonHandshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
+      }
+      if (daemonHandshake.version !== manifest.version) {
+        throw new Error(`Daemon handshake version=${daemonHandshake.version} does not match manifest.json version=${manifest.version}`);
+      }
+      if (daemonHandshake.authMethod !== 'clankerd/authenticate') {
+        throw new Error(`Daemon handshake authMethod=${daemonHandshake.authMethod} (expected clankerd/authenticate)`);
+      }
+    }
   }
 
-  return { manifest, verified, handshake };
+  return { manifest, verified, verifiedDaemons, handshake, daemonHandshake };
 }
 
 function extractVsix(vsixPath, destDir) {
@@ -336,6 +394,9 @@ export function verifyVsix(vsixPathOrDir, { requirePlatforms = [] } = {}) {
     if (result.handshake) {
       console.log(`[vsix-verify] Handshake OK: ${result.handshake.name}@${result.handshake.version} protocolVersion=${result.handshake.protocolVersion} providers=[${result.handshake.providers.join(', ')}]`);
     }
+    if (result.daemonHandshake) {
+      console.log(`[vsix-verify] Daemon OK: ${result.daemonHandshake.name}@${result.daemonHandshake.version} transport=${result.daemonHandshake.transport} auth=${result.daemonHandshake.authMethod}`);
+    }
     return result;
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
@@ -354,7 +415,7 @@ function buildTarget(spec, outDir) {
     env.RUSTFLAGS = appendRustFlag(env.RUSTFLAGS, '-C target-feature=+crt-static');
   }
 
-  const cargoArgs = ['build', '--release', '--bin', 'clanker-core'];
+  const cargoArgs = ['build', '--release', '--bin', 'clanker-core', '--bin', 'clankerd'];
   if (spec.cargoTarget) {
     cargoArgs.push('--target', spec.cargoTarget);
   }
@@ -375,30 +436,43 @@ function buildTarget(spec, outDir) {
     throw new Error(`cargo build failed with exit code ${build.status}`);
   }
 
-  const builtBin = spec.cargoTarget
-    ? path.join(cargoTargetDir, spec.cargoTarget, 'release', spec.binName)
-    : path.join(cargoTargetDir, 'release', spec.binName);
+  const releaseDir = spec.cargoTarget
+    ? path.join(cargoTargetDir, spec.cargoTarget, 'release')
+    : path.join(cargoTargetDir, 'release');
+  const builtBin = path.join(releaseDir, spec.binName);
+  const builtDaemon = path.join(releaseDir, spec.daemonBinName);
 
   if (!fs.existsSync(builtBin)) {
     throw new Error(`Expected built binary not found: ${builtBin}`);
   }
+  if (!fs.existsSync(builtDaemon)) {
+    throw new Error(`Expected built daemon binary not found: ${builtDaemon}`);
+  }
 
   if (spec.isMusl) {
     verifyLinuxMuslStatic(builtBin);
+    verifyLinuxMuslStatic(builtDaemon);
   }
 
   const absOut = path.resolve(outDir);
   const destDir = path.join(absOut, spec.platformKey);
   fs.mkdirSync(destDir, { recursive: true });
   const destBin = path.join(destDir, spec.binName);
+  const destDaemon = path.join(destDir, spec.daemonBinName);
   fs.copyFileSync(builtBin, destBin);
+  fs.copyFileSync(builtDaemon, destDaemon);
   if (!spec.isWindows && process.platform !== 'win32') {
     fs.chmodSync(destBin, 0o755);
+    fs.chmodSync(destDaemon, 0o755);
   }
 
   const { manifestPath, manifest } = generateManifest(absOut);
   const entry = manifest.binaries[spec.platformKey];
+  const daemonEntry = manifest.daemons?.[spec.platformKey];
   console.log(`[build-rust-core] Staged ${destBin} (${entry.size} bytes, sha256=${entry.sha256})`);
+  if (daemonEntry) {
+    console.log(`[build-rust-core] Staged ${destDaemon} (${daemonEntry.size} bytes, sha256=${daemonEntry.sha256})`);
+  }
   console.log(`[build-rust-core] Updated ${manifestPath}`);
 }
 

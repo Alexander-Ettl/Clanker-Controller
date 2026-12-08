@@ -27,6 +27,9 @@ const {
   defaultClankerdEndpoint,
   isWindowsPipe,
   resolveDaemonConfig,
+  isClankerdEnabled,
+  resolveDaemonBinary,
+  spawnLocalDaemon,
   shutdownSharedDaemons,
 } = require('../lib/clankerd-client.js');
 const {
@@ -37,6 +40,7 @@ const {
 const { createFakeCliBins } = require('./fake-cli/engine-adapter.js');
 
 const CORE_BIN = resolveCoreBinary({ allowDevTarget: true });
+const DAEMON_BIN = resolveDaemonBinary({ allowDevTarget: true });
 
 function makeTestEndpoint(prefix = 'clankerd-test') {
   const tag = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -86,13 +90,17 @@ async function startFakeClankerd({
         receivedFrames.push(frame);
 
         if (!authenticated) {
-          if (frame.kind !== 'auth' || frame.token !== token) {
+          const validReq = frame.kind === 'req'
+            && frame.method === 'clankerd/authenticate'
+            && frame.params?.scheme === 'bearer'
+            && frame.params?.token === token;
+          if (!validReq) {
             send({
               v: 1,
               kind: 'res',
-              id: frame.id || 'auth',
+              id: frame.id || 'clankerd:auth',
               ok: false,
-              error: { code: 'UNAUTHORIZED', message: 'Invalid or missing bearer token' },
+              error: { code: 'UNAUTHENTICATED', message: 'Invalid or missing bearer token' },
             });
             socket.end();
             return;
@@ -101,19 +109,24 @@ async function startFakeClankerd({
           send({
             v: 1,
             kind: 'res',
-            id: frame.id || 'auth',
+            id: frame.id || 'clankerd:auth',
             ok: true,
             result: {
-              name: 'clankerd',
+              daemon: 'clankerd',
               version: '0.5.0-fake',
               protocolVersion,
               pid: process.pid,
-              providers,
-              capabilities: {
-                hostRpc: ['agy_trajectory_read'],
-                reservedHostRpc: ['fs/read_text_file', 'terminal/create'],
-                acpEvents: true,
-                acpClient: true,
+              core: {
+                name: 'clanker-core',
+                version: '0.5.0-fake',
+                protocolVersion,
+                providers,
+                capabilities: {
+                  hostRpc: ['agy_trajectory_read'],
+                  reservedHostRpc: ['fs/read_text_file', 'terminal/create'],
+                  acpEvents: true,
+                  acpClient: true,
+                },
               },
             },
           });
@@ -253,7 +266,7 @@ test('ClankerdClient rejects bad bearer tokens and unsupported protocol versions
 
   await assert.rejects(
     () => badAuth.connect(),
-    (err) => err.code === 'UNAUTHORIZED' && /Invalid or missing bearer token/i.test(err.message),
+    (err) => (err.code === 'UNAUTHENTICATED' || err.code === 'UNAUTHORIZED') && /Invalid or missing bearer token/i.test(err.message),
   );
   assert.equal(badAuth.dead, true);
 
@@ -537,4 +550,63 @@ test('RustStreamEngine transparently falls back from unreachable clankerd to std
   assert.equal(Boolean(events.at(-1).interrupted), false);
   assert.equal(engine._transport, CORE_BIN ? 'stdio' : 'node');
   assert.ok(diagnostics.some((d) => /falling back to stdio clanker-core/i.test(d)));
+});
+
+test('isClankerdEnabled respects env overrides and setting fallback', () => {
+  assert.equal(isClankerdEnabled(() => true, {}), true);
+  assert.equal(isClankerdEnabled(() => false, {}), false);
+  assert.equal(isClankerdEnabled(() => true, { CLANKER_USE_DAEMON: '0' }), false);
+  assert.equal(isClankerdEnabled(() => false, { CLANKERD_ENABLED: '1' }), true);
+});
+
+test('Real Rust clankerd binary authenticates via clankerd/authenticate and executes a fake-CLI turn end-to-end', { skip: !DAEMON_BIN ? 'clankerd binary not built yet' : false }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-real-daemon-'));
+  const binDir = path.join(root, 'bin');
+  const cwd = path.join(root, 'ws');
+  fs.mkdirSync(cwd, { recursive: true });
+  const binaryPaths = createFakeCliBins(binDir);
+  const locateImpl = (agent) => ({ agent, path: binaryPaths[agent] || null, checked: [] });
+
+  const daemon = await spawnLocalDaemon({
+    daemonBinaryPath: DAEMON_BIN,
+    parentPid: process.pid,
+    idleTimeoutMs: 30_000,
+  });
+  assert.ok(daemon && daemon.endpoint && daemon.token);
+  t.after(async () => {
+    shutdownSharedDaemons({ shutdownDaemon: false });
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
+  });
+
+  const engine = new RustStreamEngine({
+    cwd,
+    chatId: 'real-clankerd-e2e',
+    binaryPaths,
+    locateImpl,
+    isolatedSidecar: true,
+    permissionMode: 'fullAccess',
+    clankerd: {
+      endpoint: daemon.endpoint,
+      token: daemon.token,
+      requireDaemon: true,
+      ownsDaemon: false,
+    },
+  });
+  t.after(() => engine.dispose());
+
+  const connected = await engine.connectDaemon();
+  assert.equal(connected.transport, 'daemon');
+  assert.ok(connected.client.providers.has('claude'));
+  assert.ok(Number.isInteger(connected.client.pid) && connected.client.pid > 1);
+
+  const events = await runTurn(engine, {
+    agent: 'claude',
+    prompt: 'HELLO_REAL_CLANKERD',
+    model: 'claude-sonnet-5-5',
+  });
+  assert.match(events.find((e) => e.type === 'delta')?.text || '', /HELLO_REAL_CLANKERD/);
+  assert.equal(events.at(-1).type, 'turn_complete');
+  assert.equal(Boolean(events.at(-1).interrupted), false);
+  assert.equal(engine._transport, 'daemon');
 });

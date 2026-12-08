@@ -6,19 +6,30 @@
 // `clanker-core` sidecar transport.
 
 const { EventEmitter } = require('node:events');
+const { spawn, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+const { resolveShim } = require('./binary-locator.js');
+
 const PROTOCOL_VERSION = 1;
+const AUTH_METHOD = 'clankerd/authenticate';
+const AUTH_SCHEME = 'bearer';
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const DEFAULT_CONNECT_TIMEOUT_MS = 3000;
 const DEFAULT_AUTH_TIMEOUT_MS = 5000;
+const DEFAULT_STARTUP_TIMEOUT_MS = 5000;
+const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini']);
 
 const sharedDaemonClients = new Map(); // endpoint -> ClankerdClient
+const daemonHandshakeCache = new Map(); // binPath -> { mtimeMs, handshake }
+let hostDaemonHandle = null;
+let hostDaemonPromise = null;
+let hostDaemonExitHooked = false;
 
 /** Byte-safe incremental NDJSON framer (16 MiB cap, CRLF-safe, split-UTF-8-safe). */
 class NdjsonByteFramer {
@@ -126,6 +137,7 @@ function resolveDaemonConfig(options = {}, env = process.env) {
     return { enabled: false, mode: 'stdio' };
   }
 
+  const useHostDaemon = Boolean(clankerd?.useHostDaemon ?? raw.useHostDaemon ?? false);
   const endpoint = clankerd?.endpoint
     || clankerd?.socketPath
     || raw.daemonEndpoint
@@ -155,8 +167,9 @@ function resolveDaemonConfig(options = {}, env = process.env) {
   );
 
   return {
-    enabled: Boolean(endpoint),
+    enabled: Boolean(endpoint) || useHostDaemon,
     requested: true,
+    useHostDaemon,
     mode,
     endpoint,
     token: resolvedToken,
@@ -345,9 +358,13 @@ class ClankerdClient extends EventEmitter {
           ? this.authFrameBuilder({ id: this._authId, token: this.token, protocolVersion: PROTOCOL_VERSION })
           : {
               v: PROTOCOL_VERSION,
-              kind: 'auth',
+              kind: 'req',
               id: this._authId,
-              token: this.token,
+              method: AUTH_METHOD,
+              params: {
+                scheme: AUTH_SCHEME,
+                token: this.token,
+              },
             };
 
         this._authTimer = setTimeout(() => {
@@ -660,11 +677,14 @@ class ClankerdClient extends EventEmitter {
     }
 
     const result = (frame.result && typeof frame.result === 'object') ? frame.result : frame;
-    const hs = (result.handshake && typeof result.handshake === 'object') ? result.handshake : result;
+    const hs = (result.core && typeof result.core === 'object')
+      ? result.core
+      : ((result.handshake && typeof result.handshake === 'object') ? result.handshake : result);
 
-    if (hs.protocolVersion !== undefined && hs.protocolVersion !== PROTOCOL_VERSION) {
+    const reportedVersion = result.protocolVersion ?? hs.protocolVersion;
+    if (reportedVersion !== undefined && reportedVersion !== PROTOCOL_VERSION) {
       rejectAuth(makeClientError(
-        `Unsupported clankerd protocolVersion=${hs.protocolVersion} (expected ${PROTOCOL_VERSION})`,
+        `Unsupported clankerd protocolVersion=${reportedVersion} (expected ${PROTOCOL_VERSION})`,
         'DAEMON_PROTOCOL_MISMATCH',
       ));
       return;
@@ -676,10 +696,12 @@ class ClankerdClient extends EventEmitter {
       this.daemonPid = hs.pid;
     }
 
+    const daemonName = typeof result.daemon === 'string' ? result.daemon : (typeof result.name === 'string' ? result.name : null);
     if (Array.isArray(hs.providers) && hs.providers.length > 0) {
       this.handshake = {
         ...this.handshake,
         ...hs,
+        ...(daemonName ? { name: daemonName } : {}),
         protocolVersion: PROTOCOL_VERSION,
         providers: [...hs.providers],
       };
@@ -687,7 +709,7 @@ class ClankerdClient extends EventEmitter {
     } else {
       this.handshake = {
         ...this.handshake,
-        ...(typeof hs.name === 'string' ? { name: hs.name } : {}),
+        ...(daemonName || typeof hs.name === 'string' ? { name: daemonName || hs.name } : {}),
         ...(typeof hs.version === 'string' ? { version: hs.version } : {}),
         ...(hs.capabilities && typeof hs.capabilities === 'object'
           ? { capabilities: { ...this.handshake.capabilities, ...hs.capabilities } }
@@ -880,16 +902,349 @@ async function connectWithFallback({
   };
 }
 
+/** Resolves whether the local `clankerd` daemon is enabled via env override or setting. */
+function isClankerdEnabled(getSetting = () => true, env = process.env) {
+  const raw = env.CLANKER_USE_DAEMON ?? env.CLANKERD_ENABLED;
+  if (raw !== undefined && raw !== '') {
+    const norm = String(raw).trim().toLowerCase();
+    if (norm === '0' || norm === 'false' || norm === 'off' || norm === 'no') return false;
+    if (norm === '1' || norm === 'true' || norm === 'on' || norm === 'yes') return true;
+  }
+  try {
+    return Boolean(getSetting());
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves `.cmd`/`.bat` shims on Windows so Node never raises `EINVAL` without a shell. */
+function resolveDaemonSpawn(binPath, args = []) {
+  const isCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
+  if (!isCmd) return { command: binPath, args, shell: false };
+  const shim = resolveShim(binPath);
+  if (shim) return { command: shim.command, args: [...shim.args, ...args], shell: false };
+  return { command: `"${binPath}"`, args, shell: true };
+}
+
+/**
+ * Resolves the `clankerd` binary path for the current platform/arch.
+ * Returns `null` when no matching binary exists.
+ */
+function resolveDaemonBinary({ daemonBinaryPath = null, allowDevTarget = false, env = process.env } = {}) {
+  const binName = process.platform === 'win32' ? 'clankerd.exe' : 'clankerd';
+
+  const explicitOverride = (daemonBinaryPath && typeof daemonBinaryPath === 'string')
+    ? daemonBinaryPath
+    : (env.CLANKERD_BIN || null);
+  if (explicitOverride) {
+    const resolved = path.resolve(explicitOverride);
+    try {
+      return fs.statSync(resolved).isFile() ? resolved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const candidates = [];
+  // Packaged VSIX binary location: ai-chat-panel/bin/<platform>-<arch>/clankerd[.exe]
+  candidates.push(path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, binName));
+
+  const devAllowed = allowDevTarget
+    || env.CLANKER_RUST_CORE === '1'
+    || env.CLANKER_USE_DAEMON === '1'
+    || env.CLANKERD_ENABLED === '1'
+    || String(env.CLANKER_TEST_ENGINE || '').toLowerCase() === 'rust'
+    || Boolean(env.CARGO_TARGET_DIR);
+
+  if (devAllowed) {
+    if (env.CARGO_TARGET_DIR) {
+      candidates.push(path.join(env.CARGO_TARGET_DIR, 'release', binName));
+      candidates.push(path.join(env.CARGO_TARGET_DIR, 'debug', binName));
+    }
+    const repoRoot = path.resolve(__dirname, '..', '..');
+    const repoName = path.basename(repoRoot);
+    const externalBase = process.platform === 'win32'
+      ? path.join('C:\\Dev', 'tools', 'cargo-target', repoName)
+      : path.join(os.homedir(), 'dev', 'tools', 'cargo-target', repoName);
+    candidates.push(path.join(externalBase, 'release', binName));
+    candidates.push(path.join(externalBase, 'debug', binName));
+    candidates.push(path.join(repoRoot, 'rust', 'target', 'release', binName));
+    candidates.push(path.join(repoRoot, 'rust', 'target', 'debug', binName));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const stat = fs.statSync(candidate);
+      if (stat.isFile()) return candidate;
+    } catch { /* continue */ }
+  }
+  return null;
+}
+
+/** Verifies `clankerd --version` JSON handshake and caches by path + mtime. */
+function verifyDaemonHandshake(binPath) {
+  const stat = fs.statSync(binPath);
+  const cached = daemonHandshakeCache.get(binPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
+
+  const spec = resolveDaemonSpawn(binPath, ['--version']);
+  const raw = execFileSync(spec.command, spec.args, {
+    encoding: 'utf8',
+    timeout: 4000,
+    windowsHide: true,
+    shell: spec.shell,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const line = raw.split(/\r?\n/).find((l) => l.trim());
+  if (!line) throw new Error(`clankerd --version returned empty output (${binPath})`);
+  const handshake = JSON.parse(line);
+  if (handshake.name !== 'clankerd') {
+    throw new Error(`Unexpected clankerd binary name="${handshake.name}" (${binPath})`);
+  }
+  if (handshake.protocolVersion !== PROTOCOL_VERSION) {
+    throw new Error(`Unsupported clankerd protocolVersion=${handshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
+  }
+  if (handshake.authMethod && handshake.authMethod !== AUTH_METHOD) {
+    throw new Error(`Unsupported clankerd authMethod="${handshake.authMethod}" (expected "${AUTH_METHOD}")`);
+  }
+  daemonHandshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
+  return handshake;
+}
+
+/**
+ * Spawns a supervised `clankerd` process (`--parent-pid`) with a fresh 256-bit bearer token
+ * passed exclusively via `CLANKERD_TOKEN` (wiped immediately by `clankerd` at startup).
+ * Resolves with `{ endpoint, token, pid, version, transport, authMethod, binPath, child, dead, stop }`.
+ */
+function spawnLocalDaemon({
+  daemonBinaryPath = null,
+  allowDevTarget = false,
+  parentPid = process.pid,
+  idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+  authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS,
+  startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS,
+  socketPath = null,
+  token = null,
+  env = process.env,
+  onExit = null,
+} = {}) {
+  const binPath = resolveDaemonBinary({ daemonBinaryPath, allowDevTarget, env });
+  if (!binPath) return Promise.resolve(null);
+
+  verifyDaemonHandshake(binPath);
+
+  const resolvedToken = (typeof token === 'string' && token.trim().length >= 32)
+    ? token.trim()
+    : crypto.randomBytes(32).toString('hex');
+
+  const args = [];
+  if (socketPath) args.push('--socket', socketPath);
+  if (Number.isInteger(parentPid) && parentPid > 1) args.push('--parent-pid', String(parentPid));
+  if (Number.isInteger(idleTimeoutMs) && idleTimeoutMs >= 0) args.push('--idle-timeout-ms', String(idleTimeoutMs));
+  if (Number.isInteger(authTimeoutMs) && authTimeoutMs > 0) args.push('--auth-timeout-ms', String(authTimeoutMs));
+
+  const spec = resolveDaemonSpawn(binPath, args);
+  const childEnv = { ...env, CLANKERD_TOKEN: resolvedToken };
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let stderrTail = '';
+    let child;
+    try {
+      child = spawn(spec.command, spec.args, {
+        env: childEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        shell: spec.shell,
+      });
+    } catch (error) {
+      reject(makeClientError(`Failed to spawn clankerd (${binPath}): ${error.message}`, 'DAEMON_SPAWN_ERROR', error));
+      return;
+    }
+
+    const framer = new NdjsonByteFramer(MAX_FRAME_BYTES);
+    const handle = {
+      endpoint: null,
+      token: resolvedToken,
+      pid: child.pid || null,
+      version: null,
+      transport: null,
+      authMethod: AUTH_METHOD,
+      binPath,
+      child,
+      dead: false,
+      stop() {
+        if (handle.dead || child.exitCode !== null || child.signalCode !== null) {
+          handle.dead = true;
+          return Promise.resolve();
+        }
+        return new Promise((done) => {
+          let finished = false;
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(hardTimer);
+            handle.dead = true;
+            done();
+          };
+          child.once('exit', finish);
+          const hardTimer = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) {
+              try { child.kill('SIGKILL'); } catch { /* gone */ }
+            }
+            finish();
+          }, 1500);
+          hardTimer.unref?.();
+          try { child.kill('SIGTERM'); } catch { finish(); }
+        });
+      },
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      handle.dead = true;
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill('SIGKILL'); } catch { /* gone */ }
+      }
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      fail(makeClientError(`Timed out waiting for clankerd startup line (${startupTimeoutMs}ms)`, 'DAEMON_START_TIMEOUT'));
+    }, startupTimeoutMs);
+    timer.unref?.();
+
+    child.stderr?.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+    });
+
+    child.stdout?.on('data', (chunk) => {
+      if (settled) return;
+      framer.push(chunk, (line) => {
+        if (settled) return;
+        let info;
+        try {
+          info = JSON.parse(line);
+        } catch {
+          fail(makeClientError(`clankerd printed non-JSON startup line: ${line.slice(0, 160)}`, 'DAEMON_BAD_STARTUP'));
+          return;
+        }
+        if (info?.protocolVersion !== PROTOCOL_VERSION || typeof info?.endpoint !== 'string' || !info.endpoint) {
+          fail(makeClientError(`Invalid clankerd startup announcement: ${line.slice(0, 160)}`, 'DAEMON_BAD_STARTUP'));
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        handle.endpoint = info.endpoint;
+        handle.pid = Number.isInteger(info.pid) ? info.pid : (child.pid || null);
+        handle.version = typeof info.version === 'string' ? info.version : null;
+        handle.transport = typeof info.transport === 'string' ? info.transport : null;
+        handle.authMethod = typeof info.authMethod === 'string' ? info.authMethod : AUTH_METHOD;
+        resolve(handle);
+      }, (err) => {
+        fail(makeClientError(`clankerd startup framing error: ${err.message}`, 'DAEMON_BAD_STARTUP', err));
+      });
+    });
+
+    child.once('error', (error) => {
+      fail(makeClientError(`clankerd process error: ${error.message}`, 'DAEMON_SPAWN_ERROR', error));
+    });
+
+    child.once('exit', (code, signal) => {
+      handle.dead = true;
+      if (!settled) {
+        const detail = stderrTail.trim().split(/\r?\n/).pop() || `exit code ${code ?? signal}`;
+        fail(makeClientError(`clankerd exited before ready (${detail})`, 'DAEMON_EXITED_EARLY'));
+        return;
+      }
+      onExit?.({ code, signal, stderr: stderrTail.trim() });
+    });
+  });
+}
+
+/** Returns the active host-managed `clankerd` handle synchronously if ready, else `null`. */
+function getLocalDaemon() {
+  if (!hostDaemonHandle || hostDaemonHandle.dead || !hostDaemonHandle.endpoint) return null;
+  return hostDaemonHandle;
+}
+
+/** Ensures a single shared local `clankerd` daemon is running for this extension host. */
+function ensureLocalDaemon(options = {}) {
+  const existing = getLocalDaemon();
+  if (existing) return Promise.resolve(existing);
+  if (hostDaemonPromise) return hostDaemonPromise;
+
+  if (!hostDaemonExitHooked) {
+    hostDaemonExitHooked = true;
+    process.once('exit', () => {
+      const active = hostDaemonHandle;
+      hostDaemonHandle = null;
+      if (active && !active.dead && active.child && active.child.exitCode === null) {
+        try { active.child.kill('SIGTERM'); } catch { /* ignore */ }
+      }
+    });
+  }
+
+  hostDaemonPromise = spawnLocalDaemon({
+    ...options,
+    onExit: (info) => {
+      if (hostDaemonHandle?.child === info?.child || hostDaemonHandle?.dead) {
+        hostDaemonHandle = null;
+      }
+      options.onExit?.(info);
+    },
+  }).then((handle) => {
+    if (handle) {
+      hostDaemonHandle = handle;
+      handle.child.once('exit', () => {
+        if (hostDaemonHandle === handle) hostDaemonHandle = null;
+      });
+    }
+    return handle;
+  }).finally(() => {
+    hostDaemonPromise = null;
+  });
+
+  return hostDaemonPromise;
+}
+
+/** Stops the host-managed local `clankerd` daemon and disconnects shared clients. */
+async function stopLocalDaemon() {
+  const pending = hostDaemonPromise;
+  if (pending) {
+    await pending.catch(() => {});
+  }
+  const active = hostDaemonHandle;
+  hostDaemonHandle = null;
+  shutdownSharedDaemons({ shutdownDaemon: Boolean(active) });
+  if (active) {
+    await active.stop().catch(() => {});
+  }
+}
+
 module.exports = {
   PROTOCOL_VERSION,
+  AUTH_METHOD,
+  AUTH_SCHEME,
   MAX_FRAME_BYTES,
   DEFAULT_CONNECT_TIMEOUT_MS,
   DEFAULT_AUTH_TIMEOUT_MS,
+  DEFAULT_STARTUP_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
   NdjsonByteFramer,
   ClankerdClient,
   isWindowsPipe,
   defaultClankerdEndpoint,
   resolveDaemonConfig,
+  isClankerdEnabled,
+  resolveDaemonBinary,
+  verifyDaemonHandshake,
+  spawnLocalDaemon,
+  ensureLocalDaemon,
+  getLocalDaemon,
+  stopLocalDaemon,
   getSharedDaemonClient,
   shutdownSharedDaemons,
   connectWithFallback,

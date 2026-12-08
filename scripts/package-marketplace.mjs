@@ -65,9 +65,11 @@ function preserveUnixBinPermissions(destBinDir) {
   if (process.platform === 'win32' || !fs.existsSync(destBinDir)) return;
   for (const entry of fs.readdirSync(destBinDir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('win32-')) continue;
-    const candidate = path.join(destBinDir, entry.name, 'clanker-core');
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-      fs.chmodSync(candidate, 0o755);
+    for (const name of ['clanker-core', 'clankerd']) {
+      const candidate = path.join(destBinDir, entry.name, name);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        fs.chmodSync(candidate, 0o755);
+      }
     }
   }
 }

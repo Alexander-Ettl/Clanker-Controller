@@ -26,6 +26,12 @@ const {
   NdjsonByteFramer,
   ClankerdClient,
   resolveDaemonConfig,
+  isClankerdEnabled,
+  resolveDaemonBinary,
+  verifyDaemonHandshake,
+  ensureLocalDaemon,
+  getLocalDaemon,
+  stopLocalDaemon,
   getSharedDaemonClient,
   shutdownSharedDaemons,
   connectWithFallback,
@@ -755,15 +761,27 @@ class RustStreamEngine extends EventEmitter {
     }
   }
 
+  _resolveActiveDaemonTarget() {
+    const cfg = this._daemonConfig;
+    if (!cfg.enabled || this._daemonFallbackToStdio) return null;
+    if (cfg.endpoint) return { endpoint: cfg.endpoint, token: cfg.token || '' };
+    if (cfg.useHostDaemon) {
+      const host = getLocalDaemon();
+      if (host?.endpoint) return { endpoint: host.endpoint, token: host.token || '' };
+    }
+    return null;
+  }
+
   /**
    * Optional async pre-connection helper for `clankerd` mode with clean stdio fallback.
    * Returns `{ transport: 'daemon' | 'stdio' | null, client, handshake, fallbackReason }`.
    */
   async connectDaemon() {
     const cfg = this._daemonConfig;
+    const target = this._resolveActiveDaemonTarget();
     const result = await connectWithFallback({
-      endpoint: cfg.enabled && !this._daemonFallbackToStdio ? cfg.endpoint : null,
-      token: cfg.token || '',
+      endpoint: target ? target.endpoint : null,
+      token: target ? target.token : '',
       connectTimeoutMs: cfg.connectTimeoutMs,
       authTimeoutMs: cfg.authTimeoutMs,
       requireDaemon: cfg.requireDaemon,
@@ -791,10 +809,11 @@ class RustStreamEngine extends EventEmitter {
 
   _ensureClient() {
     if (this._client && !this._client.dead) return this._client;
-    if (this._daemonConfig.enabled && !this._daemonFallbackToStdio) {
+    const target = this._resolveActiveDaemonTarget();
+    if (target) {
       const daemonClient = getSharedDaemonClient({
-        endpoint: this._daemonConfig.endpoint,
-        token: this._daemonConfig.token || '',
+        endpoint: target.endpoint,
+        token: target.token,
         connectTimeoutMs: this._daemonConfig.connectTimeoutMs,
         authTimeoutMs: this._daemonConfig.authTimeoutMs,
         ownsDaemon: this._daemonConfig.ownsDaemon,
@@ -1503,7 +1522,13 @@ module.exports = {
   NdjsonByteFramer,
   resolveCoreBinary,
   verifyCoreHandshake,
+  resolveDaemonBinary,
+  verifyDaemonHandshake,
+  ensureLocalDaemon,
+  getLocalDaemon,
+  stopLocalDaemon,
   isRustCoreEnabled,
+  isClankerdEnabled,
   isRealStreamEngine,
   getSharedCoreClient,
   shutdownSharedCore,

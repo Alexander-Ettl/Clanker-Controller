@@ -72,8 +72,57 @@ const ROUTING_LINKS = {
 const COMPLIANCE_SETTINGS = { scout: 'complianceScout', redact: 'complianceRedact' };
 const { execFile, spawn } = require('node:child_process');
 const { StreamEngine } = require('./lib/stream-engine.js');
-const { RustStreamEngine, isRustCoreEnabled, isRealStreamEngine } = require('./lib/rust-engine.js');
-const makeStreamEngine = (opts) => (isRealStreamEngine(StreamEngine) && isRustCoreEnabled(() => vscode.workspace.getConfiguration('aiChatPanel').get('experimentalRustCore', true)) ? new RustStreamEngine(opts) : new StreamEngine(opts));
+const {
+  RustStreamEngine,
+  isRustCoreEnabled,
+  isClankerdEnabled,
+  isRealStreamEngine,
+  ensureLocalDaemon,
+  getLocalDaemon,
+  stopLocalDaemon,
+  shutdownSharedCore,
+} = require('./lib/rust-engine.js');
+function readAcpAgentsSetting() {
+  let raw;
+  try { raw = vscode.workspace.getConfiguration('aiChatPanel').get('acpAgents', {}); } catch { return null; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let count = 0;
+  for (const [id, spec] of Object.entries(raw)) {
+    if (!id || typeof id !== 'string' || !spec || typeof spec !== 'object' || Array.isArray(spec)) continue;
+    if (typeof spec.command !== 'string' || !spec.command.trim()) continue;
+    out[id] = {
+      command: spec.command.trim(),
+      ...(Array.isArray(spec.args) ? { args: spec.args.map((a) => String(a)) } : {}),
+      ...(spec.env && typeof spec.env === 'object' && !Array.isArray(spec.env) ? { env: { ...spec.env } } : {}),
+      ...(typeof spec.model === 'string' && spec.model.trim() ? { model: spec.model.trim() } : {}),
+      ...(typeof spec.mode === 'string' && spec.mode.trim() ? { mode: spec.mode.trim() } : {}),
+    };
+    count++;
+  }
+  return count > 0 ? out : null;
+}
+function isDaemonModeEnabled() {
+  const cfg = () => vscode.workspace.getConfiguration('aiChatPanel');
+  return isRustCoreEnabled(() => cfg().get('experimentalRustCore', true))
+    && isClankerdEnabled(() => cfg().get('experimentalClankerd', true));
+}
+const makeStreamEngine = (opts) => {
+  const cfg = () => vscode.workspace.getConfiguration('aiChatPanel');
+  if (!isRealStreamEngine(StreamEngine) || !isRustCoreEnabled(() => cfg().get('experimentalRustCore', true))) {
+    return new StreamEngine(opts);
+  }
+  const acpAgents = opts?.acpAgents || readAcpAgentsSetting();
+  const extra = {};
+  if (acpAgents) extra.acpAgents = acpAgents;
+  if (!opts?.clankerd && !opts?.transport && isClankerdEnabled(() => cfg().get('experimentalClankerd', true))) {
+    const daemon = getLocalDaemon();
+    extra.clankerd = daemon?.endpoint
+      ? { endpoint: daemon.endpoint, token: daemon.token, ownsDaemon: false, useHostDaemon: true }
+      : { useHostDaemon: true, ownsDaemon: false };
+  }
+  return new RustStreamEngine({ ...opts, ...extra });
+};
 const { OomGuard } = require('./lib/oom-guard.js');
 const { locate, refresh: refreshBinaries, resolveShim, terminalCommand } = require('./lib/binary-locator.js');
 const { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');
@@ -9994,6 +10043,21 @@ function activate(context) {
   const voiceConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const chooseMic = () => { voiceCapture.setPreferred(voiceConfig().get('voiceMicDevice', '')); void voiceCapture.warm(); }; // probe early in parallel with activate(), not on the first F9/click
   chooseMic();
+  // Start the supervised local `clankerd` daemon in the background (non-blocking).
+  // If no binary is bundled or startup fails, RustStreamEngine seamlessly falls back to stdio `clanker-core`.
+  const syncLocalDaemon = () => {
+    if (!isDaemonModeEnabled()) {
+      void stopLocalDaemon();
+      return;
+    }
+    void ensureLocalDaemon({ allowDevTarget: true }).then((handle) => {
+      if (handle) log.info('clankerd', `clankerd ready (pid ${handle.pid}, ${handle.transport || 'ipc'}: ${handle.endpoint})`);
+      else log.debug('clankerd', 'No clankerd binary found; using stdio clanker-core fallback.');
+    }, (error) => {
+      log.warn('clankerd', `clankerd unavailable (${error?.message || error}); falling back to stdio clanker-core.`);
+    });
+  };
+  syncLocalDaemon();
   const attachmentsDir = path.join(SESSION_DIR, 'attachments');
   fs.mkdirSync(attachmentsDir, { recursive: true });
   const voiceDir = path.join(SESSION_DIR, 'voice'); // every dictation's audio and transcripts, kept 7 days (lib/voice-archive.js)
@@ -10972,7 +11036,9 @@ function activate(context) {
   context.subscriptions.push(
     { dispose: () => { void voiceCapture.dispose(); } },
     { dispose: () => voiceHotkey.stop() },
+    { dispose: () => { shutdownSharedCore(); void stopLocalDaemon(); } },
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('aiChatPanel.experimentalClankerd') || event.affectsConfiguration('aiChatPanel.experimentalRustCore')) syncLocalDaemon();
       if (event.affectsConfiguration('aiChatPanel.voiceHotkey')) voiceHotkey.start(voiceConfig().get('voiceHotkey', ''));
       if (event.affectsConfiguration('aiChatPanel.voiceMicDevice')) chooseMic();
       if (event.affectsConfiguration('aiChatPanel.reducedEffects')) {
@@ -11543,7 +11609,14 @@ function installLog(context, manager) {
   log.info('extension', `Clanker Controller activated (${vscode.env.appName} ${vscode.version}, ${process.platform})`);
 }
 
-function deactivate() { stopOwnHub(); return stopChatStorage?.(); }
+function deactivate() {
+  stopOwnHub();
+  shutdownSharedCore();
+  return Promise.allSettled([
+    Promise.resolve(stopLocalDaemon()),
+    Promise.resolve(stopChatStorage?.()),
+  ]);
+}
 
 ChatRun.STAGE_NOTICE_MS = 400; // a start that waits longer than this tells the page what for (ChatRun.gate)
 

@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -700,7 +700,17 @@
                 "aiChatPanel.experimentalRustCore": {
                     "type": "boolean",
                     "default": true,
-                    "markdownDescription": "Run the CLI streaming engine through the native Rust `clanker-core` sidecar (default in v0.4). Turn off to force the Node `StreamEngine`; automatically falls back to Node when no matching binary is bundled."
+                    "markdownDescription": "Run the CLI streaming engine through the native Rust `clanker-core` / `clankerd` backend (default since v0.4). Turn off to force the Node `StreamEngine`; automatically falls back to Node when no matching binary is bundled."
+                },
+                "aiChatPanel.experimentalClankerd": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Route Rust turns through the local authenticated `clankerd` daemon (`--parent-pid` supervised IPC, default in v0.5). Automatically falls back to the stdio `clanker-core` sidecar when disabled or unavailable."
+                },
+                "aiChatPanel.acpAgents": {
+                    "type": "object",
+                    "default": {},
+                    "markdownDescription": "Optional ACP v1 coding agent presets keyed by agent id (`{ \"<id>\": { \"command\": \"...\", \"args\": [\"...\"], \"env\": {}, \"model\": \"...\", \"mode\": \"...\" } }`). Routed through Clanker Controller's built-in ACP v1 bridge."
                 },
                 "aiChatPanel.taskbarIndicator": {
                     "type": "boolean",

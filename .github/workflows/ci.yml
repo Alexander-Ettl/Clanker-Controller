@@ -93,13 +93,13 @@ jobs:
         with:
           workspaces: rust
           key: clanker-core-${{ matrix.target }}
-      - name: Build stripped static clanker-core (${{ matrix.target }})
+      - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
         run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
-      - name: Upload clanker-core binary (${{ matrix.platform_key }})
+      - name: Upload Rust binaries (${{ matrix.platform_key }})
         uses: actions/upload-artifact@v4
         with:
           name: ci-clanker-core-${{ matrix.platform_key }}
-          path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker-core*
+          path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker*
           retention-days: 1
 
   package-vsix:
@@ -150,5 +150,5 @@ jobs:
         with:
           name: ci-ai-chat-panel-vsix
           path: ${{ runner.temp }}/vsix
-      - name: Extract VSIX and verify bin/manifest.json + clanker-core --version
+      - name: Extract VSIX and verify bin/manifest.json + clanker-core/clankerd --version
         run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
