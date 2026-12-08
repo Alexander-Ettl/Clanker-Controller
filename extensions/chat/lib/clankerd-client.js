@@ -121,6 +121,37 @@ function defaultClankerdEndpoint({
   return path.join(os.tmpdir(), `clankerd-${tag}.sock`);
 }
 
+function defaultSharedStatePath({ platform = process.platform, env = process.env } = {}) {
+  if (platform === 'win32') {
+    const base = env.LOCALAPPDATA || path.join(env.USERPROFILE || os.homedir(), '.clanker');
+    return env.LOCALAPPDATA
+      ? path.join(base, 'clanker', 'clankerd-shared.json')
+      : path.join(base, 'clankerd-shared.json');
+  }
+  if (env.XDG_RUNTIME_DIR) {
+    return path.join(env.XDG_RUNTIME_DIR, 'clankerd', 'session.json');
+  }
+  return path.join(env.HOME || os.homedir(), '.clanker', 'clankerd-shared.json');
+}
+
+function readSharedDaemonState(statePath = defaultSharedStatePath()) {
+  if (!statePath) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    if (!raw || typeof raw !== 'object') return null;
+    if (typeof raw.endpoint !== 'string' || !raw.endpoint || typeof raw.token !== 'string' || !raw.token) return null;
+    return {
+      endpoint: raw.endpoint,
+      token: raw.token,
+      pid: Number.isInteger(raw.pid) ? raw.pid : null,
+      protocolVersion: Number.isInteger(raw.protocolVersion) ? raw.protocolVersion : PROTOCOL_VERSION,
+      startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolves daemon configuration from engine options and environment variables.
  * Keeps v0.4 stdio `clanker-core` as the default unless daemon transport is explicitly requested.
@@ -489,6 +520,41 @@ class ClankerdClient extends EventEmitter {
         reject(err);
       });
     });
+  }
+
+  sendRpc(method, params = {}) {
+    if (this.dead || this.state === 'closed') {
+      return Promise.reject(makeClientError('clankerd client is closed', 'DAEMON_CLOSED'));
+    }
+    const id = `rpc-${++this.cmdSeq}`;
+    const payload = `${JSON.stringify({ v: PROTOCOL_VERSION, kind: 'req', id, method, params })}\n`;
+    return new Promise((resolve, reject) => {
+      this.pendingCmds.set(id, { resolve, reject, chatId: null });
+      const onErr = (err) => {
+        this.pendingCmds.delete(id);
+        reject(err);
+      };
+      if (this.isReady && this.socket?.writable) {
+        try { this.socket.write(payload); } catch (err) { onErr(err); }
+      } else if (this.state === 'connecting' || this.state === 'authenticating' || this.state === 'idle') {
+        this.outboundQueue.push({ payload, id, chatId: null, turnId: null, command: null });
+        if (this.state === 'idle') this.connect().catch(() => {});
+      } else {
+        onErr(makeClientError('clankerd socket is not writable', 'DAEMON_NOT_WRITABLE'));
+      }
+    });
+  }
+
+  listSessions() {
+    return this.sendRpc('clankerd/list_sessions', {});
+  }
+
+  attachSession(chatId, { replay = true } = {}) {
+    return this.sendRpc('clankerd/attach_session', { chatId, replay: Boolean(replay) });
+  }
+
+  detachSession(chatId) {
+    return this.sendRpc('clankerd/detach_session', { chatId });
   }
 
   sendCapabilityResponse(id, ok, resultOrError) {
@@ -1228,6 +1294,8 @@ module.exports = {
   ClankerdClient,
   isWindowsPipe,
   defaultClankerdEndpoint,
+  defaultSharedStatePath,
+  readSharedDaemonState,
   resolveDaemonConfig,
   isClankerdEnabled,
   resolveDaemonBinary,

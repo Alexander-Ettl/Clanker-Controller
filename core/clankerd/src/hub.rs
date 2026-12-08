@@ -1,27 +1,35 @@
 //! Bridge between authenticated clients and the single shared multiplexer.
 //!
 //! - Client frames are funnelled into one [`ChannelReader`] the multiplexer reads.
-//! - Multiplexer output is split into lines by [`RouterWriter`] and broadcast to
-//!   every authenticated client through bounded per-client queues (a client
-//!   that cannot keep up is disconnected instead of stalling the multiplexer).
-//!   Command ids are namespaced per client so each `res` reaches only the
-//!   client that sent the `cmd`.
+//! - Multiplexer output is split into lines by [`RouterWriter`] and routed by
+//!   [`SessionHub`] (aliased as [`Hub`]):
+//!   - Probe answers are consumed internally for idle tracking.
+//!   - Tagged `res` frames are untagged and routed only to the requesting client.
+//!   - Per-`chat_id` `event` frames update authoritative session state (active
+//!     turn metadata, bounded 512-event ring buffer, pending approvals) and are
+//!     broadcast to every client subscribed to that `chat_id`.
+//!   - Late-joining or reconnecting clients call `clankerd/attach_session` to
+//!     atomically subscribe and replay buffered events + pending approvals with
+//!     zero gap or duplicate delivery.
 //! - The idle timer injects `active_pids` probes and swallows their answers so a
 //!   detached daemon with running child CLIs is never considered idle.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use clanker_protocol::{Envelope, NdjsonFramer};
-use serde_json::Value;
+use clanker_protocol::{Envelope, NdjsonFramer, RespondApprovalCommand, StreamEvent};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::transport::Conn;
 
 /// Frames queued per client before it is considered too slow and dropped.
 pub const CLIENT_QUEUE_FRAMES: usize = 4096;
+/// Maximum number of recent envelopes retained per chat for replay on attach.
+pub const SESSION_BUFFER_LIMIT: usize = 512;
 pub const PROBE_ID_PREFIX: &str = "clankerd:probe:";
 /// Prefix of client-namespaced command ids inside the daemon.
 pub const CLIENT_TAG_PREFIX: &str = "clankerd-c";
@@ -106,9 +114,116 @@ impl Write for RouterWriter {
     }
 }
 
+/// Summary of one session returned by `clankerd/list_sessions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub chat_id: String,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub subscribers: usize,
+    pub buffered_events: usize,
+    pub pending_approvals: usize,
+}
+
+/// Payload returned by `clankerd/attach_session`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachSessionResult {
+    pub chat_id: String,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub replayed: Vec<Envelope>,
+    pub pending_approvals: Vec<Envelope>,
+}
+
+/// Payload returned by `clankerd/detach_session`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetachSessionResult {
+    pub chat_id: String,
+    pub detached: bool,
+    pub active: bool,
+}
+
+/// Outcome of recording an inbound `respond_approval` command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalDisposition {
+    /// Forward the approval command to the multiplexer.
+    Forward,
+    /// Another client already settled this `action_id`; do not double-forward.
+    AlreadySettled,
+}
+
+#[derive(Debug, Clone)]
+struct SessionState {
+    chat_id: String,
+    active: bool,
+    turn_id: Option<String>,
+    agent: Option<String>,
+    model: Option<String>,
+    buffer: VecDeque<Envelope>,
+    pending_approvals: BTreeMap<String, Envelope>,
+    settled_approvals: HashSet<String>,
+    subscribers: BTreeSet<u64>,
+}
+
+impl SessionState {
+    fn new(chat_id: String) -> Self {
+        Self {
+            chat_id,
+            active: false,
+            turn_id: None,
+            agent: None,
+            model: None,
+            buffer: VecDeque::new(),
+            pending_approvals: BTreeMap::new(),
+            settled_approvals: HashSet::new(),
+            subscribers: BTreeSet::new(),
+        }
+    }
+
+    fn push_event(&mut self, env: Envelope) {
+        if self.buffer.len() >= SESSION_BUFFER_LIMIT {
+            self.buffer.pop_front();
+        }
+        self.buffer.push_back(env);
+    }
+
+    fn summary(&self) -> SessionSummary {
+        SessionSummary {
+            chat_id: self.chat_id.clone(),
+            active: self.active,
+            turn_id: self.turn_id.clone(),
+            agent: self.agent.clone(),
+            model: self.model.clone(),
+            subscribers: self.subscribers.len(),
+            buffered_events: self.buffer.len(),
+            pending_approvals: self.pending_approvals.len(),
+        }
+    }
+
+    fn is_prunable(&self) -> bool {
+        !self.active
+            && self.subscribers.is_empty()
+            && self.buffer.is_empty()
+            && self.pending_approvals.is_empty()
+    }
+}
+
 struct ClientSlot {
     tx: SyncSender<Vec<u8>>,
-    conn: Conn,
+    conn: Option<Conn>,
 }
 
 /// Queues `frame` for a client; returns `false` if the client must be dropped.
@@ -117,11 +232,19 @@ fn deliver(slot: &ClientSlot, frame: Vec<u8>) -> bool {
         Ok(()) => true,
         Err(TrySendError::Full(_)) => {
             eprintln!("clankerd: dropping client that stopped reading");
-            slot.conn.shutdown();
+            if let Some(conn) = &slot.conn {
+                conn.shutdown();
+            }
             false
         }
         Err(TrySendError::Disconnected(_)) => false,
     }
+}
+
+fn encode_frame(env: &Envelope) -> Vec<u8> {
+    let mut bytes = serde_json::to_vec(env).unwrap_or_default();
+    bytes.push(b'\n');
+    bytes
 }
 
 /// Splits `clankerd-c<client>:<original>` into its parts.
@@ -131,8 +254,49 @@ fn untag(id: &str) -> Option<(u64, &str)> {
     Some((client.parse().ok()?, original))
 }
 
+fn event_agent_and_model(event: &StreamEvent) -> (Option<&str>, Option<&str>) {
+    match event {
+        StreamEvent::Delta { agent, model, .. } => (agent.as_deref(), model.as_deref()),
+        StreamEvent::Thought { agent, .. }
+        | StreamEvent::UserMessage { agent, .. }
+        | StreamEvent::Plan { agent, .. }
+        | StreamEvent::ModeChange { agent, .. }
+        | StreamEvent::AvailableCommands { agent, .. }
+        | StreamEvent::ApprovalCancelled { agent, .. }
+        | StreamEvent::QuestionRequired { agent, .. }
+        | StreamEvent::Session { agent, .. }
+        | StreamEvent::Usage { agent, .. }
+        | StreamEvent::TokenUsage { agent, .. }
+        | StreamEvent::RateLimits { agent, .. }
+        | StreamEvent::ContextReset { agent, .. }
+        | StreamEvent::Notice { agent, .. }
+        | StreamEvent::ProviderNotice { agent, .. }
+        | StreamEvent::UpstreamError { agent, .. }
+        | StreamEvent::Reaction { agent, .. }
+        | StreamEvent::SubagentStatus { agent, .. }
+        | StreamEvent::RemotePrompt { agent, .. }
+        | StreamEvent::RemoteState { agent, .. }
+        | StreamEvent::ApiKeySpend { agent, .. }
+        | StreamEvent::Unrendered { agent, .. }
+        | StreamEvent::Diagnostic { agent, .. }
+        | StreamEvent::TurnBases { agent, .. }
+        | StreamEvent::Error { agent, .. } => (agent.as_deref(), None),
+        StreamEvent::SubagentStart { agent, model, .. }
+        | StreamEvent::SubagentEvent { agent, model, .. }
+        | StreamEvent::SubagentEnd { agent, model, .. } => (agent.as_deref(), model.as_deref()),
+        StreamEvent::ToolStart(p) => (p.agent.as_deref(), None),
+        StreamEvent::ToolProgress(p) => (p.agent.as_deref(), None),
+        StreamEvent::ToolEnd(p) => (p.agent.as_deref(), None),
+        StreamEvent::ApprovalRequired(p) => (p.agent.as_deref(), None),
+        StreamEvent::ApiCap(p) => (p.agent.as_deref(), None),
+        StreamEvent::TurnComplete(p) => (p.agent.as_deref(), None),
+        StreamEvent::BinaryMissing { agent, .. } => (Some(agent.as_str()), None),
+    }
+}
+
 struct HubState {
     clients: HashMap<u64, ClientSlot>,
+    sessions: BTreeMap<String, SessionState>,
     next_client: u64,
     /// Start of the current no-clients / no-children period.
     idle_since: Instant,
@@ -140,6 +304,48 @@ struct HubState {
     probe_sent: Option<Instant>,
     /// When the last probe answer arrived and how many child PIDs it listed.
     probe_answer: Option<(Instant, usize)>,
+}
+
+impl HubState {
+    fn drop_dead_clients(&mut self, dead: &[u64]) {
+        if dead.is_empty() {
+            return;
+        }
+        for id in dead {
+            self.clients.remove(id);
+        }
+        self.sessions.retain(|_, session| {
+            for id in dead {
+                session.subscribers.remove(id);
+            }
+            !session.is_prunable()
+        });
+    }
+
+    fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: &[u8]) {
+        let mut dead = Vec::new();
+        for &client_id in subscribers {
+            match self.clients.get(&client_id) {
+                Some(slot) => {
+                    if !deliver(slot, frame.to_vec()) {
+                        dead.push(client_id);
+                    }
+                }
+                None => dead.push(client_id),
+            }
+        }
+        self.drop_dead_clients(&dead);
+    }
+
+    fn broadcast_all(&mut self, frame: &[u8]) {
+        let mut dead = Vec::new();
+        for (&client_id, slot) in &self.clients {
+            if !deliver(slot, frame.to_vec()) {
+                dead.push(client_id);
+            }
+        }
+        self.drop_dead_clients(&dead);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -154,6 +360,9 @@ pub struct Hub {
     state: Mutex<HubState>,
 }
 
+/// Alias emphasizing `Hub`'s role as the authoritative multi-client session hub.
+pub type SessionHub = Hub;
+
 impl Default for Hub {
     fn default() -> Self {
         Self::new()
@@ -165,6 +374,7 @@ impl Hub {
         Self {
             state: Mutex::new(HubState {
                 clients: HashMap::new(),
+                sessions: BTreeMap::new(),
                 next_client: 1,
                 idle_since: Instant::now(),
                 probe_seq: 0,
@@ -174,8 +384,12 @@ impl Hub {
         }
     }
 
-    /// Adds an authenticated client that should receive multiplexer output.
+    /// Adds an authenticated client that can send commands and subscribe to sessions.
     pub fn register(&self, tx: SyncSender<Vec<u8>>, conn: Conn) -> u64 {
+        self.register_slot(tx, Some(conn))
+    }
+
+    fn register_slot(&self, tx: SyncSender<Vec<u8>>, conn: Option<Conn>) -> u64 {
         let mut st = lock(&self.state);
         let id = st.next_client;
         st.next_client += 1;
@@ -184,9 +398,15 @@ impl Hub {
         id
     }
 
+    /// Unregisters a disconnected client from all sessions without killing any
+    /// active turn; events continue buffering for remaining or reconnecting clients.
     pub fn unregister(&self, id: u64) {
         let mut st = lock(&self.state);
         st.clients.remove(&id);
+        st.sessions.retain(|_, session| {
+            session.subscribers.remove(&id);
+            !session.is_prunable()
+        });
         st.idle_since = Instant::now();
     }
 
@@ -201,7 +421,206 @@ impl Hub {
 
     /// Drops every client queue so writer threads flush what is queued and close.
     pub fn close_all(&self) {
-        lock(&self.state).clients.clear();
+        let mut st = lock(&self.state);
+        st.clients.clear();
+        for session in st.sessions.values_mut() {
+            session.subscribers.clear();
+        }
+    }
+
+    /// Records the start of a new turn on `chat_id`, resets the per-turn replay
+    /// buffer and pending approvals, and subscribes `client_id` while keeping any
+    /// already-attached clients subscribed.
+    pub fn note_start_turn(
+        &self,
+        client_id: u64,
+        chat_id: &str,
+        turn_id: Option<&str>,
+        agent: &str,
+        model: Option<&str>,
+    ) {
+        let mut st = lock(&self.state);
+        let session = st
+            .sessions
+            .entry(chat_id.to_owned())
+            .or_insert_with(|| SessionState::new(chat_id.to_owned()));
+        session.active = true;
+        session.turn_id = turn_id.map(str::to_owned);
+        session.agent = Some(agent.to_owned());
+        session.model = model.map(str::to_owned);
+        session.buffer.clear();
+        session.pending_approvals.clear();
+        session.settled_approvals.clear();
+        session.subscribers.insert(client_id);
+        st.idle_since = Instant::now();
+    }
+
+    /// Ensures `client_id` is subscribed to `chat_id` (e.g. when sending a
+    /// chat-scoped command like `stop_turn` or `respond_question`).
+    pub fn ensure_subscribed(&self, client_id: u64, chat_id: &str) {
+        let mut st = lock(&self.state);
+        let session = st
+            .sessions
+            .entry(chat_id.to_owned())
+            .or_insert_with(|| SessionState::new(chat_id.to_owned()));
+        session.subscribers.insert(client_id);
+    }
+
+    /// Removes session state when a chat is explicitly disposed.
+    pub fn note_dispose_chat(&self, chat_id: &str) {
+        let mut st = lock(&self.state);
+        st.sessions.remove(chat_id);
+    }
+
+    /// Tracks an inbound `respond_approval` from any attached client:
+    /// - If `action_id` is pending: clears it from `pending_approvals`, marks it
+    ///   settled, records and broadcasts an `approval_cancelled` settlement event
+    ///   to all subscribers of that chat so no second client double-answers, and
+    ///   returns [`ApprovalDisposition::Forward`].
+    /// - If `action_id` was already settled by another client: returns
+    ///   [`ApprovalDisposition::AlreadySettled`] so the multiplexer is not
+    ///   answered twice.
+    pub fn note_approval_response(
+        &self,
+        client_id: u64,
+        chat_id: Option<&str>,
+        cmd: &RespondApprovalCommand,
+    ) -> ApprovalDisposition {
+        let mut st = lock(&self.state);
+        let resolved_chat_id = chat_id
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                st.sessions
+                    .iter()
+                    .find(|(_, s)| {
+                        s.pending_approvals.contains_key(&cmd.action_id)
+                            || s.settled_approvals.contains(&cmd.action_id)
+                    })
+                    .map(|(cid, _)| cid.clone())
+            });
+
+        let Some(cid) = resolved_chat_id else {
+            return ApprovalDisposition::Forward;
+        };
+
+        let Some(session) = st.sessions.get_mut(&cid) else {
+            return ApprovalDisposition::Forward;
+        };
+        session.subscribers.insert(client_id);
+
+        if let Some(pending_env) = session.pending_approvals.remove(&cmd.action_id) {
+            session.settled_approvals.insert(cmd.action_id.clone());
+            let (turn_id, agent) = match pending_env {
+                Envelope::Event { turn_id, event, .. } => {
+                    let (ev_agent, _) = event_agent_and_model(&event);
+                    (
+                        turn_id.or_else(|| session.turn_id.clone()),
+                        ev_agent.map(str::to_owned).or_else(|| session.agent.clone()),
+                    )
+                }
+                _ => (session.turn_id.clone(), session.agent.clone()),
+            };
+            let mut extra = BTreeMap::new();
+            extra.insert("settled".to_owned(), Value::Bool(true));
+            extra.insert("approved".to_owned(), Value::Bool(cmd.is_approved()));
+            extra.insert("reason".to_owned(), Value::String("settled".to_owned()));
+            let settlement = Envelope::event(
+                cid,
+                turn_id,
+                StreamEvent::ApprovalCancelled {
+                    action_id: cmd.action_id.clone(),
+                    agent,
+                    extra,
+                },
+            );
+            session.push_event(settlement.clone());
+            let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
+            let frame = encode_frame(&settlement);
+            st.deliver_to_subscribers(&subscribers, &frame);
+            return ApprovalDisposition::Forward;
+        }
+
+        if session.settled_approvals.contains(&cmd.action_id) {
+            return ApprovalDisposition::AlreadySettled;
+        }
+
+        ApprovalDisposition::Forward
+    }
+
+    /// Returns a snapshot summary of all tracked sessions (`clankerd/list_sessions`).
+    pub fn list_sessions(&self) -> Vec<SessionSummary> {
+        let st = lock(&self.state);
+        st.sessions.values().map(SessionState::summary).collect()
+    }
+
+    /// Atomically subscribes `client_id` to `chat_id`, captures the replay buffer
+    /// and pending approvals, and queues the `clankerd/attach_session` response
+    /// frame directly to `client_id` while holding the hub lock so no live
+    /// broadcast can be missed or duplicated across the replay boundary.
+    ///
+    /// Returns `false` if `client_id`'s outbound queue failed and the connection
+    /// should close.
+    pub fn attach_session_and_reply(
+        &self,
+        client_id: u64,
+        req_id: String,
+        chat_id: &str,
+        replay: bool,
+    ) -> bool {
+        let mut st = lock(&self.state);
+        let session = st
+            .sessions
+            .entry(chat_id.to_owned())
+            .or_insert_with(|| SessionState::new(chat_id.to_owned()));
+        session.subscribers.insert(client_id);
+
+        let result = AttachSessionResult {
+            chat_id: session.chat_id.clone(),
+            active: session.active,
+            turn_id: session.turn_id.clone(),
+            agent: session.agent.clone(),
+            model: session.model.clone(),
+            replayed: if replay {
+                session.buffer.iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            pending_approvals: session.pending_approvals.values().cloned().collect(),
+        };
+        let payload = serde_json::to_value(result).unwrap_or_else(|_| json!({}));
+        let frame = encode_frame(&Envelope::ok_res(req_id, payload));
+
+        let delivered = match st.clients.get(&client_id) {
+            Some(slot) => deliver(slot, frame),
+            None => false,
+        };
+        if !delivered {
+            st.drop_dead_clients(&[client_id]);
+        }
+        delivered
+    }
+
+    /// Unsubscribes `client_id` from `chat_id` without interrupting any active turn.
+    pub fn detach_session(&self, client_id: u64, chat_id: &str) -> DetachSessionResult {
+        let mut st = lock(&self.state);
+        let (detached, active, should_prune) = match st.sessions.get_mut(chat_id) {
+            Some(session) => {
+                let detached = session.subscribers.remove(&client_id);
+                let active = session.active;
+                let prunable = session.is_prunable();
+                (detached, active, prunable)
+            }
+            None => (false, false, false),
+        };
+        if should_prune {
+            st.sessions.remove(chat_id);
+        }
+        DetachSessionResult {
+            chat_id: chat_id.to_owned(),
+            detached,
+            active,
+        }
     }
 
     /// Rewrites a client `cmd` line so its `id` is namespaced by `client`
@@ -224,42 +643,117 @@ impl Hub {
     }
 
     /// Routes one line written by the multiplexer: probe answers are consumed,
-    /// tagged `res` frames go back to their client, everything else is broadcast.
+    /// tagged `res` frames go back to their client, `event` frames update
+    /// per-chat session state and fan out to subscribers, and other frames
+    /// broadcast to connected clients.
     pub fn route_outbound(&self, line: String) {
-        if line.contains(r#""kind":"res""#) {
-            if let Ok(Envelope::Res {
-                id,
-                ok,
-                result,
-                error,
-                ..
-            }) = serde_json::from_str(&line)
-            {
-                if id.starts_with(PROBE_ID_PREFIX) {
-                    let pids = result
-                        .as_ref()
-                        .and_then(|r| r.get("pids"))
-                        .and_then(Value::as_array)
-                        .map_or(0, Vec::len);
-                    self.record_probe_answer(ok, pids);
+        if let Ok(env) = serde_json::from_str::<Envelope>(&line) {
+            match env {
+                Envelope::Res {
+                    id,
+                    ok,
+                    result,
+                    error,
+                    ..
+                } => {
+                    if id.starts_with(PROBE_ID_PREFIX) {
+                        let pids = result
+                            .as_ref()
+                            .and_then(|r| r.get("pids"))
+                            .and_then(Value::as_array)
+                            .map_or(0, Vec::len);
+                        self.record_probe_answer(ok, pids);
+                        return;
+                    }
+                    if let Some((client, original)) = untag(&id) {
+                        let untagged = Envelope::Res {
+                            v: clanker_protocol::PROTOCOL_VERSION,
+                            id: original.to_owned(),
+                            ok,
+                            result,
+                            error,
+                        };
+                        let frame = encode_frame(&untagged);
+                        self.send_to(client, frame);
+                        return;
+                    }
+                }
+                Envelope::Event {
+                    ref chat_id,
+                    ref turn_id,
+                    ref event,
+                    ..
+                } => {
+                    let mut frame = line.into_bytes();
+                    frame.push(b'\n');
+                    let mut st = lock(&self.state);
+                    let is_new = !st.sessions.contains_key(chat_id);
+                    let session = st
+                        .sessions
+                        .entry(chat_id.clone())
+                        .or_insert_with(|| SessionState::new(chat_id.clone()));
+
+                    if let Some(tid) = turn_id {
+                        session.turn_id = Some(tid.clone());
+                    }
+                    let (ev_agent, ev_model) = event_agent_and_model(event);
+                    if let Some(a) = ev_agent {
+                        if session.agent.is_none() {
+                            session.agent = Some(a.to_owned());
+                        }
+                    }
+                    if let Some(m) = ev_model {
+                        session.model = Some(m.to_owned());
+                    }
+
+                    match event {
+                        StreamEvent::ApprovalRequired(payload) => {
+                            if is_new {
+                                session.active = true;
+                            }
+                            session.settled_approvals.remove(&payload.action_id);
+                            session
+                                .pending_approvals
+                                .insert(payload.action_id.clone(), env.clone());
+                        }
+                        StreamEvent::ApprovalCancelled { action_id, .. } => {
+                            session.pending_approvals.remove(action_id);
+                        }
+                        StreamEvent::TurnComplete(_) => {
+                            session.active = false;
+                            session.pending_approvals.clear();
+                        }
+                        _ => {
+                            if is_new {
+                                session.active = true;
+                            }
+                        }
+                    }
+
+                    session.push_event(env);
+                    let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
+                    st.deliver_to_subscribers(&subscribers, &frame);
                     return;
                 }
-                if let Some((client, original)) = untag(&id) {
-                    let env = Envelope::Res {
-                        v: clanker_protocol::PROTOCOL_VERSION,
-                        id: original.to_owned(),
-                        ok,
-                        result,
-                        error,
-                    };
-                    if let Ok(mut frame) = serde_json::to_vec(&env) {
-                        frame.push(b'\n');
-                        self.send_to(client, frame);
+                Envelope::Req { ref chat_id, .. } => {
+                    let mut frame = line.into_bytes();
+                    frame.push(b'\n');
+                    let mut st = lock(&self.state);
+                    let targets: Option<Vec<u64>> = chat_id
+                        .as_deref()
+                        .and_then(|cid| st.sessions.get(cid))
+                        .filter(|s| !s.subscribers.is_empty())
+                        .map(|s| s.subscribers.iter().copied().collect());
+                    match targets {
+                        Some(subs) => st.deliver_to_subscribers(&subs, &frame),
+                        None => st.broadcast_all(&frame),
                     }
                     return;
                 }
+                Envelope::Cmd { .. } => {}
             }
         }
+
         let mut frame = line.into_bytes();
         frame.push(b'\n');
         self.broadcast(frame);
@@ -267,16 +761,18 @@ impl Hub {
 
     fn send_to(&self, client: u64, frame: Vec<u8>) {
         let mut st = lock(&self.state);
-        if let Some(slot) = st.clients.get(&client) {
-            if !deliver(slot, frame) {
-                st.clients.remove(&client);
-            }
+        let alive = match st.clients.get(&client) {
+            Some(slot) => deliver(slot, frame),
+            None => return,
+        };
+        if !alive {
+            st.drop_dead_clients(&[client]);
         }
     }
 
     fn broadcast(&self, frame: Vec<u8>) {
         let mut st = lock(&self.state);
-        st.clients.retain(|_, slot| deliver(slot, frame.clone()));
+        st.broadcast_all(&frame);
     }
 
     fn record_probe_answer(&self, ok: bool, pids: usize) {
@@ -327,7 +823,18 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clanker_protocol::events::{ApprovalRequiredPayload, TurnCompletePayload};
     use std::sync::mpsc;
+
+    fn register_mock(hub: &Hub) -> (u64, mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = mpsc::sync_channel(64);
+        let id = hub.register_slot(tx, None);
+        (id, rx)
+    }
+
+    fn decode(frame: Vec<u8>) -> Envelope {
+        serde_json::from_slice(&frame).expect("valid envelope")
+    }
 
     #[test]
     fn channel_reader_streams_chunks_then_eof() {
@@ -350,7 +857,6 @@ mod tests {
         };
         let env: Envelope = serde_json::from_slice(&frame).unwrap();
         assert!(matches!(env, Envelope::Cmd { id: Some(ref id), .. } if id == "clankerd:probe:1"));
-        // No probe answer yet: never idle, and no second probe before the interval.
         assert_eq!(
             hub.idle_poll(start + Duration::from_millis(10), Duration::ZERO),
             IdlePoll::Busy
@@ -389,7 +895,6 @@ mod tests {
         );
         assert_eq!(untag("q1"), None);
         assert_eq!(untag("clankerd-cX:q1"), None);
-        // No id: passed through untouched.
         let raw = r#"{"v":1,"kind":"cmd","chatId":"c","command":{"type":"dispose_chat"}}"#;
         assert_eq!(
             Hub::tag_command(1, raw.into()),
@@ -416,6 +921,186 @@ mod tests {
         assert_ne!(
             hub.idle_poll(Instant::now(), Duration::ZERO),
             IdlePoll::Idle
+        );
+    }
+
+    #[test]
+    fn attach_replays_ring_buffer_and_live_broadcasts_after_disconnect() {
+        let hub = SessionHub::new();
+        let (c1, rx1) = register_mock(&hub);
+        let (c2, rx2) = register_mock(&hub);
+
+        hub.note_start_turn(c1, "chat-1", Some("turn-1"), "claude", Some("sonnet"));
+        let ev1 = Envelope::event(
+            "chat-1",
+            Some("turn-1".into()),
+            StreamEvent::Delta {
+                text: "hello ".into(),
+                model: Some("sonnet".into()),
+                agent: Some("claude".into()),
+                agy_quota_error: None,
+                extra: BTreeMap::new(),
+            },
+        );
+        hub.route_outbound(serde_json::to_string(&ev1).unwrap());
+
+        // Client 1 receives ev1; Client 2 is not subscribed yet so receives nothing.
+        assert_eq!(decode(rx1.try_recv().unwrap()), ev1);
+        assert!(rx2.try_recv().is_err());
+
+        // Client 2 lists sessions and attaches with replay=true.
+        let sessions = hub.list_sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].chat_id, "chat-1");
+        assert!(sessions[0].active);
+        assert_eq!(sessions[0].subscribers, 1);
+        assert_eq!(sessions[0].buffered_events, 1);
+
+        assert!(hub.attach_session_and_reply(c2, "att-1".into(), "chat-1", true));
+        let Envelope::Res {
+            id,
+            ok: true,
+            result: Some(val),
+            ..
+        } = decode(rx2.try_recv().unwrap())
+        else {
+            panic!("expected attach ok_res");
+        };
+        assert_eq!(id, "att-1");
+        let attached: AttachSessionResult = serde_json::from_value(val).unwrap();
+        assert!(attached.active);
+        assert_eq!(attached.turn_id.as_deref(), Some("turn-1"));
+        assert_eq!(attached.replayed, vec![ev1.clone()]);
+        assert!(attached.pending_approvals.is_empty());
+
+        // Client 1 disconnects mid-turn; Client 2 still gets live events through TurnComplete.
+        hub.unregister(c1);
+        let ev2 = Envelope::event(
+            "chat-1",
+            Some("turn-1".into()),
+            StreamEvent::TurnComplete(Box::new(TurnCompletePayload {
+                agent: Some("claude".into()),
+                ..TurnCompletePayload::default()
+            })),
+        );
+        hub.route_outbound(serde_json::to_string(&ev2).unwrap());
+        assert_eq!(decode(rx2.try_recv().unwrap()), ev2);
+
+        let sessions = hub.list_sessions();
+        assert!(!sessions[0].active);
+        assert_eq!(sessions[0].subscribers, 1);
+        assert_eq!(sessions[0].buffered_events, 2);
+
+        // Detach does not drop the buffered turn replay.
+        let det = hub.detach_session(c2, "chat-1");
+        assert!(det.detached);
+        assert!(!det.active);
+        assert_eq!(hub.list_sessions()[0].subscribers, 0);
+    }
+
+    #[test]
+    fn buffer_is_bounded_to_session_buffer_limit() {
+        let hub = SessionHub::new();
+        let (c1, _rx1) = register_mock(&hub);
+        hub.note_start_turn(c1, "chat-ring", Some("t1"), "claude", None);
+
+        for i in 0..(SESSION_BUFFER_LIMIT + 25) {
+            let ev = Envelope::event(
+                "chat-ring",
+                Some("t1".into()),
+                StreamEvent::Delta {
+                    text: format!("chunk-{i}"),
+                    model: None,
+                    agent: Some("claude".into()),
+                    agy_quota_error: None,
+                    extra: BTreeMap::new(),
+                },
+            );
+            hub.route_outbound(serde_json::to_string(&ev).unwrap());
+        }
+
+        let (c2, rx2) = register_mock(&hub);
+        assert!(hub.attach_session_and_reply(c2, "att".into(), "chat-ring", true));
+        let Envelope::Res {
+            result: Some(val), ..
+        } = decode(rx2.try_recv().unwrap())
+        else {
+            panic!("expected attach res");
+        };
+        let attached: AttachSessionResult = serde_json::from_value(val).unwrap();
+        assert_eq!(attached.replayed.len(), SESSION_BUFFER_LIMIT);
+        let first_text = match &attached.replayed[0] {
+            Envelope::Event {
+                event: StreamEvent::Delta { text, .. },
+                ..
+            } => text.as_str(),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(first_text, "chunk-25");
+    }
+
+    #[test]
+    fn approval_settlement_clears_pending_broadcasts_and_prevents_double_answer() {
+        let hub = SessionHub::new();
+        let (c1, rx1) = register_mock(&hub);
+        let (c2, rx2) = register_mock(&hub);
+
+        hub.note_start_turn(c1, "chat-ap", Some("t1"), "claude", None);
+        assert!(hub.attach_session_and_reply(c2, "a2".into(), "chat-ap", true));
+        let _ = rx2.try_recv().unwrap(); // attach res
+
+        let approval_ev = Envelope::event(
+            "chat-ap",
+            Some("t1".into()),
+            StreamEvent::ApprovalRequired(Box::new(ApprovalRequiredPayload {
+                action_id: "act-42".into(),
+                tool: Some("Bash".into()),
+                agent: Some("claude".into()),
+                ..ApprovalRequiredPayload::default()
+            })),
+        );
+        hub.route_outbound(serde_json::to_string(&approval_ev).unwrap());
+        assert_eq!(decode(rx1.try_recv().unwrap()), approval_ev);
+        assert_eq!(decode(rx2.try_recv().unwrap()), approval_ev);
+        assert_eq!(hub.list_sessions()[0].pending_approvals, 1);
+
+        let reply_cmd = RespondApprovalCommand {
+            action_id: "act-42".into(),
+            option_id: None,
+            outcome: None,
+            approved: Some(true),
+            always: Some(false),
+        };
+        assert_eq!(
+            hub.note_approval_response(c2, Some("chat-ap"), &reply_cmd),
+            ApprovalDisposition::Forward
+        );
+        assert_eq!(hub.list_sessions()[0].pending_approvals, 0);
+
+        // Both clients receive the settlement event (`approval_cancelled` with settled=true).
+        for rx in [&rx1, &rx2] {
+            match decode(rx.try_recv().unwrap()) {
+                Envelope::Event {
+                    chat_id,
+                    event:
+                        StreamEvent::ApprovalCancelled {
+                            action_id, extra, ..
+                        },
+                    ..
+                } => {
+                    assert_eq!(chat_id, "chat-ap");
+                    assert_eq!(action_id, "act-42");
+                    assert_eq!(extra.get("settled"), Some(&Value::Bool(true)));
+                    assert_eq!(extra.get("approved"), Some(&Value::Bool(true)));
+                }
+                other => panic!("expected settlement event, got {other:?}"),
+            }
+        }
+
+        // A second answer from Client 1 is absorbed and never double-forwarded.
+        assert_eq!(
+            hub.note_approval_response(c1, Some("chat-ap"), &reply_cmd),
+            ApprovalDisposition::AlreadySettled
         );
     }
 }

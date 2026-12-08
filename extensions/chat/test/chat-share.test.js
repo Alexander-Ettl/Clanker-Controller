@@ -6,7 +6,24 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
-const { buildShare, completedTurns, parseShare, shareMarkdown, shareHtml, shareSlug, forkMessages } = require('../lib/chat-share');
+const { pathToFileURL } = require('node:url');
+const {
+  buildShare,
+  buildEncryptedShare,
+  completedTurns,
+  parseShare,
+  shareMarkdown,
+  shareHtml,
+  shareSlug,
+  forkMessages,
+  encryptSharePayload,
+  decryptSharePayload,
+  buildShareUrl,
+  parseShareUrl,
+  uploadEncryptedShare,
+  revokeEncryptedShare,
+} = require('../lib/chat-share');
+const { MAX_PLAINTEXT_BYTES } = require('../lib/share-crypto');
 const { scrub, redactPersonalData } = require('../lib/share-redact');
 
 const secret = '-----BEGIN PRIVATE KEY-----\nfixture-key\n-----END PRIVATE KEY-----';
@@ -169,4 +186,247 @@ test('shareHtml produces an inert self-contained page with valid round-trip embe
   assert.equal(parsed.turns.length, 1);
   assert.equal(parsed.turns[0][0].text, hostile.turns[0][0].text);
   assert.equal(shareSlug('Hello, Jonas! v1.0 / Plan'), 'hello-jonas-v1-0-plan');
+});
+
+test('encryptSharePayload round-trips with decryptSharePayload and WebCrypto SubtleCrypto AES-GCM', async () => {
+  const payload = {
+    format: 'clanker-share',
+    version: 1,
+    title: 'Zero-knowledge round-trip',
+    turns: [[
+      { role: 'user', text: 'Explain AES-GCM layout.' },
+      { role: 'assistant', text: 'WebCrypto appends the 16-byte tag to the ciphertext.' },
+    ]],
+  };
+  const encrypted = encryptSharePayload(payload);
+  assert.equal(encrypted.version, 1);
+  assert.equal(encrypted.alg, 'A256GCM');
+  assert.equal(Buffer.from(encrypted.key, 'base64url').length, 32);
+  assert.equal(Buffer.from(encrypted.iv, 'base64url').length, 12);
+  assert.equal(encrypted.plaintextBytes, Buffer.byteLength(JSON.stringify(payload), 'utf8'));
+
+  // Node decrypt round-trip
+  assert.deepEqual(decryptSharePayload(encrypted, encrypted.key), payload);
+
+  // Cross-compatibility with real WebCrypto SubtleCrypto
+  const keyBytes = new Uint8Array(Buffer.from(encrypted.key, 'base64url'));
+  const ivBytes = new Uint8Array(Buffer.from(encrypted.iv, 'base64url'));
+  const cipherAndTag = new Uint8Array(Buffer.from(encrypted.ciphertext, 'base64url'));
+  const cryptoKey = await globalThis.crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+  const plainBuf = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBytes }, cryptoKey, cipherAndTag);
+  const decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plainBuf));
+  assert.deepEqual(decoded, payload);
+
+  // String payload round-trip + size limit check
+  const textEnc = encryptSharePayload('plain utf-8 text');
+  assert.equal(decryptSharePayload(textEnc, textEnc.key), 'plain utf-8 text');
+  assert.throws(() => encryptSharePayload('x'.repeat(MAX_PLAINTEXT_BYTES + 1)), /5 MiB/);
+});
+
+test('decryptSharePayload rejects wrong key and 1-bit ciphertext, auth-tag, or IV tampering', async () => {
+  const enc = encryptSharePayload({ hello: 'world', count: 42 });
+  const otherKey = encryptSharePayload({ hello: 'other' }).key;
+  assert.throws(() => decryptSharePayload(enc, otherKey), /Unable to decrypt/);
+
+  // Flip 1 bit in ciphertext body
+  const cipherBuf = Buffer.from(enc.ciphertext, 'base64url');
+  cipherBuf[0] ^= 0x01;
+  const tamperedBody = { ...enc, ciphertext: cipherBuf.toString('base64url') };
+  assert.throws(() => decryptSharePayload(tamperedBody, enc.key), /Unable to decrypt/);
+
+  // Flip 1 bit in trailing 16-byte GCM auth tag
+  const tagBuf = Buffer.from(enc.ciphertext, 'base64url');
+  tagBuf[tagBuf.length - 1] ^= 0x80;
+  const tamperedTag = { ...enc, ciphertext: tagBuf.toString('base64url') };
+  assert.throws(() => decryptSharePayload(tamperedTag, enc.key), /Unable to decrypt/);
+
+  // Flip 1 bit in IV
+  const ivBuf = Buffer.from(enc.iv, 'base64url');
+  ivBuf[0] ^= 0x04;
+  const tamperedIv = { ...enc, iv: ivBuf.toString('base64url') };
+  assert.throws(() => decryptSharePayload(tamperedIv, enc.key), /Unable to decrypt/);
+
+  // Verify WebCrypto also rejects tampered ciphertext
+  const cryptoKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    new Uint8Array(Buffer.from(enc.key, 'base64url')),
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt'],
+  );
+  await assert.rejects(() => globalThis.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: new Uint8Array(Buffer.from(enc.iv, 'base64url')) },
+    cryptoKey,
+    new Uint8Array(cipherBuf),
+  ));
+});
+
+test('buildShareUrl and parseShareUrl keep the key strictly in the #k= fragment', () => {
+  const enc = encryptSharePayload({ ok: true });
+  const url = buildShareUrl('https://share.clankercontroller.com/', 'AbCdEfGh12345678', enc.key);
+  assert.equal(url, `https://share.clankercontroller.com/s/AbCdEfGh12345678#k=${enc.key}`);
+  const parsedUrl = new URL(url);
+  assert.equal(parsedUrl.search, '');
+  assert.deepEqual(parseShareUrl(url), { id: 'AbCdEfGh12345678', key: enc.key });
+  assert.throws(
+    () => parseShareUrl(`https://share.clankercontroller.com/s/AbCdEfGh12345678?k=${enc.key}`),
+    /#k=/,
+  );
+});
+
+test('buildEncryptedShare enforces extraRules redaction BEFORE encryption', async () => {
+  const chat = {
+    title: 'Incident at file:///srv/prod/env.json on 10.42.0.9',
+    messages: [
+      { role: 'user', text: 'Email ops@corp.example with AKIAABCDEFGHIJKLMNOP and 192.168.10.20' },
+      { role: 'assistant', text: `Recovered key ${secret} at file:///Users/alex/secrets.txt` },
+    ],
+  };
+  const result = await buildEncryptedShare(chat, { selected: [0], extraRules: true });
+  // Envelope must not carry the encryption key
+  assert.equal('key' in result.envelope, false);
+  const decrypted = decryptSharePayload(result.envelope, result.key);
+  const decryptedJson = JSON.stringify(decrypted);
+  for (const leak of ['srv/prod/env.json', '10.42.0.9', 'ops@corp.example', 'AKIAABCDEFGHIJKLMNOP', '192.168.10.20', 'fixture-key', 'Users/alex/secrets.txt']) {
+    assert.ok(!decryptedJson.includes(leak), `secret leaked after decryption: ${leak}`);
+  }
+  assert.match(decrypted.title, /\[local-path\].*\[lan-ip\]/);
+  assert.match(decrypted.turns[0][0].text, /\[email\].*\[secret\].*\[lan-ip\]/);
+  assert.match(decrypted.turns[0][1].text, /\[secret\].*\[local-path\]/);
+});
+
+test('share-worker handles POST/GET/DELETE/viewer lifecycle, headers, CSP, and revocation', async () => {
+  const workerPath = path.resolve(__dirname, '../../../apps/share-worker/worker.js');
+  const workerMod = await import(pathToFileURL(workerPath).href);
+  const worker = workerMod.default;
+  let nowMs = Date.now();
+  const kv = workerMod.createMemoryKv(() => nowMs);
+  const env = { SHARES: kv, CORS_ORIGIN: '*' };
+
+  const seenBodies = [];
+  const fetchImpl = async (url, init) => {
+    if (init?.body) seenBodies.push(String(init.body));
+    return worker.fetch(new Request(url, init), env);
+  };
+
+  // Preflight CORS
+  const preflight = await worker.fetch(new Request('https://share.test/api/shares', { method: 'OPTIONS' }), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+
+  // Upload via uploadEncryptedShare (client helper -> Worker POST /api/shares)
+  const bundle = {
+    format: 'clanker-share',
+    version: 1,
+    title: 'Worker E2E Test',
+    turns: [[
+      { role: 'user', text: 'Check [email]' },
+      { role: 'assistant', text: 'Verified [secret]' },
+    ]],
+  };
+  const uploaded = await uploadEncryptedShare({
+    endpoint: 'https://share.test',
+    payload: bundle,
+    ttlSeconds: 3600,
+    fetchImpl,
+  });
+  assert.match(uploaded.id, /^[A-Za-z0-9_-]{16}$/);
+  assert.ok(uploaded.revokeToken.length >= 32);
+  assert.ok(uploaded.expiresAt);
+  const { id, key } = parseShareUrl(uploaded.url);
+  assert.equal(id, uploaded.id);
+
+  // Verify outbound upload NEVER transmitted the decryption key
+  assert.equal(seenBodies.length, 1);
+  assert.ok(!seenBodies[0].includes(key), 'upload body must never include the decryption key');
+  const sentJson = JSON.parse(seenBodies[0]);
+  assert.equal('key' in sentJson, false);
+
+  // Worker rejects any upload that attempts to include a key field
+  const badKeyUpload = await worker.fetch(new Request('https://share.test/api/shares', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...sentJson, key }),
+  }), env);
+  assert.equal(badKeyUpload.status, 400);
+
+  // GET /api/shares/:id returns ciphertext envelope and NEVER leaks revokeHash
+  const getRes = await worker.fetch(new Request(`https://share.test/api/shares/${id}`), env);
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get('cache-control'), 'no-store');
+  const envelope = await getRes.json();
+  assert.equal(envelope.version, 1);
+  assert.equal(envelope.alg, 'A256GCM');
+  assert.equal('revokeHash' in envelope, false);
+  assert.equal('revokeToken' in envelope, false);
+  assert.deepEqual(decryptSharePayload(envelope, key), bundle);
+
+  // Verify WebCrypto decryption of the Worker response matches browser viewer flow
+  const cryptoKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    new Uint8Array(Buffer.from(key, 'base64url')),
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt'],
+  );
+  const plainBuf = await globalThis.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: new Uint8Array(Buffer.from(envelope.iv, 'base64url')) },
+    cryptoKey,
+    new Uint8Array(Buffer.from(envelope.ciphertext, 'base64url')),
+  );
+  assert.deepEqual(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plainBuf)), bundle);
+
+  // GET /s/:id serves strict CSP, Referrer-Policy: no-referrer, nosniff, and zero-innerHTML WebCrypto viewer
+  const viewerRes = await worker.fetch(new Request(`https://share.test/s/${id}`), env);
+  assert.equal(viewerRes.status, 200);
+  assert.equal(
+    viewerRes.headers.get('content-security-policy'),
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+  );
+  assert.equal(viewerRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(viewerRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(viewerRes.headers.get('cache-control'), 'no-store');
+  const viewerHtml = await viewerRes.text();
+  assert.match(viewerHtml, /crypto\.subtle\.decrypt/);
+  assert.match(viewerHtml, /textContent/);
+  assert.doesNotMatch(viewerHtml, /innerHTML/);
+
+  // DELETE /api/shares/:id rejects wrong or missing bearer token with 403
+  const missingAuth = await worker.fetch(new Request(`https://share.test/api/shares/${id}`, { method: 'DELETE' }), env);
+  assert.equal(missingAuth.status, 403);
+  const badAuth = await worker.fetch(new Request(`https://share.test/api/shares/${id}`, {
+    method: 'DELETE',
+    headers: { authorization: 'Bearer wrong-token-value' },
+  }), env);
+  assert.equal(badAuth.status, 403);
+
+  // DELETE with valid revokeToken succeeds (200 { revoked: true }), then GET and DELETE return 404
+  const revoked = await revokeEncryptedShare({
+    endpoint: 'https://share.test',
+    id,
+    revokeToken: uploaded.revokeToken,
+    fetchImpl,
+  });
+  assert.deepEqual(revoked, { revoked: true, id });
+
+  const afterRevokeGet = await worker.fetch(new Request(`https://share.test/api/shares/${id}`), env);
+  assert.equal(afterRevokeGet.status, 404);
+  const afterRevokeDel = await worker.fetch(new Request(`https://share.test/api/shares/${id}`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${uploaded.revokeToken}` },
+  }), env);
+  assert.equal(afterRevokeDel.status, 404);
+
+  // TTL clamping & expiration test: ttlSeconds below 3600 clamps to 3600
+  const clampedUpload = await uploadEncryptedShare({
+    endpoint: 'https://share.test',
+    payload: { msg: 'expiring' },
+    ttlSeconds: 60,
+    fetchImpl,
+  });
+  const clampedDeltaSec = Math.round((Date.parse(clampedUpload.expiresAt) - nowMs) / 1000);
+  assert.ok(clampedDeltaSec >= 3595 && clampedDeltaSec <= 3605, `expected TTL clamped to 3600s, got ${clampedDeltaSec}s`);
+  nowMs += 3601 * 1000;
+  const expiredGet = await worker.fetch(new Request(`https://share.test/api/shares/${clampedUpload.id}`), env);
+  assert.equal(expiredGet.status, 404);
 });

@@ -21,6 +21,7 @@ const {
   createRunState,
   reduceRoutine,
 } = require('./routine-reducer.js');
+const { evaluateQuotaBudgetGate } = require('./loop-routine-bridge.js');
 
 const GATE_TAIL_BYTES = 16 * 1024;
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
@@ -140,7 +141,7 @@ class RoutineRunner {
    * @param {object} opts.hostAdapter - `{ runTurn, stopLane?, onUpdate?, gitEnv?, extensionPath? }`
    * @param {() => number} [opts.now]
    */
-  constructor({ sessionDir, hostAdapter, now = () => Date.now() } = {}) {
+  constructor({ sessionDir, hostAdapter, now = () => Date.now(), readQuotas = null, quotaGate = null } = {}) {
     if (!sessionDir) throw new Error('RoutineRunner requires sessionDir.');
     if (!hostAdapter || typeof hostAdapter.runTurn !== 'function') {
       throw new Error('RoutineRunner requires hostAdapter.runTurn.');
@@ -150,7 +151,14 @@ class RoutineRunner {
     this.trustFile = path.join(this.sessionDir, 'routine-trust.json');
     this.hostAdapter = hostAdapter;
     this.now = now;
+    this.readQuotas = typeof readQuotas === 'function'
+      ? readQuotas
+      : (typeof hostAdapter.readQuotas === 'function' ? hostAdapter.readQuotas : null);
+    this.quotaGate = typeof quotaGate === 'function'
+      ? quotaGate
+      : (typeof hostAdapter.quotaGate === 'function' ? hostAdapter.quotaGate : null);
     this.runs = new Map();
+    this.runHooks = new Map(); // runId -> { readQuotas?, quotaGate? }
     this.activeControllers = new Map(); // runId -> AbortController
     this.waiters = new Map(); // runId -> Array<() => void>
     this.loadAndReconcile();
@@ -215,13 +223,19 @@ class RoutineRunner {
   }
 
   /** Starts a new routine run and returns its initial persisted state. */
-  start({ routine, parentChatId, projectId = null, repoRoot = null, trustApproved = false } = {}) {
+  start({ routine, parentChatId, projectId = null, repoRoot = null, trustApproved = false, readQuotas = null, quotaGate = null } = {}) {
     if (!routine || routine.version !== 1) throw new Error('Invalid routine IR.');
     if (!parentChatId) throw new Error('parentChatId is required to start a routine.');
     if (routine.stagingBranch && PROTECTED_BRANCHES.has(routine.stagingBranch.toLowerCase())) {
       throw new Error(`Staging branch cannot be a protected branch ("${routine.stagingBranch}").`);
     }
     const runId = makeRunId(routine.id);
+    if (typeof readQuotas === 'function' || typeof quotaGate === 'function') {
+      this.runHooks.set(runId, {
+        readQuotas: typeof readQuotas === 'function' ? readQuotas : null,
+        quotaGate: typeof quotaGate === 'function' ? quotaGate : null,
+      });
+    }
     const initial = createRunState({
       runId,
       routine,
@@ -477,6 +491,45 @@ class RoutineRunner {
     const env = this.buildEnv(run, { step, lane: laneDef, worktreePath: workspaceDir });
     const modelId = laneDef.model || run.routine.defaults?.model || 'auto';
 
+    // Optional live quota & budget gate (opt-in when routine.budget, readQuotas, or quotaGate is supplied).
+    const hooks = this.runHooks.get(runId) || {};
+    const readQuotasFn = hooks.readQuotas || this.readQuotas;
+    const quotaGateFn = hooks.quotaGate || this.quotaGate;
+    const budget = run.routine?.budget || null;
+    const hasHardBudget = Boolean(budget && (budget.maxTokens != null || budget.maxUsd != null));
+    if (quotaGateFn || readQuotasFn || hasHardBudget) {
+      const spentTokens = Number(run.budgetUsage?.tokens || 0);
+      const spentUsd = Number(run.budgetUsage?.usd || 0);
+      const role = (stepId === 'fix' || laneId === 'fix' || /^fix[-_]/.test(String(laneId || ''))) ? 'editor' : 'scout';
+      const quotas = readQuotasFn ? await readQuotasFn({ run, step, lane: laneDef, agent: modelId, role }) : null;
+      const effectiveBudget = readQuotasFn || quotaGateFn
+        ? budget
+        : { maxTokens: budget?.maxTokens ?? null, maxUsd: budget?.maxUsd ?? null };
+      const gate = quotaGateFn
+        ? await quotaGateFn({ quotas, budget: effectiveBudget, spentTokens, spentUsd, agent: modelId, role, run, step, lane: laneDef })
+        : evaluateQuotaBudgetGate({ quotas, budget: effectiveBudget, spentTokens, spentUsd, agent: modelId, role });
+      const stillRunning = this.runs.get(runId);
+      if (!stillRunning || stillRunning.status !== 'running') return;
+      if (gate && gate.allow === false) {
+        if (gate.waitForReset) {
+          this.dispatch(runId, {
+            type: 'QUOTA_HOLD',
+            agent: modelId,
+            resetsAt: gate.resetsAt || null,
+            reason: gate.reason || 'Provider quota below reserve floor.',
+          });
+        } else {
+          this.dispatch(runId, {
+            type: 'LANE_TURN_FAILED',
+            laneId,
+            error: gate.reason || 'Routine budget exhausted.',
+            noRetry: true,
+          });
+        }
+        return;
+      }
+    }
+
     const result = await this.hostAdapter.runTurn({
       run,
       step,
@@ -492,6 +545,19 @@ class RoutineRunner {
 
     const latest = this.runs.get(runId);
     if (!latest || latest.status !== 'running') return;
+
+    // Accumulate optional turn usage telemetry on the run state so subsequent turns and loop summaries see it.
+    const deltaTokens = Number(
+      result?.tokens ?? result?.tokensUsed ?? result?.usage?.totalTokens ?? result?.usage?.tokens ?? 0
+    );
+    const deltaUsd = Number(result?.costUsd ?? result?.usd ?? result?.usage?.costUsd ?? 0);
+    if ((Number.isFinite(deltaTokens) && deltaTokens > 0) || (Number.isFinite(deltaUsd) && deltaUsd > 0)) {
+      const prevUsage = latest.budgetUsage || { tokens: 0, usd: 0 };
+      latest.budgetUsage = {
+        tokens: prevUsage.tokens + (Number.isFinite(deltaTokens) && deltaTokens > 0 ? deltaTokens : 0),
+        usd: prevUsage.usd + (Number.isFinite(deltaUsd) && deltaUsd > 0 ? deltaUsd : 0),
+      };
+    }
 
     if (result?.quotaHold) {
       this.dispatch(runId, {

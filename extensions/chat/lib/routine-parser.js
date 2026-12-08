@@ -247,6 +247,32 @@ function parseRoutineMarkdown(markdown, { sourcePath = null, baseDir = null, rea
     }
   }
 
+  let budget = null;
+  const budgetKeys = ['budget.maxTokens', 'budget.maxUsd', 'budget.reservePercent', 'budget.editorReservePercent', 'budget.hourlyTokens'];
+  if (budgetKeys.some((k) => fm.has(k))) {
+    const parseBudgetNum = (key, max) => {
+      if (!fm.has(key)) return null;
+      const n = Number(getFm(key));
+      if (!Number.isFinite(n) || n < 0 || n > max) {
+        addErr(fm.get(key).line, 1, `${key} must be a number between 0 and ${max}.`);
+        return NaN;
+      }
+      return n;
+    };
+    const maxTokens = parseBudgetNum('budget.maxTokens', 100_000_000);
+    const maxUsd = parseBudgetNum('budget.maxUsd', 10_000);
+    const reservePercent = parseBudgetNum('budget.reservePercent', 95);
+    const editorReservePercent = parseBudgetNum('budget.editorReservePercent', 95);
+    const hourlyTokens = parseBudgetNum('budget.hourlyTokens', 100_000_000);
+    budget = {
+      maxTokens: Number.isNaN(maxTokens) ? null : maxTokens,
+      maxUsd: Number.isNaN(maxUsd) ? null : maxUsd,
+      reservePercent: Number.isNaN(reservePercent) ? null : reservePercent,
+      editorReservePercent: Number.isNaN(editorReservePercent) ? null : editorReservePercent,
+      hourlyTokens: Number.isNaN(hourlyTokens) ? null : hourlyTokens,
+    };
+  }
+
   // Locate step sections (`## [...]`), skipping headings inside fenced code blocks.
   const stepBlocks = [];
   let inFence = false;
@@ -466,6 +492,7 @@ function parseRoutineMarkdown(markdown, { sourcePath = null, baseDir = null, rea
       env: defaultEnv,
     },
     schedule,
+    ...(budget ? { budget } : {}),
     steps,
   };
   return { ok: true, routine, errors: [] };

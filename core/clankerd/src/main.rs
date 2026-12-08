@@ -1,11 +1,11 @@
 use std::process::ExitCode;
 
 use clankerd::auth::take_token_from_env;
-use clankerd::config::{parse_args, Action, USAGE};
+use clankerd::config::{parse_args_with_shared_env, take_shared_from_env, Action, USAGE};
 use clankerd::{transport, AUTH_METHOD};
 
 fn main() -> ExitCode {
-    // Take the token out of the environment before any thread or child exists.
+    // Take daemon-only env vars before any thread or child exists.
     let env_token = match take_token_from_env() {
         Ok(token) => token,
         Err(err) => {
@@ -13,8 +13,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let env_shared = take_shared_from_env();
 
-    let mut config = match parse_args(std::env::args().skip(1)) {
+    let mut config = match parse_args_with_shared_env(std::env::args().skip(1), env_shared) {
         Ok(Action::Run(config)) => config,
         Ok(Action::Version) => {
             println!(

@@ -20,12 +20,19 @@ pub mod daemon;
 pub mod frames;
 pub mod hub;
 pub mod signals;
+pub mod state;
 pub mod transport;
 pub mod watchdog;
 
 pub use auth::{AuthOutcome, Token, TokenError, AUTH_METHOD};
-pub use config::{parse_args, Action, Config, ConfigError};
+pub use config::{
+    parse_args, parse_args_with_shared_env, Action, Config, ConfigError,
+    DEFAULT_SHARED_IDLE_TIMEOUT, SHARED_ENV,
+};
 pub use daemon::{run, DaemonError, ShutdownReason};
+pub use frames::{METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_LIST_SESSIONS};
+pub use hub::{AttachSessionResult, DetachSessionResult, SessionHub, SessionSummary};
+pub use state::{default_shared_state_path, SharedDaemonState};
 
 /// Environment variable the parent uses to hand over the bearer token.
 /// `clankerd` removes it from its own environment so child CLIs never inherit it.

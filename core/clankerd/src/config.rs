@@ -8,7 +8,9 @@ use thiserror::Error;
 use crate::auth::Token;
 
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const DEFAULT_SHARED_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub const DEFAULT_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+pub const SHARED_ENV: &str = "CLANKERD_SHARED";
 const MAX_AUTH_TIMEOUT_MS: u64 = 60_000;
 
 pub const USAGE: &str = "\
@@ -20,9 +22,13 @@ Options:
   --token-file <PATH>       Read the bearer token from PATH, or create PATH (0600) with a
                             fresh token if it does not exist. CLANKERD_TOKEN takes precedence.
   --parent-pid <PID>        Shut down (reaping all child CLIs) as soon as PID exits
+                            (ignored in --shared mode)
   --idle-timeout-ms <MS>    Shut down after MS with no clients and no child CLIs
-                            (default: 600000; 0 disables)
+                            (default: 600000, or 1800000 in --shared mode; 0 disables)
   --auth-timeout-ms <MS>    Close connections that do not authenticate within MS (default: 5000)
+  --shared                  Run as a persistent per-user shared daemon (disables parent-PID
+                            watchdog and persists discovery JSON to --state-file; also CLANKERD_SHARED=1)
+  --state-file <PATH>       Path to the shared daemon discovery JSON file (0600 on Unix)
   -V, --version             Print version JSON and exit
   -h, --help                Print this help";
 
@@ -60,6 +66,10 @@ pub struct Config {
     /// `None` disables idle shutdown.
     pub idle_timeout: Option<Duration>,
     pub auth_timeout: Duration,
+    /// Shared per-user daemon mode (`--shared` / `CLANKERD_SHARED=1`).
+    pub shared: bool,
+    /// Discovery JSON file path written in shared mode (defaults to `state::default_shared_state_path()`).
+    pub state_file: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -71,8 +81,27 @@ impl Default for Config {
             parent_pid: None,
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
+            shared: false,
+            state_file: None,
         }
     }
+}
+
+/// Reads and removes `CLANKERD_SHARED` from the environment before any thread
+/// or child CLI is spawned. Truthy values: `1`, `true`, `yes`, `on`.
+pub fn take_shared_from_env() -> bool {
+    let Some(raw) = std::env::var_os(SHARED_ENV) else {
+        return false;
+    };
+    std::env::remove_var(SHARED_ENV);
+    parse_env_bool(&raw.to_string_lossy())
+}
+
+fn parse_env_bool(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 /// Parses `clankerd` arguments (without the program name). Accepts both
@@ -82,7 +111,19 @@ where
     I: IntoIterator,
     I::Item: Into<String>,
 {
-    let mut cfg = Config::default();
+    parse_args_with_shared_env(args, false)
+}
+
+/// Parses `clankerd` arguments while applying `env_shared` (from `CLANKERD_SHARED`).
+pub fn parse_args_with_shared_env<I>(args: I, env_shared: bool) -> Result<Action, ConfigError>
+where
+    I: IntoIterator,
+    I::Item: Into<String>,
+{
+    let mut cfg = Config {
+        shared: env_shared,
+        ..Config::default()
+    };
     let mut seen: Vec<&'static str> = Vec::new();
     let mut args = args.into_iter().map(Into::into);
 
@@ -99,12 +140,27 @@ where
             "--parent-pid" => "--parent-pid",
             "--idle-timeout-ms" => "--idle-timeout-ms",
             "--auth-timeout-ms" => "--auth-timeout-ms",
+            "--shared" => "--shared",
+            "--state-file" => "--state-file",
             _ => return Err(ConfigError::UnknownArgument(arg)),
         };
         if seen.contains(&flag) {
             return Err(ConfigError::Duplicate(flag));
         }
         seen.push(flag);
+
+        if flag == "--shared" {
+            match inline {
+                None => cfg.shared = true,
+                Some(v) => match v.trim().to_ascii_lowercase().as_str() {
+                    "1" | "true" | "yes" | "on" => cfg.shared = true,
+                    "0" | "false" | "no" | "off" => cfg.shared = false,
+                    _ => return Err(invalid(flag, v, "expected a boolean (true/false/1/0)")),
+                },
+            }
+            continue;
+        }
+
         let value = match inline.or_else(|| args.next()) {
             Some(v) if !v.is_empty() => v,
             _ => return Err(ConfigError::MissingValue(flag)),
@@ -113,6 +169,7 @@ where
         match flag {
             "--socket" => cfg.endpoint = Some(value),
             "--token-file" => cfg.token_file = Some(PathBuf::from(value)),
+            "--state-file" => cfg.state_file = Some(PathBuf::from(value)),
             "--parent-pid" => {
                 let pid = parse_u64(flag, &value)?;
                 if pid == 0 || pid > u64::from(u32::MAX) {
@@ -133,6 +190,10 @@ where
             }
             _ => unreachable!("flag list is matched above"),
         }
+    }
+
+    if cfg.shared && !seen.contains(&"--idle-timeout-ms") {
+        cfg.idle_timeout = Some(DEFAULT_SHARED_IDLE_TIMEOUT);
     }
 
     Ok(Action::Run(cfg))

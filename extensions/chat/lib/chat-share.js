@@ -3,6 +3,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { scrub, scrubWithStats } = require('./share-redact');
+const {
+  encryptSharePayload,
+  decryptSharePayload,
+  buildShareUrl,
+  parseShareUrl,
+  uploadEncryptedShare,
+  revokeEncryptedShare,
+} = require('./share-crypto');
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const ATTACHMENT_BYTES = 128 * 1024;
@@ -361,4 +369,64 @@ ${turnsHtml}
 `;
 }
 
-module.exports = { safeText, completedTurns, buildShare, buildPostTurnPreview, parseShare, readBounded, shareMarkdown, shareHtml, shareSlug, forkMessages, MAX_BYTES };
+/**
+ * Runs the audited `buildShare()` redaction boundary first (enforcing `extraRules` by default),
+ * then encrypts the resulting bundle locally with AES-256-GCM.
+ */
+async function buildEncryptedShare(chat, opts = {}) {
+  const {
+    selected,
+    turns,
+    workspaceDir,
+    attachmentsDir,
+    extraRules = true,
+    replyOnly = false,
+    tools = false,
+    thoughts = false,
+    attachments = false,
+  } = opts || {};
+  const turnIds = Array.isArray(selected)
+    ? selected
+    : Array.isArray(turns)
+      ? turns
+      : [...completedTurns(chat?.messages).keys()];
+  const { bundle, omittedAttachments } = await buildShare(
+    chat,
+    turnIds,
+    { replyOnly, tools, thoughts, attachments, extraRules: extraRules !== false },
+    { workspaceDir, attachmentsDir },
+  );
+  const encrypted = encryptSharePayload(bundle);
+  return {
+    ...encrypted,
+    envelope: {
+      version: encrypted.version,
+      alg: encrypted.alg,
+      iv: encrypted.iv,
+      ciphertext: encrypted.ciphertext,
+    },
+    bundle,
+    omittedAttachments,
+  };
+}
+
+module.exports = {
+  safeText,
+  completedTurns,
+  buildShare,
+  buildEncryptedShare,
+  buildPostTurnPreview,
+  parseShare,
+  readBounded,
+  shareMarkdown,
+  shareHtml,
+  shareSlug,
+  forkMessages,
+  encryptSharePayload,
+  decryptSharePayload,
+  buildShareUrl,
+  parseShareUrl,
+  uploadEncryptedShare,
+  revokeEncryptedShare,
+  MAX_BYTES,
+};

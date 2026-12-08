@@ -1,29 +1,50 @@
 //! Validation of frames received from an authenticated client.
 //!
-//! Clients may send `cmd` frames (Host -> Core) and `res` frames (answers to
-//! capability `req`s). Everything else is answered with an error `res` without
-//! touching the multiplexer, and the connection stays open.
+//! Clients may send `cmd` frames (Host -> Core), `res` frames (answers to
+//! capability `req`s), and daemon-local `clankerd/*` session RPC `req` frames
+//! (`clankerd/list_sessions`, `clankerd/attach_session`, `clankerd/detach_session`).
+//! Everything else is answered with an error `res` without touching the
+//! multiplexer, and the connection stays open.
 
 use clanker_protocol::{Envelope, FramingError, RpcError, PROTOCOL_VERSION};
 use serde_json::Value;
 
 use crate::INTERNAL_ID_PREFIX;
 
+pub const METHOD_LIST_SESSIONS: &str = "clankerd/list_sessions";
+pub const METHOD_ATTACH_SESSION: &str = "clankerd/attach_session";
+pub const METHOD_DETACH_SESSION: &str = "clankerd/detach_session";
+
 pub const ERR_INVALID_FRAME: &str = "INVALID_FRAME";
 pub const ERR_UNSUPPORTED_VERSION: &str = "UNSUPPORTED_VERSION";
 pub const ERR_RESERVED_ID: &str = "RESERVED_ID";
 pub const ERR_FRAME_TOO_LARGE: &str = "FRAME_TOO_LARGE";
+pub const ERR_INVALID_PARAMS: &str = "INVALID_PARAMS";
 /// `res` id used when a rejected frame carried no usable `id`.
 pub const FALLBACK_FRAME_ID: &str = "clankerd:frame";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Inbound {
     /// Valid `cmd` frame; forward with its id namespaced to the client.
-    Command,
+    Command(Box<Envelope>),
     /// Valid `res` frame answering a capability `req`; forward unchanged.
     Response,
+    /// Valid daemon-local RPC `req` frame (e.g. `clankerd/list_sessions`).
+    DaemonReq {
+        id: String,
+        chat_id: Option<String>,
+        method: String,
+        params: Value,
+    },
     /// Answer with `Envelope::err_res(id, error)`.
     Reject { id: String, error: RpcError },
+}
+
+pub fn is_session_rpc_method(method: &str) -> bool {
+    matches!(
+        method,
+        METHOD_LIST_SESSIONS | METHOD_ATTACH_SESSION | METHOD_DETACH_SESSION
+    )
 }
 
 pub fn classify(line: &str) -> Inbound {
@@ -59,18 +80,41 @@ pub fn classify(line: &str) -> Inbound {
     }
     match envelope {
         Envelope::Cmd {
-            id: Some(cmd_id), ..
+            id: Some(ref cmd_id),
+            ..
         } if cmd_id.starts_with(INTERNAL_ID_PREFIX) => reject(
             &id,
             ERR_RESERVED_ID,
             &format!("ids starting with `{INTERNAL_ID_PREFIX}` are reserved for the daemon"),
         ),
-        Envelope::Cmd { .. } => Inbound::Command,
+        env @ Envelope::Cmd { .. } => Inbound::Command(Box::new(env)),
         Envelope::Res { .. } => Inbound::Response,
+        Envelope::Req {
+            id: req_id,
+            chat_id,
+            method,
+            params,
+            ..
+        } if is_session_rpc_method(&method) => {
+            if req_id.starts_with(INTERNAL_ID_PREFIX) {
+                reject(
+                    &id,
+                    ERR_RESERVED_ID,
+                    &format!("ids starting with `{INTERNAL_ID_PREFIX}` are reserved for the daemon"),
+                )
+            } else {
+                Inbound::DaemonReq {
+                    id: req_id,
+                    chat_id,
+                    method,
+                    params,
+                }
+            }
+        }
         Envelope::Event { .. } | Envelope::Req { .. } => reject(
             &id,
             ERR_INVALID_FRAME,
-            "clients may only send `cmd` and `res` frames",
+            "clients may only send `cmd`, `res`, and `clankerd/*` session RPC `req` frames",
         ),
     }
 }
@@ -100,7 +144,7 @@ mod tests {
 
     fn code(line: &str) -> Option<(String, String)> {
         match classify(line) {
-            Inbound::Command | Inbound::Response => None,
+            Inbound::Command(_) | Inbound::Response | Inbound::DaemonReq { .. } => None,
             Inbound::Reject { id, error } => Some((id, error.code)),
         }
     }
@@ -120,6 +164,28 @@ mod tests {
         assert_eq!(
             code(r#"{"v":1,"kind":"res","id":"cap-1","ok":true,"result":{}}"#),
             None
+        );
+    }
+
+    #[test]
+    fn classifies_daemon_session_rpcs() {
+        for (method, params) in [
+            (METHOD_LIST_SESSIONS, "{}"),
+            (METHOD_ATTACH_SESSION, r#"{"chatId":"c1","replay":true}"#),
+            (METHOD_DETACH_SESSION, r#"{"chatId":"c1"}"#),
+        ] {
+            let line = format!(
+                r#"{{"v":1,"kind":"req","id":"r-1","method":"{method}","params":{params}}}"#
+            );
+            assert!(
+                matches!(classify(&line), Inbound::DaemonReq { method: ref m, .. } if m == method),
+                "expected DaemonReq for {method}"
+            );
+        }
+        // Reserved id prefix on daemon RPC is rejected.
+        assert_eq!(
+            code(r#"{"v":1,"kind":"req","id":"clankerd:x","method":"clankerd/list_sessions","params":{}}"#),
+            Some(("clankerd:x".into(), ERR_RESERVED_ID.into()))
         );
     }
 

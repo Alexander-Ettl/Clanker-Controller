@@ -5,8 +5,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use clanker_client::{ClankerdClient, ClientError, DaemonHandle, ReadyLine, SpawnOptions};
-use clanker_protocol::{Command, Envelope, PROTOCOL_VERSION};
+use clanker_client::{
+    connect_or_spawn_shared, read_shared_state, AttachSessionResult, ClankerdClient, ClientError,
+    DaemonHandle, ReadyLine, SharedDaemonInfo, SharedDaemonOptions, SpawnOptions,
+};
+use clanker_protocol::{
+    Command, Envelope, PermissionMode, StartTurnCommand, StreamEvent, PROTOCOL_VERSION,
+};
 use clankerd::auth::Token;
 use clankerd::config::Config;
 
@@ -187,5 +192,264 @@ fn daemon_handle_spawns_and_shuts_down_binary_when_present() {
         .expect("clankerd exit");
     assert!(status.success(), "stderr: {}", daemon.stderr());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn connect_or_spawn_shared_reuses_live_daemon_and_replaces_stale_state() {
+    let Some(binary) = find_clankerd_bin() else {
+        return;
+    };
+    let (dir, socket) = unique_endpoint();
+    let state_file = dir.join("shared-session.json");
+
+    // Pre-populate a stale state file pointing to a dead socket.
+    let stale = SharedDaemonInfo {
+        endpoint: dir.join("dead.sock").to_string_lossy().into_owned(),
+        token: TEST_TOKEN.to_owned(),
+        pid: 999_999,
+        protocol_version: PROTOCOL_VERSION,
+        started_at: 1,
+    };
+    std::fs::write(&state_file, serde_json::to_vec(&stale).unwrap()).unwrap();
+
+    // First client sees stale state and spawns one shared clankerd.
+    let mut conn1 = connect_or_spawn_shared(SharedDaemonOptions {
+        binary: Some(binary.clone()),
+        state_file: Some(state_file.clone()),
+        socket: Some(socket),
+        idle_timeout_ms: Some(0),
+        connect_timeout: Duration::from_secs(5),
+    })
+    .expect("first connect_or_spawn_shared");
+    assert!(conn1.spawned, "first caller should spawn shared daemon");
+    assert!(conn1.client.welcome().shared);
+    assert_eq!(conn1.info.protocol_version, PROTOCOL_VERSION);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&state_file)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let persisted = read_shared_state(&state_file)
+        .expect("read_shared_state")
+        .expect("state exists");
+    assert_eq!(persisted, conn1.info);
+
+    // Second client discovers and reuses the exact same live shared daemon.
+    let conn2 = connect_or_spawn_shared(SharedDaemonOptions {
+        binary: Some(binary),
+        state_file: Some(state_file.clone()),
+        socket: None,
+        idle_timeout_ms: Some(0),
+        connect_timeout: Duration::from_secs(5),
+    })
+    .expect("second connect_or_spawn_shared");
+    assert!(!conn2.spawned, "second caller must reuse live daemon");
+    assert_eq!(conn2.info.pid, conn1.info.pid);
+    assert_eq!(conn2.info.endpoint, conn1.info.endpoint);
+
+    // Exercise typed session RPCs on both ClankerdClient and split ClientWriter/ClientReader.
+    assert!(conn1
+        .client
+        .list_sessions()
+        .expect("list_sessions")
+        .sessions
+        .is_empty());
+
+    let (mut reader2, mut writer2, _) = conn2.client.split();
+    let att_id = writer2
+        .attach_session("chat-shared-1", true)
+        .expect("split attach_session");
+    let frame = reader2.recv().expect("recv attach").expect("some envelope");
+    match frame {
+        Envelope::Res {
+            id,
+            ok: true,
+            result: Some(val),
+            ..
+        } => {
+            assert_eq!(id, att_id);
+            let res: AttachSessionResult = serde_json::from_value(val).unwrap();
+            assert_eq!(res.chat_id, "chat-shared-1");
+            assert!(!res.active);
+            assert!(res.replayed.is_empty());
+        }
+        other => panic!("expected attach ok res, got {other:?}"),
+    }
+
+    let sessions = conn1.client.list_sessions().expect("list_sessions after attach");
+    assert_eq!(sessions.sessions.len(), 1);
+    assert_eq!(sessions.sessions[0].chat_id, "chat-shared-1");
+    assert_eq!(sessions.sessions[0].subscribers, 1);
+
+    let det_id = writer2
+        .detach_session("chat-shared-1")
+        .expect("split detach_session");
+    let det_frame = reader2.recv().expect("recv detach").expect("some envelope");
+    assert!(matches!(det_frame, Envelope::Res { id, ok: true, .. } if id == det_id));
+
+    // Clean shutdown removes the shared state file.
+    assert!(conn1.client.shutdown_daemon().expect("shutdown").ok);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while state_file.exists() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !state_file.exists(),
+        "state file should be removed after daemon shutdown"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn multi_client_attach_replay_and_disconnect_via_clanker_client() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(binary) = find_clankerd_bin() else {
+        return;
+    };
+    let (dir, socket) = unique_endpoint();
+    let state_file = dir.join("multi.json");
+    let gate_file = dir.join("go.gate");
+    let script = dir.join("fake-claude.sh");
+    let body = format!(
+        r#"#!/bin/sh
+printf '%s\n' '{{"type":"system","subtype":"init","session_id":"s1","model":"claude-sonnet-4-6"}}'
+printf '%s\n' '{{"type":"assistant","message":{{"model":"claude-sonnet-4-6","content":[{{"type":"text","text":"part-A "}}]}}}}'
+while [ ! -f '{gate}' ]; do
+  sleep 0.05
+done
+printf '%s\n' '{{"type":"assistant","message":{{"model":"claude-sonnet-4-6","content":[{{"type":"text","text":"part-B"}}]}}}}'
+printf '%s\n' '{{"type":"result","subtype":"success","session_id":"s1","is_error":false,"result":"part-A part-B"}}'
+"#,
+        gate = gate_file.display(),
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut conn1 = connect_or_spawn_shared(SharedDaemonOptions {
+        binary: Some(binary.clone()),
+        state_file: Some(state_file.clone()),
+        socket: Some(socket),
+        idle_timeout_ms: Some(0),
+        connect_timeout: Duration::from_secs(5),
+    })
+    .expect("spawn shared");
+    let mut conn2 = connect_or_spawn_shared(SharedDaemonOptions {
+        binary: Some(binary),
+        state_file: Some(state_file.clone()),
+        socket: None,
+        idle_timeout_ms: Some(0),
+        connect_timeout: Duration::from_secs(5),
+    })
+    .expect("attach shared");
+    assert!(!conn2.spawned);
+
+    // Client 1 starts a turn on chat-live.
+    conn1
+        .client
+        .send_command(
+            Some("st-1".into()),
+            Some("chat-live".into()),
+            Some("turn-live-1".into()),
+            Command::StartTurn(Box::new(StartTurnCommand {
+                agent: "claude".into(),
+                prompt: "hello".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                attachments: Vec::new(),
+                attachments_dir: None,
+                knowledge_dirs: Vec::new(),
+                model: Some("claude-sonnet-4-6".into()),
+                effort: None,
+                resume: None,
+                fresh_prompt: None,
+                permission_mode: Some(PermissionMode::FullAccess),
+                interactive: None,
+                plan_mode: None,
+                session_name: None,
+                compact: None,
+                auto_compact: None,
+                keep_agy_warm: None,
+                agy_idle_ms: None,
+                codex_idle_ms: None,
+                prompt_reactions: None,
+                codex_command: None,
+                codex_command_args: Vec::new(),
+                attempt: None,
+                account_id: None,
+                env: Default::default(),
+                binary_path: Some(script.to_string_lossy().into_owned()),
+                agy_home: None,
+            })),
+        )
+        .expect("send start_turn");
+
+    // Wait for part-A on Client 1.
+    loop {
+        let env = conn1.client.recv().expect("recv 1").expect("env 1");
+        if matches!(
+            env,
+            Envelope::Event {
+                event: StreamEvent::Delta { ref text, .. },
+                ..
+            } if text == "part-A "
+        ) {
+            break;
+        }
+    }
+
+    // Client 2 attaches mid-turn and gets part-A replayed immediately.
+    let attached = conn2
+        .client
+        .attach_session("chat-live", true)
+        .expect("attach_session");
+    assert!(attached.active);
+    assert_eq!(attached.turn_id.as_deref(), Some("turn-live-1"));
+    assert!(attached.replayed.iter().any(|e| matches!(
+        e,
+        Envelope::Event {
+            event: StreamEvent::Delta { text, .. },
+            ..
+        } if text == "part-A "
+    )));
+
+    // Client 1 disconnects mid-turn.
+    drop(conn1);
+
+    // Release gate: Client 2 receives part-B + TurnComplete cleanly.
+    std::fs::write(&gate_file, "go").unwrap();
+    let mut saw_part_b = false;
+    let mut saw_complete = false;
+    while !saw_complete {
+        let env = conn2.client.recv().expect("recv 2").expect("env 2");
+        if let Envelope::Event { event, .. } = env {
+            match event {
+                StreamEvent::Delta { ref text, .. } if text.contains("part-B") => {
+                    saw_part_b = true
+                }
+                StreamEvent::TurnComplete(_) => saw_complete = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_part_b);
+
+    let det = conn2
+        .client
+        .detach_session("chat-live")
+        .expect("detach_session");
+    assert!(det.detached);
+    assert!(!det.active);
+
+    assert!(conn2.client.shutdown_daemon().expect("shutdown").ok);
     let _ = std::fs::remove_dir_all(&dir);
 }

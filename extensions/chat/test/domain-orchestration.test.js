@@ -2284,3 +2284,354 @@ test('SchedulerQueue persists recurring routinePath launches with bounded recurr
 });
 
 })();
+
+// === Consolidated from loop-routine-bridge.test.js (LOOP-01..05 -> Routine Engine) ===
+(() => {
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const {
+  investigationToRoutine,
+  routineToLoopSummary,
+  evaluateQuotaBudgetGate,
+  renderLoopAsRoutineMarkdown,
+} = require('../lib/loop-routine-bridge.js');
+const { toRoutineSpec, renderRoutineMarkdown } = require('../lib/loop-command.js');
+const { parseRoutineMarkdown } = require('../lib/routine-parser.js');
+const { RoutineRunner } = require('../lib/routine-runner.js');
+
+const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+
+test('investigationToRoutine compiles single-discipline and multi-discipline loops with fixLoop, overnight schedule, worktree isolation, and verifyCommand', () => {
+  // 1. Single-discipline read-only loop
+  const single = investigationToRoutine({
+    topic: 'Audit auth token refresh',
+    model: 'gemini-3.8-flash-high',
+    worktree: false,
+    tokenCap: 250000,
+    quotaReservePct: 40,
+  });
+  assert.equal(single.version, 1);
+  assert.equal(single.source, 'loop-bridge');
+  assert.equal(single.name, 'Loop: Audit auth token refresh');
+  assert.equal(single.worktree.mode, 'shared');
+  assert.equal(single.worktree.isolated, false);
+  assert.equal(single.schedule, null);
+  assert.equal(single.budget.maxTokens, 250000);
+  assert.equal(single.budget.reservePercent, 40);
+  assert.deepEqual(single.steps.map((s) => s.kind), ['turn']);
+  assert.equal(single.steps[0].worktree, 'shared');
+  assert.equal(single.steps[0].model, 'gemini-3.8-flash-high');
+
+  // 2. Multi-discipline overnight fix-loop with isolated worktrees + verify gate + roles
+  const multi = investigationToRoutine({
+    id: 'nightly-hardening',
+    name: 'Nightly Hardening',
+    topic: 'Scheduler and quota stability',
+    areas: ['bugs', 'security', 'async'],
+    fixLoop: true,
+    overnight: true,
+    worktree: true,
+    verifyCommand: 'npm run check && node --test extensions/chat/test/domain-orchestration.test.js',
+    maxCycles: 10,
+    budget: { maxTokens: 500000, maxUsd: 4.5 },
+    roles: { scout: 'gemini-4-hydrogen-high', editor: 'claude-sonnet-4-6' },
+  });
+  assert.equal(multi.id, 'nightly-hardening');
+  assert.equal(multi.source, 'loop-bridge');
+  assert.equal(multi.worktree.isolated, true);
+  assert.equal(multi.defaults.worktreeMode, 'isolated');
+  assert.equal(multi.schedule.everyMinutes, 10);
+  assert.equal(multi.schedule.maxRuns, 10);
+  assert.equal(multi.budget.reservePercent, 25);
+  assert.equal(multi.budget.editorReservePercent, 15);
+  assert.equal(multi.budget.maxTokens, 500000);
+  assert.equal(multi.budget.maxUsd, 4.5);
+  assert.deepEqual(multi.steps.map((s) => s.kind), ['split', 'merge', 'turn', 'gate']);
+  assert.equal(multi.steps[0].lanes.length, 3);
+  assert.deepEqual(multi.steps[0].lanes.map((l) => l.id), ['bugs', 'security', 'async']);
+  assert.equal(multi.steps[0].lanes[0].model, 'gemini-4-hydrogen-high');
+  assert.deepEqual(multi.steps[1].from, ['bugs', 'security', 'async']);
+  assert.equal(multi.steps[2].id, 'fix');
+  assert.equal(multi.steps[2].model, 'claude-sonnet-4-6');
+  assert.equal(multi.steps[3].id, 'verify');
+  assert.deepEqual(multi.steps[3].commands, ['npm run check && node --test extensions/chat/test/domain-orchestration.test.js']);
+  assert.equal(multi.metadata.overnight, true);
+  assert.equal(multi.metadata.fixLoop, true);
+
+  // 3. /loop command entrypoint delegation preserves compatibility
+  const fromCmd = toRoutineSpec('15m --max 4 check build health');
+  assert.equal(fromCmd.source, 'loop-bridge');
+  assert.equal(fromCmd.schedule.everyMinutes, 15);
+  assert.equal(fromCmd.schedule.maxRuns, 4);
+  assert.equal(fromCmd.steps.length, 1);
+  assert.match(fromCmd.steps[0].prompt, /check build health/);
+});
+
+test('renderLoopAsRoutineMarkdown round-trips cleanly through parseRoutineMarkdown with zero parse errors', () => {
+  const presets = [
+    {
+      id: 'quick-diagnose',
+      topic: 'Check queue persistence',
+      prompt: '## Focus\n> Check atomic writes and crash recovery.',
+      model: 'gemini-3.8-flash-high',
+      worktree: false,
+    },
+    {
+      id: 'overnight-full-fix',
+      name: 'Overnight: Find & Fix',
+      topic: 'IPC & Worktree Lifecycle',
+      areas: ['bugs', 'security', 'errors'],
+      fixLoop: true,
+      overnight: true,
+      worktree: true,
+      verifyCommand: 'npm run check',
+      budget: { maxTokens: 400000, maxUsd: 3.25, reservePercent: 30, editorReservePercent: 20 },
+      roles: { scout: 'gemini-3.8-flash-high', editor: 'claude-sonnet-4-6' },
+    },
+  ];
+
+  for (const preset of presets) {
+    const md = renderLoopAsRoutineMarkdown(preset);
+    const parsed = parseRoutineMarkdown(md);
+    assert.equal(parsed.ok, true, `round-trip failed for ${preset.id}: ${JSON.stringify(parsed.errors)}\n${md}`);
+    assert.equal(parsed.errors.length, 0);
+    assert.equal(parsed.routine.id, preset.id);
+    if (preset.overnight) {
+      assert.equal(parsed.routine.schedule.everyMinutes, 10);
+      assert.equal(parsed.routine.budget.maxTokens, 400000);
+      assert.equal(parsed.routine.budget.maxUsd, 3.25);
+      assert.equal(parsed.routine.budget.reservePercent, 30);
+      assert.equal(parsed.routine.budget.editorReservePercent, 20);
+      assert.deepEqual(parsed.routine.steps.map((s) => s.kind), ['split', 'merge', 'turn', 'gate']);
+    } else {
+      assert.deepEqual(parsed.routine.steps.map((s) => s.kind), ['turn']);
+      assert.match(parsed.routine.steps[0].prompt, /## Focus/);
+    }
+  }
+
+  // Command-string markdown export also round-trips cleanly
+  const cmdMd = renderRoutineMarkdown('10m --max 3 verify status bar');
+  const cmdParsed = parseRoutineMarkdown(cmdMd);
+  assert.equal(cmdParsed.ok, true, JSON.stringify(cmdParsed.errors));
+  assert.equal(cmdParsed.routine.schedule.everyMinutes, 10);
+  assert.equal(cmdParsed.routine.schedule.maxRuns, 3);
+});
+
+test('evaluateQuotaBudgetGate enforces live quota reserve floors and token/USD budget caps', () => {
+  const resetsAtSec = Math.floor((Date.now() + 3600_000) / 1000);
+  const healthyQuotas = {
+    gemini: { remaining: 72, resetsAt: resetsAtSec, secondary: { remaining: 85, resetsAt: resetsAtSec } },
+    claude: { remaining: 60, resetsAt: resetsAtSec },
+  };
+  const lowQuotas = {
+    gemini: { remaining: 14, resetsAt: resetsAtSec },
+    claude: { remaining: 10, resetsAt: resetsAtSec },
+  };
+
+  // Healthy quota + within budget -> allow
+  const ok = evaluateQuotaBudgetGate({
+    quotas: healthyQuotas,
+    budget: { reservePercent: 25, maxTokens: 300000, maxUsd: 5 },
+    spentTokens: 50000,
+    spentUsd: 0.75,
+    agent: 'gemini-3.8-flash-high',
+  });
+  assert.equal(ok.allow, true);
+  assert.equal(ok.waitForReset, false);
+
+  // Below reserve floor -> block & waitForReset
+  const low = evaluateQuotaBudgetGate({
+    quotas: lowQuotas,
+    budget: { reservePercent: 25, maxTokens: 300000 },
+    spentTokens: 10000,
+    agent: 'gemini-3.8-flash-high',
+  });
+  assert.equal(low.allow, false);
+  assert.equal(low.waitForReset, true);
+  assert.match(low.reason, /reserve floor/i);
+  assert.ok(low.resetsAt);
+
+  // Editor role respects editorReservePercent
+  const editorLow = evaluateQuotaBudgetGate({
+    quotas: lowQuotas,
+    budget: { reservePercent: 25, editorReservePercent: 15 },
+    agent: 'claude-sonnet-4-6',
+    role: 'editor',
+  });
+  assert.equal(editorLow.allow, false);
+  assert.equal(editorLow.waitForReset, true);
+  assert.match(editorLow.reason, /10%.*15%/);
+
+  // Token cap exhausted -> hard stop (waitForReset: false)
+  const tokenCap = evaluateQuotaBudgetGate({
+    quotas: healthyQuotas,
+    budget: { reservePercent: 25, maxTokens: 100000 },
+    spentTokens: 100000,
+    agent: 'gemini',
+  });
+  assert.equal(tokenCap.allow, false);
+  assert.equal(tokenCap.waitForReset, false);
+  assert.match(tokenCap.reason, /Token budget exhausted/i);
+
+  // USD cap exhausted -> hard stop (waitForReset: false)
+  const usdCap = evaluateQuotaBudgetGate({
+    quotas: healthyQuotas,
+    budget: { reservePercent: 25, maxUsd: 2.0 },
+    spentTokens: 5000,
+    spentUsd: 2.05,
+    agent: 'claude',
+  });
+  assert.equal(usdCap.allow, false);
+  assert.equal(usdCap.waitForReset, false);
+  assert.match(usdCap.reason, /Spend budget exhausted/i);
+});
+
+test('RoutineRunner executes a consolidated loop spec with fake readQuotas (normal completion, quota-floor pause/resume, and budget stop)', async (t) => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'loop-bridge-e2e-')));
+  const repo = path.join(base, 'repo');
+  const sessionDir = path.join(base, 'session');
+  const managed = path.join(base, 'managed');
+  fs.mkdirSync(repo, { recursive: true });
+  fs.mkdirSync(sessionDir, { recursive: true });
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* cleanup */ } });
+
+  git(['init', '-q', '-b', 'main'], repo);
+  git(['config', 'user.email', 't@t'], repo);
+  git(['config', 'user.name', 'T'], repo);
+  fs.writeFileSync(path.join(repo, 'app.js'), 'module.exports = () => 1;\n');
+  git(['add', '.'], repo);
+  git(['commit', '-qm', 'init'], repo);
+
+  const routine = investigationToRoutine({
+    id: 'e2e-loop',
+    topic: 'Fix app return value',
+    areas: ['bugs', 'tests'],
+    fixLoop: true,
+    overnight: true,
+    worktree: true,
+    verifyCommand: 'node -e "if (!require(\'fs\').existsSync(\'app.js\')) process.exit(1)"',
+    budget: { maxTokens: 100000, reservePercent: 25, editorReservePercent: 15 },
+    roles: { scout: 'gemini-3.8-flash-high', editor: 'claude-sonnet-4-6' },
+  });
+
+  // Scenario A: Normal completion with healthy quotas + summary projection
+  const runnerHealthy = new RoutineRunner({
+    sessionDir: path.join(sessionDir, 'healthy'),
+    readQuotas: async () => ({
+      gemini: { remaining: 80, resetsAt: null },
+      claude: { remaining: 70, resetsAt: null },
+    }),
+    hostAdapter: {
+      gitEnv: { ...process.env, CLANKER_WORKTREES: managed },
+      async runTurn({ lane, workspaceDir }) {
+        if (lane.id === 'fix') {
+          fs.writeFileSync(path.join(workspaceDir, 'app.js'), 'module.exports = () => 42;\n', 'utf8');
+          return { ok: true, summary: 'Fixed return value in app.js', tokens: 12000, costUsd: 0.12 };
+        }
+        return { ok: true, summary: `Scout ${lane.id} found issue in app.js`, tokens: 8000, costUsd: 0.02 };
+      },
+    },
+  });
+
+  const startedHealthy = runnerHealthy.start({
+    routine,
+    parentChatId: 'chat-loop-1',
+    projectId: 'proj-1',
+    repoRoot: repo,
+    trustApproved: true,
+  });
+  const doneHealthy = await runnerHealthy.waitForSettled(startedHealthy.runId, { timeoutMs: 20_000 });
+  assert.equal(doneHealthy.status, 'done', `expected done, got ${doneHealthy.status}: ${doneHealthy.error || doneHealthy.endReason}`);
+
+  const summary = routineToLoopSummary(doneHealthy);
+  assert.equal(summary.status, 'completed');
+  assert.equal(summary.cycle, 1);
+  assert.equal(summary.quotaBlocked, false);
+  assert.equal(summary.findings.length, 2);
+  assert.equal(summary.fixes.length, 1);
+  assert.equal(summary.fixes[0].verified, true);
+  assert.equal(summary.budgetUsed.tokens, 28000);
+  assert.ok(Math.abs(summary.budgetUsed.usd - 0.16) < 1e-6);
+  assert.ok(summary.worktreePath);
+
+  // Scenario B: Quota drops below reserve floor -> clean waiting_quota pause without calling runTurn, then resumes after recovery
+  let quotaRemaining = 10;
+  let turnsCalled = 0;
+  const resetsAtIso = new Date(Date.now() + 1800_000).toISOString();
+  const runnerQuota = new RoutineRunner({
+    sessionDir: path.join(sessionDir, 'quota-pause'),
+    readQuotas: async () => ({
+      gemini: { remaining: quotaRemaining, resetsAt: resetsAtIso },
+      claude: { remaining: 80, resetsAt: resetsAtIso },
+    }),
+    hostAdapter: {
+      gitEnv: { ...process.env, CLANKER_WORKTREES: managed },
+      async runTurn({ lane }) {
+        turnsCalled += 1;
+        return { ok: true, summary: `Completed ${lane.id}`, tokens: 5000 };
+      },
+    },
+  });
+
+  const singleLoop = investigationToRoutine({
+    id: 'quota-guarded-loop',
+    topic: 'Check quota hold',
+    model: 'gemini-3.8-flash-high',
+    worktree: false,
+    budget: { reservePercent: 25, maxTokens: 50000 },
+  });
+  const startedPaused = runnerQuota.start({
+    routine: singleLoop,
+    parentChatId: 'chat-loop-2',
+    trustApproved: true,
+  });
+  const held = await runnerQuota.waitForSettled(startedPaused.runId, { timeoutMs: 10_000 });
+  assert.equal(held.status, 'waiting_quota');
+  assert.equal(turnsCalled, 0, 'must not burn quota when below reserve floor');
+  assert.match(held.quotaHold.reason, /reserve floor/i);
+  const heldSummary = routineToLoopSummary(held);
+  assert.equal(heldSummary.status, 'waiting_quota');
+  assert.equal(heldSummary.quotaBlocked, true);
+
+  // Quota recovers -> resume completes cleanly
+  quotaRemaining = 90;
+  runnerQuota.quotaResumed(startedPaused.runId);
+  const resumedDone = await runnerQuota.waitForSettled(startedPaused.runId, { timeoutMs: 10_000 });
+  assert.equal(resumedDone.status, 'done');
+  assert.equal(turnsCalled, 1);
+
+  // Scenario C: Token budget exhausted mid-run -> stops cleanly before fix turn (waitForReset: false)
+  let fixAttempted = false;
+  const budgetLoop = investigationToRoutine({
+    id: 'budget-capped-loop',
+    topic: 'Budget cap stop',
+    model: 'gemini-3.8-flash-high',
+    fixLoop: true,
+    worktree: false,
+    budget: { maxTokens: 10000, reservePercent: 20 },
+  });
+  const runnerBudget = new RoutineRunner({
+    sessionDir: path.join(sessionDir, 'budget-stop'),
+    readQuotas: async () => ({ gemini: { remaining: 95 }, claude: { remaining: 95 } }),
+    hostAdapter: {
+      async runTurn({ lane }) {
+        if (lane.id === 'fix') {
+          fixAttempted = true;
+          return { ok: true, summary: 'Should not run' };
+        }
+        return { ok: true, summary: 'Scout used full budget', tokens: 12000 };
+      },
+    },
+  });
+  const startedBudget = runnerBudget.start({ routine: budgetLoop, parentChatId: 'chat-loop-3', trustApproved: true });
+  const stoppedBudget = await runnerBudget.waitForSettled(startedBudget.runId, { timeoutMs: 10_000 });
+  assert.equal(stoppedBudget.status, 'paused');
+  assert.equal(fixAttempted, false, 'fix step must not run once token cap is exhausted');
+  assert.match(stoppedBudget.error, /Token budget exhausted/i);
+});
+
+})();

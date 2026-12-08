@@ -8,6 +8,15 @@ questions; stronger models decide solutions after you select a report.
 
 The sections below describe the older recipes (diagnose, basic fix loop, interface test). The default is now the **full loop**.
 
+## Unified Routine Bridge (`loop-routine-bridge.js`)
+
+Legacy Investigation Loops (`LOOP-01..05`) and `/loop` commands now compile cleanly into the v0.4–v0.5 Routine engine through `extensions/chat/lib/loop-routine-bridge.js` (with `toRoutineSpec` / `renderRoutineMarkdown` helpers on `extensions/chat/lib/loop-command.js`):
+
+- `investigationToRoutine(loopConfig, opts)` compiles single- or multi-discipline loops, optional fix-loop steps, verification shell gates, worktree isolation, overnight schedules, and token/USD/quota budgets into canonical Routine IR v1 specs runnable directly by `RoutineRunner` and `SchedulerQueue`.
+- `routineToLoopSummary(runState)` projects live or completed `RoutineRunner` state back into the legacy Loop summary shape (`status`, `cycle`, `findings`, `fixes`, `budgetUsed`, `quotaBlocked`, `worktreePath`) so Loop UI consumers work with zero duplication.
+- `evaluateQuotaBudgetGate({ quotas, budget, spentTokens, spentUsd, agent })` enforces both live provider quota reserve floors (`waitForReset: true` → `QUOTA_HOLD`) and hard token/USD caps (`waitForReset: false`) inside `RoutineRunner` when `routine.budget` or `readQuotas` is supplied.
+- `renderLoopAsRoutineMarkdown(loopConfig)` exports any legacy loop preset as a round-trip `.routine.md` file accepted by `parseRoutineMarkdown()`.
+
 ## Full loop (default)
 
 One run reads the whole project with up to ten agents at once instead of one model call per lens, then fixes what holds up.

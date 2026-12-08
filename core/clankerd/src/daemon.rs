@@ -14,16 +14,23 @@ use std::time::{Duration, Instant};
 
 use clanker_core::{DriverRegistry, Multiplexer};
 use clanker_protocol::{
-    Envelope, FramingError, Handshake, NdjsonReader, RpcError, PROTOCOL_VERSION,
+    Command, Envelope, FramingError, Handshake, NdjsonReader, RpcError, PROTOCOL_VERSION,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use thiserror::Error;
 
 use crate::auth::{self, AuthOutcome, Token, ERR_UNAUTHENTICATED};
 use crate::config::Config;
-use crate::frames::{self, Inbound};
-use crate::hub::{lock, ChannelReader, Hub, IdlePoll, MuxInput, RouterWriter, CLIENT_QUEUE_FRAMES};
+use crate::frames::{
+    self, Inbound, ERR_INVALID_PARAMS, METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION,
+    METHOD_LIST_SESSIONS,
+};
+use crate::hub::{
+    lock, ApprovalDisposition, ChannelReader, Hub, IdlePoll, MuxInput, RouterWriter,
+    CLIENT_QUEUE_FRAMES,
+};
 use crate::signals;
+use crate::state::{self, SharedDaemonState};
 use crate::transport::{self, Conn, Listener};
 use crate::watchdog::ParentWatch;
 use crate::AUTH_METHOD;
@@ -159,7 +166,11 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             .map_err(io_err("cannot start multiplexer thread"))?
     };
 
-    if let Some(pid) = config.parent_pid {
+    if config.shared {
+        if let Some(pid) = config.parent_pid {
+            eprintln!("clankerd: ignoring --parent-pid {pid} in --shared mode");
+        }
+    } else if let Some(pid) = config.parent_pid {
         let watch = ParentWatch::new(pid);
         let latch = Arc::clone(&latch);
         thread::Builder::new()
@@ -176,6 +187,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             .map_err(io_err("cannot start parent watchdog"))?;
     }
 
+    let token_for_state = token.expose().to_owned();
     let ctx = Arc::new(ConnCtx {
         token,
         hub: Arc::clone(&hub),
@@ -186,11 +198,34 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             "version": env!("CARGO_PKG_VERSION"),
             "protocolVersion": PROTOCOL_VERSION,
             "pid": std::process::id(),
+            "shared": config.shared,
             "core": Handshake::v04_default(env!("CARGO_PKG_VERSION")),
         }),
     });
     let stop_accept = Arc::new(AtomicBool::new(false));
     let accept_thread = spawn_acceptor(listener, Arc::clone(&stop_accept), ctx)?;
+
+    let mut state_guard = if config.shared || config.state_file.is_some() {
+        let state_path = config
+            .state_file
+            .clone()
+            .unwrap_or_else(state::default_shared_state_path);
+        let shared_state = SharedDaemonState {
+            endpoint: endpoint.clone(),
+            token: token_for_state,
+            pid: std::process::id(),
+            protocol_version: PROTOCOL_VERSION,
+            started_at: state::now_unix_ms(),
+        };
+        Some(
+            state::write_atomic(&state_path, &shared_state).map_err(io_err(format!(
+                "cannot write shared state file {}",
+                state_path.display()
+            )))?,
+        )
+    } else {
+        None
+    };
 
     let ready_line = json!({
         "name": "clankerd",
@@ -200,7 +235,9 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         "transport": transport::TRANSPORT,
         "endpoint": endpoint,
         "authMethod": AUTH_METHOD,
+        "shared": config.shared,
         "tokenFile": token_file.as_ref().map(|f| f.0.to_string_lossy().into_owned()),
+        "stateFile": state_guard.as_ref().map(|g| g.path().to_string_lossy().into_owned()),
     });
     if let Err(err) = writeln!(ready, "{ready_line}").and_then(|()| ready.flush()) {
         eprintln!("clankerd: could not write ready line: {err}");
@@ -224,6 +261,12 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             }
         }
     };
+
+    // Remove the shared discovery file immediately so new clients do not attach
+    // to a shutting-down daemon while teardown drains.
+    if let Some(mut guard) = state_guard.take() {
+        guard.remove_now();
+    }
 
     teardown(
         reason,
@@ -283,6 +326,11 @@ fn resolve_token(config: &Config) -> Result<(Token, Option<RemoveOnDrop>), Daemo
                 .map_err(io_err(format!("cannot read token file {}", path.display())))?;
             return Ok((token, None));
         }
+    }
+    if config.shared && config.token_file.is_none() {
+        // Shared mode persists the generated token directly in the 0600 state file.
+        let token = Token::generate().map_err(io_err("cannot generate token"))?;
+        return Ok((token, None));
     }
     let path = config.token_file.clone().unwrap_or_else(default_token_file);
     let token = Token::generate().map_err(io_err("cannot generate token"))?;
@@ -449,17 +497,95 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
     while let Ok(event) = lines.recv() {
         let rejection = match event {
             ReadEvent::Line(line) => match frames::classify(&line) {
-                inbound @ (Inbound::Command | Inbound::Response) => {
+                Inbound::DaemonReq {
+                    id,
+                    chat_id,
+                    method,
+                    params,
+                } => {
                     rejects = 0;
                     ctx.hub.touch();
-                    let bytes = if matches!(inbound, Inbound::Command) {
-                        Hub::tag_command(client_id, line)
-                    } else {
-                        let mut raw = line.into_bytes();
-                        raw.push(b'\n');
-                        raw
-                    };
-                    if ctx.mux_tx.send(MuxInput::Data(bytes)).is_err() {
+                    if !handle_daemon_rpc(client_id, &ctx.hub, &out, id, chat_id, &method, params) {
+                        break;
+                    }
+                    continue;
+                }
+                Inbound::Command(envelope) => {
+                    rejects = 0;
+                    ctx.hub.touch();
+                    let mut should_forward = true;
+                    if let Envelope::Cmd {
+                        id,
+                        chat_id,
+                        turn_id,
+                        command,
+                        ..
+                    } = envelope.as_ref()
+                    {
+                        match command {
+                            Command::StartTurn(start) => {
+                                if let Some(cid) =
+                                    chat_id.as_deref().filter(|s| !s.trim().is_empty())
+                                {
+                                    ctx.hub.note_start_turn(
+                                        client_id,
+                                        cid,
+                                        turn_id.as_deref(),
+                                        &start.agent,
+                                        start.model.as_deref(),
+                                    );
+                                }
+                            }
+                            Command::StopTurn { .. } | Command::RespondQuestion { .. } => {
+                                if let Some(cid) =
+                                    chat_id.as_deref().filter(|s| !s.trim().is_empty())
+                                {
+                                    ctx.hub.ensure_subscribed(client_id, cid);
+                                }
+                            }
+                            Command::RespondApproval(approval) => {
+                                if matches!(
+                                    ctx.hub.note_approval_response(
+                                        client_id,
+                                        chat_id.as_deref(),
+                                        approval
+                                    ),
+                                    ApprovalDisposition::AlreadySettled
+                                ) {
+                                    should_forward = false;
+                                    if let Some(cmd_id) = id.as_deref() {
+                                        let ack = encode(&Envelope::ok_res(
+                                            cmd_id,
+                                            json!({ "ok": true, "alreadySettled": true }),
+                                        ));
+                                        if out.try_send(ack).is_err() {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            Command::DisposeChat { chat_id: target } => {
+                                ctx.hub.note_dispose_chat(target);
+                            }
+                            Command::ReleaseIdleWarm { .. }
+                            | Command::ActivePids { .. }
+                            | Command::Shutdown { .. } => {}
+                        }
+                    }
+                    if should_forward {
+                        let bytes = Hub::tag_command(client_id, line);
+                        if ctx.mux_tx.send(MuxInput::Data(bytes)).is_err() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                Inbound::Response => {
+                    rejects = 0;
+                    ctx.hub.touch();
+                    let mut raw = line.into_bytes();
+                    raw.push(b'\n');
+                    if ctx.mux_tx.send(MuxInput::Data(raw)).is_err() {
                         break;
                     }
                     continue;
@@ -477,4 +603,74 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
     }
 
     ctx.hub.unregister(client_id);
+}
+
+fn handle_daemon_rpc(
+    client_id: u64,
+    hub: &Hub,
+    out: &SyncSender<Vec<u8>>,
+    id: String,
+    envelope_chat_id: Option<String>,
+    method: &str,
+    params: Value,
+) -> bool {
+    match method {
+        METHOD_LIST_SESSIONS => {
+            let sessions = hub.list_sessions();
+            let frame = encode(&Envelope::ok_res(id, json!({ "sessions": sessions })));
+            out.try_send(frame).is_ok()
+        }
+        METHOD_ATTACH_SESSION => {
+            let chat_id = extract_chat_id(&params, envelope_chat_id.as_deref());
+            let Some(chat_id) = chat_id else {
+                let frame = encode(&Envelope::err_res(
+                    id,
+                    RpcError::new(
+                        ERR_INVALID_PARAMS,
+                        "attach_session requires a non-empty chatId",
+                    ),
+                ));
+                return out.try_send(frame).is_ok();
+            };
+            let replay = params
+                .get("replay")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            hub.attach_session_and_reply(client_id, id, &chat_id, replay)
+        }
+        METHOD_DETACH_SESSION => {
+            let chat_id = extract_chat_id(&params, envelope_chat_id.as_deref());
+            let Some(chat_id) = chat_id else {
+                let frame = encode(&Envelope::err_res(
+                    id,
+                    RpcError::new(
+                        ERR_INVALID_PARAMS,
+                        "detach_session requires a non-empty chatId",
+                    ),
+                ));
+                return out.try_send(frame).is_ok();
+            };
+            let result = hub.detach_session(client_id, &chat_id);
+            let payload = serde_json::to_value(result).unwrap_or_else(|_| json!({}));
+            let frame = encode(&Envelope::ok_res(id, payload));
+            out.try_send(frame).is_ok()
+        }
+        _ => {
+            let frame = encode(&Envelope::err_res(
+                id,
+                RpcError::method_not_implemented(method),
+            ));
+            out.try_send(frame).is_ok()
+        }
+    }
+}
+
+fn extract_chat_id(params: &Value, fallback: Option<&str>) -> Option<String> {
+    params
+        .get("chatId")
+        .and_then(Value::as_str)
+        .or(fallback)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }

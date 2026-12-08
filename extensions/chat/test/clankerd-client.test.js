@@ -25,6 +25,8 @@ const {
   NdjsonByteFramer,
   connectWithFallback,
   defaultClankerdEndpoint,
+  defaultSharedStatePath,
+  readSharedDaemonState,
   isWindowsPipe,
   resolveDaemonConfig,
   isClankerdEnabled,
@@ -609,4 +611,40 @@ test('Real Rust clankerd binary authenticates via clankerd/authenticate and exec
   assert.equal(events.at(-1).type, 'turn_complete');
   assert.equal(Boolean(events.at(-1).interrupted), false);
   assert.equal(engine._transport, 'daemon');
+});
+
+test('ClankerdClient resolves shared state paths and speaks listSessions/attachSession/detachSession against real Rust clankerd', { skip: !DAEMON_BIN ? 'clankerd binary not built yet' : false }, async (t) => {
+  assert.match(defaultSharedStatePath({ platform: 'linux', env: { XDG_RUNTIME_DIR: '/run/user/1000' } }), /clankerd\/session\.json$/);
+  assert.match(defaultSharedStatePath({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' } }), /clankerd-shared\.json$/);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-shared-rpc-'));
+  const statePath = path.join(root, 'session.json');
+  fs.writeFileSync(statePath, JSON.stringify({ endpoint: '/tmp/s.sock', token: 'tok-123', pid: 42, protocolVersion: 1, startedAt: 100 }));
+  assert.deepEqual(readSharedDaemonState(statePath), { endpoint: '/tmp/s.sock', token: 'tok-123', pid: 42, protocolVersion: 1, startedAt: 100 });
+
+  const daemon = await spawnLocalDaemon({
+    daemonBinaryPath: DAEMON_BIN,
+    parentPid: process.pid,
+    idleTimeoutMs: 30_000,
+  });
+  const client = new ClankerdClient({ endpoint: daemon.endpoint, token: daemon.token });
+  t.after(async () => {
+    client.shutdownGraceful({ shutdownDaemon: false });
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
+  });
+
+  await client.connect();
+  const listed = await client.listSessions();
+  assert.ok(Array.isArray(listed.sessions));
+
+  const attached = await client.attachSession('node-shared-chat', { replay: true });
+  assert.equal(attached.chatId, 'node-shared-chat');
+  assert.equal(attached.active, false);
+  assert.ok(Array.isArray(attached.replayed));
+  assert.ok(Array.isArray(attached.pendingApprovals));
+
+  const detached = await client.detachSession('node-shared-chat');
+  assert.equal(detached.chatId, 'node-shared-chat');
+  assert.equal(detached.detached, true);
 });
