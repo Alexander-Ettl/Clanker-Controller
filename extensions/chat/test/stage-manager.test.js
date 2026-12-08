@@ -172,3 +172,41 @@ test('StageManager GitHub Stage loads PR details, checks, comments, releases and
   assert.equal(normalizeRelease({ tagName: 'v1.0.0', isLatest: true }).tagName, 'v1.0.0');
   assert.deepEqual(parseCliArgs(['stage', 'open', 'cad', 'model.stl', '--slot', 'cad:primary']).pos, ['stage', 'open', 'cad', 'model.stl']);
 });
+
+test('StageManager avoids stale closures on CAD/GitHub slot reuse and escapes CAD harness fallback', async () => {
+  const vscode = createMockVscode();
+  const attached = [];
+  const stage = createStageManager(vscode, {
+    resolveCadFile: async (filePath) => ({ uri: 'data:model/stl;base64,AAAA', name: filePath.split('/').pop(), path: filePath, size: 64, convertedFormat: 'stl' }),
+    onAttachCadView: (ev) => attached.push(ev),
+  });
+
+  await stage.openCad({ filePath: '/tmp/first.stl', chatId: 'c1', owner: 'c1' });
+  assert.doesNotMatch(vscode.panels[0].webview.html, /captureSnapshot/);
+  assert.match(vscode.panels[0].webview.html, /captureView/);
+  assert.doesNotMatch(vscode.panels[0].webview.html, /innerHTML\s*=\s*['"][^'"]*model\.name/);
+
+  await stage.openCad({ filePath: '/tmp/second.stl', chatId: 'c1', owner: 'c1' });
+  await vscode.panels[0].emitMessage({ type: 'attachCadView', snap: { metadata: { format: 'STL', view: 'iso' } } });
+  assert.equal(attached.length, 1);
+  assert.equal(attached[0].path, '/tmp/second.stl');
+  assert.equal(attached[0].name, 'second.stl');
+
+  const refreshedRoots = [];
+  const svc = {
+    query: async (root) => ({ items: [{ kind: 'pr', number: 1, title: `PR in ${root}`, state: 'OPEN', url: 'https://github.com/o/r/pull/1' }] }),
+    listReleases: async () => [],
+    inspect: async (root, item) => ({ ...item, body: `Body from ${root}` }),
+    refresh: async (root) => { refreshedRoots.push(root); },
+  };
+  const ghStage = createStageManager(vscode, { getGithubRefs: () => svc });
+  await ghStage.openGithub({ repoRoot: '/tmp/repo-a', repoName: 'RepoA', chatId: 'c1' });
+  await ghStage.openGithub({ repoRoot: '/tmp/repo-b', repoName: 'RepoB', chatId: 'c1' });
+  const ghPanel = vscode.panels[1];
+  await ghPanel.emitMessage({ type: 'refresh' });
+  assert.deepEqual(refreshedRoots, ['/tmp/repo-b']);
+  const lastPost = ghPanel.posted.at(-1);
+  assert.equal(lastPost.type, 'githubStageData');
+  assert.equal(lastPost.repoName, 'RepoB');
+  assert.equal(lastPost.items[0].title, 'PR in /tmp/repo-b');
+});

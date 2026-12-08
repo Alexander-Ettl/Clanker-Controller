@@ -11511,15 +11511,19 @@ function activate(context) {
       const stat = await fs.promises.stat(filePath);
       if (!stat.isFile()) return null;
       const ext = path.extname(filePath).toLowerCase();
+      const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : MAX_ATTACHMENT_BYTES;
+      if (stat.size > previewLimit) return null;
       let servePath = filePath;
       let serveMime = ATTACHMENT_TYPES[ext] || 'application/octet-stream';
       let convertedFormat = ext.slice(1);
       if (ext === '.blend') {
-        const glb = await blendToGlb(filePath, { limit: MAX_ATTACHMENT_BYTES });
+        const glb = await blendToGlb(filePath, { limit: previewLimit });
         servePath = glb.path;
         serveMime = 'model/gltf-binary';
         convertedFormat = 'glb';
       }
+      const serveStat = servePath === filePath ? stat : await fs.promises.stat(servePath);
+      if (serveStat.size > previewLimit) return null;
       const bytes = await fs.promises.readFile(servePath);
       return {
         uri: `data:${serveMime};base64,${bytes.toString('base64')}`,
@@ -11546,25 +11550,34 @@ function activate(context) {
       if (host) void host.openFile(filePath);
       else void vscode.window.showTextDocument(vscode.Uri.file(filePath), { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
     },
-    onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl }) => {
+    onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl, filePath, kind }) => {
       const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
       if (!host || !text) return;
+      const body = sourceUrl && !String(text).includes(sourceUrl) ? `${text}\n${sourceUrl}` : text;
       host.postReplyQuote({
-        text,
-        source: 'github',
-        label: sourceLabel || 'Stage quote',
-        ...(sourceUrl ? { url: sourceUrl } : {}),
+        text: body,
+        source: sourceLabel || 'Stage quote',
+        kind: kind || 'github',
+        ...(filePath ? { path: filePath } : {}),
       });
     },
     onAttachCadView: ({ chatId, path: filePath, name, snap }) => {
       const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
       if (!host) return;
-      const label = `${name || 'CAD Stage'} view`;
+      const shown = name || path.basename(filePath || 'model');
+      const meta = snap?.metadata || null;
+      const metaSummary = meta
+        ? [
+            `CAD Stage view${meta.format ? ` (${meta.format})` : ''}: ${filePath || shown}`,
+            meta.view || '',
+            meta.bounds ? `bounds ${meta.bounds}` : '',
+          ].filter(Boolean).join(' — ')
+        : '';
       host.postReplyQuote({
-        text: snap?.summary || `Current 3D Stage view of ${name || path.basename(filePath || 'model')}`,
-        source: 'cad',
-        label,
-        ...(filePath ? { filePath } : {}),
+        text: snap?.summary || metaSummary || `Current 3D Stage view of ${shown}`,
+        source: `${shown} · CAD Stage`,
+        kind: 'cad',
+        ...(filePath ? { path: filePath } : {}),
       });
     },
   });

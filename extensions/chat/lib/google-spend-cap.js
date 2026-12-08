@@ -118,8 +118,12 @@ function buildSpendCapBudget({ projectId, capUsd, displayName = 'Clanker Control
   if (!project) throw new Error('Enter a valid Google Cloud project ID (for example my-gemini-project).');
   const amount = Number(capUsd);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10000) throw new Error('Enter a spend cap between $1 and $10,000.');
-  const whole = Math.floor(amount);
-  const nanos = Math.round((amount - whole) * 1e9);
+  let whole = Math.floor(amount);
+  let nanos = Math.round((amount - whole) * 1e9);
+  if (nanos >= 1e9) {
+    whole += 1;
+    nanos = 0;
+  }
   return {
     displayName: String(displayName || 'Clanker Controller Gemini API Spend Cap').slice(0, 60),
     budgetFilter: {

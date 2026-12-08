@@ -98,6 +98,9 @@ test('Cloud Billing Budgets Spend Cap builder, sync, and status enforce Gemini s
   });
   assert.deepEqual(payload.amount.specifiedAmount, { currencyCode: 'USD', units: '9', nanos: 500000000 });
   assert.deepEqual(payload.spendCap, { inputState: 'CONFIGURED' });
+  // Rounding near the next whole dollar must carry into units instead of emitting invalid nanos === 1e9.
+  const carried = buildSpendCapBudget({ projectId: 'my-gemini-proj', capUsd: 1.9999999999 });
+  assert.deepEqual(carried.amount.specifiedAmount, { currencyCode: 'USD', units: '2' });
 
   const calls = [];
   const fetchImpl = async (url, opts = {}) => {

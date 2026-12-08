@@ -170,7 +170,10 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
       titleEl.textContent = model.name || 'CAD Stage';
       revEl.textContent = 'rev ' + currentRev;
       if (!window.cadViewer?.createViewport) {
-        canvasEl.innerHTML = '<div class="cad-stage-empty">CAD viewer ready (preview harness). Model: ' + (model.name || '') + '</div>';
+        const empty = document.createElement('div');
+        empty.className = 'cad-stage-empty';
+        empty.textContent = 'CAD viewer ready (preview harness). Model: ' + (model.name || '');
+        canvasEl.replaceChildren(empty);
         return;
       }
       applyCadSettings();
@@ -198,8 +201,14 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
     document.getElementById('cadFileBtn').addEventListener('click', () => {
       if (currentModel.filePath) vscode.postMessage({ type: 'openFile', path: currentModel.filePath });
     });
-    document.getElementById('cadQuoteBtn').addEventListener('click', () => {
-      const snap = viewport?.captureSnapshot?.() || null;
+    document.getElementById('cadQuoteBtn').addEventListener('click', async () => {
+      let snap = null;
+      try {
+        snap = (await viewport?.captureView?.()) || null;
+      } catch {}
+      if (!snap && viewport?.metadata) {
+        try { snap = { metadata: viewport.metadata() }; } catch {}
+      }
       vscode.postMessage({ type: 'attachCadView', path: currentModel.filePath || '', name: currentModel.name || 'Model', snap });
     });
 
@@ -753,15 +762,18 @@ function createStageManager(vscodeApi, opts = {}) {
       } else if (msg.type === 'reloadCad' && msg.path) {
         await openCad({ filePath: msg.path, slot: slotId, preserveFocus: true, viewColumn: panel.viewColumn, chatId: record.chatId, owner: record.owner });
       } else if (msg.type === 'attachCadView') {
-        opts.onAttachCadView?.({ chatId: record.chatId, path: msg.path || model.filePath, name: msg.name || modelName, snap: msg.snap || null });
+        opts.onAttachCadView?.({ chatId: record.chatId, path: msg.path || record.target, name: msg.name || record.title, snap: msg.snap || null });
       } else if (msg.type === 'quoteCadSelection') {
         const cad = msg.cad || {};
+        const nameLabel = msg.name || record.title;
         const summary = [
-          `CAD Stage (${msg.name || modelName})`,
-          cad.point ? `Point: (${cad.point.map((n) => Number(n).toFixed(2)).join(', ')})` : '',
+          `CAD Stage (${nameLabel}${cad.format ? ` · ${cad.format}` : ''})`,
+          Array.isArray(cad.point) ? `Point: (${cad.point.map((n) => Number(n).toFixed(2)).join(', ')})` : '',
+          cad.view ? `View: ${cad.view}` : '',
+          cad.bounds ? `Bounds: ${cad.bounds}` : '',
           cad.note || '',
         ].filter(Boolean).join(' · ');
-        opts.onQuoteToChat?.({ chatId: record.chatId, text: summary, sourceLabel: `${msg.name || modelName} (CAD Stage)`, filePath: msg.path || model.filePath });
+        opts.onQuoteToChat?.({ chatId: record.chatId, text: summary, sourceLabel: `${nameLabel} (CAD Stage)`, filePath: msg.path || record.target, kind: 'cad' });
       }
     });
     const now = Date.now();
@@ -811,23 +823,23 @@ function createStageManager(vscodeApi, opts = {}) {
     const svc = opts.getGithubRefs?.();
     const displayRepo = repoName || (repoRoot ? path.basename(repoRoot) : 'GitHub Stage');
 
-    const loadBundle = async () => {
+    const loadBundle = async (targetRepoRoot = repoRoot, targetOpts = { kind, number, url, tab }) => {
       const [refRes, releases] = await Promise.all([
-        svc && repoRoot ? svc.query(repoRoot, '').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
-        svc && repoRoot && typeof svc.listReleases === 'function' ? svc.listReleases(repoRoot).catch(() => []) : Promise.resolve([]),
+        svc && targetRepoRoot ? svc.query(targetRepoRoot, '').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+        svc && targetRepoRoot && typeof svc.listReleases === 'function' ? svc.listReleases(targetRepoRoot).catch(() => []) : Promise.resolve([]),
       ]);
       let selectedDetail = null;
-      if (svc && repoRoot && number) {
-        selectedDetail = await svc.inspect(repoRoot, { kind: kind || 'pr', number, url }).catch(() => null);
+      if (svc && targetRepoRoot && targetOpts.number) {
+        selectedDetail = await svc.inspect(targetRepoRoot, { kind: targetOpts.kind || 'pr', number: targetOpts.number, url: targetOpts.url }).catch(() => null);
       } else if (refRes.items?.length) {
-        const first = refRes.items.find((i) => i.kind === (tab === 'issues' ? 'issue' : 'pr')) || refRes.items[0];
+        const first = refRes.items.find((i) => i.kind === (targetOpts.tab === 'issues' ? 'issue' : 'pr')) || refRes.items[0];
         if (first?.number && svc) {
-          selectedDetail = await svc.inspect(repoRoot, { kind: first.kind, number: first.number, url: first.url }).catch(() => first);
+          selectedDetail = await svc.inspect(targetRepoRoot, { kind: first.kind, number: first.number, url: first.url }).catch(() => first);
         } else {
           selectedDetail = first || null;
         }
       }
-      const activeTab = tab || (selectedDetail?.kind === 'issue' ? 'issues' : 'prs');
+      const activeTab = targetOpts.tab || (selectedDetail?.kind === 'issue' ? 'issues' : 'prs');
       return { items: refRes.items || [], releases: releases || [], selectedDetail, activeTab };
     };
 
@@ -835,6 +847,7 @@ function createStageManager(vscodeApi, opts = {}) {
     const existing = slots.get(slotId);
     if (existing && existing.kind === 'github') {
       existing.title = `${displayRepo} · GitHub`;
+      existing.repoName = displayRepo;
       existing.target = url || (number ? `#${number}` : repoRoot);
       existing.repoRoot = repoRoot;
       existing.updatedAt = Date.now();
@@ -868,6 +881,7 @@ function createStageManager(vscodeApi, opts = {}) {
       slot: slotId,
       kind: 'github',
       title: `${displayRepo} · GitHub`,
+      repoName: displayRepo,
       target: url || (number ? `#${number}` : repoRoot),
       repoRoot,
       port: 0,
@@ -885,8 +899,8 @@ function createStageManager(vscodeApi, opts = {}) {
         if (detail) panel.webview.postMessage({ type: 'githubStageDetail', detail });
       } else if (msg.type === 'refresh' && svc && record.repoRoot) {
         await svc.refresh(record.repoRoot).catch(() => {});
-        const refreshed = await loadBundle();
-        panel.webview.postMessage({ type: 'githubStageData', repoName: displayRepo, ...refreshed });
+        const refreshed = await loadBundle(record.repoRoot, { kind: '', number: null, url: '', tab: '' });
+        panel.webview.postMessage({ type: 'githubStageData', repoName: record.repoName || displayRepo, ...refreshed });
       } else if (msg.type === 'openExternal' && typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url)) {
         void vscodeApi.env?.openExternal?.(vscodeApi.Uri.parse(msg.url));
       } else if (msg.type === 'quoteToChat' && msg.text) {
