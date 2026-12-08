@@ -12783,24 +12783,28 @@ body:not(.vscode-light) .typing-correction-suggestion.is-primary {
 .mention-entity-badge.is-worktree,
 .mention-entity-badge.is-lane { border-color: color-mix(in srgb, var(--fg-mint, #2dd4bf) 38%, var(--eo-border)); }
 
-/* Rich inline chips rendered inside sent user message bubbles */
+/* Rich inline chips rendered inside sent user message bubbles & queued prompt tooltips */
 .sent-mention {
+  appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0 6px 0 5px;
+  padding: 1px 7px 1px 5px;
   margin: 0 1px;
   border-radius: 999px;
   border: 1px solid rgb(var(--ink) / 0.14);
   background: rgb(var(--ink) / 0.06);
   color: var(--text-primary);
-  font: 500 11.5px/1.5 var(--font-text);
+  font: 500 11.5px/1.45 var(--font-text);
   vertical-align: baseline;
   text-decoration: none;
+  white-space: nowrap;
 }
 .sent-mention svg { width: 11.5px; height: 11.5px; flex: none; }
-.sent-mention.is-clickable { cursor: pointer; }
+.sent-mention.is-clickable { cursor: pointer; transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease); }
 .sent-mention.is-clickable:hover { background: rgb(var(--ink) / 0.12); border-color: var(--accent); }
+.sent-mention.is-clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.queue-prompt-preview .sent-mention { pointer-events: none; }
 .sent-mention.is-model,
 .sent-mention.is-council {
   background: color-mix(in srgb, var(--codex-color, #a855f7) 14%, transparent);
@@ -12817,8 +12821,31 @@ body:not(.vscode-light) .typing-correction-suggestion.is-primary {
 .sent-mention.is-pr,
 .sent-mention.is-issue {
   background: color-mix(in srgb, var(--fg-green, #30d158) 13%, transparent);
-  border-color: color-mix(in srgb, var(--fg-green, #30d158) 34%, transparent);
+  border-color: color-mix(in srgb, var(--fg-green, #30d158) 36%, transparent);
 }
+.sent-mention.is-pr svg,
+.sent-mention.is-issue svg { color: var(--fg-green, #30d158); }
+.sent-mention.is-pr[data-state='merged'],
+.sent-mention.is-issue[data-state='merged'] {
+  background: color-mix(in srgb, var(--codex-color, #a855f7) 13%, transparent);
+  border-color: color-mix(in srgb, var(--codex-color, #a855f7) 36%, transparent);
+}
+.sent-mention.is-pr[data-state='merged'] svg,
+.sent-mention.is-issue[data-state='merged'] svg { color: var(--codex-color, #a855f7); }
+.sent-mention.is-pr[data-state='closed'],
+.sent-mention.is-issue[data-state='closed'] {
+  background: color-mix(in srgb, var(--fg-red, #ff6a78) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-red, #ff6a78) 34%, transparent);
+}
+.sent-mention.is-pr[data-state='closed'] svg,
+.sent-mention.is-issue[data-state='closed'] svg { color: var(--fg-red-strong, var(--fg-red, #ff6a78)); }
+.sent-mention.is-pr[data-state='draft'],
+.sent-mention.is-issue[data-state='draft'] {
+  background: rgb(var(--ink) / 0.06);
+  border-color: rgb(var(--ink) / 0.18);
+}
+.sent-mention.is-pr[data-state='draft'] svg,
+.sent-mention.is-issue[data-state='draft'] svg { color: var(--text-tertiary); }
 .sent-mention.is-context {
   background: color-mix(in srgb, var(--fg-cyan, #38bdf8) 13%, transparent);
   border-color: color-mix(in srgb, var(--fg-cyan, #38bdf8) 34%, transparent);

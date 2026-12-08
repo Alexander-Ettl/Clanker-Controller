@@ -5691,6 +5691,25 @@
   let githubInspectReqId = 0;
   let githubInspectModalReqId = 0;
   const githubRefByNumber = new Map();
+  function hydrateGithubRefChips(onlyNum = null) {
+    const sel = Number.isFinite(onlyNum) && onlyNum > 0
+      ? `.sent-mention[data-ref-num="${onlyNum}"]`
+      : '.sent-mention[data-ref-num]';
+    for (const chip of document.querySelectorAll(sel)) {
+      const num = Number(chip.dataset.refNum);
+      const ref = githubRefByNumber.get(num);
+      if (!ref) continue;
+      const kind = ref.kind === 'issue' ? 'issue' : 'pr';
+      chip.classList.toggle('is-issue', kind === 'issue');
+      chip.classList.toggle('is-pr', kind !== 'issue');
+      const state = ref.isDraft ? 'draft' : String(ref.state || '').toLowerCase();
+      if (/^(?:open|merged|closed|draft)$/.test(state)) chip.dataset.state = state;
+      else delete chip.dataset.state;
+      if (ref.title) chip.title = `${kind === 'issue' ? 'Issue' : 'PR'} #${num} · ${ref.title}`;
+      const svg = chip.querySelector('svg');
+      if (svg) svg.outerHTML = kind === 'issue' ? MENTION_KIND_ICONS.issue : MENTION_KIND_ICONS.pr;
+    }
+  }
   let worktreeMentionsCache = { worktrees: [], lanes: [] };
   let worktreeMentionsAsked = false;
   let mediaBinClips = [];
@@ -10174,6 +10193,14 @@
         code.textContent = file.dataset.path + (file.dataset.line ? `:${file.dataset.line}` : '');
         file.replaceWith(code);
       }
+      for (const mention of content.querySelectorAll('button.sent-mention')) {
+        const span = document.createElement('span');
+        span.className = mention.className.replace(/\bis-clickable\b/g, '').trim();
+        for (const [k, v] of Object.entries(mention.dataset)) span.dataset[k] = v;
+        if (mention.title) span.title = mention.title;
+        span.append(...mention.childNodes);
+        mention.replaceWith(span);
+      }
       for (const control of content.querySelectorAll('button, input, img, video, audio')) control.remove();
       if (files.length || skills.length || quotes.length) {
         const strip = document.createElement('div');
@@ -12222,7 +12249,13 @@
         const low = tok.toLowerCase();
         if (tok.startsWith('#')) {
           const num = Number(tok.slice(1));
-          return pre + hold(`<button type="button" class="sent-mention is-pr is-clickable" data-ref-num="${num}" title="Inspect #${num}">${MENTION_KIND_ICONS.pr}<span>${escapeHtml(tok)}</span></button>`);
+          const ref = githubRefByNumber.get(num) || null;
+          const kind = ref?.kind === 'issue' ? 'issue' : 'pr';
+          const state = ref?.isDraft ? 'draft' : String(ref?.state || '').toLowerCase();
+          const stateAttr = /^(?:open|merged|closed|draft)$/.test(state) ? ` data-state="${state}"` : '';
+          const icon = kind === 'issue' ? MENTION_KIND_ICONS.issue : MENTION_KIND_ICONS.pr;
+          const tip = ref?.title ? `${kind === 'issue' ? 'Issue' : 'PR'} #${num} · ${ref.title}` : `Inspect #${num}`;
+          return pre + hold(`<button type="button" class="sent-mention is-${kind} is-clickable" data-ref-num="${num}"${stateAttr} title="${escapeHtml(tip)}">${icon}<span>${escapeHtml(tok)}</span></button>`);
         }
         if (tok.startsWith('$')) {
           return pre + hold(`<span class="sent-mention is-skill">${MENTION_KIND_ICONS.skill}<span>${escapeHtml(tok)}</span></span>`);
@@ -22286,6 +22319,7 @@
         for (const item of githubRefsCache) {
           if (item.number != null) githubRefByNumber.set(Number(item.number), { ...(githubRefByNumber.get(Number(item.number)) || {}), ...item });
         }
+        hydrateGithubRefChips();
         if (document.activeElement === promptInput && mentionAtCaret()?.sigil === '#') updateMentionMenu();
         break;
       }
@@ -22293,6 +22327,7 @@
         if (message.chatId && message.chatId !== currentChatId) break;
         if (message.detail?.number != null) {
           githubRefByNumber.set(Number(message.detail.number), { ...(githubRefByNumber.get(Number(message.detail.number)) || {}), ...message.detail });
+          hydrateGithubRefChips(Number(message.detail.number));
           if (ghHoverActiveRef && Number(ghHoverActiveRef.number) === Number(message.detail.number) && ghHoverCard.matches(':popover-open')) {
             const rect = ghHoverCard.getBoundingClientRect();
             showGhHover(message.detail, { left: rect.left, top: rect.bottom + 8, bottom: rect.top - 8 });
