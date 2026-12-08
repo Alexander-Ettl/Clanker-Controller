@@ -70,6 +70,50 @@ test('detectCadActivityStart identifies Blender, SolidCraft, build123d, and CAD 
   assert.equal(detectCadActivityStart({ name: 'bash', command: 'gflow generate "desk lamp"', toolId: 'ig3' }, tracker), null);
 });
 
+test('detectCadActivityStart ignores non-CAD shell commands and test suites that merely mention blender or CAD names', () => {
+  const falsePositives = [
+    { name: 'bash', command: 'export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH" && cd /home/alex/dev/Clanker-Controller && for f in extensions/chat/test/blender-preview-ui.mjs extensions/chat/test/cad-preview-ui.mjs; do node "$f"; done' },
+    { name: 'bash', command: 'node extensions/chat/test/blender-preview-ui.mjs' },
+    { name: 'bash', command: 'node --test extensions/chat/test/domain-media.test.js' },
+    { name: 'bash', command: 'rg -n "solidcraft|blender|openscad" extensions/chat/' },
+    { name: 'bash', command: 'git diff extensions/chat/lib/blender-preview.js' },
+    { name: 'bash', command: 'git commit -m "Fix blender preview detection"' },
+    { name: 'bash', command: 'which blender && blender --version' },
+    { name: 'bash', command: 'python3 -m pytest tests/test_blender_export.py' },
+    { name: 'bash', command: 'python3 -c "print(\'blender scene.blend\')"' },
+    { name: 'bash', command: '"/home/alex/.clanker/clanker-preview" validate part.stl --json' },
+    { name: 'edit_file', file: 'scripts/model_pricing.py' },
+    { name: 'edit_file', file: 'tests/test_blender_preview.py' },
+  ];
+  for (const ev of falsePositives) {
+    const tracker = createCadLiveTracker();
+    assert.equal(detectCadActivityStart({ ...ev, toolId: 'fp' }, tracker), null, `should ignore: ${ev.command || ev.file}`);
+    assert.equal(tracker.hasSession, false);
+  }
+
+  // Real invocations wrapped in env/xvfb-run/PowerShell/uv still match cleanly.
+  assert.equal(
+    detectCadActivityStart({ name: 'bash', command: 'xvfb-run -a env DISPLAY=:99 blender -b scene.blend -f 1', toolId: 'r1' }, createCadLiveTracker())?.stepLabel,
+    'Rendering in Blender'
+  );
+  assert.equal(
+    detectCadActivityStart({ name: 'bash', command: '& "C:\\Program Files\\Blender Foundation\\Blender 4.3\\blender.exe" -b --python make.py', toolId: 'r2' }, createCadLiveTracker())?.engine,
+    'blender'
+  );
+  assert.equal(
+    detectCadActivityStart({ name: 'bash', command: 'python3 scripts/blender_kit.py --render scene.blend', toolId: 'r3' }, createCadLiveTracker())?.stepLabel,
+    'Rendering in Blender'
+  );
+  assert.equal(
+    detectCadActivityStart({ name: 'bash', command: 'node "/home/alex/.clanker/clanker-preview.js" render part.stl --out shot.png', toolId: 'r4' }, createCadLiveTracker())?.stepLabel,
+    'Rendering CAD preview'
+  );
+  assert.equal(
+    detectCadActivityStart({ name: 'bash', command: 'uv run build_case.py --out case.step', toolId: 'r5' }, createCadLiveTracker())?.stepLabel,
+    'Generating 3D model'
+  );
+});
+
 test('detectCadArtifact emits live revisions when the same 3D file is overwritten on disk', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-cad-live-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

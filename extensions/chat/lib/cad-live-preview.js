@@ -27,10 +27,12 @@ const IMAGE_GEN_CMD_RE = /(?:scripts[\\/])?image_gen\.py\b|\bgflow(?:-cli)?\b.*\
 
 const CAD_MCP_RE = /^mcp__([^_]+(?:-[^_]+)*)__(.+)$/i;
 const CAD_MCP_SERVERS_RE = /solidcraft|build123d|cad|blender|onshape|freecad|openscad|text[-_]?to[-_]?cad|3d/i;
-const CAD_SHELL_CMD_RE = /\b(?:blender|openscad|freecadcmd|freecad|clanker-preview|cadquery|build123d)\b|\bblender_kit\.py\b|\bcad\s+(?:run|build|export|render|snapshot|viewer)\b|\breview-shots\.sh\b/i;
 const CAD_MODEL_EXT_RE = /\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf)\b/i;
 const CAD_SCRIPT_EXT_RE = /\.(?:sc|scad|fcstd|py)$/i;
-const CAD_SCRIPT_NAME_RE = /(?:cad|model|blender|mesh|enclosure|chassis|housing|bracket|part|assembly|build123d|cadquery|solidcraft|dial|knob|scene|render)/i;
+const CAD_SCRIPT_NAME_RE = /(?:^|[_-])(?:cad|blender|mesh|enclosure|chassis|housing|bracket|build123d|cadquery|solidcraft|openscad|freecad)(?:[_.-]|$)/i;
+const TEST_FILE_RE = /(?:^|[_.-])(?:test|spec)(?:[_.-]|$)/i;
+const SHELL_HELP_ONLY_RE = /^(?:--version|-v|--help|-h|-V|version|help)$/;
+const PYTHON_CAD_SNIPPET_RE = /\b(?:bpy|build123d|cadquery|trimesh|open3d|pymesh|export_stl|export_step|export_gltf|save_as_mainfile)\b/i;
 
 const PATH_TOKEN_RE = /(?:file:\/\/)?((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^\s"'`<>()[\],;]+\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf|png|jpe?g|webp))\b/gi;
 const BARE_FILE_RE = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf|png|jpe?g|webp))\b/gi;
@@ -74,24 +76,265 @@ function humanizeMcpStep(server, fn) {
   return `${brand} ${op.replace(/[_-]+/g, ' ').trim()}`.trim();
 }
 
-function classifyShellStep(command) {
-  const cmd = String(command || '');
-  if (/\bblender\b|\bblender_kit\.py\b/i.test(cmd)) {
-    const isRender = /(?:--render|-f\b|\brender\b)/i.test(cmd) && !/\bsave_as_mainfile\b/i.test(cmd);
+// Split a shell command into top-level executable segments (respecting quotes and escapes so
+// quoted arguments like `rg "solidcraft|blender"` stay inside one segment).
+function splitShellSegments(command) {
+  const src = String(command || '');
+  const segments = [];
+  let cur = '';
+  let quote = '';
+  let escaped = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      cur += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if (ch === '&' && src[i + 1] === '&') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      if (src[i + 1] === '|') i += 1;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+function tokenizeShellSegment(segment) {
+  const tokens = [];
+  let cur = '';
+  let quote = '';
+  let escaped = false;
+  let hasToken = false;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      const next = segment[i + 1];
+      if (!quote || next === '"' || next === '\\' || next === '$' || next === '`' || next === '\n') {
+        escaped = true;
+        hasToken = true;
+        continue;
+      }
+    }
+    if (quote) {
+      if (ch === quote) quote = '';
+      else cur += ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(cur);
+        cur = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    hasToken = true;
+  }
+  if (hasToken) tokens.push(cur);
+  return tokens;
+}
+
+const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'fi', 'do', 'done', '!', '{', '}', '&']);
+const SHELL_ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+function unwrapCommandTokens(rawTokens) {
+  let i = 0;
+  while (i < rawTokens.length) {
+    const tok = rawTokens[i];
+    if (SHELL_KEYWORDS.has(tok) || SHELL_ENV_ASSIGN_RE.test(tok)) {
+      i += 1;
+      continue;
+    }
+    const base = path.basename(tok.replace(/\\/g, '/')).toLowerCase();
+    if (base === 'env') {
+      i += 1;
+      while (i < rawTokens.length) {
+        const a = rawTokens[i];
+        if (a === '-u' || a === '--unset' || a === '-C' || a === '--chdir') { i += 2; continue; }
+        if (a.startsWith('-') || SHELL_ENV_ASSIGN_RE.test(a)) { i += 1; continue; }
+        break;
+      }
+      continue;
+    }
+    if (base === 'sudo' || base === 'nohup' || base === 'time' || base === 'ionice') {
+      i += 1;
+      while (i < rawTokens.length && rawTokens[i].startsWith('-')) i += 1;
+      continue;
+    }
+    if (base === 'nice' || base === 'timeout' || base === 'stdbuf') {
+      i += 1;
+      while (i < rawTokens.length && rawTokens[i].startsWith('-')) {
+        const flag = rawTokens[i];
+        i += (flag === '-n' || flag === '-s' || flag === '-k' || flag === '-o' || flag === '-e') ? 2 : 1;
+      }
+      if (base === 'timeout' && i < rawTokens.length && /^\d+(?:\.\d+)?[smhd]?$/i.test(rawTokens[i])) i += 1;
+      continue;
+    }
+    if (base === 'xvfb-run') {
+      i += 1;
+      while (i < rawTokens.length && rawTokens[i].startsWith('-')) {
+        const flag = rawTokens[i];
+        i += (flag === '-s' || flag === '-n' || flag === '-f' || flag === '-e' || flag === '-w') ? 2 : 1;
+      }
+      continue;
+    }
+    break;
+  }
+  return rawTokens.slice(i);
+}
+
+function isHelpOrVersionOnly(args) {
+  return args.length > 0 && args.every((a) => SHELL_HELP_ONLY_RE.test(a));
+}
+
+function classifyShellSegment(segment) {
+  const tokens = unwrapCommandTokens(tokenizeShellSegment(segment));
+  if (!tokens.length) return null;
+  const execRaw = tokens[0];
+  const execBase = path.basename(execRaw.replace(/\\/g, '/')).toLowerCase();
+  const args = tokens.slice(1);
+  const argText = args.join(' ');
+
+  // Direct CAD / 3D binaries at executable position only (never grep/rg/git/test filenames).
+  if (execBase === 'blender' || execBase === 'blender.exe') {
+    if (isHelpOrVersionOnly(args)) return null;
+    const isRender = /(?:--render|-f\b|\brender\b)/i.test(argText) && !/\bsave_as_mainfile\b/i.test(argText);
     return { engine: 'blender', stepLabel: isRender ? 'Rendering in Blender' : 'Running Blender' };
   }
-  if (/\bclanker-preview\b|\breview-shots\.sh\b/i.test(cmd)) {
+  if (execBase === 'blender_kit.py') {
+    if (isHelpOrVersionOnly(args)) return null;
+    const isRender = /(?:--render|-f\b|\brender\b)/i.test(argText) && !/\bsave_as_mainfile\b/i.test(argText);
+    return { engine: 'blender', stepLabel: isRender ? 'Rendering in Blender' : 'Running Blender' };
+  }
+  if (execBase === 'openscad' || execBase === 'openscad.exe') {
+    return isHelpOrVersionOnly(args) ? null : { engine: 'cad', stepLabel: 'Building OpenSCAD model' };
+  }
+  if (execBase === 'freecad' || execBase === 'freecad.exe' || execBase === 'freecadcmd' || execBase === 'freecadcmd.exe') {
+    return isHelpOrVersionOnly(args) ? null : { engine: 'cad', stepLabel: 'Building FreeCAD model' };
+  }
+  if (execBase === 'review-shots.sh') {
     return { engine: 'cad', stepLabel: 'Rendering CAD preview' };
   }
-  if (/\bbuild123d\b/i.test(cmd)) return { engine: 'build123d', stepLabel: 'Building CAD model' };
-  if (/\bcadquery\b/i.test(cmd)) return { engine: 'cad', stepLabel: 'Building CadQuery model' };
-  if (/\bopenscad\b/i.test(cmd)) return { engine: 'cad', stepLabel: 'Building OpenSCAD model' };
-  if (/\bfreecad/i.test(cmd)) return { engine: 'cad', stepLabel: 'Building FreeCAD model' };
-  if (/\bcad\s+(?:run|build|export|render|snapshot|viewer)\b/i.test(cmd)) {
-    return { engine: 'cad', stepLabel: 'Building CAD model' };
+  if (execBase === 'clanker-preview' || execBase === 'clanker-preview.cmd' || execBase === 'clanker-preview.js') {
+    const sub = String(args[0] || '').toLowerCase();
+    if (!sub || sub === 'inspect' || sub === 'validate' || SHELL_HELP_ONLY_RE.test(sub)) return null;
+    return { engine: 'cad', stepLabel: 'Rendering CAD preview' };
   }
-  if (CAD_MODEL_EXT_RE.test(cmd) && /\b(?:python3?|node|uv|pipx|blender)\b/i.test(cmd)) {
-    return { engine: 'cad', stepLabel: 'Generating 3D model' };
+  if (execBase === 'cad' || execBase === 'cad.exe') {
+    const sub = String(args[0] || '').toLowerCase();
+    if (/^(?:run|build|export|render|snapshot|viewer)$/.test(sub)) {
+      return { engine: 'cad', stepLabel: 'Building CAD model' };
+    }
+    return null;
+  }
+
+  // Node invocations: only clanker-preview.js (never test suites like `node test/blender-preview-ui.mjs`).
+  if (execBase === 'node' || execBase === 'node.exe') {
+    if (args.includes('--test') || args.includes('-e') || args.includes('--eval')) return null;
+    const script = args.find((a) => !a.startsWith('-'));
+    if (!script) return null;
+    const scriptBase = path.basename(script.replace(/\\/g, '/')).toLowerCase();
+    if (scriptBase === 'clanker-preview.js') {
+      const idx = args.indexOf(script);
+      const sub = String(args[idx + 1] || '').toLowerCase();
+      if (!sub || sub === 'inspect' || sub === 'validate' || SHELL_HELP_ONLY_RE.test(sub)) return null;
+      return { engine: 'cad', stepLabel: 'Rendering CAD preview' };
+    }
+    return null;
+  }
+
+  // Python / uv / pipx running CAD builders or 3D export scripts.
+  const isPython = /^(?:python(?:\d+(?:\.\d+)?)?|py)(?:\.exe)?$/.test(execBase);
+  const isPyRunner = (execBase === 'uv' || execBase === 'uv.exe' || execBase === 'pipx' || execBase === 'pipx.exe')
+    && String(args[0] || '').toLowerCase() === 'run';
+  if (isPython || isPyRunner) {
+    const pyArgs = isPyRunner ? args.slice(1) : args;
+    const mIdx = pyArgs.indexOf('-m');
+    if (mIdx !== -1) {
+      const mod = String(pyArgs[mIdx + 1] || '').toLowerCase();
+      if (/^(?:pytest|unittest|pip|venv|http\.server|json\.tool)$/.test(mod)) return null;
+      if (mod === 'build123d') return { engine: 'build123d', stepLabel: 'Building CAD model' };
+      if (mod === 'cadquery') return { engine: 'cad', stepLabel: 'Building CadQuery model' };
+    }
+    const cIdx = pyArgs.indexOf('-c');
+    if (cIdx !== -1) {
+      const snippet = String(pyArgs[cIdx + 1] || '');
+      if (/\bbuild123d\b/i.test(snippet)) return { engine: 'build123d', stepLabel: 'Building CAD model' };
+      if (/\bcadquery\b/i.test(snippet)) return { engine: 'cad', stepLabel: 'Building CadQuery model' };
+      if (PYTHON_CAD_SNIPPET_RE.test(snippet) && CAD_MODEL_EXT_RE.test(snippet)) {
+        return { engine: 'cad', stepLabel: 'Generating 3D model' };
+      }
+      return null;
+    }
+    const script = pyArgs.find((a) => !a.startsWith('-'));
+    if (!script) return null;
+    const scriptBase = path.basename(script.replace(/\\/g, '/')).toLowerCase();
+    if (TEST_FILE_RE.test(scriptBase)) return null;
+    if (scriptBase === 'blender_kit.py') {
+      const isRender = /(?:--render|-f\b|\brender\b)/i.test(argText) && !/\bsave_as_mainfile\b/i.test(argText);
+      return { engine: 'blender', stepLabel: isRender ? 'Rendering in Blender' : 'Running Blender' };
+    }
+    if (scriptBase === 'blender' || scriptBase === 'blender.exe') {
+      const isRender = /(?:--render|-f\b|\brender\b)/i.test(argText) && !/\bsave_as_mainfile\b/i.test(argText);
+      return { engine: 'blender', stepLabel: isRender ? 'Rendering in Blender' : 'Running Blender' };
+    }
+    if (/\bbuild123d\b/i.test(scriptBase)) return { engine: 'build123d', stepLabel: 'Building CAD model' };
+    if (/\bcadquery\b/i.test(scriptBase)) return { engine: 'cad', stepLabel: 'Building CadQuery model' };
+    if (/\.py$/i.test(scriptBase) && CAD_MODEL_EXT_RE.test(argText)) {
+      return { engine: 'cad', stepLabel: 'Generating 3D model' };
+    }
+  }
+
+  return null;
+}
+
+function classifyShellStep(command) {
+  for (const segment of splitShellSegments(command)) {
+    const hit = classifyShellSegment(segment);
+    if (hit) return hit;
   }
   return null;
 }
@@ -137,7 +380,7 @@ function detectCadActivityStart(event, tracker = null) {
       match = { active: true, engine: path.extname(base).toLowerCase() === '.blend' ? 'blender' : 'cad', stepLabel: `Writing ${base}`, targetFile: target };
     } else if (/\.sc$|\.scad$/i.test(base)) {
       match = { active: true, engine: /\.sc$/i.test(base) ? 'solidcraft' : 'cad', stepLabel: `Editing ${base}`, targetFile: target };
-    } else if (CAD_SCRIPT_EXT_RE.test(base) && (tracker?.hasSession || CAD_SCRIPT_NAME_RE.test(base))) {
+    } else if (CAD_SCRIPT_EXT_RE.test(base) && !TEST_FILE_RE.test(base) && (tracker?.hasSession || CAD_SCRIPT_NAME_RE.test(base))) {
       const eng = /blender/i.test(base) ? 'blender' : (tracker?.engine || 'cad');
       match = { active: true, engine: eng, stepLabel: `Updating ${base}`, targetFile: target };
     }
