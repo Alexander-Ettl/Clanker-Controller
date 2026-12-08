@@ -31,6 +31,12 @@ const CATALOG = [
   entry('codex', 'gpt-6-sol-medium', 'GPT-6-Sol Medium', { model: 'gpt-6-sol', effort: 'medium' }), entry('codex', 'gpt-6-sol-high', 'GPT-6-Sol High', { model: 'gpt-6-sol', effort: 'high' }),
   entry('claude', 'claude-sonnet-5-5-medium', 'Claude Sonnet 5.5 Medium', { model: 'claude-sonnet-5-5', effort: 'medium' }),
 ];
+const CATALOG_WITH_OPUS = [
+  ...CATALOG,
+  entry('gemini', 'gemini:claude-opus-5-5-high', 'Claude Opus 5.5 High', { model: 'claude-opus-5-5-high' }),
+  entry('claude', 'claude-opus-5-5-medium', 'Claude Opus Medium', { model: 'claude-opus-5-5', effort: 'medium', isDefault: true }),
+  entry('claude', 'claude-opus-5-5-high', 'Claude Opus High', { model: 'claude-opus-5-5', effort: 'high' }),
+];
 const run = async (argv, extra = {}) => { const lines = []; const code = await agent.main(argv, { out: (t) => lines.push(t), err: (t) => lines.push(t), catalog: CATALOG, ...extra }); return { code, text: lines.join('\n') }; };
 
 test('the names a person types find the model, including the two from the failed run', () => {
@@ -40,10 +46,31 @@ test('the names a person types find the model, including the two from the failed
   assert.equal(agent.resolveTarget('codex:gpt-6.1-sol', CATALOG).effort, 'medium', 'only the effort is open: medium');
   assert.equal(agent.resolveTarget('Gemini 4 Argon', CATALOG).model, 'gemini-4-argon-medium');
   assert.equal(agent.resolveTarget('Claude Sonnet 5.5', CATALOG).agent, 'claude', 'the native CLI wins over the same model reached through Antigravity');
+  assert.deepEqual(agent.resolveTarget('Claude Opus 5.5 High', CATALOG_WITH_OPUS), { agent: 'claude', model: 'claude-opus-5-5', effort: 'high', label: 'Claude Opus High' }, 'versioned Claude names with dots still prefer native Claude over Antigravity');
   assert.equal(agent.resolveTarget('gemini:claude-sonnet-5-5-medium', CATALOG).agent, 'gemini');
+  assert.equal(agent.resolveTarget('gemini:claude-opus-5-5-high', CATALOG_WITH_OPUS).agent, 'gemini', 'explicit gemini: scope still selects Antigravity-hosted Claude');
+  assert.deepEqual(agent.resolveTarget('claude:claude-opus-5-5', CATALOG_WITH_OPUS, { effort: 'high' }), { agent: 'claude', model: 'claude-opus-5-5', effort: 'high', label: 'Claude Opus High' }, '--effort selects the matching effort variant instead of defaulting to medium');
+  assert.deepEqual(agent.resolveTarget('claude', CATALOG_WITH_OPUS, { effort: 'high' }), { agent: 'claude', model: 'claude-opus-5-5', effort: 'high', label: 'Claude Opus High' }, 'vendor-only target applies explicit --effort to the default model family');
+  assert.deepEqual(agent.resolveTarget('claude:opus', CATALOG, { effort: 'high' }), { agent: 'claude', model: 'opus', effort: 'high', label: 'opus' }, 'unlisted passthrough models keep explicit --effort');
+  assert.throws(() => agent.resolveTarget('claude:claude-opus-5-5', CATALOG_WITH_OPUS, { effort: 'turbo' }), /Invalid --effort/);
   assert.deepEqual(agent.resolveTarget('claude:opus', CATALOG), { agent: 'claude', model: 'opus', effort: null, label: 'opus' }, 'an unlisted model passes through');
   assert.throws(() => agent.resolveTarget('sol', CATALOG), /fits 2 models.*codex:gpt-6\.1-sol-medium/, 'an ambiguous name lists the candidates');
   assert.throws(() => agent.resolveTarget('mistral large', CATALOG), /No model matches/);
+});
+
+test('CLI --effort flag is parsed and persisted in request.json and status.json', async () => {
+  const cwd = tmp();
+  const parsed = agent.parseArgs(['run', '--to', 'claude:claude-opus-5-5', '--effort', 'high', '--task', 'review', '--prompt', 'hi']);
+  assert.equal(parsed.flags.effort, 'high');
+  assert.deepEqual(parsed.rest, ['run']);
+  const started = await run(['run', '--to', 'claude:claude-opus-5-5', '--effort', 'high', '--task', 'effort-check', '--prompt', 'MODE:ok check', '--cwd', cwd], { inline: true, catalog: CATALOG_WITH_OPUS, spec: require(SPEC) });
+  assert.equal(started.code, 0, started.text);
+  assert.match(started.text, /started\s+effort-check\s+claude:claude-opus-5-5 \(high\)/);
+  const dir = path.join(cwd, '_work', 'clanker', 'effort-check');
+  const status = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
+  assert.equal(status.agent, 'claude');
+  assert.equal(status.model, 'claude-opus-5-5');
+  assert.equal(status.effort, 'high');
 });
 
 test('each vendor gets a read-only research recipe with its effort', () => {

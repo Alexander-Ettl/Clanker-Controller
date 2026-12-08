@@ -175,3 +175,44 @@ test('the bridge viewer streams reconnect notices, provider notices, deltas, and
     assert.ok(heartbeat.at >= Date.parse('2026-12-05T12:02:00.000Z'));
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test('the bridge viewer settles a running job if its task folder is cleaned up before the next poll', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-vanished-'));
+  try {
+    const home = path.join(cwd, 'home');
+    const job = await start({ cwd, from: 'chat-a', to: 'claude:claude-opus-5-5', effort: 'high', task: 'ephemeral-review', prompt: 'Review' }, { inline: true, catalog: [], home });
+    fs.writeFileSync(path.join(job.dir, 'status.json'), JSON.stringify({ id: job.id, state: 'running', pid: process.pid, startedAt: new Date(Date.now() - 5000).toISOString() }));
+    const events = [];
+    const viewer = new BridgeAgents('chat-a', (e) => events.push(e), { home });
+    viewer.poll(cwd);
+    assert.equal(viewer.active, true);
+    assert.equal(events.at(-1).status, 'background');
+
+    // Transient missing status.json while folder + request.json remain must keep polling, not falsely settle.
+    const statusPath = path.join(job.dir, 'status.json');
+    const savedStatus = fs.readFileSync(statusPath, 'utf8');
+    fs.rmSync(statusPath);
+    const countBeforeTransient = events.length;
+    viewer.poll(cwd);
+    assert.equal(viewer.active, true);
+    assert.equal(events.length, countBeforeTransient);
+    fs.writeFileSync(statusPath, savedStatus);
+
+    // Deleting the whole job folder settles the card cleanly once and stops active polling.
+    fs.rmSync(job.dir, { recursive: true, force: true });
+    viewer.poll(cwd);
+    assert.equal(viewer.active, false);
+    const settled = events.slice(countBeforeTransient);
+    assert.equal(settled.length, 2);
+    assert.equal(settled[0].type, 'subagent_status');
+    assert.equal(settled[0].status, 'completed');
+    assert.equal(settled[1].type, 'subagent_end');
+    assert.equal(settled[1].error, false);
+    assert.equal(settled[1].launched, false);
+    assert.equal(settled[1].effort, 'high');
+
+    // Subsequent polls do not duplicate settlement events.
+    viewer.poll(cwd);
+    assert.equal(events.length, countBeforeTransient + 2);
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});

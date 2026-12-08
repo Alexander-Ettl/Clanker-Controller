@@ -149,12 +149,14 @@ class BridgeAgents {
   poll(cwd) {
     if (!this.chatId) return;
     this.active = false;
+    const seenThisPoll = new Set();
     for (const dir of this.jobDirs(cwd)) {
       try {
         const request = readJobMetadata(path.join(dir, 'request.json'));
         if (request?.from !== this.chatId) continue;
         const status = readStatus(dir, { readOnly: true });
         const id = `bridge:${dir}`;
+        seenThisPoll.add(id);
         const previous = this.seen.get(id);
         const working = status.state === 'queued' || status.state === 'running';
         this.active ||= working;
@@ -175,7 +177,10 @@ class BridgeAgents {
             ...(!working ? { historical: true } : {}),
           });
         }
-        const cursor = previous || { offset: 0, state: null, startedTools: new Set(), lastActivityAt: activityAt || 0 };
+        const cursor = previous || { offset: 0, state: null, startedTools: new Set(), lastActivityAt: activityAt || 0, dir, base, startedAt: launchedAt };
+        cursor.dir = dir;
+        cursor.base = base;
+        cursor.startedAt = Date.parse(status.startedAt || '') || cursor.startedAt || launchedAt;
         this.seen.set(id, cursor);
         const jobCwd = request.cwd || cwd;
         const beforeOffset = cursor.offset;
@@ -213,6 +218,32 @@ class BridgeAgents {
         }
         cursor.state = status.state;
       } catch { /* A worker may be replacing its status file; retry next poll. */ }
+    }
+    for (const [id, cursor] of this.seen.entries()) {
+      if (seenThisPoll.has(id)) continue;
+      if (cursor.state !== 'queued' && cursor.state !== 'running') continue;
+      const folderGone = !cursor.dir || !fs.existsSync(cursor.dir);
+      const metadataGone = !folderGone
+        && !fs.existsSync(path.join(cursor.dir, 'request.json'))
+        && !fs.existsSync(path.join(cursor.dir, 'status.json'));
+      if (!folderGone && !metadataGone) {
+        this.active = true;
+        continue;
+      }
+      const finishedAt = Date.now();
+      const durationMs = cursor.startedAt ? Math.max(0, finishedAt - cursor.startedAt) : 0;
+      this.emit({ ...cursor.base, type: 'subagent_status', at: finishedAt, status: 'completed' });
+      this.emit({
+        ...cursor.base,
+        type: 'subagent_end',
+        at: finishedAt,
+        output: '',
+        error: false,
+        launched: false,
+        ...(durationMs ? { durationMs } : {}),
+      });
+      cursor.state = 'done';
+      cursor.lastActivityAt = Math.max(cursor.lastActivityAt || 0, finishedAt);
     }
   }
 }

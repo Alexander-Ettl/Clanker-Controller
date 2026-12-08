@@ -3374,18 +3374,18 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-user.is-clamped .msg-user-text {
   max-height: 4.5em;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent);
-  mask-image: linear-gradient(180deg, #000 55%, transparent);
+  -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent);
+  mask-image: linear-gradient(180deg, #000 62%, transparent);
   transition: max-height 0.4s var(--eo-ease);
 }
 .msg-user-content { position: relative; }
-.msg-user.is-clamped.is-expanded .msg-user-content { padding-bottom: 32px; }
+.msg-user.is-clamped .msg-user-content { padding-bottom: 34px; }
 .msg-user.is-clamped.is-expanded .msg-user-text {
   max-height: none;
   -webkit-mask-image: none;
   mask-image: none;
 }
-/* Always visible over the faded text, so expanding the prompt does not depend on finding the hover dock. */
+/* Always visible below the clamped text, so expanding the prompt never overlaps readable lines or depends on the hover dock. */
 .msg-user .msg-clamp-toggle {
   position: absolute;
   left: 0;
@@ -10759,11 +10759,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.pr
   box-shadow: var(--passive-shadow);
 }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle):hover { background: var(--lg-top), rgb(var(--panel-raised) / var(--lg-fill-hover)); }
-/* The clamped text fades to a floor instead of to nothing, or the glass would have no lines to bend. */
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .msg-user.is-clamped:not(.is-expanded) .msg-user-text {
-  -webkit-mask-image: linear-gradient(180deg, #000 50%, rgb(0 0 0 / 0.42));
-  mask-image: linear-gradient(180deg, #000 50%, rgb(0 0 0 / 0.42));
-}
 /* Show more: a pill of glass, not a rounded box; the lit rim replaces its border. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.2; border-color: transparent; border-radius: 999px; padding-inline: 12px; }
 body.lg-on.vscode-light:not(.vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.42; }

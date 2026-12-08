@@ -41,38 +41,67 @@ const clock = (total) => (total >= 60 ? `${Math.floor(total / 60)}m${String(tota
 
 // ---- models ---------------------------------------------------------------------------------------------------------------
 
-const words = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim().split(' ').filter(Boolean);
+const EFFORT_RE = /^(low|medium|high|xhigh|max|ultra)$/;
+const words = (text) => String(text || '').toLowerCase().replace(/(?<=\d)-(?=\d)/g, '.').replace(/[^a-z0-9.]+/g, ' ').trim().split(' ').filter(Boolean);
 const effortOf = (entry) => entry.effort || /-(low|medium|high|xhigh|max|ultra)$/.exec(entry.model || entry.id || '')?.[1] || null;
+
+function normalizeEffort(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const clean = String(value).trim().toLowerCase();
+  if (!EFFORT_RE.test(clean)) throw new Error(`Invalid --effort "${value}". Use one of: low, medium, high, xhigh, max, ultra.`);
+  return clean;
+}
+
+function applyEffort(entry, explicitEffort, pool) {
+  if (!explicitEffort || effortOf(entry) === explicitEffort) {
+    return { agent: entry.agent, model: entry.model, effort: entry.effort || null, label: entry.label || entry.model };
+  }
+  const sibling = pool.find((candidate) => candidate.agent === entry.agent && candidate.model === entry.model && effortOf(candidate) === explicitEffort);
+  if (sibling) return { agent: sibling.agent, model: sibling.model, effort: sibling.effort || null, label: sibling.label || sibling.model };
+  return { agent: entry.agent, model: entry.model, effort: explicitEffort, label: entry.label || entry.model };
+}
 
 /**
  * "Gemini 4 Argon Medium", "Codex Sol 6.1 Medium", "gpt-6.1-sol-medium" or "codex:gpt-6.1-sol" -> one catalog entry. Every word of
- * the query must appear in the entry's label, id, vendor or company. A query that only leaves the effort open takes medium; a
- * query that fits a CLI's own model and the same model reached through another CLI takes the native one. Otherwise it is
- * ambiguous and the error lists the candidates. `agent:model` with no match is passed through, so a brand-new model still works.
+ * the query must appear in the entry's label, id, vendor or company. A query that only leaves the effort open takes medium (or
+ * `options.effort` when `--effort` is passed); a query that fits a CLI's own model and the same model reached through another CLI
+ * takes the native one. Otherwise it is ambiguous and the error lists the candidates. `agent:model` with no match is passed through,
+ * so a brand-new model still works.
  */
-function resolveTarget(query, catalog) {
+function resolveTarget(query, catalog, options = {}) {
   const text = String(query || '').trim();
   if (!text) throw new Error('No model given. Use --to "<model>"; `models` lists the names.');
+  const explicitEffort = normalizeEffort(options?.effort);
   const named = VENDOR_TARGET.exec(text);
   if (named && !named[2]) {
     const own = catalog.filter((entry) => entry.agent === named[1].toLowerCase());
     const pick = own.find((entry) => entry.isDefault) || own[0];
     if (!pick) throw new Error(`No ${named[1]} models are known. Name one: --to "${named[1].toLowerCase()}:<model>".`);
-    return { agent: pick.agent, model: pick.model, effort: pick.effort || null, label: pick.label || pick.model };
+    return applyEffort(pick, explicitEffort, own);
   }
   const scope = named ? named[1].toLowerCase() : null;
   const pool = scope ? catalog.filter((entry) => entry.agent === scope) : catalog;
   const wanted = words(named ? named[2] : text);
   const known = (entry) => new Set([...words(entry.label), ...words(entry.id), ...words(entry.model), entry.agent, ...words(entry.company)]);
-  const exact = pool.filter((entry) => [entry.id, entry.label, entry.model, `${entry.model} ${effortOf(entry) || ''}`].some((value) => words(value).join(' ') === wanted.join(' ')));
+  const exact = pool.filter((entry) => [
+    entry.id,
+    entry.label,
+    entry.model,
+    `${entry.model} ${effortOf(entry) || ''}`,
+    `${entry.label} ${effortOf(entry) || ''}`,
+  ].some((value) => words(value).join(' ') === wanted.join(' ')));
   let found = exact.length ? exact : pool.filter((entry) => { const have = known(entry); return wanted.every((word) => have.has(word)); });
-  if (found.length > 1 && !wanted.some((word) => /^(low|medium|high|xhigh|max|ultra)$/.test(word))) {
+  if (explicitEffort && found.length > 1) {
+    const byEffort = found.filter((entry) => effortOf(entry) === explicitEffort);
+    if (byEffort.length) found = byEffort;
+  }
+  if (found.length > 1 && !explicitEffort && !wanted.some((word) => EFFORT_RE.test(word))) {
     const medium = found.filter((entry) => effortOf(entry) === 'medium');
     if (medium.length) found = medium;
   }
   if (found.length > 1) { const native = found.filter((entry) => entry.agent !== 'copilot' && !String(entry.id).includes(':')); if (native.length) found = native; }
-  if (found.length === 1) { const { agent, model, effort, label } = found[0]; return { agent, model, effort: effort || null, label: label || model }; }
-  if (scope && (named[2] || '').trim()) return { agent: scope, model: named[2].trim(), effort: null, label: named[2].trim() };
+  if (found.length === 1) return applyEffort(found[0], explicitEffort, pool);
+  if (scope && (named[2] || '').trim()) return { agent: scope, model: named[2].trim(), effort: explicitEffort, label: named[2].trim() };
   if (!found.length) throw new Error(`No model matches "${text}". Run \`models\` to list the names, or write agent:model (for example codex:gpt-6.1-sol).`);
   throw new Error(`"${text}" fits ${found.length} models: ${found.slice(0, 6).map((entry) => `${entry.agent}:${entry.id.replace(/^\w+:/, '')}`).join(', ')}. Say which, with the effort (low/medium/high) or an agent: prefix.`);
 }
@@ -194,7 +223,7 @@ function wrapPrompt({ id, mode, text }) {
 async function start(options, deps = {}) {
   const cwd = path.resolve(options.cwd || process.cwd());
   const catalog = deps.catalog || readCatalog(deps.home);
-  const target = resolveTarget(options.to || (options.agent ? `${options.agent}:${options.model || ''}` : ''), catalog);
+  const target = resolveTarget(options.to || (options.agent ? `${options.agent}:${options.model || ''}` : ''), catalog, { effort: options.effort });
   if (!AGENTS.includes(target.agent)) throw new Error(`Unknown vendor "${target.agent}".`);
   const mode = options.mode === 'edit' ? 'edit' : 'read';
   const text = options.prompt || '';
@@ -393,7 +422,7 @@ function cancel(dir) {
 
 // ---- command line ---------------------------------------------------------------------------------------------------------
 
-const VALUE_FLAGS = new Set(['to', 'agent', 'model', 'task', 'mode', 'cwd', 'prompt', 'prompt-file', 'timeout', 'timeout-min', 'idle-min', 'from']);
+const VALUE_FLAGS = new Set(['to', 'agent', 'model', 'effort', 'task', 'mode', 'cwd', 'prompt', 'prompt-file', 'timeout', 'timeout-min', 'idle-min', 'from']);
 
 function parseArgs(argv) {
   const flags = {}, rest = [];
@@ -408,7 +437,7 @@ function parseArgs(argv) {
 }
 
 const USAGE = `clanker-agent: hand a task to a model from another vendor and get the answer back as a file.
-  start  --to "<model>" [--task <name>] (--prompt-file <file> | --prompt "<text>" | --prompt -) [--cwd <project>] [--mode read|edit]
+  start  --to "<model>" [--effort low|medium|high|xhigh|max|ultra] [--task <name>] (--prompt-file <file> | --prompt "<text>" | --prompt -) [--cwd <project>] [--mode read|edit]
   run    (same options)       start, then wait up to ${WAIT_SECONDS}s; the task keeps going in the background if it takes longer
   wait   <task>... [--timeout <seconds>]
   status <task>...   result <task>   cancel <task>   list   models [filter]

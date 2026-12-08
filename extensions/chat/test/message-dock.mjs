@@ -33,7 +33,7 @@ export async function messageDock(page, { expanded = false, dock = false } = {})
   const toggle = bubble.locator('.msg-clamp-toggle');
   await toggle.waitFor({ state: 'visible' });
   const bounds = await toggle.boundingBox(), text = await group.locator('.msg-user-text').boundingBox();
-  assert.ok(Math.abs(bounds.x - text.x) < 8 && bounds.y >= text.y && bounds.y + bounds.height <= text.y + text.height + 2, 'Show more belongs over the lower-left of the text');
+  assert.ok(Math.abs(bounds.x - text.x) < 8 && bounds.y >= text.y + text.height - 1, 'Show more belongs cleanly below the clamped text without overlapping it');
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   assert.equal(await toggle.textContent(), 'Show less');
