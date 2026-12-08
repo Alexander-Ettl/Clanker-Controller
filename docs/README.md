@@ -28,5 +28,5 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
 | Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |
 | Loops | [Loop guide](loops.md) |
-| Remote access & compliance | [Telegram setup](telegram-setup.md), [EU compliance notes](compliance-eu.md) |
+| Remote access & compliance | [Telegram setup](telegram-setup.md), [EU compliance notes](compliance-eu.md), [Enterprise & sovereign hosting vision](enterprise-vision.md) |
 | Visual reference | [Auto model selection flowchart](model-selector-flow.html) (served in Atlas) |

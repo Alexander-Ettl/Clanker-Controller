@@ -36,6 +36,7 @@ Single source of truth for open work after **v0.5.2**. Shipped v0.1–v0.5.2 ite
 - **QUOTA-01 & PROVIDER-01 · Additional quota pools & provider runners** — Support additional daily/weekly provider usage windows and runner parity.
 - **HARDEN-01 · Contributor harness & diagnostics** — Streamline local contributor setup and diagnostic bundles.
 - **COLAB-01 · Remote GPU/TPU compute integration** — Explore Colab Pro / remote GPU offload for Blender rendering and local model hosting.
+- **ENT-01 · Enterprise licensing, German sovereign hosting & governance** — Define open-core/enterprise licensing, Hetzner-hosted German/EU open-weights model tier (Qwen/DeepSeek), admin-locked security policies (provider/egress allowlists, permission ceilings, four-eyes approvals, audit logs), and safe org extension surface ([docs/enterprise-vision.md](docs/enterprise-vision.md)).
 
 ## Maintaining This File
 
