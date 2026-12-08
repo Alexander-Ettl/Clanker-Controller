@@ -22,7 +22,7 @@ try {
       { ...base, id: 'plain', prompt: 'continue' },
       { ...base, id: 'files', prompt: 'Add the new glass to the controller and check it', files, attachments: [{ name: 'a.png', mimeType: 'image/png', absolutePath: '/s/a.png' }] },
     ] });
-    await page.evaluate(() => { const chip = document.getElementById('agentsBtn'); chip.hidden = false; chip.querySelector('.agents-chip-count').textContent = '3'; });
+    await page.evaluate(() => { const chip = document.getElementById('agentsBtn'); chip.hidden = false; chip.classList.add('has-agents'); chip.querySelector('.agents-chip-count').hidden = false; chip.querySelector('.agents-chip-count').textContent = '3'; });
     await page.locator('#scheduleBtn').click(); // usage reset: the clock shows its countdown
     await page.mouse.move(2, 2);
     await page.waitForTimeout(400);
@@ -32,6 +32,7 @@ try {
       const visible = el => el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
       const rect = el => el.getBoundingClientRect();
       const composer = document.querySelector('.composer');
+      const agentsInComposer = composer.contains(document.getElementById('agentsBtn'));
       const bar = [...composer.querySelectorAll('.composer-bar > #attachBtn, .composer-tools > :not([hidden], .mic-wrap), .composer-actions > :not([hidden])')].filter(visible).map(rect).sort((a, b) => a.left - b.left);
       const apart = boxes => boxes.every((box, i) => i === 0 || box.left >= boxes[i - 1].right - 0.5);
       const rows = [...document.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')].map(row => {
@@ -60,12 +61,13 @@ try {
         })(),
         barMiddles: bar.map(box => Math.round((box.top + box.bottom) / 2)),
         perm: visible(composer.querySelector('.perm-chip-label')), family: visible(composer.querySelector('.model-picker-family')), model: visible(composer.querySelector('.model-picker-label')), clockTime: visible(clock.querySelector('.schedule-time')),
-        clockTip: clock.title, bar: bar.length,
+        clockTip: clock.title, bar: bar.length, agentsInComposer,
         rows,
       };
     });
-    assert.equal(state.bar, 8, `${tag}: the bar holds +, model, agents, permissions, clock, format, dictate and send`);
-    assert.ok(state.barApart, `${tag}: the bar's eight buttons sit side by side; + and send stay inside the composer`);
+    assert.equal(state.agentsInComposer, false, `${tag}: agents button lives in the top-right rail/topbar, not inside the composer`);
+    assert.equal(state.bar, 7, `${tag}: the bar holds +, model, permissions, clock, format, dictate and send`);
+    assert.ok(state.barApart, `${tag}: the bar's seven buttons sit side by side; + and send stay inside the composer`);
     assert.ok(Math.max(...state.barMiddles) - Math.min(...state.barMiddles) <= 8, `${tag}: the bar is one line (${state.barMiddles})`);
     assert.ok(state.rows.every(row => row.apart), `${tag}: nothing on a scheduled row's second line overlaps`);
     assert.equal(new Set(state.rows.map(row => row.height)).size, 1, `${tag}: a row with files is no taller than one without (two lines each)`);

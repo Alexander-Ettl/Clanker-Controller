@@ -2734,6 +2734,7 @@
     document.getElementById('loopsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'loopsModal'));
     document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'feedbackModal'));
     document.getElementById('treeBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'treeModal'));
+    document.getElementById('agentsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'agentsModal'));
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
     modal.el.hidden = false;
     setSidebarPreview(modal === settingsModal && modal.el.classList.contains('is-sidebar-settings'));
@@ -2769,6 +2770,9 @@
     if (el.id === 'feedbackModal') document.getElementById('feedbackBtn')?.setAttribute('aria-expanded', 'false');
     if (el.id === 'treeModal') {
       document.getElementById('treeBtn')?.setAttribute('aria-expanded', 'false');
+    }
+    if (el.id === 'agentsModal') {
+      document.getElementById('agentsBtn')?.setAttribute('aria-expanded', 'false');
       vscode.postMessage({ type: 'closeGitTree' });
     }
     if (el.id === 'projectsModal') document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', 'false');
@@ -3737,6 +3741,7 @@
     const items = controls.filter(({ button }) => button.parentElement === actions);
     const isContextual = ({ id, button }) => (
       (id === 'tree' && button.classList.contains('has-branches')) ||
+      (id === 'agents' && button.classList.contains('has-agents')) ||
       (id === 'feedback' && button.classList.contains('has-replies')) ||
       (id === 'refresh' && button.classList.contains('needs-refresh')) ||
       (id === 'updates' && button.classList.contains('has-update-list')) ||
@@ -6628,15 +6633,14 @@
   const composerTools = composerEl.querySelector('.composer-tools:not(.composer-tools-end)');
   const composerToolsEnd = composerEl.querySelector('.composer-tools-end');
   const STRIPS = [composerTools, composerToolsEnd];
-  const agentsChip = document.getElementById('agentsBtn');
-  const LEGACY_LAYOUT = { pins: ['model', 'agents', 'perm'], pinsRight: ['schedule', 'polish', 'mic'] };
+  const LEGACY_LAYOUT = { pins: ['model', 'perm'], pinsRight: ['schedule', 'polish', 'mic'] };
   const normalizeLayout = (raw) => {
-    const list = (value) => (Array.isArray(value) ? [...new Set(value.filter((id) => typeof id === 'string' && id))] : null);
+    const list = (value) => (Array.isArray(value) ? [...new Set(value.filter((id) => typeof id === 'string' && id && id !== 'agents'))] : null);
     const pinsRight = list(raw?.pinsRight) ?? (raw ? [] : LEGACY_LAYOUT.pinsRight.slice());
     return { pins: (list(raw?.pins) ?? LEGACY_LAYOUT.pins.slice()).filter((id) => !pinsRight.includes(id)), pinsRight, showSkillNames: raw?.showSkillNames !== false };
   };
   let composerLayout = normalizeLayout(window.COMPOSER_LAYOUT);
-  const BAR_CONTROLS = { model: modelPickerBtn, agents: agentsChip, perm: permBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
+  const BAR_CONTROLS = { model: modelPickerBtn, perm: permBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
   const isPinned = (id) => composerLayout.pins.includes(id) || composerLayout.pinsRight.includes(id);
   const svgOf = (el) => el?.querySelector('svg')?.outerHTML || '';
   // A menu that belongs to a control opens over it; with the control unpinned or scrolled away, over the + button.
@@ -6647,7 +6651,6 @@
   }
   function composerControls() {
     const permEntry = PERMISSIONS.find((entry) => entry.id === effectivePermission());
-    const agentCount = agentsChip.hidden ? 0 : Number(agentsChip.querySelector('.agents-chip-count')?.textContent) || 0;
     return [
       { id: 'model', label: 'Model', sub: () => optionFor(activeModelId)?.label || '', icon: () => modelPickerBtn.querySelector('.model-picker-icon').innerHTML, run: openModelMenu },
       { id: 'perm', label: 'Permissions', sub: () => permEntry?.label || '', icon: () => PERM_SVG[effectivePermission()], run: openPermMenu },
@@ -6655,7 +6658,6 @@
       { id: 'schedule', label: 'Schedule send', sub: () => (scheduleArmed ? scheduleTimer.describe() || 'On' : ''), icon: () => svgOf(scheduleBtn), run: () => scheduleBtn.click(), title: () => scheduleTitle },
       { id: 'polish', label: 'Format with LLM', sub: () => (polishing ? 'Formatting…' : ''), icon: () => svgOf(polishBtn), run: () => { if (polishing) return; if (!promptInput.value.trim()) { promptInput.focus(); showToast('Type a prompt first.'); return; } polishBtn.click(); }, title: () => polishBtn.title },
       { id: 'mic', label: 'Dictate', sub: () => (micBtn.classList.contains('recording') ? 'Recording' : ''), icon: () => svgOf(micBtn), run: () => micBtn.click(), disabled: () => micBtn.disabled },
-      { id: 'agents', label: 'Agents', sub: () => (agentCount ? String(agentCount) : 'None running'), icon: () => svgOf(agentsChip), run: () => agentsChip.click() },
     ];
   }
   function pinButton(id) {
@@ -11531,6 +11533,7 @@
       agent.lastAt = at;
       Object.assign(agent, { description: message.description, subagentType: message.subagentType, status: 'running' });
       if (message.prompt && !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, { type: 'task', text: message.prompt });
+      if (!restoringHistory && currentTurnEl?.isConnected && !agent.isWorktreeLane) currentAssistantBubble = null;
       if (!restoringHistory && isImageGenSubagent(message.subagentType, message.description)) {
         startImageGen(`subagent:${message.id}`, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.prompt || message.description) });
       }
@@ -11620,6 +11623,7 @@
   }
   function resetAgents() {
     subagents.clear();
+    clearInlineAgents();
     shownAgentId = null;
     delete agentTabs.dataset.shown;
     agentLog = null;
@@ -11783,27 +11787,442 @@
     refreshAgents();
   }
 
+  function openAgentById(id) {
+    if (id && subagents.has(id)) shownAgentId = id;
+    else if (!subagents.has(shownAgentId)) {
+      const all = agentsByRecent();
+      shownAgentId = (all.find(agentWorking) || all[0])?.id || null;
+    }
+    openModal(agentsModal);
+    if (shownAgentId && subagents.has(shownAgentId)) showAgent(shownAgentId);
+    refreshAgents();
+  }
+
+  // ---------- Inline spawned-agent & Council book-spline cards in the chat transcript ----------
+  const IA_OPEN_SVG = '<svg class="ia-open-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6.5 5H11v4.5"/></svg>';
+  const IA_COUNCIL_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="3.2" r="1.75"/><circle cx="3.3" cy="11.8" r="1.75"/><circle cx="12.7" cy="11.8" r="1.75"/><path d="M6.8 4.7 4.4 10.2M9.2 4.7l2.4 5.5M5.2 12h5.6" stroke-dasharray="1.8 1.8"/></svg>';
+  const IA_GROUP_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="4.5" width="5" height="7" rx="1.6"/><rect x="8.8" y="4.5" width="5" height="7" rx="1.6"/><path d="M4.7 4.5V2.6M11.3 4.5V2.6"/></svg>';
+  const IA_PROVIDER_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot' };
+  const inlineAgentGroups = [];
+  const inlineAgentById = new Map();
+  let inlineAgentResizeObserver = null;
+  let inlineManifoldFrame = null;
+
+  function isCouncilAgent(agent) {
+    return /(?:^|[-_ ])council(?:$|[-_ ])/i.test(agentName(agent)) || /council/i.test(String(agent.subagentType || ''));
+  }
+  function inlineAgentTopic(agent, council) {
+    if (!council) return '';
+    return agentName(agent)
+      .replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok|opus|sonnet|haiku|gpt(?:-[\d.]+)?)(?:-\d+)?$/i, '')
+      .toLowerCase();
+  }
+  function inlineAgentSeatName(agent, council) {
+    const raw = agentName(agent);
+    if (council && /^council[-_]/i.test(raw) && !/\s/.test(raw)) {
+      return IA_PROVIDER_LABEL[agent.provider] || raw;
+    }
+    return raw;
+  }
+  function inlineAgentTone(agent) {
+    const cls = agentState(agent).cls;
+    if (cls === 'is-running' || cls === 'is-reconnecting') return 'is-run';
+    if (cls === 'is-quiet') return 'is-warn';
+    if (cls === 'is-done') return 'is-ok';
+    if (cls === 'is-failed') return 'is-err';
+    return '';
+  }
+  function inlineAgentStatusText(agent) {
+    const state = agentState(agent);
+    const steps = agent.events.filter((e) => e.type === 'tool_start').length;
+    if (agentWorking(agent)) {
+      if (agent.reconnecting) return 'Reconnecting';
+      if (state.cls === 'is-quiet') return state.ago ? `Quiet · ${state.ago}` : 'Quiet';
+      const elapsed = agent.launchedAt ? compactSince(agent.launchedAt) : state.ago;
+      if (steps > 0) return `Running · ${steps} ${steps === 1 ? 'step' : 'steps'}`;
+      return elapsed && elapsed !== 'now' ? `Running · ${elapsed}` : 'Running';
+    }
+    if (agent.status === 'done') {
+      if (steps > 0) return `Done · ${steps} ${steps === 1 ? 'step' : 'steps'}`;
+      if (agent.durationMs > 0) return `Done · ${formatDuration(agent.durationMs)}`;
+      return 'Done';
+    }
+    return state.short;
+  }
+  function inlineAgentExcerpt(agent) {
+    if (agentWorking(agent)) {
+      for (let i = agent.events.length - 1; i >= 0; i--) {
+        const ev = agent.events[i];
+        if (ev.type === 'tool_start') {
+          const kind = toolKind(ev.name || '');
+          const name = toolDisplayName(ev.name || '', kind);
+          const target = String(ev.summary || ev.file || ev.command || '').trim().split('\n')[0];
+          return target ? `${name}: ${target}` : name;
+        }
+        if ((ev.type === 'thought' || ev.type === 'delta') && ev.text?.trim()) {
+          return ev.text.trim().split('\n').find((l) => l.trim()) || '';
+        }
+      }
+      return '';
+    }
+    const resultEv = [...agent.events].reverse().find((e) => e.type === 'result' && e.text?.trim());
+    const deltaEv = !resultEv ? [...agent.events].reverse().find((e) => e.type === 'delta' && e.text?.trim()) : null;
+    const raw = (resultEv || deltaEv)?.text || '';
+    const line = raw.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[`*_]+/g, '').trim()).find(Boolean) || '';
+    return line;
+  }
+  function paintInlineMark(el, agent) {
+    const provider = agent.provider || 'claude';
+    const logo = window.AGENT_ICONS?.[provider];
+    if (logo) {
+      if (el.dataset.provider !== provider) { el.dataset.provider = provider; el.innerHTML = logo; }
+    } else if (el.dataset.provider !== 'bot') {
+      el.dataset.provider = 'bot';
+      el.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BOTS[0]}</svg>`;
+    }
+  }
+  function inlineAgentHost() {
+    if (currentTurnEl?.isConnected) return currentTurnEl;
+    const turns = transcriptEl.querySelectorAll(':scope > .turn');
+    return turns.length ? turns[turns.length - 1] : transcriptEl;
+  }
+  function ensureInlineResizeObserver() {
+    if (inlineAgentResizeObserver || typeof ResizeObserver !== 'function') return inlineAgentResizeObserver;
+    inlineAgentResizeObserver = new ResizeObserver(() => scheduleInlineManifolds());
+    return inlineAgentResizeObserver;
+  }
+  function scheduleInlineManifolds() {
+    if (inlineManifoldFrame !== null) return;
+    inlineManifoldFrame = requestAnimationFrame(() => {
+      inlineManifoldFrame = null;
+      for (const group of inlineAgentGroups) {
+        if (group.el.isConnected && group.mode === 'group') syncInlineManifolds(group);
+      }
+    });
+  }
+  function clearInlineAgents() {
+    if (inlineManifoldFrame !== null) { cancelAnimationFrame(inlineManifoldFrame); inlineManifoldFrame = null; }
+    for (const group of inlineAgentGroups) {
+      inlineAgentResizeObserver?.unobserve(group.el);
+      group.el.remove();
+    }
+    inlineAgentGroups.length = 0;
+    inlineAgentById.clear();
+  }
+  function mountInlineAgent(agent) {
+    if (agent.isWorktreeLane) return null;
+    const existing = inlineAgentById.get(agent.id);
+    if (existing && existing.el.isConnected) return existing;
+    const host = inlineAgentHost();
+    const council = isCouncilAgent(agent);
+    const topic = inlineAgentTopic(agent, council);
+    const at = agent.launchedAt || agent.lastAt || Date.now();
+    const match = inlineAgentGroups.find((g) => {
+      if (!g.el.isConnected || g.host !== host) return false;
+      if (council && g.council) return g.topic === topic;
+      if (!council && !g.council) {
+        return Boolean(agent.external) === g.external && Math.abs(at - g.at) <= 30_000;
+      }
+      return false;
+    });
+    if (match) {
+      if (!match.agents.includes(agent)) match.agents.push(agent);
+      inlineAgentById.set(agent.id, match);
+      return match;
+    }
+    const el = document.createElement('div');
+    el.className = 'inline-agents';
+    el.dataset.inlineAgents = '1';
+    if (host === currentTurnEl && pendingEl.parentNode === host) {
+      host.insertBefore(el, pendingEl);
+    } else if (host !== currentTurnEl) {
+      const assistants = host.querySelectorAll(':scope > .msg-group-assistant');
+      const lastAssistant = assistants.length ? assistants[assistants.length - 1] : null;
+      if (lastAssistant) host.insertBefore(el, lastAssistant);
+      else host.appendChild(el);
+    } else {
+      host.appendChild(el);
+    }
+    const group = { el, host, at, council, topic, external: Boolean(agent.external), agents: [agent], mode: '', colsById: new Map(), refs: null };
+    inlineAgentGroups.push(group);
+    inlineAgentById.set(agent.id, group);
+    ensureInlineResizeObserver()?.observe(el);
+    if (!restoringHistory && host === currentTurnEl) scrollTranscriptToEnd();
+    return group;
+  }
+  function syncInlineManifolds(group) {
+    const refs = group.refs;
+    if (!refs?.grid || !refs?.forkSvg || !refs?.convergeSvg) return;
+    const width = group.el.clientWidth || 560;
+    const count = group.agents.length;
+    const colCount = width < 360 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
+    if (refs.grid.style.getPropertyValue('--ia-cols') !== String(colCount)) {
+      refs.grid.style.setProperty('--ia-cols', String(colCount));
+    }
+    const colEls = [...refs.grid.querySelectorAll(':scope > .ia-col')];
+    if (!colEls.length) return;
+    const topY = colEls[0].offsetTop;
+    const bottomY = colEls[colEls.length - 1].offsetTop;
+    const parentX = 7.75;
+    const h = 22;
+    const svgNS = 'http://www.w3.org/2000/svg';
+
+    // Bus-and-elbow dashed manifold (mirrors routine-card.js's crisp trunk + per-lane color elbows,
+    // differentiated visually by dashed reporting strokes + diamond anchor nodes).
+    const renderManifold = (svgEl, cols, reverse) => {
+      svgEl.setAttribute('viewBox', `0 0 ${Math.max(width, 40).toFixed(1)} ${h}`);
+      svgEl.replaceChildren();
+      if (!cols.length) return;
+      const targets = cols.map((colEl) => {
+        const agent = subagents.get(colEl.dataset.agentId);
+        return {
+          cx: colEl.offsetLeft + 6.75,
+          tone: agent ? inlineAgentTone(agent) : '',
+          provider: agent?.provider || '',
+        };
+      });
+      const addPath = (d, tone, provider) => {
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('class', `ia-manifold-path${tone ? ` ${tone}` : ''}`);
+        if (provider) path.dataset.agent = provider;
+        path.setAttribute('d', d);
+        svgEl.appendChild(path);
+      };
+      const maxCx = Math.max(...targets.map((t) => t.cx));
+      if (!reverse) {
+        const busY = 10;
+        if (maxCx > parentX + 2) {
+          const r0 = Math.min(7, (maxCx - parentX) / 2, busY - 1);
+          const trunkEnd = Math.max(parentX + r0, maxCx - r0);
+          addPath(
+            `M ${parentX.toFixed(2)} 0 L ${parentX.toFixed(2)} ${(busY - r0).toFixed(2)} Q ${parentX.toFixed(2)} ${busY.toFixed(2)} ${(parentX + r0).toFixed(2)} ${busY.toFixed(2)} L ${trunkEnd.toFixed(2)} ${busY.toFixed(2)}`,
+            '',
+            '',
+          );
+        }
+        for (const t of targets) {
+          const dx = t.cx - parentX;
+          const r = Math.min(7, Math.abs(dx) / 2, busY - 1, h - busY - 1);
+          const d = Math.abs(dx) < 1.5
+            ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${h}`
+            : `M ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${t.cx.toFixed(2)} ${(busY + r).toFixed(2)} L ${t.cx.toFixed(2)} ${h}`;
+          addPath(d, t.tone, t.provider);
+        }
+      } else {
+        const busY = 12;
+        if (maxCx > parentX + 2) {
+          const r0 = Math.min(7, (maxCx - parentX) / 2, h - busY - 1);
+          const busStart = Math.max(parentX + r0, maxCx - r0);
+          addPath(
+            `M ${busStart.toFixed(2)} ${busY.toFixed(2)} L ${(parentX + r0).toFixed(2)} ${busY.toFixed(2)} Q ${parentX.toFixed(2)} ${busY.toFixed(2)} ${parentX.toFixed(2)} ${(busY + r0).toFixed(2)} L ${parentX.toFixed(2)} ${h}`,
+            '',
+            '',
+          );
+        }
+        for (const t of targets) {
+          const dx = t.cx - parentX;
+          const r = Math.min(7, Math.abs(dx) / 2, busY - 1, h - busY - 1);
+          const d = Math.abs(dx) < 1.5
+            ? `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${h}`
+            : `M ${t.cx.toFixed(2)} 0 L ${t.cx.toFixed(2)} ${(busY - r).toFixed(2)} Q ${t.cx.toFixed(2)} ${busY.toFixed(2)} ${(t.cx - r).toFixed(2)} ${busY.toFixed(2)}`;
+          addPath(d, t.tone, t.provider);
+        }
+      }
+    };
+
+    const topRowCols = colEls.filter((c) => Math.abs(c.offsetTop - topY) <= 4);
+    renderManifold(refs.forkSvg, topRowCols, false);
+    const finishedCols = colEls.filter((c) => {
+      if (Math.abs(c.offsetTop - bottomY) > 4) return false;
+      const a = subagents.get(c.dataset.agentId);
+      return a && !agentWorking(a);
+    });
+    const showConverge = finishedCols.length > 0;
+    if (refs.convergeWrap.hidden !== !showConverge) refs.convergeWrap.hidden = !showConverge;
+    if (showConverge) renderManifold(refs.convergeSvg, finishedCols, true);
+  }
+  function renderInlineGroup(group) {
+    const agents = group.agents.filter((a) => subagents.has(a.id));
+    group.agents = agents;
+    if (!agents.length) { group.el.hidden = true; return; }
+    group.el.hidden = false;
+    const wantMode = (group.council || agents.length >= 2) ? 'group' : 'single';
+    if (wantMode === 'single') {
+      const agent = agents[0];
+      if (group.mode !== 'single') {
+        group.mode = 'single';
+        group.colsById.clear();
+        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-name"></span><span class="ia-single-sub"></span><span class="ia-status-pill"><span class="ia-dot" aria-hidden="true"></span><span class="ia-status-text"></span></span>${IA_OPEN_SVG}</button></div>`;
+        const btn = group.el.querySelector('.ia-single-btn');
+        btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
+        group.refs = {
+          diamond: group.el.querySelector('.ia-node-diamond'),
+          btn,
+          mark: btn.querySelector('.ia-mark'),
+          name: btn.querySelector('.ia-single-name'),
+          sub: btn.querySelector('.ia-single-sub'),
+          pill: btn.querySelector('.ia-status-pill'),
+          dot: btn.querySelector('.ia-dot'),
+          statusText: btn.querySelector('.ia-status-text'),
+        };
+      }
+      const { refs } = group;
+      const tone = inlineAgentTone(agent);
+      const name = agentName(agent);
+      const sub = agentModelLabel(agent) || (agent.subagentType && agent.subagentType !== name ? agent.subagentType : '');
+      const statusText = inlineAgentStatusText(agent);
+      refs.btn.dataset.agentId = agent.id;
+      refs.btn.dataset.agent = agent.provider || 'claude';
+      refs.btn.setAttribute('aria-label', `Open agent ${name} (${statusText})`);
+      refs.btn.title = `${name}${sub ? ` · ${sub}` : ''} — click to inspect agent`;
+      refs.diamond.className = `ia-node-diamond${tone ? ` ${tone}` : ''}`;
+      paintInlineMark(refs.mark, agent);
+      setAgentText(refs.name, name);
+      setAgentText(refs.sub, sub);
+      refs.sub.hidden = !sub;
+      refs.pill.className = `ia-status-pill${tone ? ` ${tone}` : ''}`;
+      refs.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
+      setAgentText(refs.statusText, statusText);
+      return;
+    }
+
+    // Multi-agent / Council dashed book-spline card
+    if (group.mode !== 'group') {
+      group.mode = 'group';
+      group.colsById.clear();
+      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span><span class="ia-kind-badge">Report back</span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-grid"></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
+      const openBtn = group.el.querySelector('.ia-head-open');
+      openBtn.addEventListener('click', () => {
+        const target = group.agents.find(agentWorking) || group.agents[0];
+        if (target) openAgentById(target.id);
+      });
+      group.refs = {
+        diamond: group.el.querySelector('.ia-node-diamond'),
+        headIcon: group.el.querySelector('.ia-head-icon'),
+        headTitle: group.el.querySelector('.ia-head-title'),
+        headStatus: group.el.querySelector('.ia-head-status'),
+        forkSvg: group.el.querySelector('.ia-manifold.is-fork svg'),
+        grid: group.el.querySelector('.ia-grid'),
+        convergeWrap: group.el.querySelector('.ia-manifold.is-converge'),
+        convergeSvg: group.el.querySelector('.ia-manifold.is-converge svg'),
+      };
+    }
+    const { refs } = group;
+    const workingCount = agents.filter(agentWorking).length;
+    const failedCount = agents.filter((a) => a.status === 'failed').length;
+    const doneCount = agents.length - workingCount;
+    const aggTone = workingCount ? (agents.some((a) => agentState(a).cls === 'is-quiet') ? 'is-warn' : 'is-run') : failedCount ? 'is-err' : 'is-ok';
+    refs.diamond.className = `ia-node-diamond${aggTone ? ` ${aggTone}` : ''}`;
+    const iconKind = group.council ? 'council' : 'group';
+    if (refs.headIcon.dataset.kind !== iconKind) {
+      refs.headIcon.dataset.kind = iconKind;
+      refs.headIcon.innerHTML = group.council ? IA_COUNCIL_SVG : IA_GROUP_SVG;
+    }
+    const title = group.council
+      ? `Council · ${agents.length} ${agents.length === 1 ? 'reviewer' : 'reviewers'}`
+      : `Parallel agents · ${agents.length}`;
+    setAgentText(refs.headTitle, title);
+    const statusSummary = workingCount && doneCount
+      ? `${workingCount} running · ${doneCount} reported`
+      : workingCount
+        ? `${workingCount} running`
+        : failedCount
+          ? `${doneCount - failedCount} reported · ${failedCount} failed`
+          : `All ${agents.length} reported`;
+    setAgentText(refs.headStatus, statusSummary);
+    refs.headStatus.className = `ia-head-status${aggTone ? ` ${aggTone}` : ''}`;
+
+    const activeIds = new Set(agents.map((a) => a.id));
+    for (const [id, col] of group.colsById) {
+      if (!activeIds.has(id)) { col.el.remove(); group.colsById.delete(id); }
+    }
+    for (const agent of agents) {
+      let col = group.colsById.get(agent.id);
+      if (!col) {
+        const colEl = document.createElement('div');
+        colEl.className = 'ia-col';
+        colEl.dataset.agentId = agent.id;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-col-top"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-name"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"></span><span class="ia-col-meta"><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-meta-text"></span></span><span class="ia-col-excerpt"></span></button>`;
+        const btn = colEl.querySelector('.ia-col-btn');
+        btn.addEventListener('click', () => openAgentById(agent.id));
+        refs.grid.appendChild(colEl);
+        col = {
+          el: colEl,
+          spine: colEl.querySelector('.ia-col-spine'),
+          btn,
+          mark: colEl.querySelector('.ia-mark'),
+          name: colEl.querySelector('.ia-col-name'),
+          model: colEl.querySelector('.ia-col-model'),
+          meta: colEl.querySelector('.ia-col-meta'),
+          dot: colEl.querySelector('.ia-dot'),
+          metaText: colEl.querySelector('.ia-col-meta-text'),
+          excerpt: colEl.querySelector('.ia-col-excerpt'),
+        };
+        group.colsById.set(agent.id, col);
+      }
+      const tone = inlineAgentTone(agent);
+      const seatName = inlineAgentSeatName(agent, group.council);
+      const modelLabel = agentModelLabel(agent);
+      const statusText = inlineAgentStatusText(agent);
+      const excerpt = inlineAgentExcerpt(agent);
+      col.el.dataset.agent = agent.provider || 'claude';
+      col.spine.className = `ia-col-spine${tone ? ` ${tone}` : ''}`;
+      col.btn.setAttribute('aria-label', `Open ${seatName}${modelLabel ? ` (${modelLabel})` : ''} · ${statusText}`);
+      col.btn.title = `${agentName(agent)}${modelLabel ? ` · ${modelLabel}` : ''} — click to inspect`;
+      paintInlineMark(col.mark, agent);
+      setAgentText(col.name, seatName);
+      setAgentText(col.model, modelLabel);
+      col.model.hidden = !modelLabel;
+      col.meta.className = `ia-col-meta${tone ? ` ${tone}` : ''}`;
+      col.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
+      setAgentText(col.metaText, statusText);
+      setAgentText(col.excerpt, excerpt);
+      col.excerpt.hidden = !excerpt;
+    }
+    syncInlineManifolds(group);
+    scheduleInlineManifolds();
+  }
+  function syncInlineAgentCards() {
+    const nonWorktree = [...subagents.values()]
+      .filter((a) => !a.isWorktreeLane)
+      .sort((a, b) => (a.launchedAt || 0) - (b.launchedAt || 0));
+    for (const agent of nonWorktree) mountInlineAgent(agent);
+    for (const group of inlineAgentGroups) {
+      if (group.el.isConnected) renderInlineGroup(group);
+    }
+  }
+
   function refreshAgents() {
     const all = [...subagents.values()];
     const working = all.filter(agentWorking);
     const hasWorktrees = all.some((agent) => agent.isWorktreeLane);
-    agentsBtn.hidden = !all.length;
+    const hasAgents = all.length > 0;
+    agentsBtn.hidden = !hasAgents && !enabledSidebarControls.has('agents');
+    agentsBtn.classList.toggle('has-agents', hasAgents);
     agentsBtn.classList.toggle('is-idle', !working.length);
     agentsBtn.classList.toggle('is-quiet', working.some((agent) => agentState(agent).cls === 'is-quiet'));
     agentsBtn.classList.toggle('has-worktrees', hasWorktrees);
-    setAgentText(agentsBtn.querySelector('.agents-chip-count'), String(working.length || all.length));
-    const label = working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
+    const badge = agentsBtn.querySelector('.agents-chip-count');
+    if (badge) {
+      badge.hidden = !hasAgents;
+      setAgentText(badge, String(working.length || all.length));
+    }
+    const label = !hasAgents ? 'Agents' : working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
     if (agentsBtn.getAttribute('aria-label') !== label) {
-      agentsBtn.title = `${label}: click to watch`;
+      agentsBtn.title = hasAgents ? `${label}: click to watch` : 'Agents';
       agentsBtn.setAttribute('aria-label', label);
     }
+    const tip = agentsBtn.querySelector('.round-btn-tip');
+    if (tip) setAgentText(tip, hasAgents ? `${working.length ? `${working.length} running` : `${all.length} agents`}` : 'Agents');
+    contextualRail?.update();
+    syncInlineAgentCards();
     const done = all.length - working.length;
     setAgentText(agentsModal.count, !all.length ? '' : working.length && done ? `${working.length} running · ${done} done` : working.length ? `${working.length} running` : `${done} done`);
-    // Refresh relative times while the sheet is visible.
-    const tick = !document.hidden && !agentsModal.el.hidden;
+    // Refresh relative times while the sheet or an active inline agent is visible.
+    const tick = !document.hidden && (!agentsModal.el.hidden || working.length > 0);
     if (tick && !agentsTicker) agentsTicker = setInterval(refreshAgents, 1000);
     if (!tick && agentsTicker) { clearInterval(agentsTicker); agentsTicker = null; }
-    if (tick && agentTabsFrame === null) {
+    if (!document.hidden && !agentsModal.el.hidden && agentTabsFrame === null) {
       agentTabsFrame = requestAnimationFrame(() => {
         agentTabsFrame = null;
         if (!agentsModal.el.hidden && !document.hidden) renderAgentTabs();

@@ -303,6 +303,7 @@ const SIDEBAR_CONTROLS = [
   { id: 'history', target: '#historyBtn', label: 'Manage chats', description: 'Browse chat history across projects.' },
   { id: 'search', target: '#findBtn', label: 'Find in chat', description: 'Search the current conversation.' },
   { id: 'tree', target: '#treeBtn', label: 'Versions and branch tree', description: 'Inspect branches and chat history.' },
+  { id: 'agents', target: '#agentsBtn', label: 'Agents', description: 'Inspect spawned subagents, councils, and worktree lanes.' },
   { id: 'popout', target: '#popOutBtn', label: 'Pop out chat', description: 'Open a new chat in an editor tab.' },
   { id: 'scheduled', target: '#queueBtn', label: 'Scheduled prompts', description: 'Show the queue shortcut when prompts are scheduled.' },
   { id: 'loops', target: '#loopsBtn', label: 'Loops', description: 'Open and manage recurring investigations.' },
@@ -7024,7 +7025,7 @@ ${rail ? `<link rel="stylesheet" href="${railStyleUri}">` : ''}
 <title>Clanker Controller</title>
 </head>
 <body inert${rail ? ' class="has-rail"' : ''}>
-${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-actions"><div hidden>${CHAT_BUTTONS.queue}${CHAT_BUTTONS.loops}</div>${CHAT_BUTTONS.find}${CHAT_BUTTONS.tree}${CHAT_BUTTONS.feedback}${CHAT_BUTTONS.history}${CHAT_BUTTONS.newChat}</div></div>`}
+${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-actions"><div hidden>${CHAT_BUTTONS.queue}${CHAT_BUTTONS.loops}</div>${CHAT_BUTTONS.find}${CHAT_BUTTONS.agents}${CHAT_BUTTONS.tree}${CHAT_BUTTONS.feedback}${CHAT_BUTTONS.history}${CHAT_BUTTONS.newChat}</div></div>`}
 
   <div class="transcript" id="transcript" tabindex="0" aria-label="Chat transcript" aria-live="polite">
     <div class="empty-state"></div><!-- drawn by main.js (emptyState), the same for a fresh chat and a loaded empty one -->
@@ -7042,10 +7043,6 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
         <button class="model-picker" id="modelPill" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu">
           <span class="model-picker-icon" aria-hidden="true"></span><span class="model-picker-label"></span>
           <svg class="model-picker-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 10 8 6.5l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button class="agents-chip" id="agentsBtn" type="button" hidden aria-haspopup="dialog">
-          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="5" width="10" height="8" rx="2.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 5V2.75" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="2.25" r="0.9" fill="currentColor"/><circle cx="6.1" cy="8.75" r="1" fill="currentColor"/><circle cx="9.9" cy="8.75" r="1" fill="currentColor"/><path d="M1.75 8.25v2M14.25 8.25v2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-          <span class="agents-chip-count">0</span>
         </button>
         <button class="perm-chip" id="permBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="permMenu" data-mode="fullAccess"></button>
         <button class="plan-chip" id="planBtn" type="button" aria-pressed="false" title="Plan Mode (Alt+Shift+P): read-only planning before edits">
@@ -9794,6 +9791,11 @@ const CHAT_BUTTONS = {
         <span class="tree-badge" id="treeBadge" hidden></span>
         <span class="round-btn-tip" aria-hidden="true">Tree</span>
       </button>`,
+  agents: `<button class="round-btn round-btn-agents" id="agentsBtn" type="button" hidden aria-label="Agents" aria-haspopup="dialog" aria-controls="agentsModal" aria-expanded="false">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="5" width="10" height="8" rx="2.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 5V2.75" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="2.25" r="0.9" fill="currentColor"/><circle cx="6.1" cy="8.75" r="1" fill="currentColor"/><circle cx="9.9" cy="8.75" r="1" fill="currentColor"/><path d="M1.75 8.25v2M14.25 8.25v2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <span class="agents-badge agents-chip-count" id="agentsBadge" hidden>0</span>
+        <span class="round-btn-tip" aria-hidden="true">Agents</span>
+      </button>`,
   // The bubble of sources/pencil-chat-svgrepo-com.svg with a plus where its pen was (top right); the Activity Bar icon is the Clanker Controller logo, media/clanker.svg.
   newChat: `<button class="round-btn" id="newChatBtn" type="button" aria-label="New chat">
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11,1.48H5.32A3.82,3.82,0,0,0,1.5,5.3v9.54a3.82,3.82,0,0,0,3.82,3.82H9.14L12,21.52l2.86-2.86h3.82a3.82,3.82,0,0,0,3.82-3.82V13"/><path d="M18.2 2.2v7.2M14.6 5.8h7.2" stroke-width="2.2"/></g></svg>
@@ -9813,6 +9815,7 @@ function railMarkup(buttons) {
       </button>
       ${buttons.history}
       ${buttons.tree}
+      ${buttons.agents}
       ${buttons.find}
       ${buttons.queue}
       ${buttons.loops}

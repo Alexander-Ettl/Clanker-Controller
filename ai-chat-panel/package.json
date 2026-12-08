@@ -343,7 +343,7 @@
                 "aiChatPanel.sidebarControls": {
                     "type": "array",
                     "scope": "application",
-                    "items": { "type": "string", "enum": ["new", "popout", "history", "tree", "search", "scheduled", "loops", "refresh", "updates", "settings", "detail", "usage", "feedback"] },
+                    "items": { "type": "string", "enum": ["new", "popout", "history", "tree", "agents", "search", "scheduled", "loops", "refresh", "updates", "settings", "detail", "usage", "feedback"] },
                     "uniqueItems": true,
                     "default": ["new", "history", "search", "settings", "detail", "usage"],
                     "markdownDescription": "Pinned controls in sidebar order. Other actions are in More and status shortcuts appear when needed. Customize in Settings > Sidebar or from the rail."

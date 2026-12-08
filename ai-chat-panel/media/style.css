@@ -524,6 +524,62 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-logo path[fi
 }
 .tree-badge[hidden] { display: none; }
 
+/* ---------- Top-right / rail Agents button (mirrors .round-btn-tree) ---------- */
+
+.round-btn-agents {
+  position: relative;
+}
+.round-btn-agents[hidden] { display: none; }
+.round-btn-agents.has-agents {
+  color: var(--text-primary);
+}
+.round-btn-agents:not(.is-idle, .is-quiet) svg {
+  animation: agents-bob 1.6s var(--eo-ease) 2;
+}
+.round-btn-agents.is-quiet { color: var(--fg-orange); }
+.round-btn-agents.has-worktrees { color: var(--fg-mint); }
+body.vscode-light .round-btn-agents.has-worktrees { color: #0f766e; }
+.agents-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 9.5px/1 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--on-accent, #fff);
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.28), inset 0 0.5px 0 rgb(255 255 255 / 0.35);
+  pointer-events: none;
+  z-index: 2;
+}
+.agents-badge[hidden] { display: none; }
+.round-btn-agents.is-idle .agents-badge {
+  background: rgb(var(--ink) / 0.22);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+}
+body.vscode-light .round-btn-agents.is-idle .agents-badge {
+  background: rgb(var(--ink) / 0.16);
+}
+.round-btn-agents.is-quiet .agents-badge {
+  background: var(--fg-orange);
+  color: #161108;
+}
+.round-btn-agents.has-worktrees:not(.is-idle) .agents-badge {
+  background: var(--fg-mint);
+  color: #06211d;
+}
+body.vscode-light .round-btn-agents.has-worktrees:not(.is-idle) .agents-badge {
+  background: #0f766e;
+  color: #fff;
+}
+
 /* ---------- Composer model picker ---------- */
 
 .model-picker {
@@ -560,34 +616,449 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-logo path[fi
   background: rgb(var(--ink) / 0.12);
 }
 
-/* ---------- Agents chip: Claude's working subagents, left of the model picker ---------- */
+@keyframes agents-bob { 50% { transform: translateY(-1.5px); } }
 
-.agents-chip {
+/* ---------- Inline Spawned Agents & Council Book-Spline (distinct from Worktree Routines) ---------- */
+
+.inline-agents {
+  --ia-spine-rest: rgb(var(--ink) / 0.22);
+  --ia-spine-muted: rgb(var(--ink) / 0.13);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 4px;
+  padding: 0;
+  min-width: 0;
+  container-type: inline-size;
+  color: var(--text-primary);
+  font-family: var(--font-text);
+}
+
+.turn > .inline-agents {
+  margin-left: -22px;
+}
+
+/* Single spawned reporting agent: diamond anchor on .turn's 7.75px spine + dashed horizontal tap into button */
+.ia-single {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 2px 0 2px 22px;
+  min-width: 0;
+}
+
+.ia-node-diamond {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 7.5px;
+  height: 7.5px;
+  margin-top: -3.75px;
+  transform: rotate(45deg);
+  border-radius: 1.5px;
+  background: var(--chat-bg);
+  box-shadow: 0 0 0 2px var(--chat-bg), inset 0 0 0 1.5px var(--text-tertiary);
+  z-index: 1;
+  pointer-events: none;
+}
+.ia-node-diamond.is-run {
+  box-shadow: 0 0 0 2px var(--chat-bg), inset 0 0 0 1.6px var(--accent), 0 0 7px color-mix(in srgb, var(--accent) 42%, transparent);
+  animation: ia-diamond-breathe 1.8s ease-in-out infinite;
+}
+.ia-node-diamond.is-ok {
+  background: var(--fg-green);
+  box-shadow: 0 0 0 2px var(--chat-bg);
+}
+.ia-node-diamond.is-warn {
+  background: var(--warning);
+  box-shadow: 0 0 0 2px var(--chat-bg);
+}
+.ia-node-diamond.is-err {
+  background: var(--destructive);
+  box-shadow: 0 0 0 2px var(--chat-bg);
+}
+
+.ia-single::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 11px;
+  border-top: 1.5px dashed var(--ia-spine-rest);
+  pointer-events: none;
+}
+
+.ia-single-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 10px 5px 8px;
+  border-radius: 9px;
+  border: 1px dashed rgb(var(--ink) / 0.16);
+  background: rgb(var(--ink) / 0.032);
+  color: var(--text-primary);
+  font: 500 12px/1.3 var(--font-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease), transform 0.14s var(--eo-ease);
+}
+body.vscode-light .ia-single-btn {
+  background: rgb(var(--ink) / 0.025);
+  border-color: rgb(var(--ink) / 0.18);
+}
+.ia-single-btn:hover {
+  background: rgb(var(--ink) / 0.07);
+  border-color: color-mix(in srgb, var(--lane-color, var(--accent)) 45%, rgb(var(--ink) / 0.2));
+}
+.ia-single-btn:active { transform: scale(0.99); }
+.ia-single-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+.ia-single-btn[data-agent='claude'] { --lane-color: var(--claude-color); }
+.ia-single-btn[data-agent='codex'] { --lane-color: var(--codex-color); }
+.ia-single-btn[data-agent='gemini'] { --lane-color: var(--gemini-color); }
+
+.ia-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--lane-color, var(--text-secondary));
+}
+.ia-mark svg { width: 14px; height: 14px; display: block; }
+
+.ia-single-name {
+  flex: 1 1 auto;
+  font-weight: 580;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 72px;
+}
+
+.ia-single-sub {
+  flex: 0 6 auto;
+  font: 450 11px/1.25 var(--font-text);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+  min-width: 0;
+}
+
+@container (max-width: 340px) {
+  .ia-single-sub { display: none; }
+}
+
+.ia-status-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  font: 500 11px/1.25 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ia-status-pill.is-run { color: var(--accent); }
+.ia-status-pill.is-ok { color: var(--fg-green); }
+.ia-status-pill.is-warn { color: var(--fg-orange); }
+.ia-status-pill.is-err { color: var(--fg-red-strong); }
+
+.ia-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.ia-dot.is-run { animation: ia-dot-pulse 1.5s ease-in-out infinite; }
+
+.ia-open-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-tertiary);
+  opacity: 0.65;
+  transition: transform 0.14s var(--eo-ease), opacity 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+}
+.ia-single-btn:hover .ia-open-icon,
+.ia-col-btn:hover .ia-open-icon {
+  opacity: 1;
+  color: var(--text-primary);
+  transform: translate(1px, -1px);
+}
+
+/* Council / Parallel reporting agents: dashed book-spline fork & converge-back */
+.ia-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ia-head {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0 4px 22px;
+  min-width: 0;
+}
+.ia-head .ia-node-diamond { top: 12px; margin-top: 0; transform: rotate(45deg); }
+
+.ia-head-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ia-head-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  flex: none;
+}
+.ia-head-icon svg { width: 13.5px; height: 13.5px; display: block; }
+.ia-head-title {
+  font: 600 12.5px/1.3 var(--font-text);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.ia-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px dashed rgb(var(--ink) / 0.18);
+  font: 520 10.5px/1.35 var(--font-text);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ia-head-status {
+  font: 480 11.5px/1.25 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.ia-head-status.is-run { color: var(--accent); }
+.ia-head-status.is-ok { color: var(--fg-green); }
+.ia-head-status.is-err { color: var(--fg-red-strong); }
+
+.ia-head-open {
+  appearance: none;
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: 500 11px/1.2 var(--font-text);
+  padding: 3px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+}
+.ia-head-open:hover { background: rgb(var(--ink) / 0.08); color: var(--text-primary); }
+.ia-head-open:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+
+.ia-manifold {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  overflow: visible;
+  pointer-events: none;
   flex-shrink: 0;
-  height: 30px;
+}
+.ia-manifold svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ia-manifold-path {
+  fill: none;
+  stroke: var(--ia-spine-rest);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 3.5 3;
+  transition: stroke 0.22s var(--eo-ease), opacity 0.22s var(--eo-ease);
+}
+.ia-manifold-path[data-agent='claude'] { --lane-color: var(--claude-color); }
+.ia-manifold-path[data-agent='codex'] { --lane-color: var(--codex-color); }
+.ia-manifold-path[data-agent='gemini'] { --lane-color: var(--gemini-color); }
+.ia-manifold-path.is-run {
+  stroke: color-mix(in srgb, var(--lane-color, var(--accent)) 72%, var(--ia-spine-rest));
+}
+.ia-manifold-path.is-ok {
+  stroke: color-mix(in srgb, var(--lane-color, var(--fg-green)) 45%, var(--ia-spine-rest));
+}
+.ia-manifold-path.is-warn {
+  stroke: color-mix(in srgb, var(--warning) 68%, var(--ia-spine-rest));
+}
+.ia-manifold-path.is-err {
+  stroke: color-mix(in srgb, var(--destructive) 72%, var(--ia-spine-rest));
+}
+
+.ia-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--ia-cols, 3), minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: 8px;
+  padding-left: 22px; /* keeps .turn's 7.75px parent spine cleanly intact on the left */
+  min-width: 0;
+}
+
+.ia-col {
+  --lane-color: var(--accent);
+  position: relative;
+  display: flex;
+  min-width: 0;
+  padding: 0 0 4px 14px;
+}
+.ia-col[data-agent='claude'] { --lane-color: var(--claude-color); }
+.ia-col[data-agent='codex'] { --lane-color: var(--codex-color); }
+.ia-col[data-agent='gemini'] { --lane-color: var(--gemini-color); }
+
+/* Dashed vertical reporting spline (center at x = 6.75px inside .ia-col) */
+.ia-col-spine {
+  position: absolute;
+  left: 6px;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    180deg,
+    var(--ia-spine-rest) 0 4px,
+    transparent 4px 7px
+  );
+}
+.ia-col-spine.is-run {
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--lane-color) 76%, var(--ia-spine-rest)) 0 4px,
+    transparent 4px 7px
+  );
+}
+.ia-col-spine.is-ok {
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--lane-color) 42%, var(--ia-spine-rest)) 0 4px,
+    transparent 4px 7px
+  );
+}
+.ia-col-spine.is-err {
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--destructive) 74%, var(--ia-spine-rest)) 0 4px,
+    transparent 4px 7px
+  );
+}
+
+.ia-col-btn {
+  appearance: none;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 8px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgb(var(--ink) / 0.025);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease);
+}
+body.vscode-light .ia-col-btn {
+  background: rgb(var(--ink) / 0.022);
+}
+.ia-col-btn:hover {
+  background: rgb(var(--ink) / 0.068);
+  border-color: color-mix(in srgb, var(--lane-color) 34%, transparent);
+}
+.ia-col-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+
+.ia-col-top {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 10px 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font: 600 12px var(--font-text);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease), transform 0.2s var(--eo-ease);
+  min-width: 0;
 }
-.agents-chip[hidden] { display: none; }
-.agents-chip svg { width: 15px; height: 15px; }
-.agents-chip:not(.is-idle, .is-quiet) svg { animation: agents-bob 1.6s var(--eo-ease) 2; }
-.agents-chip:hover { background: rgb(var(--ink) / 0.12); color: var(--text-primary); }
-.agents-chip:active { transform: scale(0.96); }
-.agents-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
-.agents-chip.is-quiet { color: var(--fg-orange); }
-.agents-chip.has-worktrees { color: var(--fg-mint); }
-body.vscode-light .agents-chip.has-worktrees { color: #0f766e; }
-@keyframes agents-bob { 50% { transform: translateY(-1.5px); } }
+.ia-col-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 580 11.5px/1.25 var(--font-text);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ia-col-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 480 10.5px/1.25 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.ia-col-meta.is-run { color: var(--accent); }
+.ia-col-meta.is-ok { color: var(--fg-green); }
+.ia-col-meta.is-warn { color: var(--fg-orange); }
+.ia-col-meta.is-err { color: var(--fg-red-strong); }
+.ia-col-meta-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ia-col-model {
+  font: 450 10.5px/1.2 var(--font-text);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ia-col-excerpt {
+  font: 430 11px/1.35 var(--font-text);
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* Detail levels 1-2 keep inline agent blocks extra compact */
+body.detail-1 .ia-col-excerpt,
+body.detail-2 .ia-col-excerpt,
+body.detail-1 .ia-col-model,
+body.detail-1 .ia-single-sub { display: none; }
+
+@keyframes ia-diamond-breathe {
+  0%, 100% { transform: rotate(45deg) scale(0.9); opacity: 0.78; }
+  50% { transform: rotate(45deg) scale(1.08); opacity: 1; }
+}
+@keyframes ia-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.8); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ia-node-diamond.is-run, .ia-dot.is-run { animation: none !important; }
+}
+body.effects-low .ia-node-diamond.is-run,
+body.effects-low .ia-dot.is-run,
+body.lg-lightweight .ia-node-diamond.is-run,
+body.lg-lightweight .ia-dot.is-run { animation: none !important; }
 
 /* ---------- Permission chip: what the model may do on this PC (Ask, Auto, Full Access) ---------- */
 
@@ -960,7 +1431,7 @@ body.vscode-light .agents-task-group .agents-task {
   #agentsModal .agents-detail-head { padding-top: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .agents-chip svg, .agents-bot svg { animation: none !important; }
+  .round-btn-agents svg, .agents-bot svg { animation: none !important; }
   #agentsModal .fs-modal-head, .agents-tab, .agents-tabs::before { transition: none; }
   .agents-pane.is-tab-entering { animation: none; }
 }
@@ -1013,11 +1484,8 @@ body.vscode-light .agents-task-group .agents-task {
   transform: rotate(180deg);
 }
 
-/* Narrow composers drop the family word first; the label itself goes in the bar's fit steps (see "The bar never outgrows
-   the composer" below). */
-@container composer (max-width: 560px) {
-  .model-picker-family { display: none; }
-}
+/* The redundant family word drops in the bar's fit steps (.composer.fit-model), right after permission text
+   so wider bars keep the full model name visible until space actually runs tight. */
 
 /* The menu grows out of the composer's top edge above the picker and rests on
    it, joined by two concave fillets. Menu and fillets share the goo filter and
@@ -4310,7 +4778,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .kind-tile { backgro
 .composer.fit-tight .schedule-toggle.has-time { width: 32px; }
 .composer.fit-tight .model-picker { height: 32px; max-width: 150px; padding: 0 7px; }
 .composer.fit-tight .model-picker-chevron { display: none; }
-.composer.fit-tight .agents-chip { height: 28px; gap: 3px; padding: 0 6px; }
 .composer.fit-tight .perm-chip { height: 28px; padding: 0 6px; }
 
 /* The one bordered circle in the composer: send carries the hierarchy, in the same grey as the rest. */
