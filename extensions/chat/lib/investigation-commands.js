@@ -10,6 +10,7 @@ const { parseAntigravityQuota } = require('./quota-sources');
 const { locate } = require('./binary-locator');
 const { ROLES, ROLE_NAMES, ROLE_HINTS, resolveRole, describeAuto, choicesFor } = require('./loop-roles');
 const { git, run } = require('./loop-exec');
+const { visorDir } = require('./paths');
 
 const usable = (quota, reserve) => Boolean(quota) && [quota, quota.secondary].filter(Boolean).every(window => Number.isFinite(window.remaining) && window.remaining >= reserve);
 const RETRY_MS = 3000, RETRY_FOR_MS = 3 * 60000;
@@ -29,11 +30,8 @@ function pickFixer({ area }, { reservePercent = 50 } = {}, { visualAgent = 'clau
 }
 
 /** The sibling Visor checkout, when there is one: its content scan names the pages of a Visor-wired Astro site. */
-// A linked install runs from a symlinked path, so the sibling folders are found from the real one.
-function realHere() { try { return fs.realpathSync(__dirname); } catch { return __dirname; } }
 function findVisor() {
-  for (const dir of [process.env.VISOR_DIR, path.resolve(realHere(), '..', '..', '..', '..', 'Visor'), path.resolve(realHere(), '..', '..', '..', 'Visor')].filter(Boolean)) if (fs.existsSync(path.join(dir, 'scripts', 'scan.mjs'))) return dir;
-  return null;
+  return visorDir({ env: process.env, fromDir: __dirname });
 }
 
 /**

@@ -14,6 +14,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [Projects and storage](../extensions/chat/PROJECTS.md) | Project selection, chat ownership and repository boundaries |
 | [Chat storage and recovery](chat-recovery.md) | Backup location, automatic restore, and protection against Full Access tools |
 | [Rust core](../core/README.md) | `clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd` daemon |
+| [V1 GPUI & 3D architecture](architecture-v1-gpui.md) | Decided standalone GPUI desktop + `clankerd` + hybrid 3D `PreviewSurface` + sharing roadmap |
 | [Voice router](../packages/voice-router/README.md) | CLI/daemon setup, capture, routing and batch commands |
 | [Usage status extension](../extensions/usage/README.md) | Statusbar setup and usage checks |
 | [UI tester](ui-tester.md) | Browser fixtures, reports and visual verification |

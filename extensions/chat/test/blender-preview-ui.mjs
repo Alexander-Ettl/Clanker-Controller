@@ -41,8 +41,8 @@ if (!hasBlender) {
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const media = path.join(root, 'media');
-const kitDir = path.join(root, 'skills', 'blender', 'scripts');
-const outDir = path.resolve(root, '..', 'out', 'ui-review', 'blender-preview');
+const kitDir = path.join(root, 'lib');
+const outDir = path.resolve(root, '..', '..', 'out', 'ui-review', 'blender-preview');
 fs.mkdirSync(outDir, { recursive: true });
 
 // 1. Build a real .blend industrial dial controller scene with blender_kit.py

@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
-const { buildShare, forkMessages } = require('../lib/chat-share');
+const { buildShare, forkMessages, shareHtml } = require('../lib/chat-share');
 const out = path.resolve('out/ui-review/chat-share');
 await fs.mkdir(out, { recursive: true });
 const chat = { id: 'release-notes', title: 'Release notes', messages: [
@@ -54,11 +54,30 @@ try {
     assert.doesNotMatch(await share.innerText(), /example password|\[secret\] password/);
     assert.equal(await share.evaluate(node => [...node.querySelectorAll('.share-scroll, .qc-footer-actions')].some(item => item.scrollWidth > item.clientWidth + 1)), false);
     await share.locator('.fs-modal-sheet').screenshot({ path: path.join(out, `review-${theme}.png`), animations: 'disabled' });
+    await share.getByRole('button', { name: 'Save HTML…' }).click();
+    const saveHtmlReq = await request('saveHtml');
+    assert.equal(saveHtmlReq.token, 'reviewed');
+    await send({ type: 'chatShare', state: 'cancelled', requestId: saveHtmlReq.requestId });
     await share.getByRole('button', { name: 'Copy Markdown' }).press('Enter');
     const copy = await request('copy');
     assert.equal(copy.token, 'reviewed');
     await send({ type: 'chatShare', state: 'copied', requestId: copy.requestId });
     await share.waitFor({ state: 'hidden' });
+
+    if (theme === 'dark') {
+      const htmlPage = await browser.newPage({ viewport: { width: 880, height: 680 } });
+      const htmlErrors = [];
+      htmlPage.on('pageerror', e => htmlErrors.push(e.message));
+      await htmlPage.setContent(shareHtml(bundle), { waitUntil: 'load' });
+      assert.equal(await htmlPage.evaluate(() => window.pwned || 0), 0);
+      await htmlPage.locator('#themeBtn').click();
+      assert.equal(await htmlPage.evaluate(() => document.documentElement.classList.contains('paper')), true);
+      await htmlPage.locator('#themeBtn').click();
+      assert.equal(await htmlPage.evaluate(() => document.documentElement.classList.contains('paper')), false);
+      await htmlPage.screenshot({ path: path.join(out, 'exported-html-dark.png'), animations: 'disabled' });
+      assert.deepEqual(htmlErrors, []);
+      await htmlPage.close();
+    }
 
     const received = { title: 'Release notes', turns: [[{ role: 'user', text: 'Check the notes' }, {
       role: 'assistant', text: '![Poster](https://example.com/image.png)\n\n<script>Never run this</script>',

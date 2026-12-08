@@ -37,6 +37,7 @@ const {
   connectWithFallback,
 } = require('./clankerd-client.js');
 const { AcpClient } = require('./acp-bridge.js');
+const { coreTargetDirs } = require('./paths.js');
 
 const PROTOCOL_VERSION = 1;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -180,21 +181,9 @@ function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {
     || Boolean(process.env.CARGO_TARGET_DIR);
 
   if (devAllowed) {
-    if (process.env.CARGO_TARGET_DIR) {
-      candidates.push(path.join(process.env.CARGO_TARGET_DIR, 'release', binName));
-      candidates.push(path.join(process.env.CARGO_TARGET_DIR, 'debug', binName));
+    for (const dir of coreTargetDirs({ env: process.env, fromDir: __dirname })) {
+      candidates.push(path.join(dir, binName));
     }
-    let realDir = __dirname;
-    try { realDir = fs.realpathSync(__dirname); } catch { /* keep unresolved */ }
-    const repoRoot = path.resolve(realDir, '..', '..', '..');
-    const repoName = path.basename(repoRoot);
-    const externalBase = process.platform === 'win32'
-      ? path.join('C:\\Dev', 'tools', 'cargo-target', repoName)
-      : path.join(os.homedir(), 'dev', 'tools', 'cargo-target', repoName);
-    candidates.push(path.join(externalBase, 'release', binName));
-    candidates.push(path.join(externalBase, 'debug', binName));
-    candidates.push(path.join(repoRoot, 'core', 'target', 'release', binName));
-    candidates.push(path.join(repoRoot, 'core', 'target', 'debug', binName));
   }
 
   for (const candidate of candidates) {

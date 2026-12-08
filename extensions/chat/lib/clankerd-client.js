@@ -1,7 +1,7 @@
 'use strict';
 
 // Authenticated Unix domain socket / Windows named-pipe NDJSON client for `clankerd`.
-// Speaks the frozen Clanker Core v1 envelope (`rust/protocol/schema/envelope.schema.json`)
+// Speaks the frozen Clanker Core v1 envelope (`core/protocol/schema/envelope.schema.json`)
 // after an initial bearer-token auth handshake, with clean fallback to the v0.4 stdio
 // `clanker-core` sidecar transport.
 
@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { resolveShim } = require('./binary-locator.js');
+const { coreTargetDirs } = require('./paths.js');
 
 const PROTOCOL_VERSION = 1;
 const AUTH_METHOD = 'clankerd/authenticate';
@@ -957,21 +958,9 @@ function resolveDaemonBinary({ daemonBinaryPath = null, allowDevTarget = false, 
     || Boolean(env.CARGO_TARGET_DIR);
 
   if (devAllowed) {
-    if (env.CARGO_TARGET_DIR) {
-      candidates.push(path.join(env.CARGO_TARGET_DIR, 'release', binName));
-      candidates.push(path.join(env.CARGO_TARGET_DIR, 'debug', binName));
+    for (const dir of coreTargetDirs({ env, fromDir: __dirname })) {
+      candidates.push(path.join(dir, binName));
     }
-    let realDir = __dirname;
-    try { realDir = fs.realpathSync(__dirname); } catch { /* keep unresolved */ }
-    const repoRoot = path.resolve(realDir, '..', '..', '..');
-    const repoName = path.basename(repoRoot);
-    const externalBase = process.platform === 'win32'
-      ? path.join('C:\\Dev', 'tools', 'cargo-target', repoName)
-      : path.join(os.homedir(), 'dev', 'tools', 'cargo-target', repoName);
-    candidates.push(path.join(externalBase, 'release', binName));
-    candidates.push(path.join(externalBase, 'debug', binName));
-    candidates.push(path.join(repoRoot, 'core', 'target', 'release', binName));
-    candidates.push(path.join(repoRoot, 'core', 'target', 'debug', binName));
   }
 
   for (const candidate of candidates) {

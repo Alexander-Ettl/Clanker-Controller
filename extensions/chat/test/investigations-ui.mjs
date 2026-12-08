@@ -14,7 +14,7 @@ require('./model-fixture').seedModels();
 const uri = file => ({ fsPath: file, toString: () => file });
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
-  if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
+  if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'sidebarControls' && Array.isArray(fallback) ? [...new Set([...fallback, 'scheduled', 'loops'])] : fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
 const { ChatWindowHost } = require('../extension');
@@ -467,7 +467,7 @@ try {
   await test('Loops lives below Scheduled, toggles its manager and keeps preferences in Settings', async () => {
     const { page } = await open(420, 'empty', true);
     assert.equal(await page.evaluate(() => document.getElementById('queueBtn').nextElementSibling.id), 'loopsBtn');
-    assert.equal(await page.locator('#settingsModal [data-pane="loops"] [data-role="complianceScout"]').count(), 1);
+    assert.equal(await page.locator('#settingsModal [data-pane="safety"] [data-role="complianceScout"]').count(), 1);
     assert.equal(await page.locator('#loopsBtn').getAttribute('aria-expanded'), 'true');
     await page.locator('#loopsBtn').click();
     assert.equal(await page.locator('#loopsModal').isVisible(), false);

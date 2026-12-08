@@ -3683,7 +3683,7 @@
     }
     const labels = { user: 'You', assistant: 'Assistant', tool: 'Tool output', thought: 'Thought', attachment: 'Text attachment' };
     const appendText = (node, text) => {
-      for (const [i, part] of text.split(/(\[(?:secret|email|iban|phone|workspace)\])/g).entries()) {
+      for (const [i, part] of text.split(/(\[(?:secret|email|iban|phone|workspace|local-path|lan-ip)\])/g).entries()) {
         node.append(!imported && i % 2 ? copy('mark', part) : document.createTextNode(part));
       }
     };
@@ -3712,6 +3712,7 @@
     else {
       button('Back', () => { view.state = 'select'; view.bundle = null; view.token = null; renderChatShare(); shareModal.body.querySelector('input, button')?.focus(); }, false, true);
       button('Copy Markdown', () => submit('copy', { token: view.token }), false, true);
+      button('Save HTML…', () => submit('saveHtml', { token: view.token }), false, true);
       button('Save share…', () => submit('save', { token: view.token }), true, true);
     }
   }
@@ -3851,7 +3852,8 @@
       (id === 'feedback' && button.classList.contains('has-replies')) ||
       (id === 'refresh' && button.classList.contains('needs-refresh')) ||
       (id === 'updates' && button.classList.contains('has-update-list')) ||
-      (id === 'scheduled' && button.classList.contains('has-scheduled'))
+      (id === 'scheduled' && button.classList.contains('has-scheduled')) ||
+      (id === 'loops' && (button.classList.contains('is-running') || button.classList.contains('is-finished')))
     );
     function showContext() {
       for (const item of controls) item.button.toggleAttribute('data-rail-disabled', !enabledSidebarControls.has(item.id) && !isContextual(item));

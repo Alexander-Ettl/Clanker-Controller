@@ -1,0 +1,97 @@
+// @ts-check
+'use strict';
+
+// Centralized, symlink-safe monorepo path resolution for extensions/chat.
+// Linked VS Code / Antigravity installs run from ~/.vscode/extensions/local.ai-chat-panel-*,
+// so sibling/monorepo folders must always be resolved from fs.realpathSync(__dirname).
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+/**
+ * @param {string} [dir]
+ * @returns {string}
+ */
+function realDir(dir = __dirname) {
+  try { return fs.realpathSync(dir); } catch { return dir; }
+}
+
+/** Root of the chat extension (`extensions/chat` in source checkout, or VSIX install dir). */
+function extensionRoot(fromDir = __dirname) {
+  const real = realDir(fromDir);
+  return path.basename(real) === 'lib' ? path.dirname(real) : real;
+}
+
+/** Monorepo root (`<repo>`) when running from `extensions/chat`, or parent fallback in packaged installs. */
+function repoRoot(fromDir = __dirname) {
+  const ext = extensionRoot(fromDir);
+  const parent = path.dirname(ext);
+  if (path.basename(parent) === 'extensions') return path.dirname(parent);
+  return parent;
+}
+
+/** Candidate directories for `packages/voice-router` (packaged bundle wins over monorepo checkout). */
+function voiceRouterDir({ env = process.env, fromDir = __dirname } = {}) {
+  const extLogical = path.basename(fromDir) === 'lib' ? path.dirname(fromDir) : fromDir;
+  const root = repoRoot(fromDir);
+  const candidates = [
+    env.VOICE_ROUTER_DIR,
+    path.join(extLogical, 'voice-router'),
+    path.join(root, 'packages', 'voice-router'),
+    path.join(root, 'voice-router'),
+  ];
+  for (const dir of candidates) {
+    if (!dir) continue;
+    if (fs.existsSync(path.join(dir, 'lib', 'quota-reader.mjs')) || fs.existsSync(path.join(dir, 'lib', 'native-capture.cjs'))) {
+      return dir;
+    }
+  }
+  return path.join(root, 'packages', 'voice-router');
+}
+
+/** Candidate directories for dev Cargo builds of `clanker-core` / `clankerd`. */
+function coreTargetDirs({ env = process.env, fromDir = __dirname } = {}) {
+  const root = repoRoot(fromDir);
+  const repoName = path.basename(root);
+  const externalBase = process.platform === 'win32'
+    ? path.join('C:\\Dev', 'tools', 'cargo-target', repoName)
+    : path.join(os.homedir(), 'dev', 'tools', 'cargo-target', repoName);
+  const dirs = [];
+  if (env.CARGO_TARGET_DIR) {
+    dirs.push(path.join(env.CARGO_TARGET_DIR, 'release'), path.join(env.CARGO_TARGET_DIR, 'debug'));
+  }
+  dirs.push(
+    path.join(externalBase, 'release'),
+    path.join(externalBase, 'debug'),
+    path.join(root, 'core', 'target', 'release'),
+    path.join(root, 'core', 'target', 'debug'),
+  );
+  return dirs;
+}
+
+/** Sibling Visor checkout, when present. */
+function visorDir({ env = process.env, fromDir = __dirname } = {}) {
+  const root = repoRoot(fromDir);
+  for (const dir of [env.VISOR_DIR, path.resolve(root, '..', 'Visor')]) {
+    if (!dir) continue;
+    if (fs.existsSync(path.join(dir, 'scripts', 'scan.mjs'))) return dir;
+  }
+  return null;
+}
+
+/** Candidate `node_modules` directories for optional dev dependencies (e.g. Playwright). */
+function nodeModulesDirs(fromDir = __dirname) {
+  const root = repoRoot(fromDir);
+  const ext = extensionRoot(fromDir);
+  return [...new Set([path.join(root, 'node_modules'), path.join(ext, 'node_modules')])];
+}
+
+module.exports = {
+  realDir,
+  extensionRoot,
+  repoRoot,
+  voiceRouterDir,
+  coreTargetDirs,
+  visorDir,
+  nodeModulesDirs,
+};

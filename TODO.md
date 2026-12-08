@@ -12,7 +12,8 @@ Single source of truth for open work after **v0.5.2**. Shipped v0.1–v0.5.2 ite
 - **PROVIDER-02 & AGENT-01 · Remaining live CLI recordings & cross-vendor checks** — Capture anonymized `rate-limit` recordings for Claude, Antigravity, and Copilot as encountered; verify live terminal `/logout`, duplicate sign-in guard, and cross-vendor jobs.
 - **LOOP-01..05 · Consolidate legacy Loops into Routines** — Unify legacy investigation loops with the v0.4–v0.5 parallel worktree Routine engine (`core/` + `clanker-ctl`) and verify an overnight run with live quota budgets.
 - **ORCH-01 · Multi-discipline orchestration polish** — Continue live dogfooding of per-lane previews, AI supervisor steering/handoffs, and video/CAD workflow presets.
-- **HOST-01 · Standalone / non-VS-Code host evaluation** — Evaluate JetBrains (Android Studio JCEF + `clankerd` UDS) and standalone host shell options for v1.
+- **HOST-01 · Standalone GPUI Desktop App (`apps/desktop/`)** — Decided (see [docs/architecture-v1-gpui.md](docs/architecture-v1-gpui.md)): native Rust GPUI desktop app in its own Cargo workspace sharing `core/clankerd` over UDS/Named Pipe, keeping our existing WebGPU/WebGL2 + OCCT + Cycles 3D pipeline behind a `PreviewSurface` trait for v1.0 (native `wgpu` STL/OBJ/GLB turntable fast path in v1.1).
+- **SHARE-02 · Zero-account Collaborator Sharing (Jonas & Teams)** — Fix `extraRules` scrubbing across all share fields, add standalone self-contained Liquid Glass HTML export (`Save HTML…`), add client-side AES-256-GCM encrypted `#k=` link sharing via Cloudflare Worker, and publish a `/progress/` V1 tracker on `clanker-dev-dashboard`.
 - **DESKTOP-01 & DESKTOP-02 · Desktop apps vs CLIs & updates** — Track Codex/Claude desktop app handoffs and optional desktop update notifications.
 - **STORE-01 · Storefront polish** — Refresh VS Code Marketplace and Open VSX screenshots, icon, and listing copy for v1.
 

@@ -1188,7 +1188,7 @@
             <button type="button" class="s01-stat" data-jump="10" data-tip-k="Target Footprint" data-tip-t="~15 MB Rust Static Core" data-tip-b="Single Tokio + rusqlite binary with zero Node runtime. ~90× lighter than T3 Code's measured 1,370 MB idle Electron footprint." data-tip-f="Click for Footprint (Slide 10) →">
               <b>~15 MB</b><span>Rust Core</span>
             </button>
-            <button type="button" class="s01-stat" data-jump="8" data-tip-k="Multi-Client Reach" data-tip-t="1 Core → 4 Clients (Incl. Phone Remote)" data-tip-b="VS Code, Android Studio (Kotlin + JCEF), Tauri v2 Standalone, and a slim iOS/Android Remote Control talking directly to your PC." data-tip-f="Click for Architecture (Slide 08) →">
+            <button type="button" class="s01-stat" data-jump="8" data-tip-k="Multi-Client Reach" data-tip-t="1 Core → 4 Clients (Incl. GPUI Desktop)" data-tip-b="VS Code, Android Studio (Kotlin + JCEF), Native GPUI Standalone Desktop, and a slim iOS/Android Remote Control talking directly to clankerd." data-tip-f="Click for Architecture (Slide 08) →">
               <b>4 Clients</b><span>Desk + Phone</span>
             </button>
           </div>
@@ -1601,11 +1601,11 @@
                     <text x="148" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Kotlin + JCEF</text>
                     <text x="148" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Zero Node</text>
                   </g>
-                  <g class="arch-node" tabindex="0" data-url="https://v2.tauri.app" data-tip-k="Client #3" data-tip-t="Tauri v2 Standalone" data-tip-b="Shares the Rust workspace with clankerd. Native OS WebView (~40–60 MB), tray icon, and global F9 dictation." data-tip-f="Tauri v2 docs ↗">
+                  <g class="arch-node" tabindex="0" data-url="https://www.gpui.rs" data-tip-k="Client #3 · Decided" data-tip-t="GPUI Native Standalone Desktop" data-tip-b="Hardware-accelerated Rust GPUI desktop app talking to clankerd via clanker-client, with Hybrid 3D preview (cached raster + browser cad-viewer.js / OCCT WASM inspector)." data-tip-f="gpui.rs ↗">
                     <rect x="275" y="6" width="126" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
                     <text x="284" y="27" fill="#f2f0e8" font-family="Inter, sans-serif" font-weight="700" font-size="12">Standalone</text>
-                    <text x="284" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">Tauri v2 Shell</text>
-                    <text x="284" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">Shared Rust</text>
+                    <text x="284" y="43" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8.4">GPUI Native</text>
+                    <text x="284" y="57" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.2">120 Hz Rust</text>
                   </g>
                   <g class="arch-node" tabindex="0" data-url="/v1-visuals.html?scene=phone" data-tip-k="Client #4" data-tip-t="Slim Phone Remote (iOS / Android)" data-tip-b="Talks directly to your PC's clankerd (or your own self-hosted server) over Tailscale / encrypted relay—like Claude Code Remote Control across ALL 4 providers. Replaces clunky Telegram bots." data-tip-f="Click to preview Phone Remote ↗">
                     <rect x="411" y="6" width="125" height="64" fill="#141418" stroke="rgba(242,240,232,0.34)"/>
@@ -1686,11 +1686,11 @@
                   <div class="st-ram">~50&ndash;100 MB</div>
                 </div>
 
-                <div class="st-row st-a" tabindex="0" data-url="https://tokio.rs" data-tip-k="Option A · Recommended" data-tip-t="Rust clankerd + Tauri v2 + shared thin UI" data-tip-b="Static Tokio binary in its own systemd / Windows Service cgroup: zero V8 heap, zero GC pauses, zero bundled Node in Android Studio. One Cargo workspace shared with Tauri v2, and serde + ts-rs generate the wire types for TypeScript and Kotlin." data-tip-f="tokio.rs ↗">
-                  <div class="st-opt"><strong>A &middot; Rust + Tauri v2</strong><small>Recommended target</small></div>
-                  <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /><img src="/img/logos/sqlite.svg" alt="SQLite" title="SQLite" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
-                  <div class="st-verdict">Static binary &middot; zero Node in Android Studio &middot; compiler-checked contracts &middot; survives the IDE</div>
-                  <div class="st-eta">1 wknd + QA</div>
+                <div class="st-row st-a" tabindex="0" data-url="https://www.gpui.rs" data-tip-k="Option A · Decided for v1.0" data-tip-t="Rust clankerd + GPUI Desktop + IDE Webviews" data-tip-b="Static Tokio daemon (clankerd, shipped in core/) + isolated GPUI standalone desktop app (apps/desktop/) + thin VS Code / JetBrains IDE webviews. Keeps our 14k-LOC WebGPU/WebGL2 CAD + OCCT WASM + Blender 3D pipeline behind a PreviewSurface trait." data-tip-f="gpui.rs ↗">
+                  <div class="st-opt"><strong>A &middot; Rust + GPUI</strong><small>Decided for v1.0</small></div>
+                  <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/zed.svg" alt="GPUI (Zed)" title="GPUI (Zed)" /><img src="/img/logos/typescript.svg" alt="TypeScript" title="TypeScript" /><img src="/img/logos/kotlin.svg" alt="Kotlin" title="Kotlin" /></div>
+                  <div class="st-verdict">Static clankerd (shipped) &middot; 120 Hz GPUI desktop &middot; Hybrid 3D &middot; IDE webviews stay intact</div>
+                  <div class="st-eta">in progress</div>
                   <div class="st-ram">~15 MB</div>
                 </div>
 
@@ -1710,9 +1710,9 @@
                   <div class="st-ram">~20 MB</div>
                 </div>
 
-                <div class="st-row" tabindex="0" data-url="https://www.gpui.rs" data-tip-k="Option D · Ruled out" data-tip-t="Native Rust UI (GPUI / Iced)" data-tip-b="Standalone-only dead end: cannot embed inside VS Code webviews or JetBrains JCEF tool windows, and reinvents Markdown, code blocks and selection from scratch." data-tip-f="gpui.rs ↗">
-                  <div class="st-opt"><strong>D &middot; Native Rust UI</strong><small>Dead end</small></div>
-                  <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/zed.svg" alt="GPUI (Zed)" title="GPUI (Zed)" /></div>
+                <div class="st-row" tabindex="0" data-url="https://v2.tauri.app" data-tip-k="Option D · Superseded" data-tip-t="Tauri v2 WebView Shell" data-tip-b="Replaced by GPUI for the standalone desktop app to avoid OS WebView memory variance (WebKitGTK on Linux, WebView2 on Windows) while keeping webviews inside IDEs." data-tip-f="v2.tauri.app ↗">
+                  <div class="st-opt"><strong>D &middot; Tauri v2 Shell</strong><small>Superseded by GPUI</small></div>
+                  <div class="st-ico"><img src="/img/logos/rust.svg" alt="Rust" title="Rust" /><img src="/img/logos/tauri.svg" alt="Tauri" title="Tauri" /></div>
                   <div class="st-verdict">Cannot embed inside VS Code or Android Studio</div>
                   <div class="st-eta">2&ndash;3 wks</div>
                   <div class="st-ram">~45 MB</div>

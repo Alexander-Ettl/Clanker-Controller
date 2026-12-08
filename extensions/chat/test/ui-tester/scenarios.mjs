@@ -14,7 +14,10 @@ const { StreamEngine, normalizeEvents } = require('../../lib/stream-engine');
 const { renderSecureTransfer } = require('../../lib/secure-transfer-panel');
 const openSettings = tab => page => page.evaluate(name => window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings', tab: name } })), tab);
 const loopsState = state => async page => {
-  await page.evaluate(name => window.setFakeState(name), state);
+  await page.evaluate(name => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'sidebarControls', value: [...new Set([...(window.SIDEBAR_ENABLED || []), 'loops'])] } }));
+    window.setFakeState(name);
+  }, state);
   await page.locator('#loopsBtn').click();
   await page.locator('.inv .inv-overview').waitFor();
 };

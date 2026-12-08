@@ -136,9 +136,10 @@
     return { root, body, meta, note, status: (text) => { body.replaceChildren(el('div', 'doc-preview-status', text)); } };
   }
 
-  function textViewer(attachment, name, fmt) {
+  function textViewer(attachment, name, fmt, headerHost = null) {
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false;
+    let hoistedToggle = null;
     readText(attachment, TEXT_LIMIT).then(({ text, truncated }) => {
       if (disposed) return;
       const lines = text.replace(/\r\n?/g, '\n').split('\n'); if (lines.at(-1) === '') lines.pop();
@@ -162,14 +163,21 @@
             b.addEventListener('click', () => show(mode === 'source'));
             toggle.append(b);
           }
-          view.root.querySelector('.doc-preview-head').insertBefore(toggle, view.meta);
+          if (headerHost?.meta?.parentNode) {
+            headerHost.meta.parentNode.insertBefore(toggle, headerHost.meta);
+            hoistedToggle = toggle;
+          } else {
+            view.root.querySelector('.doc-preview-head').insertBefore(toggle, view.meta);
+          }
           show(false);
         } else view.body.replaceChildren(code);
       } else view.body.replaceChildren(code);
-      view.meta.textContent = `${truncated || lines.length > shown.length ? `${plural(shown.length, 'line')}+` : plural(lines.length, 'line')} · ${fmt(attachment.size)}`;
+      const metaText = `${truncated || lines.length > shown.length ? `${plural(shown.length, 'line')}+` : plural(lines.length, 'line')} · ${fmt(attachment.size)}`;
+      view.meta.textContent = metaText;
+      if (headerHost?.meta) headerHost.meta.textContent = metaText;
       if (truncated || lines.length > shown.length) { view.note.hidden = false; view.note.textContent = `Showing the first ${lines.length > shown.length ? plural(shown.length, 'line') : fmt(TEXT_LIMIT)} of ${fmt(attachment.size)}. Open the file for the rest.`; }
     }).catch((error) => { if (!disposed) view.status(error.message || 'Preview unavailable'); });
-    return { element: view.root, dispose: () => { disposed = true; } };
+    return { element: view.root, dispose: () => { disposed = true; hoistedToggle?.remove(); hoistedToggle = null; } };
   }
 
   function tableViewer(attachment, name, fmt) {
@@ -1115,7 +1123,7 @@
     function showNative() {
       revision++;
       current?.dispose?.();
-      current = nativeView(attachment, name, fmt);
+      current = nativeView(attachment, name, fmt, shell);
       shell.body.replaceChildren(current.element);
       toggle.textContent = 'Page layout';
       toggle.onclick = showPages;

@@ -4,10 +4,15 @@
   let library;
   const thumbnails = new Map();
   function pdfLibrary() {
-    library ||= import(`${base}pdf.min.mjs`).then(pdfjs => {
-      pdfjs.GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.mjs`;
-      return pdfjs;
-    });
+    if (!library) {
+      library = import(`${base}pdf.min.mjs`).then(pdfjs => {
+        pdfjs.GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.mjs`;
+        return pdfjs;
+      }).catch((err) => {
+        library = null;
+        throw new Error(`PDF preview unavailable (${err?.message || 'PDF.js assets not synced'}).`);
+      });
+    }
     return library;
   }
   async function load(uri) {

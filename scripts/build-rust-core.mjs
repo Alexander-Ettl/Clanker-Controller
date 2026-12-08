@@ -390,7 +390,18 @@ export function verifyVsix(vsixPathOrDir, { requirePlatforms = [] } = {}) {
       verifyHostBinary: true,
       checkUnixExecutableBit: true,
     });
-    console.log(`[vsix-verify] Verified ${path.basename(vsixPath)} (${result.verified.map((v) => v.platformKey).join(', ')})`);
+    for (const rel of [
+      'extension/media/vendor/pdfjs/pdf.min.mjs',
+      'extension/media/vendor/pdfjs/pdf.worker.min.mjs',
+      'extension/media/context-icons.json',
+      'extension/lib/blender_kit.py',
+    ]) {
+      const full = path.join(tempDir, rel);
+      if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+        throw new Error(`Packaged VSIX is missing required runtime asset: ${rel}`);
+      }
+    }
+    console.log(`[vsix-verify] Verified ${path.basename(vsixPath)} (${result.verified.map((v) => v.platformKey).join(', ')}; PDF.js & assets OK)`);
     if (result.handshake) {
       console.log(`[vsix-verify] Handshake OK: ${result.handshake.name}@${result.handshake.version} protocolVersion=${result.handshake.protocolVersion} providers=[${result.handshake.providers.join(', ')}]`);
     }

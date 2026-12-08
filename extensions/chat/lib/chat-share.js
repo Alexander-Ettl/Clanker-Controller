@@ -70,6 +70,8 @@ async function textAttachment(file, root) {
 
 async function buildShare(chat, selected, options, { workspaceDir, attachmentsDir } = {}) {
   const ids = new Set(Array.isArray(selected) ? selected : []);
+  const replyOnly = options?.replyOnly === true;
+  const extraRules = options?.extraRules === true;
   const turns = [];
   let omittedAttachments = 0;
   let bytes = 0;
@@ -79,18 +81,16 @@ async function buildShare(chat, selected, options, { workspaceDir, attachmentsDi
     const add = (role, text, label = '') => {
       if (!text && role !== 'user' && role !== 'assistant') return;
       if (typeof text === 'string' && Buffer.byteLength(text) > MAX_BYTES) throw new Error('A message exceeds the share size limit. Select fewer details.');
-      const item = { role, text: safeText(text, workspaceDir), ...(label ? { label: safeText(label, workspaceDir) } : {}) };
+      const item = { role, text: safeText(text, workspaceDir, { extraRules }), ...(label ? { label: safeText(label, workspaceDir, { extraRules }) } : {}) };
       bytes += Buffer.byteLength(JSON.stringify(item)) + 2;
       if (bytes > MAX_BYTES || turn.length >= 1000) throw new Error('This share is too large. Select fewer turns or details.');
       turn.push(item);
     };
-    const replyOnly = options?.replyOnly === true;
-    const extraRules = options?.extraRules === true;
     for (const message of messages) {
       if (message.role === 'user') {
         if (!replyOnly) {
           add('user', message.text);
-          if (options.attachments === true) {
+          if (options?.attachments === true) {
             for (const file of message.attachments || []) {
               const text = await textAttachment(file, attachmentsDir);
               if (text === null) omittedAttachments++;
@@ -98,9 +98,9 @@ async function buildShare(chat, selected, options, { workspaceDir, attachmentsDi
             }
           }
         }
-      } else if (message.role === 'assistant' && !message.compact) add('assistant', extraRules ? safeText(message.text, workspaceDir, { extraRules: true }) : message.text);
-      else if (!replyOnly && message.role === 'thought' && options.thoughts === true && message.done !== false) add('thought', message.text);
-      else if (!replyOnly && message.role === 'tool' && options.tools === true && message.done !== false) {
+      } else if (message.role === 'assistant' && !message.compact) add('assistant', message.text);
+      else if (!replyOnly && message.role === 'thought' && options?.thoughts === true && message.done !== false) add('thought', message.text);
+      else if (!replyOnly && message.role === 'tool' && options?.tools === true && message.done !== false) {
         const { output, diff, name } = message.event || {};
         add('tool', [output, diff].filter(value => typeof value === 'string' && value).join('\n\n'), name);
       }
@@ -112,7 +112,7 @@ async function buildShare(chat, selected, options, { workspaceDir, attachmentsDi
     if (turns.length > 500) throw new Error('Select up to 500 turns.');
   }
   if (!turns.length) throw new Error('Select at least one completed turn.');
-  const bundle = { format: 'clanker-share', version: 1, title: safeText(chat.title || 'Shared chat', workspaceDir).slice(0, 200), turns };
+  const bundle = { format: 'clanker-share', version: 1, title: safeText(chat.title || 'Shared chat', workspaceDir, { extraRules }).slice(0, 200), turns };
   if (Buffer.byteLength(JSON.stringify(bundle)) > MAX_BYTES) throw new Error('This share is too large. Select fewer turns or details.');
   return { bundle, omittedAttachments };
 }
@@ -182,4 +182,183 @@ function buildPostTurnPreview(replyText, { workspaceDir = '' } = {}) {
   };
 }
 
-module.exports = { safeText, completedTurns, buildShare, buildPostTurnPreview, parseShare, readBounded, shareMarkdown, forkMessages, MAX_BYTES };
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function escapeJsonScript(value) {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+function renderRedactedHtml(value) {
+  return escapeHtml(value).replace(/\[(secret|email|iban|phone|workspace|local-path|lan-ip)\]/g, '<mark>[$1]</mark>');
+}
+
+function shareSlug(title) {
+  const clean = String(title || 'shared-chat').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  return clean || 'shared-chat';
+}
+
+/**
+ * Renders a standalone, zero-dependency, inert HTML transcript (Ink/Paper Liquid Glass theme)
+ * that opens in any browser with zero network requests and embeds the canonical `.clanker-share`
+ * JSON bundle for one-click download and re-import into Clanker Controller.
+ */
+function shareHtml(bundle) {
+  const title = String(bundle?.title || 'Shared chat').replace(/[\r\n]+/g, ' ').slice(0, 200);
+  const turns = Array.isArray(bundle?.turns) ? bundle.turns : [];
+  const slug = shareSlug(title);
+  const turnCount = turns.length;
+  const turnsHtml = turns.map((turn, index) => {
+    const items = turn.map(item => {
+      const role = Object.hasOwn(LABELS, item.role) ? item.role : 'assistant';
+      const roleLabel = LABELS[role];
+      const meta = item.label ? ` · ${renderRedactedHtml(item.label)}` : '';
+      const body = renderRedactedHtml(item.text || '');
+      if (role === 'tool' || role === 'thought' || role === 'attachment') {
+        return `      <details class="item item-${role}">
+        <summary class="item-head"><span class="role">${escapeHtml(roleLabel)}</span><span class="meta">${meta}</span></summary>
+        <pre class="item-body">${body}</pre>
+      </details>`;
+      }
+      return `      <article class="item item-${role}">
+        <div class="item-head"><span class="role">${escapeHtml(roleLabel)}</span><span class="meta">${meta}</span></div>
+        <div class="item-body">${body}</div>
+      </article>`;
+    }).join('\n');
+    return `    <section class="turn" aria-label="Turn ${index + 1}">
+      <div class="turn-head">Turn ${index + 1}</div>
+${items}
+    </section>`;
+  }).join('\n');
+
+  const safeBundle = {
+    format: 'clanker-share',
+    version: 1,
+    title,
+    turns: turns.map(turn => turn.map(item => ({
+      role: item.role,
+      text: item.text,
+      ...(item.label ? { label: item.label } : {}),
+    }))),
+  };
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <title>${escapeHtml(title)} — Clanker Share</title>
+  <style>
+    :root {
+      --bg: #0f1014; --surface: rgba(24, 27, 36, 0.84); --surface-2: rgba(32, 36, 48, 0.72);
+      --user: rgba(138, 203, 255, 0.11); --user-border: rgba(138, 203, 255, 0.28);
+      --ink: #ecebe7; --ink-soft: #9e9d96; --hairline: rgba(255, 255, 255, 0.1);
+      --accent: #ffa66b; --mark-bg: rgba(255, 166, 107, 0.18); --mark-ink: #ffd0ad;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color-scheme: dark;
+    }
+    html.paper {
+      --bg: #f4f2ec; --surface: rgba(255, 255, 255, 0.88); --surface-2: rgba(241, 238, 230, 0.9);
+      --user: rgba(196, 85, 42, 0.08); --user-border: rgba(196, 85, 42, 0.24);
+      --ink: #16161a; --ink-soft: #5f5e5a; --hairline: rgba(16, 16, 20, 0.11);
+      --accent: #c4552a; --mark-bg: rgba(196, 85, 42, 0.14); --mark-ink: #8f3715;
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 400 14.5px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+    .bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--hairline); background: var(--surface); backdrop-filter: blur(18px); }
+    .brand { font-weight: 700; letter-spacing: -0.02em; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
+    .pill { font: 500 11.5px var(--mono); color: var(--ink-soft); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--hairline); }
+    .spacer { flex: 1; }
+    .btn { border: 1px solid var(--hairline); background: var(--surface-2); color: var(--ink); font: 500 12.5px var(--sans); padding: 6px 11px; border-radius: 9px; cursor: pointer; }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary { border-color: var(--accent); color: var(--accent); }
+    main { max-width: 820px; margin: 0 auto; padding: 28px 18px 64px; }
+    h1 { margin: 0 0 6px; font-size: clamp(22px, 3vw, 28px); letter-spacing: -0.025em; line-height: 1.2; }
+    .sub { margin: 0 0 24px; color: var(--ink-soft); font-size: 13px; }
+    .turn { margin-bottom: 22px; display: flex; flex-direction: column; gap: 10px; }
+    .turn-head { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); padding-left: 4px; }
+    .item { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); padding: 13px 16px; }
+    .item-user { background: var(--user); border-color: var(--user-border); }
+    .item-tool, .item-thought, .item-attachment { background: var(--surface-2); padding: 10px 14px; }
+    .item-head { font: 600 12px var(--sans); color: var(--ink-soft); margin-bottom: 6px; display: flex; align-items: center; gap: 4px; }
+    details.item > summary.item-head { margin-bottom: 0; cursor: pointer; list-style: none; }
+    details.item[open] > summary.item-head { margin-bottom: 8px; }
+    details.item > summary.item-head::before { content: "▸ "; font-size: 11px; opacity: 0.8; }
+    details.item[open] > summary.item-head::before { content: "▾ "; }
+    .item-body { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--sans); }
+    pre.item-body { font: 400 12.5px/1.5 var(--mono); overflow-x: auto; }
+    mark { background: var(--mark-bg); color: var(--mark-ink); padding: 0 4px; border-radius: 4px; font: 500 12px var(--mono); }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--hairline); color: var(--ink-soft); font-size: 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <span class="brand">Clanker Share</span>
+    <span class="pill">${turnCount} ${turnCount === 1 ? 'turn' : 'turns'}</span>
+    <span class="pill">Read-only · Inert</span>
+    <span class="spacer"></span>
+    <button class="btn" id="themeBtn" type="button">Paper</button>
+    <button class="btn" id="copyBtn" type="button">Copy Markdown</button>
+    <button class="btn btn-primary" id="downloadBtn" type="button">Download .clanker-share</button>
+  </header>
+  <main>
+    <h1>${renderRedactedHtml(title)}</h1>
+    <p class="sub">Exported from Clanker Controller. All markup, scripts, and links in this transcript are rendered as plain inert text.</p>
+${turnsHtml}
+    <footer>
+      <span>Open the downloaded <code>.clanker-share</code> file in Clanker Controller to fork this conversation.</span>
+      <span id="status" role="status" aria-live="polite"></span>
+    </footer>
+  </main>
+  <script type="application/json" id="clanker-share-bundle">${escapeJsonScript(safeBundle)}</script>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('themeBtn');
+      const copyBtn = document.getElementById('copyBtn');
+      const downloadBtn = document.getElementById('downloadBtn');
+      const status = document.getElementById('status');
+      const rawJson = document.getElementById('clanker-share-bundle').textContent;
+      const bundle = JSON.parse(rawJson);
+      const setStatus = (msg) => { status.textContent = msg; };
+      themeBtn.addEventListener('click', () => {
+        const paper = root.classList.toggle('paper');
+        themeBtn.textContent = paper ? 'Ink' : 'Paper';
+      });
+      downloadBtn.addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = ${JSON.stringify(slug + '.clanker-share')};
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setStatus('Downloaded .clanker-share bundle.');
+      });
+      copyBtn.addEventListener('click', async () => {
+        const lines = ['# ' + bundle.title];
+        bundle.turns.forEach((turn, i) => {
+          lines.push('', '## Turn ' + (i + 1));
+          turn.forEach((item) => {
+            lines.push('', '### ' + item.role + (item.label ? ' — ' + item.label : ''), '', item.text);
+          });
+        });
+        try {
+          await navigator.clipboard.writeText(lines.join('\\n'));
+          setStatus('Copied transcript to clipboard.');
+        } catch {
+          setStatus('Clipboard unavailable in this browser context.');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
+`;
+}
+
+module.exports = { safeText, completedTurns, buildShare, buildPostTurnPreview, parseShare, readBounded, shareMarkdown, shareHtml, shareSlug, forkMessages, MAX_BYTES };

@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
-const { buildShare, completedTurns, parseShare, shareMarkdown, forkMessages } = require('../lib/chat-share');
+const { buildShare, completedTurns, parseShare, shareMarkdown, shareHtml, shareSlug, forkMessages } = require('../lib/chat-share');
 const { scrub, redactPersonalData } = require('../lib/share-redact');
 
 const secret = '-----BEGIN PRIVATE KEY-----\nfixture-key\n-----END PRIVATE KEY-----';
@@ -107,6 +107,15 @@ test('host exports the reviewed snapshot only, rechecks project privacy, and for
   assert.match(clipboard, /Send the report/);
   assert.doesNotMatch(clipboard, /Unreviewed edit/);
   await action('save', { token });
+  const htmlFile = path.join(dir, 'chat.clanker-share.html');
+  const htmlUri = { fsPath: htmlFile, scheme: 'file' };
+  vscode.window.showSaveDialog = async () => htmlUri;
+  await action('saveHtml', { token });
+  assert.equal(posted.at(-1).state, 'saved');
+  const exportedHtml = await fs.readFile(htmlFile, 'utf8');
+  assert.match(exportedHtml, /<!DOCTYPE html>/);
+  assert.match(exportedHtml, /clanker-share-bundle/);
+  vscode.window.showSaveDialog = async () => uri;
   await action('import');
   assert.equal(posted.at(-1).state, 'imported');
   assert.equal(saved.length, 0);
@@ -114,4 +123,50 @@ test('host exports the reviewed snapshot only, rechecks project privacy, and for
   assert.equal(saved.length, 1);
   assert.deepEqual(opened, ['fork']);
   assert.equal(saved[0].messages[0].importedShare, true);
+});
+
+test('extraRules scrubs title, user, assistant, tool, thought, and attachment fields uniformly', async () => {
+  const chat = {
+    title: 'Debug file:///srv/internal/api.js on 10.20.30.40',
+    messages: [
+      { role: 'user', text: 'Check file:///Users/alex/private/file.js and 192.168.1.50' },
+      { role: 'assistant', text: 'Reached 172.16.4.9 at file:///opt/secret.conf' },
+      { role: 'thought', text: 'Inspecting file:///Users/jonas/work/app.ts on 10.1.2.3', done: true },
+      { role: 'tool', event: { name: 'Read file:///tmp/secret.env', output: 'Connected to 10.0.0.7' }, done: true },
+    ],
+  };
+  const { bundle } = await buildShare(chat, [0], { tools: true, thoughts: true, extraRules: true }, {});
+  const json = JSON.stringify(bundle);
+  for (const leak of ['srv/internal/api.js', '10.20.30.40', 'Users/alex/private/file.js', '192.168.1.50', '172.16.4.9', 'opt/secret.conf', 'Users/jonas/work/app.ts', '10.1.2.3', 'tmp/secret.env', '10.0.0.7']) {
+    assert.ok(!json.includes(leak), `expected extraRules to scrub ${leak}`);
+  }
+  assert.match(bundle.title, /\[local-path\].*\[lan-ip\]/);
+  assert.match(bundle.turns[0][0].text, /\[local-path\].*\[lan-ip\]/);
+  assert.match(bundle.turns[0][3].label, /\[local-path\]/);
+});
+
+test('shareHtml produces an inert self-contained page with valid round-trip embedded bundle', () => {
+  const hostile = {
+    format: 'clanker-share',
+    version: 1,
+    title: 'Demo </script><script>window.pwned=1</script> [email]',
+    turns: [[
+      { role: 'user', text: '<img src=x onerror="window.pwned=2"> check [workspace]' },
+      { role: 'assistant', text: 'Safe reply with <a href="javascript:alert(1)">link</a>' },
+      { role: 'tool', label: '<b>Tool</b>', text: 'output </script><svg onload=alert(1)>' },
+    ]],
+  };
+  const html = shareHtml(hostile);
+  assert.match(html, /Content-Security-Policy/);
+  assert.doesNotMatch(html, /<script>window\.pwned=1<\/script>/);
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.doesNotMatch(html, /<svg onload=/);
+  assert.match(html, /<mark>\[email\]<\/mark>/);
+  assert.match(html, /<mark>\[workspace\]<\/mark>/);
+  const embedded = html.match(/<script type="application\/json" id="clanker-share-bundle">([\s\S]*?)<\/script>/);
+  assert.ok(embedded, 'embedded bundle script exists');
+  const parsed = parseShare(embedded[1]);
+  assert.equal(parsed.turns.length, 1);
+  assert.equal(parsed.turns[0][0].text, hostile.turns[0][0].text);
+  assert.equal(shareSlug('Hello, Jonas! v1.0 / Plan'), 'hello-jonas-v1-0-plan');
 });

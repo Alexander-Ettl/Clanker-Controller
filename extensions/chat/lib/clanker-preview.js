@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { nodeModulesDirs } = require('./paths');
 
 const LAUNCHER = 'clanker-preview.js';
 const WRAPPER = process.platform === 'win32' ? 'clanker-preview.cmd' : 'clanker-preview';
@@ -134,15 +135,11 @@ function readDefaultUpAxis() {
 }
 
 function loadPlaywright() {
-  let realDir = __dirname;
-  try { realDir = fs.realpathSync(__dirname); } catch { /* keep unresolved */ }
+  const nmDirs = nodeModulesDirs(__dirname);
   const roots = [
-    path.resolve(realDir, '..', '..', '..', 'node_modules', 'playwright'),
-    path.resolve(realDir, '..', '..', 'node_modules', 'playwright'),
-    path.resolve(realDir, '..', 'node_modules', 'playwright'),
+    ...nmDirs.map(d => path.join(d, 'playwright')),
     'playwright',
-    path.resolve(realDir, '..', '..', '..', 'node_modules', 'playwright-core'),
-    path.resolve(realDir, '..', '..', 'node_modules', 'playwright-core'),
+    ...nmDirs.map(d => path.join(d, 'playwright-core')),
     'playwright-core',
   ];
   for (const mod of roots) {

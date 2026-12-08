@@ -16,6 +16,7 @@
   },
   "files": [
     "extensions/chat/lib/chat-store.js",
+    "extensions/chat/lib/paths.js",
     "extensions/chat/lib/tool-output-store.js"
   ]
 }

@@ -942,22 +942,9 @@ class TunnelManager {
   stop() { if (this.childProcess && !this.childProcess.killed) this.childProcess.kill(); this.childProcess = null; this.publicUrl = null; this.status = 'off'; this.render(); return this.onOff(); }
   dispose() { return this.stop(); }
 }
+const { voiceRouterDir, repoRoot } = require('./lib/paths');
 function getVoiceRouterDir() {
-  // A linked install (scripts/install-extension.mjs --link) runs from a symlinked path such as ~/.vscode/extensions/…,
-  // so relative segments must be resolved from the real folder or the monorepo package is never found.
-  let realDir = __dirname;
-  try { realDir = fs.realpathSync(__dirname); } catch { /* keep the unresolved path */ }
-  const candidates = [
-    process.env.VOICE_ROUTER_DIR,
-    path.join(__dirname, 'voice-router'), // packaged installs bundle it (scripts/install-extension.mjs)
-    path.join(realDir, '..', '..', 'packages', 'voice-router'),
-    path.join(realDir, '..', 'voice-router'),
-    path.join(__dirname, '..', '..', 'packages', 'voice-router'),
-  ].filter(Boolean);
-  for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, 'lib', 'quota-reader.mjs'))) return dir;
-  }
-  return path.join(realDir, '..', '..', 'packages', 'voice-router');
+  return voiceRouterDir({ fromDir: __dirname });
 }
 const VOICE_ROUTER_DIR = getVoiceRouterDir();
 const POLISH_MAX_CHARS = 12000; // what the composer's Polish button sends to the cleanup model in one go
@@ -3549,14 +3536,24 @@ class ChatWindowHost {
         }
         return;
       }
-      if (message.action !== 'save' && message.action !== 'copy') return;
+      if (message.action !== 'save' && message.action !== 'saveHtml' && message.action !== 'copy') return;
       const reviewed = this.reviewedChatShare;
       if (!reviewed || reviewed.token !== message.token) throw new Error('Review the selected turns again.');
       await source(reviewed.id);
       if (reviewed !== this.reviewedChatShare) return;
       if (message.action === 'copy') await vscode.env.clipboard.writeText(chatShare.shareMarkdown(reviewed.bundle));
-      else {
-        const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), 'chat.clanker-share')),
+      else if (message.action === 'saveHtml') {
+        const slug = chatShare.shareSlug(reviewed.bundle.title);
+        const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), `${slug}.clanker-share.html`)),
+          saveLabel: 'Save HTML', filters: { 'HTML transcript': ['html'] } });
+        if (!target) { post({ state: 'cancelled' }); return; }
+        if (target.scheme !== 'file') throw new Error('Choose a local file.');
+        await source(reviewed.id);
+        if (reviewed !== this.reviewedChatShare) return;
+        await fs.promises.writeFile(target.fsPath, chatShare.shareHtml(reviewed.bundle), { mode: 0o600 });
+      } else {
+        const slug = chatShare.shareSlug(reviewed.bundle.title);
+        const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), `${slug}.clanker-share`)),
           saveLabel: 'Save share', filters: { 'Clanker share': ['clanker-share'] } });
         if (!target) { post({ state: 'cancelled' }); return; }
         if (target.scheme !== 'file') throw new Error('Choose a local file.');
@@ -4556,7 +4553,7 @@ class ChatWindowHost {
     this.panel.webview.postMessage({ type: 'restoreScheduledDraft', taskId: task.id, text: task.prompt, promptTitle: task.promptTitle, files, sendNow: Boolean(sendNow), modelId, chooseModel, schedule });
   }
 
-  get chat() { return this.run.chat; }
+  get chat() { return this.run?.chat; }
   async addProject(planning = false) {
     const folders = planning ? null : await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Use project folder' });
     if (!planning && !folders?.length) return null;
@@ -11070,7 +11067,7 @@ function activate(context) {
     storageDir: context.globalStorageUri.fsPath,
     legacyDirs: [process.env.ASTRO_CONTENT_EDITOR_SESSION_DIR, path.join(workspaceDir, 'site', '.astro', 'session'), path.join(workspaceDir, '.astro', 'session')],
   });
-  const repoWikiPath = path.resolve(fs.realpathSync(__dirname), '..', 'docs', 'provider-outputs-wiki.md');
+  const repoWikiPath = path.join(repoRoot(__dirname), 'docs', 'provider-outputs-wiki.md');
   unrenderedTracker.configure({ sessionDir: SESSION_DIR, flagInChat: flagUnrenderedEventsEnabled, wikiPath: fs.existsSync(repoWikiPath) ? repoWikiPath : null });
   context.subscriptions.push({ dispose: () => unrenderedTracker.flush() });
   feedbackService = new FeedbackService({
