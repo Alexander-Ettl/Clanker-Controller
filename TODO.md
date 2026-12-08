@@ -600,6 +600,14 @@ macOS is untested and WSL, SSH and Dev Containers are unsupported; the extension
 
 **Done when:** a go/no-go note names who tests macOS and which remote setups matter.
 
+### VCS-01 · Additional version control, forges, and issue trackers (future / deferred, 2026-12-08)
+
+Git and GitHub (`gh`) cover current workflows well, so this is parked as a future expansion note (inspired by T3Code's Source control & issues settings — keep provider boundaries clean when building `#` PR/issue mentions so adding hosts later stays cheap):
+
+- [ ] **VCS backends beyond Git:** evaluate **Jujutsu (`jj`)** alongside Git in `lib/git-tree.js` / worktree flows.
+- [ ] **Source control providers beyond GitHub:** **GitLab** (`glab`), **Forgejo / Gitea** (`fj` / `gt`), **Bitbucket**, **Azure DevOps** (`az`), **Cursor Origin** (`origin`), and **GitCafe** (`cafe`) — surfaced with local CLI detection, auth status, and enable toggles.
+- [ ] **Issue trackers:** **Linear** and **Jira Cloud** (read, mention via `#`, link to chats/turns, and transition issues).
+
 ### ACP-01 · Shared ACP transport and harness presets (v1 target)
 
 Use Agent Client Protocol (ACP) to add harnesses through one shared transport. Keep the native Claude Code, Codex, Antigravity, Copilot, and Grok drivers and their existing quota, warm-up, and session integrations where supported.
