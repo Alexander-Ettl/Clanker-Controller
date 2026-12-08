@@ -455,7 +455,7 @@
     const week = pctOf(second);
     const circles = card.querySelectorAll('.ring-fill');
     card.classList.toggle('ring-single', single);
-    card.querySelectorAll('.ring > svg circle').forEach((circle, i) => {
+    card.querySelectorAll('.ring > svg > circle').forEach((circle, i) => {
       if (i < 2) circle.style.display = single ? 'none' : '';
       else circle.setAttribute('r', single ? 15 : 10);
     });
@@ -788,6 +788,13 @@
       branchTag.innerHTML = `${MENU_ICONS.fork}<span>${session.branchCount}</span>`;
       peek.querySelector('.history-peek-head')?.append(branchTag);
     }
+    if (session.worktreeBranch) {
+      const wtTag = document.createElement('span');
+      wtTag.className = 'history-peek-wt';
+      wtTag.textContent = session.worktreeBranch.replace(/^clanker\//, '');
+      wtTag.title = `Worktree: ${session.worktreeBranch}`;
+      peek.querySelector('.history-peek-head')?.append(wtTag);
+    }
     const parentProjectId = options.parentProjectId || null;
     const project = peek.querySelector('.history-peek-project');
     const icons = peek.querySelector('.history-peek-icons');
@@ -1064,7 +1071,7 @@
     const title = session.title || session.preview || 'New chat';
     const lastText = session.lastMessage?.text ? ` · "${session.lastMessage.text.slice(0, 60)}…"` : '';
     // The hover preview shows all of this; the label is for screen readers.
-    row.setAttribute('aria-label', `${session.pinned ? 'Pinned · ' : ''}${title}${lastText} · ${session.projectName ? `${session.projectName} · ` : ''}${agent ? `${names[agent] || agent} · ` : ''}${context ? `${context.label} · ` : ''}${window.chatTime.chatTime(session.updatedAt, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE })}${session.state === 'waiting' ? ' · Needs input' : ''}`);
+    row.setAttribute('aria-label', `${session.pinned ? 'Pinned · ' : ''}${title}${lastText} · ${session.projectName ? `${session.projectName} · ` : ''}${session.worktreeBranch ? `Worktree ${session.worktreeBranch.replace(/^clanker\//, '')} · ` : ''}${agent ? `${names[agent] || agent} · ` : ''}${context ? `${context.label} · ` : ''}${window.chatTime.chatTime(session.updatedAt, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE })}${session.state === 'waiting' ? ' · Needs input' : ''}`);
 
     const lead = document.createElement('span');
     lead.className = 'history-lead';
@@ -1172,6 +1179,13 @@
       branches.setAttribute('aria-hidden', 'true');
       item.append(branches);
     }
+    if (session.worktreeBranch) {
+      const wtBadge = document.createElement('span');
+      wtBadge.className = 'history-wt-badge';
+      wtBadge.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="4.5" cy="3.5" r="1.7"/><circle cx="4.5" cy="12.5" r="1.7"/><circle cx="11.5" cy="6" r="1.7"/><path d="M4.5 5.2v5.6M11.5 7.7c0 2.5-3 2.1-7 3.4"/></svg>';
+      wtBadge.setAttribute('aria-hidden', 'true');
+      item.append(wtBadge);
+    }
     return item;
   }
 
@@ -1251,7 +1265,7 @@
     if (railRenaming) return;
     const activeFolders = chatFoldersEnabled ? lastFolders : [];
     // Where each tile was, so the ones that move glide smoothly into place.
-    const before = new Map([...historyList.querySelectorAll('.history-item[data-id]')].map((el) => [el.dataset.id, el.getBoundingClientRect().top]));
+    const before = measureGlidePositions(historyList);
     const wasExpanded = expandedFolderId;
     historyList.replaceChildren();
     const hasSessions = Array.isArray(sessions) && sessions.length > 0;
@@ -1378,17 +1392,44 @@
     glideHistory(before);
   }
 
+  // Pure layout Y relative to the document (immune to in-flight WAAPI/CSS transforms and viewport shifts).
+  function layoutTop(el) {
+    let y = 0;
+    for (let cur = el; cur; cur = cur.offsetParent) y += cur.offsetTop;
+    return y;
+  }
+
+  function canGlideContainer(container) {
+    if (!container || document.hidden || document.documentElement.hasAttribute('data-ui-loading')) return false;
+    if ((window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches) return false;
+    return container.offsetHeight > 0 && container.getBoundingClientRect().height > 0;
+  }
+
+  function measureGlidePositions(container = historyList) {
+    const positions = new Map();
+    if (!canGlideContainer(container)) return positions;
+    const base = layoutTop(container);
+    for (const el of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+      if (el.offsetHeight < 1) continue;
+      const key = el.dataset.folderId ? `f:${el.dataset.folderId}` : el.classList.contains('project-item') ? `p:${el.dataset.id}` : `c:${el.dataset.id}`;
+      positions.set(key, layoutTop(el) - base);
+    }
+    return positions;
+  }
+
   // A short, soft slide (FLIP): each tile that kept its chat but changed place starts at its old spot and eases to the new one.
   // The one travelling furthest up (the chat just opened) passes over the others. Skipped for reduced motion.
   const HISTORY_GLIDE_MS = 260;
   function glideHistory(before, container = historyList) {
-    if (!container || !before.size || (window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)')).matches) return;
+    if (!before?.size || !canGlideContainer(container)) return;
+    const base = layoutTop(container);
     let rising = null;
     for (const item of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+      if (item.offsetHeight < 1) continue;
       const key = item.dataset.folderId ? `f:${item.dataset.folderId}` : item.classList.contains('project-item') ? `p:${item.dataset.id}` : `c:${item.dataset.id}`;
       const from = before.get(key) ?? before.get(item.dataset.id);
       if (from === undefined) continue;
-      const dy = from - item.getBoundingClientRect().top;
+      const dy = from - (layoutTop(item) - base);
       if (Math.abs(dy) < 1) continue;
       // A tile stepping down dips a little in opacity while the rising one crosses it, so the two never read as overlapping.
       const frames = dy > 0 ? [{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }] : [{ transform: `translateY(${dy}px)`, opacity: 0.55 }, { transform: 'translateY(0)', opacity: 1 }];
@@ -1405,6 +1446,7 @@
 
   window.railChatRenderer = {
     renderChatItem,
+    measure: measureGlidePositions,
     glide: glideHistory,
     railTime,
     isRenaming: () => railRenaming,

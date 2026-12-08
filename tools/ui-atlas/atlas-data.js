@@ -258,9 +258,9 @@ const COMPETITOR_MATRIX = [
     verdict: 'Mark up images and PDFs, quote an audio range or inspect and attach a CAD view. Supported Antigravity and Codex image generation shows progress before the finished image.',
   },
   {
-    id: 'cross-vendor-orchestration', name: 'Cross-vendor agents, Architect & investigations', category: 'Providers & Routing', status: 'edge', priority: '',
-    clanker: 'Agent bridge · /architect · Loops',
-    verdict: 'Start detached jobs with the agent bridge, pass a plan between models with /architect, or run an investigation with its own worktree and budget.',
+    id: 'cross-vendor-orchestration', name: 'Multi-lane Routines, Councils & investigations', category: 'Providers & Routing', status: 'edge', priority: '',
+    clanker: 'Routines · Councils · clanker-ctl · Loops',
+    verdict: 'Compile Markdown Routines across isolated lane worktrees with inline book-spline fork/merge cards, inspect live Councils and subagents in the responsive Agents rail, coordinate via clanker-ctl, or run budgeted overnight Loops.',
   },
   {
     id: 'custom-harness', name: 'Replacing official CLI harnesses', category: 'Non-Goals', status: 'cut', priority: '',
@@ -303,6 +303,16 @@ const COMPETITOR_MATRIX = [
     id: 'send-feedback', name: 'In-app bug reports & feature requests', category: 'Workflow & Safety', status: 'edge', priority: '',
     clanker: 'Send feedback on the rail',
     verdict: 'Files a GitHub issue under your own account, with files and a diagnostics preview you can switch off. Your reports shows its status and lets you edit or withdraw it.',
+  },
+  {
+    id: 'usage-history', name: 'Historical token & cost Usage History', category: 'Providers & Routing', status: 'have', priority: '',
+    clanker: 'Settings → Usage History',
+    verdict: 'Aggregates input, cached, cache-write and output tokens plus equivalent API cost across stored chats by time range, provider, model and work-context component.',
+  },
+  {
+    id: 'queue-pause-barrier', name: 'Queue Pause-before barriers & inline scheduling', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Right-click → Pause before / Schedule prompt',
+    verdict: 'Place a one-shot pause barrier before any queued or scheduled prompt so earlier turns auto-fire and stop before it, or switch between queue and 3-mode scheduling inline while preserving attachments and order.',
   },
 ].map(row => ({
   ...row,

@@ -851,7 +851,7 @@ class StreamEngine extends EventEmitter {
    * question cards to be answered. The scheduler's unattended engine keeps
    * it off (auto mode, never blocks on a click).
    */
-  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, costPricer = defaultTurnCost, agyHome = undefined } = {}) {
+  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true } = {}) {
     super();
     this.agyLimit = null; // the quota failure this process reported on stderr
     this.limitShown = false; // ... and whether the reply already says so
@@ -871,10 +871,16 @@ class StreamEngine extends EventEmitter {
     this.warmAgyTimer = null; // idle TTL timer that closes warmAgy to save RAM
     this.codexIdleTimer = null; // idle TTL timer that closes codexServer to save RAM
     this.lastWarmAt = 0;
-    this.bridgeAgents = new (require('./bridge-agents').BridgeAgents)(chatId, event => this.emit('event', event));
+    if (pollBridgeAgents) {
+      this.bridgeAgents = new (require('./bridge-agents').BridgeAgents)(chatId, event => this.emit('event', event));
+      this.bridgeTimer = setInterval(() => this.bridgeAgents.poll(this.cwd), 2000);
+      this.bridgeTimer.unref();
+    } else {
+      // Delegated engine (e.g. RustStreamEngine's lazy Node fallback): parent owns BridgeAgents polling for this chatId.
+      this.bridgeAgents = { active: false, poll() {} };
+      this.bridgeTimer = null;
+    }
     this.chatEnv = chatId ? { CLANKER_CHAT_ID: chatId } : {};
-    this.bridgeTimer = setInterval(() => this.bridgeAgents.poll(this.cwd), 2000);
-    this.bridgeTimer.unref();
     this.models = models;
     this.interactive = interactive;
     this.permissionMode = permissionMode; // 'ask' | 'auto' | 'fullAccess' | null

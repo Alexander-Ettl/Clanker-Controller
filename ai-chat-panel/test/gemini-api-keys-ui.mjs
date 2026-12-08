@@ -183,6 +183,48 @@ try {
     await holdCard.locator('button', { hasText: 'Continue on subscription' }).click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'apiCapChoice')), { type: 'apiCapChoice', choice: 'subscription' });
 
+    // Composer auto-scheduling: 0% Antigravity subscription quota must NOT force-schedule Gemini 4 Neon
+    // when Gemini API keys are enabled with budget left, and must re-arm when keys are off/capped or on non-Neon models.
+    await send({
+      type: 'modelCatalog',
+      catalog: [
+        { id: 'gemini-4-neon-high', agent: 'gemini', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', shortLabel: '4 Neon High' },
+        { id: 'gemini-4-carbon-high', agent: 'gemini', model: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', shortLabel: '4 Carbon High' },
+      ],
+      available: [
+        { id: 'gemini-4-neon-high', agent: 'gemini', model: 'gemini-4-neon-high', label: 'Gemini 4 Neon High', shortLabel: '4 Neon High' },
+        { id: 'gemini-4-carbon-high', agent: 'gemini', model: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High', shortLabel: '4 Carbon High' },
+      ],
+    });
+    await send({ type: 'setActive', modelId: 'gemini-4-neon-high' });
+    const resetAt = Math.floor(Date.now() / 1000) + 5400;
+    await send({ type: 'quotas', quotas: { gemini: { remaining: 0, used: 100, resetsAt: resetAt, windowLabel: '5h' } } });
+    // With API budget available from cliConnections above, Neon must NOT be auto-forced into scheduled mode.
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), false, `${theme}: Neon with API budget stays unscheduled at 0% sub quota`);
+    assert.doesNotMatch(await page.locator('#promptInput').getAttribute('placeholder') || '', /when quota resets/i);
+
+    // Sending a prompt sends normally instead of calling scheduleTask.
+    await page.locator('#promptInput').fill('Run on Gemini API key');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.sent.findLast((m) => m.type === 'send' || m.type === 'scheduleTask')?.type), 'send', `${theme}: sends normally instead of scheduling`);
+
+    // When API keys are capped, Neon cleanly re-arms auto-scheduling at 0% subscription quota.
+    const allCapped = { ...api, keys: KEYS.map((k) => ({ ...k, spentUsd: 8, remainingUsd: 0, state: 'capped' })), spentUsd: 32, remainingUsd: 0 };
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false, geminiApi: allCapped,
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), true, `${theme}: Neon arms scheduling once all API keys are capped`);
+
+    // Restoring API budget immediately disarms scheduling for Neon, while Carbon (non-Neon) still arms scheduling.
+    await send({
+      type: 'cliConnections', setupNeeded: false, checking: false, geminiApi: api,
+      providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
+    });
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), false, `${theme}: Neon disarms scheduling once API budget is available`);
+    await send({ type: 'setActive', modelId: 'gemini-4-carbon-high' });
+    assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('is-scheduled')), true, `${theme}: non-Neon Gemini model still auto-schedules at 0% quota`);
+
     assert.deepEqual(problems.filter((p) => !/favicon/i.test(String(p))), [], 'no console errors');
     await page.close();
   }

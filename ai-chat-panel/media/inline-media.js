@@ -116,8 +116,10 @@
   const peakCache = new Map();
   function decodeWaveform(uri, barCount = WAVE_BARS) {
     if (!uri || typeof fetch !== 'function') return Promise.resolve(null);
+    // Prefer OfflineAudioContext so decoding peaks never opens a live OS playback stream (taskbar speaker badge).
+    const OfflineCtx = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
     const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
-    if (!AudioCtx) return Promise.resolve(null);
+    if (!OfflineCtx && !AudioCtx) return Promise.resolve(null);
     const key = `${barCount}:${uri}`;
     if (!peakCache.has(key)) {
       const job = (async () => {
@@ -125,14 +127,14 @@
         try {
           const res = await fetch(uri);
           const buf = await res.arrayBuffer();
-          ctx = new AudioCtx();
+          ctx = OfflineCtx ? new OfflineCtx(1, 1, 44100) : new AudioCtx();
           const audioBuf = await ctx.decodeAudioData(buf.slice(0));
           const ch0 = audioBuf.getChannelData(0);
           return computePeaks(ch0, barCount);
         } catch {
           return null;
         } finally {
-          if (ctx?.close) void ctx.close().catch(() => {});
+          if (ctx?.close) void Promise.resolve(ctx.close()).catch(() => {});
         }
       })();
       peakCache.set(key, job);

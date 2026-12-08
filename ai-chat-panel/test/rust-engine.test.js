@@ -293,3 +293,53 @@ test('Single shared clanker-core process multiplexes two concurrent chats indepe
   assert.match(evB.find((e) => e.type === 'delta')?.text || '', /BETA_CHAT_PROMPT/);
   assert.doesNotMatch(evB.find((e) => e.type === 'delta')?.text || '', /ALPHA_CHAT_PROMPT/);
 });
+
+test('RustStreamEngine lazy Node fallback does not spawn a duplicate BridgeAgents poller or re-emit historical jobs', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-bridge-dedup-'));
+  const cwd = path.join(root, 'ws');
+  const jobDir = path.join(cwd, '_work', 'clanker', 'old-council-job');
+  fs.mkdirSync(jobDir, { recursive: true });
+  const chatId = 'chat-bridge-dedup';
+  fs.writeFileSync(path.join(jobDir, 'request.json'), JSON.stringify({
+    id: 'council-old-claude',
+    from: chatId,
+    agent: 'claude',
+    model: 'claude-opus-5-5',
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    cwd,
+  }));
+  fs.writeFileSync(path.join(jobDir, 'status.json'), JSON.stringify({
+    state: 'done',
+    startedAt: new Date(Date.now() - 3600_000).toISOString(),
+    finishedAt: new Date(Date.now() - 3500_000).toISOString(),
+  }));
+  fs.writeFileSync(path.join(jobDir, 'result.md'), 'Historical council findings.');
+
+  const engine = new RustStreamEngine({
+    cwd,
+    chatId,
+    requireRustCore: false,
+    useHostDaemon: false,
+  });
+  t.after(() => {
+    engine.dispose();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
+  });
+
+  const starts = [];
+  engine.on('event', (ev) => {
+    if (ev?.type === 'subagent_start') starts.push(ev);
+  });
+
+  // Initial poll on RustStreamEngine discovers the historical job once (tagged historical: true).
+  engine.bridgeAgents.poll(cwd);
+  assert.equal(starts.length, 1, 'parent BridgeAgents emits historical job once');
+  assert.equal(starts[0].historical, true, 'completed job discovered on poll is tagged historical');
+
+  // Switching to Node StreamEngine (e.g. Antigravity CLI -> Gemini API key) must NOT spawn a second poller.
+  const nodeEngine = engine._getNodeEngine();
+  assert.equal(nodeEngine.bridgeTimer, null, 'delegated Node StreamEngine has no duplicate bridgeTimer');
+  nodeEngine.bridgeAgents.poll(cwd);
+  engine.bridgeAgents.poll(cwd);
+  assert.equal(starts.length, 1, 'no duplicate subagent_start emitted after lazy Node engine creation');
+});

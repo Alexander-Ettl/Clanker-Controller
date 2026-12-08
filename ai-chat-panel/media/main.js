@@ -3254,8 +3254,10 @@
     return lastQuotas[agent] || null;
   }
   function queuedTurnBlocked(entry) {
-    const agent = optionFor(entry?.modelId)?.agent;
+    const option = optionFor(entry?.modelId);
+    const agent = option?.agent;
     if (!agent || agent === 'auto') return false;
+    if (agent === 'gemini' && hasGeminiApiBudget(option, { source: 'manual' })) return false;
     return !entry?.scheduled && schedulerTasks.some(task => task.status === 'pending' && task.chatId === currentChatId && task.model === agent
       && (agent !== 'gemini' || !task.modelId || !entry?.modelId || task.modelId === entry.modelId) && resetWaiting(task));
   }
@@ -3276,8 +3278,16 @@
     return typeof resetsAt === 'number' ? resetsAt * 1000 : null;
   }
   function resetWaiting(task) {
-    const quota = quotaForEntry(optionFor(task?.modelId), task?.model);
-    return task?.dispatchTrigger === 'quota-reset' && (Date.parse(task.notBefore) > Date.now() || quota?.remaining === 0 || quota?.secondary?.remaining === 0);
+    const option = optionFor(task?.modelId);
+    const quota = quotaForEntry(option, task?.model);
+    if (task?.dispatchTrigger !== 'quota-reset') return false;
+    if (task?.model === 'gemini' && hasGeminiApiBudget(option || { id: task?.modelId, model: task?.modelId }, { source: 'scheduled' })) return false;
+    return Date.parse(task.notBefore) > Date.now() || quota?.remaining === 0 || quota?.secondary?.remaining === 0;
+  }
+  function scheduledSendBlocked(task) {
+    if (!resetWaiting(task)) return false;
+    if (task?.model === 'gemini' && hasGeminiApiBudget(optionFor(task?.modelId) || { id: task?.modelId, model: task?.modelId }, { source: 'manual' })) return false;
+    return true;
   }
   function resetLabel(task) {
     const at = fireTimeOf(task);
@@ -3392,10 +3402,10 @@
     });
     document.querySelectorAll('.turn-queue-item .is-primary').forEach(button => {
       const row = button.closest('.turn-queue-item'), entry = row.queueEntry;
-      button.disabled = row.classList.contains('is-scheduled') ? resetWaiting(entry) : queuedTurnBlocked(entry);
+      button.disabled = row.classList.contains('is-scheduled') ? scheduledSendBlocked(entry) : queuedTurnBlocked(entry);
     });
     document.querySelectorAll('.queue-card .queue-take[data-reset-send]').forEach(button => {
-      button.disabled = resetWaiting(schedulerTasks.find(task => task.id === button.dataset.resetSend));
+      button.disabled = scheduledSendBlocked(schedulerTasks.find(task => task.id === button.dataset.resetSend));
     });
     refreshQueueHeading();
     queueBtn.classList.toggle('is-pill', Boolean(next));
@@ -3515,7 +3525,7 @@
     const take = (icon, label, title, type) => {
       const btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'queue-delete queue-take'; btn.title = title; btn.innerHTML = `${icon}<span>${label}</span>`;
-      if (type === 'dispatchNowWithAutoRoute') { btn.dataset.resetSend = task.id; btn.disabled = resetWaiting(task); }
+      if (type === 'dispatchNowWithAutoRoute') { btn.dataset.resetSend = task.id; btn.disabled = scheduledSendBlocked(task); }
       btn.addEventListener('click', () => { card.classList.add('is-leaving'); vscode.postMessage({ type, taskId: task.id }); closeModal(queueModal.el); });
       return btn;
     };
@@ -4339,13 +4349,26 @@
   // model just answered with a usage-limit message; a normal reply from it clears that again.
   // The clock still overrides (send anyway, or schedule while usage is left) until the model or chat changes.
   const limitHitAgents = new Set();
+  let lastGeminiApi = null;
   let scheduleChoice = null; // the clock's own pick; null follows the model's usage
   function activeModelOption() { return activeAgent === 'auto' ? null : optionFor(activeModelId); }
   function limitScope(agent, modelId) { return agent === 'gemini' && modelId ? `gemini:${modelId}` : agent; }
   function modelIdForLabel(agent, label) {
     return (label && [...MODEL_OPTIONS, ...availableModels].find((option) => option.agent === agent && option.label === label)?.id) || null;
   }
+  /** Mirrors lib/gemini-api-keys.js hasAvailableBudget(): true when enabled API keys have room left for this Neon model. */
+  function hasGeminiApiBudget(option, { source = 'manual' } = {}) {
+    const api = lastGeminiApi;
+    if (!api?.enabled || !Array.isArray(api.keys) || !api.keys.length) return false;
+    const model = String(option?.model || option?.id || '');
+    if (!/^(?:gemini:)?gemini-4-neon(?:-|$)/i.test(model)) return false;
+    if (source !== 'manual' && !api.allowAutomation) return false;
+    if (api.priority !== 'api-first' && api.autoSwitch === false) return false;
+    const floor = Math.min(0.25, Number(api.capUsd) || 8);
+    return api.keys.some((k) => k && k.state !== 'capped' && Number(k.remainingUsd) >= floor);
+  }
   function isOutOfUsage(agent, option = activeModelOption()) {
+    if (agent === 'gemini' && hasGeminiApiBudget(option, { source: 'manual' })) return false;
     const quota = quotaForEntry(option, agent);
     const scope = limitScope(agent, option?.id);
     const hit = limitHitAgents.has(agent) || (scope !== agent && limitHitAgents.has(scope));
@@ -4515,7 +4538,7 @@
     showContextMenu(x, y, `Actions for ${shownName(attachment?.name) || 'image'}`, entries);
   }
 
-  // One small glass menu for every right-click: entries are { icon, text, action, hint?, run }. The first entry has focus.
+  // One small glass menu for every right-click: entries are { icon, text, action, hint?, run }, { divider: true }, or { pair: [a, b] }.
   function showContextMenu(x, y, label, entries, queueRow = null, { heading = '', anchor = null, className = '' } = {}) {
     closeImageMenu?.();
     queueMenuRow = queueRow;
@@ -4523,10 +4546,11 @@
     menu.className = `image-context-menu${className ? ` ${className}` : ''}`;
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', label);
-    const items = entries.map(({ icon, text, action, hint, danger, disabled, title, selected, run }) => {
+    const items = [];
+    const buildItem = ({ icon = '', text, action, hint, danger, disabled, title, selected, accent, run }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `image-context-item${danger ? ' is-danger' : ''}${selected ? ' is-selected' : ''}`;
+      btn.className = `image-context-item${danger ? ' is-danger' : ''}${selected ? ' is-selected' : ''}${accent ? ` is-accent-${accent}` : ''}`;
       if (selected !== undefined) btn.setAttribute('aria-checked', String(Boolean(selected)));
       btn.dataset.action = action;
       btn.setAttribute('role', 'menuitem');
@@ -4534,7 +4558,23 @@
       if (title) btn.title = title;
       btn.innerHTML = `${icon}<span>${escapeHtml(text)}</span>${hint ? `<kbd class="image-context-hint">${escapeHtml(hint)}</kbd>` : ''}`;
       btn.addEventListener('click', (event) => { event.stopPropagation(); if (disabled) return; closeImageMenu?.(); run(); });
+      items.push(btn);
       return btn;
+    };
+    const nodes = entries.map((entry) => {
+      if (entry.divider) {
+        const sep = document.createElement('div');
+        sep.className = 'image-context-divider';
+        sep.setAttribute('role', 'separator');
+        return sep;
+      }
+      if (Array.isArray(entry.pair)) {
+        const pair = document.createElement('div');
+        pair.className = 'image-context-pair';
+        pair.append(...entry.pair.map(buildItem));
+        return pair;
+      }
+      return buildItem(entry);
     });
     const enabled = items.filter(item => !item.disabled);
     const returnFocus = document.activeElement;
@@ -4544,7 +4584,7 @@
       head.textContent = heading;
       menu.append(head);
     }
-    menu.append(...items);
+    menu.append(...nodes);
     document.body.appendChild(menu);
     const rect = menu.getBoundingClientRect();
     // Opens below the anchor (the clicked pill) or at the pointer; flips above when the bottom edge is too near.
@@ -8379,16 +8419,24 @@
   }
 
   // P17-L: hairline icons, no emoji.
-  const queueSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const queueSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const QUEUE_ICONS = {
-    send: queueSvg('<path d="M3 8h9.5"/><path d="M8.75 4.25 12.5 8l-3.75 3.75"/>'),
-    up: queueSvg('<path d="m4.5 9.75 3.5-3.5 3.5 3.5"/>'),
-    down: queueSvg('<path d="m4.5 6.25 3.5 3.5 3.5-3.5"/>'),
+    send: queueSvg('<path d="M2.75 8h10.5"/><path d="m8.75 3.75 4.5 4.25-4.5 4.25"/>'),
+    up: queueSvg('<path d="M8 12.25V3.75"/><path d="m4.25 7.5 3.75-3.75 3.75 3.75"/>'),
+    down: queueSvg('<path d="M8 3.75v8.5"/><path d="m4.25 8.5 3.75 3.75 3.75-3.75"/>'),
     edit: PENCIL_SVG,
-    remove: queueSvg(TRASH_PATH),
+    remove: queueSvg('<path d="M3 4.5h10M6 4.5V3.25A1 1 0 0 1 7 2.25h2a1 1 0 0 1 1 1V4.5m-5.5 0 .6 8.2a1.2 1.2 0 0 0 1.2 1.05h3.4a1.2 1.2 0 0 0 1.2-1.05l.6-8.2"/>'),
     unschedule: queueSvg('<path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6h6.75a4 4 0 0 1 0 8H7"/>'),
     pause: queueSvg('<path d="M5.5 4v8M10.5 4v8"/>'),
+    pauseBefore: queueSvg('<circle cx="8" cy="8" r="5.25"/><path d="M6.6 5.9v4.2M9.4 5.9v4.2"/>'),
     play: queueSvg('<path d="m5.5 3.5 7 4.5-7 4.5z"/>'),
+    schedule: queueSvg('<circle cx="8" cy="8.25" r="5.25"/><path d="M8 5.5v2.75l2 1.2"/>'),
+    resetMode: queueSvg('<path d="M12.75 8a4.75 4.75 0 1 1-1.5-3.45"/><path d="M12.75 3v2.5h-2.5"/>'),
+    timerMode: queueSvg('<circle cx="8" cy="9" r="4.75"/><path d="M8 6.5V9l1.6 1M6.5 2.25h3"/>'),
+    calendarMode: queueSvg('<rect x="2.5" y="3.5" width="11" height="10" rx="2.25"/><path d="M2.5 7h11M5.5 2v2.5M10.5 2v2.5"/>'),
+    model: queueSvg('<path d="M2.75 5h10.5M2.75 11h10.5"/><circle cx="6" cy="5" r="1.5" fill="var(--popup-surface, #1c1e24)"/><circle cx="10" cy="11" r="1.5" fill="var(--popup-surface, #1c1e24)"/>'),
+    copy: queueSvg('<rect x="5.5" y="5.5" width="7.75" height="7.75" rx="1.75"/><path d="M3.25 10.25V4.75a1.5 1.5 0 0 1 1.5-1.5h5.5"/>'),
+    select: queueSvg('<rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.5"/><path d="m5.5 8.15 1.7 1.7 3.3-3.5"/>'),
     search: queueSvg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
     close: queueSvg('<path d="m4.5 4.5 7 7m0-7-7 7"/>'),
     combine: queueSvg('<rect x="2" y="2" width="8" height="8" rx="2.2"/><rect x="6" y="6" width="8" height="8" rx="2.2"/><path d="M6 8.2A2.2 2.2 0 0 1 8.2 6H10v1.8A2.2 2.2 0 0 1 7.8 10H6z" fill="currentColor" stroke="none" opacity=".5"/>'),
@@ -9170,6 +9218,333 @@
     const heading = turns.length > 1 ? `Use for ${turns.length} queued prompts` : 'Model for this prompt';
     showContextMenu(x, y, heading, entries, null, { heading, anchor, className: 'is-model-picker' });
   }
+  function toggleQueuePauseBefore(row, scheduled) {
+    const entry = row?.queueEntry;
+    if (!entry) return;
+    const next = !entry.pauseBefore;
+    entry.pauseBefore = next;
+    if (scheduled) {
+      const task = schedulerTasks.find((t) => t.id === entry.id);
+      if (task) task.pauseBefore = next;
+      vscode.postMessage({ type: 'setScheduledPauseBefore', taskId: entry.id, pauseBefore: next });
+    } else {
+      const turn = turnQueue.find((t) => t.id === entry.id);
+      if (turn) turn.pauseBefore = next;
+      queueAction('setQueuedPauseBefore', { id: entry.id, pauseBefore: next });
+    }
+    renderTurnQueue();
+    showToast(next ? 'Queue will pause before this prompt' : 'Pause barrier removed');
+  }
+  /** Compact 3-mode (Usage reset / Timer / Calendar) schedule popover launched from a queued prompt's context menu. */
+  function openQueueSchedulePicker(row, scheduled, x, y) {
+    const entry = row?.queueEntry;
+    if (!entry) return;
+    closeImageMenu?.();
+    const STEPS = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
+    const stepChip = (min) => (min < 60 ? `${min} min` : `${min / 60} h`);
+    const stepName = (min) => (min < 60 ? `${min} min` : `${min / 60} ${min === 60 ? 'hour' : 'hours'}`);
+    const prefs = window.TIME_PREFS || {};
+    const cycle = { '24h': 'h23', '12h': 'h12' }[prefs.timeFormat || '24h'];
+    const fmtClock = (date) => date.toLocaleTimeString(prefs.locale, { hour: '2-digit', minute: '2-digit', ...(cycle ? { hourCycle: cycle } : {}) });
+    const startOfDay = (d) => new Date(new Date(d).setHours(0, 0, 0, 0));
+    const dayOffset = (d, now = new Date()) => Math.round((startOfDay(d) - startOfDay(now)) / 864e5);
+    const dayName = (d) => {
+      const off = dayOffset(d);
+      return off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : d.toLocaleDateString(prefs.locale, { weekday: 'short', day: 'numeric', month: 'short' });
+    };
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const countdownStr = (ms) => {
+      const s = Math.max(0, Math.ceil(ms / 1000));
+      if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+      return s >= 3600 ? `${Math.floor(s / 3600)}:${pad2(Math.floor((s % 3600) / 60))}:${pad2(s % 60)}` : `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+    };
+
+    const opt = optionFor(entry.modelId) || (scheduled && MODEL_OPTIONS.find((c) => c.agent === entry.model)) || optionFor(activeModelId);
+    const isAuto = entry.modelId === 'auto' || entry.model === 'auto';
+    const targetAgent = isAuto ? (entry.resetAgent || lastReplyAgent() || 'claude') : (opt?.agent || entry.model || 'claude');
+    const initialAt = scheduled && entry.dispatchTrigger === 'fixed-time' && Number.isFinite(Date.parse(entry.dispatchTime || ''))
+      ? Date.parse(entry.dispatchTime) : null;
+    let mode = scheduled ? (entry.dispatchTrigger === 'fixed-time' ? 'calendar' : 'reset') : (['reset', 'timer', 'calendar'].includes(window.SCHEDULE_MODE) ? window.SCHEDULE_MODE : 'reset');
+    let resetKey = scheduled && entry.resetWindow === '7d' ? '7d' : '5h';
+    const baseDate = initialAt && initialAt > Date.now() ? new Date(initialAt) : (() => {
+      const d = new Date(Date.now() + 60 * 60000);
+      d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+      return d;
+    })();
+    let sel = { day: startOfDay(baseDate), h: baseDate.getHours(), m: baseDate.getMinutes() };
+    let viewMonth = new Date(sel.day.getFullYear(), sel.day.getMonth(), 1);
+
+    const menu = document.createElement('div');
+    menu.className = 'image-context-menu is-schedule-picker';
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', scheduled ? 'Change prompt schedule' : 'Schedule prompt');
+    queueMenuRow = row;
+
+    const tabs = document.createElement('div');
+    tabs.className = 'qsp-tabs';
+    tabs.setAttribute('role', 'tablist');
+    const tabDefs = [
+      { id: 'reset', label: 'Reset', icon: QUEUE_ICONS.resetMode },
+      { id: 'timer', label: 'Timer', icon: QUEUE_ICONS.timerMode },
+      { id: 'calendar', label: 'Calendar', icon: QUEUE_ICONS.calendarMode },
+    ];
+    const tabEls = tabDefs.map((def) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qsp-tab';
+      b.setAttribute('role', 'tab');
+      b.dataset.mode = def.id;
+      b.innerHTML = `${def.icon}<span>${def.label}</span>`;
+      b.addEventListener('click', () => { mode = def.id; render(); });
+      tabs.append(b);
+      return b;
+    });
+
+    const body = document.createElement('div');
+    body.className = 'qsp-body';
+    const foot = document.createElement('div');
+    foot.className = 'qsp-foot';
+    menu.append(tabs, body, foot);
+
+    const applySchedule = ({ dispatchTrigger, dispatchTime, resetWindow, label }) => {
+      closeImageMenu?.();
+      vscode.postMessage({ type: 'scheduleMode', mode });
+      if (scheduled) {
+        const attachments = (entry.attachments || []).map((a) => a.absolutePath || a.relativePath).filter(Boolean);
+        vscode.postMessage({
+          type: 'saveScheduledDraft',
+          taskId: entry.id,
+          editing: false,
+          clearReset: dispatchTrigger !== 'quota-reset',
+          turn: { text: entry.prompt, modelId: entry.modelId || entry.model, attachments },
+          schedule: {
+            dispatchTrigger,
+            ...(dispatchTime ? { dispatchTime } : {}),
+            ...(resetWindow ? { resetWindow } : {}),
+            ...(isAuto ? { resetAgent: targetAgent } : {}),
+          },
+        });
+      } else {
+        queueAction('scheduleQueuedTurn', {
+          id: entry.id,
+          agent: targetAgent,
+          task: {
+            model: isAuto ? 'auto' : targetAgent,
+            modelId: isAuto ? 'auto' : (entry.modelId || opt?.id),
+            ...(isAuto ? { resetAgent: targetAgent } : {}),
+            dispatchTrigger,
+            ...(dispatchTime ? { dispatchTime } : {}),
+            ...(resetWindow ? { resetWindow } : {}),
+          },
+        });
+      }
+      showToast(label || 'Prompt scheduled');
+    };
+
+    const renderReset = () => {
+      const quota = quotaForEntry(isAuto ? null : opt, targetAgent);
+      const windows = [
+        { key: '5h', name: '5h', remaining: quota?.remaining ?? null, resetsAt: quota?.resetsAt ?? null },
+        { key: '7d', name: '7d', remaining: quota?.secondary?.remaining ?? null, resetsAt: quota?.secondary?.resetsAt ?? null },
+      ];
+      const list = document.createElement('div');
+      list.className = 'timer-windows';
+      for (const w of windows) {
+        const pct = w.remaining == null ? null : Math.max(0, Math.min(100, Math.round(w.remaining)));
+        const eta = w.resetsAt && w.resetsAt * 1000 > Date.now() ? countdownStr(w.resetsAt * 1000 - Date.now()) : '';
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `timer-window${w.key === resetKey ? ' is-sel' : ''}${pct != null && pct <= 20 ? ' is-low' : ''}`;
+        b.dataset.window = w.key;
+        b.innerHTML = `<span class="timer-window-dot"></span><span>${w.name}</span><span class="timer-bar"><b style="--pct:${pct ?? 0}"></b></span><span class="timer-window-pct">${pct == null ? '—' : `${pct}%`}</span><span class="timer-window-eta">${eta || 'Reset'}</span>`;
+        b.addEventListener('click', () => {
+          resetKey = w.key;
+          applySchedule({
+            dispatchTrigger: 'quota-reset',
+            resetWindow: w.key,
+            label: w.key === '7d' ? 'Scheduled for weekly limit reset' : 'Scheduled for 5h limit reset',
+          });
+        });
+        list.append(b);
+      }
+      body.replaceChildren(list);
+      const note = document.createElement('span');
+      note.className = 'timer-note';
+      note.textContent = `Waits for ${AGENT_LABELS[targetAgent] || targetAgent} reset`;
+      foot.replaceChildren(note);
+    };
+
+    const renderTimer = () => {
+      const grid = document.createElement('div');
+      grid.className = 'timer-chips';
+      for (const mins of STEPS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'timer-chip';
+        b.dataset.minutes = String(mins);
+        b.textContent = stepChip(mins);
+        b.title = `Send after ${stepName(mins)}`;
+        b.addEventListener('click', () => {
+          const at = Date.now() + mins * 60000;
+          applySchedule({
+            dispatchTrigger: 'fixed-time',
+            dispatchTime: new Date(at).toISOString(),
+            label: `Scheduled in ${stepName(mins)} (${fmtClock(new Date(at))})`,
+          });
+        });
+        grid.append(b);
+      }
+      body.replaceChildren(grid);
+      const note = document.createElement('span');
+      note.className = 'timer-note';
+      note.textContent = 'Pick a delay to schedule immediately';
+      foot.replaceChildren(note);
+    };
+
+    const renderCalendar = () => {
+      const cal = document.createElement('div');
+      cal.className = 'timer-calendar';
+      const now = new Date();
+      const today = startOfDay(now);
+      const prevIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 4 5.5 8l4 4"/></svg>';
+      const nextIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4l4 4-4 4"/></svg>';
+      const monthBar = document.createElement('div');
+      monthBar.className = 'timer-monthbar';
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button'; prevBtn.className = 'timer-nav'; prevBtn.innerHTML = prevIcon; prevBtn.setAttribute('aria-label', 'Previous month');
+      prevBtn.disabled = viewMonth <= new Date(today.getFullYear(), today.getMonth(), 1);
+      prevBtn.addEventListener('click', () => { viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1); render(); });
+      const monthLabel = document.createElement('span');
+      monthLabel.className = 'timer-month';
+      monthLabel.textContent = viewMonth.toLocaleDateString(prefs.locale, { month: 'long', year: 'numeric' });
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button'; nextBtn.className = 'timer-nav'; nextBtn.innerHTML = nextIcon; nextBtn.setAttribute('aria-label', 'Next month');
+      nextBtn.addEventListener('click', () => { viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1); render(); });
+      monthBar.append(prevBtn, monthLabel, nextBtn);
+
+      const weekdays = document.createElement('div');
+      weekdays.className = 'timer-weekdays';
+      const mon = new Date(2024, 0, 1);
+      for (let i = 0; i < 7; i++) {
+        const s = document.createElement('span');
+        s.textContent = new Date(mon.getTime() + i * 864e5).toLocaleDateString(prefs.locale, { weekday: 'narrow' });
+        weekdays.append(s);
+      }
+      const days = document.createElement('div');
+      days.className = 'timer-days';
+      const first = new Date(viewMonth.getFullYear(), viewMonth.getMonth(), 1);
+      const offset = (first.getDay() + 6) % 7;
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(viewMonth.getFullYear(), viewMonth.getMonth(), 1 - offset + i);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'timer-day' + (d.getMonth() !== viewMonth.getMonth() ? ' is-other' : '') + (+d === +today ? ' is-today' : '') + (+d === +sel.day ? ' is-sel' : '');
+        btn.textContent = String(d.getDate());
+        btn.disabled = d < today;
+        btn.addEventListener('click', () => { sel.day = d; viewMonth = new Date(d.getFullYear(), d.getMonth(), 1); render(); });
+        days.append(btn);
+      }
+
+      const timeRow = document.createElement('div');
+      timeRow.className = 'timer-time';
+      const mkField = (unit, val, step) => {
+        const field = document.createElement('div');
+        field.className = 'timer-field';
+        const down = document.createElement('button');
+        down.type = 'button'; down.className = 'timer-nav'; down.innerHTML = prevIcon; down.setAttribute('aria-label', `Earlier ${unit}`);
+        down.addEventListener('click', () => { step(-1); render(); });
+        const num = document.createElement('span');
+        num.className = 'timer-num'; num.textContent = pad2(val);
+        const up = document.createElement('button');
+        up.type = 'button'; up.className = 'timer-nav'; up.innerHTML = nextIcon; up.setAttribute('aria-label', `Later ${unit}`);
+        up.addEventListener('click', () => { step(1); render(); });
+        field.append(down, num, up);
+        return field;
+      };
+      const colon = document.createElement('b'); colon.textContent = ':';
+      timeRow.append(
+        mkField('hour', sel.h, (d) => { sel.h = (sel.h + d + 24) % 24; }),
+        colon,
+        mkField('minute', sel.m, (d) => { const nextM = sel.m + d * 5; sel.m = ((nextM % 60) + 60) % 60; if (nextM >= 60) sel.h = (sel.h + 1) % 24; else if (nextM < 0) sel.h = (sel.h + 23) % 24; }),
+      );
+
+      cal.append(monthBar, weekdays, days, timeRow);
+      body.replaceChildren(cal);
+
+      const chosen = new Date(sel.day.getFullYear(), sel.day.getMonth(), sel.day.getDate(), sel.h, sel.m, 0, 0);
+      const targetAt = Math.max(chosen.getTime(), Date.now() + 60000);
+      const summary = document.createElement('span');
+      summary.className = 'timer-note';
+      summary.textContent = `${dayName(chosen)} ${fmtClock(chosen)}`;
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = 'qsp-apply';
+      confirmBtn.textContent = scheduled ? 'Update' : 'Schedule';
+      confirmBtn.addEventListener('click', () => {
+        applySchedule({
+          dispatchTrigger: 'fixed-time',
+          dispatchTime: new Date(targetAt).toISOString(),
+          label: `Scheduled for ${dayName(new Date(targetAt))} at ${fmtClock(new Date(targetAt))}`,
+        });
+      });
+      foot.replaceChildren(summary, confirmBtn);
+    };
+
+    const place = () => {
+      const rect = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
+    };
+
+    const render = () => {
+      for (const b of tabEls) {
+        const active = b.dataset.mode === mode;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', String(active));
+      }
+      if (mode === 'reset') renderReset();
+      else if (mode === 'timer') renderTimer();
+      else renderCalendar();
+      if (scheduled) {
+        const unsched = document.createElement('button');
+        unsched.type = 'button';
+        unsched.className = 'qsp-unsched';
+        unsched.textContent = 'Remove';
+        unsched.title = 'Remove schedule and keep as a normal queued prompt';
+        unsched.addEventListener('click', () => {
+          closeImageMenu?.();
+          vscode.postMessage({ type: 'unscheduleToQueue', chatId: currentChatId, taskId: entry.id });
+          showToast('Schedule removed · kept in queue');
+        });
+        foot.append(unsched);
+      }
+      requestAnimationFrame(place);
+    };
+
+    document.body.appendChild(menu);
+    render();
+    place();
+    const returnFocus = document.activeElement;
+    const onPointerDown = (event) => { if (!menu.contains(event.target)) closeImageMenu?.(); };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeImageMenu?.(); }
+    };
+    const dismiss = () => closeImageMenu?.();
+    closeImageMenu = () => {
+      const restore = menu.contains(document.activeElement);
+      closeImageMenu = null;
+      queueMenuRow = null;
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', dismiss);
+      menu.remove();
+      if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('blur', dismiss);
+    (tabEls.find((b) => b.dataset.mode === mode) || tabEls[0])?.focus({ preventScroll: true });
+  }
   // The pick always applies to every covered prompt, including ones that already use that model (they just stay as they are).
   function setQueuedModels(targets, modelId) {
     const prev = targets.map((t) => ({ kind: t.kind, id: t.id, modelId: t.modelId }));
@@ -9924,18 +10299,13 @@
       }
       row.append(controls);
       row.querySelector('.is-primary').setAttribute('aria-label', 'Send Now'); // the title explains the state; the name stays put
-      const MODEL_MENU_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>';
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         event.stopPropagation();
         closeQueuePreview();
         const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
         const idx = rows.indexOf(row);
-        const titleAction = action => queueAction('nameQueuedPrompt', {
-          id: row.queueEntry.id, scheduled, action,
-          text: scheduled ? row.queueEntry.prompt : row.queueEntry.text,
-          label: row._queueBaseText,
-        });
+        const pausedBefore = row.queueEntry.pauseBefore === true;
         const menuItems = [];
         if (!scheduled && row.queueEntry.combined?.sources?.length >= 2) {
           menuItems.push({
@@ -9956,7 +10326,7 @@
             });
           }
           menuItems.push({
-            icon: MODEL_MENU_ICON, text: `Change model for ${count} prompts…`, action: 'changeModelSelected',
+            icon: QUEUE_ICONS.model, text: `Change model for ${count} prompts…`, action: 'changeModelSelected',
             run: () => openQueueModelPicker(queuedTurnsFor(row), event.clientX, event.clientY),
           });
           menuItems.push({ icon: QUEUE_ICONS.up, text: `Move ${count} to top`, action: 'moveSelectedTop', run: moveSelectedToTop });
@@ -9964,28 +10334,68 @@
             icon: QUEUE_ICONS.remove, text: `Delete ${count} selected`, action: 'deleteSelected', danger: true, run: deleteSelectedQueueRows,
           });
         }
+        if (menuItems.length) menuItems.push({ divider: true });
         menuItems.push(
-          { icon: QUEUE_ICONS.up, text: 'Move up', action: 'moveUp', disabled: idx <= 0, run: () => moveQueueRow(row, -1) },
-          { icon: QUEUE_ICONS.down, text: 'Move down', action: 'moveDown', disabled: idx < 0 || idx >= rows.length - 1, run: () => moveQueueRow(row, 1) },
-          { icon: QUEUE_ICONS.edit, text: 'Edit', action: 'edit', run: () => editQueueRow(row) },
+          {
+            pair: [
+              { icon: QUEUE_ICONS.up, text: 'Move up', action: 'moveUp', disabled: idx <= 0, run: () => moveQueueRow(row, -1) },
+              { icon: QUEUE_ICONS.down, text: 'Move down', action: 'moveDown', disabled: idx < 0 || idx >= rows.length - 1, run: () => moveQueueRow(row, 1) },
+            ],
+          },
+          { divider: true },
+          { icon: QUEUE_ICONS.send, text: 'Send now', action: 'send', run: sendNow },
+          {
+            icon: QUEUE_ICONS.pauseBefore,
+            text: pausedBefore ? 'Remove pause' : 'Pause before',
+            action: 'pauseBefore',
+            accent: pausedBefore ? 'amber' : '',
+            title: pausedBefore ? 'Allow the queue to fire this prompt automatically' : 'Let earlier prompts auto-fire, then pause right before this prompt',
+            run: () => toggleQueuePauseBefore(row, scheduled),
+          },
+          {
+            icon: QUEUE_ICONS.schedule,
+            text: scheduled ? 'Change schedule…' : 'Schedule prompt…',
+            action: 'schedulePrompt',
+            accent: scheduled ? 'cyan' : '',
+            run: () => openQueueSchedulePicker(row, scheduled, event.clientX, event.clientY),
+          },
+          { divider: true },
+          { icon: QUEUE_ICONS.model, text: 'Change model', action: 'changeModel', run: () => changeModel({ x: event.clientX, y: event.clientY }) },
+          { icon: QUEUE_ICONS.copy, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(String((scheduled ? row.queueEntry.prompt : row.queueEntry.text) || ''), 'prompt'); } },
+          {
+            icon: QUEUE_ICONS.select,
+            text: selectedQueueKeys.has(row.dataset.queueKey) ? 'Deselect prompt' : 'Select prompt',
+            action: 'selectPrompt',
+            run: () => handleQueueModifierClick({ ctrlKey: true }, row),
+          },
+          { divider: true },
           { icon: QUEUE_ICONS.remove, text: 'Delete', action: 'delete', danger: true, run: () => deleteQueueRow(row, scheduled) },
-          { icon: QUEUE_ICONS.send, text: 'Send', action: 'send', run: sendNow },
-          { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(String((scheduled ? row.queueEntry.prompt : row.queueEntry.text) || ''), 'prompt'); } },
-          { icon: MODEL_MENU_ICON, text: 'Change model', action: 'changeModel', run: () => changeModel({ x: event.clientX, y: event.clientY }) },
         );
-        menuItems.push(
-          { icon: QUEUE_ICONS.edit, text: 'Rename prompt…', action: 'renameTitle', run: () => titleAction('rename') },
-          { icon: MODEL_MENU_ICON, text: 'Generate title with AI', action: 'generateTitle', title: 'Send up to 1,500 characters to your configured chat provider', run: () => titleAction('generate') },
-        );
-        menuItems.push({ icon: '', text: selectedQueueKeys.has(row.dataset.queueKey) ? 'Deselect prompt' : 'Select prompt',
-          action: 'selectPrompt', run: () => handleQueueModifierClick({ ctrlKey: true }, row) });
-        if (row.queueEntry.promptTitle) menuItems.push({ icon: QUEUE_ICONS.edit, text: 'Reset title', action: 'resetTitle', run: () => titleAction('reset') });
         const bulkModel = menuItems.some(item => item.action === 'changeModelSelected');
-        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', bulkModel ? menuItems.filter(item => item.action !== 'changeModel') : menuItems, row);
+        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', bulkModel ? menuItems.filter(item => item.action !== 'changeModel') : menuItems, row, { className: 'is-queue-menu' });
       });
     }
     // Keep controls mounted; their handlers always read the latest host snapshot.
     row.queueEntry = entry;
+    const isPauseBefore = entry.pauseBefore === true;
+    row.classList.toggle('is-pause-before', isPauseBefore);
+    if (row.queuePauseBeforeKey !== isPauseBefore) {
+      row.querySelector('.turn-queue-pause-badge')?.remove();
+      if (isPauseBefore) {
+        const pauseBadge = document.createElement('button');
+        pauseBadge.type = 'button';
+        pauseBadge.className = 'turn-queue-pause-badge';
+        pauseBadge.innerHTML = `${QUEUE_ICONS.pauseBefore}<span>Pause</span>`;
+        pauseBadge.title = 'Queue pauses before this prompt fires · Click to remove';
+        pauseBadge.setAttribute('aria-label', 'Pause barrier before this prompt. Click to remove');
+        pauseBadge.addEventListener('click', (event) => {
+          event.stopPropagation();
+          toggleQueuePauseBefore(row, scheduled);
+        });
+        row.insertBefore(pauseBadge, row.querySelector(':scope > .turn-queue-files, :scope > .turn-queue-controls'));
+      }
+      row.queuePauseBeforeKey = isPauseBefore;
+    }
     renderQueueMark(row, scheduled);
     const option = optionFor(entry.modelId) || (scheduled && MODEL_OPTIONS.find(candidate => candidate.agent === entry.model)) || MODEL_OPTIONS[0];
     const brand = brandOf(option), label = option.shortLabel || option.label, fullLabel = option.label || label;
@@ -10084,7 +10494,7 @@
       if (steer.title !== title) steer.title = title;
     }
     const sendButton = row.querySelector('.is-primary');
-    sendButton.disabled = scheduled ? resetWaiting(entry) : queuedTurnBlocked(entry);
+    sendButton.disabled = scheduled ? scheduledSendBlocked(entry) : queuedTurnBlocked(entry);
     return row;
   }
 
@@ -12234,6 +12644,62 @@
   agentsModal.body.innerHTML = '<div class="agents-tabs" role="tablist" aria-label="Agents"></div><div class="agents-pane" role="tabpanel"></div>';
   const agentTabs = agentsModal.body.querySelector('.agents-tabs');
   const agentPane = agentsModal.body.querySelector('.agents-pane');
+  // Floating Liquid Glass hover/focus tooltip for narrow icon-rail agent tabs (mounted outside .agents-tabs so scroll never clips it).
+  const agentTabTip = document.createElement('div');
+  agentTabTip.className = 'agents-tab-tip';
+  agentTabTip.setAttribute('role', 'tooltip');
+  agentTabTip.hidden = true;
+  agentTabTip.innerHTML = '<span class="agents-tab-tip-head"><span class="agents-tab-tip-name"></span></span><span class="agents-tab-tip-meta"></span>';
+  const agentTabTipName = agentTabTip.querySelector('.agents-tab-tip-name');
+  const agentTabTipMeta = agentTabTip.querySelector('.agents-tab-tip-meta');
+  agentsModal.el.appendChild(agentTabTip);
+  let agentTipTarget = null;
+  const isAgentIconRail = () => {
+    const sample = agentTabs.querySelector('.agents-tab-name');
+    return Boolean(sample && getComputedStyle(sample).display === 'none');
+  };
+  function hideAgentTabTip() {
+    if (agentTipTarget && agentTipTarget.dataset.savedTitle !== undefined) {
+      agentTipTarget.title = agentTipTarget.dataset.savedTitle;
+      delete agentTipTarget.dataset.savedTitle;
+    }
+    agentTipTarget = null;
+    agentTabTip.hidden = true;
+  }
+  function showAgentTabTip(target) {
+    if (!target?.isConnected || agentsModal.el.hidden || !isAgentIconRail()) { hideAgentTabTip(); return; }
+    if (agentTipTarget && agentTipTarget !== target && agentTipTarget.dataset.savedTitle !== undefined) {
+      agentTipTarget.title = agentTipTarget.dataset.savedTitle;
+      delete agentTipTarget.dataset.savedTitle;
+    }
+    agentTipTarget = target;
+    if (target.title) {
+      target.dataset.savedTitle = target.title;
+      target.removeAttribute('title');
+    }
+    if (target.classList.contains('agents-launch-label')) {
+      agentTabTipName.textContent = target.querySelector('.agents-launch-text')?.textContent?.trim() || target.textContent?.trim() || '';
+      agentTabTipMeta.textContent = target.dataset.groupSubtitle || '';
+    } else {
+      const name = target.querySelector('.agents-tab-name')?.textContent?.trim() || target.getAttribute('aria-label') || '';
+      const status = target.querySelector('.agents-st')?.textContent?.trim() || '';
+      const ago = (target.querySelector('.agents-tab-ago')?.textContent || '').replace(/^\s*·\s*/, '').trim();
+      agentTabTipName.textContent = name;
+      agentTabTipMeta.textContent = [status, ago].filter(Boolean).join(' · ');
+    }
+    agentTabTip.hidden = false;
+    const rect = target.getBoundingClientRect();
+    const tipH = agentTabTip.offsetHeight || 30;
+    const tipW = agentTabTip.offsetWidth || 140;
+    const top = Math.max(tipH / 2 + 8, Math.min(window.innerHeight - tipH / 2 - 8, rect.top + rect.height / 2));
+    const left = Math.min(window.innerWidth - tipW - 8, rect.right + 10);
+    agentTabTip.style.top = `${Math.round(top)}px`;
+    agentTabTip.style.left = `${Math.round(Math.max(8, left))}px`;
+  }
+  agentTabs.addEventListener('scroll', hideAgentTabTip, { passive: true });
+  agentTabs.addEventListener('pointerleave', hideAgentTabTip);
+  window.addEventListener('resize', hideAgentTabTip, { passive: true });
+  agentsModal.el.addEventListener('click', (event) => { if (event.target === agentsModal.el || event.target.closest?.('.fs-modal-close')) hideAgentTabTip(); });
   stepObserver.observe(agentPane, STEP_OBSERVE);
   agentPane.addEventListener('click', (event) => {
     const strip = event.target.closest?.('.step-strip');
@@ -12382,22 +12848,36 @@
     if (message.type === 'subagent_settle') { settleAgents(message.interrupted, message.at); return; } // a replayed turn end
     if (message.type === 'subagent_status' && !subagents.has(message.id)) return; // a status for an id no start event opened is not an agent
     const at = Number.isFinite(message.at) ? message.at : message.external ? null : Date.now();
+    const existed = subagents.has(message.id);
     const agent = agentFor(message.id, at);
     if (message.agent) agent.provider = message.agent;
     if (message.model) agent.model = message.model;
     if (message.effort) agent.effort = message.effort;
     if (message.external) agent.external = true;
     if (message.type === 'subagent_start') {
-      agent.launchedAt = message.launchedAt ?? at;
-      agent.lastAt = at;
-      Object.assign(agent, { description: message.description, subagentType: message.subagentType, status: 'running' });
-      if (message.prompt && !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, { type: 'task', text: message.prompt });
-      if (!restoringHistory && !replayingSubagents && !agent.isWorktreeLane) {
-        if (currentTurnEl?.isConnected) currentAssistantBubble = null;
-        // Claim the exact chronological DOM slot now (before any subsequent delta/tool in the same frame); painting stays batched in rAF.
-        mountInlineAgent(agent, null, { live: true });
+      const alreadySettled = existed && !agentWorking(agent);
+      if (!agent.launchedAt || message.launchedAt) agent.launchedAt = message.launchedAt ?? at;
+      if (!alreadySettled) {
+        agent.lastAt = at;
+        Object.assign(agent, { description: message.description, subagentType: message.subagentType, status: message.historical ? 'done' : 'running' });
+      } else {
+        if (message.description && !agent.description) agent.description = message.description;
+        if (message.subagentType && !agent.subagentType) agent.subagentType = message.subagentType;
       }
-      if (!restoringHistory && isImageGenSubagent(message.subagentType, message.description)) {
+      if (message.prompt && !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, { type: 'task', text: message.prompt });
+      if (!alreadySettled && !restoringHistory && !replayingSubagents && !agent.isWorktreeLane) {
+        const agentAt = parseTimeMs(agent.launchedAt) || parseTimeMs(agent.lastAt);
+        const curTurnStart = currentTurnEl?.isConnected ? (Number(currentTurnEl.dataset.startedAt) || 0) : 0;
+        const isLiveForCurrentTurn = Boolean(
+          currentTurnEl?.isConnected
+          && !message.historical
+          && (!curTurnStart || !agentAt || agentAt >= curTurnStart - 10_000),
+        );
+        if (isLiveForCurrentTurn) currentAssistantBubble = null;
+        // Claim the exact chronological DOM slot now (before any subsequent delta/tool in the same frame); painting stays batched in rAF.
+        mountInlineAgent(agent, null, { live: isLiveForCurrentTurn });
+      }
+      if (!alreadySettled && !message.historical && !restoringHistory && isImageGenSubagent(message.subagentType, message.description)) {
         startImageGen(`subagent:${message.id}`, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.prompt || message.description) });
       }
     } else if (message.type === 'subagent_event') {
@@ -12962,9 +13442,13 @@
       if (hit) return insertPointInsideTurn(hit.turn, agentAt, hit.card, { live });
     }
 
-    // 3. Live spawn during an active turn lands right at the current chronological spot before pendingEl.
+    // 3. Live spawn during an active turn lands right at the current chronological spot before pendingEl —
+    //    never hijack historical agents whose launch predates the active turn.
     if (live && currentTurnEl?.isConnected) {
-      return insertPointInsideTurn(currentTurnEl, agentAt, null, { live: true });
+      const curStart = Number(currentTurnEl.dataset.startedAt) || 0;
+      if (!curStart || !agentAt || agentAt >= curStart - 10_000) {
+        return insertPointInsideTurn(currentTurnEl, agentAt, null, { live: true });
+      }
     }
 
     // 4. Replayed / restored agent: match against rendered turns by timestamp.
@@ -13448,11 +13932,7 @@
     return groups.reverse().sort((a, b) => position(a) - position(b) || b.recent - a.recent);
   }
 
-  agentTabs.addEventListener('wheel', (event) => {
-    if (event.deltaX || !event.deltaY || agentTabs.scrollHeight > agentTabs.clientHeight + 2) return;
-    agentTabs.scrollLeft += event.deltaY;
-    event.preventDefault();
-  }, { passive: false });
+  // Agents list is always a vertical rail (wide full labels or narrow icon rail), so native vertical wheel scroll applies.
 
   agentTabs.addEventListener('keydown', (event) => {
     const items = [...agentTabs.querySelectorAll('.agents-tab')];
@@ -13482,16 +13962,27 @@
         const grouped = group.agents.length > 1 || Boolean(group.worktree);
         const labelId = 'agents-launch-label-' + index;
         if (grouped) {
-          const label = agentTabs.querySelector('#' + labelId) || document.createElement('span');
-          label.className = group.worktree ? 'agents-launch-label is-worktree' : 'agents-launch-label';
-          label.id = labelId;
-          if (group.worktree) {
-            label.innerHTML = `${routineUI?.WORKTREE_SVG || ''}<span></span>`;
-            label.querySelector('span').textContent = `Worktrees · ${group.agents.length}`;
-            label.title = group.label || 'Worktree Routine';
-          } else {
-            setAgentText(label, `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`);
+          let label = agentTabs.querySelector('#' + labelId);
+          if (!label) {
+            label = document.createElement('span');
+            label.id = labelId;
+            label.addEventListener('pointerenter', () => showAgentTabTip(label));
+            label.addEventListener('pointerleave', () => { if (agentTipTarget === label) hideAgentTabTip(); });
           }
+          const kindCls = group.worktree ? 'is-worktree' : group.council ? 'is-council' : 'is-parallel';
+          label.className = `agents-launch-label ${kindCls}`;
+          label.dataset.count = String(group.agents.length);
+          const groupIcon = group.worktree ? (routineUI?.WORKTREE_SVG || IA_GROUP_SVG) : group.council ? IA_COUNCIL_SVG : IA_GROUP_SVG;
+          if (label.dataset.groupKind !== kindCls) {
+            label.dataset.groupKind = kindCls;
+            label.innerHTML = `${groupIcon}<span class="agents-launch-text"></span>`;
+          }
+          const labelText = group.worktree
+            ? `Worktrees · ${group.agents.length}`
+            : `${group.council ? 'Council' : 'Launched together'} · ${group.agents.length}`;
+          setAgentText(label.querySelector('.agents-launch-text'), labelText);
+          label.dataset.groupSubtitle = group.worktree ? (group.label || 'Isolated git worktree lanes') : group.council ? 'Parallel council review' : 'Parallel subagent run';
+          label.title = group.worktree ? (group.label || labelText) : labelText;
           nodes.push(label);
         }
         for (const agent of group.agents) {
@@ -13502,10 +13993,15 @@
             tab.className = 'agents-tab';
             tab.setAttribute('role', 'tab');
             tab.dataset.id = agent.id;
-            tab.innerHTML = '<span class="agents-mark"></span><span class="agents-tab-name"></span><span class="agents-tab-meta"><span class="agents-st"></span><span class="agents-tab-ago"></span></span>';
-            tab.addEventListener('click', () => { if (shownAgentId !== tab.dataset.id) showAgent(tab.dataset.id); });
+            tab.innerHTML = '<span class="agents-mark"></span><span class="agents-rail-state" aria-hidden="true"></span><span class="agents-tab-name"></span><span class="agents-tab-meta"><span class="agents-st"></span><span class="agents-tab-ago"></span></span>';
+            tab.addEventListener('pointerenter', () => showAgentTabTip(tab));
+            tab.addEventListener('pointerleave', () => { if (agentTipTarget === tab) hideAgentTabTip(); });
+            tab.addEventListener('focus', () => showAgentTabTip(tab));
+            tab.addEventListener('blur', () => { if (agentTipTarget === tab) hideAgentTabTip(); });
+            tab.addEventListener('click', () => { hideAgentTabTip(); if (shownAgentId !== tab.dataset.id) showAgent(tab.dataset.id); });
           }
           tab.classList.toggle('is-launch-member', grouped);
+          tab.classList.toggle('is-council-member', grouped && Boolean(group.council) && !group.worktree);
           tab.classList.toggle('is-launch-last', grouped && agent === group.agents.at(-1));
           tab.classList.toggle('is-worktree-lane', Boolean(agent.isWorktreeLane));
           if (agent.isWorktreeLane && !tab.querySelector('.agents-wt-badge')) {
@@ -13546,8 +14042,13 @@
       const name = agentName(agent);
       const wtTag = agent.isWorktreeLane && agent.worktreeBranch ? `Worktree: ${agent.worktreeBranch}` : '';
       const title = [name, wtTag, state.text, agent.lastAt && new Date(agent.lastAt).toLocaleString()].filter(Boolean).join('\n');
-      if (tab.title !== title) tab.title = title;
+      if (agentTipTarget === tab) tab.dataset.savedTitle = title;
+      else if (tab.title !== title) tab.title = title;
+      const ariaLabel = [name, state.short, wtTag].filter(Boolean).join(' · ');
+      if (tab.getAttribute('aria-label') !== ariaLabel) tab.setAttribute('aria-label', ariaLabel);
       paintAgentMark(tab.querySelector('.agents-mark'), agent, state.cls);
+      const railState = tab.querySelector('.agents-rail-state');
+      if (railState && railState.className !== `agents-rail-state ${state.cls}`) railState.className = `agents-rail-state ${state.cls}`;
       setAgentText(tab.querySelector('.agents-tab-name'), name);
       const st = tab.querySelector('.agents-st');
       if (st.className !== `agents-st ${state.cls}`) st.className = `agents-st ${state.cls}`;
@@ -13556,6 +14057,11 @@
         ? ` · ${agent.worktreeBranch.replace(/^clanker\//, '')}`
         : (state.ago ? ' · ' + state.ago : '');
       setAgentText(tab.querySelector('.agents-tab-ago'), subText);
+      if (agentTipTarget === tab && !agentTabTip.hidden) {
+        const agoClean = subText.replace(/^\s*·\s*/, '').trim();
+        agentTabTipName.textContent = name;
+        agentTabTipMeta.textContent = [state.short, agoClean].filter(Boolean).join(' · ');
+      }
     });
     const shown = subagents.get(shownAgentId);
     const head = agentPane.querySelector('.agents-head');
@@ -14239,16 +14745,38 @@
 
   // The droid's voice (aiChatPanel.droidSounds): pitch-bent triangle waves, 600-2400 Hz. A rising chirp for done,
   // a low falling warble for an error. Nothing is loaded; the notes are drawn here.
+  // Suspend the shared AudioContext once cues finish so Linux PipeWire/PulseAudio drops the silent playback stream
+  // (otherwise KDE Plasma shows a speaker icon on the VS Code taskbar tile with no audio playing).
   let droidAudio = null;
+  let droidAudioSuspendTimer = 0;
+  function scheduleDroidAudioSuspend(delayMs = 500) {
+    clearTimeout(droidAudioSuspendTimer);
+    droidAudioSuspendTimer = setTimeout(() => {
+      droidAudioSuspendTimer = 0;
+      if (droidAudio && droidAudio.state === 'running' && typeof droidAudio.suspend === 'function') {
+        void Promise.resolve(droidAudio.suspend()).catch(() => {});
+      }
+    }, Math.max(100, delayMs));
+  }
+  window.addEventListener('pagehide', () => {
+    clearTimeout(droidAudioSuspendTimer);
+    droidAudioSuspendTimer = 0;
+    if (droidAudio && typeof droidAudio.close === 'function') {
+      void Promise.resolve(droidAudio.close()).catch(() => {});
+      droidAudio = null;
+    }
+  });
   function playDroid(kind) {
     try {
       const vol = currentMediaVolume / 100;
       if (vol <= 0) return;
+      clearTimeout(droidAudioSuspendTimer);
       droidAudio = droidAudio || new AudioContext();
-      if (droidAudio.state === 'suspended') droidAudio.resume();
+      if (droidAudio.state === 'suspended') void Promise.resolve(droidAudio.resume()).catch(() => {});
       // [from Hz, to Hz, start s, length s]
       const notes = kind === 'warn' ? [[520, 380, 0, 0.16], [440, 300, 0.14, 0.16], [380, 240, 0.28, 0.22]] : [[900, 1300, 0, 0.09], [1200, 1800, 0.1, 0.09], [1700, 2400, 0.2, 0.16]];
       const now = droidAudio.currentTime;
+      let maxEnd = 0;
       for (const [from, to, start, length] of notes) {
         const osc = droidAudio.createOscillator();
         const gain = droidAudio.createGain();
@@ -14259,9 +14787,12 @@
         gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.07 * vol), now + start + 0.015);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + start + length);
         osc.connect(gain).connect(droidAudio.destination);
+        osc.onended = () => { osc.disconnect(); gain.disconnect(); };
         osc.start(now + start);
         osc.stop(now + start + length + 0.02);
+        maxEnd = Math.max(maxEnd, start + length + 0.02);
       }
+      scheduleDroidAudioSuspend(Math.ceil(maxEnd * 1000) + 180);
     } catch { /* no audio device: silence is fine */ }
   }
 
@@ -14269,19 +14800,24 @@
   // pair of sine blips for "you are live", a single falling one for "got it".
   function warmMicCue() {
     try {
+      clearTimeout(droidAudioSuspendTimer);
       droidAudio = droidAudio || new AudioContext();
-      if (droidAudio.state === 'suspended') droidAudio.resume();
+      if (droidAudio.state === 'suspended') void Promise.resolve(droidAudio.resume()).catch(() => {});
+      // Release the stream automatically if dictation cancels or no cue plays within a few seconds.
+      scheduleDroidAudioSuspend(4500);
     } catch { /* no audio device: the cue stays silent */ }
   }
   function playMicCue(kind) {
     try {
       const vol = currentMediaVolume / 100;
       if (vol <= 0) return;
+      clearTimeout(droidAudioSuspendTimer);
       droidAudio = droidAudio || new AudioContext();
-      if (droidAudio.state === 'suspended') droidAudio.resume();
+      if (droidAudio.state === 'suspended') void Promise.resolve(droidAudio.resume()).catch(() => {});
       // [Hz, start s, length s]
       const notes = kind === 'start' ? [[660, 0, 0.08], [990, 0.09, 0.11]] : [[760, 0, 0.12]];
       const now = droidAudio.currentTime;
+      let maxEnd = 0;
       for (const [hz, start, length] of notes) {
         const osc = droidAudio.createOscillator();
         const gain = droidAudio.createGain();
@@ -14291,9 +14827,12 @@
         gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.12 * vol), now + start + 0.01);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + start + length);
         osc.connect(gain).connect(droidAudio.destination);
+        osc.onended = () => { osc.disconnect(); gain.disconnect(); };
         osc.start(now + start);
         osc.stop(now + start + length + 0.02);
+        maxEnd = Math.max(maxEnd, start + length + 0.02);
       }
+      scheduleDroidAudioSuspend(Math.ceil(maxEnd * 1000) + 180);
     } catch { /* no audio device: silence is fine */ }
   }
 
@@ -16702,10 +17241,11 @@
     // Only when there is something to continue (the turn was cut off by the limit) and a reason to
     // wait: the usage display doesn't show headroom for that provider.
     // A notice that names its own reset time (agy: "Resets in 4h43m") beats the rail, which reads a different pool for Claude and GPT through agy.
-    if (!restoringHistory && limitHit && (limitActive(last?.dataset.raw) ?? !hasHeadroom(replied))) offerContinueAtReset(last || turnHost());
-    // The model's own answer is the freshest word on its usage: a limit reply turns scheduling on, a normal one off.
     const repliedLabel = turnModelLabel || [...transcriptEl.querySelectorAll('.msg-role[data-model-label]')].pop()?.dataset.modelLabel || null;
     const repliedModelId = replied === 'gemini' ? (modelIdForLabel(replied, repliedLabel) || (activeAgent === 'gemini' ? activeModelId : null)) : null;
+    const apiBackedReply = replied === 'gemini' && hasGeminiApiBudget(optionFor(repliedModelId) || activeModelOption(), { source: 'manual' });
+    if (!restoringHistory && limitHit && !apiBackedReply && (limitActive(last?.dataset.raw) ?? !hasHeadroom(replied))) offerContinueAtReset(last || turnHost());
+    // The model's own answer is the freshest word on its usage: a limit reply turns scheduling on, a normal one off.
     if (!restoringHistory && AGENT_IDS.includes(replied)) {
       const scope = limitScope(replied, repliedModelId);
       if (limitHit) limitHitAgents.add(scope);
@@ -22074,6 +22614,11 @@
       case 'geminiApiKeyError': chatSettings.geminiApiKeyError(message.text); break;
       case 'geminiApiKeyRefreshed': chatSettings.geminiApiKeyRefreshed?.(message); break;
       case 'cliConnections':
+        if (message.geminiApi !== undefined) {
+          lastGeminiApi = message.geminiApi;
+          refreshScheduleDefault();
+          tickQueueCountdown();
+        }
         chatSettings.cliConnections(message);
         cliSetup.update(message);
         if (message.setupNeeded && !cliSetupSeen) { cliSetupSeen = true; openModal(cliSetupModal); cliSetup.show(); vscode.postMessage({ type: 'requestFleet' }); }

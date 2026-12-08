@@ -455,7 +455,7 @@
     const week = pctOf(second);
     const circles = card.querySelectorAll('.ring-fill');
     card.classList.toggle('ring-single', single);
-    card.querySelectorAll('.ring > svg circle').forEach((circle, i) => {
+    card.querySelectorAll('.ring > svg > circle').forEach((circle, i) => {
       if (i < 2) circle.style.display = single ? 'none' : '';
       else circle.setAttribute('r', single ? 15 : 10);
     });

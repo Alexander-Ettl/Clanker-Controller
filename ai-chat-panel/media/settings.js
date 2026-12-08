@@ -4231,6 +4231,9 @@
       micTestSources.clear();
       micTestNextAt = 0;
       micTestLevel = 0;
+      if (micTestAudio && micTestAudio.state === 'running' && typeof micTestAudio.suspend === 'function') {
+        void Promise.resolve(micTestAudio.suspend()).catch(() => {});
+      }
       if (micTestMeter) {
         micTestMeter.style.transform = 'scaleX(0)';
         micTestMeter.classList.remove('is-peak');

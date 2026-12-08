@@ -38,10 +38,45 @@ try {
     assert.equal(await input.inputValue(), text);
     const fresh = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), request).then(handle => handle.jsonValue());
     await send({ type: 'typingResult', id: fresh.id, spelling: [{ start: 8, end: 15, word: 'grammer' }] });
-    await input.press('Control+.');
-    const ask = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer')).then(handle => handle.jsonValue());
-    await send({ type: 'typingResult', id: ask.id, suggestions: ['grammar', 'grammars'] });
+
+    // Clicking a misspelled word opens the popup passively: focus and arrow-key cursor navigation stay in #promptInput.
+    const markBox = await page.locator('.typing-spell').boundingBox();
+    assert(markBox, 'misspelled mark is visible');
+    await page.mouse.click(markBox.x + markBox.width * 0.5, markBox.y + markBox.height * 0.5);
+    const clickAsk = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer')).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: clickAsk.id, suggestions: ['grammar', 'grammars'] });
     const popup = page.getByRole('group', { name: 'Text corrections' });
+    await popup.getByRole('button', { name: 'grammar', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'promptInput', 'clicking a misspelled word must not steal focus from the textarea');
+    const caretBefore = await input.evaluate(el => el.selectionStart);
+    await input.press('ArrowLeft');
+    const caretAfterLeft = await input.evaluate(el => el.selectionStart);
+    assert.equal(caretAfterLeft, caretBefore - 1, 'ArrowLeft moves the text cursor instead of navigating the popup');
+    await input.press('ArrowRight');
+    const caretAfterRight = await input.evaluate(el => el.selectionStart);
+    assert.equal(caretAfterRight, caretBefore, 'ArrowRight moves the text cursor instead of navigating the popup');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'promptInput', 'focus remains in textarea after arrow adjustments');
+    // Explicitly entering the popup with Ctrl+. transfers keyboard focus into it; arrows then navigate popup buttons.
+    await input.press('Control+.');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'grammar', 'Ctrl+. enters popup keyboard navigation');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'grammars', 'ArrowRight navigates inside popup after explicit keyboard entry');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'promptInput', 'Escape returns focus to textarea');
+    assert.equal(await popup.isVisible(), false, 'Escape closes the popup');
+
+    // Moving the cursor past the word closes a passive popup automatically.
+    await page.mouse.click(markBox.x + markBox.width * 0.5, markBox.y + markBox.height * 0.5);
+    const clickAsk2 = await page.waitForFunction(prevId => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer' && msg.id !== prevId), clickAsk.id).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: clickAsk2.id, suggestions: ['grammar', 'grammars'] });
+    await popup.getByRole('button', { name: 'grammar', exact: true }).waitFor();
+    for (let i = 0; i < 10; i++) await input.press('ArrowLeft');
+    assert.equal(await popup.isVisible(), false, 'leaving the misspelled word with arrow keys closes the passive popup');
+
+    // Re-open with Ctrl+. for the existing replacement & screenshot check.
+    await input.press('Control+.');
+    const ask = await page.waitForFunction(prevId => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer' && msg.id !== prevId), clickAsk2.id).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: ask.id, suggestions: ['grammar', 'grammars'] });
     await popup.getByRole('button', { name: 'grammar', exact: true }).waitFor();
     assert(await popup.getByRole('button', { name: 'Add to Clanker' }).isVisible());
     if (light) {

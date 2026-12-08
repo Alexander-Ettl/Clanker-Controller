@@ -194,6 +194,22 @@
   // The cards of the Manage Chats list are made by main.js, outside the transcript: it hands each one over.
   window.shapeBubbleCard = (card) => sizes.observe(card);
   window.bubbleOutline = bubblePath; // the rail's hover preview draws the same outline at its own width
+  const watchedTranscripts = new WeakMap();
+  window.watchBubbleTranscript = (el) => {
+    if (!el || el.nodeType !== 1) return () => {};
+    if (watchedTranscripts.has(el)) return watchedTranscripts.get(el);
+    el.addEventListener('scroll', syncHover, { passive: true });
+    watch(el);
+    const observer = new MutationObserver((records) => records.forEach((record) => record.addedNodes.forEach(watch)));
+    observer.observe(el, { childList: true, subtree: true });
+    const dispose = () => {
+      observer.disconnect();
+      el.removeEventListener('scroll', syncHover);
+      watchedTranscripts.delete(el);
+    };
+    watchedTranscripts.set(el, dispose);
+    return dispose;
+  };
   const root = document.documentElement;
   const leave = () => { pointer = null; syncHover(); };
   document.addEventListener('pointermove', event => {
@@ -208,9 +224,8 @@
   const transcript = document.getElementById('transcript');
   if (!transcript) return;
   // Chromium can retain :hover after content scrolls beneath a stationary pointer.
-  transcript.addEventListener('scroll', syncHover, { passive: true });
+  window.watchBubbleTranscript(transcript);
   window.addEventListener('resize', syncHover, { passive: true });
-  watch(transcript);
   // Images bake in their colours: the palette adapter also signals switches between two themes of the same kind.
   const themeOf = () => [...document.body.classList].filter((name) => name.startsWith('vscode-')).join(' ');
   let theme = themeOf();
@@ -222,5 +237,4 @@
     theme = themeOf();
     paintAll(document.querySelectorAll('.msg-group-user, .history-card.has-shape'));
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  new MutationObserver((records) => records.forEach((record) => record.addedNodes.forEach(watch))).observe(transcript, { childList: true, subtree: true });
 })();

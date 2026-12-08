@@ -30,8 +30,8 @@ const SAMPLE_SKILLS = {
     },
     {
       name: 'council',
-      author: 'Theo Browne (t3.gg)',
-      authorUrl: 'https://github.com/t3dotgg/tstack',
+      author: 'Alex Rivera (example.dev)',
+      authorUrl: 'https://example.com/skills/council',
       description: 'Convene independent Claude, Codex and Gemini reviewers through Clanker Controller.',
       argumentHint: '',
       disableSlashCommand: false,
@@ -226,12 +226,12 @@ try {
       await page.locator('#settingsModal .cs-tab[data-tab="skills"]').click();
       assert.equal(await page.locator('[data-role="skillList"] .cs-skill-row').count(), 9);
       assert.equal(await page.locator('[data-role="skillList"] .cs-skill-author').count(), 9);
-      await page.locator('[data-role="skillSearch"]').fill('Theo');
+      await page.locator('[data-role="skillSearch"]').fill('Rivera');
       assert.equal(await page.locator('[data-role="skillList"] .cs-skill-row').count(), 1);
       await page.locator('[data-role="skillList"] .cs-skill-author.is-link').click();
       assert.deepEqual(
         await page.evaluate(() => window.sent.findLast((m) => m.type === 'openUrl')),
-        { type: 'openUrl', url: 'https://github.com/t3dotgg/tstack' },
+        { type: 'openUrl', url: 'https://example.com/skills/council' },
       );
       await page.locator('[data-role="skillSearch"]').fill('');
 

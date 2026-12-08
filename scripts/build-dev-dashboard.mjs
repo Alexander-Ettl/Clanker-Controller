@@ -94,7 +94,7 @@ if (fs.existsSync(path.join(atlasDir, 'assets'))) {
 
 // Real chat styles, CAD engine, markup editor, icons, and logos referenced under /media/
 fs.mkdirSync(path.join(publicDir, 'media'), { recursive: true });
-for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
+for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'routine-card.css', 'schedule-timer.css', 'git-tree.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
   const src = path.join(panelMedia, file);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publicDir, 'media', file));
 }
@@ -192,9 +192,10 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
       <div class="card">
         <div class="card-kicker"><span>/atlas/</span><span>UI &amp; Design System</span></div>
         <h2><a href="/atlas/">Clanker Atlas</a></h2>
-        <p>Browse every Clanker Controller 0.3 screen, inspect host integrations, walk through Takt 01, compare providers and read the style guide.</p>
+        <p>Browse every Clanker Controller 0.5.2 screen, inspect host integrations, walk through Takt 01, compare providers, read the style guide and search the field-guide wiki.</p>
         <div class="links">
           <a class="chip" href="/atlas/">Screens</a>
+          <a class="chip" href="/atlas/wiki/">Wiki (0.5.2)</a>
           <a class="chip" href="/atlas/#compare">Competitor Compare</a>
           <a class="chip" href="/atlas/#auto">How Auto picks a model</a>
           <a class="chip" href="/real-ui/?state=auth-hold">Try the sign-in warning fix</a>

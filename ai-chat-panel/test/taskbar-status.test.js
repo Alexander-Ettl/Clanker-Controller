@@ -106,25 +106,30 @@ test('createTaskbarBridge lazily spawns on Linux/Windows, deduplicates payloads,
     bridge.update({ state: 'idle', count: 0 });
     assert.equal(spawned.length, 0, `${platform}: idle must not spawn helper`);
 
-    // Running spawns once and writes running payload
+    // On Linux, running stays silent on the OS taskbar (no KDE JobView popup, no helper spawn);
+    // on Windows, running spawns the quiet 16x16 corner overlay helper.
     bridge.update({ state: 'running', count: 0 });
     bridge.update({ state: 'running', count: 0 }); // duplicate ignored
-    assert.equal(spawned.length, 1, `${platform}: spawned once`);
-    assert.equal(spawned[0].cmd, platform === 'linux' ? 'python3' : 'powershell.exe');
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0].state, 'running');
+    if (platform === 'linux') {
+      assert.equal(spawned.length, 0, 'linux: running must not spawn helper or show KDE job popup');
+    } else {
+      assert.equal(spawned.length, 1, 'win32: spawned once on running');
+      assert.equal(spawned[0].cmd, 'powershell.exe');
+      assert.equal(lines.length, 1);
+      assert.equal(lines[0].state, 'running');
+    }
 
-    // Approval sends count badge
+    // Approval sends count badge on both platforms
     bridge.update({ state: 'approval', count: 2 });
-    assert.equal(lines.length, 2);
-    assert.equal(lines[1].state, 'approval');
-    assert.equal(lines[1].count, 2);
+    assert.equal(spawned.length, 1, `${platform}: helper spawned for approval`);
+    assert.equal(spawned[0].cmd, platform === 'linux' ? 'python3' : 'powershell.exe');
+    assert.equal(lines.at(-1).state, 'approval');
+    assert.equal(lines.at(-1).count, 2);
 
     // Turning off setting sends idle clear
     isEnabled = false;
     bridge.update({ state: 'approval', count: 2 });
-    assert.equal(lines.length, 3);
-    assert.equal(lines[2].state, 'idle');
+    assert.equal(lines.at(-1).state, 'idle');
 
     // Dispose sends quit cleanly
     bridge.dispose();
@@ -132,10 +137,10 @@ test('createTaskbarBridge lazily spawns on Linux/Windows, deduplicates payloads,
   }
 });
 
-test('OS taskbar helpers use smooth loading circles instead of choppy progress-bar sweeps', () => {
-  assert.match(LINUX_DBUS_BRIDGE, /org\.kde\.JobViewServerV2/, 'Linux helper registers KDE native indeterminate spinner');
-  assert.match(LINUX_DBUS_BRIDGE, /org\.kde\.JobViewV3/, 'Linux helper updates & terminates KDE JobView cleanly');
-  assert.doesNotMatch(LINUX_DBUS_BRIDGE, /waves\s*=/, 'choppy 0.85s Unity progress sweep is removed');
+test('Linux taskbar helper never spawns KDE JobView popups and Windows helper uses circular corner overlay', () => {
+  assert.doesNotMatch(LINUX_DBUS_BRIDGE, /JobViewServer|JobViewV3/, 'Linux helper must not open KDE Plasma job notification popups');
+  assert.doesNotMatch(LINUX_DBUS_BRIDGE, /waves\s*=/, 'choppy 0.85s Unity progress sweep stays removed');
+  assert.match(LINUX_DBUS_BRIDGE, /com\.canonical\.Unity\.LauncherEntry/, 'Linux helper still supports quiet approval badges');
   assert.match(WIN32_TASKBAR_BRIDGE, /DrawArc/, 'Windows helper draws a circular loading ring overlay');
   assert.doesNotMatch(WIN32_TASKBAR_BRIDGE, /TBPF_INDETERMINATE/, 'Windows helper replaces blocky progress bar sweep');
 });

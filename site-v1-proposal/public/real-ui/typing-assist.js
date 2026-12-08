@@ -7,8 +7,14 @@
     if (tag === 'button') node.type = 'button';
     return node;
   }
+  const TOOL_ICONS = {
+    project: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.25 4.75A1.5 1.5 0 0 1 3.75 3.25h2.55l1.35 1.5h4.6a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M8 7v3.5M6.25 8.75h3.5"/></svg>',
+    global: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13.25a5.25 5.25 0 1 1 5.15-6.2"/><path d="M2.85 8H9.25M8 2.75a7.5 7.5 0 0 0-2 5.25 7.5 7.5 0 0 0 2 5.25M8 2.75a7.5 7.5 0 0 1 1.85 4.1"/><path d="M12.25 9.75v4M10.25 11.75h4"/></svg>',
+    ignore: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 4.1A5.7 5.7 0 0 1 8 3.85c3.25 0 5.35 2.7 5.85 4.15-.22.63-.72 1.5-1.45 2.25"/><path d="M9.6 11.9A5.7 5.7 0 0 1 8 12.15c-3.25 0-5.35-2.7-5.85-4.15.3-.87 1.08-2.08 2.25-2.95"/><path d="M6.75 6.75a1.8 1.8 0 0 0 2.5 2.5"/><path d="m2.5 2.5 11 11"/></svg>',
+  };
 
-  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast }) => {
+  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick }) => {
+    const scrollHost = input.closest('.composer-input-scroll');
     const mirror = element('div', 'typing-mirror');
     mirror.setAttribute('aria-hidden', 'true');
     const ink = element('div', 'typing-mirror-ink');
@@ -24,14 +30,63 @@
     menu.setAttribute('aria-label', 'Text corrections');
     document.body.append(menu);
     let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
-    let skip = new Set(), held = false, dismissed = false, visible = false, owner;
-    const toasted = new Set();
+    let skip = new Set(), held = false, dismissed = false, visible = false, menuKeyboardActive = false, owner, lastWidth = -1, measureCtx = null;
+    const loggedErrors = new Set();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
 
     function syncScroll() {
+      if (scrollHost) return; // shared scroll container moves textarea and mirror on the same compositor layer (0ms lag)
       mirror.style.width = `${input.clientWidth}px`;
       mirror.scrollTop = input.scrollTop;
       mirror.scrollLeft = input.scrollLeft;
+    }
+    function caretRectInInk(offset) {
+      let remaining = Math.max(0, Math.min(offset, input.value.length));
+      const walker = document.createTreeWalker(ink, NodeFilter.SHOW_TEXT);
+      let node, lastText = null;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.classList.contains('typing-ghost')) continue;
+        lastText = node;
+        const len = node.nodeValue.length;
+        if (remaining <= len) {
+          const range = document.createRange();
+          range.setStart(node, remaining);
+          range.setEnd(node, remaining);
+          const rects = range.getClientRects();
+          const rect = rects[rects.length - 1] || range.getBoundingClientRect();
+          if (rect && (rect.height > 0 || rect.top > 0)) return rect;
+        }
+        remaining -= len;
+      }
+      if (lastText) {
+        const range = document.createRange();
+        const pos = lastText.nodeValue.length;
+        range.setStart(lastText, pos);
+        range.setEnd(lastText, pos);
+        const rects = range.getClientRects();
+        return rects[rects.length - 1] || range.getBoundingClientRect();
+      }
+      return null;
+    }
+    let caretFrame = 0;
+    function scheduleEnsureCaretVisible() {
+      if (!scrollHost || caretFrame) return;
+      caretFrame = requestAnimationFrame(() => {
+        caretFrame = 0;
+        ensureCaretVisible();
+      });
+    }
+    function ensureCaretVisible() {
+      if (!scrollHost || document.activeElement !== input) return;
+      const inlineH = parseFloat(input.style.height);
+      if (!inlineH || inlineH <= 96) return; // single/short input never overflows the 140px scroll host
+      if (scrollHost.scrollHeight <= scrollHost.clientHeight + 1) return;
+      const rect = caretRectInInk(input.selectionEnd);
+      if (!rect || rect.height <= 0) return;
+      const view = scrollHost.getBoundingClientRect();
+      const pad = 4;
+      if (rect.top < view.top + pad) scrollHost.scrollTop -= (view.top + pad - rect.top);
+      else if (rect.bottom > view.bottom - pad) scrollHost.scrollTop += (rect.bottom - (view.bottom - pad));
     }
     function issues() {
       return [...grammar, ...spelling].sort((a, b) => a.start - b.start || Boolean(a.word) - Boolean(b.word))
@@ -44,40 +99,66 @@
     const canAccept = () => visible && hasCompletion();
     function paint() {
       const value = input.value;
-      const draw = draft === value ? issues() : [];
-      let at = 0;
-      const nodes = [];
-      for (const issue of draw) {
-        if (issue.start < at || issue.end > value.length) continue;
-        nodes.push(document.createTextNode(value.slice(at, issue.start)));
-        const mark = element('span', issue.word ? 'typing-spell' : 'typing-grammar', value.slice(issue.start, issue.end));
-        mark.issue = issue;
-        nodes.push(mark);
-        at = issue.end;
-      }
-      nodes.push(document.createTextNode(value.slice(at)));
+      const decorations = typeof getDecorations === 'function' ? (getDecorations(value) || []) : [];
+      const rawDraw = draft === value ? issues() : [];
+      // Mention pills win over spell/grammar underlines so @model, @file, #123 and $skill never squiggle as typos.
+      const draw = decorations.length
+        ? rawDraw.filter((issue) => !decorations.some((dec) => !(issue.end <= dec.start || issue.start >= dec.end)))
+        : rawDraw;
       const active = hasCompletion();
       let ghostFits = false;
-      if (active && ['ghost', 'both'].includes(prefs.prediction)) {
-        const ghost = options[0].slice(target.prefix.length);
-        const line = value.slice(value.lastIndexOf('\n') + 1);
-        // Keep the ghost on the same row so it cannot change the textarea's wrapping or scroll height.
-        const ctx = document.createElement('canvas').getContext('2d');
-        if (ctx) {
-          ctx.font = getComputedStyle(input).font;
-          const typedWidth = ctx.measureText(line).width;
-          ctx.font = `italic ${ctx.font}`;
-          if (typedWidth + ctx.measureText(ghost).width < input.clientWidth - 14) {
-            nodes.push(element('span', 'typing-ghost', ghost));
-            ghostFits = true;
+      if (!draw.length && !decorations.length && !active) {
+        const text = !value || value.endsWith('\n') ? `${value}\u200b` : value;
+        if (ink.childNodes.length === 1 && ink.firstChild.nodeType === 3) {
+          if (ink.firstChild.nodeValue !== text) ink.firstChild.nodeValue = text;
+        } else {
+          ink.replaceChildren(document.createTextNode(text));
+        }
+      } else {
+        const segments = [
+          ...decorations.map((dec) => ({ start: dec.start, end: dec.end, type: 'mention', dec })),
+          ...draw.map((issue) => ({ start: issue.start, end: issue.end, type: 'issue', issue })),
+        ].sort((a, b) => a.start - b.start);
+        let at = 0;
+        const nodes = [];
+        for (const seg of segments) {
+          if (seg.start < at || seg.end > value.length || seg.end <= seg.start) continue;
+          if (seg.start > at) nodes.push(document.createTextNode(value.slice(at, seg.start)));
+          if (seg.type === 'mention') {
+            const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end));
+            mark.dataset.kind = seg.dec.kind || 'file';
+            mark.mentionSpan = seg.dec;
+            nodes.push(mark);
+          } else {
+            const mark = element('span', seg.issue.word ? 'typing-spell' : 'typing-grammar', value.slice(seg.start, seg.end));
+            mark.issue = seg.issue;
+            nodes.push(mark);
+          }
+          at = seg.end;
+        }
+        if (at < value.length) nodes.push(document.createTextNode(value.slice(at)));
+        if (active && ['ghost', 'both'].includes(prefs.prediction)) {
+          const ghost = options[0].slice(target.prefix.length);
+          const line = value.slice(value.lastIndexOf('\n') + 1);
+          // Keep the ghost on the same row so it cannot change the textarea's wrapping or scroll height.
+          measureCtx ||= document.createElement('canvas').getContext('2d');
+          if (measureCtx) {
+            measureCtx.font = getComputedStyle(input).font;
+            const typedWidth = measureCtx.measureText(line).width;
+            measureCtx.font = `italic ${measureCtx.font}`;
+            if (typedWidth + measureCtx.measureText(ghost).width < input.clientWidth - 14) {
+              nodes.push(element('span', 'typing-ghost', ghost));
+              ghostFits = true;
+            }
           }
         }
+        if (!nodes.length || value.endsWith('\n')) nodes.push(document.createTextNode('\u200b'));
+        ink.replaceChildren(...nodes);
       }
-      if (!nodes.length || value.endsWith('\n')) nodes.push(document.createTextNode('\u200b'));
-      ink.replaceChildren(...nodes);
-      pills.hidden = !active || !['pills', 'both'].includes(prefs.prediction);
-      visible = ghostFits || !pills.hidden;
-      if (!pills.hidden) {
+      const hidePills = !active || !['pills', 'both'].includes(prefs.prediction);
+      if (pills.hidden !== hidePills) pills.hidden = hidePills;
+      visible = ghostFits || !hidePills;
+      if (!hidePills) {
         const strip = options.map((word, index) => {
           const button = element('button', 'typing-pill', word);
           button.onmousedown = event => event.preventDefault();
@@ -86,13 +167,22 @@
           return button;
         });
         pills.replaceChildren(...strip);
-      } else pills.replaceChildren();
+      } else if (pills.childNodes.length) {
+        pills.replaceChildren();
+      }
       syncScroll();
     }
     function close(refocus = false) {
       selected = null;
+      menuKeyboardActive = false;
       if (menu.matches(':popover-open')) menu.hidePopover();
       if (refocus) input.focus({ preventScroll: true });
+    }
+    function syncMenuWithCaret() {
+      if (!selected || menuKeyboardActive || document.activeElement !== input) return;
+      if (input.selectionStart !== input.selectionEnd || input.selectionStart < selected.start || input.selectionStart > selected.end) {
+        close();
+      }
     }
     function replace(start, end, text) {
       close();
@@ -107,21 +197,33 @@
       if (!canAccept()) return;
       replace(target.start, draft.length, word + ' ');
     }
+    let menuAnchorRect = null;
+    function placeMenu() {
+      if (!menuAnchorRect || !menu.matches(':popover-open')) return;
+      const w = menu.getBoundingClientRect().width || 220;
+      menu.style.left = `${Math.max(8, Math.min(menuAnchorRect.left, innerWidth - w - 8))}px`;
+      menu.style.bottom = `${Math.max(8, innerHeight - menuAnchorRect.top + 6)}px`;
+    }
+    function menuButtons() {
+      return [...menu.querySelectorAll('.typing-correction-suggestion'), ...menu.querySelectorAll('.typing-correction-tool')];
+    }
     function renderMenu(values = [], loading = false) {
       if (!selected || draft !== input.value) return close();
       const issue = selected;
       const word = draft.slice(issue.start, issue.end);
-      const heading = element('div', 'typing-correction-heading', issue.grammar || word);
-      const actions = element('div', 'typing-correction-actions');
-      const action = (label, run) => {
-        const button = element('button', 'typing-correction-action', label);
+      const head = element('div', 'typing-correction-head');
+      const heading = element('div', `typing-correction-heading${issue.grammar ? ' is-grammar' : ''}`, issue.grammar || word);
+      const tools = element('div', 'typing-correction-tools');
+      const addTool = (icon, label, run) => {
+        const button = element('button', 'typing-correction-tool');
+        button.innerHTML = icon;
+        button.setAttribute('aria-label', label);
+        button.dataset.tip = label;
+        button.title = label;
+        button.onmousedown = event => event.preventDefault();
         button.onclick = run;
-        actions.append(button);
+        tools.append(button);
       };
-      for (const value of values.slice(0, 5)) action(value, () => {
-        if (draft === input.value) replace(issue.start, issue.end, value);
-      });
-      if (issue.word && loading) heading.append(element('small', '', 'Checking suggestions…'));
       if (issue.word) {
         const add = shared => {
           if (draft !== input.value) return close(true);
@@ -131,25 +233,62 @@
           paint();
         };
         const scope = project();
-        if (scope?.id) action(`Add to ${scope.name}`, () => add(false));
-        action('Add to all projects', () => add(true));
+        if (scope?.id) addTool(TOOL_ICONS.project, `Add to ${scope.name}`, () => add(false));
+        addTool(TOOL_ICONS.global, 'Add to all projects', () => add(true));
       }
-      action('Ignore once', () => { skip.add(issueKey(issue, draft)); close(true); paint(); });
-      menu.replaceChildren(heading, actions);
-      menu.querySelector('button')?.focus({ preventScroll: true });
+      addTool(TOOL_ICONS.ignore, 'Ignore once', () => { skip.add(issueKey(issue, draft)); close(true); paint(); });
+      head.append(heading, tools);
+
+      const list = values.slice(0, 5);
+      const parts = [head];
+      if (list.length) {
+        const divider = element('div', 'typing-correction-divider');
+        const suggestions = element('div', 'typing-correction-suggestions');
+        list.forEach((value, idx) => {
+          const button = element('button', `typing-correction-action typing-correction-suggestion${idx === 0 ? ' is-primary' : ''}`, value);
+          button.onmousedown = event => event.preventDefault();
+          button.onclick = () => { if (draft === input.value) replace(issue.start, issue.end, value); };
+          suggestions.append(button);
+        });
+        parts.push(divider, suggestions);
+      } else if (issue.word) {
+        const divider = element('div', 'typing-correction-divider');
+        const status = element('div', 'typing-correction-status', loading ? 'Checking suggestions…' : 'No suggestions');
+        parts.push(divider, status);
+      }
+
+      const hadMenuFocus = menu.contains(document.activeElement);
+      menu.replaceChildren(...parts);
+      placeMenu();
+      // Only focus inside the popup when explicitly entered via keyboard (e.g. Ctrl+.) or already focused inside it.
+      // Clicking a squiggled word keeps keyboard focus and arrow-key cursor navigation in the textarea.
+      if (menuKeyboardActive || hadMenuFocus) menuButtons()[0]?.focus({ preventScroll: true });
     }
-    function open(issue, rect) {
+    function open(issue, rect, { focusMenu = false } = {}) {
       if (!issue || draft !== input.value) return;
       selected = issue;
+      menuAnchorRect = rect;
+      menuKeyboardActive = Boolean(focusMenu);
       suggestionsId = ++id;
-      menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 252))}px`;
-      menu.style.bottom = `${Math.max(8, innerHeight - rect.top + 6)}px`;
       if (!menu.matches(':popover-open')) menu.showPopover();
       renderMenu(issue.suggestions, Boolean(issue.word));
       if (issue.word) post({ type: 'typingCheck', id: suggestionsId, chatId: chat(), text: draft, cursor: input.selectionStart, suggest: issue.word });
     }
     function markAt(event) {
+      if (scrollHost) {
+        const view = scrollHost.getBoundingClientRect();
+        if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
+      }
       return [...ink.querySelectorAll('span')].find(mark => mark.issue && [...mark.getClientRects()]
+        .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
+    }
+    function mentionAt(event) {
+      if (!onMentionHover && !onMentionClick) return null;
+      if (scrollHost) {
+        const view = scrollHost.getBoundingClientRect();
+        if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
+      }
+      return [...ink.querySelectorAll('span.typing-mention')].find(mark => mark.mentionSpan && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
     function refresh({ keepIgnore = false } = {}) {
@@ -169,26 +308,47 @@
       }
     }
     input.spellcheck = false;
-    input.addEventListener('input', () => refresh());
+    input.addEventListener('input', () => { refresh(); scheduleEnsureCaretVisible(); });
     input.addEventListener('compositionstart', () => { composing = true; refresh(); });
-    input.addEventListener('compositionend', () => { composing = false; refresh(); });
+    input.addEventListener('compositionend', () => { composing = false; refresh(); scheduleEnsureCaretVisible(); });
     input.addEventListener('focus', () => { held = false; paint(); });
     input.addEventListener('blur', () => { held = true; paint(); });
-    input.addEventListener('scroll', syncScroll);
-    input.addEventListener('select', paint);
-    input.addEventListener('keyup', paint);
+    if (!scrollHost) input.addEventListener('scroll', syncScroll);
+    input.addEventListener('select', () => { if (options.length || visible) paint(); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('keyup', () => { if (options.length || visible) paint(); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
     input.addEventListener('contextmenu', event => {
       const mark = markAt(event);
       if (mark) {
         event.preventDefault();
-        open(mark.issue, mark.getBoundingClientRect());
+        open(mark.issue, mark.getBoundingClientRect(), { focusMenu: false });
       }
     });
+    let lastHoveredMention = null;
+    if (onMentionHover) {
+      input.addEventListener('mousemove', event => {
+        const mark = mentionAt(event);
+        const span = mark?.mentionSpan || null;
+        if (span === lastHoveredMention) return;
+        lastHoveredMention = span;
+        onMentionHover(span, mark ? mark.getBoundingClientRect() : null);
+      });
+      input.addEventListener('mouseleave', () => {
+        if (!lastHoveredMention) return;
+        lastHoveredMention = null;
+        onMentionHover(null, null);
+      });
+    }
     input.addEventListener('click', event => {
-      if (input.selectionStart !== input.selectionEnd) return;
+      if (input.selectionStart !== input.selectionEnd) { if (selected) close(); return; }
       const mark = markAt(event);
-      if (mark) open(mark.issue, mark.getBoundingClientRect());
-      else if (selected) close();
+      if (mark) open(mark.issue, mark.getBoundingClientRect(), { focusMenu: false });
+      else {
+        if (selected) close();
+        if (onMentionClick && (event.ctrlKey || event.metaKey || event.altKey)) {
+          const hit = mentionAt(event);
+          if (hit?.mentionSpan) onMentionClick(hit.mentionSpan, hit.getBoundingClientRect());
+        }
+      }
     });
     input.addEventListener('keydown', event => {
       if (event.defaultPrevented || event.isComposing || composing || menusOpen()) return;
@@ -196,38 +356,80 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         accept(options[0]);
+      } else if (event.key === 'Escape' && selected) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
       } else if (event.key === 'Escape' && options.length) {
         dismissed = true;
         paint();
       } else if (event.key === '.' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (selected && menu.matches(':popover-open')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          menuKeyboardActive = true;
+          menuButtons()[0]?.focus({ preventScroll: true });
+          return;
+        }
         const marks = [...ink.querySelectorAll('span')].filter(mark => mark.issue);
-        const mark = marks.find(node => node.issue.end >= input.selectionStart) || marks[0];
+        const caret = input.selectionStart;
+        const mark = marks.find(node => caret >= node.issue.start && caret <= node.issue.end)
+          || marks.find(node => node.issue.end >= caret)
+          || marks[0];
         if (!mark) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        open(mark.issue, mark.getBoundingClientRect());
+        open(mark.issue, mark.getBoundingClientRect(), { focusMenu: true });
       }
     });
     menu.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        return;
+      }
+      const buttons = menuButtons();
+      if (!buttons.length) return;
+      const idx = buttons.indexOf(document.activeElement);
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        buttons[(idx + 1 + buttons.length) % buttons.length].focus({ preventScroll: true });
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        buttons[(idx - 1 + buttons.length) % buttons.length].focus({ preventScroll: true });
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        buttons[0].focus({ preventScroll: true });
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        buttons[buttons.length - 1].focus({ preventScroll: true });
+      }
     });
     document.addEventListener('pointerdown', event => {
       if (selected && event.target !== input && !menu.contains(event.target)) close();
     }, true);
-    new ResizeObserver(synchronize).observe(input);
-    function synchronize() { paint(); }
+    new ResizeObserver(() => {
+      const width = input.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      paint();
+    }).observe(input);
     return {
       prefs(next) {
         const changed = JSON.stringify(prefs) !== JSON.stringify(next);
-        if (next?.spelling && !prefs.spelling) toasted.delete('spelling');
-        if (next?.grammar && !prefs.grammar) toasted.delete('grammar');
+        if (next?.spelling && !prefs.spelling) loggedErrors.delete('spelling');
+        if (next?.grammar && !prefs.grammar) loggedErrors.delete('grammar');
         prefs = next;
         if (changed) refresh();
       },
       reset: refresh,
+      updateDecorations() {
+        paint();
+      },
+      sync() {
+        if (draft !== input.value) refresh();
+      },
       result(message) {
         if (message.id === suggestionsId && selected && 'suggestions' in message) { renderMenu(message.suggestions); return; }
         if (message.id !== id || draft !== input.value || chat() !== owner) return;
@@ -236,8 +438,8 @@
         if (message.completions) { options = message.completions; target = message.target; }
         for (const [key, field] of [['spelling', 'spellingError'], ['grammar', 'grammarError']]) {
           if (!(field in message)) continue;
-          if (!message[field]) toasted.delete(key);
-          else if (!toasted.has(key)) { toasted.add(key); toast(message[field]); }
+          if (!message[field]) loggedErrors.delete(key);
+          else if (!loggedErrors.has(key)) { loggedErrors.add(key); console.debug(`[typing-assist] ${message[field]}`); }
         }
         paint();
       },

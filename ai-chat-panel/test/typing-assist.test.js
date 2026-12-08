@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mask, predictionTarget } = require('../media/prose-mask');
-const { preferences, predictions, spellTargets, TypingAssist } = require('../lib/typing-assist');
+const { preferences, predictions, spellTargets, suggestFromVocabulary, TypingAssist } = require('../lib/typing-assist');
 
 test('spelling offsets survive Markdown, paths, commands, mentions, identifiers and mixed German prose', () => {
   const draft = '😄 Schreipfehler in `foobar` @main.js /explain https://ex.test/x C:\\repo\\src.js camelCase snake_case gepusht Clankerr typo';
@@ -108,4 +108,28 @@ test('grammar backs off quietly when LanguageTool is offline and reconnects afte
     { start: 0, end: 3, grammar: 'Recovered', suggestions: [] },
   ]);
   assert.equal(calls, 2);
+});
+
+test('modern tech dictionary recognizes ChatGPT, possessives, modern apps, and German dev loanwords', () => {
+  const prose = "ChatGPT ChatGPT’s OpenAI's Anthropic Claude’s worktrees Playwright TypeScript Cloudflare Kubuntu Tailscale WhatsApp gepusht geclont JetGPT’s typo";
+  const flagged = spellTargets(prose, prose.length, []).map(item => item.word);
+  assert.deepEqual(flagged, ['JetGPT’s']);
+});
+
+test('vocabulary suggestions fix phonetic dictation slips, typos, possessives, and custom terms without polluting prose', () => {
+  assert.equal(suggestFromVocabulary('JetGPT’s')[0], 'ChatGPT’s');
+  assert.equal(suggestFromVocabulary("JetGPT's")[0], "ChatGPT's");
+  assert.equal(suggestFromVocabulary('ChatGPD')[0], 'ChatGPT');
+  assert.equal(suggestFromVocabulary('Clode')[0], 'Claude');
+  assert.equal(suggestFromVocabulary('Githab')[0], 'GitHub');
+  assert.equal(suggestFromVocabulary('Typscript')[0], 'TypeScript');
+  assert.equal(suggestFromVocabulary('Playwrite')[0], 'Playwright');
+  assert.equal(suggestFromVocabulary('Antropik')[0], 'Anthropic');
+  assert.equal(suggestFromVocabulary('Kubernetis')[0], 'Kubernetes');
+  assert.equal(suggestFromVocabulary('Antigravty')[0], 'Antigravity');
+  // Custom project/voice-dictionary terms also match when the typo is at the start of the word.
+  assert.equal(suggestFromVocabulary('Morkflow', ['Zorkflow'])[0], 'Zorkflow');
+  // Ordinary prose typos are left to Hunspell rather than polluted with unrelated tech words.
+  assert.deepEqual(suggestFromVocabulary('grammer'), []);
+  assert.deepEqual(suggestFromVocabulary('Schreipfehler'), []);
 });

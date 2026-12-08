@@ -94,15 +94,19 @@ try {
     clip: { x: Math.max(0, Math.floor(rowBox.x - 6)), y: Math.max(0, Math.floor(rowBox.y - 6)), width: Math.ceil(rowBox.width + 12), height: Math.ceil(rowBox.height + 12) },
   });
 
-  // 2. Right-click the middle row and check the queue and title actions.
+  // 2. Right-click the middle row and check the streamlined, compact queue context menu.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(160);
-  const menu = page.locator('.image-context-menu');
+  const menu = page.locator('.image-context-menu.is-queue-menu');
   assert.equal(await menu.isVisible(), true);
   const menuTexts = await menu.locator('.image-context-item span').allTextContents();
-  assert.deepEqual(menuTexts, ['Move up', 'Move down', 'Edit', 'Delete', 'Send', 'Copy', 'Change model', 'Rename prompt…', 'Generate title with AI', 'Select prompt']);
+  assert.deepEqual(menuTexts, ['Move up', 'Move down', 'Send now', 'Pause before', 'Schedule prompt…', 'Change model', 'Copy', 'Select prompt', 'Delete']);
+  // Every menu item must have its own crisp icon (no blank icon slots) and the menu must stay compact (< 270px tall).
+  const iconCount = await menu.locator('.image-context-item svg').count();
+  assert.equal(iconCount, menuTexts.length, 'every queue context menu item has an icon');
 
   const menuBox = await menu.boundingBox();
+  assert.ok(menuBox.height < 270, `compact queue menu height expected < 270px, got ${menuBox.height}`);
   const stripBox = await page.locator('.turn-queue-strip').boundingBox();
   const clipX = Math.max(0, Math.floor(Math.min(stripBox.x, menuBox.x) - 8));
   const clipY = Math.max(0, Math.floor(Math.min(stripBox.y, menuBox.y) - 8));
@@ -112,6 +116,55 @@ try {
     path: path.join(outDir, 'queue-context-menu-light.png'),
     clip: { x: clipX, y: clipY, width: clipRight - clipX, height: clipBottom - clipY },
   });
+  // Tightly cropped menu-only shot for inline visual review.
+  await page.screenshot({
+    path: path.join(outDir, 'queue-menu-tight-light.png'),
+    clip: { x: Math.max(0, Math.floor(menuBox.x - 10)), y: Math.max(0, Math.floor(menuBox.y - 10)), width: Math.ceil(menuBox.width + 20), height: Math.ceil(menuBox.height + 20) },
+  });
+
+  // 2b. Test Pause before from the context menu -> sends setQueuedPauseBefore and shows amber pause badge on row.
+  await menu.locator('[data-action="pauseBefore"]').click();
+  await page.waitForTimeout(120);
+  const pauseMsg = await page.evaluate(() => window.sent.findLast(m => m.type === 'setQueuedPauseBefore'));
+  assert.deepEqual({ id: pauseMsg.id, pauseBefore: pauseMsg.pauseBefore }, { id: 'q2', pauseBefore: true });
+  assert.equal(await row2.locator('.turn-queue-pause-badge').isVisible(), true, 'pause-before badge appears on row');
+  // Re-open menu on paused row -> shows "Remove pause" and clicking clears it.
+  await row2.locator('.turn-queue-text').click({ button: 'right' });
+  await page.waitForTimeout(120);
+  assert.equal(await page.locator('.image-context-menu [data-action="pauseBefore"] span').textContent(), 'Remove pause');
+  await page.locator('.image-context-menu [data-action="pauseBefore"]').click();
+  await page.waitForTimeout(100);
+  assert.equal(await row2.locator('.turn-queue-pause-badge').count(), 0, 'Remove pause clears the pause barrier');
+
+  // 2c. Test Schedule prompt -> opens 3-mode popover (Reset / Timer / Calendar), switch all 3 tabs, and schedule via Timer.
+  await row2.locator('.turn-queue-text').click({ button: 'right' });
+  await page.waitForTimeout(120);
+  await page.locator('.image-context-menu [data-action="schedulePrompt"]').click();
+  await page.waitForTimeout(140);
+  const schedPicker = page.locator('.image-context-menu.is-schedule-picker');
+  assert.equal(await schedPicker.isVisible(), true, 'Schedule prompt opens the 3-mode schedule popover');
+  assert.deepEqual(await schedPicker.locator('.qsp-tab span').allTextContents(), ['Reset', 'Timer', 'Calendar']);
+  await schedPicker.locator('.qsp-tab[data-mode="calendar"]').click();
+  await page.waitForTimeout(80);
+  assert.equal(await schedPicker.locator('.timer-calendar').isVisible(), true, 'Calendar tab renders calendar');
+  await schedPicker.locator('.qsp-tab[data-mode="timer"]').click();
+  await page.waitForTimeout(80);
+  assert.equal(await schedPicker.locator('.timer-chips').isVisible(), true, 'Timer tab renders delay chips');
+  const spBox = await schedPicker.boundingBox();
+  await page.screenshot({
+    path: path.join(outDir, 'queue-schedule-picker-light.png'),
+    clip: { x: Math.max(0, Math.floor(spBox.x - 10)), y: Math.max(0, Math.floor(spBox.y - 10)), width: Math.ceil(spBox.width + 20), height: Math.ceil(spBox.height + 20) },
+  });
+  await schedPicker.locator('.timer-chip[data-minutes="60"]').click();
+  await page.waitForTimeout(100);
+  const schedMsg = await page.evaluate(() => window.sent.findLast(m => m.type === 'scheduleQueuedTurn'));
+  assert.equal(schedMsg.id, 'q2');
+  assert.equal(schedMsg.task.dispatchTrigger, 'fixed-time');
+  assert.ok(Date.parse(schedMsg.task.dispatchTime) > Date.now());
+
+  // Re-open menu for remaining Copy / Move / Delete / Undo checks.
+  await row2.locator('.turn-queue-text').click({ button: 'right' });
+  await page.waitForTimeout(100);
 
   // 3. Test Copy from context menu.
   await menu.locator('[data-action="copy"]').click();
@@ -152,10 +205,18 @@ try {
   await page.waitForTimeout(160);
   assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'setQueuedTurnModels' || m.type === 'setQueuedModels')), true, 'picking a model updates the queued turn');
 
-  // 7. Test Delete via right-click menu on a scheduled prompt -> Ctrl+Z sends restoreScheduledTask!
+  // 7. Test scheduled prompt context menu -> Change schedule shows Remove button (unscheduleToQueue), and Delete + Ctrl+Z restores.
   const sched = { id: 's1', chatId: 'q-chat', model: 'claude', prompt: 'Scheduled nightly check', status: 'pending', dispatchTrigger: 'quota-reset', attachments: [] };
   await send({ type: 'schedulerQueue', queue: [sched] });
   await page.waitForTimeout(100);
+  await page.locator('.turn-queue-item[data-task-id="s1"] .turn-queue-text').click({ button: 'right' });
+  await page.waitForTimeout(80);
+  assert.equal(await page.locator('.image-context-menu [data-action="schedulePrompt"] span').textContent(), 'Change schedule…');
+  await page.locator('.image-context-menu [data-action="schedulePrompt"]').click();
+  await page.waitForTimeout(100);
+  await page.locator('.image-context-menu.is-schedule-picker .qsp-unsched').click();
+  await page.waitForTimeout(80);
+  assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'unscheduleToQueue')?.taskId), 's1');
   await page.locator('.turn-queue-item[data-task-id="s1"] .turn-queue-text').click({ button: 'right' });
   await page.locator('.image-context-menu [data-action="delete"]').click();
   await page.waitForTimeout(80);
@@ -163,6 +224,27 @@ try {
   await page.keyboard.press('Control+z');
   await page.waitForTimeout(80);
   assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'restoreScheduledTask')?.taskId), 's1');
+
+  // 8. Also capture dark-theme compact menu + pause-before badge for visual review.
+  await page.evaluate(() => { document.body.classList.remove('vscode-light'); document.body.classList.add('vscode-dark'); });
+  await row2.locator('.turn-queue-text').click({ button: 'right' });
+  await page.waitForTimeout(120);
+  await page.locator('.image-context-menu [data-action="pauseBefore"]').click();
+  await page.waitForTimeout(120);
+  await row2.locator('.turn-queue-text').click({ button: 'right' });
+  await page.waitForTimeout(140);
+  const darkBox = await page.locator('.image-context-menu.is-queue-menu').boundingBox();
+  await page.screenshot({
+    path: path.join(outDir, 'queue-menu-tight-dark.png'),
+    clip: { x: Math.max(0, Math.floor(darkBox.x - 10)), y: Math.max(0, Math.floor(darkBox.y - 10)), width: Math.ceil(darkBox.width + 20), height: Math.ceil(darkBox.height + 20) },
+  });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(80);
+  const pausedRowBox = await row2.boundingBox();
+  await page.screenshot({
+    path: path.join(outDir, 'queue-pause-row-dark.png'),
+    clip: { x: Math.max(0, Math.floor(pausedRowBox.x - 6)), y: Math.max(0, Math.floor(pausedRowBox.y - 6)), width: Math.ceil(pausedRowBox.width + 12), height: Math.ceil(pausedRowBox.height + 12) },
+  });
 
   assert.deepEqual(errors, [], 'zero page errors');
   console.log('queue-context-undo ok');

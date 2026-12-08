@@ -47,7 +47,7 @@ const { launchFailure } = require('./lib/providers/shared.js');
 const { VoiceHotkey, createHotkeyHandlers } = require('./lib/voice-hotkey.js');
 const { DictateSocket } = require('./lib/dictate-socket.js');
 const { GroqAccount } = require('./lib/groq-account.js');
-const { TypingAssist, preferences: typingPreferences, predictions: typingPredictions, spellTargets, allowsRemoteTyping } = require('./lib/typing-assist');
+const { TypingAssist, preferences: typingPreferences, predictions: typingPredictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping } = require('./lib/typing-assist');
 const { fold: foldTypingWord, mask: maskTypingProse, predictionTarget } = require('./media/prose-mask');
 let typingAssist;
 let typingPreferenceWrite = Promise.resolve();
@@ -618,11 +618,12 @@ const QUOTA_POLL_MS = 5000;
 const WATCHDOG_POLL_MS = 15000; // a timer that reaches 0 should not wait up to a minute for the next look
 
 class SchedulerWatchdog {
-  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, getChatMeta, isAgentEnabled, projects, authGate, chooseAutoTask }) {
+  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, onPauseBeforeTask = null, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, getChatMeta, isAgentEnabled, projects, authGate, chooseAutoTask }) {
     this.projects = projects; this.authGate = authGate || null; this.chooseAutoTask = chooseAutoTask || null;
     this.knowledge = knowledge;
     this.launchRoutine = launchRoutine || null;
     this.isChatBusy = isChatBusy || (() => false);
+    this.onPauseBeforeTask = onPauseBeforeTask;
     this.getQueueState = getQueueState || (id => (chatStore?.scheduleState ? chatStore.scheduleState(id).turnQueue : chatStore?.load(id)?.turnQueue || {}));
     this.getChatMeta = getChatMeta || (id => (chatStore?.scheduleState ? chatStore.scheduleState(id) : chatStore?.load(id) || null));
     this.isAgentEnabled = isAgentEnabled || (() => true);
@@ -757,6 +758,12 @@ class SchedulerWatchdog {
     const enabled = auto ? autoAgents ?? await this.checkAutoAgents() : null;
     if (auto && !enabled.length) return false;
     if (task.chatId && this.isChatBusy(task.chatId, task)) return;
+    if (task.pauseBefore) {
+      await this.queue.update(task.id, (item) => { delete item.pauseBefore; });
+      this.onPauseBeforeTask?.(task.chatId);
+      this.onQueueChange();
+      return false;
+    }
     // Typed recurring routine launch (LOOP-05): starts a fresh runId without overlapping active runs.
     if (task.routinePath && typeof this.launchRoutine === 'function') {
       const launched = await this.launchRoutine(task);
@@ -1793,6 +1800,16 @@ class ChatRun {
       this.deps.onQueueResumed?.(this.chat.id);
     }
   }
+  /** Arms or clears a one-shot pause barrier right before a specific queued prompt fires. */
+  setQueuedPauseBefore(id, pauseBefore) {
+    const turn = this.queue.find((next) => next.queued && next.id === id);
+    if (!turn) return false;
+    if (pauseBefore) turn.pauseBefore = true;
+    else delete turn.pauseBefore;
+    this.queueChanged();
+    if (!turn.pauseBefore && !this.queuePaused) void this.drain();
+    return true;
+  }
   stop() {
     this.startVersion++; // Stop also cancels an Auto decision still in flight.
     if (this.externalCodexTurn && !this.turn) {
@@ -1828,6 +1845,7 @@ class ChatRun {
       verify: Boolean(turn.verify),
       pipeline: Boolean(turn.pipeline),
       planMode: Boolean(turn.planMode),
+      ...(turn.pauseBefore ? { pauseBefore: true } : {}),
       ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}),
       queued: true,
     };
@@ -2416,6 +2434,11 @@ class ChatRun {
       return;
     }
     if (next.editing || next.scheduling || !next.text.trim()) return;
+    if (next.pauseBefore && !priority) {
+      delete next.pauseBefore;
+      this.pauseQueue(true);
+      return;
+    }
     const waiting = !next.scheduled && !priority && this.pendingUsageReset(next.modelId);
     if (waiting) {
       // Keep recovery in the chat queue so its opt-out and plan mode survive until dispatch.
@@ -3382,9 +3405,20 @@ class ChatWindowHost {
     if (typeof message.suggest === 'string') {
       if (!prefs.spelling || !/^[\p{L}\p{M}’'-]{2,60}$/u.test(message.suggest)) return;
       const word = message.suggest;
-      const nearby = terms.filter(term => foldTypingWord(term).startsWith(foldTypingWord(word).slice(0, 3))).slice(0, 2);
-      try { post({ suggestions: [...new Set([...nearby, ...await typingAssist.spell({ suggest: word }, signal)])].slice(0, 5) }); }
-      catch { post({ suggestions: nearby }); }
+      const vocab = suggestFromVocabulary(word, terms, { limit: 5 });
+      const merge = (extra = []) => {
+        const out = [], seen = new Set();
+        for (const item of [...vocab, ...extra]) {
+          const key = foldTypingWord(item);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          out.push(item);
+          if (out.length >= 5) break;
+        }
+        return out;
+      };
+      try { post({ suggestions: merge(await typingAssist.spell({ suggest: word }, signal)) }); }
+      catch { post({ suggestions: vocab }); }
       return;
     }
     const root = run.deps.workspaceDir;
@@ -3858,6 +3892,7 @@ class ChatWindowHost {
       case 'restoreQueuedBatch': this.restoreQueuedBatch(message); break;
       case 'requeueCombinedItems': this.requeueCombinedItems(message); break;
       case 'pauseTurnQueue': this.deps.chatWindowManager.runFor(message.chatId)?.pauseQueue(message.paused); break;
+      case 'setQueuedPauseBefore': this.deps.chatWindowManager.runFor(message.chatId)?.setQueuedPauseBefore(message.id, message.pauseBefore === true); break;
       case 'removeQueuedTurn': this.deps.chatWindowManager.runFor(message.chatId)?.removeQueuedTurn(message.id); break;
       case 'restoreQueuedTurn': this.deps.chatWindowManager.runFor(message.chatId)?.restoreQueuedTurn(message); break;
       case 'editQueuedTurn': {
@@ -4150,9 +4185,24 @@ class ChatWindowHost {
         const draft = message.turn || turn;
         const isAuto = draft.modelId === 'auto' || message.task?.model === 'auto';
         const model = isAuto ? 'auto' : (modelOption(draft.modelId)?.agent || message.task?.model || message.agent || chatModelFor(run.chat, 'claude')?.agent || 'claude');
-        const saved = await this.scheduleTask({ task: { ...message.task, model, modelId: isAuto ? 'auto' : draft.modelId, ...(isAuto && !message.task?.resetAgent && message.agent ? { resetAgent: message.agent } : {}), prompt: draft.text, dispatchTrigger: message.task?.dispatchTrigger || 'quota-reset' }, attachments: draft.attachments, run });
-        if (saved) run.removeQueuedTurn(turn.id);
-        else { delete turn.scheduling; turn.editing = false; run.queueChanged(); }
+        let savedTask = null;
+        const saved = await this.scheduleTask({ task: { ...message.task, model, modelId: isAuto ? 'auto' : draft.modelId, ...(isAuto && !message.task?.resetAgent && message.agent ? { resetAgent: message.agent } : {}), prompt: draft.text, ...(draft.promptTitle || turn.promptTitle ? { promptTitle: cleanPromptTitle(draft.promptTitle || turn.promptTitle) } : {}), ...(turn.pauseBefore ? { pauseBefore: true } : {}), dispatchTrigger: message.task?.dispatchTrigger || 'quota-reset' }, attachments: draft.attachments, run, onSaved: (item) => { savedTask = item; } });
+        if (saved) {
+          if (savedTask?.id) {
+            const oldKey = `turn:${turn.id}`, newKey = `scheduled:${savedTask.id}`;
+            if (run.queueOrder.includes(oldKey)) {
+              run.queueOrder = cleanQueueOrder(run.queueOrder.map((key) => (key === oldKey ? newKey : key)));
+            } else {
+              const allTasks = this.deps.schedulerQueue?.loaded ? this.deps.schedulerQueue.tasks : [];
+              const existingKeys = [
+                ...allTasks.filter((t) => t.status === 'pending' && t.chatId === run.chat.id && t.id !== savedTask.id).map((t) => `scheduled:${t.id}`),
+                ...run.queue.filter((q) => q.queued).map((q) => (q.id === turn.id ? newKey : `turn:${q.id}`)),
+              ];
+              run.queueOrder = cleanQueueOrder(existingKeys);
+            }
+          }
+          run.removeQueuedTurn(turn.id);
+        } else { delete turn.scheduling; turn.editing = false; run.queueChanged(); }
         this.queueEdits?.delete(`${message.chatId}:${turn.id}`);
         break;
       }
@@ -4252,6 +4302,63 @@ class ChatWindowHost {
         this.deps.notifySchedulerQueue?.();
         break;
       }
+      case 'setScheduledPauseBefore': {
+        if (message.taskId) {
+          await this.deps.schedulerQueue.update(message.taskId, (item) => {
+            if (item.status !== 'pending') return;
+            if (message.pauseBefore) item.pauseBefore = true;
+            else delete item.pauseBefore;
+          });
+          this.deps.notifySchedulerQueue?.();
+        }
+        break;
+      }
+      case 'unscheduleToQueue': {
+        const allTasks = await this.deps.schedulerQueue.getQueue();
+        const task = message.taskId ? allTasks.find((item) => item.id === message.taskId && item.status === 'pending') : null;
+        if (!task) break;
+        const targetChatId = task.chatId || message.chatId;
+        const run = targetChatId ? this.deps.chatWindowManager.runFor(targetChatId) : this.run;
+        if (!run || (task.chatId && run.chat.id !== task.chatId)) break;
+        const scope = this.deps.projects?.context(task.projectId || run.chat.projectId) || run.deps || this.deps;
+        const copiedAttachments = [];
+        if (Array.isArray(task.attachments) && task.attachments.length && scope.attachmentsDir) {
+          fs.mkdirSync(scope.attachmentsDir, { recursive: true });
+          for (const attachment of task.attachments) {
+            const src = path.resolve(task.workspaceDir || this.deps.schedulerQueue.workspaceDir || scope.workspaceDir || this.deps.workspaceDir, attachment.absolutePath || attachment.relativePath);
+            if (!fs.existsSync(src)) continue;
+            const dest = path.join(scope.attachmentsDir, `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${cleanAttachmentName(attachment.name || path.basename(src))}`);
+            try { fs.copyFileSync(src, dest); copiedAttachments.push(dest); } catch { /* skip unreadable attachment */ }
+          }
+        }
+        const newId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const attachments = safeAttachmentPaths(scope, copiedAttachments);
+        const modelId = task.modelId || (task.model === 'auto' ? 'auto' : chatModelFor(run.chat, task.model)?.id);
+        const oldKey = `scheduled:${task.id}`, newKey = `turn:${newId}`;
+        if (run.queueOrder.includes(oldKey)) {
+          run.queueOrder = cleanQueueOrder(run.queueOrder.map((key) => (key === oldKey ? newKey : key)));
+        } else {
+          const existingKeys = [
+            ...allTasks.filter((t) => t.status === 'pending' && t.chatId === run.chat.id).map((t) => (t.id === task.id ? newKey : `scheduled:${t.id}`)),
+            ...run.queue.filter((q) => q.queued).map((q) => `turn:${q.id}`),
+          ];
+          run.queueOrder = cleanQueueOrder(existingKeys);
+        }
+        run.queue.push({
+          id: newId,
+          text: task.prompt,
+          ...(task.promptTitle ? { promptTitle: cleanPromptTitle(task.promptTitle) } : {}),
+          modelId,
+          attachments,
+          ...(task.pauseBefore ? { pauseBefore: true } : {}),
+          queued: true,
+        });
+        await this.deps.schedulerQueue.dequeue(task.id);
+        run.queueChanged();
+        this.deps.notifySchedulerQueue?.();
+        void run.drain();
+        break;
+      }
       case 'reorderScheduledTasks': await this.deps.schedulerQueue.reorder(message.ids); this.deps.notifySchedulerQueue?.(); break;
       case 'unscheduleToComposer': await this.takeScheduledTask(message.taskId, false, message.chooseModel === true); break;
       case 'dispatchNowWithAutoRoute': await this.takeScheduledTask(message.taskId, true); break;
@@ -4298,7 +4405,7 @@ class ChatWindowHost {
     this.run.post({ type: 'cardSettled', actionId: message.actionId, text: String(message.settled.text || ''), tone: message.settled.tone === 'allowed' ? 'allowed' : 'denied' }, { except: this });
   }
 
-  async scheduleTask({ task, attachments, run = this.run } = {}) {
+  async scheduleTask({ task, attachments, run = this.run, onSaved = null } = {}) {
     // A limit-reset "continue" belongs to this chat (the webview may not know a fresh chat's id yet).
     // A scheduled prompt belongs to the chat it was written in (it comes back there, in the queue strip) and a "continue"
     // goes in front of the others.
@@ -4336,6 +4443,7 @@ class ChatWindowHost {
         run.queueOrder = [`scheduled:${saved.id}`, ...run.queueOrder.filter(key => key.slice(key.indexOf(':') + 1) !== saved.id)];
         run.queueChanged();
       }
+      onSaved?.(saved);
       this.panel.webview.postMessage({ type: 'taskScheduled' });
       this.deps.notifySchedulerQueue?.();
       return true;
@@ -4392,12 +4500,16 @@ class ChatWindowHost {
     }
     if (sendNow && task.dispatchTrigger === 'quota-reset') {
       const quotas = await readQuotas();
-      const blocked = task.model === 'auto'
-        ? (Date.parse(task.notBefore) > Date.now() || !quotaAvailable(quotas, task, autoAgents))
-        : (() => {
-            const quota = quotaFor(quotas, task.modelId, task.model);
-            return Date.parse(task.notBefore) > Date.now() || quota?.remaining === 0 || quota?.secondary?.remaining === 0;
-          })();
+      const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.js').getCurrent();
+      const apiBacked = task.model === 'gemini' && Boolean(apiPool?.hasAvailableBudget(task.modelId || task.model, { source: 'manual' }));
+      const blocked = apiBacked
+        ? false
+        : task.model === 'auto'
+          ? (Date.parse(task.notBefore) > Date.now() || !quotaAvailable(quotas, task, autoAgents))
+          : (() => {
+              const quota = quotaFor(quotas, task.modelId, task.model);
+              return Date.parse(task.notBefore) > Date.now() || quota?.remaining === 0 || quota?.secondary?.remaining === 0;
+            })();
       if (blocked) {
         this.panel.webview.postMessage({ type: 'notice', text: 'This prompt is waiting for its usage reset. It remains scheduled.' });
         return;
@@ -11537,6 +11649,7 @@ function activate(context) {
       return started?.runId || null;
     },
     isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task),
+    onPauseBeforeTask: (chatId) => { if (chatId) chatWindowManager?.runFor(chatId)?.pauseQueue(true); },
     getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || (chatStore.scheduleState ? chatStore.scheduleState(id).turnQueue : chatStore.load(id)?.turnQueue || {}),
     getChatMeta: id => {
       const run = chatWindowManager?.runs.get(id);

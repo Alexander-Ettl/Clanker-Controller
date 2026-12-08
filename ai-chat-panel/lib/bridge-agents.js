@@ -172,6 +172,7 @@ class BridgeAgents {
             description: request.id,
             subagentType: 'Cross-vendor task',
             prompt: readFullPrompt(dir, request),
+            ...(!working ? { historical: true } : {}),
           });
         }
         const cursor = previous || { offset: 0, state: null, startedTools: new Set(), lastActivityAt: activityAt || 0 };

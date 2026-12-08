@@ -719,6 +719,7 @@ class RustStreamEngine extends EventEmitter {
       promptReactions: this.promptReactions,
       agyIdleMs: this.agyIdleMs,
       codexIdleMs: this.codexIdleMs,
+      pollBridgeAgents: false,
     });
     engine.knowledgeDirs = this.knowledgeDirs;
     engine.sessionName = this.sessionName;

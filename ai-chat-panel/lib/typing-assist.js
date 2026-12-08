@@ -5,6 +5,7 @@ const os = require('node:os');
 const { Worker } = require('node:worker_threads');
 const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
+const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary');
 
 const DEFAULTS = Object.freeze({ spelling: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
 const GRAMMAR_RETRY_MS = 60_000;
@@ -44,9 +45,9 @@ function predictions(text, target, terms, history) {
 }
 
 function spellTargets(text, cursor, terms) {
-  const allowed = new Set([...seed, ...terms].flatMap(term => [fold(term), ...words(term).map(token => fold(token.word))]));
+  const allowed = buildAllowedSet([...seed, ...terms]);
   return words(mask(text)).filter(token => token.word.length >= 3 && !/^[A-ZÄÖÜ]+$/.test(token.word)
-    && !(cursor > token.start && cursor <= token.end) && !allowed.has(fold(token.word))).slice(-240);
+    && !(cursor > token.start && cursor <= token.end) && !isKnownWord(token.word, allowed)).slice(-240);
 }
 
 function allowsRemoteTyping({ id, name, root, workspace, private: isPrivate }, config) {
@@ -181,4 +182,4 @@ class TypingAssist {
   }
 }
 
-module.exports = { DEFAULTS, preferences, predictions, spellTargets, allowsRemoteTyping, TypingAssist };
+module.exports = { DEFAULTS, preferences, predictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping, TypingAssist };

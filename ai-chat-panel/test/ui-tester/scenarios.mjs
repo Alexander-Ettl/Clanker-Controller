@@ -1464,6 +1464,14 @@ export const scenarios = [
     assert.equal(await gemini.getAttribute('title'), 'Loading usage for ettl3…');
     assert.doesNotMatch(await page.locator('.model-card[data-agent="claude"]').getAttribute('class'), /\bis-loading\b/, 'only the switching account loads');
     assert.equal(await gemini.locator('.ring-loader').evaluate(el => getComputedStyle(el).opacity), '1');
+    const loaderCircles = await gemini.locator('.ring-loader circle').evaluateAll(els => els.map(el => ({
+      r: el.getAttribute('r'),
+      iter: getComputedStyle(el).animationIterationCount,
+      state: getComputedStyle(el).animationPlayState,
+    })));
+    assert.deepEqual(loaderCircles.map(c => c.r), ['15', '10'], 'loader arcs stay concentric on outer and inner tracks');
+    assert.deepEqual(loaderCircles.map(c => c.iter), ['infinite', 'infinite'], 'loader spins continuously until quotas arrive');
+    assert.deepEqual(loaderCircles.map(c => c.state), ['running', 'running']);
     await page.waitForTimeout(500);
   } },
   ...[1, 2].flatMap(count => ['updating', 'done'].map(state => ({
@@ -1913,10 +1921,12 @@ export const scenarios = [
     await page.keyboard.press('Escape');
     await page.locator('#queued-prompt-preview').waitFor({ state: 'hidden' });
     await label.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Rename prompt…' }).click();
-    const rename = await page.evaluate(() => window.sent.findLast(m => m.type === 'nameQueuedPrompt'));
-    assert.equal(rename.text, text);
-    assert.equal(rename.action, 'rename');
+    await page.getByRole('menuitem', { name: 'Pause before' }).click();
+    const pauseAction = await page.evaluate(() => window.sent.findLast(m => m.type === 'setQueuedPauseBefore'));
+    assert.equal(pauseAction.id, 'title');
+    assert.equal(pauseAction.pauseBefore, true);
+    await page.locator('[data-id="title"] .turn-queue-pause-badge').click();
+    await page.mouse.move(4, 4);
     await page.locator('[data-id="file-only"] .turn-queue-text').focus();
     assert.equal(await preview.locator('.attachment-name').textContent(), 'notes.pdf');
     assert.equal(await preview.locator('.queue-preview-body').count(), 0);

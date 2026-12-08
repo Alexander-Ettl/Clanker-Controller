@@ -3548,3 +3548,71 @@ test('editing a queued prompt keeps its title when usage is exhausted and drops 
   assert.equal(run.queue[0].promptTitle, undefined);
   assert.equal(run.queue[0].promptTitleStale, undefined);
 });
+
+test('pauseBefore lets earlier queued prompts auto-fire and pauses right before the marked prompt', async t => {
+  const f = fixture(t), run = f.chat();
+  const started = [];
+  run.startTurn = async (payload, meta) => {
+    started.push(payload.id || payload.text);
+    run.queue.splice(run.queue.indexOf(meta.queued), 1);
+    run.queueChanged();
+  };
+  run.queuePaused = true;
+  run.enqueue({ id: 'p1', text: 'First prompt', queued: true, modelId: 'claude-sonnet-5-5', attachments: [] });
+  run.enqueue({ id: 'p2', text: 'Second prompt (barrier)', queued: true, modelId: 'claude-sonnet-5-5', attachments: [] });
+  run.enqueue({ id: 'p3', text: 'Third prompt', queued: true, modelId: 'claude-sonnet-5-5', attachments: [] });
+  assert.equal(run.setQueuedPauseBefore('p2', true), true);
+  assert.equal(run.queue.find(q => q.id === 'p2').pauseBefore, true);
+
+  // Resume: p1 fires, then drain hits p2's barrier, clears it, and pauses the queue without firing p2 or p3.
+  run.pauseQueue(false);
+  await run.drain();
+  assert.deepEqual(started, ['p1']);
+  assert.equal(run.queuePaused, true, 'queue paused right before p2');
+  assert.equal(run.queue[0].id, 'p2');
+  assert.equal(run.queue[0].pauseBefore, undefined, 'one-shot barrier is consumed once tripped');
+
+  // Resuming again now lets p2 fire.
+  run.pauseQueue(false);
+  assert.deepEqual(started, ['p1', 'p2']);
+});
+
+test('unscheduleToQueue preserves attachments, pauseBefore, slot order, and chat ownership', async t => {
+  const f = fixture(t), run = f.chat(), otherRun = f.chat(), host = f.host(run);
+  const queue = f.deps.schedulerQueue = run.deps.schedulerQueue = otherRun.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  host.deps.schedulerQueue = queue;
+  run.queuePaused = true;
+  otherRun.queuePaused = true;
+
+  fs.mkdirSync(f.deps.attachmentsDir, { recursive: true });
+  const srcAttachment = path.join(f.deps.attachmentsDir, 'diagram.txt');
+  fs.writeFileSync(srcAttachment, 'attachment-payload', 'utf8');
+  const future = new Date(Date.now() + 3600000).toISOString();
+
+  assert.equal(await host.scheduleTask({ task: { model: 'claude', modelId: 'claude-sonnet-5-5', prompt: 'First scheduled', dispatchTrigger: 'fixed-time', dispatchTime: future, resumeHere: true }, attachments: [srcAttachment], run }), true);
+  assert.equal(await host.scheduleTask({ task: { model: 'claude', modelId: 'claude-sonnet-5-5', prompt: 'Second scheduled', dispatchTrigger: 'fixed-time', dispatchTime: future, resumeHere: true }, attachments: [], run }), true);
+  run.enqueue({ id: 'q-after', text: 'Queued after', queued: true, modelId: 'claude-sonnet-5-5', attachments: [] });
+
+  const scheduled = await queue.getQueue();
+  assert.equal(scheduled.length, 2);
+  await host.handleMessage({ type: 'setScheduledPauseBefore', taskId: scheduled[0].id, pauseBefore: true });
+  run.queueOrder = []; // simulate no prior custom order
+
+  await host.handleMessage({ type: 'unscheduleToQueue', chatId: run.chat.id, taskId: scheduled[0].id });
+
+  const remaining = await queue.getQueue();
+  assert.equal(remaining.find(item => item.id === scheduled[0].id)?.status, 'cancelled');
+  assert.deepEqual(remaining.filter(item => item.status === 'pending').map(item => item.id), [scheduled[1].id]);
+  const restored = run.queue.find(q => q.text === 'First scheduled');
+  assert.ok(restored, 'scheduled task moved into turn queue');
+  assert.equal(restored.pauseBefore, true, 'pauseBefore survives unschedule');
+  assert.equal(restored.attachments.length, 1, 'scheduled attachment is copied back into attachmentsDir');
+  assert.equal(fs.readFileSync(restored.attachments[0], 'utf8'), 'attachment-payload');
+  assert.deepEqual(run.queueOrder, [`turn:${restored.id}`, `scheduled:${scheduled[1].id}`, 'turn:q-after'], 'exact mixed slot order is preserved');
+
+  // A scheduled task owned by another chat cannot be hijacked by passing another chatId.
+  const otherTaskId = (await queue.enqueue({ prompt: 'Other chat task', chatId: otherRun.chat.id, model: 'claude', modelId: 'claude-sonnet-5-5', dispatchTrigger: 'fixed-time', dispatchTime: future })).id;
+  await host.handleMessage({ type: 'unscheduleToQueue', chatId: run.chat.id, taskId: otherTaskId });
+  assert.equal(run.queue.some(q => q.text === 'Other chat task'), false, 'task belongs to otherRun, not run');
+  assert.equal(otherRun.queue.some(q => q.text === 'Other chat task'), true, 'resolved via task.chatId onto owning run');
+});

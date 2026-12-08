@@ -168,7 +168,7 @@ test('discoverSkills resolves authors from frontmatter, LICENSE fallback, and bu
     const home = path.join(tmp, 'home');
     const bundled = path.join(tmp, 'bundled');
     writeSkill(path.join(home, '.agents', 'skills'), 'council', '---\nname: council\ndescription: Multi-model council.\n---\n');
-    fs.writeFileSync(path.join(home, '.agents', 'skills', 'council', 'LICENSE'), 'MIT License\n\nCopyright (c) 2026 Theo Browne\n');
+    fs.writeFileSync(path.join(home, '.agents', 'skills', 'council', 'LICENSE'), 'MIT License\n\nCopyright (c) 2026 Example Author\n');
     writeSkill(path.join(home, '.agents', 'skills'), 'nested-meta', '---\nname: nested-meta\ndescription: Nested metadata author.\nmetadata:\n  author: Google Gemini\n  source: https://github.com/google-gemini/demolab\n---\n');
     writeSkill(path.join(home, '.codex', 'skills', '.system'), 'imagegen', '---\nname: imagegen\ndescription: Generate images.\n---\n');
     fs.writeFileSync(path.join(home, '.codex', 'skills', '.system', 'imagegen', 'LICENSE.txt'), 'Apache License\n"Licensor" shall mean the copyright owner or entity authorized by the copyright owner.\n');
@@ -177,7 +177,7 @@ test('discoverSkills resolves authors from frontmatter, LICENSE fallback, and bu
 
     const { skills } = discoverSkills({ home, env: {}, bundledDir: bundled });
     const byName = new Map(skills.map((s) => [s.name, s]));
-    assert.equal(byName.get('council').author, 'Theo Browne');
+    assert.equal(byName.get('council').author, 'Example Author');
     assert.equal(byName.get('nested-meta').author, 'Google Gemini');
     assert.equal(byName.get('nested-meta').authorUrl, 'https://github.com/google-gemini/demolab');
     assert.equal(byName.get('imagegen').author, 'OpenAI');

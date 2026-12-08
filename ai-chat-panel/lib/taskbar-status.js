@@ -3,10 +3,10 @@
 // Cross-platform activity indicator for Clanker Controller:
 // 1. Summarizes live running agents/tools and pending approvals/questions/routine gates
 //    for the VS Code bottom status bar item (all platforms).
-// 2. Mirrors running activity and approval count badges onto the OS taskbar:
-//    - Linux (KDE Plasma): native indeterminate JobViewV3 (smooth 60fps spinning loading circle
-//      in the taskbar without choppy progress-bar fills on the app tile); non-KDE falls back to
-//      a clean static count badge. Approvals use Unity LauncherEntry numeric badge + urgent hint.
+// 2. Mirrors approval badges (and Windows running overlay) onto the OS taskbar:
+//    - Linux (KDE Plasma / GNOME / Unity): quiet Unity LauncherEntry numeric badge + urgent hint
+//      strictly when approval/input is needed. Never registers a KDE JobView notification popup or
+//      taskbar progress bar while agents are simply running.
 //    - Windows: persistent hidden PowerShell helper using Win32 ITaskbarList3
 //      (smooth 16x16 circular loading ring overlay while running; amber TBPF_PAUSED + count badge on approval).
 
@@ -29,21 +29,8 @@ except Exception:
 
 PATH = "/com/canonical/Unity/LauncherEntry/clanker"
 IFACE = "com.canonical.Unity.LauncherEntry"
-JOB_BUS = "org.kde.JobViewServer"
-JOB_PATH = "/JobViewServer"
-JOB_SERVER_IFACE = "org.kde.JobViewServerV2"
-JOB_VIEW_IFACE = "org.kde.JobViewV3"
 
 state = {"mode": "idle", "count": 0, "runningCount": 0, "appUri": "application://code.desktop"}
-active_job_path = None
-
-def desktop_entry_from_uri(app_uri):
-    name = str(app_uri or "application://code.desktop")
-    if name.startswith("application://"):
-        name = name[len("application://"):]
-    if name.endswith(".desktop"):
-        name = name[:-len(".desktop")]
-    return name or "code"
 
 def emit_unity(app_uri, props):
     try:
@@ -61,75 +48,11 @@ def clear_unity(app_uri):
         "urgent": GLib.Variant("b", False),
     })
 
-def close_kde_job():
-    global active_job_path
-    if not active_job_path:
-        return
-    tracker = active_job_path
-    active_job_path = None
-    try:
-        conn.call_sync(
-            JOB_BUS,
-            tracker,
-            JOB_VIEW_IFACE,
-            "terminate",
-            GLib.Variant("(usa{sv})", (0, "", {"transient": GLib.Variant("b", True)})),
-            None,
-            Gio.DBusCallFlags.NO_AUTO_START,
-            1500,
-            None,
-        )
-    except Exception:
-        pass
-
-def update_kde_job(app_uri, running_count):
-    global active_job_path
-    entry = desktop_entry_from_uri(app_uri)
-    label = f"{running_count} agents running" if running_count > 1 else "Running"
-    try:
-        if not active_job_path:
-            res = conn.call_sync(
-                JOB_BUS,
-                JOB_PATH,
-                JOB_SERVER_IFACE,
-                "requestView",
-                GLib.Variant("(sia{sv})", (entry, 0, {
-                    "transient": GLib.Variant("b", True),
-                    "immediateNotification": GLib.Variant("b", False),
-                })),
-                GLib.VariantType("(o)"),
-                Gio.DBusCallFlags.NO_AUTO_START,
-                1500,
-                None,
-            )
-            active_job_path = res.unpack()[0]
-        conn.call_sync(
-            JOB_BUS,
-            active_job_path,
-            JOB_VIEW_IFACE,
-            "update",
-            GLib.Variant("(a{sv})", ({
-                "title": GLib.Variant("s", "Clanker Controller"),
-                "descriptionLabel1": GLib.Variant("s", "Status"),
-                "descriptionValue1": GLib.Variant("s", label),
-            },)),
-            None,
-            Gio.DBusCallFlags.NO_AUTO_START,
-            1500,
-            None,
-        )
-        return True
-    except Exception:
-        active_job_path = None
-        return False
-
 def apply_current():
     mode = state["mode"]
     count = int(state["count"] or 0)
-    running_count = max(1, int(state["runningCount"] or 0))
     app_uri = state["appUri"]
     if mode == "approval" and count > 0:
-        close_kde_job()
         emit_unity(app_uri, {
             "progress-visible": GLib.Variant("b", False),
             "progress": GLib.Variant("d", 0.0),
@@ -137,21 +60,8 @@ def apply_current():
             "count": GLib.Variant("x", count),
             "urgent": GLib.Variant("b", True),
         })
-    elif mode == "running":
-        # Prefer KDE's native 60fps spinning loading circle via JobViewV3; keep Unity progress bar off.
-        if update_kde_job(app_uri, running_count):
-            clear_unity(app_uri)
-        else:
-            # Non-KDE fallback (GNOME/Unity): crisp static running count badge instead of a choppy progress bar.
-            emit_unity(app_uri, {
-                "progress-visible": GLib.Variant("b", False),
-                "progress": GLib.Variant("d", 0.0),
-                "count-visible": GLib.Variant("b", True),
-                "count": GLib.Variant("x", running_count),
-                "urgent": GLib.Variant("b", False),
-            })
     else:
-        close_kde_job()
+        # Keep Linux running/idle completely silent on the OS taskbar (no KDE JobView popup, no progress bar).
         clear_unity(app_uri)
 
 try:
@@ -172,7 +82,6 @@ try:
             state["appUri"] = msg["appUri"]
         apply_current()
 finally:
-    close_kde_job()
     clear_unity(state["appUri"])
 `;
 
@@ -615,8 +524,9 @@ function createTaskbarBridge({
     if (key === lastPayloadKey) return;
     lastPayloadKey = key;
 
-    if (effective.state === 'idle') {
-      if (!child) return; // never spawn just to send idle
+    const isPassive = effective.state === 'idle' || (platform === 'linux' && effective.state === 'running');
+    if (isPassive) {
+      if (!child) return; // never spawn just to send idle (or Linux running, which shows no OS taskbar loader)
       try {
         if (child.stdin && !child.stdin.destroyed) child.stdin.write(`${JSON.stringify(payload)}\n`);
       } catch { /* ignore */ }

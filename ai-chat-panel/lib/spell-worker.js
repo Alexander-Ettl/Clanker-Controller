@@ -6,6 +6,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { loadModule } = require('./vendor/hunspell');
 const { fold } = require('../media/prose-mask');
+const { TECH_DICTIONARY } = require('./tech-dictionary');
 
 const dictionaries = [
   ['en_US', 'dictionary-en@4.0.0'],
@@ -33,7 +34,13 @@ function load() {
     const factory = await loadModule();
     return Promise.all(dictionaries.map(async ([name, pkg]) => {
       const [aff, dic] = await Promise.all(['aff', 'dic'].map(type => cached(name, pkg, type)));
-      return factory.create(factory.mountBuffer(aff, `${name}.aff`), factory.mountBuffer(dic, `${name}.dic`));
+      const engine = factory.create(factory.mountBuffer(aff, `${name}.aff`), factory.mountBuffer(dic, `${name}.dic`));
+      if (typeof engine.addWord === 'function') {
+        for (const term of TECH_DICTIONARY) {
+          try { engine.addWord(term); } catch { /* ignore unsupported word form */ }
+        }
+      }
+      return engine;
     }));
   })().catch(error => {
     loading = null;
@@ -50,9 +57,13 @@ parentPort.on('message', async ({ id, check, suggest, cancel }) => {
   try {
     const engines = await load();
     if (!requests.has(id)) return;
+    const query = typeof suggest === 'string' ? suggest.replace(/’/g, "'") : '';
     const result = suggest
-      ? [...new Set(engines.flatMap(engine => engine.suggest(suggest).slice(0, 5)))].slice(0, 10)
-      : check.filter(word => !engines.some(engine => engine.spell(word) || engine.spell(fold(word))));
+      ? [...new Set(engines.flatMap(engine => engine.suggest(query).slice(0, 5)))].slice(0, 10)
+      : check.filter(word => {
+          const ascii = word.replace(/’/g, "'");
+          return !engines.some(engine => engine.spell(word) || (ascii !== word && engine.spell(ascii)) || engine.spell(fold(ascii)));
+        });
     parentPort.postMessage({ id, result });
   } catch (error) { if (requests.has(id)) parentPort.postMessage({ id, error: error.message }); }
   finally { requests.delete(id); }

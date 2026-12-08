@@ -132,11 +132,10 @@ function buildUserPrompt(rawTranscript, context) {
 // Ask AI's mic button (site/packages/astro-content-editor) does NOT use
 // classify() above -- that prompt's job is routing a dictated CODING
 // request to Claude/Codex/Gemini, a different problem. Dictating a content
-// edit uses this instead: the exact "OpenWhispr Anti-Hallucination Prompt
-// v1.1" from docs/content-editor-todo.md's own Voice Architecture section
-// (Status: Documented & Adopted), word for word -- the real, already-in-
-// production prompt this repo's own docs record for Groq Whisper + Groq
-// gpt-oss-120b dictation cleanup, not a stand-in. Rule 10 (added in v1.1)
+// edit uses this instead: our own hardened anti-hallucination dictation
+// cleanup prompt (originally written in docs/content-editor-todo.md's
+// Voice Architecture section for Groq Whisper + Groq gpt-oss-120b
+// dictation cleanup), not a stand-in. Rule 10 (added in v1.1)
 // is the entire reason a second, separate prompt exists here instead of
 // reusing SYSTEM_PROMPT above with a lighter touch: a bug description
 // dictated through the router's own cleanup prompt has no rule against the

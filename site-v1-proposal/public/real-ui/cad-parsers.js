@@ -124,7 +124,399 @@
     return [nx, ny, nz];
   }
 
-  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree }) {
+  // Known 3D CAD / CAM / slicer / DCC programs, ordered specific -> generic.
+  // defaultUpAxis is the program's native vertical axis in raw mesh/CAD exports (GLB/glTF are pre-rotated to Z-up by parseGLTF).
+  const SOURCE_PROGRAM_RULES = [
+    { id: 'blender', label: 'Blender', defaultUpAxis: 'z', re: /\b(?:blender|clankercontroller-blenderpreview|khronos gltf blender)\b/i },
+    { id: 'solidcraft', label: 'SolidCraft', defaultUpAxis: 'z', re: /\bsolidcraft\b/i },
+    { id: 'stepcraft', label: 'Stepcraft', defaultUpAxis: 'z', re: /\b(?:stepcraft|uccnc|winpc-?nc)\b/i },
+    { id: 'bambu-studio', label: 'Bambu Studio', defaultUpAxis: 'z', re: /\b(?:bambu\s*studio|bambustudio|bambu\s*lab)\b/i },
+    { id: 'orcaslicer', label: 'OrcaSlicer', defaultUpAxis: 'z', re: /\b(?:orca\s*slicer|orcaslicer)\b/i },
+    { id: 'prusaslicer', label: 'PrusaSlicer', defaultUpAxis: 'z', re: /\b(?:prusa\s*slicer|prusaslicer|slic3r)\b/i },
+    { id: 'cura', label: 'UltiMaker Cura', defaultUpAxis: 'z', re: /\b(?:ultimaker|cura)\b/i },
+    { id: 'solidworks', label: 'SolidWorks', defaultUpAxis: 'y', re: /\bsolidworks\b/i },
+    { id: 'fusion', label: 'Fusion 360', defaultUpAxis: 'z', re: /\b(?:autodesk\s+fusion|fusion\s*360|fusion360)\b/i },
+    { id: 'inventor', label: 'Inventor', defaultUpAxis: 'y', re: /\b(?:autodesk\s+inventor|inventor)\b/i },
+    { id: 'freecad', label: 'FreeCAD', defaultUpAxis: 'z', re: /\bfreecad\b/i },
+    { id: 'onshape', label: 'Onshape', defaultUpAxis: 'z', re: /\bonshape\b/i },
+    { id: 'rhino', label: 'Rhino', defaultUpAxis: 'z', re: /\b(?:rhinoceros|rhino\s*3d|mcneel|rhino)\b/i },
+    { id: 'openscad', label: 'OpenSCAD', defaultUpAxis: 'z', re: /\bopenscad\b/i },
+    { id: 'cadquery', label: 'CadQuery / build123d', defaultUpAxis: 'z', re: /\b(?:build123d|cadquery)\b/i },
+    { id: 'creo', label: 'PTC Creo', defaultUpAxis: 'y', re: /\b(?:ptc\s+creo|creo\s+parametric|pro\/engineer|pro\/e)\b/i },
+    { id: 'catia', label: 'CATIA', defaultUpAxis: 'z', re: /\b(?:catia|dassault\s+syst)\b/i },
+    { id: 'siemens-nx', label: 'Siemens NX', defaultUpAxis: 'z', re: /\b(?:siemens\s+nx|unigraphics|\bnx\s+\d)\b/i },
+    { id: 'solid-edge', label: 'Solid Edge', defaultUpAxis: 'y', re: /\bsolid\s+edge\b/i },
+    { id: 'plasticity', label: 'Plasticity', defaultUpAxis: 'z', re: /\bplasticity\b/i },
+    { id: 'shapr3d', label: 'Shapr3D', defaultUpAxis: 'z', re: /\bshapr3d\b/i },
+    { id: 'sketchup', label: 'SketchUp', defaultUpAxis: 'z', re: /\bsketchup\b/i },
+    { id: 'maya', label: 'Maya', defaultUpAxis: 'y', re: /\b(?:autodesk\s+maya|\bmaya\b)\b/i },
+    { id: 'cinema4d', label: 'Cinema 4D', defaultUpAxis: 'y', re: /\b(?:cinema\s*4d|maxon|\bc4d\b)\b/i },
+    { id: '3dsmax', label: '3ds Max', defaultUpAxis: 'z', re: /\b(?:3ds\s*max|3dsmax)\b/i },
+    { id: 'zbrush', label: 'ZBrush', defaultUpAxis: 'y', re: /\b(?:zbrush|pixologic)\b/i },
+    { id: 'keyshot', label: 'KeyShot', defaultUpAxis: 'y', re: /\b(?:luxion\s+keyshot|keyshot)\b/i },
+    { id: 'meshlab', label: 'MeshLab', defaultUpAxis: 'y', re: /\b(?:meshlab|vcglib)\b/i },
+    { id: 'opencascade', label: 'Open CASCADE', defaultUpAxis: 'z', re: /\b(?:open\s*cascade|occt)\b/i },
+  ];
+
+  function detectSourceProgram(hints, { name = '', format = '' } = {}) {
+    const list = (Array.isArray(hints) ? hints : [hints])
+      .map((s) => String(s || '').replace(/\0+/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const fmt = String(format || '').toUpperCase();
+    const isGltf = fmt === 'GLB' || fmt === 'GLTF';
+    const joined = list.join(' | ');
+    if (joined) {
+      for (const rule of SOURCE_PROGRAM_RULES) {
+        if (rule.re.test(joined)) {
+          return {
+            id: rule.id,
+            label: rule.label,
+            defaultUpAxis: isGltf ? 'z' : rule.defaultUpAxis,
+            raw: joined.slice(0, 140),
+          };
+        }
+      }
+    }
+    const cleanName = String(name || '');
+    if (/\.blend$/i.test(cleanName)) return { id: 'blender', label: 'Blender', defaultUpAxis: 'z', raw: cleanName };
+    if (/\.sc$/i.test(cleanName)) return { id: 'solidcraft', label: 'SolidCraft', defaultUpAxis: 'z', raw: cleanName };
+    return null;
+  }
+
+  const AXIS_NAMES = ['x', 'y', 'z'];
+  const normUpAxisName = (a) => (a === 'x' || a === 'y' || a === 'z' ? a : 'z');
+
+  /**
+   * Algorithmic 3D auto-orientation fallback.
+   * Evaluates each candidate vertical axis (x, y, z) using six geometric cues:
+   *  1. Resting base support at min[w] (flat contact area + 2D footprint coverage)
+   *  2. Bottom-vs-top asymmetry (flat base under a stepped/tapered/open top)
+   *  3. Multi-part / multi-shell ground-plane coplanarity (print plates, scenes, assemblies)
+   *  4. Exclusive origin ground alignment (min[w] ≈ 0 while u/v straddle or offset from 0)
+   *  5. Architectural / cylindrical wall alignment (horizontal flats + isotropic vertical walls)
+   *  6. Center-of-mass stability + gentle tabletop aspect-ratio tie-breaker
+   */
+  function detectAutoOrientation(scene, { defaultUpAxis = 'z', programDefaultUpAxis = null } = {}) {
+    const fallbackAxis = normUpAxisName(programDefaultUpAxis || defaultUpAxis);
+    if (!scene || scene.mode !== '3d' || !scene.positions || !scene.bounds || !scene.stats?.triangles) {
+      return { upAxis: fallbackAxis, confidence: 0, reason: 'default', scores: { x: 0, y: 0, z: 0 } };
+    }
+    const pos = scene.positions;
+    const fNorm = scene.normals;
+    const triCount = Math.floor(pos.length / 9);
+    const bounds = scene.bounds;
+    const bMin = bounds.min;
+    const bMax = bounds.max;
+    const bSize = bounds.size;
+    const R = Math.max(1e-4, bounds.radius || Math.hypot(bSize[0], bSize[1], bSize[2]) * 0.5);
+    const step = Math.max(1, Math.floor(triCount / 24000));
+
+    const span = [Math.max(1e-6, bSize[0]), Math.max(1e-6, bSize[1]), Math.max(1e-6, bSize[2])];
+    const tol = [
+      Math.max(span[0] * 0.02, R * 0.004),
+      Math.max(span[1] * 0.02, R * 0.004),
+      Math.max(span[2] * 0.02, R * 0.004),
+    ];
+
+    let totalArea = 0;
+    const cSum = [0, 0, 0];
+    const flatArea = [0, 0, 0];
+    const wallArea = [0, 0, 0];
+    const wallNu = [0, 0, 0];
+    const wallNv = [0, 0, 0];
+    const baseArea = [0, 0, 0];
+    const topArea = [0, 0, 0];
+    const baseMinU = [Infinity, Infinity, Infinity], baseMaxU = [-Infinity, -Infinity, -Infinity];
+    const baseMinV = [Infinity, Infinity, Infinity], baseMaxV = [-Infinity, -Infinity, -Infinity];
+    const topMinU = [Infinity, Infinity, Infinity], topMaxU = [-Infinity, -Infinity, -Infinity];
+    const topMinV = [Infinity, Infinity, Infinity], topMaxV = [-Infinity, -Infinity, -Infinity];
+
+    // If single part has multiple disconnected shells (triGroups), track per-shell min bounds for coplanarity.
+    const useShellBodies = (scene.parts?.length || 0) < 2 && scene.triGroups && scene.triGroups.length >= triCount;
+    const shellMins = useShellBodies ? new Map() : null;
+
+    for (let t = 0; t < triCount; t += step) {
+      const o = t * 9;
+      const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
+      const bx = pos[o + 3], by = pos[o + 4], bz = pos[o + 5];
+      const cx = pos[o + 6], cy = pos[o + 7], cz = pos[o + 8];
+      const ux = bx - ax, uy = by - ay, uz = bz - az;
+      const vx = cx - ax, vy = cy - ay, vz = cz - az;
+      const cnx = uy * vz - uz * vy, cny = uz * vx - ux * vz, cnz = ux * vy - uy * vx;
+      const dblA = Math.hypot(cnx, cny, cnz);
+      if (!(dblA > 1e-12)) continue;
+      const area = 0.5 * dblA;
+      totalArea += area;
+      cSum[0] += area * (ax + bx + cx) / 3;
+      cSum[1] += area * (ay + by + cy) / 3;
+      cSum[2] += area * (az + bz + cz) / 3;
+
+      let nx, ny, nz;
+      if (fNorm && t * 3 + 2 < fNorm.length) {
+        nx = fNorm[t * 3]; ny = fNorm[t * 3 + 1]; nz = fNorm[t * 3 + 2];
+      } else {
+        nx = cnx / dblA; ny = cny / dblA; nz = cnz / dblA;
+      }
+      const n = [nx, ny, nz];
+      const va = [ax, ay, az], vb = [bx, by, bz], vc = [cx, cy, cz];
+
+      if (shellMins && shellMins.size < 128) {
+        const g = scene.triGroups[t];
+        let sm = shellMins.get(g);
+        if (!sm) { sm = [Infinity, Infinity, Infinity]; shellMins.set(g, sm); }
+        const mx = Math.min(ax, bx, cx), my = Math.min(ay, by, cy), mz = Math.min(az, bz, cz);
+        if (mx < sm[0]) sm[0] = mx;
+        if (my < sm[1]) sm[1] = my;
+        if (mz < sm[2]) sm[2] = mz;
+      }
+
+      for (let w = 0; w < 3; w++) {
+        const u = (w + 1) % 3, v = (w + 2) % 3;
+        const nw = n[w];
+        const absNw = Math.abs(nw);
+        if (absNw >= 0.90) flatArea[w] += area;
+        if (absNw <= 0.18) {
+          wallArea[w] += area;
+          wallNu[w] += area * Math.abs(n[u]);
+          wallNv[w] += area * Math.abs(n[v]);
+        }
+        const hiV = Math.max(va[w], vb[w], vc[w]);
+        if (hiV <= bMin[w] + tol[w] && absNw >= 0.88) {
+          baseArea[w] += nw <= -0.88 ? area : area * 0.5;
+          const uLo = Math.min(va[u], vb[u], vc[u]), uHi = Math.max(va[u], vb[u], vc[u]);
+          const vLo = Math.min(va[v], vb[v], vc[v]), vHi = Math.max(va[v], vb[v], vc[v]);
+          if (uLo < baseMinU[w]) baseMinU[w] = uLo;
+          if (uHi > baseMaxU[w]) baseMaxU[w] = uHi;
+          if (vLo < baseMinV[w]) baseMinV[w] = vLo;
+          if (vHi > baseMaxV[w]) baseMaxV[w] = vHi;
+        }
+        const loV = Math.min(va[w], vb[w], vc[w]);
+        if (loV >= bMax[w] - tol[w] && absNw >= 0.88) {
+          topArea[w] += nw >= 0.88 ? area : area * 0.5;
+          const uLo = Math.min(va[u], vb[u], vc[u]), uHi = Math.max(va[u], vb[u], vc[u]);
+          const vLo = Math.min(va[v], vb[v], vc[v]), vHi = Math.max(va[v], vb[v], vc[v]);
+          if (uLo < topMinU[w]) topMinU[w] = uLo;
+          if (uHi > topMaxU[w]) topMaxU[w] = uHi;
+          if (vLo < topMinV[w]) topMinV[w] = vLo;
+          if (vHi > topMaxV[w]) topMaxV[w] = vHi;
+        }
+      }
+    }
+
+    if (!(totalArea > 1e-12)) {
+      return { upAxis: fallbackAxis, confidence: 0, reason: 'default', scores: { x: 0, y: 0, z: 0 } };
+    }
+    const centroid = [cSum[0] / totalArea, cSum[1] / totalArea, cSum[2] / totalArea];
+
+    // Collect multi-body min planes (parts or disconnected shells).
+    const bodyMins = [];
+    if ((scene.parts?.length || 0) >= 2) {
+      for (const p of scene.parts) {
+        if (p?.triCount > 0 && p.bounds?.min) bodyMins.push(p.bounds.min);
+      }
+    } else if (shellMins && shellMins.size >= 2) {
+      for (const sm of shellMins.values()) bodyMins.push(sm);
+    }
+
+    // Origin ground alignment exclusivity check.
+    const sitsOnZero = [false, false, false];
+    const straddlesZero = [false, false, false];
+    let zeroCount = 0;
+    for (let w = 0; w < 3; w++) {
+      sitsOnZero[w] = Math.abs(bMin[w]) <= Math.max(span[w] * 0.018, 1e-3) && bMax[w] > span[w] * 0.5;
+      straddlesZero[w] = bMin[w] < -span[w] * 0.15 && bMax[w] > span[w] * 0.15;
+      if (sitsOnZero[w]) zeroCount += 1;
+    }
+
+    const scores = [0, 0, 0];
+    const reasons = ['', '', ''];
+    for (let w = 0; w < 3; w++) {
+      const u = (w + 1) % 3, v = (w + 2) % 3;
+      const baseFrac = baseArea[w] / totalArea;
+      const topFrac = topArea[w] / totalArea;
+      const baseCovU = baseMaxU[w] > baseMinU[w] ? Math.min(1, (baseMaxU[w] - baseMinU[w]) / span[u]) : 0;
+      const baseCovV = baseMaxV[w] > baseMinV[w] ? Math.min(1, (baseMaxV[w] - baseMinV[w]) / span[v]) : 0;
+      const baseFootprint = Math.sqrt(Math.max(0, baseCovU * baseCovV));
+      const baseSupport = Math.min(1, baseFrac * 2.8) * 0.55 + (baseFrac > 0.002 ? baseFootprint * 0.45 : 0);
+
+      const topCovU = topMaxU[w] > topMinU[w] ? Math.min(1, (topMaxU[w] - topMinU[w]) / span[u]) : 0;
+      const topCovV = topMaxV[w] > topMinV[w] ? Math.min(1, (topMaxV[w] - topMinV[w]) / span[v]) : 0;
+      const topFootprint = Math.sqrt(Math.max(0, topCovU * topCovV));
+      const topSupport = Math.min(1, topFrac * 2.8) * 0.55 + (topFrac > 0.002 ? topFootprint * 0.45 : 0);
+
+      const uprightBonus = baseSupport > topSupport + 0.06 ? Math.min(1, (baseSupport - topSupport) * 1.6) : 0;
+
+      let coplanarScore = 0;
+      if (bodyMins.length >= 2) {
+        let onFloor = 0;
+        const floorTol = tol[w] * 1.6;
+        for (const bm of bodyMins) {
+          if (bm[w] <= bMin[w] + floorTol) onFloor += 1;
+        }
+        if (onFloor >= 2) coplanarScore = onFloor / bodyMins.length;
+      }
+
+      let originScore = 0;
+      if (sitsOnZero[w] && zeroCount === 1) {
+        originScore = 1.0 + (straddlesZero[u] && straddlesZero[v] ? 0.25 : 0);
+      }
+
+      const orthoFrac = Math.min(1, (flatArea[w] + wallArea[w]) / totalArea);
+      const wallFrac = wallArea[w] / totalArea;
+      const wallIso = (wallNu[w] + wallNv[w]) > 1e-9 ? Math.min(wallNu[w], wallNv[w]) / Math.max(wallNu[w], wallNv[w]) : 0;
+      const wallAxisScore = orthoFrac * 0.55 + Math.min(1, wallFrac * 1.4) * wallIso * 0.45;
+
+      const comFrac = (centroid[w] - bMin[w]) / span[w];
+      const comScore = comFrac < 0.48 ? Math.min(1, (0.5 - comFrac) * 4.0)
+        : comFrac > 0.56 ? -Math.min(0.45, (comFrac - 0.54) * 2.0) : 0;
+
+      const maxH = Math.max(span[u], span[v]);
+      const minH = Math.min(span[u], span[v]);
+      const aspectScore = span[w] <= minH * 1.1 ? 1.0
+        : span[w] <= maxH ? 0.55
+        : Math.max(0, 0.45 - (span[w] / maxH - 1) * 0.22);
+
+      const terms = [
+        [baseSupport * 3.2, 'resting base'],
+        [coplanarScore * 3.0, 'coplanar base'],
+        [wallAxisScore * 1.6, 'vertical walls'],
+        [originScore * 1.4, 'ground plane'],
+        [uprightBonus * 1.1, 'upright profile'],
+        [comScore * 0.9, 'stable mass'],
+        [aspectScore * 0.45, 'footprint'],
+      ];
+      let total = 0;
+      let topLabel = 'geometry', topVal = -Infinity;
+      for (const [val, label] of terms) {
+        total += val;
+        if (val > topVal) { topVal = val; topLabel = label; }
+      }
+      scores[w] = Number(total.toFixed(4));
+      reasons[w] = topLabel;
+    }
+
+    const order = [0, 1, 2].sort((a, b) => scores[b] - scores[a]);
+    const best = order[0], second = order[1];
+    const margin = scores[best] - scores[second];
+    const confidence = Number(Math.max(0, Math.min(1, margin / Math.max(1.2, Math.abs(scores[best]) * 0.35))).toFixed(3));
+    const scoreObj = { x: scores[0], y: scores[1], z: scores[2] };
+
+    if (margin < 0.14) {
+      return { upAxis: fallbackAxis, confidence: 0, reason: 'symmetric fallback', scores: scoreObj };
+    }
+    return {
+      upAxis: AXIS_NAMES[best],
+      confidence,
+      reason: reasons[best],
+      scores: scoreObj,
+    };
+  }
+
+  /**
+   * Resolves the best orientation for a 3D scene using:
+   *  1. Per-program saved orientation in programOrientations (highest priority)
+   *  2. Algorithmic auto-orientation fallback (when autoOrient !== false)
+   *  3. Known program default axis (for symmetric geometry or autoOrient === false)
+   *  4. Global defaultUpAxis
+   */
+  function resolveSceneOrientation(scene, { programOrientations = null, defaultUpAxis = 'z', autoOrient = true, sourceHint = '', name = '' } = {}) {
+    const fallbackGlobal = normUpAxisName(defaultUpAxis);
+    const program = scene?.sourceProgram || (sourceHint || name ? detectSourceProgram(sourceHint, { name, format: scene?.format || '' }) : null);
+    const store = programOrientations && typeof programOrientations === 'object' ? programOrientations : null;
+    if (program && store) {
+      const saved = store[program.id];
+      if (saved && (saved.upAxis === 'x' || saved.upAxis === 'y' || saved.upAxis === 'z')) {
+        return {
+          upAxis: saved.upAxis,
+          yaw: Number.isFinite(saved.yaw) ? saved.yaw : null,
+          pitch: Number.isFinite(saved.pitch) ? saved.pitch : null,
+          source: 'program-saved',
+          program,
+          confidence: 1,
+          reason: `Saved for ${saved.label || program.label}`,
+        };
+      }
+    }
+    if (autoOrient !== false && scene && scene.mode === '3d' && scene.stats?.triangles > 0) {
+      const auto = detectAutoOrientation(scene, {
+        defaultUpAxis: fallbackGlobal,
+        programDefaultUpAxis: program?.defaultUpAxis || null,
+      });
+      if (auto.confidence >= 0.08) {
+        return {
+          upAxis: auto.upAxis,
+          yaw: null,
+          pitch: null,
+          source: 'auto',
+          program,
+          confidence: auto.confidence,
+          reason: auto.reason,
+          scores: auto.scores,
+        };
+      }
+    }
+    if (program?.defaultUpAxis) {
+      return {
+        upAxis: normUpAxisName(program.defaultUpAxis),
+        yaw: null,
+        pitch: null,
+        source: 'program-default',
+        program,
+        confidence: 0.5,
+        reason: `${program.label} standard`,
+      };
+    }
+    return {
+      upAxis: fallbackGlobal,
+      yaw: null,
+      pitch: null,
+      source: 'global-default',
+      program,
+      confidence: 0,
+      reason: 'Default height axis',
+    };
+  }
+
+  function extractStepProgramHints(input) {
+    const head = input instanceof Uint8Array
+      ? new TextDecoder().decode(input.subarray(0, Math.min(8192, input.byteLength)))
+      : String(input || '').slice(0, 8192);
+    const headerEnd = head.search(/\bDATA\s*;/i);
+    const section = headerEnd >= 0 ? head.slice(0, headerEnd) : head;
+    const hints = [];
+    for (const tag of ['FILE_NAME', 'FILE_DESCRIPTION']) {
+      const m = new RegExp(`\\b${tag}\\s*\\(([\\s\\S]*?)\\)\\s*;`, 'i').exec(section);
+      if (!m) continue;
+      const strRe = /'((?:''|[^'])*)'/g;
+      let sm;
+      while ((sm = strRe.exec(m[1]))) {
+        const val = sm[1].replace(/''/g, "'").trim();
+        if (val) hints.push(val);
+      }
+    }
+    return hints;
+  }
+
+  function extractIgesProgramHints(input) {
+    const head = input instanceof Uint8Array
+      ? new TextDecoder().decode(input.subarray(0, Math.min(8192, input.byteLength)))
+      : String(input || '').slice(0, 8192);
+    let gRaw = '';
+    for (const line of head.split(/\r?\n/)) {
+      if (line.length >= 73 && line[72] === 'G') gRaw += line.slice(0, 72);
+    }
+    if (!gRaw) return [];
+    const hints = [];
+    const hRe = /\b\d+H([^,;]+)/g;
+    let m;
+    while ((m = hRe.exec(gRaw))) {
+      const val = m[1].trim();
+      if (val.length >= 2) hints.push(val);
+    }
+    return hints;
+  }
+
+  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }) {
     const triCount = Math.floor((triList?.length || 0) / 10);
     const positions = new Float32Array(triCount * 9);
     const normals = new Float32Array(triCount * 3);
@@ -305,6 +697,7 @@
       mode,
       format,
       unit: unit || 'mm',
+      ...(sourceProgram ? { sourceProgram } : {}),
       parts: nonEmptyParts,
       ...(finalTree ? { assemblyTree: finalTree } : {}),
       positions,
@@ -918,8 +1311,11 @@
     const triList = [];
     let parts = [];
     let triGroupsList = null;
+    const stlHints = [];
 
     if (isBinary) {
+      const headerText = new TextDecoder().decode(bytes.subarray(0, Math.min(80, bytes.byteLength))).replace(/[^\x20-\x7e]+/g, ' ').trim();
+      if (headerText) stlHints.push(headerText);
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const count = Math.min(dv.getUint32(80, true), Math.floor((bytes.byteLength - 84) / 50));
       for (let i = 0; i < count; i++) {
@@ -940,7 +1336,9 @@
         const line = raw.trim();
         if (!line) continue;
         if (/^solid\b/i.test(line)) {
-          const solidName = line.slice(5).trim() || `Solid ${parts.length + 1}`;
+          const rawHeader = line.slice(5).trim();
+          if (rawHeader && stlHints.length < 4) stlHints.push(rawHeader);
+          const solidName = rawHeader || `Solid ${parts.length + 1}`;
           currentPart = parts.length;
           parts.push({ id: `solid-${currentPart + 1}`, name: solidName, color: partColor(currentPart) });
         } else if (/^vertex\s+/i.test(line)) {
@@ -971,7 +1369,8 @@
       }
     }
 
-    return finalizeScene({ mode: '3d', format: 'STL', parts, triList, triGroupsList });
+    const sourceProgram = detectSourceProgram(stlHints, { name, format: 'STL' });
+    return finalizeScene({ mode: '3d', format: 'STL', parts, triList, triGroupsList, sourceProgram });
   }
 
   // ---------- OBJ ----------
@@ -982,6 +1381,7 @@
     const parts = [];
     const partByName = new Map();
     const keyshotGroups = new Map();
+    const objHints = [];
     let keyshot = false;
     const ensurePart = (label) => {
       const clean = (label || '').trim() || 'Default';
@@ -1000,6 +1400,10 @@
     };
     const read = (raw) => {
       if (/^# OBJ Export by Luxion KeyShot\b/.test(raw)) keyshot = true;
+      if (objHints.length < 24 && raw.trimStart().startsWith('#')) {
+        const comment = raw.trimStart().replace(/^#+\s*/, '').trim();
+        if (comment) objHints.push(comment);
+      }
       const line = raw.replace(/#.*$/, '').trim();
       if (!/^(?:v|o|g|usemtl|f|l)\s/.test(line)) return;
       const tokens = line.split(/\s+/);
@@ -1049,7 +1453,8 @@
     return { read, finish() {
       verts.length = 0;
       if (parts.length <= 1 && triList.length >= 60) parts.splice(0, parts.length, ...segmentSingleStlMesh(triList));
-      return finalizeScene({ mode: '3d', format: 'OBJ', parts, triList, edges });
+      const sourceProgram = detectSourceProgram(objHints, { name, format: 'OBJ' });
+      return finalizeScene({ mode: '3d', format: 'OBJ', parts, triList, edges, sourceProgram });
     } };
   }
 
@@ -1090,6 +1495,15 @@
     const colorGroups = new Map();
     const objects = new Map();
     const buildItems = [];
+    const mfHints = [];
+    for (const k of files.keys()) {
+      if (/^metadata\/plate_\d+\.json$/i.test(k) || /^metadata\/project_settings\.config$/i.test(k)) {
+        try {
+          const cfg = dec.decode(files.get(k).subarray(0, Math.min(4096, files.get(k).length)));
+          if (cfg) mfHints.push(cfg.slice(0, 512));
+        } catch { /* ignore unreadable 3MF metadata */ }
+      }
+    }
 
     const attr = (tag, key) => {
       const m = new RegExp(`(?:^|\\s)${key}\\s*=\\s*["']([^"']*)["']`, 'i').exec(tag);
@@ -1111,6 +1525,15 @@
     for (const { path: mPath, xml } of modelTexts) {
       const uMatch = /<model\b[^>]*\bunit\s*=\s*["']([^"']+)["']/i.exec(xml);
       if (uMatch) unit = unitMap[uMatch[1].toLowerCase()] || unit;
+      const metaRe = /<metadata\b([^>]*)>([\s\S]*?)<\/metadata>/gi;
+      let metaM;
+      while ((metaM = metaRe.exec(xml.slice(0, Math.min(32768, xml.length))))) {
+        const mName = attr(metaM[1], 'name').toLowerCase();
+        const mVal = String(metaM[2] || '').trim();
+        if (mVal && (!mName || /application|software|generator|producer|slicer|designer|title/.test(mName))) {
+          mfHints.push(mVal);
+        }
+      }
 
       const matRe = /<(?:basematerials|m:colorgroup|colorgroup)\b([^>]*)>([\s\S]*?)<\/(?:basematerials|m:colorgroup|colorgroup)>/gi;
       let mm;
@@ -1221,7 +1644,8 @@
       for (const key of objects.keys()) assemblyTree.push(...emitObject(key, null, name.replace(/\.[^.]+$/, '')));
     }
 
-    return finalizeScene({ mode: '3d', format: '3MF', unit, parts, triList, assemblyTree });
+    const sourceProgram = detectSourceProgram(mfHints, { name, format: '3MF' });
+    return finalizeScene({ mode: '3d', format: '3MF', unit, parts, triList, assemblyTree, sourceProgram });
   }
 
   // ---------- PLY (ASCII + Binary LE/BE) ----------
@@ -1236,9 +1660,15 @@
 
     let format = 'ascii';
     const elements = [];
+    const plyHints = [];
     let curEl = null;
     for (const raw of headerText.split(/\r?\n/)) {
-      const t = raw.trim().split(/\s+/);
+      const trimmed = raw.trim();
+      if (/^comment\s+/i.test(trimmed)) {
+        plyHints.push(trimmed.slice(8).trim());
+        continue;
+      }
+      const t = trimmed.split(/\s+/);
       if (t[0] === 'format') format = t[1] || 'ascii';
       else if (t[0] === 'element') {
         curEl = { name: t[1], count: parseInt(t[2], 10) || 0, props: [] };
@@ -1322,7 +1752,8 @@
       }
     }
 
-    return finalizeScene({ mode: '3d', format: 'PLY', parts, triList });
+    const sourceProgram = detectSourceProgram(plyHints, { name, format: 'PLY' });
+    return finalizeScene({ mode: '3d', format: 'PLY', parts, triList, sourceProgram });
   }
 
   // ---------- glTF 2.0 / GLB ----------
@@ -1387,7 +1818,11 @@
     if (!json) throw new Error('Invalid glTF/GLB document');
 
     const buffers = (json.buffers || []).map((b, i) => (b.uri ? decodeDataUriBytes(b.uri) : i === 0 ? binChunk : null));
+    const COMP_BYTES = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+    const COMP_ARRAYS = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+    const accessorCache = new Map();
     const readAccessor = (accIdx) => {
+      if (accessorCache.has(accIdx)) return accessorCache.get(accIdx);
       const acc = json.accessors?.[accIdx];
       if (!acc) return null;
       const bv = json.bufferViews?.[acc.bufferView];
@@ -1395,35 +1830,57 @@
       if (!buf) return null;
       const compCounts = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
       const comps = compCounts[acc.type] || 1;
-      const compBytes = acc.componentType === 5126 || acc.componentType === 5125 ? 4 : acc.componentType === 5123 || acc.componentType === 5122 ? 2 : 1;
+      const compBytes = COMP_BYTES[acc.componentType] || 1;
       const stride = bv.byteStride || comps * compBytes;
       const baseOff = (bv.byteOffset || 0) + (acc.byteOffset || 0);
-      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      const out = new Float64Array(acc.count * comps);
-      for (let i = 0; i < acc.count; i++) {
-        const row = baseOff + i * stride;
-        for (let c = 0; c < comps; c++) {
-          const p = row + c * compBytes;
-          if (acc.componentType === 5126) out[i * comps + c] = dv.getFloat32(p, true);
-          else if (acc.componentType === 5125) out[i * comps + c] = dv.getUint32(p, true);
-          else if (acc.componentType === 5123) out[i * comps + c] = dv.getUint16(p, true);
-          else if (acc.componentType === 5121) out[i * comps + c] = dv.getUint8(p);
-          else if (acc.componentType === 5122) out[i * comps + c] = dv.getInt16(p, true);
-          else out[i * comps + c] = dv.getInt8(p);
+      const n = acc.count * comps;
+      const Arr = COMP_ARRAYS[acc.componentType] || Int8Array;
+      let out;
+      if (stride === comps * compBytes && baseOff + n * compBytes <= buf.byteLength) {
+        // Tightly packed (every exporter we see): one bulk copy instead of a DataView read per component.
+        const start = buf.byteOffset + baseOff;
+        out = start % compBytes === 0
+          ? new Arr(buf.buffer, start, n)
+          : new Arr(buf.buffer.slice(start, start + n * compBytes));
+      } else {
+        const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+        out = new Float64Array(n);
+        for (let i = 0; i < acc.count; i++) {
+          const row = baseOff + i * stride;
+          for (let c = 0; c < comps; c++) {
+            const p = row + c * compBytes;
+            if (acc.componentType === 5126) out[i * comps + c] = dv.getFloat32(p, true);
+            else if (acc.componentType === 5125) out[i * comps + c] = dv.getUint32(p, true);
+            else if (acc.componentType === 5123) out[i * comps + c] = dv.getUint16(p, true);
+            else if (acc.componentType === 5121) out[i * comps + c] = dv.getUint8(p);
+            else if (acc.componentType === 5122) out[i * comps + c] = dv.getInt16(p, true);
+            else out[i * comps + c] = dv.getInt8(p);
+          }
         }
       }
-      return { data: out, count: acc.count, comps };
+      const res = { data: out, count: acc.count, comps };
+      accessorCache.set(accIdx, res);
+      return res;
     };
 
     const parts = [];
-    const triList = [];
-    // glTF is Y-up; rotate +90deg around X so CAD Z-up matches standard view presets
-    const toZUp = (x, y, z) => [x, -z, y];
-    const xformPt = (m, x, y, z) => {
-      const wx = m[0] * x + m[4] * y + m[8] * z + m[12];
-      const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
-      const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
-      return toZUp(wx, wy, wz);
+    const triChunks = []; // one preallocated Float64Array per primitive, joined once at the end
+    // glTF is Y-up; rotate +90deg around X so CAD Z-up matches standard view presets: (x, y, z) -> (x, -z, y).
+    const worldCache = new Map(); // POSITION accessor + node matrix -> transformed Z-up vertices
+    const worldPositions = (posIdx, pos, m) => {
+      const key = `${posIdx}:${Array.prototype.join.call(m, ',')}`;
+      let w = worldCache.get(key);
+      if (w) return w;
+      const src = pos.data;
+      w = new Float64Array(pos.count * 3);
+      for (let v = 0; v < pos.count; v++) {
+        const x = src[v * 3], y = src[v * 3 + 1], z = src[v * 3 + 2];
+        w[v * 3] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        w[v * 3 + 1] = -(m[2] * x + m[6] * y + m[10] * z + m[14]);
+        w[v * 3 + 2] = m[1] * x + m[5] * y + m[9] * z + m[13];
+      }
+      worldCache.set(key, w);
+      return w;
     };
 
     const emitMesh = (meshIdx, worldMat, label) => {
@@ -1440,15 +1897,22 @@
         const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : partColor(parts.length);
         const pIdx = parts.length;
         parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col });
-        const pt = (vi) => xformPt(worldMat, pos.data[vi * 3], pos.data[vi * 3 + 1], pos.data[vi * 3 + 2]);
+        // Transform each vertex once (indexed meshes reuse a vertex ~6x), then copy triangles out.
+        const w = worldPositions(prim.attributes.POSITION, pos, worldMat);
+        const id = idx?.data;
         const nTris = Math.floor((idx ? idx.count : pos.count) / 3);
+        const chunk = new Float64Array(nTris * 10);
         for (let t = 0; t < nTris; t++) {
-          const i0 = idx ? idx.data[t * 3] : t * 3;
-          const i1 = idx ? idx.data[t * 3 + 1] : t * 3 + 1;
-          const i2 = idx ? idx.data[t * 3 + 2] : t * 3 + 2;
-          const a = pt(i0), b = pt(i1), c = pt(i2);
-          triList.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], pIdx);
+          const a = (id ? id[t * 3] : t * 3) * 3;
+          const b = (id ? id[t * 3 + 1] : t * 3 + 1) * 3;
+          const c = (id ? id[t * 3 + 2] : t * 3 + 2) * 3;
+          const o = t * 10;
+          chunk[o] = w[a]; chunk[o + 1] = w[a + 1]; chunk[o + 2] = w[a + 2];
+          chunk[o + 3] = w[b]; chunk[o + 4] = w[b + 1]; chunk[o + 5] = w[b + 2];
+          chunk[o + 6] = w[c]; chunk[o + 7] = w[c + 1]; chunk[o + 8] = w[c + 2];
+          chunk[o + 9] = pIdx;
         }
+        triChunks.push(chunk);
       }
     };
 
@@ -1479,7 +1943,12 @@
       for (let i = 0; i < json.meshes.length; i++) emitMesh(i, ident, name.replace(/\.[^.]+$/, ''));
     }
 
-    return finalizeScene({ mode: '3d', format: isGlb ? 'GLB' : 'GLTF', unit: 'm', parts, triList, assemblyTree });
+    const triList = new Float64Array(triChunks.reduce((n, c) => n + c.length, 0));
+    let triOff = 0;
+    for (const c of triChunks) { triList.set(c, triOff); triOff += c.length; }
+    const fmt = isGlb ? 'GLB' : 'GLTF';
+    const sourceProgram = detectSourceProgram([json.asset?.generator, json.asset?.copyright], { name, format: fmt });
+    return finalizeScene({ mode: '3d', format: fmt, unit: 'm', parts, triList, assemblyTree, sourceProgram });
   }
 
   // ---------- OFF ----------
@@ -1544,7 +2013,15 @@
         }
       }
     }
-    return finalizeScene({ mode: '3d', format: 'AMF', unit, parts, triList });
+    const amfHints = [];
+    const amfMetaRe = /<metadata\b[^>]*>([\s\S]*?)<\/metadata>/gi;
+    let amfM;
+    while ((amfM = amfMetaRe.exec(xml.slice(0, Math.min(16384, xml.length))))) {
+      const v = String(amfM[1] || '').trim();
+      if (v) amfHints.push(v);
+    }
+    const sourceProgram = detectSourceProgram(amfHints, { name, format: 'AMF' });
+    return finalizeScene({ mode: '3d', format: 'AMF', unit, parts, triList, sourceProgram });
   }
 
   // ---------- STEP (ISO 10303-21 with Complex Entities, Analytic Surfaces, NURBS & Exact Features) ----------
@@ -2277,7 +2754,8 @@
       }
     }
 
-    return finalizeScene({ mode: '3d', format: 'STEP', unit, parts, triList, triFacesList, edges, cadFeatures: { faces: cadFaces, circles: cadCircles } });
+    const sourceProgram = detectSourceProgram(extractStepProgramHints(cleanText), { name, format: 'STEP' });
+    return finalizeScene({ mode: '3d', format: 'STEP', unit, parts, triList, triFacesList, edges, cadFeatures: { faces: cadFaces, circles: cadCircles }, sourceProgram });
   }
 
   // ---------- IGES (Full NURBS, Surfaces of Revolution, Tabulated Cylinders, Trimmed Surfaces & Features) ----------
@@ -2587,7 +3065,8 @@
       }
     }
 
-    return finalizeScene({ mode: '3d', format: 'IGES', unit, parts, triList, triFacesList, edges, cadFeatures: { faces: cadFaces, circles: cadCircles } });
+    const sourceProgram = detectSourceProgram(extractIgesProgramHints(text), { name, format: 'IGES' });
+    return finalizeScene({ mode: '3d', format: 'IGES', unit, parts, triList, triFacesList, edges, cadFeatures: { faces: cadFaces, circles: cadCircles }, sourceProgram });
   }
 
   // ---------- DXF ----------
@@ -4264,6 +4743,8 @@
 
   const api = {
     CAD_3D_EXTS, CAD_2D_EXTS, CAD_EXTS, GERBER_EXTS, EXCELLON_EXTS, CPL_EXTS,
+    SOURCE_PROGRAM_RULES, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
+    detectAutoOrientation, resolveSceneOrientation,
     isCadExt, formatLabel, inflateRaw,
     parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor,
   };

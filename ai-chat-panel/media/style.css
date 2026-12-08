@@ -1200,9 +1200,9 @@ body.lg-lightweight .ia-dot.is-run { animation: none !important; }
 #agentsModal .fs-modal-count:empty { display: none; }
 
 .fs-modal-body.agents-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  column-gap: 14px;
   min-width: 0;
   min-height: 0;
   padding: 0 var(--ag-gutter) 20px;
@@ -1211,42 +1211,56 @@ body.lg-lightweight .ia-dot.is-run { animation: none !important; }
 .agents-tabs {
   flex-shrink: 0;
   display: flex;
-  gap: 6px;
-  padding: 0 0 10px;
-  border-bottom: 1px solid rgb(var(--ink) / 0.08);
-  overflow-x: auto;
-  overflow-y: hidden;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 10px 2px;
+  border-bottom: 0;
+  border-right: 1px solid rgb(var(--ink) / 0.08);
+  overflow-x: hidden;
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: none;
 }
+.agents-tabs::-webkit-scrollbar { display: none; }
 .agents-launch-label {
   align-self: stretch;
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: 3px;
   flex: none;
-  padding: 4px 8px;
+  padding: 6px 0 3px;
+  margin-top: 4px;
   color: var(--text-secondary);
   font: 600 11px/1.3 var(--font-text);
-  border-inline-start: 1px solid rgb(var(--ink) / 0.13);
+  border-top: 1px solid rgb(var(--ink) / 0.10);
+  cursor: default;
 }
+.agents-launch-label:first-child { border-top: 0; margin-top: 0; padding-top: 2px; }
+.agents-launch-label::after {
+  content: attr(data-count);
+  font: 600 10px/1 var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+.agents-launch-text { display: none; }
 .agents-launch-label.is-worktree {
   color: var(--fg-mint);
-  border-inline-start-color: color-mix(in srgb, var(--fg-mint) 48%, transparent);
+  border-top-color: color-mix(in srgb, var(--fg-mint) 42%, transparent);
 }
 body.vscode-light .agents-launch-label.is-worktree {
   color: #0f766e;
-  border-inline-start-color: rgb(15 118 110 / 0.36);
+  border-top-color: rgb(15 118 110 / 0.28);
+}
+.agents-launch-label.is-council {
+  color: var(--accent);
+  border-top-color: color-mix(in srgb, var(--accent) 36%, transparent);
 }
 .agents-launch-label svg { width: 12px; height: 12px; flex: none; }
-.agents-tab.is-worktree-lane {
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-}
-.agents-tab.is-worktree-lane .agents-tab-meta {
-  grid-column: 2 / -1;
-}
 .agents-wt-badge {
+  display: none;
   grid-column: 3;
   grid-row: 1;
-  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 17px;
@@ -1262,29 +1276,48 @@ body.vscode-light .agents-wt-badge {
 }
 .agents-wt-badge svg { width: 11px; height: 11px; display: block; }
 .agents-tab {
-  flex: 0 0 auto;
-  max-width: 210px;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  gap: 2px 9px;
-  align-items: start;
-  padding: 8px 10px;
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
+  box-sizing: border-box;
   transition: background 0.15s var(--eo-ease), box-shadow 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
 }
-.agents-tab:not([aria-selected='true']):hover { background: rgb(var(--ink) / 0.05); }
+/* Parallel-run connector bar on the left edge of grouped icon tiles in narrow rail mode. */
+.agents-tab.is-launch-member::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 99px;
+  background: rgb(var(--ink) / 0.24);
+  pointer-events: none;
+}
+.agents-tab.is-worktree-lane::after { background: var(--fg-mint); }
+body.vscode-light .agents-tab.is-worktree-lane::after { background: #0f766e; }
+.agents-tab.is-council-member::after { background: var(--accent); }
+.agents-tab:not([aria-selected='true']):hover { background: rgb(var(--ink) / 0.055); }
+.agents-tab:hover .agents-mark { transform: scale(1.05); }
 .agents-tab[aria-selected='true'] {
   background: rgb(var(--ink) / 0.085);
-  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.09);
+  box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.11);
 }
 body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
   background: rgb(var(--sheen) / 0.85);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px rgb(0 0 0 / 0.05);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px rgb(0 0 0 / 0.06);
 }
 @supports (anchor-scope: --tab) {
   .agents-tabs {
@@ -1296,18 +1329,18 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
   .agents-tabs::before {
     content: '';
     position: absolute;
-    z-index: -1;
+    z-index: 0;
     pointer-events: none;
     position-anchor: --tab;
     inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
     border-radius: 9px;
     background: rgb(var(--ink) / 0.085);
-    box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.09);
+    box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.11);
     transition: inset 0.36s var(--tab-spring), opacity 0.16s var(--eo-ease);
   }
   body.vscode-light #agentsModal .agents-tabs::before {
     background: rgb(var(--sheen) / 0.85);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px rgb(0 0 0 / 0.05);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px rgb(0 0 0 / 0.06);
   }
   .agents-tabs:not(:has(> .agents-tab[aria-selected='true']))::before { opacity: 0; }
   .agents-tab[aria-selected='true'],
@@ -1317,23 +1350,65 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
     box-shadow: none;
   }
 }
-.agents-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Inset focus outline so the selection border is never clipped by the scrolling rail container. */
+.agents-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 9px; z-index: 2; }
 .agents-mark {
-  grid-column: 1;
-  grid-row: 1;
   display: grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
-  margin-top: 2px;
+  width: 18px;
+  height: 18px;
   color: var(--text-secondary);
+  transition: transform 0.16s var(--eo-ease);
 }
-.agents-mark svg, .agents-mark .agent-logo { width: 14px; height: 14px; display: block; }
+.agents-mark svg, .agents-mark .agent-logo { width: 17px; height: 17px; display: block; }
 .agents-mark[data-agent='claude'] { color: var(--claude-color); }
 .agents-mark[data-agent='codex'] { color: var(--codex-color); }
 .agents-mark[data-agent='gemini'] { color: var(--gemini-color); }
 .agents-mark[data-agent='auto'] { color: var(--auto-color); }
+/* Compact per-agent state badge for the narrow icon rail (spinner while running, green dot when done). */
+.agents-rail-state {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  box-shadow: 0 0 0 1.5px var(--eo-surface-solid);
+  pointer-events: none;
+}
+.agents-rail-state.is-done { background: var(--fg-green); }
+.agents-rail-state.is-failed { background: var(--fg-red-strong); }
+.agents-rail-state.is-quiet { background: var(--fg-amber, #f59e0b); }
+.agents-rail-state.is-stopped, .agents-rail-state.is-ended { background: var(--text-tertiary); opacity: 0.72; }
+.agents-rail-state.is-running,
+.agents-rail-state.is-reconnecting {
+  width: 12px;
+  height: 12px;
+  right: 2px;
+  bottom: 2px;
+  background: var(--eo-surface-solid);
+  box-shadow: 0 0 0 1px var(--eo-surface-solid);
+}
+.agents-rail-state.is-running::after,
+.agents-rail-state.is-reconnecting::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--fg-orange) 22%, transparent);
+  border-top-color: var(--fg-orange);
+  border-right-color: var(--fg-orange);
+  animation: agents-rail-spin 0.85s linear infinite;
+}
+.agents-rail-state.is-reconnecting::after {
+  border-color: color-mix(in srgb, var(--fg-cyan) 22%, transparent);
+  border-top-color: var(--fg-cyan);
+  border-right-color: var(--fg-cyan);
+}
+@keyframes agents-rail-spin { to { transform: rotate(360deg); } }
 .agents-tab-name {
+  display: none;
   grid-column: 2;
   font: 500 13px/1.3 var(--font-text);
   color: var(--text-primary);
@@ -1343,8 +1418,8 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
 }
 .agents-tab[aria-selected='true'] .agents-tab-name { font-weight: 600; }
 .agents-tab-meta {
+  display: none;
   grid-column: 2;
-  display: flex;
   align-items: center;
   font: 400 11.5px/1.3 var(--font-text);
   color: var(--text-tertiary);
@@ -1352,6 +1427,47 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Floating Liquid Glass hover label for narrow icon-rail agent tabs (mounted outside .agents-tabs so scroll never clips it). */
+.agents-tab-tip {
+  position: fixed;
+  z-index: 42;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(260px, calc(100vw - 84px));
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--eo-border);
+  background: color-mix(in srgb, var(--popup-surface) 90%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  transform: translateY(-50%);
+  animation: agents-tip-in 0.13s var(--eo-ease);
+}
+.agents-tab-tip[hidden] { display: none; }
+.agents-tab-tip-head { display: flex; align-items: center; min-width: 0; }
+.agents-tab-tip-name {
+  font: 550 12.5px/1.25 var(--font-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-tab-tip-meta {
+  font: 400 11px/1.25 var(--font-text);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-tab-tip-meta:empty { display: none; }
+@keyframes agents-tip-in {
+  from { opacity: 0; transform: translate(-4px, -50%); }
+  to { opacity: 1; transform: translate(0, -50%); }
 }
 .agents-tab-ago { white-space: pre; }
 .agents-st {
@@ -1383,7 +1499,7 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
 .agents-bot.is-stopped, .agents-bot.is-ended { opacity: 0.4; }
 
 .agents-pane { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.agents-pane.is-tab-entering { animation: agents-pane-enter-x 0.26s var(--eo-ease); }
+.agents-pane.is-tab-entering { animation: agents-pane-enter-y 0.26s var(--eo-ease); }
 @keyframes agents-pane-enter-x {
   from { opacity: 0; transform: translateX(calc(var(--tab-dir, 1) * 14px)); filter: blur(1.5px); }
   to { opacity: 1; transform: none; filter: none; }
@@ -1462,6 +1578,17 @@ body.vscode-light .agents-wt-branch {
 .agents-model[hidden] { display: none; }
 .agents-model svg { width: 13px; height: 13px; flex: none; }
 
+@container ag-modal (max-width: 559px) {
+  #agentsModal .fs-modal-head { padding-inline: clamp(14px, 3cqi, 20px); }
+  #agentsModal .fs-modal-body.agents-body { padding: 0 clamp(14px, 3cqi, 20px) 20px; }
+}
+@container ag-modal (max-width: 390px) {
+  #agentsModal .fs-modal-body.agents-body {
+    grid-template-columns: 42px minmax(0, 1fr);
+    column-gap: 10px;
+  }
+  #agentsModal .agents-tab { width: 36px; height: 36px; }
+}
 @container ag-modal (min-width: 560px) {
   #agentsModal .fs-modal-body.agents-body {
     display: grid;
@@ -1470,39 +1597,57 @@ body.vscode-light .agents-wt-branch {
     padding: 0 var(--ag-gutter) 24px;
   }
   #agentsModal .agents-tabs {
-    flex-direction: column;
+    align-items: stretch;
     gap: 3px;
-    padding: 0 18px 8px 0;
-    border-bottom: 0;
-    border-right: 1px solid rgb(var(--ink) / 0.08);
-    overflow-x: hidden;
-    overflow-y: auto;
-    min-height: 0;
+    padding: 4px 18px 10px 4px;
+    scrollbar-width: auto;
   }
+  #agentsModal .agents-tabs::-webkit-scrollbar { display: initial; }
   #agentsModal .agents-launch-label {
+    justify-content: flex-start;
+    gap: 5px;
     padding: 7px 10px 4px;
-    border-inline-start: 0;
-    border-top: 1px solid rgb(var(--ink) / 0.10);
     margin-top: 6px;
   }
-  #agentsModal .agents-launch-label:first-child { border-top: 0; margin-top: 0; }
+  #agentsModal .agents-launch-label:first-child { border-top: 0; margin-top: 0; padding-top: 4px; }
+  #agentsModal .agents-launch-label::after { content: none; }
+  #agentsModal .agents-launch-text { display: inline; }
   #agentsModal .agents-tab {
     width: 100%;
-    max-width: none;
+    height: auto;
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 2px 9px;
+    align-items: start;
+    justify-content: stretch;
     padding: 9px 10px;
   }
+  #agentsModal .agents-tab.is-launch-member::after { display: none; }
+  #agentsModal .agents-tab.is-worktree-lane { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  #agentsModal .agents-tab.is-worktree-lane .agents-tab-meta { grid-column: 2 / -1; }
+  #agentsModal .agents-wt-badge { display: inline-flex; }
+  #agentsModal .agents-mark { grid-column: 1; grid-row: 1; width: 15px; height: 15px; margin-top: 2px; }
+  #agentsModal .agents-mark svg,
+  #agentsModal .agents-mark .agent-logo { width: 14px; height: 14px; }
+  #agentsModal .agents-tab:hover .agents-mark { transform: none; }
+  #agentsModal .agents-rail-state { display: none; }
+  #agentsModal .agents-tab-name { display: block; }
+  #agentsModal .agents-tab-meta { display: flex; }
   #agentsModal .agents-tab.is-launch-member { padding-inline-start: 18px; }
   #agentsModal .agents-tab.is-launch-last { margin-bottom: 6px; }
   #agentsModal .agents-pane {
     padding: 0 0 0 24px;
   }
-  #agentsModal .agents-pane.is-tab-entering { animation-name: agents-pane-enter-y; }
   #agentsModal .agents-detail-head { padding-top: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .round-btn-agents svg, .agents-bot svg { animation: none !important; }
-  #agentsModal .fs-modal-head, .agents-tab, .agents-tabs::before { transition: none; }
-  .agents-pane.is-tab-entering { animation: none; }
+  #agentsModal .fs-modal-head, .agents-tab, .agents-tabs::before, .agents-mark { transition: none; }
+  .agents-tab:hover .agents-mark { transform: none; }
+  .agents-pane.is-tab-entering, .agents-tab-tip { animation: none; }
+  .agents-rail-state.is-running::after,
+  .agents-rail-state.is-reconnecting::after { animation: none; border-color: var(--fg-orange); }
+  .agents-rail-state.is-reconnecting::after { border-color: var(--fg-cyan); }
 }
 
 .model-picker-icon,
@@ -5770,13 +5915,48 @@ body.attachment-dragging .drop-overlay-card { transform: scale(1); }
 
 /* ---------- P16-J: inline schedule toggle + toast ---------- */
 
+/* Armed schedule toggle: literal vivid cyan/sky tones (like .stop-btn) so IDE theme overrides of --fg-cyan
+   never dull the armed indicator, paired with a tinted pill and crisp border so icon-only states pop at a glance. */
 .schedule-toggle.is-scheduled {
-  color: var(--fg-cyan);
-  background: transparent; /* the blue clock and value say it is armed; no fill, outline or glow */
-  border-color: transparent;
-  box-shadow: none;
+  --sched-fg: #5ce1ff;
+  --sched-bg: rgba(56, 217, 255, 0.2);
+  --sched-border: rgba(92, 225, 255, 0.56);
+  --sched-glow: rgba(56, 217, 255, 0.24);
+  color: var(--sched-fg);
+  background: var(--sched-bg);
+  border-color: var(--sched-border);
+  box-shadow: 0 0 8px var(--sched-glow), inset 0 1px 0 rgb(var(--sheen) / 0.16);
   animation: schedule-arm 0.42s var(--eo-ease);
 }
+.schedule-toggle.is-scheduled svg.sc-ico { stroke-width: 1.7; }
+.schedule-toggle.is-scheduled:hover {
+  color: #8eeeff;
+  background: rgba(56, 217, 255, 0.28);
+  border-color: rgba(126, 236, 255, 0.74);
+}
+.schedule-toggle.is-scheduled:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 8px var(--sched-glow);
+}
+body.vscode-light .schedule-toggle.is-scheduled {
+  --sched-fg: #007aff;
+  --sched-bg: rgba(0, 148, 255, 0.16);
+  --sched-border: rgba(0, 140, 255, 0.54);
+  --sched-glow: rgba(0, 148, 255, 0.18);
+  box-shadow: 0 1px 6px var(--sched-glow), inset 0 1px 0 rgb(var(--sheen) / 0.55);
+}
+body.vscode-light .schedule-toggle.is-scheduled:hover {
+  color: #0066e6;
+  background: rgba(0, 148, 255, 0.24);
+  border-color: rgba(0, 132, 255, 0.72);
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .schedule-toggle.is-scheduled {
+  color: var(--fg-cyan);
+  background: transparent;
+  border-color: currentColor;
+  box-shadow: none;
+}
+:root[data-reduced-effects] .schedule-toggle.is-scheduled { box-shadow: none; }
 
 @keyframes schedule-arm {
   0% { transform: scale(0.88); }
@@ -10320,8 +10500,9 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-match-tag {
 }
 .turn-queue-attach-part.is-search-hit .turn-queue-files-icon { color: var(--warning); }
 .turn-queue-item:not(.turn-queue-skeleton) {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
   align-items: center;
   column-gap: 0;
   min-height: 38px;
@@ -10354,7 +10535,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-item:not(.turn-qu
   color: var(--text-primary);
 }
 .turn-queue-item .turn-queue-when {
-  grid-area: 1 / 2;
+  grid-area: 1 / 3;
   display: inline-flex;
   align-items: center;
   height: 24px;
@@ -10367,7 +10548,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-item:not(.turn-qu
    Other -> Replies -> Skills -> Photos -> [Model rightmost].
    Only present badges take space so the prompt text keeps the maximum width. */
 .turn-queue-item .turn-queue-files {
-  grid-area: 1 / 3;
+  grid-area: 1 / 4;
   justify-self: end;
   display: inline-flex;
   align-items: center;
@@ -10388,7 +10569,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-item:not(.turn-qu
 }
 /* Prompt actions and Send are grouped at the end of the row. */
 .turn-queue-item .turn-queue-actions {
-  grid-area: 1 / 5;
+  grid-area: 1 / 6;
   display: inline-flex;
   align-items: center;
   justify-self: end;
@@ -10397,7 +10578,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-item:not(.turn-qu
 .turn-queue-item .turn-queue-actions .turn-queue-btn.is-icon { width: 24px; height: 24px; border-radius: 7px; }
 /* Model sits just left of Send, shrink-wrapped to its icon + label so the prompt keeps maximum width. */
 .turn-queue-item .model-pill {
-  grid-area: 1 / 4;
+  grid-area: 1 / 5;
   justify-self: end;
   display: inline-flex;
   align-items: center;
@@ -11434,6 +11615,168 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-strip .turn-queue
   pointer-events: none;
 }
 
+/* Compact right-click menu for queued prompts: tighter density, grouped dividers, side-by-side Move up/down. */
+.image-context-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgb(var(--ink) / 0.085);
+  flex: none;
+}
+.image-context-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.image-context-menu.is-queue-menu {
+  min-width: 196px;
+  padding: 4px;
+  gap: 1px;
+  border-radius: 10px;
+}
+.image-context-menu.is-queue-menu .image-context-item {
+  min-height: 25px;
+  padding: 3px 8px;
+  gap: 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.image-context-menu.is-queue-menu .image-context-pair .image-context-item {
+  justify-content: center;
+  padding: 3px 6px;
+  gap: 5px;
+  font-size: 11.5px;
+}
+.image-context-menu.is-queue-menu .image-context-item svg { width: 13.5px; height: 13.5px; }
+.image-context-item.is-accent-amber { color: var(--fg-orange); }
+.image-context-item.is-accent-amber svg { color: var(--fg-orange); }
+.image-context-item.is-accent-amber:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg-orange) 14%, transparent); color: var(--fg-orange); }
+.image-context-item.is-accent-amber:is(:hover, :focus-visible) svg { color: var(--fg-orange); }
+.image-context-item.is-accent-cyan { color: var(--fg-cyan); }
+.image-context-item.is-accent-cyan svg { color: var(--fg-cyan); }
+.image-context-item.is-accent-cyan:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg-cyan) 14%, transparent); color: var(--fg-cyan); }
+.image-context-item.is-accent-cyan:is(:hover, :focus-visible) svg { color: var(--fg-cyan); }
+
+/* Inline 3-mode schedule popover launched from a queued prompt's context menu. */
+.image-context-menu.is-schedule-picker {
+  width: 268px;
+  padding: 8px;
+  gap: 8px;
+  border-radius: 13px;
+  overflow: visible;
+}
+.qsp-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgb(var(--ink) / 0.06);
+}
+.qsp-tab {
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6.5px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: 600 11.5px/1 var(--font-text);
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease), box-shadow 0.14s var(--eo-ease);
+}
+.qsp-tab svg { width: 13px; height: 13px; flex: none; }
+.qsp-tab:hover:not(.is-active) { color: var(--text-primary); background: rgb(var(--ink) / 0.06); }
+.qsp-tab.is-active {
+  background: rgb(var(--panel-raised) / 0.96);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / calc(0.22 * var(--shadow-k))), inset 0 0 0 1px rgb(var(--ink) / 0.08);
+}
+body.vscode-light .qsp-tab.is-active {
+  background: #fff;
+  color: #007aff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px rgb(0 122 255 / 0.22);
+}
+.qsp-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.qsp-body { display: flex; flex-direction: column; }
+.qsp-body .timer-chip { height: 30px; border-radius: 9px; font-size: 11.5px; }
+.qsp-body .timer-window { height: 32px; border-radius: 9px; }
+.qsp-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.qsp-foot .timer-note { flex: 1; min-width: 0; font-size: 11px; }
+.qsp-apply {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: 600 11.5px/1 var(--font-text);
+  cursor: pointer;
+  transition: opacity 0.14s var(--eo-ease);
+}
+.qsp-apply:hover { opacity: 0.9; }
+.qsp-apply:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qsp-unsched {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(var(--ink) / 0.08);
+  color: var(--text-secondary);
+  font: 500 11px/1 var(--font-text);
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+}
+.qsp-unsched:hover { background: color-mix(in srgb, var(--fg-red) 14%, transparent); color: var(--fg-red); }
+
+/* Visual pause barrier on a queued prompt: subtle amber top rim + clickable chip showing where auto-fire will stop. */
+.turn-queue-item.is-pause-before::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg-orange) 72%, transparent);
+  pointer-events: none;
+}
+.turn-queue-pause-badge {
+  grid-area: 1 / 2;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--fg-orange) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg-orange) 14%, transparent);
+  color: var(--fg-orange);
+  font: 600 10.5px/1 var(--font-text);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease);
+}
+.turn-queue-pause-badge svg { width: 11px; height: 11px; flex: none; }
+.turn-queue-pause-badge:hover, .turn-queue-pause-badge:focus-visible {
+  background: color-mix(in srgb, var(--fg-orange) 24%, transparent);
+  border-color: color-mix(in srgb, var(--fg-orange) 68%, transparent);
+  outline: none;
+}
+.turn-queue-pause-badge:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+
 /* Change model for queued prompts: a small menu at the click spot with the favorite models; the current one is checked. */
 .image-context-menu.is-model-picker { min-width: 210px; max-height: min(360px, calc(100dvh - 16px)); }
 .image-context-heading { padding: 6px 10px 4px; color: var(--text-secondary); font: 600 11px/1.3 var(--font-text); letter-spacing: 0.02em; }
@@ -11924,7 +12267,10 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
     :root[data-reduced-effects] .msg-pending:not(.is-waiting) .pending-orb::before,
     :root[data-reduced-effects] .msg-pending.is-tool .pending-tool-icon svg,
     :root[data-reduced-effects] .ia-spinner::before,
-    :root[data-reduced-effects] .rtn-spinner::before {
+    :root[data-reduced-effects] .rtn-spinner::before,
+    :root[data-reduced-effects] .is-loading .ring-loader circle,
+    :root[data-reduced-effects] .agents-rail-state.is-running::after,
+    :root[data-reduced-effects] .agents-rail-state.is-reconnecting::after {
       animation-duration: var(--pending-loop) !important;
       animation-iteration-count: infinite !important;
     }
@@ -12176,19 +12522,126 @@ body.vscode-light:not(.vscode-high-contrast-light) .tool-hover .th-panel { --cod
   position: fixed;
   inset: auto;
   margin: 0;
-  width: min(244px, calc(100vw - 16px));
-  border: 1px solid var(--eo-border);
+  min-width: 196px;
+  max-width: min(296px, calc(100vw - 16px));
+  width: max-content;
+  border: 1px solid rgb(var(--ink) / 0.14);
   border-radius: 12px;
-  padding: 8px;
+  padding: 7px 8px 8px;
   color: var(--text-primary);
-  background: var(--charcoal, #242428);
-  box-shadow: 0 6px 26px #0005;
+  background: rgb(var(--popup-rgb) / 0.96);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 10px 28px rgb(0 0 0 / calc(0.42 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.12);
   font: 12px var(--font-text);
+  overflow: visible;
 }
-.typing-correction-heading { padding: 4px 5px 8px; overflow-wrap: anywhere; }
-.typing-correction-heading small { display: block; color: var(--text-secondary); margin-top: 3px; }
-.typing-correction-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.typing-correction-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 24px;
+  padding: 0 2px;
+}
+.typing-correction-heading {
+  min-width: 0;
+  color: var(--text-secondary);
+  font: 600 11.5px/1.3 var(--font-text);
+  overflow-wrap: anywhere;
+}
+.typing-correction-heading.is-grammar { color: var(--text-primary); font-weight: 500; }
+.typing-correction-tools {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.typing-correction-tool {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+}
+.typing-correction-tool svg { width: 14px; height: 14px; display: block; }
+.typing-correction-tool:is(:hover, :focus-visible) {
+  background: rgb(var(--ink) / 0.1);
+  color: var(--text-primary);
+  outline: none;
+}
+.typing-correction-tool:focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.typing-correction-tool[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  padding: 4px 7px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  border-radius: 7px;
+  background: rgb(var(--popup-rgb) / 0.98);
+  color: var(--text-primary);
+  box-shadow: 0 4px 12px rgb(0 0 0 / calc(0.28 * var(--shadow-k)));
+  font: 500 11px/1.2 var(--font-text);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 0.12s var(--eo-ease), transform 0.12s var(--eo-ease);
+  z-index: 2;
+}
+.typing-correction-tool[data-tip]:is(:hover, :focus-visible)::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+.typing-correction-divider {
+  height: 1px;
+  margin: 6px 2px 7px;
+  background: rgb(var(--ink) / 0.09);
+}
+.typing-correction-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
 .typing-correction-action { max-width: 100%; overflow-wrap: anywhere; }
+.typing-correction-suggestion {
+  min-height: 27px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font: 500 12.5px/1.2 var(--font-text);
+  transition: background 0.14s var(--eo-ease), border-color 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
+}
+.typing-correction-suggestion.is-primary {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+body:not(.vscode-light) .typing-correction-suggestion.is-primary {
+  color: #6bc4ff;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+.typing-correction-suggestion.is-primary:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+}
+.typing-correction-status {
+  padding: 2px 2px 1px;
+  color: var(--text-secondary);
+  font: 400 11.5px/1.3 var(--font-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-correction-tool, .typing-correction-tool[data-tip]::after, .typing-correction-suggestion { transition: none; }
+}
 
 /* A skill chip's name opens the skill's files in Settings. */
 .skill-chip .attachment-label.is-viewable { cursor: pointer; border-radius: 6px; }

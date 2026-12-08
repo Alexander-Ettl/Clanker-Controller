@@ -458,6 +458,7 @@
       <button class="cs-tab" role="tab" data-tab="typing" aria-selected="false" aria-label="Typing" title="Typing" type="button"><span class="cs-tab-icon" data-tint="typing">${ICON.keyboard}</span><span class="cs-tab-copy"><span class="cs-tab-name">Typing</span><span class="cs-tab-meta" data-role="tabMetaTyping"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="voice" aria-selected="false" aria-label="Voice" title="Voice" type="button"><span class="cs-tab-icon" data-tint="voice">${ICON.mic}</span><span class="cs-tab-copy"><span class="cs-tab-name">Voice</span><span class="cs-tab-meta" data-role="tabMetaVoice"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="usage" aria-selected="false" aria-label="Usage &amp; Limits" title="Usage &amp; Limits" type="button"><span class="cs-tab-icon" data-tint="usage">${ICON.gauge}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage &amp; Limits</span><span class="cs-tab-meta" data-role="tabMetaUsage"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="usageHistory" aria-selected="false" aria-label="Usage History" title="Usage History" type="button"><span class="cs-tab-icon" data-tint="usageHistory">${ICON.chart}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage History</span><span class="cs-tab-meta" data-role="tabMetaUsageHistory"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="safety" aria-selected="false" aria-label="Safety &amp; Privacy" title="Safety &amp; Privacy" type="button"><span class="cs-tab-icon" data-tint="safety">${ICON.shield}</span><span class="cs-tab-copy"><span class="cs-tab-name">Safety &amp; Privacy</span><span class="cs-tab-meta" data-role="tabMetaSafety"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="remote" aria-selected="false" aria-label="Remote" title="Remote" type="button"><span class="cs-tab-icon" data-tint="remote">${ICON.tunnel}</span><span class="cs-tab-copy"><span class="cs-tab-name">Remote</span><span class="cs-tab-meta" data-role="tabMetaRemote"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="developer" aria-selected="false" aria-label="Developer" title="Developer" type="button"><span class="cs-tab-icon" data-tint="developer">${ICON.terminal}</span><span class="cs-tab-copy"><span class="cs-tab-name">Developer</span><span class="cs-tab-meta" data-role="tabMetaDeveloper"></span></span></button>
@@ -513,11 +514,48 @@
             </div>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">3D viewer height axis</span><span class="cs-desc">Which axis points up by default in 3D CAD previews (Z for mechanical CAD, Y for OBJ/SolidWorks/glTF). Can also be changed per model in the 3D viewer.</span></div>
+            <div class="cs-info"><span class="cs-title">3D viewer height axis</span><span class="cs-desc">Fallback vertical axis when no per-program orientation or geometry cue applies (Z for mechanical CAD, Y for SolidWorks/OBJ).</span></div>
             <div class="cad-axis-picker pill-track" role="radiogroup" aria-label="3D viewer height axis">
               <button class="cad-up-pill" data-axis="x" type="button" role="radio" aria-checked="false" title="X axis points up">X</button>
-              <button class="cad-up-pill" data-axis="y" type="button" role="radio" aria-checked="false" title="Y axis points up (OBJ, SolidWorks, Blender)">Y</button>
-              <button class="cad-up-pill active" data-axis="z" type="button" role="radio" aria-checked="true" title="Z axis points up (STEP, Fusion, FreeCAD)">Z</button>
+              <button class="cad-up-pill" data-axis="y" type="button" role="radio" aria-checked="false" title="Y axis points up (OBJ, SolidWorks, Maya)">Y</button>
+              <button class="cad-up-pill active" data-axis="z" type="button" role="radio" aria-checked="true" title="Z axis points up (STEP, Blender, SolidCraft, Fusion, FreeCAD)">Z</button>
+            </div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Auto-orient 3D previews</span><span class="cs-desc">Detect the vertical axis and hero angle from geometry whenever a file’s program has no saved orientation.</span></div>
+            <button class="cs-switch" id="cadAutoOrientSwitch" type="button" role="switch" aria-checked="true" aria-label="Auto-orient 3D previews"></button>
+          </div>
+          <div class="cs-row cs-cad-progs-row">
+            <div class="cs-info"><span class="cs-title">Per-program 3D orientations</span><span class="cs-desc">Saved height axis and camera angles recalled automatically for each CAD/3D program (e.g. Blender, SolidCraft, Stepcraft, SolidWorks).</span></div>
+            <div class="cad-prog-list" data-role="cadProgramOrientations"></div>
+            <div class="cad-prog-add">
+              <select class="cs-select cad-prog-select" id="cadProgAddSelect" aria-label="Add program orientation">
+                <option value="">Add program…</option>
+                <option value="blender">Blender</option>
+                <option value="solidcraft">SolidCraft</option>
+                <option value="stepcraft">Stepcraft</option>
+                <option value="bambu-studio">Bambu Studio</option>
+                <option value="prusaslicer">PrusaSlicer</option>
+                <option value="orcaslicer">OrcaSlicer</option>
+                <option value="solidworks">SolidWorks</option>
+                <option value="fusion">Fusion 360</option>
+                <option value="freecad">FreeCAD</option>
+                <option value="onshape">Onshape</option>
+                <option value="rhino">Rhino</option>
+                <option value="openscad">OpenSCAD</option>
+                <option value="maya">Maya</option>
+                <option value="cinema4d">Cinema 4D</option>
+                <option value="inventor">Inventor</option>
+                <option value="creo">PTC Creo</option>
+                <option value="catia">CATIA</option>
+                <option value="siemens-nx">Siemens NX</option>
+              </select>
+              <div class="pill-track cad-prog-add-axes" role="group" aria-label="Axis for added program">
+                <button class="cad-prog-add-axis" data-axis="x" type="button">X</button>
+                <button class="cad-prog-add-axis" data-axis="y" type="button">Y</button>
+                <button class="cad-prog-add-axis active" data-axis="z" type="button">Z</button>
+              </div>
+              <button class="cs-btn cad-prog-add-btn" id="cadProgAddBtn" type="button">Save</button>
             </div>
           </div>
         </section>
@@ -730,6 +768,98 @@
       </div>
     </div>
 
+    <div class="cs-pane" data-pane="usageHistory" role="tabpanel" hidden>
+      <div class="cs-pane-head cs-uh-pane-head">
+        <div>
+          <h3 class="cs-pane-title">Usage History</h3>
+          <p class="cs-pane-sub">Tokens spent across models, providers, and project components with equivalent pay-per-token API cost.</p>
+        </div>
+        <div class="cs-uh-head-tools">
+          <div class="cs-uh-seg" role="group" aria-label="Time range" data-role="uhRangeGroup">
+            <button type="button" class="cs-uh-seg-btn" data-uh-range="7d" aria-pressed="false">7D</button>
+            <button type="button" class="cs-uh-seg-btn" data-uh-range="30d" aria-pressed="true">30D</button>
+            <button type="button" class="cs-uh-seg-btn" data-uh-range="all" aria-pressed="false">All</button>
+          </div>
+          <button type="button" class="cs-btn is-quiet cs-uh-refresh" data-role="uhRefresh" title="Refresh usage history" aria-label="Refresh usage history">${ICON.refresh}</button>
+        </div>
+      </div>
+
+      <div class="cs-uh-kpis" data-role="uhKpis">
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Total tokens</span>
+          <div class="cs-uh-kpi-val" data-role="uhTotalTokens">—</div>
+          <div class="cs-uh-kpi-sub" data-role="uhTotalTurns">Loading history…</div>
+        </div>
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Input · Output · Cache</span>
+          <div class="cs-uh-split-bar" data-role="uhSplitBar" aria-hidden="true"></div>
+          <div class="cs-uh-kpi-sub" data-role="uhSplitText">—</div>
+        </div>
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Equivalent API cost</span>
+          <div class="cs-uh-kpi-val" data-role="uhTotalUsd">—</div>
+          <div class="cs-uh-kpi-sub" data-role="uhUsdSub">At pay-per-token API rates</div>
+        </div>
+        <div class="cs-uh-kpi">
+          <span class="cs-uh-kpi-label">Cache savings</span>
+          <div class="cs-uh-kpi-val is-savings" data-role="uhCacheSavings">—</div>
+          <div class="cs-uh-kpi-sub" data-role="uhCacheRate">Saved vs. uncached input</div>
+        </div>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-chart-card">
+          <div class="cs-uh-card-head">
+            <div class="cs-uh-card-title-wrap">
+              <span class="cs-uh-card-title" data-role="uhChartTitle">Token usage over time</span>
+              <span class="cs-uh-readout" data-role="uhReadout"></span>
+            </div>
+            <div class="cs-uh-card-controls">
+              <div class="cs-uh-seg" role="group" aria-label="Chart metric" data-role="uhMetricGroup">
+                <button type="button" class="cs-uh-seg-btn" data-uh-metric="tokens" aria-pressed="true">Tokens</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-metric="cost" aria-pressed="false">API cost</button>
+              </div>
+              <div class="cs-uh-seg" role="group" aria-label="Chart stacking" data-role="uhStackGroup">
+                <button type="button" class="cs-uh-seg-btn" data-uh-stack="provider" aria-pressed="true">Provider</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-stack="type" aria-pressed="false">In / Out / Cache</button>
+              </div>
+            </div>
+          </div>
+          <div class="cs-uh-chart-wrap" data-role="uhChartWrap"></div>
+          <div class="cs-uh-legend" data-role="uhLegend"></div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-table-card">
+          <div class="cs-uh-card-head">
+            <span class="cs-uh-card-title">Breakdown by model &amp; provider</span>
+            <div class="cs-uh-seg" role="group" aria-label="Breakdown grouping" data-role="uhGroupBy">
+              <button type="button" class="cs-uh-seg-btn" data-uh-group="model" aria-pressed="true">Models</button>
+              <button type="button" class="cs-uh-seg-btn" data-uh-group="provider" aria-pressed="false">Providers</button>
+            </div>
+          </div>
+          <div class="cs-uh-table" data-role="uhTable"></div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <details class="cs-card cs-group cs-uh-comp-card" data-role="uhCompDetails" open>
+          <summary class="cs-row">
+            <span class="cs-icon">${ICON.layers}</span>
+            <div class="cs-info">
+              <span class="cs-title">By project component</span>
+              <span class="cs-desc" data-role="uhCompSub">Categorized by chat work context (Interface, Backend, Research, Testing, CAD…).</span>
+            </div>
+            ${ICON.chevron}
+          </summary>
+          <div class="cs-uh-comp-body" data-role="uhCompTable"></div>
+        </details>
+      </div>
+
+      <p class="cs-note cs-uh-foot" data-role="uhFoot"></p>
+    </div>
+
     <div class="cs-pane" data-pane="safety" role="tabpanel" hidden>
       <div class="cs-pane-head"><h3 class="cs-pane-title">Safety &amp; Privacy</h3><p class="cs-pane-sub">Execution permissions, external links, loop compliance, and telemetry.</p></div>
       <div class="cs-grp">
@@ -933,9 +1063,16 @@
         <section class="cs-card">
           <div class="cs-row cs-row-wrap cs-mic-row">
             <div class="cs-info"><span class="cs-title">Microphone</span><span class="cs-desc" data-role="micDesc">Used for dictation. A change applies to the next recording.</span></div>
-            <div class="cs-dd" data-role="micSelect">
-              <button class="cs-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Microphone"><span class="cs-dd-value"></span>${ICON.chevron}</button>
-              <div class="cs-dd-menu" role="listbox" aria-label="Microphone" hidden></div>
+            <div class="cs-mic-controls">
+              <div class="cs-dd" data-role="micSelect">
+                <button class="cs-dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Microphone"><span class="cs-dd-value"></span>${ICON.chevron}</button>
+                <div class="cs-dd-menu" role="listbox" aria-label="Microphone" hidden></div>
+              </div>
+              <button class="cs-btn is-small cs-mic-test-btn" data-role="micTestBtn" type="button" aria-pressed="false">Test mic</button>
+            </div>
+            <div class="cs-mic-test-panel" data-role="micTestPanel" hidden>
+              <div class="cs-mic-meter" data-role="micTestMeterTrack" aria-hidden="true"><i class="cs-mic-meter-fill" data-role="micTestMeter"></i></div>
+              <span class="cs-mic-test-status" data-role="micTestStatus" role="status"></span>
             </div>
           </div>
           <div class="cs-row">
@@ -1134,6 +1271,7 @@
       <div class="cs-skill-nav" role="group" aria-label="Skills Browser view">
         <button class="cs-skill-chip" type="button" data-role="skillsInstalledTab" aria-pressed="true">Installed</button>
         <button class="cs-skill-chip" type="button" data-role="skillsDiscoverTab" aria-pressed="false">Discover</button>
+        <button class="cs-skill-chip" type="button" data-role="skillsVideoTab" aria-pressed="false">Video Harness</button>
         <button class="cs-btn is-small" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
       </div>
       <section class="cs-skill-import" aria-labelledby="skill-import-title">
@@ -1175,6 +1313,9 @@
         <p class="cs-note" role="status" data-role="skillDiscoverStatus"></p>
         <div class="cs-skill-list" data-role="skillDiscoverResults"></div>
         <button class="cs-btn" type="button" data-role="skillDiscoverMore" hidden>Show more</button>
+      </section>
+      <section class="cs-video-harness" aria-label="Video & Content Harness" data-role="skillsVideoHarness" hidden>
+        <p class="cs-note">Loading video toolchain &amp; harness presets…</p>
       </section>
       <section class="cs-skills" data-role="skillsCard">
         <div class="cs-model-tools cs-skill-tools">
@@ -1920,6 +2061,87 @@
       }
     };
     showCadUpAxis(window.CAD_UP_AXIS);
+    const cadAutoOrientBtn = $('cadAutoOrientSwitch');
+    const showCadAutoOrient = (enabled) => {
+      if (cadAutoOrientBtn) cadAutoOrientBtn.setAttribute('aria-checked', String(enabled !== false));
+    };
+    showCadAutoOrient(window.CAD_AUTO_ORIENT);
+    const cadProgListEl = body.querySelector('[data-role="cadProgramOrientations"]');
+    const cadProgAddSelect = $('cadProgAddSelect');
+    const cadProgAddBtn = $('cadProgAddBtn');
+    const cadProgAddAxisBtns = body.querySelectorAll('.cad-prog-add-axis');
+    let cadProgAddAxis = 'z';
+    const renderCadProgramOrientations = (map) => {
+      if (!cadProgListEl) return;
+      const entries = Object.entries(map && typeof map === 'object' ? map : {})
+        .filter(([, v]) => v && (v.upAxis === 'x' || v.upAxis === 'y' || v.upAxis === 'z'))
+        .sort((a, b) => (a[1].label || a[0]).localeCompare(b[1].label || b[0]));
+      cadProgListEl.innerHTML = '';
+      if (!entries.length) {
+        const empty = document.createElement('span');
+        empty.className = 'cad-prog-empty';
+        empty.textContent = 'None saved yet — auto-orient handles models until you save one.';
+        cadProgListEl.append(empty);
+        return;
+      }
+      for (const [id, entry] of entries) {
+        const chip = document.createElement('div');
+        chip.className = 'cad-prog-chip';
+        chip.dataset.programId = id;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'cad-prog-name';
+        nameEl.textContent = entry.label || id;
+        const axes = document.createElement('span');
+        axes.className = 'cad-prog-axes';
+        for (const ax of ['x', 'y', 'z']) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `cad-prog-ax${entry.upAxis === ax ? ' active' : ''}`;
+          b.textContent = ax.toUpperCase();
+          b.title = `Set ${entry.label || id} height axis to ${ax.toUpperCase()}`;
+          b.addEventListener('click', () => {
+            const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}), [id]: { ...entry, upAxis: ax } };
+            window.CAD_PROGRAM_ORIENTATIONS = next;
+            window.cadViewer?.setProgramOrientations?.(next);
+            renderCadProgramOrientations(next);
+            vscode.postMessage({
+              type: 'setCadProgramOrientation',
+              programId: id,
+              label: entry.label || id,
+              upAxis: ax,
+              ...(Number.isFinite(entry.yaw) ? { yaw: entry.yaw } : {}),
+              ...(Number.isFinite(entry.pitch) ? { pitch: entry.pitch } : {}),
+            });
+          });
+          axes.append(b);
+        }
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'cad-prog-rm';
+        rm.textContent = '×';
+        rm.title = `Remove saved orientation for ${entry.label || id}`;
+        rm.setAttribute('aria-label', `Remove ${entry.label || id}`);
+        rm.addEventListener('click', () => {
+          const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}) };
+          delete next[id];
+          window.CAD_PROGRAM_ORIENTATIONS = next;
+          window.cadViewer?.setProgramOrientations?.(next);
+          renderCadProgramOrientations(next);
+          vscode.postMessage({ type: 'deleteCadProgramOrientation', programId: id });
+        });
+        chip.append(nameEl, axes);
+        if (Number.isFinite(entry.yaw) && Number.isFinite(entry.pitch)) {
+          const ang = document.createElement('span');
+          ang.className = 'cad-prog-angle';
+          ang.textContent = 'view';
+          ang.title = 'Includes saved camera angle';
+          chip.append(ang);
+        }
+        chip.append(rm);
+        cadProgListEl.append(chip);
+      }
+    };
+    renderCadProgramOrientations(window.CAD_PROGRAM_ORIENTATIONS);
     let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
     const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
     const permissionPills = body.querySelectorAll('.permission-pill');
@@ -1995,14 +2217,66 @@
       onSidebarTab?.(target === 'sidebar' && !settingsModal?.hidden);
       if (target === 'look') vscode.postMessage({ type: 'requestProjectIcons' });
       if (target === 'usage') vscode.postMessage({ type: 'requestResets' });
+      if (target === 'usageHistory') vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
       if (target === 'skills') vscode.postMessage({ type: 'requestSkills' });
       if (target === 'knowledge') vscode.postMessage({ type: 'requestKnowledge' });
+      if (target !== 'voice') stopMicTest();
       if (target === 'voice') { // devices come and go and an AI may have edited the dictionary, so look each time the tab opens
         vscode.postMessage({ type: 'requestMicDevices' });
         vscode.postMessage({ type: 'requestVoiceDictionary' });
         vscode.postMessage({ type: 'requestProjectIcons' }); // the project list the scan buttons are made from
       }
     }
+    // Floating hover/focus tooltip for narrow icon-rail tabs (lives on the modal sheet so rail scroll never clips it).
+    const tabsEl = body.querySelector('.cs-tabs');
+    const tabTip = document.createElement('div');
+    tabTip.className = 'cs-tab-tip';
+    tabTip.setAttribute('role', 'tooltip');
+    tabTip.hidden = true;
+    tabTip.innerHTML = '<span class="cs-tab-tip-name"></span><span class="cs-tab-tip-meta"></span>';
+    const tabTipName = tabTip.querySelector('.cs-tab-tip-name');
+    const tabTipMeta = tabTip.querySelector('.cs-tab-tip-meta');
+    const modalRoot = body.closest?.('.fs-modal') || document.body;
+    modalRoot.appendChild(tabTip);
+    let tipTab = null;
+    const isIconRail = (tab) => {
+      const copy = tab?.querySelector('.cs-tab-copy');
+      return Boolean(copy && getComputedStyle(copy).display === 'none');
+    };
+    function hideTabTip() {
+      if (tipTab && tipTab.dataset.savedTitle !== undefined) {
+        tipTab.title = tipTab.dataset.savedTitle;
+        delete tipTab.dataset.savedTitle;
+      }
+      tipTab = null;
+      tabTip.hidden = true;
+    }
+    function showTabTip(tab) {
+      if (!tab?.isConnected || !isIconRail(tab)) { hideTabTip(); return; }
+      if (tipTab && tipTab !== tab && tipTab.dataset.savedTitle !== undefined) {
+        tipTab.title = tipTab.dataset.savedTitle;
+        delete tipTab.dataset.savedTitle;
+      }
+      tipTab = tab;
+      if (tab.title) {
+        tab.dataset.savedTitle = tab.title;
+        tab.removeAttribute('title');
+      }
+      tabTipName.textContent = tab.querySelector('.cs-tab-name')?.textContent?.trim() || tab.getAttribute('aria-label') || '';
+      tabTipMeta.textContent = tab.querySelector('.cs-tab-meta')?.textContent?.trim() || '';
+      tabTip.hidden = false;
+      const rect = tab.getBoundingClientRect();
+      const tipH = tabTip.offsetHeight || 28;
+      const top = Math.max(tipH / 2 + 8, Math.min(window.innerHeight - tipH / 2 - 8, rect.top + rect.height / 2));
+      const left = Math.min(window.innerWidth - (tabTip.offsetWidth || 120) - 8, rect.right + 10);
+      tabTip.style.top = `${Math.round(top)}px`;
+      tabTip.style.left = `${Math.round(Math.max(8, left))}px`;
+    }
+    tabsEl?.addEventListener('scroll', hideTabTip, { passive: true });
+    tabsEl?.addEventListener('pointerleave', hideTabTip);
+    body.parentElement?.addEventListener('scroll', hideTabTip, { passive: true });
+    window.addEventListener('resize', hideTabTip, { passive: true });
+
     tabs.forEach((tab, index) => {
       const pane = [...panes].find(pane => pane.dataset.pane === tab.dataset.tab);
       tab.id = `cs-tab-${tab.dataset.tab}`;
@@ -2010,7 +2284,11 @@
       tab.setAttribute('aria-controls', pane.id);
       pane.setAttribute('aria-labelledby', tab.id);
       tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
-      tab.addEventListener('click', () => showTab(tab.dataset.tab));
+      tab.addEventListener('pointerenter', () => showTabTip(tab));
+      tab.addEventListener('pointerleave', () => { if (tipTab === tab) hideTabTip(); });
+      tab.addEventListener('focus', () => showTabTip(tab));
+      tab.addEventListener('blur', () => { if (tipTab === tab) hideTabTip(); });
+      tab.addEventListener('click', () => { hideTabTip(); showTab(tab.dataset.tab); });
       tab.addEventListener('keydown', event => {
         let next;
         if (event.key === 'Home') next = 0;
@@ -2466,26 +2744,98 @@
     };
     // Gemini 4 Neon on the user's own Google AI Studio API keys: each key has its own cap per week (or month); the host
     // picks the key with the most room left for every turn (lib/gemini-api-keys.js). A key is never shown again after adding.
-    const apiUi = { label: '', key: '', accountId: '', cap: null, error: '', focus: null };
+    const apiUi = {
+      key: '', accountId: null, cap: null, error: '', focus: null,
+      refreshing: false, refreshStartedAt: 0, refreshBeforeKey: '',
+      refreshOutcome: '', checkedAt: 0, fresh: false,
+      refreshFinishTimer: null, refreshFallbackTimer: null, freshTimer: null,
+    };
     let lastGeminiApi = null;
     let lastApiValue = null;
     const money = (n) => `$${n >= 100 ? Math.round(n) : (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+    const apiSpendKey = (api) => (api ? `${api.spentUsd}|${api.remainingUsd}|${(api.keys || []).map((k) => `${k.id}:${k.spentUsd}:${k.state}:${k.inflightUsd || 0}`).join(',')}` : '');
+    const formatCheckTime = (ts) => {
+      if (!ts) return '';
+      try { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+      catch { return ''; }
+    };
+    const settleApiRefresh = ({ checkedAt = Date.now() } = {}) => {
+      clearTimeout(apiUi.refreshFallbackTimer);
+      apiUi.refreshFallbackTimer = null;
+      if (!apiUi.refreshing) {
+        if (checkedAt) { apiUi.checkedAt = checkedAt; renderProviders(); }
+        return;
+      }
+      clearTimeout(apiUi.refreshFinishTimer);
+      const wait = Math.max(0, 420 - (Date.now() - apiUi.refreshStartedAt));
+      apiUi.refreshFinishTimer = setTimeout(() => {
+        apiUi.refreshFinishTimer = null;
+        apiUi.refreshing = false;
+        const afterKey = apiSpendKey(lastGeminiApi);
+        apiUi.refreshOutcome = apiUi.refreshBeforeKey && afterKey && afterKey !== apiUi.refreshBeforeKey ? 'Updated' : 'Up to date';
+        apiUi.checkedAt = checkedAt || Date.now();
+        apiUi.fresh = true;
+        clearTimeout(apiUi.freshTimer);
+        apiUi.freshTimer = setTimeout(() => {
+          apiUi.freshTimer = null;
+          apiUi.fresh = false;
+          renderProviders();
+        }, 2400);
+        renderProviders();
+      }, wait);
+    };
     function apiCreditPanel(api, profile = null) {
       lastGeminiApi = api;
+      if (api.checkedAt && api.checkedAt > apiUi.checkedAt) apiUi.checkedAt = api.checkedAt;
       const send = (message) => vscode.postMessage({ type: 'geminiApiKey', ...message });
       const box = document.createElement('div');
-      box.className = 'cs-apikeys';
+      box.className = `cs-apikeys${api.keys.length && !api.enabled ? ' is-off' : ''}`;
       box.setAttribute('role', 'group');
       box.setAttribute('aria-label', 'Gemini API keys');
       const period = api.period === 'month' ? 'month' : 'week';
       const resets = new Date(api.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-      const head = document.createElement('label');
+      const head = document.createElement('div');
       head.className = 'cs-apikeys-head';
-      head.innerHTML = '<input type="checkbox"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span><span class="cs-apikeys-sum"></span>';
-      const toggle = head.querySelector('input');
-      toggle.checked = api.enabled;
+      head.innerHTML = `<div class="cs-apikeys-head-info"><span class="cs-apikeys-head-title"><span class="cs-apikeys-title">Use API keys for Gemini 4 Neon</span><span class="cs-apikeys-chip" hidden></span></span><span class="cs-apikeys-sum"></span></div><div class="cs-apikeys-head-actions"><button type="button" class="cs-icon-btn cs-apikeys-refresh" aria-label="Recalculate API spend" hidden>${ICON.refresh}</button><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button></div>`;
+      const toggle = head.querySelector('.cs-switch');
+      toggle.setAttribute('aria-checked', String(Boolean(api.enabled)));
       toggle.disabled = !api.keys.length;
-      toggle.addEventListener('change', () => send({ op: 'enable', on: toggle.checked }));
+      const flipEnabled = () => {
+        if (toggle.disabled) return;
+        const next = toggle.getAttribute('aria-checked') !== 'true';
+        toggle.setAttribute('aria-checked', String(next));
+        send({ op: 'enable', on: next });
+      };
+      toggle.addEventListener('click', flipEnabled);
+      head.querySelector('.cs-apikeys-head-info').addEventListener('click', flipEnabled);
+      const refreshBtn = head.querySelector('.cs-apikeys-refresh');
+      if (api.keys.length) {
+        refreshBtn.hidden = false;
+        const checkedTime = formatCheckTime(apiUi.checkedAt);
+        refreshBtn.classList.toggle('is-spinning', apiUi.refreshing);
+        refreshBtn.classList.toggle('is-fresh', !apiUi.refreshing && apiUi.fresh);
+        refreshBtn.innerHTML = !apiUi.refreshing && apiUi.fresh ? ICON.check : ICON.refresh;
+        refreshBtn.disabled = apiUi.refreshing;
+        if (apiUi.refreshing) refreshBtn.setAttribute('aria-busy', 'true');
+        else refreshBtn.removeAttribute('aria-busy');
+        refreshBtn.title = apiUi.refreshing
+          ? 'Recalculating API spend…'
+          : checkedTime ? `Recalculate API spend · last checked ${checkedTime}` : 'Recalculate API spend';
+        refreshBtn.addEventListener('click', () => {
+          if (apiUi.refreshing) return;
+          clearTimeout(apiUi.refreshFinishTimer);
+          clearTimeout(apiUi.refreshFallbackTimer);
+          clearTimeout(apiUi.freshTimer);
+          apiUi.refreshing = true;
+          apiUi.fresh = false;
+          apiUi.refreshOutcome = '';
+          apiUi.refreshStartedAt = Date.now();
+          apiUi.refreshBeforeKey = apiSpendKey(api);
+          renderProviders();
+          send({ op: 'refresh' });
+          apiUi.refreshFallbackTimer = setTimeout(() => settleApiRefresh({ checkedAt: Date.now() }), 6000);
+        });
+      }
       const chip = head.querySelector('.cs-apikeys-chip');
       if (api.keys.length) {
         const left = Number.isFinite(api.remainingUsd) ? api.remainingUsd : Math.max(0, (api.budgetUsd || 0) - (api.spentUsd || 0));
@@ -2494,88 +2844,108 @@
         chip.className = `cs-apikeys-chip is-${left <= 0 ? 'capped' : ratio >= 0.7 ? 'warn' : 'ok'}`;
         chip.textContent = left <= 0 ? 'Cap reached' : `${money(left)} left`;
       }
-      head.querySelector('.cs-apikeys-sum').textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
-      box.append(head);
+      const sumEl = head.querySelector('.cs-apikeys-sum');
+      sumEl.textContent = api.keys.length ? `${money(api.spentUsd)} of ${money(api.budgetUsd)} this ${period} · resets ${resets}` : 'No keys yet';
       if (api.keys.length) {
-        const autoRow = document.createElement('label');
-        autoRow.className = `cs-apikeys-auto${api.enabled ? '' : ' is-disabled'}`;
-        autoRow.innerHTML = '<input type="checkbox"><span>Also use API keys for Auto, queued, and scheduled turns</span>';
-        const autoCheck = autoRow.querySelector('input');
-        autoCheck.checked = Boolean(api.allowAutomation);
-        autoCheck.disabled = !api.enabled;
-        autoCheck.addEventListener('change', () => send({ op: 'allowAutomation', on: autoCheck.checked }));
-        box.append(autoRow);
+        const statusText = apiUi.refreshing
+          ? 'checking…'
+          : apiUi.fresh && apiUi.refreshOutcome
+            ? apiUi.refreshOutcome
+            : apiUi.checkedAt ? `checked ${formatCheckTime(apiUi.checkedAt)}` : '';
+        if (statusText) {
+          const checkedEl = document.createElement('span');
+          checkedEl.className = `cs-apikeys-checked${!apiUi.refreshing && apiUi.fresh ? ' is-fresh' : ''}`;
+          checkedEl.setAttribute('role', 'status');
+          checkedEl.setAttribute('aria-live', 'polite');
+          checkedEl.textContent = ` · ${statusText}`;
+          sumEl.append(checkedEl);
+        }
       }
+      box.append(head);
+
       const accounts = Array.isArray(profile?.accounts) ? profile.accounts : [];
       const acctLabel = (id) => accounts.find((a) => a.id === id)?.label || '';
-      for (const key of api.keys) {
-        const row = document.createElement('div');
-        row.className = `cs-apikey is-${key.state}`;
-        const pct = Math.min(100, Math.round(key.spentUsd / key.capUsd * 100));
-        row.innerHTML = '<span class="cs-apikey-name"></span><span class="cs-apikey-hint"></span><span class="cs-apikey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="cs-apikey-spent"></span>';
-        const linkedName = key.accountId ? acctLabel(key.accountId) : '';
-        row.querySelector('.cs-apikey-name').textContent = linkedName ? `${key.label} · ${linkedName}` : key.label;
-        row.querySelector('.cs-apikey-hint').textContent = key.hint ? `…${key.hint}` : '';
-        const bar = row.querySelector('.cs-apikey-bar');
-        bar.setAttribute('aria-valuenow', String(pct));
-        bar.setAttribute('aria-label', `${key.label}: ${pct}% of cap used`);
-        bar.firstElementChild.style.width = `${pct}%`;
-        row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.estimated ? ' · est.' : ''}`;
-        // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
-        const trash = document.createElement('button');
-        trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
-        trash.title = `Remove ${key.label}`; trash.setAttribute('aria-label', `Remove ${key.label}`);
-        trash.addEventListener('click', () => {
-          if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
-          trash.dataset.armed = '1'; trash.title = 'Click again to remove';
-          setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${key.label}`; }, 4000);
-        });
-        row.append(trash);
-        box.append(row);
+      if (api.keys.length) {
+        const list = document.createElement('div');
+        list.className = 'cs-apikeys-list';
+        for (const key of api.keys) {
+          const row = document.createElement('div');
+          row.className = `cs-apikey is-${key.state}`;
+          const pct = Math.min(100, Math.round(key.spentUsd / key.capUsd * 100));
+          row.innerHTML = '<span class="cs-apikey-name"></span><span class="cs-apikey-hint"></span><span class="cs-apikey-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="cs-apikey-spent"></span>';
+          const linkedName = key.accountId ? acctLabel(key.accountId) : '';
+          const displayName = linkedName || 'Any account';
+          const rowLabel = key.hint ? `${displayName} (…${key.hint})` : displayName;
+          const nameEl = row.querySelector('.cs-apikey-name');
+          nameEl.textContent = displayName;
+          if (!linkedName) { nameEl.classList.add('is-unlinked'); nameEl.title = 'Not linked to a specific profile'; }
+          else nameEl.title = linkedName;
+          row.querySelector('.cs-apikey-hint').textContent = key.hint ? `…${key.hint}` : '';
+          const bar = row.querySelector('.cs-apikey-bar');
+          bar.setAttribute('aria-valuenow', String(pct));
+          bar.setAttribute('aria-label', `${rowLabel}: ${pct}% of cap used`);
+          bar.firstElementChild.style.width = `${pct}%`;
+          row.querySelector('.cs-apikey-spent').textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${key.state === 'capped' ? ' · capped' : ''}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}`;
+          // Two clicks: the first arms the button for a few seconds, the second takes the key off the pool.
+          const trash = document.createElement('button');
+          trash.type = 'button'; trash.className = 'cs-icon-btn is-danger'; trash.innerHTML = ICON.trash;
+          trash.title = `Remove ${rowLabel}`; trash.setAttribute('aria-label', `Remove ${rowLabel}`);
+          trash.addEventListener('click', () => {
+            if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
+            trash.dataset.armed = '1'; trash.title = 'Click again to remove';
+            setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${rowLabel}`; }, 4000);
+          });
+          row.append(trash);
+          list.append(row);
+        }
+        box.append(list);
       }
+
+      const controls = document.createElement('div');
+      controls.className = 'cs-apikeys-controls';
       const form = document.createElement('form');
       form.className = 'cs-account-form cs-apikeys-add';
-      form.innerHTML = '<input class="cs-field" data-field="label" type="text" maxlength="40" placeholder="Name" aria-label="Key name" autocomplete="off"><input class="cs-field" data-field="key" type="password" placeholder="API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
+      form.innerHTML = '<input class="cs-apikeys-input" data-field="key" type="password" placeholder="Paste API key" aria-label="Google AI Studio API key" autocomplete="off" spellcheck="false"><button class="cs-btn is-small is-primary" type="submit">Add key</button>';
       if (accounts.length) {
         const acctSelect = document.createElement('select');
-        acctSelect.className = 'cs-field cs-apikeys-acct';
+        acctSelect.className = 'cs-apikeys-select cs-apikeys-acct';
         acctSelect.setAttribute('aria-label', 'Linked Google account');
-        const noneOpt = document.createElement('option');
-        noneOpt.value = ''; noneOpt.textContent = 'Any account';
-        acctSelect.append(noneOpt);
         for (const acc of accounts) {
           const opt = document.createElement('option');
           opt.value = acc.id; opt.textContent = acc.label;
           acctSelect.append(opt);
         }
-        acctSelect.value = apiUi.accountId || profile?.active || '';
+        const noneOpt = document.createElement('option');
+        noneOpt.value = ''; noneOpt.textContent = 'Any account';
+        acctSelect.append(noneOpt);
+        const chosen = apiUi.accountId !== null ? apiUi.accountId : (profile?.active || '');
+        acctSelect.value = accounts.some((a) => a.id === chosen) ? chosen : '';
         acctSelect.addEventListener('change', () => { apiUi.accountId = acctSelect.value; });
         form.insertBefore(acctSelect, form.lastElementChild);
       }
-      for (const input of form.querySelectorAll('input')) {
-        const name = input.dataset.field;
-        input.value = apiUi[name];
-        input.addEventListener('input', () => { apiUi[name] = input.value; apiUi.error = ''; });
-        input.addEventListener('focus', () => { apiUi.focus = name; });
-        input.addEventListener('blur', () => { if (apiUi.focus === name) apiUi.focus = null; });
-      }
+      const keyInput = form.querySelector('[data-field="key"]');
+      keyInput.value = apiUi.key;
+      keyInput.addEventListener('input', () => { apiUi.key = keyInput.value; apiUi.error = ''; });
+      keyInput.addEventListener('focus', () => { apiUi.focus = 'key'; });
+      keyInput.addEventListener('blur', () => { if (apiUi.focus === 'key') apiUi.focus = null; });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!apiUi.key.trim()) return;
         const accountId = form.querySelector('.cs-apikeys-acct')?.value || '';
-        send({ op: 'add', label: apiUi.label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
-        apiUi.key = ''; apiUi.label = ''; apiUi.focus = null;
-        for (const input of form.querySelectorAll('input')) input.value = '';
+        const label = accountId ? acctLabel(accountId) : '';
+        send({ op: 'add', label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
+        apiUi.key = ''; apiUi.focus = null;
+        keyInput.value = '';
       });
-      box.append(form);
+      controls.append(form);
       const error = document.createElement('p');
       error.className = 'cs-account-notice'; error.setAttribute('role', 'alert');
       error.textContent = apiUi.error;
       error.hidden = !apiUi.error;
-      box.append(error);
+      controls.append(error);
       const limits = document.createElement('div');
       limits.className = 'cs-apikeys-limits';
-      limits.innerHTML = '<label>Cap per key $<input class="cs-field" type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><label>per <select class="cs-field" aria-label="Cap period"><option value="week">week (resets Monday)</option><option value="month">month</option></select></label>';
+      limits.innerHTML = '<span class="cs-apikeys-limits-label">Cap per key</span><div class="cs-apikeys-limits-group"><label class="cs-apikeys-usd"><span aria-hidden="true">$</span><input type="number" min="1" step="0.5" inputmode="decimal" aria-label="Cap per key in dollars"></label><span class="cs-apikeys-per">per</span><select class="cs-apikeys-select cs-apikeys-period" aria-label="Cap period"><option value="week">week (resets Monday)</option><option value="month">month</option></select></div>';
       const cap = limits.querySelector('input');
       cap.value = apiUi.cap ?? api.capUsd;
       cap.addEventListener('input', () => { apiUi.cap = cap.value; });
@@ -2583,10 +2953,45 @@
       const select = limits.querySelector('select');
       select.value = period;
       select.addEventListener('change', () => send({ op: 'period', period: select.value }));
-      box.append(limits);
+      controls.append(limits);
+
+      const priorityRow = document.createElement('div');
+      priorityRow.className = `cs-apikeys-limits cs-apikeys-priority${api.keys.length && !api.enabled ? ' is-disabled' : ''}`;
+      priorityRow.innerHTML = '<span class="cs-apikeys-limits-label">Billing priority</span><select class="cs-apikeys-select cs-apikeys-priority-select" aria-label="Billing priority"><option value="auto">Auto (save API budget)</option><option value="api-first">API first, then subscription</option><option value="subscription-first">Subscription first, then API</option></select>';
+      const prioritySelect = priorityRow.querySelector('select');
+      prioritySelect.value = ['auto', 'api-first', 'subscription-first'].includes(api.priority) ? api.priority : 'auto';
+      prioritySelect.disabled = api.keys.length > 0 && !api.enabled;
+      prioritySelect.addEventListener('change', () => send({ op: 'priority', priority: prioritySelect.value }));
+      controls.append(priorityRow);
+      box.append(controls);
+
+      if (api.keys.length) {
+        const makeSwitchRow = (labelText, checked, op, extraClass = '') => {
+          const row = document.createElement('div');
+          row.className = `cs-apikeys-auto${extraClass ? ` ${extraClass}` : ''}${api.enabled ? '' : ' is-disabled'}`;
+          row.innerHTML = `<span class="cs-apikeys-auto-label"></span><button type="button" class="cs-switch is-small" role="switch"></button>`;
+          row.querySelector('.cs-apikeys-auto-label').textContent = labelText;
+          const sw = row.querySelector('.cs-switch');
+          sw.setAttribute('aria-label', labelText);
+          sw.setAttribute('aria-checked', String(Boolean(checked)));
+          sw.disabled = !api.enabled;
+          const flip = () => {
+            if (sw.disabled) return;
+            const next = sw.getAttribute('aria-checked') !== 'true';
+            sw.setAttribute('aria-checked', String(next));
+            send({ op, on: next });
+          };
+          sw.addEventListener('click', flip);
+          row.querySelector('.cs-apikeys-auto-label').addEventListener('click', flip);
+          return row;
+        };
+        box.append(makeSwitchRow('Switch automatically when capped or limited', api.autoSwitch !== false, 'autoSwitch', 'cs-apikeys-autoswitch'));
+        box.append(makeSwitchRow('Also use API keys for Auto, queued, and scheduled turns', Boolean(api.allowAutomation), 'allowAutomation', 'cs-apikeys-automation'));
+      }
+
       const note = document.createElement('p');
-      note.className = 'cs-provider-note';
-      note.textContent = 'Keys stay in your system keychain. By default, keys pay only when you pick Gemini 4 Neon and send manually; running turns stop when live usage reaches the key cap and ask before using your subscription.';
+      note.className = 'cs-apikeys-note';
+      note.textContent = 'Keys stay in your system keychain. Running API turns stop immediately at the cap before the next call can overspend.';
       box.append(note);
       if (lastApiValue) apiValue(lastApiValue);
       return box;
@@ -3219,6 +3624,7 @@
       if (apiUi.focus) requestAnimationFrame(() => { const input = $('providers').querySelector(`.cs-apikeys-add [data-field="${apiUi.focus}"]`); if (input && document.activeElement !== input) input.focus({ preventScroll: true }); });
     }
     function geminiApiKeyError(text) { apiUi.error = text || ''; renderProviders(); }
+    function geminiApiKeyRefreshed(message = {}) { settleApiRefresh(message); }
     $('connectAllClis').addEventListener('click', () => vscode.postMessage({ type: 'connectAllClis' }));
     $('checkCliConnections').addEventListener('click', () => vscode.postMessage({ type: 'checkCliConnections' }));
 
@@ -3295,6 +3701,8 @@
         pill.setAttribute('aria-pressed', String(selected));
       }
       showCadUpAxis(services.cadUpAxis || window.CAD_UP_AXIS || 'z');
+      showCadAutoOrient(services.cadAutoOrient ?? window.CAD_AUTO_ORIENT);
+      renderCadProgramOrientations(services.cadProgramOrientations || window.CAD_PROGRAM_ORIENTATIONS || {});
       for (const pill of ringPills) pill.classList.toggle('active', pill.dataset.ring === (services.antigravityRing || 'split'));
       for (const pill of permissionPills) pill.classList.toggle('active', pill.dataset.mode === currentPermMode);
       renderPermissionSupport(currentPermMode);
@@ -3352,6 +3760,32 @@
       });
     }
     window.addEventListener('cad-up-axis-changed', (ev) => showCadUpAxis(ev.detail?.axis));
+    cadAutoOrientBtn?.addEventListener('click', () => {
+      const enabled = cadAutoOrientBtn.getAttribute('aria-checked') !== 'true';
+      showCadAutoOrient(enabled);
+      window.CAD_AUTO_ORIENT = enabled;
+      window.cadViewer?.setAutoOrient?.(enabled);
+      vscode.postMessage({ type: 'setCadAutoOrient', enabled });
+    });
+    window.addEventListener('cad-auto-orient-changed', (ev) => showCadAutoOrient(ev.detail?.enabled));
+    window.addEventListener('cad-program-orientations-changed', (ev) => renderCadProgramOrientations(ev.detail?.orientations));
+    for (const btn of cadProgAddAxisBtns) {
+      btn.addEventListener('click', () => {
+        cadProgAddAxis = btn.dataset.axis || 'z';
+        for (const b of cadProgAddAxisBtns) b.classList.toggle('active', b === btn);
+      });
+    }
+    cadProgAddBtn?.addEventListener('click', () => {
+      const id = cadProgAddSelect?.value || '';
+      if (!id) return;
+      const label = cadProgAddSelect.options[cadProgAddSelect.selectedIndex]?.textContent || id;
+      const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}), [id]: { upAxis: cadProgAddAxis, label } };
+      window.CAD_PROGRAM_ORIENTATIONS = next;
+      window.cadViewer?.setProgramOrientations?.(next);
+      renderCadProgramOrientations(next);
+      vscode.postMessage({ type: 'setCadProgramOrientation', programId: id, label, upAxis: cadProgAddAxis });
+      cadProgAddSelect.value = '';
+    });
     for (const pill of ringPills) {
       pill.addEventListener('click', () => {
         for (const p of ringPills) p.classList.remove('active');
@@ -3749,6 +4183,170 @@
     const micRoot = $('micSelect');
     const micTrigger = micRoot.querySelector('.cs-dd-trigger');
     const micMenu = micRoot.querySelector('.cs-dd-menu');
+    const micTestBtn = $('micTestBtn');
+    const micTestPanel = $('micTestPanel');
+    const micTestMeterTrack = $('micTestMeterTrack');
+    const micTestMeter = $('micTestMeter');
+    const micTestStatus = $('micTestStatus');
+    let micTestMode = 'idle'; // 'idle' | 'starting' | 'running' | 'error'
+    let micTestDevice = '';
+    let micTestError = '';
+    let micTestNotice = '';
+    let micTestLevel = 0;
+    let micTestAudio = null;
+    let micTestGain = null;
+    let micTestNextAt = 0;
+    const micTestSources = new Set();
+
+    function currentMicTestGain() {
+      const n = Number(mediaVolInput ? mediaVolInput.value : (window.CLANKER_VOLUME ?? 100));
+      return Number.isFinite(n) ? Math.min(1, Math.max(0, n / 100)) : 1;
+    }
+    function syncMicTestGain(vol) {
+      if (!micTestGain) return;
+      const n = Number(vol);
+      micTestGain.gain.value = Number.isFinite(n) ? Math.min(1, Math.max(0, n / 100)) : 1;
+      if (micTestMode === 'running') renderMicTest();
+    }
+    mediaVolInput?.addEventListener('input', () => syncMicTestGain(mediaVolInput.value));
+    window.addEventListener('clanker-volume-changed', (ev) => syncMicTestGain(ev.detail?.volume));
+    function ensureMicTestAudio() {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        if (!micTestAudio) {
+          micTestAudio = new Ctx();
+          micTestGain = micTestAudio.createGain();
+          micTestGain.gain.value = currentMicTestGain();
+          micTestGain.connect(micTestAudio.destination);
+        }
+        if (micTestAudio.state === 'suspended') void micTestAudio.resume();
+        return micTestAudio;
+      } catch { return null; }
+    }
+    function silenceMicTestPlayback() {
+      for (const src of micTestSources) {
+        try { src.stop(); } catch {}
+      }
+      micTestSources.clear();
+      micTestNextAt = 0;
+      micTestLevel = 0;
+      if (micTestAudio && micTestAudio.state === 'running' && typeof micTestAudio.suspend === 'function') {
+        void Promise.resolve(micTestAudio.suspend()).catch(() => {});
+      }
+      if (micTestMeter) {
+        micTestMeter.style.transform = 'scaleX(0)';
+        micTestMeter.classList.remove('is-peak');
+      }
+    }
+    function renderMicTest() {
+      const noMics = Array.isArray(micList) && !micList.length;
+      const running = micTestMode === 'running';
+      const starting = micTestMode === 'starting';
+      micTestBtn.disabled = starting || (noMics && !running);
+      micTestBtn.classList.toggle('is-testing', running);
+      micTestBtn.setAttribute('aria-pressed', String(running || starting));
+      micTestBtn.innerHTML = running
+        ? '<span class="cs-mic-live-dot" aria-hidden="true"></span>Stop test'
+        : starting ? 'Starting…' : 'Test mic';
+      const muted = currentMicTestGain() <= 0;
+      const showPanel = running || (micTestMode === 'error' && Boolean(micTestError)) || Boolean(micTestNotice);
+      micTestPanel.hidden = !showPanel;
+      micTestMeterTrack.hidden = !running;
+      micTestStatus.classList.toggle('is-error', micTestMode === 'error');
+      if (running) {
+        const label = micTestDevice && micTestDevice !== 'default' ? micTestDevice : (micAuto || 'default microphone');
+        micTestStatus.textContent = muted
+          ? `Listening on ${label} — Clanker volume is muted (0%).`
+          : `Listening on ${label} — speak to hear yourself.`;
+      } else if (micTestMode === 'error') {
+        micTestStatus.textContent = micTestError;
+      } else {
+        micTestStatus.textContent = micTestNotice;
+      }
+    }
+    function startMicTest(device = voiceState?.micDevice || '') {
+      ensureMicTestAudio();
+      silenceMicTestPlayback();
+      micTestMode = 'starting';
+      micTestError = '';
+      micTestNotice = '';
+      renderMicTest();
+      vscode.postMessage({ type: 'startMicTest', device });
+    }
+    function stopMicTest({ notify = true } = {}) {
+      const wasActive = micTestMode === 'running' || micTestMode === 'starting';
+      silenceMicTestPlayback();
+      micTestMode = 'idle';
+      micTestDevice = '';
+      micTestError = '';
+      micTestNotice = '';
+      renderMicTest();
+      if (notify && wasActive) vscode.postMessage({ type: 'stopMicTest' });
+    }
+    function micTestState(message) {
+      if (!message) return;
+      if (message.state === 'starting') {
+        micTestMode = 'starting';
+        micTestError = '';
+        micTestNotice = '';
+      } else if (message.state === 'running') {
+        micTestMode = 'running';
+        micTestDevice = String(message.device || '');
+        micTestError = '';
+        micTestNotice = '';
+      } else if (message.state === 'error') {
+        silenceMicTestPlayback();
+        micTestMode = 'error';
+        micTestDevice = '';
+        micTestError = String(message.error || 'Microphone test failed.');
+        micTestNotice = '';
+      } else {
+        silenceMicTestPlayback();
+        micTestMode = 'idle';
+        micTestDevice = '';
+        micTestError = '';
+        micTestNotice = message.reason === 'timeout' ? 'Microphone test stopped after 60 s.' : '';
+      }
+      renderMicTest();
+    }
+    function micTestChunk(message) {
+      if (micTestMode !== 'running' || !message) return;
+      const rawLevel = Math.max(0, Math.min(1, Number(message.level) || 0));
+      micTestLevel = rawLevel > micTestLevel ? rawLevel : micTestLevel * 0.65 + rawLevel * 0.35;
+      if (micTestMeter) {
+        micTestMeter.style.transform = `scaleX(${micTestLevel.toFixed(3)})`;
+        micTestMeter.classList.toggle('is-peak', micTestLevel >= 0.82);
+      }
+      if (!message.pcm) return;
+      const ctx = ensureMicTestAudio();
+      if (!ctx || !micTestGain) return;
+      try {
+        const bin = atob(message.pcm);
+        const samples = Math.floor(bin.length / 2);
+        if (!samples) return;
+        const bytes = new Uint8Array(samples * 2);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+        const view = new DataView(bytes.buffer);
+        const sr = Number(message.sampleRate) > 0 ? Number(message.sampleRate) : 16000;
+        const buf = ctx.createBuffer(1, samples, sr);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < samples; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+        const now = ctx.currentTime;
+        if (micTestNextAt < now + 0.015 || micTestNextAt > now + 0.35) micTestNextAt = now + 0.055;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(micTestGain);
+        micTestSources.add(src);
+        src.onended = () => micTestSources.delete(src);
+        src.start(micTestNextAt);
+        micTestNextAt += buf.duration;
+      } catch { /* audio playback unavailable */ }
+    }
+    micTestBtn.addEventListener('click', () => {
+      if (micTestMode === 'running' || micTestMode === 'starting') stopMicTest();
+      else startMicTest();
+    });
     function renderMics() {
       const chosen = voiceState?.micDevice || '';
       const missing = micList && chosen && !micList.includes(chosen);
@@ -3769,6 +4367,7 @@
       $('micDesc').textContent = micList && !micList.length ? 'No microphone found. Plug one in and reopen this tab.'
         : missing ? 'This microphone is not connected, so dictation uses the first one available.'
           : 'Used for dictation. A change applies to the next recording.';
+      renderMicTest();
     }
     function setMicOpen(open) {
       micRoot.classList.toggle('is-open', open);
@@ -3777,11 +4376,13 @@
       if (open) (micMenu.querySelector('.is-selected') || micMenu.firstElementChild)?.focus();
     }
     function pickMic(value) {
+      const wasTesting = micTestMode === 'running' || micTestMode === 'starting';
       voiceState = { ...voiceState, micDevice: value };
       renderMics();
       setMicOpen(false);
       micTrigger.focus();
       vscode.postMessage({ type: 'setVoiceMic', device: value });
+      if (wasTesting) startMicTest(value);
     }
     micTrigger.addEventListener('click', () => setMicOpen(micMenu.hidden));
     micTrigger.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setMicOpen(true); } });
@@ -4731,6 +5332,370 @@
       $('apiValueFoot').textContent = [`This month ≈ ${fmt(subMonth)}${paidMonth > 0 ? ` · Paid API ${money(paidMonth)}` : ''}`, value.since ? `since ${day(value.since)}` : '', prices, value.unpriced ? `${value.unpriced} turn${value.unpriced === 1 ? '' : 's'} of unlisted models not counted` : ''].filter(Boolean).join(' · ');
     }
 
+    // ---------- Usage History tab (tokens by provider/model/component + equivalent API cost) ----------
+    const UH_PROVIDER_COLORS = {
+      claude: 'var(--claude-color, #f97316)',
+      codex: 'var(--codex-color, #8b5cf6)',
+      gemini: 'var(--gemini-color, #0ea5e9)',
+      copilot: '#10b981',
+      grok: '#f59e0b',
+    };
+    const UH_PROVIDER_NAMES = {
+      claude: 'Claude Code',
+      codex: 'Codex',
+      gemini: 'Antigravity',
+      copilot: 'Copilot',
+      grok: 'Grok',
+    };
+    const UH_TYPE_COLORS = {
+      input: '#0ea5e9',
+      output: '#f97316',
+      cache: '#8b5cf6',
+    };
+    const uhState = {
+      range: '30d',
+      metric: 'tokens', // 'tokens' | 'cost'
+      stack: 'provider', // 'provider' | 'type'
+      groupBy: 'model', // 'model' | 'provider'
+      data: null,
+    };
+
+    function fmtTokens(n) {
+      const v = Number(n) || 0;
+      if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+      if (v >= 1e6) return `${(v / 1e6).toFixed(v >= 1e8 ? 0 : 1)}M`;
+      if (v >= 1e3) return `${(v / 1e3).toFixed(v >= 1e5 ? 0 : 1)}k`;
+      return String(Math.round(v));
+    }
+    function fmtCost(usd) {
+      const v = Number(usd) || 0;
+      if (v === 0) return '$0';
+      if (v < 0.01) return '<$0.01';
+      if (v < 10) return `$${v.toFixed(2)}`;
+      if (v < 1000) return `$${v.toFixed(1)}`;
+      return `$${Math.round(v).toLocaleString()}`;
+    }
+
+    function syncUhButtons() {
+      body.querySelectorAll('[data-uh-range]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhRange === uhState.range)));
+      body.querySelectorAll('[data-uh-metric]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhMetric === uhState.metric)));
+      body.querySelectorAll('[data-uh-stack]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.dataset.uhStack === uhState.stack));
+        b.disabled = uhState.metric === 'cost' && b.dataset.uhStack === 'type';
+      });
+      body.querySelectorAll('[data-uh-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhGroup === uhState.groupBy)));
+    }
+
+    function renderUhChart(data) {
+      const wrap = $('uhChartWrap');
+      const legend = $('uhLegend');
+      const readout = $('uhReadout');
+      const title = $('uhChartTitle');
+      wrap.replaceChildren();
+      legend.replaceChildren();
+
+      const series = data?.series || [];
+      const isCost = uhState.metric === 'cost';
+      const byType = !isCost && uhState.stack === 'type';
+      title.textContent = isCost ? 'Equivalent API cost over time' : 'Token usage over time';
+
+      if (!series.length || series.every((b) => (isCost ? b.usd : b.total) <= 0)) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = 'No token usage recorded in this period yet.';
+        wrap.append(empty);
+        readout.textContent = '';
+        return;
+      }
+
+      const activeProviders = [...new Set(series.flatMap((b) => Object.keys(b.byProvider || {})))]
+        .filter((p) => series.some((b) => (isCost ? b.byProvider?.[p]?.usd : b.byProvider?.[p]?.total) > 0));
+      const keys = byType ? ['cache', 'input', 'output'] : activeProviders;
+
+      const maxVal = Math.max(...series.map((b) => (isCost ? b.usd : b.total)), 1e-6);
+      const W = 560;
+      const H = 166;
+      const padL = 44;
+      const padR = 10;
+      const padT = 10;
+      const padB = 24;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const NS = 'http://www.w3.org/2000/svg';
+      const el = (tag, attrs = {}) => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+      };
+
+      const chartSvg = el('svg', { class: 'cs-uh-svg', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': title.textContent });
+
+      // Horizontal gridlines & Y ticks (0, 50%, 100%)
+      for (const frac of [0, 0.5, 1]) {
+        const y = padT + plotH * (1 - frac);
+        chartSvg.append(el('line', { class: 'cs-uh-grid', x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1) }));
+        const lbl = el('text', { class: 'cs-uh-axis', x: padL - 6, y: (y + 3.5).toFixed(1), 'text-anchor': 'end' });
+        lbl.textContent = frac === 0 ? '0' : (isCost ? fmtCost(maxVal * frac) : fmtTokens(maxVal * frac));
+        chartSvg.append(lbl);
+      }
+
+      const step = plotW / series.length;
+      const barW = Math.max(4, Math.min(28, step * 0.68));
+      const labelEvery = series.length <= 8 ? 1 : series.length <= 16 ? 2 : Math.ceil(series.length / 7);
+
+      const describeBucket = (b) => {
+        const base = `${b.label} · ${fmtTokens(b.total)} tokens (In ${fmtTokens(b.input)} · Out ${fmtTokens(b.output)} · Cache ${fmtTokens(b.cache)})`;
+        return b.usd > 0 ? `${base} · ≈ ${fmtCost(b.usd)}` : base;
+      };
+
+      const peakBucket = series.reduce((best, cur) => ((isCost ? cur.usd : cur.total) > (isCost ? best.usd : best.total) ? cur : best), series[0]);
+      readout.textContent = peakBucket ? `Peak: ${describeBucket(peakBucket)}` : '';
+
+      series.forEach((bucket, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const bx = cx - barW / 2;
+        const g = el('g', { class: 'cs-uh-bar-col', tabindex: '0' });
+        const hit = el('rect', { class: 'cs-uh-hit', x: (padL + idx * step).toFixed(1), y: padT, width: step.toFixed(1), height: plotH });
+        g.append(hit);
+
+        let yCursor = padT + plotH;
+        const segs = keys.map((k) => {
+          const val = byType
+            ? (k === 'input' ? bucket.input : k === 'output' ? bucket.output : bucket.cache)
+            : (isCost ? (bucket.byProvider?.[k]?.usd || 0) : (bucket.byProvider?.[k]?.total || 0));
+          return { k, val };
+        }).filter((s) => s.val > 0);
+
+        segs.forEach((seg, sIdx) => {
+          const segH = Math.max(1.5, (seg.val / maxVal) * plotH);
+          const y = Math.max(padT, yCursor - segH);
+          const drawH = Math.max(1, yCursor - y);
+          const rect = el('rect', {
+            class: 'cs-uh-bar-seg',
+            x: bx.toFixed(1),
+            y: y.toFixed(1),
+            width: barW.toFixed(1),
+            height: drawH.toFixed(1),
+            rx: sIdx === segs.length - 1 ? 2.5 : 0,
+            fill: byType ? UH_TYPE_COLORS[seg.k] : (UH_PROVIDER_COLORS[seg.k] || 'var(--accent)'),
+          });
+          g.append(rect);
+          yCursor = y;
+        });
+
+        const showTip = () => { readout.textContent = describeBucket(bucket); };
+        g.addEventListener('mouseenter', showTip);
+        g.addEventListener('focus', showTip);
+        chartSvg.append(g);
+
+        if (idx % labelEvery === 0 || idx === series.length - 1) {
+          const xLbl = el('text', { class: 'cs-uh-axis', x: cx.toFixed(1), y: H - 6, 'text-anchor': 'middle' });
+          xLbl.textContent = bucket.label;
+          chartSvg.append(xLbl);
+        }
+      });
+
+      wrap.append(chartSvg);
+
+      // Legend items
+      const legendItems = byType
+        ? [
+            { label: 'Input', color: UH_TYPE_COLORS.input },
+            { label: 'Output', color: UH_TYPE_COLORS.output },
+            { label: 'Cache', color: UH_TYPE_COLORS.cache },
+          ]
+        : keys.map((p) => ({ label: UH_PROVIDER_NAMES[p] || p, color: UH_PROVIDER_COLORS[p] || 'var(--accent)' }));
+      for (const item of legendItems) {
+        const chip = document.createElement('span');
+        chip.className = 'cs-uh-leg-item';
+        const dot = document.createElement('i');
+        dot.style.background = item.color;
+        chip.append(dot, document.createTextNode(item.label));
+        legend.append(chip);
+      }
+    }
+
+    function renderUhRows(container, rows, { emptyText, showProviderDot = true, showChats = false } = {}) {
+      container.replaceChildren();
+      if (!rows?.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = emptyText || 'No usage recorded yet.';
+        container.append(empty);
+        return;
+      }
+      const maxTotal = Math.max(...rows.map((r) => r.total || 0), 1);
+
+      const header = document.createElement('div');
+      header.className = 'cs-uh-row is-head';
+      header.innerHTML = '<span>Name</span><span class="is-num">Input</span><span class="is-num">Output</span><span class="is-num">Cache</span><span class="is-num">Total</span><span class="is-num">API cost</span>';
+      container.append(header);
+
+      for (const item of rows) {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-row';
+
+        const nameCol = document.createElement('div');
+        nameCol.className = 'cs-uh-name-col';
+        const nameTop = document.createElement('div');
+        nameTop.className = 'cs-uh-name-top';
+        if (showProviderDot) {
+          const dot = document.createElement('i');
+          dot.className = 'cs-uh-dot';
+          dot.style.background = UH_PROVIDER_COLORS[item.provider] || 'var(--accent)';
+          nameTop.append(dot);
+        }
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-uh-name';
+        lbl.textContent = item.label || item.id;
+        lbl.title = lbl.textContent;
+        nameTop.append(lbl);
+        if (showChats && item.chats) {
+          const meta = document.createElement('span');
+          meta.className = 'cs-uh-sub';
+          meta.textContent = `${item.chats} chat${item.chats === 1 ? '' : 's'}`;
+          nameTop.append(meta);
+        } else if (item.turns) {
+          const meta = document.createElement('span');
+          meta.className = 'cs-uh-sub';
+          meta.textContent = `${item.turns}t`;
+          nameTop.append(meta);
+        }
+
+        const barTrack = document.createElement('div');
+        barTrack.className = 'cs-uh-micro-bar';
+        const widthPct = Math.max(2, (item.total / maxTotal) * 100);
+        const total = Math.max(1, item.total);
+        const inPct = (item.input / total) * widthPct;
+        const outPct = (item.output / total) * widthPct;
+        const cachePct = (item.cache / total) * widthPct;
+        for (const [pct, color] of [[inPct, UH_TYPE_COLORS.input], [outPct, UH_TYPE_COLORS.output], [cachePct, UH_TYPE_COLORS.cache]]) {
+          if (pct <= 0) continue;
+          const seg = document.createElement('span');
+          seg.style.width = `${pct.toFixed(2)}%`;
+          seg.style.background = color;
+          barTrack.append(seg);
+        }
+        nameCol.append(nameTop, barTrack);
+
+        const cell = (txt, extra = '') => {
+          const s = document.createElement('span');
+          s.className = `is-num${extra ? ` ${extra}` : ''}`;
+          s.textContent = txt;
+          return s;
+        };
+
+        row.append(
+          nameCol,
+          cell(fmtTokens(item.input), 'is-in'),
+          cell(fmtTokens(item.output), 'is-out'),
+          cell(fmtTokens(item.cache), 'is-cache'),
+          cell(fmtTokens(item.total), 'is-total'),
+          cell(item.usd > 0 ? `≈ ${fmtCost(item.usd)}` : '—', 'is-cost'),
+        );
+        container.append(row);
+      }
+    }
+
+    function renderUsageHistory() {
+      syncUhButtons();
+      const data = uhState.data;
+      if (!data) return;
+      const t = data.totals || {};
+
+      $('uhTotalTokens').textContent = fmtTokens(t.total);
+      $('uhTotalTurns').textContent = `${(t.turns || 0).toLocaleString()} turns · ${(t.chats || 0).toLocaleString()} chats`;
+
+      const splitBar = $('uhSplitBar');
+      splitBar.replaceChildren();
+      const tot = Math.max(1, t.total || 0);
+      for (const [val, color, label] of [
+        [t.input || 0, UH_TYPE_COLORS.input, 'Input'],
+        [t.output || 0, UH_TYPE_COLORS.output, 'Output'],
+        [t.cache || 0, UH_TYPE_COLORS.cache, 'Cache'],
+      ]) {
+        if (val <= 0) continue;
+        const seg = document.createElement('span');
+        seg.style.width = `${Math.max(2, (val / tot) * 100).toFixed(2)}%`;
+        seg.style.background = color;
+        seg.title = `${label}: ${fmtTokens(val)}`;
+        splitBar.append(seg);
+      }
+      const cacheHitPct = (t.input + t.cache) > 0 ? Math.round(((t.cacheRead || 0) / (t.input + (t.cache || 0))) * 100) : 0;
+      $('uhSplitText').textContent = `In ${fmtTokens(t.input)} · Out ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cache)} (${cacheHitPct}% hit)`;
+
+      $('uhTotalUsd').textContent = `≈ ${fmtCost(t.usd)}`;
+      const low = fmtCost((t.usd || 0) * 0.8);
+      const high = fmtCost((t.usd || 0) * 1.2);
+      $('uhUsdSub').textContent = t.apiKeyUsd > 0
+        ? `Sub ≈ ${fmtCost(t.subscriptionUsd)} · Paid API ${fmtCost(t.apiKeyUsd)}`
+        : (t.usd > 0 ? `${low}–${high} (±20% API eq.)` : 'No priced turns yet');
+
+      $('uhCacheSavings').textContent = t.cacheSavingsUsd > 0 ? `≈ ${fmtCost(t.cacheSavingsUsd)}` : '$0';
+      $('uhCacheRate').textContent = t.cacheRead > 0 ? `${fmtTokens(t.cacheRead)} cached reads` : 'Prompt cache discount';
+
+      setTabMeta('tabMetaUsageHistory', t.total > 0 ? `${fmtTokens(t.total)} · ${fmtCost(t.usd)}` : '');
+
+      renderUhChart(data);
+
+      const tableRows = uhState.groupBy === 'provider' ? data.byProvider : data.byModel;
+      renderUhRows($('uhTable'), tableRows, { emptyText: 'No model usage in this time range.', showProviderDot: true });
+
+      const comps = data.byComponent || [];
+      $('uhCompSub').textContent = comps.length
+        ? `${comps.length} active component${comps.length === 1 ? '' : 's'} categorized from chat work context.`
+        : 'Enable work-context icons to categorize token spend by project component.';
+      renderUhRows($('uhCompTable'), comps, { emptyText: 'No categorized chats yet.', showProviderDot: false, showChats: true });
+
+      const footParts = [];
+      if (data.since) {
+        const sinceDate = new Date(data.since).toLocaleDateString(window.TIME_PREFS?.locale, { month: 'short', day: 'numeric', year: 'numeric' });
+        footParts.push(`Data since ${sinceDate}`);
+      }
+      if (data.prices?.verified) footParts.push(`Bundled rates verified ${data.prices.verified}`);
+      if (t.estimatedTurns > 0) footParts.push(`${t.estimatedTurns} legacy turn${t.estimatedTurns === 1 ? '' : 's'} used estimated cache/input split`);
+      if (t.unpricedTurns > 0) footParts.push(`${t.unpricedTurns} unlisted-model turn${t.unpricedTurns === 1 ? '' : 's'} unpriced`);
+      footParts.push('Equivalent API cost compares flat-rate subscription usage to pay-per-token API pricing — not a bill.');
+      $('uhFoot').textContent = footParts.join(' · ');
+    }
+
+    function usageHistory(data) {
+      if (!data) return;
+      uhState.data = data;
+      if (data.range) uhState.range = data.range;
+      renderUsageHistory();
+    }
+
+    body.querySelectorAll('[data-uh-range]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.range = btn.dataset.uhRange;
+        syncUhButtons();
+        vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
+      });
+    });
+    body.querySelectorAll('[data-uh-metric]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.metric = btn.dataset.uhMetric;
+        if (uhState.metric === 'cost' && uhState.stack === 'type') uhState.stack = 'provider';
+        renderUsageHistory();
+      });
+    });
+    body.querySelectorAll('[data-uh-stack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.stack = btn.dataset.uhStack;
+        renderUsageHistory();
+      });
+    });
+    body.querySelectorAll('[data-uh-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.groupBy = btn.dataset.uhGroup;
+        renderUsageHistory();
+      });
+    });
+    $('uhRefresh')?.addEventListener('click', () => {
+      vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range, force: true });
+    });
+
     function copyText(text, onDone) {
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(onDone, () => {});
       else {
@@ -4811,19 +5776,209 @@
       $('skillImportStatus').textContent = text;
       $('skillImportStatus').hidden = !text;
     };
-    function skillBrowserView(discover) {
+    function skillBrowserView(mode) {
+      const view = mode === true ? 'discover' : mode === false ? 'installed' : String(mode || 'installed');
       if (!$('skillViewer').hidden) { skillView.name = ''; skillView.flat = false; $('skillViewer').hidden = true; $('skillsCard').hidden = false; }
-      $('skillsInstalledTab').setAttribute('aria-pressed', String(!discover));
-      $('skillsDiscoverTab').setAttribute('aria-pressed', String(discover));
-      $('skillsCard').hidden = discover;
-      $('refreshSkills').hidden = discover;
-      $('skillsDiscover').hidden = !discover;
+      $('skillsInstalledTab').setAttribute('aria-pressed', String(view === 'installed'));
+      $('skillsDiscoverTab').setAttribute('aria-pressed', String(view === 'discover'));
+      $('skillsVideoTab').setAttribute('aria-pressed', String(view === 'video'));
+      $('skillsCard').hidden = view !== 'installed';
+      $('refreshSkills').hidden = view !== 'installed';
+      $('skillsDiscover').hidden = view !== 'discover';
+      $('skillsVideoHarness').hidden = view !== 'video';
     }
-    $('skillsInstalledTab').addEventListener('click', () => skillBrowserView(false));
+    let videoPresetsData = null;
+    function renderVideoHarness() {
+      const host = $('skillsVideoHarness');
+      if (!host) return;
+      if (!videoPresetsData) {
+        host.replaceChildren(Object.assign(document.createElement('p'), { className: 'cs-note', textContent: 'Checking local video toolchain & harness presets…' }));
+        return;
+      }
+      const d = videoPresetsData;
+      const installedSkills = new Set((skillsData?.skills || []).map((s) => String(s.name || '').toLowerCase()));
+      const installedRoutines = new Set(d.installedRoutines || []);
+      const frag = document.createDocumentFragment();
+
+      // 1. Toolchain + VIDEO_HARNESS.md starter card
+      const toolCard = document.createElement('div');
+      toolCard.className = 'cs-vh-card';
+      const toolHead = document.createElement('div');
+      toolHead.className = 'cs-vh-head';
+      const toolTitle = document.createElement('div');
+      toolTitle.className = 'cs-vh-title-wrap';
+      toolTitle.append(
+        Object.assign(document.createElement('h4'), { className: 'cs-vh-title', textContent: 'Local Video Toolchain & Harness' }),
+        Object.assign(document.createElement('p'), { className: 'cs-vh-sub', textContent: 'Zero-copy Media Bin, 540p scrub proxies, clanker-preview video CLI, and project VIDEO_HARNESS.md.' }),
+      );
+      const docBtn = document.createElement('button');
+      docBtn.type = 'button';
+      docBtn.className = d.hasHarnessDoc ? 'cs-btn is-small' : 'cs-btn is-small is-primary';
+      docBtn.textContent = d.hasHarnessDoc ? 'VIDEO_HARNESS.md ready' : 'Create VIDEO_HARNESS.md';
+      docBtn.disabled = !d.workspaceReady;
+      docBtn.addEventListener('click', () => vscode.postMessage({ type: 'createVideoHarnessDoc' }));
+      toolHead.append(toolTitle, docBtn);
+      const toolRow = document.createElement('div');
+      toolRow.className = 'cs-vh-tools';
+      for (const [bin, label] of [['ffmpeg', 'FFmpeg'], ['ffprobe', 'FFprobe'], ['uvx', 'uvx (Python MCP)']]) {
+        const ok = Boolean(d.tools?.[bin]?.available || d.tools?.[bin]?.ok);
+        const pill = document.createElement('span');
+        pill.className = `cs-vh-tool${ok ? ' is-ok' : ''}`;
+        pill.textContent = `${label}${ok ? ' · ready' : ' · missing'}`;
+        if (d.tools?.[bin]?.version) pill.title = d.tools[bin].version;
+        toolRow.append(pill);
+      }
+      const statusNote = document.createElement('p');
+      statusNote.className = 'cs-note cs-vh-status';
+      statusNote.hidden = !d.statusText;
+      statusNote.textContent = d.statusText || '';
+      toolCard.append(toolHead, toolRow, statusNote);
+      frag.append(toolCard);
+
+      // 2. Skill Presets
+      if (Array.isArray(d.skillPresets) && d.skillPresets.length) {
+        const sec = document.createElement('div');
+        sec.className = 'cs-vh-section';
+        sec.append(Object.assign(document.createElement('h5'), { className: 'cs-vh-sec-title', textContent: 'Video Skill Presets' }));
+        const grid = document.createElement('div');
+        grid.className = 'cs-vh-grid';
+        for (const p of d.skillPresets) {
+          const item = document.createElement('div');
+          item.className = 'cs-vh-item';
+          const top = document.createElement('div');
+          top.className = 'cs-vh-item-top';
+          top.append(
+            Object.assign(document.createElement('span'), { className: 'cs-vh-item-name', textContent: p.name }),
+            Object.assign(document.createElement('span'), { className: 'cs-vh-pill', textContent: p.tag || 'Skill' }),
+          );
+          const desc = Object.assign(document.createElement('p'), { className: 'cs-vh-item-desc', textContent: p.summary || p.description || '' });
+          const foot = document.createElement('div');
+          foot.className = 'cs-vh-item-foot';
+          const cmd = p.command || p.install || p.installSource || '';
+          const code = Object.assign(document.createElement('code'), { className: 'cs-vh-cmd', textContent: cmd });
+          const isInstalled = installedSkills.has(String(p.id || '').toLowerCase()) || installedSkills.has(String(p.name || '').toLowerCase());
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isInstalled ? 'cs-btn is-small' : 'cs-btn is-small is-primary';
+          btn.textContent = isInstalled ? 'Installed' : 'Review & Install';
+          btn.addEventListener('click', () => {
+            reviewSkill(p.installSource || cmd);
+            $('skillImportInput')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+          foot.append(code, btn);
+          item.append(top, desc, foot);
+          grid.append(item);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+
+      // 3. Stateful NLE & Media MCP Presets
+      if (Array.isArray(d.mcpPresets) && d.mcpPresets.length) {
+        const sec = document.createElement('div');
+        sec.className = 'cs-vh-section';
+        sec.append(Object.assign(document.createElement('h5'), { className: 'cs-vh-sec-title', textContent: 'NLE & Media MCP Servers' }));
+        const grid = document.createElement('div');
+        grid.className = 'cs-vh-grid';
+        for (const m of d.mcpPresets) {
+          const item = document.createElement('div');
+          item.className = 'cs-vh-item';
+          const top = document.createElement('div');
+          top.className = 'cs-vh-item-top';
+          top.append(
+            Object.assign(document.createElement('span'), { className: 'cs-vh-item-name', textContent: m.name }),
+            Object.assign(document.createElement('span'), { className: 'cs-vh-pill', textContent: m.transport || 'stdio' }),
+          );
+          const desc = Object.assign(document.createElement('p'), { className: 'cs-vh-item-desc', textContent: m.summary || m.description || '' });
+          const foot = document.createElement('div');
+          foot.className = 'cs-vh-item-foot';
+          const cmdText = [m.command, ...(m.args || [])].filter(Boolean).join(' ') || m.endpoint || m.url || '';
+          const code = Object.assign(document.createElement('code'), { className: 'cs-vh-cmd', textContent: cmdText });
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'cs-btn is-small';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', () => copyText(cmdText, () => {
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
+          }));
+          foot.append(code, copyBtn);
+          item.append(top, desc, foot);
+          grid.append(item);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+
+      // 4. Multi-Model Video Routines
+      if (Array.isArray(d.routineTemplates) && d.routineTemplates.length) {
+        const sec = document.createElement('div');
+        sec.className = 'cs-vh-section';
+        sec.append(Object.assign(document.createElement('h5'), { className: 'cs-vh-sec-title', textContent: 'Multi-Model Video Routines' }));
+        const grid = document.createElement('div');
+        grid.className = 'cs-vh-grid';
+        for (const r of d.routineTemplates) {
+          const item = document.createElement('div');
+          item.className = 'cs-vh-item';
+          const top = document.createElement('div');
+          top.className = 'cs-vh-item-top';
+          top.append(
+            Object.assign(document.createElement('span'), { className: 'cs-vh-item-name', textContent: r.title }),
+            Object.assign(document.createElement('span'), { className: 'cs-vh-pill', textContent: r.routing || 'Multi-model' }),
+          );
+          const desc = Object.assign(document.createElement('p'), { className: 'cs-vh-item-desc', textContent: r.summary || r.description || '' });
+          const foot = document.createElement('div');
+          foot.className = 'cs-vh-item-foot';
+          const fileTag = Object.assign(document.createElement('code'), { className: 'cs-vh-cmd', textContent: `.clanker/routines/${r.filename}` });
+          const isAdded = installedRoutines.has(r.id);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isAdded ? 'cs-btn is-small' : 'cs-btn is-small is-primary';
+          btn.textContent = isAdded ? 'Installed' : 'Install Routine';
+          btn.disabled = !d.workspaceReady;
+          btn.addEventListener('click', () => vscode.postMessage({ type: 'installVideoRoutineTemplate', id: r.id }));
+          foot.append(fileTag, btn);
+          item.append(top, desc, foot);
+          grid.append(item);
+        }
+        sec.append(grid);
+        frag.append(sec);
+      }
+      host.replaceChildren(frag);
+    }
+    function videoPresets(payload) {
+      videoPresetsData = { ...(videoPresetsData || {}), ...(payload || {}) };
+      renderVideoHarness();
+    }
+    function videoHarnessDocResult(payload) {
+      if (!videoPresetsData) videoPresetsData = {};
+      if (payload?.error) videoPresetsData.statusText = payload.error;
+      else {
+        videoPresetsData.hasHarnessDoc = true;
+        videoPresetsData.statusText = payload?.existed ? 'VIDEO_HARNESS.md already exists in this workspace.' : 'Created VIDEO_HARNESS.md in project root.';
+      }
+      renderVideoHarness();
+    }
+    function videoRoutineInstalled(payload) {
+      if (!videoPresetsData) videoPresetsData = {};
+      if (payload?.error) videoPresetsData.statusText = payload.error;
+      else {
+        const list = new Set(videoPresetsData.installedRoutines || []);
+        if (payload?.id) list.add(payload.id);
+        videoPresetsData.installedRoutines = [...list];
+        videoPresetsData.statusText = `Installed routine template: ${payload?.path || payload?.id}`;
+      }
+      renderVideoHarness();
+    }
+    $('skillsInstalledTab').addEventListener('click', () => skillBrowserView('installed'));
     $('skillsDiscoverTab').addEventListener('click', () => {
-      skillBrowserView(true);
+      skillBrowserView('discover');
       if (!discover.loaded) loadDiscover({ list: discover.list });
       $('skillDiscoverQuery').focus();
+    });
+    $('skillsVideoTab').addEventListener('click', () => {
+      skillBrowserView('video');
+      vscode.postMessage({ type: 'requestVideoPresets' });
     });
     // ---- Skill viewer: click a skill to read its files; a folder opens as a grid you click through. ----
     const skillView = { name: '', rel: '', request: 0, flat: false, source: false, current: null };
@@ -5851,7 +7006,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

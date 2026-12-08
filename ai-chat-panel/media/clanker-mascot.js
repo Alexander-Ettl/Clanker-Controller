@@ -3,14 +3,17 @@
   'use strict';
   let serial = 0;
   let audio = null;
+  let audioSuspendTimer = 0;
   function fanfare() {
     try {
       if (navigator.userActivation && !navigator.userActivation.isActive) return;
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
+      clearTimeout(audioSuspendTimer);
       audio = audio || new Audio();
-      if (audio.state === 'suspended') void audio.resume().catch(() => {});
-      [523.25, 659.25, 783.99, 1046.50].forEach((frequency, index) => {
+      if (audio.state === 'suspended' && typeof audio.resume === 'function') void Promise.resolve(audio.resume()).catch(() => {});
+      const notes = [523.25, 659.25, 783.99, 1046.50];
+      notes.forEach((frequency, index) => {
         const oscillator = audio.createOscillator();
         const gain = audio.createGain();
         const start = audio.currentTime + index * 0.065;
@@ -24,6 +27,14 @@
         oscillator.start(start);
         oscillator.stop(start + 0.16);
       });
+      // Release the OS playback stream once the fanfare completes so KDE Plasma clears the taskbar speaker badge.
+      const totalMs = Math.ceil(((notes.length - 1) * 0.065 + 0.16) * 1000) + 180;
+      audioSuspendTimer = setTimeout(() => {
+        audioSuspendTimer = 0;
+        if (audio && audio.state === 'running' && typeof audio.suspend === 'function') {
+          void Promise.resolve(audio.suspend()).catch(() => {});
+        }
+      }, totalMs);
     } catch { /* An unavailable audio device must never prevent sending. */ }
   }
 

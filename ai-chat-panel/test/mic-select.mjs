@@ -37,9 +37,11 @@ try {
     window.sent = [];
     window.audioPlayStarts = 0;
     window.audioPlayStops = 0;
+    window.audioSuspends = 0;
     window.AudioContext = class FakeAudioContext {
       constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
       resume() { this.state = 'running'; return Promise.resolve(); }
+      suspend() { this.state = 'suspended'; window.audioSuspends++; return Promise.resolve(); }
       createGain() { return { gain: { value: 1 }, connect() {} }; }
       createBuffer(_ch, len, sr) {
         const data = new Float32Array(len);
@@ -109,6 +111,7 @@ try {
   assert.equal(await testBtn.innerText(), 'Test mic');
   assert.equal(await testPanel.isVisible(), false);
   assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'stopMicTest')), true);
+  assert.ok(await page.evaluate(() => window.audioSuspends >= 1), 'stopping mic test suspends AudioContext to release OS audio stream');
   // Error state shows clearly without a live meter bar.
   await send({ type: 'micTestState', state: 'error', error: 'Could not open microphone: device busy' });
   assert.equal(await testPanel.isVisible(), true);

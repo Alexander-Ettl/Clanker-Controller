@@ -284,7 +284,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   /* ----- Inputs: recessed wells ----- */
   & :is(.cs-num, .cs-select, .cs-area, .cs-field, .cs-dd-trigger):not(.project-gallery-search) {
     border-color: transparent;
-    background: var(--gc-well-fill);
+    background-color: var(--gc-well-fill);
     box-shadow: var(--gc-well);
   }
   & .cs-dd-trigger:hover { background: rgb(var(--ink) / 0.06); }
@@ -394,10 +394,12 @@ body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-l
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #settingsModal {
   & :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) { border-radius: 12px; }
   & .cs-providers > .cs-provider { border-radius: 0; }
-  & :is(.cs-btn, .cs-icon-btn, .fs-modal-close, .cs-switch, .cs-tab):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  & :is(.cs-btn, .cs-icon-btn, .fs-modal-close, .cs-switch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  & .cs-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #agentsModal {
-  & :is(.fs-modal-close, .agents-tab):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  & .fs-modal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  & .agents-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 
 /* Keyboard focus stays a clear ring on every glass control. */

@@ -549,6 +549,49 @@ try {
   assert.equal(afterPrepend.t0HasAgent, true, 'prepend: Turn 0 agent snaps into Turn 0 once Turn 0 loads');
   assert.equal(afterPrepend.routineBeforeLatestTurn, true, 'prepend: Slice 2 routine renders in its historical slot before Turn 1/2');
   assert.equal(afterPrepend.t2StillClean, true, 'prepend: latest Turn 2 remains completely clean');
+
+  // Regression: while a brand-new live `continue` turn is active (e.g. after CLI -> Gemini API billing switch),
+  // late/duplicate historical `subagent_start` events from earlier turns must NEVER dump into the live turn
+  // or flip settled agents back to `running`.
+  const liveNow = Date.now();
+  await sendHist({ type: 'userMessage', text: 'continue', at: new Date(liveNow).toISOString() });
+  await sendHist({ type: 'streamStart', agent: 'gemini', modelLabel: 'Gemini 4 Neon High' });
+  await sendHist({
+    type: 'subagent_start',
+    id: 'bridge:/work/old-turn0-agent',
+    agent: 'claude',
+    model: 'claude-opus-5-5-high',
+    description: 'council-old-turn0',
+    subagentType: 'Cross-vendor task',
+    external: true,
+    launchedAt: t0 + 5_000,
+    at: t0 + 5_000,
+  });
+  await sendHist({
+    type: 'subagent_start',
+    id: 'bridge:/work/unloaded-historical-council',
+    agent: 'codex',
+    model: 'gpt-6.2-sol-high',
+    description: 'council-rail-codex',
+    subagentType: 'Cross-vendor task',
+    external: true,
+    historical: true,
+    launchedAt: t0 - 3_600_000,
+    at: t0 - 3_600_000,
+  });
+  await histPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const liveGuard = await histPage.evaluate(() => {
+    const turns = [...document.querySelectorAll('#transcript > .turn')];
+    const liveTurn = turns.at(-1);
+    return {
+      liveInlineCount: liveTurn ? liveTurn.querySelectorAll(':scope > .inline-agents').length : -1,
+      agentsBtnText: document.getElementById('agentsBtn')?.title || '',
+      hasRunningCount: /\d+\s+running/i.test(document.querySelector('#agentsModal .fs-modal-count')?.textContent || ''),
+    };
+  });
+  assert.equal(liveGuard.liveInlineCount, 0, 'live continue turn must not receive historical/duplicate council cards');
+  assert.equal(liveGuard.hasRunningCount, false, 'duplicate start for settled historical agent must not flip it back to running');
+
   assert.deepEqual(histProblems, [], 'hist: no page errors');
   await histPage.close();
 

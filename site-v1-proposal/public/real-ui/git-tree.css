@@ -1,4 +1,4 @@
-/* Onshape-inspired Versions & History (Conversation + Git DAG Tree)
+/* Versions & History (Conversation + Git DAG Tree)
  * Follows Clanker Controller's restrained settings-glass rules: neutral sheet, colour reserved for branch lanes and pills. */
 
 #treeModal .fs-modal-sheet {
@@ -279,6 +279,20 @@ body.vscode-light .gt-root {
   border-radius: 8px;
 }
 
+.gt-row-wrap.is-merged {
+  opacity: 0.72;
+}
+.gt-row-wrap.is-merged:hover {
+  opacity: 1;
+}
+
+.gt-merged-tag {
+  color: var(--fg-green, #34d399);
+}
+body.vscode-light .gt-merged-tag {
+  color: #0f766e;
+}
+
 .gt-row {
   display: grid;
   grid-template-columns: var(--gt-graph-w, 72px) minmax(0, 1fr) 142px;
@@ -351,6 +365,147 @@ body.vscode-light .gt-root {
 .gt-pill.is-current {
   border-width: 1.5px;
   background: color-mix(in srgb, var(--gt-lane-color, var(--gt-l0)) 24%, transparent);
+}
+
+.gt-pill.is-worktree {
+  cursor: pointer;
+  transition: background-color 0.12s var(--eo-ease), border-color 0.12s var(--eo-ease);
+}
+
+.gt-pill.is-worktree:hover {
+  background: color-mix(in srgb, var(--gt-lane-color, var(--gt-l0)) 26%, transparent);
+  border-color: color-mix(in srgb, var(--gt-lane-color, var(--gt-l0)) 82%, transparent);
+}
+
+.gt-pill.is-worktree:focus-visible {
+  outline: 2px solid var(--accent, #2f7df6);
+  outline-offset: 1px;
+}
+
+.gt-pill.is-external-wt {
+  border-style: dashed;
+}
+
+.gt-wt-ico {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: 0.85;
+}
+
+.gt-pill-dirty {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
+/* Compact Active Worktrees strip */
+.gt-wt-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgb(var(--ink) / 0.08);
+  background: rgb(var(--ink) / 0.03);
+}
+
+.gt-wt-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px 4px;
+  font: 600 10.5px/1.2 var(--font-text);
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+}
+
+.gt-wt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  transition: background-color 0.12s var(--eo-ease);
+}
+
+.gt-wt-row:hover {
+  background: rgb(var(--ink) / 0.045);
+}
+
+.gt-wt-row.is-current {
+  background: color-mix(in srgb, var(--accent, #2f7df6) 11%, transparent);
+}
+
+.gt-wt-main {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gt-wt-main:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gt-wt-main:focus-visible {
+  outline: 2px solid var(--accent, #2f7df6);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+
+.gt-wt-name {
+  font: 550 12px/1.25 var(--font-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gt-wt-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgb(var(--ink) / 0.14);
+  font: 500 10px/1.2 var(--font-text);
+  color: var(--text-secondary);
+}
+
+.gt-wt-tag.is-current {
+  border-color: color-mix(in srgb, var(--accent, #2f7df6) 45%, transparent);
+  color: var(--accent, #2f7df6);
+}
+
+.gt-wt-tag.is-external {
+  border-style: dashed;
+}
+
+.gt-wt-tag.is-danger {
+  border-color: color-mix(in srgb, var(--destructive, #ef4444) 45%, transparent);
+  color: var(--destructive, #ef4444);
+}
+
+.gt-wt-dirty {
+  flex: none;
+  font: 500 10.5px/1.2 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.gt-wt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
 .gt-pill.is-chat {

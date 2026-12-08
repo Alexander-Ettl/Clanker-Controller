@@ -137,8 +137,8 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | `claude` | `unmapped_event` | `system:notification` | 196 | 2026-12-07 | `type, subtype, key, text, priority, session_id` |
 | `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 170 | 2026-12-07 | `threadId, turnId, itemId, processId, stdin` |
 | `codex` | `unmapped_event` | `thread/readState/changed` | 129 | 2026-12-03 | `threadId, readState` |
+| `gemini` | `unmapped_event` | `step_update:error_message` | 120 | 2026-12-08 | `conversation_id, step_index, state, step_type` |
 | `codex` | `unmapped_event` | `thread/settings/updated` | 119 | 2026-12-07 | `threadId, threadSettings` |
-| `gemini` | `unmapped_event` | `step_update:error_message` | 118 | 2026-12-08 | `conversation_id, step_index, state, step_type` |
 | `codex` | `unmapped_event` | `remoteControl/status/changed` | 114 | 2026-12-07 | `status, serverName, installationId, environmentId` |
 | `claude` | `unmapped_event` | `system:commands_changed` | 100 | 2026-12-05 | `type, subtype, commands, uuid, session_id` |
 | `codex` | `unmapped_event` | `deprecationNotice` | 81 | 2026-12-07 | `summary, details` |

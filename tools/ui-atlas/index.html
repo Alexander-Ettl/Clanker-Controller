@@ -274,8 +274,8 @@
         </div>
         <div class="panes">
           <div class="pane">
-            <div class="pane-label"><b>Clanker Controller</b>0.3<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
-            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.3"></iframe></div>
+            <div class="pane-label"><b>Clanker Controller</b>0.5.2<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.5.2"></iframe></div>
           </div>
         </div>
       </section>
@@ -316,7 +316,7 @@
         <div class="doc-head">
           <div>
             <h1>Style guide</h1>
-            <p>The Liquid Glass system of Clanker Controller 0.3: tokens and components from <code>ai-chat-panel/media/style.css</code>, shown in the active theme.</p>
+            <p>The Liquid Glass system of Clanker Controller 0.5.2: tokens and components from <code>ai-chat-panel/media/style.css</code>, shown in the active theme.</p>
           </div>
         </div>
 
@@ -452,12 +452,12 @@
         lede: 'One continuous 10-turn chat from Figma concept to a working FM/AM bedside radio: KiCad 4-layer PCB ready for JLCPCB, 3D-printable STL enclosure, ESP32-S3 firmware, and trimmed WAV wake-up chime.', next: ['consultant'] },
       { id: 'consultant', guide: 'atlas/screens-and-walkthroughs/#consultant-brief', group: 'Walkthroughs', title: 'Consultant brief', sub: '6-turn chat: pricing, Excel, redline & deck', state: 'consultant',
         lede: 'One chat for strategy and advisory work: EU competitor CSV, 3-year Excel unit economics, marked-up supplier MSA redline, quoted interview audio, and a board-ready PDF deck.', next: ['agents'] },
-      { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#cross-vendor-job-lifecycle', group: 'Agents', title: 'Managing agents', sub: 'Live helpers and their transcripts', state: 'agents',
-        lede: 'See every helper agent the model started, what it is doing right now, and open any of their transcripts.', next: ['loops'] },
+      { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#multi-lane-routines-and-agents-panel', group: 'Agents', title: 'Managing agents', sub: 'Subagents, Councils, Routines & narrow rail', state: 'agents',
+        lede: 'Inspect live helper agents, multi-lane Routines and Council runs from the top-right Agents button; narrow panels collapse the list into a left-side vertical icon rail with spinners and status dots.', next: ['loops'] },
       { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', state: 'loops',
         lede: 'Long review and fix cycles show the current round, what was verified, and how much quota they keep in reserve.', next: [] },
-      { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Microphone, transcription and dictionary', state: 'voice',
-        lede: 'Choose a microphone and transcription provider. Add project terms to the voice dictionary and review the transcript in the composer.', next: ['settings'] },
+      { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Mic loopback test, transcription and dictionary', state: 'voice',
+        lede: 'Choose a microphone, run the live loopback test and level meter, pick a transcription provider, and curate project vocabulary.', next: ['settings'] },
       { id: 'voice-reduced', guide: 'voice/dictation-and-recovery/#recording-feedback', group: 'Input', title: 'Dictation with reduced effects', sub: 'Listening and input feedback', state: 'voice-reduced',
         lede: 'With Reduce visual effects on, dictation shows a steady Listening label and an input-level indicator, then Transcribing. The input here is simulated.', next: ['voice'] },
       { id: 'manage', guide: 'chat/projects-and-worktrees/', group: 'Organize', title: 'Chats and folders', sub: 'History, folders and worktrees', state: 'manage',
@@ -466,8 +466,8 @@
         lede: 'Select completed turns, review highlighted redactions before saving a .clanker-share file or copying Markdown, and open received files read-only.', next: ['knowledge', 'manage'] },
       { id: 'knowledge', guide: 'chat/projects-and-worktrees/#knowledge-bases', group: 'Organize', title: 'Knowledge and team skills', sub: 'Offline GitHub repos and skill review', state: 'settings-knowledge',
         lede: 'Link GitHub or GitHub Enterprise repos to all projects or chosen ones for offline reference, and review repo skills before trusting them.', next: ['settings'] },
-      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Provider accounts, Groq and routing', state: 'settings',
-        lede: 'Manage CLI accounts and the shared Groq and Cloudflare keys in Accounts. Open Auto-Routing to inspect Auto model selection and Voice to choose a transcription provider.', next: [] },
+      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Accounts, Usage History, Typing and routing', state: 'settings',
+        lede: 'Manage CLI accounts, Gemini API key pools, Usage History charts, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
       { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', state: 'settings-developer',
         lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
     ];

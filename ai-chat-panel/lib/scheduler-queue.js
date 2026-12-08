@@ -161,6 +161,7 @@ class SchedulerQueue {
         ...(task.dispatchTrigger === 'quota-reset' && Number.isFinite(Date.parse(task.notBefore || '')) ? { notBefore: new Date(task.notBefore).toISOString() } : {}),
         ...(task.dispatchTrigger === 'quota-reset' && task.fromLimit === true ? { fromLimit: true } : {}),
         ...(task.dispatchTrigger === 'quota-reset' && task.manual === true ? { manual: true } : {}),
+        ...(task.pauseBefore === true ? { pauseBefore: true } : {}),
         ...(recurrence ? { recurrence } : {}),
         status: 'pending',
         retryCount: 0,

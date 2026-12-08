@@ -1541,8 +1541,8 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .ring-loader circle { stroke: color-mix(in srgb, var(--agent) 72%, #8e8e93); stroke-dasharray: 28 72; transform-box: fill-box; transform-origin: center; }
 .ring-loader circle + circle { stroke: color-mix(in srgb, var(--agent) 45%, #8e8e93); }
 .is-loading .ring-loader { opacity: 1; }
-.is-loading .ring-loader circle { animation: ring-load-turn 1.4s linear 4; }
-.is-loading .ring-loader circle + circle { animation-direction: reverse; animation-duration: 2.1s; animation-iteration-count: 3; }
+.is-loading .ring-loader circle { animation: ring-load-turn 1.4s linear infinite; }
+.is-loading .ring-loader circle + circle { animation-direction: reverse; animation-duration: 2.1s; }
 .is-loading :is(.ring-fill, .ring-split) { opacity: 0; }
 .model-card.is-loading.is-split .ring > svg > .ring-track { display: inline; }
 @keyframes ring-load-turn { to { rotate: 360deg; } }

@@ -7,6 +7,11 @@
     if (tag === 'button') node.type = 'button';
     return node;
   }
+  const TOOL_ICONS = {
+    project: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.25 4.75A1.5 1.5 0 0 1 3.75 3.25h2.55l1.35 1.5h4.6a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M8 7v3.5M6.25 8.75h3.5"/></svg>',
+    global: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13.25a5.25 5.25 0 1 1 5.15-6.2"/><path d="M2.85 8H9.25M8 2.75a7.5 7.5 0 0 0-2 5.25 7.5 7.5 0 0 0 2 5.25M8 2.75a7.5 7.5 0 0 1 1.85 4.1"/><path d="M12.25 9.75v4M10.25 11.75h4"/></svg>',
+    ignore: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 4.1A5.7 5.7 0 0 1 8 3.85c3.25 0 5.35 2.7 5.85 4.15-.22.63-.72 1.5-1.45 2.25"/><path d="M9.6 11.9A5.7 5.7 0 0 1 8 12.15c-3.25 0-5.35-2.7-5.85-4.15.3-.87 1.08-2.08 2.25-2.95"/><path d="M6.75 6.75a1.8 1.8 0 0 0 2.5 2.5"/><path d="m2.5 2.5 11 11"/></svg>',
+  };
 
   window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick }) => {
     const scrollHost = input.closest('.composer-input-scroll');
@@ -25,7 +30,7 @@
     menu.setAttribute('aria-label', 'Text corrections');
     document.body.append(menu);
     let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
-    let skip = new Set(), held = false, dismissed = false, visible = false, owner, lastWidth = -1, measureCtx = null;
+    let skip = new Set(), held = false, dismissed = false, visible = false, menuKeyboardActive = false, owner, lastWidth = -1, measureCtx = null;
     const loggedErrors = new Set();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
 
@@ -169,8 +174,15 @@
     }
     function close(refocus = false) {
       selected = null;
+      menuKeyboardActive = false;
       if (menu.matches(':popover-open')) menu.hidePopover();
       if (refocus) input.focus({ preventScroll: true });
+    }
+    function syncMenuWithCaret() {
+      if (!selected || menuKeyboardActive || document.activeElement !== input) return;
+      if (input.selectionStart !== input.selectionEnd || input.selectionStart < selected.start || input.selectionStart > selected.end) {
+        close();
+      }
     }
     function replace(start, end, text) {
       close();
@@ -185,21 +197,33 @@
       if (!canAccept()) return;
       replace(target.start, draft.length, word + ' ');
     }
+    let menuAnchorRect = null;
+    function placeMenu() {
+      if (!menuAnchorRect || !menu.matches(':popover-open')) return;
+      const w = menu.getBoundingClientRect().width || 220;
+      menu.style.left = `${Math.max(8, Math.min(menuAnchorRect.left, innerWidth - w - 8))}px`;
+      menu.style.bottom = `${Math.max(8, innerHeight - menuAnchorRect.top + 6)}px`;
+    }
+    function menuButtons() {
+      return [...menu.querySelectorAll('.typing-correction-suggestion'), ...menu.querySelectorAll('.typing-correction-tool')];
+    }
     function renderMenu(values = [], loading = false) {
       if (!selected || draft !== input.value) return close();
       const issue = selected;
       const word = draft.slice(issue.start, issue.end);
-      const heading = element('div', 'typing-correction-heading', issue.grammar || word);
-      const actions = element('div', 'typing-correction-actions');
-      const action = (label, run) => {
-        const button = element('button', 'typing-correction-action', label);
+      const head = element('div', 'typing-correction-head');
+      const heading = element('div', `typing-correction-heading${issue.grammar ? ' is-grammar' : ''}`, issue.grammar || word);
+      const tools = element('div', 'typing-correction-tools');
+      const addTool = (icon, label, run) => {
+        const button = element('button', 'typing-correction-tool');
+        button.innerHTML = icon;
+        button.setAttribute('aria-label', label);
+        button.dataset.tip = label;
+        button.title = label;
+        button.onmousedown = event => event.preventDefault();
         button.onclick = run;
-        actions.append(button);
+        tools.append(button);
       };
-      for (const value of values.slice(0, 5)) action(value, () => {
-        if (draft === input.value) replace(issue.start, issue.end, value);
-      });
-      if (issue.word && loading) heading.append(element('small', '', 'Checking suggestions…'));
       if (issue.word) {
         const add = shared => {
           if (draft !== input.value) return close(true);
@@ -209,19 +233,43 @@
           paint();
         };
         const scope = project();
-        if (scope?.id) action(`Add to ${scope.name}`, () => add(false));
-        action('Add to all projects', () => add(true));
+        if (scope?.id) addTool(TOOL_ICONS.project, `Add to ${scope.name}`, () => add(false));
+        addTool(TOOL_ICONS.global, 'Add to all projects', () => add(true));
       }
-      action('Ignore once', () => { skip.add(issueKey(issue, draft)); close(true); paint(); });
-      menu.replaceChildren(heading, actions);
-      menu.querySelector('button')?.focus({ preventScroll: true });
+      addTool(TOOL_ICONS.ignore, 'Ignore once', () => { skip.add(issueKey(issue, draft)); close(true); paint(); });
+      head.append(heading, tools);
+
+      const list = values.slice(0, 5);
+      const parts = [head];
+      if (list.length) {
+        const divider = element('div', 'typing-correction-divider');
+        const suggestions = element('div', 'typing-correction-suggestions');
+        list.forEach((value, idx) => {
+          const button = element('button', `typing-correction-action typing-correction-suggestion${idx === 0 ? ' is-primary' : ''}`, value);
+          button.onmousedown = event => event.preventDefault();
+          button.onclick = () => { if (draft === input.value) replace(issue.start, issue.end, value); };
+          suggestions.append(button);
+        });
+        parts.push(divider, suggestions);
+      } else if (issue.word) {
+        const divider = element('div', 'typing-correction-divider');
+        const status = element('div', 'typing-correction-status', loading ? 'Checking suggestions…' : 'No suggestions');
+        parts.push(divider, status);
+      }
+
+      const hadMenuFocus = menu.contains(document.activeElement);
+      menu.replaceChildren(...parts);
+      placeMenu();
+      // Only focus inside the popup when explicitly entered via keyboard (e.g. Ctrl+.) or already focused inside it.
+      // Clicking a squiggled word keeps keyboard focus and arrow-key cursor navigation in the textarea.
+      if (menuKeyboardActive || hadMenuFocus) menuButtons()[0]?.focus({ preventScroll: true });
     }
-    function open(issue, rect) {
+    function open(issue, rect, { focusMenu = false } = {}) {
       if (!issue || draft !== input.value) return;
       selected = issue;
+      menuAnchorRect = rect;
+      menuKeyboardActive = Boolean(focusMenu);
       suggestionsId = ++id;
-      menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 252))}px`;
-      menu.style.bottom = `${Math.max(8, innerHeight - rect.top + 6)}px`;
       if (!menu.matches(':popover-open')) menu.showPopover();
       renderMenu(issue.suggestions, Boolean(issue.word));
       if (issue.word) post({ type: 'typingCheck', id: suggestionsId, chatId: chat(), text: draft, cursor: input.selectionStart, suggest: issue.word });
@@ -266,13 +314,13 @@
     input.addEventListener('focus', () => { held = false; paint(); });
     input.addEventListener('blur', () => { held = true; paint(); });
     if (!scrollHost) input.addEventListener('scroll', syncScroll);
-    input.addEventListener('select', () => { if (options.length || visible) paint(); scheduleEnsureCaretVisible(); });
-    input.addEventListener('keyup', () => { if (options.length || visible) paint(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('select', () => { if (options.length || visible) paint(); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('keyup', () => { if (options.length || visible) paint(); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
     input.addEventListener('contextmenu', event => {
       const mark = markAt(event);
       if (mark) {
         event.preventDefault();
-        open(mark.issue, mark.getBoundingClientRect());
+        open(mark.issue, mark.getBoundingClientRect(), { focusMenu: false });
       }
     });
     let lastHoveredMention = null;
@@ -291,9 +339,9 @@
       });
     }
     input.addEventListener('click', event => {
-      if (input.selectionStart !== input.selectionEnd) return;
+      if (input.selectionStart !== input.selectionEnd) { if (selected) close(); return; }
       const mark = markAt(event);
-      if (mark) open(mark.issue, mark.getBoundingClientRect());
+      if (mark) open(mark.issue, mark.getBoundingClientRect(), { focusMenu: false });
       else {
         if (selected) close();
         if (onMentionClick && (event.ctrlKey || event.metaKey || event.altKey)) {
@@ -308,23 +356,55 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         accept(options[0]);
+      } else if (event.key === 'Escape' && selected) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
       } else if (event.key === 'Escape' && options.length) {
         dismissed = true;
         paint();
       } else if (event.key === '.' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (selected && menu.matches(':popover-open')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          menuKeyboardActive = true;
+          menuButtons()[0]?.focus({ preventScroll: true });
+          return;
+        }
         const marks = [...ink.querySelectorAll('span')].filter(mark => mark.issue);
-        const mark = marks.find(node => node.issue.end >= input.selectionStart) || marks[0];
+        const caret = input.selectionStart;
+        const mark = marks.find(node => caret >= node.issue.start && caret <= node.issue.end)
+          || marks.find(node => node.issue.end >= caret)
+          || marks[0];
         if (!mark) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        open(mark.issue, mark.getBoundingClientRect());
+        open(mark.issue, mark.getBoundingClientRect(), { focusMenu: true });
       }
     });
     menu.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        return;
+      }
+      const buttons = menuButtons();
+      if (!buttons.length) return;
+      const idx = buttons.indexOf(document.activeElement);
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        buttons[(idx + 1 + buttons.length) % buttons.length].focus({ preventScroll: true });
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        buttons[(idx - 1 + buttons.length) % buttons.length].focus({ preventScroll: true });
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        buttons[0].focus({ preventScroll: true });
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        buttons[buttons.length - 1].focus({ preventScroll: true });
+      }
     });
     document.addEventListener('pointerdown', event => {
       if (selected && event.target !== input && !menu.contains(event.target)) close();
