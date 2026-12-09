@@ -432,7 +432,7 @@ function resolveShell(command, platform = process.platform) {
   if (platform === 'win32') {
     return {
       shell: process.env.COMSPEC || 'cmd.exe',
-      args: ['/d', '/s', '/c', command],
+      args: ['/d', '/s', '/c', `"${command}"`],
     };
   }
   const shell = fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
@@ -578,6 +578,7 @@ function runPostTurnCommand(command, {
         cwd,
         env,
         windowsHide: true,
+        ...(platform === 'win32' ? { windowsVerbatimArguments: true } : {}),
         stdio: ['ignore', 'pipe', 'pipe'],
         ...(detached ? { detached: true } : {}),
       });

@@ -278,7 +278,7 @@ test('runPostTurnCommand kills timed-out commands and marks timedOut=true', asyn
   const dir = makeTempDir(t);
   const res = await runPostTurnCommand(
     'node -e "console.log(\'starting\'); setTimeout(() => {}, 10000)"',
-    { cwd: dir, timeoutMs: 120 },
+    { cwd: dir, timeoutMs: 400 },
   );
   assert.equal(res.ok, false);
   assert.equal(res.timedOut, true);
@@ -322,7 +322,8 @@ test('runPostTurnCommand uses cmd.exe on win32 and handles injected spawnImpl er
   assert.equal(winRes.ok, true);
   assert.equal(winRes.output, 'win-ok');
   assert.match(captured.shell, /cmd\.exe/i);
-  assert.deepEqual(captured.args, ['/d', '/s', '/c', 'npm test']);
+  assert.deepEqual(captured.args, ['/d', '/s', '/c', '"npm test"']);
+  assert.equal(captured.opts.windowsVerbatimArguments, true);
 
   const errSpawn = () => {
     const child = new EventEmitter();
