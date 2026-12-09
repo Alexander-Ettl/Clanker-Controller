@@ -124,7 +124,7 @@ async function releaseStatus(agent, fetchImpl) {
 
 /** @returns {Promise<Record<string, { version: string | null, latest: string | null, outdated: boolean }>>} */
 async function checkVersions() {
-  const entries = await Promise.all(providers.ids().map(async (agent) => {
+  const entries = await Promise.all(providers.ids().filter((agent) => !providers.get(agent)?.isAcp).map(async (agent) => {
     const [version, release] = await Promise.all([installedVersion(agent), releaseStatus(agent)]);
     return [agent, { version, ...release, outdated: Boolean(version && release.latest && isNewer(release.latest, version)) }];
   }));
@@ -147,7 +147,8 @@ async function updateCli(agent, onLine) {
  */
 async function fetchModels(enabled = providers.ids()) {
   const entries = await Promise.all(providers.all().map(async (provider) => {
-    const file = enabled.includes(provider.id) ? locate(provider.id).path : null;
+    if (!enabled.includes(provider.id)) return [provider.id, null];
+    const file = provider.isAcp ? (locate(provider.id).path || provider.cli) : locate(provider.id).path;
     if (!file) return [provider.id, null];
     try {
       const found = await provider.discoverModels({ file, runCli: (binary, args, timeout, onLine, input) => runCli(binary, args, timeout, onLine, input, provider.id) });
@@ -242,7 +243,36 @@ class CliHub {
 
   connectionsChanged() {
     setEnabledAgents(this.accounts?.enabledAgents() || providers.ids());
-    this.broadcast({ type: 'modelCatalog', catalog: [...MODEL_CATALOG], available: this.available() });
+    this.broadcast({ type: 'modelCatalog', catalog: [...MODEL_CATALOG], available: this.available(), providers: providers.displayList(), accentCss: providers.accentCss() });
+    this.push();
+  }
+
+  /** Merge live custom ACP agent models into the catalog + picker immediately on config changes. */
+  syncAcpModels(acpModels = []) {
+    const prevAcpIds = new Set(this.fetched.filter((entry) => entry.isAcp).map((entry) => entry.id));
+    const nonAcp = this.fetched.filter((entry) => !entry.isAcp);
+    const normalizedAcp = normalizeModels(acpModels);
+    const nextAcpIds = new Set(normalizedAcp.map((entry) => entry.id));
+
+    this.fetched = normalizeModels([...nonAcp, ...normalizedAcp]);
+    setEnabledAgents(this.accounts?.enabledAgents() || providers.ids());
+    setModelCatalog(this.fetched);
+
+    // Keep user-configured custom ACP agents directly selectable in the model picker:
+    // drop removed ACP entries, update renamed/edited entries, and auto-favorite newly added ones.
+    const existingFavs = this.store.get();
+    const keptFavs = existingFavs.filter((entry) => {
+      if (entry.isAcp || String(entry.id || '').startsWith('acp:')) return nextAcpIds.has(entry.id);
+      return true;
+    }).map((entry) => normalizedAcp.find((m) => m.id === entry.id) || entry);
+    const keptIds = new Set(keptFavs.map((entry) => entry.id));
+    const addedFavs = normalizedAcp.filter((entry) => !keptIds.has(entry.id) && !prevAcpIds.has(entry.id));
+    const nextFavs = normalizeModels([...keptFavs, ...addedFavs]);
+
+    this.store.set(nextFavs);
+    this.cacheStore?.set(this.fetched);
+    setFavoriteModels(nextFavs);
+    this.broadcast({ type: 'modelCatalog', catalog: [...MODEL_CATALOG], available: this.available(), providers: providers.displayList(), accentCss: providers.accentCss() });
     this.push();
   }
 

@@ -15,6 +15,9 @@ const { execFile } = require('node:child_process');
 
 const GEMINI_API_SERVICE = 'services/AEFD-7695-64FA';
 const BILLING_BUDGETS_API = 'https://billingbudgets.googleapis.com/v1';
+const GEMINI_GENERATE_API = 'https://generativelanguage.googleapis.com/v1beta/models';
+const PROBE_MODELS = ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+const GOOGLE_KEY_CAP_RE = /monthly spending cap|project spend cap|spending cap|spend cap|budget|RESOURCE_EXHAUSTED|quota|rate[- ]limit|billing|API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i;
 const AI_STUDIO_SPEND_URL = 'https://aistudio.google.com/spend';
 const GCP_BUDGETS_URL = 'https://console.cloud.google.com/billing/budgets';
 const DEFAULT_CREDIT_USD = 10;
@@ -300,6 +303,57 @@ async function syncGoogleSpendCap({ billingAccount, projectId, capUsd, displayNa
   };
 }
 
+/**
+ * Lightweight 1-token preflight against Google AI Studio (`generativelanguage.googleapis.com`) to verify
+ * whether an API key's Google-side project spend cap, billing, or quota is already exhausted BEFORE handing
+ * over from Antigravity CLI. Fails open on transient network/5xx errors so healthy keys are never blocked.
+ * @param {string} apiKey
+ * @param {{ fetchImpl?: typeof fetch, models?: string[], timeoutMs?: number }} [opts]
+ * @returns {Promise<{ ok: boolean, exhausted?: boolean, capSource?: 'google', status?: number, reason?: string, skipped?: boolean }>}
+ */
+async function probeGeminiApiKeyHealth(apiKey, { fetchImpl, models = PROBE_MODELS, timeoutMs = 4500 } = {}) {
+  const key = String(apiKey || '').trim();
+  if (!key) return { ok: false, exhausted: true, capSource: 'google', reason: 'Gemini API key is missing.' };
+  // Never hit Google's live endpoint from automated Node unit tests unless a mock fetchImpl is explicitly passed.
+  if (!fetchImpl && process.env.NODE_TEST_CONTEXT) return { ok: true, skipped: true };
+  const doFetch = fetchImpl || ((...a) => fetch(...a));
+  const payload = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: '.' }] }],
+    generationConfig: { maxOutputTokens: 1 },
+  });
+  for (const model of models) {
+    try {
+      const res = await doFetch(`${GEMINI_GENERATE_API}/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: payload,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) return { ok: true, status: res.status };
+      let detail = '';
+      let apiStatus = '';
+      try {
+        const body = /** @type {{ error?: { message?: string, status?: string } }} */ (await res.json());
+        detail = String(body?.error?.message || '').replace(/\s+/g, ' ').trim();
+        apiStatus = String(body?.error?.status || '').trim();
+      } catch { /* ignore non-JSON body */ }
+      // Model retired/not found: try the next probe model before failing open.
+      if (res.status === 404) continue;
+      if (res.status === 429 || res.status === 403 || (res.status === 400 && GOOGLE_KEY_CAP_RE.test(`${apiStatus} ${detail}`))) {
+        const reason = detail || (res.status === 429
+          ? 'Google AI Studio spend cap or quota reached (HTTP 429 RESOURCE_EXHAUSTED).'
+          : `Gemini API key rejected by Google AI Studio (HTTP ${res.status}${apiStatus ? ` ${apiStatus}` : ''}).`);
+        return { ok: false, exhausted: true, capSource: 'google', status: res.status, reason: reason.slice(0, 320) };
+      }
+      // Transient 5xx or unexpected error: fail open so a working key isn't falsely cooled down.
+      return { ok: true, skipped: true, status: res.status };
+    } catch {
+      return { ok: true, skipped: true };
+    }
+  }
+  return { ok: true, skipped: true };
+}
+
 module.exports = {
   GEMINI_API_SERVICE,
   BILLING_BUDGETS_API,
@@ -317,4 +371,5 @@ module.exports = {
   gcloudAccessToken,
   readGoogleSpendCapStatus,
   syncGoogleSpendCap,
+  probeGeminiApiKeyHealth,
 };

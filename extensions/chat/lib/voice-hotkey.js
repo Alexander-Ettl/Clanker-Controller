@@ -18,6 +18,10 @@ function createHotkeyHandlers({ mode, isRecording, begin, finish, cancel, now = 
   let downAt = 0;
   let starting = Promise.resolve();
   return {
+    adoptDown(at) {
+      if (mode() !== 'hold') return;
+      downAt = Number.isFinite(at) ? at : now();
+    },
     onDown() {
       if (mode() === 'hold') {
         if (isRecording()) return;

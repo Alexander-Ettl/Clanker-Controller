@@ -127,9 +127,13 @@ try {
     const ghost = page.locator('.typing-ghost');
     await ghost.waitFor();
     assert.equal(await ghost.innerText(), 'folder layout');
-    assert.deepEqual(await ghost.evaluate(node => {
-      const style = getComputedStyle(node);
-      return { italic: style.fontStyle === 'italic', distinctColor: style.color !== getComputedStyle(document.querySelector('#promptInput')).color };
+    assert.deepEqual(await page.evaluate(() => {
+      const node = document.querySelector('.typing-ghost');
+      const style = node ? getComputedStyle(node) : null;
+      return {
+        italic: style?.fontStyle === 'italic',
+        distinctColor: Boolean(style && style.color !== getComputedStyle(document.querySelector('#promptInput')).color),
+      };
     }), { italic: true, distinctColor: true });
     assert.equal(await input.inputValue(), phrase);
     const box = await page.locator('.composer').boundingBox();
@@ -155,9 +159,20 @@ try {
       assert.equal(await page.locator('.toast').count(), 0, 'repeated grammar unavailability should remain silent');
 
       await page.evaluate(() => window.CLANKER_OPEN_SETTINGS('typing'));
+      const toggle = page.locator('[data-role="typingSuggestions"]');
+      assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+      assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingPreference' && msg.key === 'suggestions' && msg.value === true)));
       const style = page.locator('[data-role="typingPrediction"]');
       await style.selectOption('ghost');
       assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingPreference' && msg.key === 'prediction' && msg.value === 'ghost')));
+      // Toggling master switch off keeps configured style/model/fallback intact
+      await send({ type: 'typingPrefs', prefs: { spelling: false, suggestions: false, prediction: 'both', model: 'qwen3-0.6b', fallback: 'groq', grammar: false, grammarLanguage: 'auto' } });
+      assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+      assert.equal(await style.inputValue(), 'both');
+      assert.equal(await page.locator('[data-role="typingModel"]').inputValue(), 'qwen3-0.6b');
+      assert.equal(await page.locator('[data-role="typingFallback"]').inputValue(), 'groq');
     }
     assert.deepEqual(problems.filter(problem => problem.kind === 'page-error'), []);
     await page.close();

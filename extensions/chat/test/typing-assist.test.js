@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mask, predictionTarget } = require('../media/prose-mask');
-const { preferences, predictions, spellTargets, suggestFromVocabulary, TypingAssist } = require('../lib/typing-assist');
+const { preferences, suggestionsEnabled, predictions, spellTargets, suggestFromVocabulary, TypingAssist } = require('../lib/typing-assist');
 
 test('spelling offsets survive Markdown, paths, commands, mentions, identifiers and mixed German prose', () => {
   const draft = '😄 Schreipfehler in `foobar` @main.js /explain https://ex.test/x C:\\repo\\src.js camelCase snake_case gepusht Clankerr typo';
@@ -23,6 +23,19 @@ test('project vocabulary completes words and recent prompts supply the next word
   assert.equal(predictionTarget('/compact ', 9), null);
   assert.equal(preferences({ fallback: 'unknown', model: 'unknown' }).fallback, 'off');
   assert.equal(preferences({}).prediction, 'off');
+  assert.equal(preferences({}).suggestions, false);
+  assert.equal(suggestionsEnabled(preferences({})), false);
+  // Legacy config with prediction set but no suggestions key stays enabled
+  const legacy = preferences({ prediction: 'ghost' });
+  assert.equal(legacy.suggestions, true);
+  assert.equal(suggestionsEnabled(legacy), true);
+  // Master switch off disables suggestions while preserving style, local model, and cloud fallback
+  const paused = preferences({ suggestions: false, prediction: 'ghost', model: 'qwen3-0.6b', fallback: 'groq' });
+  assert.equal(paused.suggestions, false);
+  assert.equal(paused.prediction, 'ghost');
+  assert.equal(paused.model, 'qwen3-0.6b');
+  assert.equal(paused.fallback, 'groq');
+  assert.equal(suggestionsEnabled(paused), false);
 });
 
 test('both local models require a word boundary and drop numbers and echoed phrases', async t => {

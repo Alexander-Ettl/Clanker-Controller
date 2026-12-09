@@ -559,6 +559,20 @@ function shutdownSharedCore() {
   shutdownSharedDaemons();
 }
 
+function acpSpecFingerprint(spec) {
+  if (!spec) return null;
+  if (typeof spec === 'function') return spec;
+  if (typeof spec !== 'object') return String(spec);
+  return JSON.stringify({
+    command: spec.command || null,
+    args: Array.isArray(spec.args) ? spec.args : [],
+    env: spec.env && typeof spec.env === 'object' ? spec.env : null,
+    model: spec.model || null,
+    mode: spec.mode || null,
+    clientCapabilities: spec.clientCapabilities || null,
+  });
+}
+
 class RustStreamEngine extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -620,7 +634,7 @@ class RustStreamEngine extends EventEmitter {
     this.coreBinaryPath = coreBinaryPath;
     this.requireRustCore = Boolean(requireRustCore);
     this.isolatedSidecar = Boolean(isolatedSidecar);
-    this.acpAgents = acpAgents && typeof acpAgents === 'object' ? { ...acpAgents } : null;
+    this._acpAgents = acpAgents && typeof acpAgents === 'object' ? { ...acpAgents } : null;
 
     this._daemonConfig = resolveDaemonConfig(options);
     this._daemonFallbackToStdio = false;
@@ -641,7 +655,9 @@ class RustStreamEngine extends EventEmitter {
     this._client = null;
     this._nodeEngine = null;
     this._acpClients = new Map(); // agent -> AcpClient
+    this._acpSpecs = new Map(); // agent -> fingerprint
     this._activeAcpClient = null;
+    this._acpPermissionMode = null;
     this._activeBackend = null; // 'rust' | 'acp' | 'node' | null
     this._activeTurn = false;
     this._turnDispatched = false;
@@ -896,26 +912,59 @@ class RustStreamEngine extends EventEmitter {
     node.start(pending.opts);
   }
 
+  get acpAgents() {
+    return this._acpAgents;
+  }
+
+  set acpAgents(value) {
+    const next = value && typeof value === 'object' ? { ...value } : null;
+    this._acpAgents = next;
+    if (!this._acpClients) return;
+    for (const [agent, client] of [...this._acpClients.entries()]) {
+      const prevFp = this._acpSpecs.get(agent);
+      const nextFp = acpSpecFingerprint(next?.[agent]);
+      if (!nextFp || prevFp !== nextFp) {
+        this._acpClients.delete(agent);
+        this._acpSpecs.delete(agent);
+        if (this._activeAcpClient === client) this._activeAcpClient = null;
+        try { client.dispose(); } catch { /* ignore */ }
+      }
+    }
+  }
+
   _getAcpClient(agent) {
     let client = this._acpClients.get(agent);
     if (client && !client._closed) {
       client.cwd = this.cwd;
       return client;
     }
-    const spec = this.acpAgents?.[agent];
+    const spec = this._acpAgents?.[agent];
     if (!spec) return null;
     const cfg = typeof spec === 'function' ? spec({ agent, cwd: this.cwd, chatId: this.chatId }) : spec;
-    client = cfg instanceof AcpClient
-      ? cfg
-      : new AcpClient({
-          agent,
-          cwd: this.cwd,
-          spawnImpl: this.spawn,
-          ...cfg,
-        });
+    if (cfg instanceof AcpClient) {
+      client = cfg;
+    } else {
+      const mergedEnv = {
+        ...process.env,
+        ...(this.chatEnv || {}),
+        ...(cfg?.env && typeof cfg.env === 'object' ? cfg.env : {}),
+      };
+      client = new AcpClient({
+        agent,
+        cwd: this.cwd,
+        spawnImpl: this.spawn,
+        ...cfg,
+        env: mergedEnv,
+      });
+    }
     client.on('event', (event) => {
       if (this._disposed) return;
       if (event?.type === 'approval_required' && event.actionId) {
+        const effPerm = this._acpPermissionMode || this.effectivePermissionMode(agent);
+        if (effPerm === 'fullAccess' || effPerm === 'bypassPermissions') {
+          client.respondToApproval(event.actionId, true, { always: false });
+          return;
+        }
         this._pendingApprovals.add(event.actionId);
       } else if (event?.type === 'approval_cancelled' && event.actionId) {
         this._pendingApprovals.delete(event.actionId);
@@ -923,6 +972,7 @@ class RustStreamEngine extends EventEmitter {
         this._activeTurn = false;
         this._turnDispatched = false;
         this._pendingApprovals.clear();
+        this._acpPermissionMode = null;
         if (this._activeAcpClient === client) this._activeAcpClient = null;
       }
       this.emit('event', event);
@@ -931,11 +981,23 @@ class RustStreamEngine extends EventEmitter {
       if (!this._disposed) this.emit('diagnostic', diag);
     });
     this._acpClients.set(agent, client);
+    this._acpSpecs.set(agent, acpSpecFingerprint(spec));
     return client;
   }
 
   _startAcp(opts) {
-    const { agent, prompt = '', attachments = [], resume = null, attempt = 0, live = false } = opts;
+    const {
+      agent,
+      prompt = '',
+      attachments = [],
+      resume = null,
+      attempt = 0,
+      live = false,
+      model = null,
+      mode = null,
+      planMode = false,
+      permissionMode = null,
+    } = opts;
     if (this._activeBackend === 'rust' && this._activeTurn) this._cancelRust();
     if (this._activeBackend === 'node') this._nodeEngine?.cancel();
     if (this._activeAcpClient) this._activeAcpClient.cancel();
@@ -945,12 +1007,22 @@ class RustStreamEngine extends EventEmitter {
       this.turnBases = quickRepoSnapshots(this.cwd);
     }
 
+    const spec = this._acpAgents?.[agent];
+    const specObj = spec && typeof spec === 'object' ? spec : null;
+    const effPerm = this.effectivePermissionMode(agent, permissionMode);
+    const effModel = (model && model !== agent ? model : null)
+      || specObj?.model
+      || (this.models?.[agent] && this.models[agent] !== agent ? this.models[agent] : null)
+      || null;
+    const effMode = mode || specObj?.mode || null;
+
     const client = this._getAcpClient(agent);
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
     this._activeBackend = 'acp';
     this._transport = 'acp';
     this._activeAcpClient = client;
+    this._acpPermissionMode = effPerm;
     this._activeTurn = true;
     this._turnDispatched = true;
     this._activeAgent = agent;
@@ -959,10 +1031,27 @@ class RustStreamEngine extends EventEmitter {
       resume,
       attachments,
       cwd: this.cwd,
+      ...(effModel ? { model: effModel } : {}),
+      ...(effMode ? { mode: effMode } : {}),
+      planMode: Boolean(planMode),
     }).catch(() => {
       // Errors already emitted as `error` + `turn_complete` by `AcpClient.prompt()`.
     });
     return null;
+  }
+
+  async setAcpMode(modeId, agent = this._activeAgent) {
+    const client = this._activeAcpClient || (agent ? this._acpClients.get(agent) : null);
+    if (!client || client._closed) return false;
+    await client.setSessionMode(modeId);
+    return true;
+  }
+
+  async setAcpModel(modelId, agent = this._activeAgent) {
+    const client = this._activeAcpClient || (agent ? this._acpClients.get(agent) : null);
+    if (!client || client._closed) return false;
+    await client.setSessionModel(modelId);
+    return true;
   }
 
   _shouldRouteToNode(opts) {
@@ -1340,7 +1429,12 @@ class RustStreamEngine extends EventEmitter {
       acp.dispose();
     }
     this._acpClients.clear();
+    this._acpSpecs.clear();
+    if (this._activeAcpClient) {
+      try { this._activeAcpClient.dispose(); } catch { /* ignore */ }
+    }
     this._activeAcpClient = null;
+    this._acpPermissionMode = null;
     if (this._client) {
       const client = this._client;
       this._client = null;

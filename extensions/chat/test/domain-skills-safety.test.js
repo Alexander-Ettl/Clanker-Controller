@@ -694,10 +694,24 @@ const {
 const { discoverCliExtensions, addMcpServer } = require('../lib/cli-extensions.js');
 const { normalizeEvent } = require('../lib/stream-engine.js');
 
-test('presetIcons loads all 96 safe monochrome SVGs and sanitizes untrusted SVG', () => {
+test('presetIcons loads all 97 safe monochrome SVGs and sanitizes untrusted SVG', () => {
   const presets = presetIcons();
-  assert.equal(PRESET_LIST.length, 96);
+  assert.equal(PRESET_LIST.length, 97);
   assert.equal(Object.keys(presets).length, PRESET_LIST.length);
+  const normalizedBodies = new Set(Object.values(presets).map((svg) => svg.replace(/\s+/g, ' ').trim()));
+  assert.equal(normalizedBodies.size, PRESET_LIST.length, 'every picker preset must have distinct SVG geometry');
+  for (const [id, svg] of Object.entries(presets)) {
+    assert.ok(sanitizeSkillSvg(svg).includes('<svg'), `preset ${id} survives SVG sanitizer`);
+  }
+  // Ensure picker presets do not reuse the sidebar rail button path data (WorkTree, Settings, Find, Agents).
+  const extSrc = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+  const railSlice = extSrc.slice(extSrc.indexOf('const CHAT_BUTTONS'), extSrc.indexOf('function railMarkup') + 3500);
+  const railPaths = new Set([...railSlice.matchAll(/\bd="([^"]{12,})"/g)].map((m) => m[1].replace(/\s+/g, ' ').trim()));
+  for (const [id, svg] of Object.entries(presets)) {
+    for (const m of svg.matchAll(/\bd="([^"]{12,})"/g)) {
+      assert.equal(railPaths.has(m[1].replace(/\s+/g, ' ').trim()), false, `preset ${id} duplicates a sidebar rail SVG path`);
+    }
+  }
   assert.match(presets.frontend, /^<svg viewBox=/);
   assert.match(presets.council, /<circle.*<circle.*<circle/, 'council icon depicts multiple people/agents');
   assert.equal(sanitizeSkillSvg('<svg viewBox="0 0 16 16"><script>alert(1)</script><path d="M2 2h12" onclick="evil()"/></svg>'),

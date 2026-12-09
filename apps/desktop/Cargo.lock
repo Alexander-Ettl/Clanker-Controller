@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-client"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "clanker-protocol",
  "serde",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-desktop"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "clanker-client",
  "clanker-protocol",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-protocol"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "serde",
  "serde_json",

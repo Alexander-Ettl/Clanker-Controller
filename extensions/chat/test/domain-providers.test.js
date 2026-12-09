@@ -2584,6 +2584,47 @@ test('UsageHistoryAggregator.computeFromStoreAsync loads asynchronously, skips b
   assert.equal(aborted, null);
 });
 
+test('summarizeRecords aggregates 30+ projects with ranks, share, most/least extremes, median, and idle projects', () => {
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  const projects = Array.from({ length: 36 }, (_, i) => ({
+    id: `proj-${i + 1}`,
+    name: `Project ${String(i + 1).padStart(2, '0')}`,
+    root: `/work/project-${i + 1}`,
+  }));
+  const records = [];
+  // 34 active projects with steep real-world power-law distribution, plus 2 idle registered projects
+  for (let i = 0; i < 34; i++) {
+    const tokens = Math.round(1_200_000 / Math.pow(i + 1, 1.35));
+    const chat = {
+      id: `chat-${i + 1}`,
+      projectId: projects[i].id,
+      messages: [{
+        role: 'assistant',
+        agent: i % 3 === 0 ? 'claude' : i % 3 === 1 ? 'codex' : 'gemini',
+        model: 'claude-sonnet-5-5',
+        at: '2026-12-07T10:00:00Z',
+        usage: { fresh: Math.round(tokens * 0.1), cachedInput: Math.round(tokens * 0.85), cacheWrite: 0, output: Math.round(tokens * 0.05) },
+      }],
+    };
+    records.push(...extractChatRecords(chat, {}, now));
+  }
+  const summary = summarizeRecords(records, { range: '30d', now, projects });
+  assert.equal(summary.byProject.length, 34);
+  assert.equal(summary.idleProjects.length, 2);
+  assert.equal(summary.projectStats.activeCount, 34);
+  assert.equal(summary.projectStats.registeredCount, 36);
+  assert.equal(summary.projectStats.idleCount, 2);
+  assert.equal(summary.projectStats.most.id, 'proj-1');
+  assert.equal(summary.projectStats.most.label, 'Project 01');
+  assert.equal(summary.projectStats.least.id, 'proj-34');
+  assert.equal(summary.projectStats.least.label, 'Project 34');
+  assert.equal(summary.byProject[0].rank, 1);
+  assert.equal(summary.byProject[33].rank, 34);
+  assert.ok(summary.projectStats.top3Share > 0.5 && summary.projectStats.top3Share < 0.9);
+  assert.ok(summary.projectStats.medianTokens > summary.projectStats.least.total);
+  assert.ok(summary.projectStats.medianTokens < summary.projectStats.most.total);
+});
+
 })();
 
 // === Consolidated from agy-wrapper.test.js ===

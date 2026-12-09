@@ -95,6 +95,10 @@ pub struct StartTurnCommand {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_command_args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acp_command_args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,

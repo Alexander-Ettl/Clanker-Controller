@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, and Grok in VS Code and Antigravity IDE — with parallel worktrees, Routines, CAD/GitHub Stage, and inline interactive UI blocks.",
-    "version": "0.5.5",
+    "version": "0.5.6",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -63,6 +63,7 @@
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
+            { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
             { "command": "aiChatPanel.jumpToWaitingAgent", "title": "Clanker: Jump to Waiting Agent" },
             { "command": "aiChatPanel.openGithubStage", "title": "Clanker: Open GitHub Stage (PRs, Issues & Releases)" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
@@ -503,6 +504,13 @@
                     "default": "",
                     "markdownDescription": "What `/verify` (Auto-Verify) tells the agent to run after it changes files, for example `npm test`. Empty: the agent finds the project's own test or verify command."
                 },
+                "aiChatPanel.autoCompactThresholdPercent": {
+                    "type": "integer",
+                    "default": 90,
+                    "minimum": 50,
+                    "maximum": 95,
+                    "markdownDescription": "Percentage of the context window at which Clanker automatically compacts a conversation (50–95%, default 90%). Lower this to compact earlier and keep long sessions focused."
+                },
                 "aiChatPanel.shareEndpoint": {
                     "type": "string",
                     "default": "https://clanker-share-worker.ettl-alexander.workers.dev",
@@ -714,10 +722,11 @@
                 },
                 "aiChatPanel.typingAssist": {
                     "type": "object",
-                    "default": { "spelling": false, "prediction": "off", "model": "off", "fallback": "off", "grammar": false, "grammarLanguage": "auto" },
+                    "default": { "spelling": false, "suggestions": false, "prediction": "off", "model": "off", "fallback": "off", "grammar": false, "grammarLanguage": "auto" },
                     "description": "Composer spelling, local typing suggestions, and optional LanguageTool grammar.",
                     "properties": {
                         "spelling": { "type": "boolean" },
+                        "suggestions": { "type": "boolean" },
                         "prediction": { "type": "string", "enum": ["off", "pills", "ghost", "both"] },
                         "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b"] },
                         "fallback": { "type": "string", "enum": ["off", "groq", "cloudflare-chat"] },
@@ -759,7 +768,7 @@
                 "aiChatPanel.acpAgents": {
                     "type": "object",
                     "default": {},
-                    "markdownDescription": "Optional ACP v1 coding agent presets keyed by agent id (`{ \"<id>\": { \"command\": \"...\", \"args\": [\"...\"], \"env\": {}, \"model\": \"...\", \"mode\": \"...\" } }`). Routed through Clanker Controller's built-in ACP v1 bridge."
+                    "markdownDescription": "Optional ACP v1 coding agent presets keyed by agent id (`{ \"<id>\": { \"label\": \"...\", \"command\": \"...\", \"args\": [\"...\"], \"env\": {}, \"model\": \"...\", \"mode\": \"...\", \"color\": \"#14b8a6\" } }`). Custom IDs appear automatically in the Model Picker and route through Clanker Controller's ACP v1 bridge."
                 },
                 "aiChatPanel.taskbarIndicator": {
                     "type": "boolean",

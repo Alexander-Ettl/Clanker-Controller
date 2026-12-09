@@ -51,6 +51,7 @@ const { DictateSocket } = require('./lib/dictate-socket.js');
 const { GroqAccount } = require('./lib/groq-account.js');
 const getTypingAssistMod = () => require('./lib/typing-assist');
 const typingPreferences = (...args) => getTypingAssistMod().preferences(...args);
+const typingSuggestionsEnabled = (...args) => getTypingAssistMod().suggestionsEnabled(...args);
 const typingPredictions = (...args) => getTypingAssistMod().predictions(...args);
 const spellTargets = (...args) => getTypingAssistMod().spellTargets(...args);
 const suggestFromVocabulary = (...args) => getTypingAssistMod().suggestFromVocabulary(...args);
@@ -316,25 +317,30 @@ const {
   stopLocalDaemon,
   shutdownSharedCore,
 } = require('./lib/rust-engine.js');
+const { detectInstalledCadPrograms, listCadProgramDefaults } = require('./lib/cad-programs.js');
+let cachedDetectedCadPrograms = null;
+const detectedCadPrograms = () => {
+  if (!cachedDetectedCadPrograms) {
+    try { cachedDetectedCadPrograms = detectInstalledCadPrograms(); } catch { cachedDetectedCadPrograms = []; }
+  }
+  return cachedDetectedCadPrograms;
+};
+const {
+  ACP_STARTER_PRESETS,
+  sanitizeAcpAgents,
+  sanitizeAcpAgentEntry,
+  syncAcpProviders,
+  listAcpAgentsForUi,
+  normalizeAcpAgentId,
+  parseArgsString,
+} = require('./lib/acp-presets.js');
+const { probeAcpAgent } = require('./lib/acp-bridge.js');
+const { formatAcpPlanAsTodo } = require('./lib/acp-tools.js');
 function readAcpAgentsSetting() {
   let raw;
   try { raw = vscode.workspace.getConfiguration('aiChatPanel').get('acpAgents', {}); } catch { return null; }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const out = {};
-  let count = 0;
-  for (const [id, spec] of Object.entries(raw)) {
-    if (!id || typeof id !== 'string' || !spec || typeof spec !== 'object' || Array.isArray(spec)) continue;
-    if (typeof spec.command !== 'string' || !spec.command.trim()) continue;
-    out[id] = {
-      command: spec.command.trim(),
-      ...(Array.isArray(spec.args) ? { args: spec.args.map((a) => String(a)) } : {}),
-      ...(spec.env && typeof spec.env === 'object' && !Array.isArray(spec.env) ? { env: { ...spec.env } } : {}),
-      ...(typeof spec.model === 'string' && spec.model.trim() ? { model: spec.model.trim() } : {}),
-      ...(typeof spec.mode === 'string' && spec.mode.trim() ? { mode: spec.mode.trim() } : {}),
-    };
-    count++;
-  }
-  return count > 0 ? out : null;
+  const out = sanitizeAcpAgents(raw);
+  return Object.keys(out).length > 0 ? out : null;
 }
 function isDaemonModeEnabled() {
   const cfg = () => vscode.workspace.getConfiguration('aiChatPanel');
@@ -492,6 +498,7 @@ const { RoutineRunner } = require('./lib/routine-runner.js');
 const { CtlSocketServer } = require('./lib/ctl-socket.js');
 const clankerCtl = require('./lib/clanker-ctl.js');
 const { createRemoteGateway, detectBindTargets } = require('./lib/remote-gateway.js');
+const compactionPolicy = require('./lib/compaction-policy.js');
 
 const PLAN_MODE_PREFIX = 'PLAN MODE (read-only): Inspect the codebase and propose a concise, step-by-step implementation plan with target files and checks. Do NOT edit files or run mutating commands until the user approves the plan.';
 const repoTrustFile = (dir) => {
@@ -2873,7 +2880,65 @@ class ChatRun {
           : ['connected', 'ready'].includes(geminiAuth) ? true
             : 'unknown';
       const prevMode = this.chat.geminiBillingRoute?.mode || null;
-      plan.begin.run.billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null, quotas: plan.quotas || null, subSignedIn, prevMode };
+      const billing = { source: billingSource, skipApiKey: Boolean(message.skipApiKey), keyId: message.apiKeyId || null, quotas: plan.quotas || null, subSignedIn, prevMode };
+      // Preflight-check the chosen Gemini API key before handing a turn to it so an AI Studio spend cap
+      // is caught up-front instead of launching a doomed 4s turn on a dead key.
+      if (plan.agent === 'gemini' && !billing.skipApiKey) {
+        const apiMod = require('./lib/gemini-api-keys.js');
+        const apiPool = this.deps.geminiApiKeys || apiMod.getCurrent();
+        const effModel = plan.begin.run.model || this.deps.getModels?.()?.gemini || defaultModel('gemini')?.model;
+        if (apiPool && apiMod.covers(effModel) && typeof apiPool.checkKeyHealth === 'function') {
+          let checked = 0;
+          const rejected = [];
+          while (checked < (apiPool.keys?.length || 0)) {
+            const candidatePlan = apiPool.plan(effModel, billing);
+            if (!candidatePlan?.use || !candidatePlan.id) break;
+            const health = await apiPool.checkKeyHealth(candidatePlan.id);
+            checked++;
+            if (health.ok) break;
+            rejected.push({ id: candidatePlan.id, label: candidatePlan.label, hint: candidatePlan.hint, reason: health.reason });
+            if (billing.keyId === candidatePlan.id) billing.keyId = null;
+          }
+          if (rejected.length) {
+            const nextPlan = apiPool.plan(effModel, billing);
+            const firstRej = rejected[0];
+            const rejTag = firstRej.hint ? `…${firstRej.hint}` : (firstRej.label || 'API key');
+            if (!nextPlan?.use) {
+              this.post({ type: 'notice', text: `Gemini API key (${rejTag}) reached its Google AI Studio cap/quota (${firstRej.reason}).` });
+              // If the subscription itself is also at 0% (or signed out), surface a clear AI Studio cap hold instead of silently looping.
+              const subQ = quotaFor(plan.quotas, plan.begin.reply?.modelId || this.chat.modelId, 'gemini');
+              const subVals = [subQ?.remaining, subQ?.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
+              const subExhausted = subSignedIn === false || (subVals.length > 0 && Math.min(...subVals) <= 0);
+              if (subExhausted) {
+                const snap = apiPool.snapshot();
+                const hold = {
+                  reason: 'start',
+                  capSource: 'google',
+                  text: firstRej.reason,
+                  keyId: firstRej.id,
+                  label: firstRej.label || rejTag,
+                  turnUsd: 0,
+                  spentUsd: apiPool.spent(firstRej.id),
+                  capUsd: apiPool.capUsd,
+                  period: apiPool.period,
+                  resetsAt: snap?.resetsAt || null,
+                  nextKey: null,
+                  modelId: this.chat.modelId || null,
+                  prompt: text,
+                  attachments: plan.begin.user?.attachments || [],
+                  files: plan.begin.user?.attachments || [],
+                };
+                if (this.queue.length || this.hasPendingScheduled()) this.pauseQueue(true);
+                this.chat.capHold = hold;
+                this.save();
+                this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
+                return false;
+              }
+            }
+          }
+        }
+      }
+      plan.begin.run.billing = billing;
       if (this.chat.capHold) {
         delete this.chat.capHold;
         this.post({ type: 'apiCapHold', chatId: this.chat.id, cleared: true });
@@ -2929,8 +2994,8 @@ class ChatRun {
     return result;
   }
 
-  /** Compacts the saved conversation when the harness cannot do it automatically. */
-  compact(agent, used) {
+  /** Compacts the saved conversation when the harness cannot do it automatically or when requested early (CONTEXT-03). */
+  compact(agent, used, { auto = true, focus = '' } = {}) {
     try { this.requireProject(); } catch (error) {
       this.post({ type: 'notice', text: error.message });
       return;
@@ -2945,20 +3010,21 @@ class ChatRun {
     // transcript once so the first rich checkpoint can recover what remains.
     const from = lastCheckpoint?.retainedTokens ? checkpointStart(this.chat.messages) : 0;
     const history = buildCompactionHandoff(this.chat.messages.slice(from), agent);
-    const fromTranscript = [history, COMPACT_DIRECTIVE].filter(Boolean).join('\n\n');
+    const directive = compactionPolicy.buildCompactDirective(COMPACT_DIRECTIVE, focus);
+    const fromTranscript = [history, directive].filter(Boolean).join('\n\n');
     const overflowing = this.chat.context?.agent === agent && this.chat.context.tokens >= contextLimitOf(agent, this.chat.context);
     const resume = overflowing ? null : session?.id || null;
-    const text = 'Auto-compact: context nearly full';
+    const text = auto ? 'Auto-compact: context nearly full' : (focus ? `Compact: ${String(focus).slice(0, 80)}` : 'Manual compact: creating checkpoint');
     const previousContext = this.chat.context;
     this.streamEngine.interrupt();
     this.chat.context = { agent, tokens: 0, ...(previousContext?.agent === agent && previousContext.limit ? { limit: previousContext.limit, model: previousContext.model } : {}) };
-    this.post({ type: 'compacting', text, auto: true });
+    this.post({ type: 'compacting', text, auto });
     this.begin({
       agent,
-      user: { role: 'user', text, compact: true, auto: true, at: new Date().toISOString(), agent },
+      user: { role: 'user', text, compact: true, auto, at: new Date().toISOString(), agent },
       reply: { role: 'assistant', text: '', agent, modelLabel: used?.label, compact: true, compactContext: history, compactPreviousContext: previousContext },
       routing: { agentId: agent, modelLabel: used?.label, roleName: null, compact: true },
-      run: { agent, prompt: resume ? COMPACT_DIRECTIVE : fromTranscript, resume, freshPrompt: resume ? fromTranscript : null, model: used?.model, effort: used?.effort, compact: true, autoCompact: true },
+      run: { agent, prompt: resume ? directive : fromTranscript, resume, freshPrompt: resume ? fromTranscript : null, model: used?.model, effort: used?.effort, compact: true, autoCompact: auto },
     });
   }
 
@@ -3129,9 +3195,11 @@ class ChatRun {
         const switchVersion = this.startVersion;
         const canAutoContinue = () => !this.disposed && this.startVersion === switchVersion && !this.turn && !this.starting;
         if (event.nextKey?.id) {
+          this.pendingCapDecision = true;
           const nextTag = event.nextKey.hint ? `…${event.nextKey.hint}` : (event.nextKey.label || 'next key');
-          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) ${capPhrase} — continuing on API key (${nextTag}).` });
+          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) ${capPhrase}${capSource === 'google' && event.text ? ` (${event.text})` : ''} — continuing on API key (${nextTag}).` });
           setImmediate(() => {
+            this.pendingCapDecision = false;
             if (!canAutoContinue()) return;
             void this.startTurn({ text: 'continue', modelId: nextModelId, apiKeyId: event.nextKey.id })
               .catch((error) => log.error('queue', 'Could not continue on next Gemini API key:', error));
@@ -3139,14 +3207,16 @@ class ChatRun {
           return;
         }
         const pauseForCapHold = () => {
+          this.pendingCapDecision = false;
           if (!canAutoContinue()) return;
           this.pauseQueue(true);
           this.chat.capHold = hold;
           this.save();
           this.post({ type: 'apiCapHold', chatId: this.chat.id, ...hold });
         };
+        this.pendingCapDecision = true;
         void readQuotas().then((quotas) => {
-          if (!canAutoContinue()) return;
+          if (!canAutoContinue()) { this.pendingCapDecision = false; return; }
           const cliAcc = this.deps.cliAccounts;
           const geminiAuth = cliAcc?.auth?.gemini;
           const subSignedIn = !cliAcc ? true
@@ -3155,6 +3225,7 @@ class ChatRun {
           const subVals = [sub?.remaining, sub?.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
           const subConfirmedReady = subSignedIn && subVals.length > 0 && Math.min(...subVals) > 0;
           if (subConfirmedReady) {
+            this.pendingCapDecision = false;
             this.post({ type: 'notice', text: `Gemini API key (${keyTag}) ${capPhrase} — continuing on Antigravity subscription.` });
             void this.startTurn({ text: 'continue', modelId: nextModelId, skipApiKey: true })
               .catch((error) => log.error('queue', 'Could not continue on Antigravity subscription:', error));
@@ -3182,6 +3253,32 @@ class ChatRun {
     if (event.type === 'provider_notice' && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
       if (!recordProviderNotice(this.chat, event, this.activeAssistantMessage)) return;
       this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 50 });
+    }
+    if (event.type === 'plan' && Array.isArray(event.entries) && event.entries.length > 0) {
+      const todo = formatAcpPlanAsTodo(event.entries);
+      if (todo) {
+        const isUpdate = Boolean(this._acpPlanToolId);
+        if (!this._acpPlanToolId) this._acpPlanToolId = `acp-plan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const allDone = todo.counts.total > 0 && todo.counts.done === todo.counts.total;
+        this.handleStreamEvent({
+          type: 'tool_start',
+          update: isUpdate,
+          toolId: this._acpPlanToolId,
+          name: 'update_steps',
+          command: todo.label,
+          output: todo.text,
+          done: allDone,
+          agent: event.agent || this.turnAgent,
+        });
+      }
+      return;
+    }
+    if (event.type === 'mode_change' && event.modeId) {
+      this.post({ type: 'acpMode', chatId: this.chat.id, modeId: event.modeId, availableModes: event.availableModes, agent: event.agent });
+      return;
+    }
+    if (event.type === 'available_commands') {
+      return;
     }
     // `offset`: how much reply text came before this tool, so a reload shows them in order.
     if (event.type === 'tool_start') {
@@ -3242,6 +3339,7 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
+      this._acpPlanToolId = null;
       this.activeToolName = null;
       if (this.cadLiveTracker?.hasSession) {
         this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, settled: true, interrupted: Boolean(event.interrupted) });
@@ -3286,7 +3384,16 @@ class ChatRun {
       } else if (reply.compact) {
         contextEstimate = previousContext || { agent: reply.agent, tokens: 0, estimated: true };
         this.chat.context = contextEstimate;
-      } else if (!event.interrupted && !providers.autoCompacts(reply.agent) && this.chat.context?.agent === reply.agent && this.chat.context.tokens >= contextLimitOf(reply.agent, this.chat.context) * AUTO_COMPACT_RATIO) {
+      } else if (
+        this.chat.context?.agent === reply.agent
+        && compactionPolicy.shouldAutoCompact({
+          tokens: this.chat.context.tokens,
+          limit: contextLimitOf(reply.agent, this.chat.context),
+          thresholdPercent: vscode.workspace.getConfiguration('aiChatPanel').get('autoCompactThresholdPercent', 90),
+          nativeAutoCompacts: providers.autoCompacts(reply.agent),
+          interrupted: Boolean(event.interrupted),
+        })
+      ) {
         autoCompact = AVAILABLE_MODELS.find((entry) => entry.agent === reply.agent && entry.label === reply.modelLabel) || defaultModel(reply.agent);
       }
     }
@@ -3454,36 +3561,12 @@ class ChatRun {
       if (apiKeyExhausted) void apiPool.markExhausted?.(paidKey.keyId, { reason: limitNotice });
       const canSpillToApi = Boolean(!event.interrupted && reply && !reply.compact && limitNotice && reply.agent === 'gemini'
         && apiPool?.autoSwitch && apiPool.hasAvailableBudget(limitModel?.model || limitModel?.id, { source: spillSource }));
-      const spillKey = canSpillToApi ? apiPool.pick({ excludeId: paidKey?.keyId || null }) : null;
-      if (spillKey) {
-        spilledToApi = true;
-        if (!paidKey) void this.recordLimit(reply.agent, limitModel, limitNotice);
-        const unrun = this.unrunPrompt(reply);
-        const nextPrompt = unrun?.text || 'continue';
-        const tag = spillKey.hint ? `…${spillKey.hint}` : (spillKey.label || 'API key');
-        const oldKey = paidKey ? apiPool?.keys?.find((k) => k.id === paidKey.keyId) : null;
-        const oldTag = oldKey?.hint ? `…${oldKey.hint}` : (oldKey?.label || 'API key');
-        const spillVersion = this.startVersion;
-        const nextAttachments = safeAttachmentPaths(this.deps, unrun?.attachments);
-        this.post({
-          type: 'notice',
-          text: paidKey
-            ? `Gemini API key (${oldTag}) hit its Google rate/spend limit — continuing on Gemini API key (${tag}).`
-            : `Antigravity subscription quota reached — continuing on Gemini API key (${tag}).`,
-        });
-        setImmediate(() => {
-          if (this.disposed || this.startVersion !== spillVersion || this.turn || this.starting) return;
-          void this.startTurn({
-            text: nextPrompt,
-            modelId: limitModel?.id || this.chat.modelId,
-            attachments: nextAttachments,
-            apiKeyId: spillKey.id,
-            ...(replyUser?.scheduled ? { scheduled: true } : {}),
-            ...(replyUser?.queued ? { queued: true } : {}),
-          }).catch((error) => log.error('queue', 'Could not continue on Gemini API key:', error));
-        });
-      } else if (!event.interrupted && reply && !reply.compact && limitNotice && this.autoTurn(reply)) void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id });
-      else if (!event.interrupted && reply && !reply.compact && limitNotice) {
+      const spillCandidate = canSpillToApi ? apiPool.pick({ excludeId: paidKey?.keyId || null }) : null;
+      const fallbackAfterLimit = () => {
+        if (this.autoTurn(reply)) {
+          void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id });
+          return;
+        }
         void this.recordLimit(reply.agent, limitModel, limitNotice);
         if (!autoContinue && (this.queue.length || this.hasPendingScheduled())) this.pauseQueue(true);
         void this.scheduleQueuedUntilReset(reply.agent, limitNotice, {
@@ -3491,6 +3574,63 @@ class ChatRun {
           modelId: AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel)?.id,
           unrun: autoContinue ? this.unrunPrompt(reply) : null,
         });
+      };
+      if (spillCandidate) {
+        spilledToApi = true;
+        if (!paidKey) void this.recordLimit(reply.agent, limitModel, limitNotice);
+        const unrun = this.unrunPrompt(reply);
+        const nextPrompt = unrun?.text || 'continue';
+        const oldKey = paidKey ? apiPool?.keys?.find((k) => k.id === paidKey.keyId) : null;
+        const oldTag = oldKey?.hint ? `…${oldKey.hint}` : (oldKey?.label || 'API key');
+        const spillVersion = this.startVersion;
+        const nextAttachments = safeAttachmentPaths(this.deps, unrun?.attachments);
+        this.pendingCapDecision = true;
+        void (async () => {
+          try {
+            const picked = typeof apiPool.pickHealthy === 'function'
+              ? await apiPool.pickHealthy({ excludeId: paidKey?.keyId || null })
+              : { key: spillCandidate, rejected: [] };
+            if (this.disposed || this.startVersion !== spillVersion || this.turn || this.starting) return;
+            const spillKey = picked?.key || null;
+            if (spillKey) {
+              const tag = spillKey.hint ? `…${spillKey.hint}` : (spillKey.label || 'API key');
+              this.post({
+                type: 'notice',
+                text: paidKey
+                  ? `Gemini API key (${oldTag}) hit its Google rate/spend limit — continuing on Gemini API key (${tag}).`
+                  : `Antigravity subscription quota reached — continuing on Gemini API key (${tag}).`,
+              });
+              await this.startTurn({
+                text: nextPrompt,
+                modelId: limitModel?.id || this.chat.modelId,
+                attachments: nextAttachments,
+                apiKeyId: spillKey.id,
+                ...(replyUser?.scheduled ? { scheduled: true } : {}),
+                ...(replyUser?.queued ? { queued: true } : {}),
+              });
+              return;
+            }
+            // Every candidate API key failed Google AI Studio preflight (e.g. AI Studio monthly spend cap reached):
+            // report it clearly and fall back to normal limit handling instead of switching onto a dead key.
+            const rejected = picked?.rejected || [];
+            if (rejected.length) {
+              const first = rejected[0];
+              const rejTag = first.hint ? `…${first.hint}` : (first.label || 'API key');
+              this.post({
+                type: 'notice',
+                text: `Cannot spill to Gemini API key (${rejTag}) — Google AI Studio cap/quota already reached: ${first.reason}`,
+              });
+            }
+            fallbackAfterLimit();
+          } catch (error) {
+            log.error('queue', 'Could not continue on Gemini API key:', error);
+            fallbackAfterLimit();
+          } finally {
+            this.pendingCapDecision = false;
+          }
+        })();
+      } else if (!event.interrupted && reply && !reply.compact && limitNotice) {
+        fallbackAfterLimit();
       }
       undoCount = this.recordUndo(this.activeAssistantMessage);
       const finishedPlanMode = Boolean(this.turnPlanMode && !event.interrupted && this.activeAssistantMessage?.text?.trim());
@@ -3588,7 +3728,7 @@ class ChatRun {
       this.queueChanged();
     }
     // The next queued message follows a finished turn; a Stop pauses the queue until the next one arrives.
-    if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi) setImmediate(() => this.drain());
+    if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi && !this.pendingCapDecision) setImmediate(() => this.drain());
     this.syncAwake();
     if (this.routineObservers?.size) {
       for (const observer of [...this.routineObservers]) {
@@ -3898,7 +4038,7 @@ class ChatWindowHost {
         .join(' ').match(/\b(?:[a-z]+[A-Z]\w*|[A-Za-z]+_\w*)\b/g) || [])].slice(0, 60) : [];
     const messages = (run.chat.messages || []).filter(item => item?.role === 'user' || item?.role === 'assistant').slice(-36);
     const history = messages.filter(item => item.role === 'user' && typeof item.text === 'string').map(item => item.text.slice(-1600));
-    const target = prefs.prediction === 'off' ? null : predictionTarget(text, cursor);
+    const target = typingSuggestionsEnabled(prefs) ? predictionTarget(text, cursor) : null;
     if (target) {
       const local = typingPredictions(text, target, [...terms, ...identifiers], history);
       post({ target, completions: local });
@@ -4177,8 +4317,14 @@ class ChatWindowHost {
         const save = async () => {
           const prefs = typingPrefs();
           if (!Object.hasOwn(prefs, message.key)) return;
+          const next = { ...prefs, [message.key]: message.value };
+          if (message.key === 'suggestions' && message.value === true && next.prediction === 'off') {
+            next.prediction = 'ghost';
+          } else if (message.key === 'prediction' && message.value === 'off') {
+            next.suggestions = false;
+          }
           const config = vscode.workspace.getConfiguration('aiChatPanel');
-          await config.update('typingAssist', typingPreferences({ ...prefs, [message.key]: message.value }), vscode.ConfigurationTarget.Global);
+          await config.update('typingAssist', typingPreferences(next), vscode.ConfigurationTarget.Global);
         };
         typingPreferenceWrite = typingPreferenceWrite.catch(() => {}).then(save);
         await typingPreferenceWrite;
@@ -4684,6 +4830,11 @@ class ChatWindowHost {
       case 'windowActive': this.deps.chatWindowManager.setActive(this); break;
       case 'micToggle': await this.handleMicToggle(); break;
       case 'micCancel': await this.handleMicCancel(); break;
+      case 'voiceHotkeyEdge': {
+        const phase = message.phase === 'up' ? 'up' : 'down';
+        this.deps.onWebviewHotkeyEdge?.(phase);
+        break;
+      }
       case 'polishPrompt': await this.polishPrompt(message); break;
       case 'voiceDraftEdited': {
         const paths = voicePaths();
@@ -4830,6 +4981,7 @@ class ChatWindowHost {
         break;
       }
       case 'requestPostTurnConfig': this.postPostTurnConfig(); break;
+      case 'compactContext': this.triggerManualCompact(typeof message.focus === 'string' ? message.focus : ''); break;
       case 'setPostTurnConfig': {
         const store = this.deps.postTurnStore;
         if (!store) break;
@@ -5303,6 +5455,23 @@ class ChatWindowHost {
       config,
       pillLabel: postTurnChecks.postTurnPillLabel(config),
     });
+  }
+  triggerManualCompact(focus = '') {
+    if (this.run?.turn || this.run?.starting) {
+      this.panel.webview.postMessage({ type: 'notice', text: 'Wait for the current turn to finish before compacting context.' });
+      return;
+    }
+    const hasHistory = (this.chat?.messages || []).some((m) => (m.role === 'user' || m.role === 'assistant') && !m.compact);
+    if (!hasHistory) {
+      this.panel.webview.postMessage({ type: 'notice', text: 'Nothing to compact in this chat yet.' });
+      return;
+    }
+    const selected = modelOption(this.activeModelId) || modelOption(this.chat.modelId) || defaultModel(this.chat.context?.agent || this.lastRoutedAgent || 'claude');
+    if (!selected) {
+      this.panel.webview.postMessage({ type: 'notice', text: 'Select a model before compacting context.' });
+      return;
+    }
+    this.run.compact(selected.agent, selected, { auto: false, focus });
   }
   focusProjectTerminal() {
     try {
@@ -8313,6 +8482,7 @@ class ChatWindowHost {
     const uiEffectsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'ui-effects.js'));
     const liquidGlassUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'liquid-glass.js'));
     const copyTargetsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'copy-targets.js'));
+    const acpToolsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'acp-tools.js'));
     const toolTargetsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'tool-targets.js'));
     const toolFormatUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'tool-format.js'));
     const chatTimeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat-time.js'));
@@ -8414,13 +8584,14 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   </div>
 
   <script nonce="${nonce}" src="${errorReportUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
-  <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())};</script>
   <script defer nonce="${nonce}" src="${uiEffectsUri}"></script>
   <script defer nonce="${nonce}" src="${liquidGlassUri}"></script>
   <script defer nonce="${nonce}" src="${copyTargetsUri}"></script>
+  <script defer nonce="${nonce}" src="${acpToolsUri}"></script>
   <script defer nonce="${nonce}" src="${toolTargetsUri}"></script>
   <script defer nonce="${nonce}" src="${toolFormatUri}"></script>
   <script defer nonce="${nonce}" src="${iconsUri}"></script>
@@ -10444,6 +10615,20 @@ class LauncherViewProvider {
       host.panel.webview.postMessage({ type: 'dictionaryChanged' });
     }
   }
+  postAcpAgents(extra = {}) {
+    this.view?.webview.postMessage({
+      type: 'acpAgents',
+      agents: listAcpAgentsForUi(readAcpAgentsSetting()),
+      presets: ACP_STARTER_PRESETS,
+      ...extra,
+    });
+  }
+  broadcastAcpAgents(extra = {}) {
+    this.postAcpAgents(extra);
+    for (const host of this.deps.chatWindowManager?.hosts || []) {
+      if (host.settingsPane && host.settingsPane !== this) host.settingsPane.postAcpAgents(extra);
+    }
+  }
   postRemoteGateway(extra = {}) {
     const gw = this.deps.remoteGateway;
     if (!gw) return;
@@ -10856,6 +11041,7 @@ class LauncherViewProvider {
         const meter = this.deps.getCostMeter?.();
         void this.usageHistory.computeFromStoreAsync({
           chatStore: this.deps.chatStore,
+          projects: this.deps.projects?.list?.() || [],
           livePrices: meter?.live?.prices || {},
           liveAt: meter?.live?.fetchedAt || null,
           range: message.range || '30d',
@@ -10908,6 +11094,91 @@ class LauncherViewProvider {
       case 'setRailLimit': if (Object.hasOwn(RAIL_LIMIT_DEFAULTS, message.key) && Number.isInteger(message.value) && message.value >= 0) void vscode.workspace.getConfiguration('aiChatPanel').update(message.key, railLimit(message.key, message.value), vscode.ConfigurationTarget.Global); break;
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
+      case 'requestAcpAgents': this.postAcpAgents(); break;
+      case 'saveAcpAgent': {
+        const clean = sanitizeAcpAgentEntry(message.id, {
+          label: message.label,
+          command: message.command,
+          args: message.args,
+          model: message.model,
+          mode: message.mode,
+          color: message.color,
+          env: message.env,
+        });
+        if (!clean) {
+          this.postAcpAgents({ error: 'Enter a valid agent ID (lowercase letters, digits, hyphens) and command.' });
+          break;
+        }
+        const current = sanitizeAcpAgents(readAcpAgentsSetting());
+        const prevId = normalizeAcpAgentId(message.previousId);
+        if (prevId && prevId !== clean.id && Object.hasOwn(current, prevId)) {
+          delete current[prevId];
+        }
+        if (!clean.spec.env && current[clean.id]?.env) clean.spec.env = current[clean.id].env;
+        current[clean.id] = clean.spec;
+        void Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update('acpAgents', current, vscode.ConfigurationTarget.Global))
+          .then(() => {
+            this.deps.syncAcpAgents?.();
+            this.broadcastAcpAgents({ savedId: clean.id });
+          })
+          .catch((error) => this.postAcpAgents({ error: error?.message || String(error) }));
+        break;
+      }
+      case 'testAcpAgent': {
+        const id = normalizeAcpAgentId(message.id) || String(message.id || '').trim().toLowerCase() || 'acp';
+        const configured = sanitizeAcpAgents(readAcpAgentsSetting())[id];
+        const command = typeof message.command === 'string' && message.command.trim()
+          ? message.command.trim()
+          : (configured?.command || '');
+        const args = message.args !== undefined
+          ? parseArgsString(message.args)
+          : (configured?.args || []);
+        const env = (message.env && typeof message.env === 'object' && !Array.isArray(message.env))
+          ? message.env
+          : configured?.env;
+        if (!command) {
+          this.view?.webview.postMessage({
+            type: 'acpProbeResult',
+            id,
+            ok: false,
+            commandFound: false,
+            error: 'Enter a CLI command to test.',
+          });
+          break;
+        }
+        const cwd = this.deps.workspaceDir || process.cwd();
+        void probeAcpAgent({ id, command, args, env, cwd, timeoutMs: 9000 })
+          .then((result) => {
+            this.view?.webview.postMessage({ type: 'acpProbeResult', id, ...result });
+          })
+          .catch((error) => {
+            this.view?.webview.postMessage({
+              type: 'acpProbeResult',
+              id,
+              ok: false,
+              commandFound: false,
+              error: error?.message || String(error),
+            });
+          });
+        break;
+      }
+      case 'deleteAcpAgent': {
+        const id = normalizeAcpAgentId(message.id);
+        if (!id) break;
+        const current = sanitizeAcpAgents(readAcpAgentsSetting());
+        if (Object.hasOwn(current, id)) {
+          delete current[id];
+          void Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update('acpAgents', current, vscode.ConfigurationTarget.Global))
+            .then(() => {
+              this.deps.syncAcpAgents?.();
+              this.broadcastAcpAgents({ deletedId: id });
+            })
+            .catch((error) => this.postAcpAgents({ error: error?.message || String(error) }));
+        } else {
+          this.postAcpAgents();
+        }
+        break;
+      }
       case 'setCadUpAxis': if (CAD_UP_AXES.includes(message.axis)) void vscode.workspace.getConfiguration('aiChatPanel').update('cadUpAxis', message.axis, vscode.ConfigurationTarget.Global); break;
       case 'setCadAutoOrient': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('cadAutoOrient', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCadProgramOrientation': {
@@ -11028,6 +11299,14 @@ class LauncherViewProvider {
       // Settings > General > Project icons. The registry file is the storage; the watcher in activate() also covers an AI editing it.
       case 'requestProjectIcons': this.postProjectIcons(); break;
       case 'requestPostTurnSettings': this.postPostTurnSettings(message.projectId || null); break;
+      case 'setAutoCompactThreshold': {
+        const pct = compactionPolicy.normalizeCompactThresholdPercent(message.percent);
+        void vscode.workspace.getConfiguration('aiChatPanel').update('autoCompactThresholdPercent', pct, vscode.ConfigurationTarget.Global)
+          .then(() => {
+            for (const host of this.deps.chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
+          });
+        break;
+      }
       case 'savePostTurnConfig': {
         const store = this.deps.chatWindowManager.deps.postTurnStore;
         if (!store) break;
@@ -11172,6 +11451,7 @@ class LauncherViewProvider {
       resetNotifications: vscode.workspace.getConfiguration('aiChatPanel').get('resetNotifications', true),
       workContextIcons: vscode.workspace.getConfiguration('aiChatPanel').get('workContextIcons', false),
       chatFolders: chatFoldersEnabled(),
+      autoCompactThresholdPercent: compactionPolicy.normalizeCompactThresholdPercent(vscode.workspace.getConfiguration('aiChatPanel').get('autoCompactThresholdPercent', 90)),
       openFailedToolCards: openFailedToolCards(),
       suggestActiveFile: suggestActiveFileEnabled(),
       systemPrompt: systemPromptConfig(),
@@ -12343,10 +12623,11 @@ function activate(context) {
     cancel: () => chatWindowManager.getOrCreateActive().handleMicCancel(),
   });
   let linuxPortal = null;
+  chatWindowManager.deps.onWebviewHotkeyEdge = (phase) => hotkeyDispatcher.dispatch('webview', phase, { supportsHold: true });
   const dictateSocket = new DictateSocket({
     commands: {
       toggle: () => hotkeyDispatcher.dispatch('socket', 'down', { supportsHold: false }),
-      portalDown: () => hotkeyDispatcher.dispatch('portal', 'down', { supportsHold: linuxPortal?.state?.release === 'seen' }),
+      portalDown: () => hotkeyDispatcher.dispatch('portal', 'down', { supportsHold: linuxPortal?.state?.release !== 'unsupported' }),
       portalUp: () => hotkeyDispatcher.dispatch('portal', 'up', { supportsHold: true }),
     },
     onError: (reason) => console.warn(`Clanker Controller: the dictation socket failed (${reason}).`),
@@ -12446,6 +12727,7 @@ function activate(context) {
       await vscode.commands.executeCommand('aiChatPanel.launcher.focus').catch(() => {});
     }),
   );
+  let syncAcpAgentsState = null;
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration('aiChatPanel.workContextIcons')) chatWindowManager?.refreshWorkContexts();
     if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders')) workspaceSync.syncToWorkspace();
@@ -12474,6 +12756,7 @@ function activate(context) {
         void host.settingsPane?.pushFleet();
       }
     }
+    if (event.affectsConfiguration('aiChatPanel.acpAgents')) syncAcpAgentsState?.();
     if (event.affectsConfiguration('aiChatPanel.cadUpAxis')) {
       const axis = cadUpAxis();
       for (const host of chatWindowManager?.hosts || []) {
@@ -12945,6 +13228,7 @@ function activate(context) {
     cadUpAxis: cadUpAxis(),
     cadAutoOrient: cadAutoOrient(),
     cadProgramOrientations: cadProgramOrientations(),
+    cadDetectedPrograms: detectedCadPrograms(),
     chatNames: chatNameSource(),
     localTextModel: getLocalModel(),
     groqTextModel: getGroqModel(),
@@ -12954,6 +13238,7 @@ function activate(context) {
   // The `clanker-agent` command (skill clanker-load-agent) lets any agent hand a task to another vendor's model. It reads the picker's
   // models and starts through a launcher at ~/.clanker/clanker-agent.js, both written here whenever the model list changes.
   const publishAgentModels = () => { try { clankerAgent.publish({ models: AVAILABLE_MODELS.filter(entry => cliAccounts.isEnabled(entry.agent) !== false), faults: Object.fromEntries(clankerAgent.AGENTS.map(agent => [agent, cliAccounts.fault(agent)])) }); } catch { /* the helper is optional */ } };
+  const initialAcpSync = syncAcpProviders(readAcpAgentsSetting(), providers);
   const cliHub = new CliHub({
     accounts: cliAccounts,
     autoUpdateEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', false),
@@ -12994,6 +13279,30 @@ function activate(context) {
       if (message.type === 'modelCatalog') { sessionManager.refreshCommands?.(agentList()); publishAgentModels(); }
     },
   });
+  syncAcpAgentsState = () => {
+    const rawAcp = readAcpAgentsSetting();
+    const { models } = syncAcpProviders(rawAcp, providers);
+    for (const run of chatWindowManager?.runs?.values() || []) {
+      if (run.streamEngine && 'acpAgents' in run.streamEngine) {
+        run.streamEngine.acpAgents = rawAcp ? { ...rawAcp } : null;
+      }
+    }
+    cliHub.syncAcpModels(models);
+    const payload = {
+      type: 'acpAgents',
+      agents: listAcpAgentsForUi(rawAcp),
+      presets: ACP_STARTER_PRESETS,
+      providers: providers.displayList(),
+      accentCss: providers.accentCss(),
+    };
+    void launcher?.view?.webview.postMessage(payload);
+    for (const host of chatWindowManager?.hosts || []) {
+      void host.panel.webview.postMessage(payload);
+    }
+  };
+  if (launcher?.deps) launcher.deps.syncAcpAgents = syncAcpAgentsState;
+  if (chatWindowManager?.launcherDeps) chatWindowManager.launcherDeps.syncAcpAgents = syncAcpAgentsState;
+  if (initialAcpSync.models.length) cliHub.syncAcpModels(initialAcpSync.models);
   publishAgentModels();
   const agentFaultTimer = setInterval(publishAgentModels, 10 * 60 * 1000); // keeps the sign-in state `clanker-agent start` trusts fresh
   agentFaultTimer.unref?.();
@@ -13677,6 +13986,9 @@ function activate(context) {
     vscode.commands.registerCommand('aiChatPanel.listProjects', () => projects.list()),
     vscode.commands.registerCommand('aiChatPanel.newChatWindow', () => {
       chatWindowManager.open(undefined, { detached: true });
+    }),
+    vscode.commands.registerCommand('aiChatPanel.compactContext', () => {
+      chatWindowManager.getOrCreateActive().triggerManualCompact('');
     }),
     // Explorer right-click: the selection lands as @-mentions in the focused chat window.
     vscode.commands.registerCommand('aiChatPanel.addToChat', (uri, uris) => {

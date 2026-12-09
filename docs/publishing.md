@@ -17,7 +17,7 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
 ## Every release
 
 1. Bump `version` in the manifest of each extension you are shipping (and `core/Cargo.toml` + `apps/desktop/Cargo.toml`).
-   Write release notes in `docs/release-notes/v<version>.md` (Highlights, Improvements, Fixes, then the compare link, written for users, not a commit list). The `Release` workflow refuses a tag without that file and uses it as the GitHub release body.
+   Write release notes in `docs/release-notes/v<version>.md` (Highlights, Improvements, Fixes, then the compare link, written for users, not a commit list). When the version includes visual changes, generate a release collage (`docs/release-notes/assets/v<version>-collage.png`) using the `github-ai-disclosure` skill's `scripts/build-collage.mjs` and embed its `https://raw.githubusercontent.com/...` URL (or include `<!-- no-visual-changes -->` for purely non-visual releases). The `Release` workflow refuses a tag without valid release notes and visual proof/opt-out, and uses the file as the GitHub release body.
 2. Check that everything is clean: `npm run check`, `npm run typecheck`, `npm test`.
 3. To package locally, run this command:
 

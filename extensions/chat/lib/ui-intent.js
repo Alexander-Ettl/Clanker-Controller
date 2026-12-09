@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 // Fast (<1ms), zero-external-dependency local UI-Intent classifier and skill router
@@ -109,6 +110,9 @@ const RE_AMBIG_CALC = /\b(?:play\s+around\s+with\b[^.?!]{0,50}\b(?:rate|price|bu
 const RE_AMBIG_PLOT = /\b(?:what\s+does\b[^.?!]{1,40}\b(?:look\s+like|behave)|show\s+(?:me\s+)?how\b[^.?!]{1,40}\bbehaves?|wie\s+sieht\s+die\s+kurve\s+von)\b/i;
 const RE_AMBIG_MAP = /\b(?:how\s+far\s+(?:apart\s+are|is\s+it\s+from)|distance\s+between\b[^.?!]{1,50}\band\b|road\s+trip\s+(?:stops|from)|wie\s+weit\s+ist\s+es\s+(?:von|zwischen))\b/i;
 
+/** @typedef {'chart'|'plot'|'calc'|'metric'|'compare'|'map'} UiBlockType */
+
+/** @param {number} n */
 function round3(n) {
   return Math.round(n * 1000) / 1000;
 }
@@ -116,6 +120,7 @@ function round3(n) {
 /**
  * Strips leading Markdown blockquote lines (`> ...`) so quoted assistant replies
  * do not trigger UI-intent detection on a short user follow-up.
+ * @param {string} text
  */
 function stripLeadingQuote(text) {
   const raw = String(text || '');
@@ -134,6 +139,7 @@ function stripLeadingQuote(text) {
   return rest || raw;
 }
 
+/** @param {string} text */
 function hasLeadingManualSkill(text) {
   const lines = String(text || '').split(/\r?\n/);
   for (const line of lines) {
@@ -144,6 +150,7 @@ function hasLeadingManualSkill(text) {
   return false;
 }
 
+/** @param {string} text */
 function hasSourceFileReference(text) {
   if (RE_REPO_PATH.test(text)) return true;
   RE_FILE_TOKEN.lastIndex = 0;
@@ -155,6 +162,10 @@ function hasSourceFileReference(text) {
   return false;
 }
 
+/**
+ * @param {string} reason
+ * @returns {{ matched: false, confidence: 0, blockType: null, ambiguous: false, reason: string }}
+ */
 function makeNoMatch(reason) {
   return {
     matched: false,
@@ -194,7 +205,9 @@ function detectUiIntent(prompt) {
   if (RE_PURE_DEFINITION.test(own) && !RE_ACTION_OVERRIDE.test(own)) return makeNoMatch('definition_question');
 
   // --- Score all 6 block types (highest specificity wins) ---
+  /** @type {Array<{ blockType: UiBlockType, confidence: number, reason: string }>} */
   const candidates = [];
+  /** @param {UiBlockType} blockType @param {number} confidence @param {string} reason */
   const push = (blockType, confidence, reason) => {
     candidates.push({ blockType, confidence, reason });
   };
@@ -297,6 +310,8 @@ function detectUiIntent(prompt) {
 
 /**
  * Builds a tight, bounded JSON classification prompt for local-decision escalation.
+ * @param {string} prompt
+ * @param {UiBlockType | string | null} [candidateBlockType]
  */
 function buildLocalUiPrompt(prompt, candidateBlockType = null) {
   const clipped = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 400);
@@ -316,6 +331,8 @@ function buildLocalUiPrompt(prompt, candidateBlockType = null) {
 /**
  * Builds the System-One payload compatible with `LocalDecisionManager.decide()`
  * while also carrying the tight bounded `prompt` string for direct JSON classifiers.
+ * @param {string} prompt
+ * @param {UiBlockType | string | null} [candidateBlockType]
  */
 function buildLocalDecisionPayload(prompt, candidateBlockType = null) {
   const clipped = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -346,6 +363,9 @@ function buildLocalDecisionPayload(prompt, candidateBlockType = null) {
 /**
  * Parses either a direct JSON response (`{"useUi": true|false, "blockType": "..."}`)
  * or a System-One `answers.ui_block` response from `local-decision.js`.
+ * @param {any} raw
+ * @param {UiBlockType | string | null} [fallbackBlockType]
+ * @returns {{ name: string, confidence: number, blockType: string | null, source: 'local-decision', reason: string } | null}
  */
 function parseLocalUiDecision(raw, fallbackBlockType = null) {
   if (!raw) return null;
@@ -375,7 +395,7 @@ function parseLocalUiDecision(raw, fallbackBlockType = null) {
     const rawType = typeof obj.blockType === 'string' ? obj.blockType.trim().toLowerCase() : '';
     const blockType = UI_BLOCK_TYPE_SET.has(rawType)
       ? rawType
-      : (UI_BLOCK_TYPE_SET.has(fallbackBlockType) ? fallbackBlockType : null);
+      : (fallbackBlockType && UI_BLOCK_TYPE_SET.has(fallbackBlockType) ? fallbackBlockType : null);
     const conf = typeof obj.confidence === 'number' && Number.isFinite(obj.confidence)
       ? Math.max(0, Math.min(1, obj.confidence))
       : 0.8;
@@ -433,6 +453,10 @@ function parseLocalUiDecision(raw, fallbackBlockType = null) {
   };
 }
 
+/**
+ * @param {Array<any>} skills
+ * @returns {{ name: string, disableModelInvocation?: boolean } | null}
+ */
 function hasUiSkillAvailable(skills) {
   if (!Array.isArray(skills) || !skills.length) return null;
   for (const item of skills) {
@@ -446,6 +470,7 @@ function hasUiSkillAvailable(skills) {
   return null;
 }
 
+/** @param {Set<string> | string[] | null} usedSkills */
 function isSkillAlreadyUsed(usedSkills) {
   if (!usedSkills) return false;
   if (usedSkills instanceof Set) {
@@ -460,6 +485,10 @@ function isSkillAlreadyUsed(usedSkills) {
   return false;
 }
 
+/**
+ * @param {{ disableModelInvocation?: boolean } | null} skill
+ * @param {Record<string, boolean>} autoMatch
+ */
 function isAutoMatchOptedOut(skill, autoMatch) {
   if (autoMatch && typeof autoMatch === 'object') {
     if (autoMatch[UI_SKILL_NAME] === false) return true;
@@ -468,6 +497,13 @@ function isAutoMatchOptedOut(skill, autoMatch) {
   return skill?.disableModelInvocation === true;
 }
 
+/**
+ * @template T
+ * @param {(signal: AbortSignal) => T | Promise<T>} taskFn
+ * @param {number} timeoutMs
+ * @param {AbortSignal | null} externalSignal
+ * @returns {Promise<T>}
+ */
 async function runWithTimeout(taskFn, timeoutMs, externalSignal) {
   const controller = new AbortController();
   const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_LOCAL_TIMEOUT_MS;
@@ -508,7 +544,7 @@ async function runWithTimeout(taskFn, timeoutMs, externalSignal) {
  * @param {Array<object|string>} [opts.skills]
  * @param {Record<string, boolean>} [opts.autoMatch]
  * @param {Set<string>|Array<string>|null} [opts.usedSkills]
- * @param {object|Function|null} [opts.localDecision]
+ * @param {any} [opts.localDecision]
  * @param {boolean} [opts.allowLocalModel]
  * @param {string} [opts.modelId]
  * @param {AbortSignal|null} [opts.signal]

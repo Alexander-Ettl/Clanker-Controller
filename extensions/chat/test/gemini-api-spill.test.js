@@ -237,3 +237,48 @@ test('mid-turn api_cap async readQuotas auto-switch aborts if user starts a new 
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(run.streamEngine.runs.length, 1, 'stale mid-turn auto-switch never clobbers a newer turn');
 });
+
+test('CLI spill-to-API preflight detects AI Studio spend cap before switching and never claims continuing on dead key', async (t) => {
+  quotaImpl = async () => ({ gemini: { remaining: 100 } });
+  const aiStudioErr = 'Your project is temporarily rate-limited to prevent exceeding its monthly spending cap. Please raise your project spend cap or wait before retrying.';
+  const keys = await makePool({ allowAutomation: true, autoSwitch: true });
+  keys.probeKey = async () => ({ ok: false, exhausted: true, capSource: 'google', status: 429, reason: aiStudioErr });
+  setCurrent(keys);
+  const { run } = makeRun(t, { geminiApiKeys: keys });
+  const notices = [];
+  const origPost = run.post.bind(run);
+  run.post = (m) => { if (m?.type === 'notice') notices.push(m.text); return origPost(m); };
+
+  await run.startTurn({ text: 'Fix feedback modal', modelId: NEON });
+  assert.equal(run.streamEngine.runs.length, 1);
+
+  run.streamEngine.emitStep({ type: 'delta', agent: 'gemini', text: 'Usage limit reached. Your quota will reset in 2 hours.' });
+  run.streamEngine.complete(false);
+
+  await waitFor(() => notices.some((n) => /Cannot spill to Gemini API key/i.test(n)));
+  assert.equal(run.streamEngine.runs.length, 1, 'must NOT launch a doomed turn on an AI Studio capped key');
+  assert.equal(notices.some((n) => /continuing on Gemini API key/i.test(n)), false, 'must NOT claim continuing on dead API key');
+  assert.match(notices.find((n) => /Cannot spill to Gemini API key/i.test(n)), /monthly spending cap/i);
+  assert.equal(keys.isCooledDown(keys.snapshot().keys[0].id), true, 'key is marked exhausted with AI Studio reason');
+});
+
+test('CLI spill-to-API preflight skips AI Studio capped primary key and hands over directly to healthy backup key', async (t) => {
+  quotaImpl = async () => ({ gemini: { remaining: 100 } });
+  const KEY_B = 'AIzaSyB' + 'b'.repeat(32);
+  const keys = await makePool({ allowAutomation: true, autoSwitch: true });
+  await keys.add('Backup', KEY_B);
+  keys.probeKey = async (secret) => secret === KEY_B
+    ? { ok: true, status: 200 }
+    : { ok: false, exhausted: true, capSource: 'google', status: 429, reason: 'Monthly spending cap exceeded.' };
+  setCurrent(keys);
+  const [keyA, keyB] = keys.snapshot().keys;
+  const { run } = makeRun(t, { geminiApiKeys: keys });
+
+  await run.startTurn({ text: 'Inspect layout', modelId: NEON });
+  run.streamEngine.emitStep({ type: 'delta', agent: 'gemini', text: 'Usage limit reached. Your quota will reset in 2 hours.' });
+  run.streamEngine.complete(false);
+
+  await waitFor(() => run.streamEngine.runs.length === 2);
+  assert.equal(keys.isCooledDown(keyA.id), true, 'capped primary key cooled down before handover');
+  assert.equal(run.streamEngine.runs[1].billing.keyId, keyB.id, 'healthy backup key takes over immediately');
+});

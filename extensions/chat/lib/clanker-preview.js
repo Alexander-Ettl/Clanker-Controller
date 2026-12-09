@@ -501,12 +501,15 @@ const STANDALONE_HTML = `<!doctype html>
 </body>
 </html>`;
 
-async function withBrowserWatchdog(timeoutMs, fn) {
-  const browser = await launchBrowser();
+async function withBrowserWatchdog(timeoutMs, fn, sharedBrowser = null) {
+  const ownsBrowser = !sharedBrowser;
+  const browser = sharedBrowser || await launchBrowser();
   let timer = null;
+  let onDisconnected = null;
   try {
     const abortPromise = new Promise((_, reject) => {
-      browser.once('disconnected', () => reject(new Error('Headless browser disconnected unexpectedly during render (possible OOM or crash). Try a smaller --size or fewer concurrent jobs.')));
+      onDisconnected = () => reject(new Error('Headless browser disconnected unexpectedly during render (possible OOM or crash). Try a smaller --size or fewer concurrent jobs.'));
+      browser.once('disconnected', onDisconnected);
       timer = setTimeout(() => {
         reject(new Error(`Render timed out after ${Math.round(timeoutMs / 1000)}s.`));
       }, timeoutMs);
@@ -520,7 +523,10 @@ async function withBrowserWatchdog(timeoutMs, fn) {
     return await Promise.race([runWithPage(), abortPromise]);
   } finally {
     if (timer) clearTimeout(timer);
-    try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 3000))]); } catch { /* ignore */ }
+    if (onDisconnected) browser.off?.('disconnected', onDisconnected);
+    if (ownsBrowser) {
+      try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 3000))]); } catch { /* ignore */ }
+    }
   }
 }
 
@@ -531,10 +537,11 @@ async function runSvgAction(cmd, file, opts) {
   const warnings = sizeSpec.warning ? [sizeSpec.warning] : [];
   if (sizeSpec.warning) console.error(`Warning: ${sizeSpec.warning}`);
   const timeoutMs = Number.isFinite(opts.timeout) ? opts.timeout * 1000 : Number(process.env.CLANKER_PREVIEW_TIMEOUT_MS) || DEFAULT_RENDER_TIMEOUT_MS;
-  const release = await acquireRenderLock({ timeoutMs });
+  const release = opts.skipLock ? () => {} : await acquireRenderLock({ timeoutMs });
   try {
     return await withBrowserWatchdog(timeoutMs, async (browser, onCrash) => {
       const page = await browser.newPage({ viewport: { width: Math.min(w, 1280), height: Math.min(h, 800) }, deviceScaleFactor: 1 });
+      try {
       const bg = opts.theme === 'dark' ? '#14171c' : '#f8f9fb';
       const wantPng = cmd === 'render' || cmd === 'sheet' || Boolean(opts.screenshot || opts.sheet);
       await page.setContent(`<!doctype html><html><body style="margin:0;width:100vw;height:100vh;display:grid;place-items:center;background:${bg};overflow:hidden"><div id="wrap" style="width:92vw;height:92vh;display:grid;place-items:center">${svgText}</div></body></html>`, { waitUntil: 'load' });
@@ -598,7 +605,10 @@ async function runSvgAction(cmd, file, opts) {
         outputSize: outPath ? { width: w, height: h, requestedWidth: sizeSpec.requestedW, requestedHeight: sizeSpec.requestedH, clamped: sizeSpec.clamped, cropped: false, scale: 1 } : null,
         warnings,
       };
-    });
+      } finally {
+        await page.close().catch(() => {});
+      }
+    }, opts.browser || null);
   } finally {
     release();
   }
@@ -618,10 +628,11 @@ async function runCadSession(cmd, file, opts) {
   const warnings = sizeSpec.warning ? [sizeSpec.warning] : [];
   if (sizeSpec.warning) console.error(`Warning: ${sizeSpec.warning}`);
   const timeoutMs = Number.isFinite(opts.timeout) ? opts.timeout * 1000 : Number(process.env.CLANKER_PREVIEW_TIMEOUT_MS) || DEFAULT_RENDER_TIMEOUT_MS;
-  const release = await acquireRenderLock({ timeoutMs });
+  const release = opts.skipLock ? () => {} : await acquireRenderLock({ timeoutMs });
   try {
     return await withBrowserWatchdog(timeoutMs, async (browser, onCrash) => {
       const page = await browser.newPage({ viewport: { width: Math.min(w, 1280), height: Math.min(h, 800) }, deviceScaleFactor: 1 });
+      try {
       const crashPromise = onCrash(page);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const origin = 'http://127.0.0.1';
@@ -981,7 +992,10 @@ async function runCadSession(cmd, file, opts) {
         };
       }
       return { report, outPath, views: renderedViews, outputSize, resolvedAngle, warnings };
-    });
+      } finally {
+        await page.close().catch(() => {});
+      }
+    }, opts.browser || null);
   } finally {
     release();
     if (cleanup) cleanup();
@@ -1163,6 +1177,9 @@ module.exports = {
   parseExpectedSize,
   acquireRenderLock,
   runValidation,
+  launchBrowser,
+  runCadSession,
+  runSvgAction,
   main,
 };
 

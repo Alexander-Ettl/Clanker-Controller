@@ -4,6 +4,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { ChatSearchIndex, extractSearchableMessages, matchMessages } = require('./chat-search-index.js');
 const providers = require('./providers');
 const { ToolOutputStore } = require('./tool-output-store');
 const { renderTranscript } = require('./chat-transcript');
@@ -293,6 +294,7 @@ class ChatStore {
     this.summaries = new Map(); // metadata only; never retain full transcripts or tool output
     /** @type {Map<string, CachedSearchMessages>} */
     this.searchCache = new Map(); // lightweight user/assistant text only (no tool outputs), keyed by snapshot file
+    this.searchIndex = new ChatSearchIndex(path.join(sessionDir, 'chat-search-index.json'));
     /** @type {Map<string, { stamp: string, held: boolean, projectId: string | null, worktree: Chat['worktree'] | null, turnQueue: { paused?: boolean, order?: string[], turns?: { id: string }[] } }>} */
     this.scheduleStates = new Map(); // lightweight scheduler gate state, keyed by chat id + file stamp
     /** @type {Map<string, string>} */
@@ -582,6 +584,7 @@ class ChatStore {
   trimMemory({ critical = true } = {}) {
     if (critical) this.heads.clear();
     this.searchCache.clear();
+    this.searchIndex.clear();
     this.outputs.clearCache();
   }
 
@@ -700,6 +703,7 @@ class ChatStore {
     this.summaries.set(file, cached);
     this.scheduleStates.set(chat.id, { stamp, ...extractScheduleState(chat) });
     this.searchCache.delete(file);
+    this.searchIndex.upsert(file, { stamp, id: chat.id, messages: chat.messages });
     this.indexDirty = true;
     return cached;
   }
@@ -752,38 +756,67 @@ class ChatStore {
       for (const [id, chat] of liveChats) {
         if (signal?.aborted) return results;
         checkedIds.add(id);
-        const hit = findHistoryMatch(chat?.messages || [], needle);
+        const hit = matchMessages(chat?.messages || [], needle);
         if (hit) results.set(id, hit);
       }
     }
     if (!fs.existsSync(this.dir)) return results;
+    this.searchIndex.load();
     const live = fs.readdirSync(this.dir).filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, ''));
     const names = [...new Set([...live, ...(this.recovery?.list() || [])])];
     const present = new Set(names.map(name => path.join(this.dir, name)));
     for (const file of this.searchCache.keys()) if (!present.has(file)) this.searchCache.delete(file);
+    this.searchIndex.prune(present);
+
+    const staleFiles = [];
+    for (const name of names) {
+      const file = path.join(this.dir, name);
+      if (this.recovery?.deleted(file)) continue;
+      const stamp = snapshotStamp(file);
+      if (!stamp) continue;
+      const indexedId = this.searchIndex.idFor(file);
+      if (indexedId && checkedIds.has(indexedId)) continue;
+      if (!this.searchIndex.isFresh(file, stamp)) staleFiles.push(file);
+    }
     const BATCH = 16;
-    for (let i = 0; i < names.length; i += BATCH) {
+    for (let i = 0; i < staleFiles.length; i += BATCH) {
       if (signal?.aborted) return results;
-      const chunk = names.slice(i, i + BATCH);
-      await Promise.all(chunk.map(async (name) => {
+      await Promise.all(staleFiles.slice(i, i + BATCH).map(async (file) => {
         if (signal?.aborted) return;
-        const file = path.join(this.dir, name);
-        if (this.recovery?.deleted(file)) return;
         try {
+          const loaded = await this.readSnapshotAsync(file);
+          if (!loaded?.chat || signal?.aborted) return;
+          const stamp = snapshotStamp(file);
+          const slim = extractSearchableMessages(loaded.chat.messages || []);
+          this.searchIndex.upsert(file, { stamp, id: loaded.chat.id, messages: slim });
+          if (this.searchCache.size >= 600) {
+            const oldest = this.searchCache.keys().next().value;
+            if (oldest) this.searchCache.delete(oldest);
+          }
+          this.searchCache.set(file, { stamp, id: loaded.chat.id, messages: slim });
+        } catch { /* skip unreadable snapshot */ }
+      }));
+    }
+    if (signal?.aborted) return results;
+
+    const candidates = this.searchIndex.candidateFiles(needle);
+    const targetFiles = candidates
+      ? [...candidates].filter((f) => present.has(f) && !this.recovery?.deleted(f))
+      : [...present].filter((f) => !this.recovery?.deleted(f));
+
+    for (let i = 0; i < targetFiles.length; i += BATCH) {
+      if (signal?.aborted) return results;
+      await Promise.all(targetFiles.slice(i, i + BATCH).map(async (file) => {
+        if (signal?.aborted) return;
+        try {
+          const indexedId = this.searchIndex.idFor(file);
+          if (indexedId && checkedIds.has(indexedId)) return;
           const stamp = snapshotStamp(file);
           let entry = this.searchCache.get(file);
-          if (entry && checkedIds.has(entry.id)) return;
           if (!entry || entry.stamp !== stamp) {
             const loaded = await this.readSnapshotAsync(file);
             if (!loaded?.chat || signal?.aborted) return;
-            /** @type {Array<{ role: 'user' | 'assistant', agent: string | null, text: string }>} */
-            const slim = [];
-            for (const m of loaded.chat.messages || []) {
-              if (!m || m.compact) continue;
-              if ((m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim()) {
-                slim.push({ role: m.role === 'user' ? 'user' : 'assistant', agent: m.agent || null, text: m.text });
-              }
-            }
+            const slim = extractSearchableMessages(loaded.chat.messages || []);
             entry = { stamp: snapshotStamp(file), id: loaded.chat.id, messages: slim };
             if (this.searchCache.size >= 600) {
               const oldest = this.searchCache.keys().next().value;
@@ -792,7 +825,7 @@ class ChatStore {
             this.searchCache.set(file, entry);
           }
           if (checkedIds.has(entry.id)) return;
-          const hit = findHistoryMatch(entry.messages, needle);
+          const hit = matchMessages(entry.messages, needle);
           if (hit) results.set(entry.id, hit);
         } catch { /* skip unreadable snapshot */ }
       }));
@@ -906,6 +939,7 @@ class ChatStore {
     for (const target of [file, file + '.bak', this.transcriptFile(id)]) if (fs.existsSync(target)) fs.unlinkSync(target);
     this.summaries.delete(file);
     this.searchCache.delete(file);
+    this.searchIndex.remove(file);
     this.scheduleStates.delete(id);
     this.transcripts.delete(id);
     this.paths.delete(id);

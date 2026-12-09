@@ -18,11 +18,15 @@ const { PassThrough } = require('node:stream');
 
 const {
   AcpClient,
+  DEFAULT_CLIENT_CAPABILITIES,
+  ERR_INVALID_PARAMS,
   ERR_METHOD_NOT_FOUND,
   buildPermissionResponse,
   buildPromptBlocks,
   formatAcpDiff,
   mapSessionUpdate,
+  mapSessionUpdateEvents,
+  probeAcpAgent,
 } = require('../lib/acp-bridge.js');
 const { RustStreamEngine } = require('../lib/rust-engine.js');
 const { NdjsonByteFramer } = require('../lib/clankerd-client.js');
@@ -112,6 +116,8 @@ test('ACP golden lifecycle fixture round-trips 1-to-1 with v1-session-lifecycle.
     if (msg.method === 'session/cancel') {
       send({ id: pendingTurn2Id, result: turn2Res.result });
     }
+  }, {
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
   });
   t.after(() => client.dispose());
 
@@ -288,7 +294,7 @@ test('ACP permission response mapping supports ACP options, cancellation, legacy
     outcome: { outcome: 'selected', optionId: 'r-once' },
   });
 
-  // Verify unsupported Agent -> Client requests (`fs/read_text_file`, `terminal/create`) get -32601.
+  // Verify unsupported Agent -> Client requests (`fs/read_text_file`, `terminal/create`) get -32601 when disabled.
   const replies = [];
   const { client, sendFromAgent } = createInMemoryAcpHarness((msg, send) => {
     if (msg.method === 'initialize') {
@@ -298,6 +304,8 @@ test('ACP permission response mapping supports ACP options, cancellation, legacy
     if (msg.error || msg.result) {
       replies.push(msg);
     }
+  }, {
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
   });
   t.after(() => client.dispose());
 
@@ -398,10 +406,23 @@ test('buildPromptBlocks encodes image attachments inline when supported and reso
   assert.equal(blocksNoImage[1].type, 'resource_link');
   assert.equal(blocksNoImage[1].name, 'sample.png');
 
-  // Verify formatAcpDiff and non-text chunk handling
+  // Verify formatAcpDiff and non-text chunk handling (image, resource_link, unknown)
   assert.equal(formatAcpDiff('hello\n', 'hello world\n'), '-hello\n+hello world');
   assert.equal(formatAcpDiff('a\nb\nc\n', 'a\nB\nc\n'), ' a\n-b\n+B\n c');
-  assert.equal(mapSessionUpdate({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: 'abc' } } }), null);
+  const imgDelta = mapSessionUpdate({
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: 'abc', mimeType: 'image/png' } },
+  }, { agent: 'acp-img' });
+  assert.equal(imgDelta.type, 'delta');
+  assert.deepEqual(imgDelta.images, [{ data: 'abc', mime: 'image/png', mediaType: 'image/png' }]);
+
+  const linkDelta = mapSessionUpdate({
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'resource_link', uri: 'file:///tmp/a.txt', name: 'a.txt' } },
+  }, { agent: 'acp-img' });
+  assert.equal(linkDelta.type, 'delta');
+  assert.equal(linkDelta.text, '[a.txt](file:///tmp/a.txt)');
+  assert.equal(linkDelta.resourceLink.uri, 'file:///tmp/a.txt');
+
+  assert.equal(mapSessionUpdate({ update: { sessionUpdate: 'agent_message_chunk', content: { type: 'audio', data: 'xyz' } } }), null);
 });
 
 test('RustStreamEngine routes optional acpAgents through AcpClient with approval round-trip', async (t) => {
@@ -442,6 +463,7 @@ test('RustStreamEngine routes optional acpAgents through AcpClient with approval
 
   const engine = new RustStreamEngine({
     cwd: '/home/user/workspace',
+    permissionMode: 'ask',
     acpAgents: {
       'acp-custom': () => client,
     },
@@ -468,4 +490,740 @@ test('RustStreamEngine routes optional acpAgents through AcpClient with approval
   assert.equal(engine._transport, 'acp');
   assert.equal(complete.stopReason, 'end_turn');
   assert.equal(events.find((e) => e.type === 'delta')?.text, 'All clean.');
+});
+
+test('acp-presets sanitizes entries, registers dynamic providers, and syncs live into MODEL_CATALOG', (t) => {
+  const {
+    ACP_STARTER_PRESETS,
+    parseArgsString,
+    formatArgsString,
+    sanitizeAcpAgents,
+    syncAcpProviders,
+    listAcpAgentsForUi,
+  } = require('../lib/acp-presets.js');
+  const providers = require('../lib/providers');
+  const { CliHub } = require('../lib/cli-tools.js');
+  const { MODEL_CATALOG, AVAILABLE_MODELS, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('../lib/model-catalog.js');
+
+  const prevCatalog = [...AVAILABLE_MODELS];
+  const prevFavs = [...MODEL_CATALOG];
+  t.after(() => {
+    syncAcpProviders({}, providers);
+    setEnabledAgents(providers.ids());
+    setModelCatalog(prevCatalog);
+    setFavoriteModels(prevFavs);
+  });
+
+  assert.ok(ACP_STARTER_PRESETS.some((p) => p.id === 'opencode' && p.command === 'opencode'));
+  assert.deepEqual(parseArgsString('acp --model "sonnet 4" --flag'), ['acp', '--model', 'sonnet 4', '--flag']);
+  assert.equal(formatArgsString(['acp', '--model', 'sonnet 4']), 'acp --model "sonnet 4"');
+
+  const cleaned = sanitizeAcpAgents({
+    OpenCode: { command: 'opencode', args: 'acp --stdio', label: 'OpenCode Local', model: 'oc-1', mode: 'code' },
+    'bad id!': { command: 'nope' },
+    empty: { command: '   ' },
+  });
+  assert.deepEqual(Object.keys(cleaned), ['opencode']);
+  assert.deepEqual(cleaned.opencode.args, ['acp', '--stdio']);
+
+  const uiList = listAcpAgentsForUi(cleaned);
+  assert.equal(uiList.length, 1);
+  assert.equal(uiList[0].label, 'OpenCode Local');
+  assert.equal(uiList[0].argsText, 'acp --stdio');
+
+  const synced = syncAcpProviders(cleaned, providers);
+  assert.deepEqual(synced.customIds, ['opencode']);
+  assert.equal(providers.has('opencode'), true);
+  assert.equal(providers.get('opencode').isAcp, true);
+
+  let savedFavs = [];
+  let broadcasts = [];
+  const hub = new CliHub({
+    store: { get: () => savedFavs, set: (v) => { savedFavs = v; } },
+    promptStore: { get: () => ({}), set: () => {} },
+    cacheStore: { get: () => [], set: () => {} },
+    broadcast: (msg) => broadcasts.push(msg),
+  });
+  hub.syncAcpModels(synced.models);
+
+  assert.ok(AVAILABLE_MODELS.some((m) => m.id === 'acp:opencode' && m.agent === 'opencode'));
+  assert.ok(MODEL_CATALOG.some((m) => m.id === 'acp:opencode' && m.label === 'OpenCode Local'));
+  const catalogMsg = broadcasts.find((m) => m.type === 'modelCatalog');
+  assert.ok(catalogMsg?.providers?.some((p) => p.id === 'opencode' && p.isAcp === true));
+  assert.ok(catalogMsg?.accentCss?.includes('--opencode-color'));
+
+  // Removing the ACP agent unregisters the dynamic provider and strips it from MODEL_CATALOG.
+  const removed = syncAcpProviders({}, providers);
+  hub.syncAcpModels(removed.models);
+  assert.equal(providers.has('opencode'), false);
+  assert.equal(MODEL_CATALOG.some((m) => m.id === 'acp:opencode'), false);
+});
+
+test('E2E spawned OpenCode-style ACP agent: initialize -> session/new -> set_mode/set_model/set_config_option -> prompt + -32601 tolerance', async (t) => {
+  assert.deepEqual(DEFAULT_CLIENT_CAPABILITIES, {
+    fs: { readTextFile: true, writeTextFile: true },
+    terminal: true,
+  });
+
+  const serverScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    let curMode = 'code';
+    let curModel = 'oc-default';
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') {
+        send({
+          id: m.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+            agentInfo: { name: 'opencode-mock', title: 'OpenCode Mock', version: '2.0.0' },
+            authMethods: [],
+          },
+        });
+      } else if (m.method === 'session/new') {
+        send({
+          id: m.id,
+          result: {
+            sessionId: 'oc-sess-1',
+            modes: {
+              currentModeId: 'code',
+              availableModes: [
+                { id: 'code', name: 'Code' },
+                { id: 'plan', name: 'Plan' },
+              ],
+            },
+            models: {
+              currentModelId: 'oc-default',
+              availableModels: [
+                { modelId: 'oc-default', name: 'Default' },
+                { modelId: 'claude-sonnet-4', name: 'Claude Sonnet 4' },
+              ],
+            },
+            configOptions: [{ id: 'thinking', name: 'Thinking', currentValue: 'medium' }],
+          },
+        });
+      } else if (m.method === 'session/set_mode') {
+        curMode = m.params.modeId;
+        send({ id: m.id, result: {} });
+        send({ method: 'session/update', params: { sessionId: 'oc-sess-1', update: { sessionUpdate: 'current_mode_update', currentModeId: curMode } } });
+      } else if (m.method === 'session/set_model') {
+        curModel = m.params.modelId;
+        send({ id: m.id, result: {} });
+      } else if (m.method === 'session/set_config_option') {
+        const nextOpts = [{ id: m.params.configId, name: 'Thinking', currentValue: m.params.value }];
+        send({ id: m.id, result: { configOptions: nextOpts } });
+      } else if (m.method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: 'oc-sess-1', update: { sessionUpdate: 'session_info_update', title: 'Refactor Plan', updatedAt: '2026-12-09T12:00:00Z' } } });
+        send({ method: 'session/update', params: { sessionId: 'oc-sess-1', update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'thinking', name: 'Thinking', currentValue: 'high' }] } } });
+        send({ method: 'session/update', params: { sessionId: 'oc-sess-1', update: { sessionUpdate: 'usage_update', used: 4200, size: 128000 } } });
+        send({ method: 'session/update', params: { sessionId: 'oc-sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'mode=' + curMode + ',model=' + curModel } } } });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+
+  const client = new AcpClient({
+    agent: 'opencode',
+    command: process.execPath,
+    args: ['-e', serverScript],
+    mode: 'plan',
+    model: 'claude-sonnet-4',
+  });
+  t.after(() => client.dispose());
+
+  const events = [];
+  client.on('event', (ev) => events.push(ev));
+
+  const res = await client.prompt('Draft plan');
+  assert.equal(res.stopReason, 'end_turn');
+  assert.equal(client.sessionId, 'oc-sess-1');
+  assert.equal(client.currentModeId, 'plan');
+  assert.equal(client.currentModelId, 'claude-sonnet-4');
+  assert.equal(client.availableModes.length, 2);
+  assert.equal(client.availableModels.length, 2);
+  assert.equal(client.sessionInfo?.title, 'Refactor Plan');
+
+  const delta = events.find((e) => e.type === 'delta');
+  assert.equal(delta?.text, 'mode=plan,model=claude-sonnet-4');
+  const usage = events.find((e) => e.type === 'usage');
+  assert.equal(usage?.contextTokens, 4200);
+  assert.equal(usage?.contextWindow, 128000);
+  assert.equal(usage?.tokens, 4200);
+  assert.equal(usage?.limit, 128000);
+
+  await client.setConfigOption('thinking', 'high');
+  assert.equal(client.configOptions[0]?.currentValue, 'high');
+
+  // Verify -32601 on session/set_mode and session/set_model is tolerated gracefully without failing the turn.
+  const noModeScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 'no-mode-1' } });
+      else if (m.method === 'session/set_mode' || m.method === 'session/set_model') {
+        send({ id: m.id, error: { code: -32601, message: 'Method not found: ' + m.method } });
+      } else if (m.method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: 'no-mode-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Still succeeded' } } } });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+  const tolerant = new AcpClient({
+    agent: 'acp-minimal',
+    command: process.execPath,
+    args: ['-e', noModeScript],
+    mode: 'plan',
+    model: 'my-model',
+  });
+  t.after(() => tolerant.dispose());
+  const diags = [];
+  const tEvents = [];
+  tolerant.on('diagnostic', (d) => diags.push(d.text));
+  tolerant.on('event', (e) => tEvents.push(e));
+
+  const res2 = await tolerant.prompt('Hello');
+  assert.equal(res2.stopReason, 'end_turn');
+  assert.equal(tEvents.find((e) => e.type === 'delta')?.text, 'Still succeeded');
+  assert.ok(diags.some((d) => d.includes('session/set_mode')));
+  assert.ok(diags.some((d) => d.includes('session/set_model')));
+});
+
+test('E2E spawned Goose-style ACP agent: session/load error falls back cleanly to session/new', async (t) => {
+  const gooseScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') {
+        send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'goose-mock', version: '1.2.0' } } });
+      } else if (m.method === 'session/load') {
+        send({ id: m.id, error: { code: -32002, message: 'Session not found on disk' } });
+      } else if (m.method === 'session/new') {
+        send({ id: m.id, result: { sessionId: 'goose-fresh-99' } });
+      } else if (m.method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: m.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered on ' + m.params.sessionId } } } });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+
+  const client = new AcpClient({
+    agent: 'goose',
+    command: process.execPath,
+    args: ['-e', gooseScript],
+  });
+  t.after(() => client.dispose());
+
+  const diags = [];
+  const events = [];
+  client.on('diagnostic', (d) => diags.push(d.text));
+  client.on('event', (e) => events.push(e));
+
+  const res = await client.prompt('Continue work', { resume: 'stale-sess-404' });
+  assert.equal(res.stopReason, 'end_turn');
+  assert.equal(client.sessionId, 'goose-fresh-99');
+  assert.equal(events.find((e) => e.type === 'delta')?.text, 'Recovered on goose-fresh-99');
+  assert.ok(diags.some((d) => d.includes('session/load') && d.includes('falling back to session/new')));
+});
+
+test('E2E spawned Cline-style ACP agent: workspace-confined fs/read_text_file (line/limit), fs/write_text_file, and path traversal/symlink rejection (-32602)', async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-acp-ws-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-acp-out-'));
+  t.after(() => {
+    fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  });
+
+  const outsideSecret = path.join(outsideDir, 'secret.txt');
+  fs.writeFileSync(outsideSecret, 'TOP_SECRET', 'utf8');
+  const escapeLink = path.join(workspace, 'escape-link.txt');
+  fs.symlinkSync(outsideSecret, escapeLink);
+
+  const clineScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    const pending = new Map();
+    let reqSeq = 500;
+    const callClient = (method, params) => new Promise((resolve) => {
+      const id = 'srv-' + (++reqSeq);
+      pending.set(id, resolve);
+      send({ id, method, params });
+    });
+    rl.on('line', async (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.id && !m.method && pending.has(m.id)) {
+        const resolve = pending.get(m.id);
+        pending.delete(m.id);
+        resolve(m);
+        return;
+      }
+      if (m.method === 'initialize') {
+        send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'cline-mock', version: '1.0.0' } } });
+      } else if (m.method === 'session/new') {
+        send({ id: m.id, result: { sessionId: 'cline-1' } });
+      } else if (m.method === 'session/prompt') {
+        const w = await callClient('fs/write_text_file', {
+          path: 'nested/notes.txt',
+          content: 'line1\\nline2\\nline3\\nline4\\n',
+        });
+        const r = await callClient('fs/read_text_file', {
+          path: 'nested/notes.txt',
+          line: 2,
+          limit: 2,
+        });
+        const travRead = await callClient('fs/read_text_file', {
+          path: '../../etc/passwd',
+        });
+        const travWrite = await callClient('fs/write_text_file', {
+          path: '../outside-pwn.txt',
+          content: 'nope',
+        });
+        const symRead = await callClient('fs/read_text_file', {
+          path: 'escape-link.txt',
+        });
+        const summary = JSON.stringify({
+          writeOk: !w.error,
+          sliced: r.result?.content,
+          travReadCode: travRead.error?.code,
+          travWriteCode: travWrite.error?.code,
+          symReadCode: symRead.error?.code,
+        });
+        send({ method: 'session/update', params: { sessionId: 'cline-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: summary } } } });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+
+  const client = new AcpClient({
+    agent: 'cline',
+    cwd: workspace,
+    command: process.execPath,
+    args: ['-e', clineScript],
+  });
+  t.after(() => client.dispose());
+
+  const events = [];
+  client.on('event', (ev) => events.push(ev));
+
+  const res = await client.prompt('Verify workspace fs');
+  assert.equal(res.stopReason, 'end_turn');
+
+  const summary = JSON.parse(events.find((e) => e.type === 'delta')?.text || '{}');
+  assert.equal(summary.writeOk, true);
+  assert.equal(summary.sliced, 'line2\nline3');
+  assert.equal(summary.travReadCode, ERR_INVALID_PARAMS);
+  assert.equal(summary.travWriteCode, ERR_INVALID_PARAMS);
+  assert.equal(summary.symReadCode, ERR_INVALID_PARAMS);
+  assert.equal(fs.readFileSync(path.join(workspace, 'nested', 'notes.txt'), 'utf8'), 'line1\nline2\nline3\nline4\n');
+});
+
+test('E2E spawned Kimi-style ACP agent: terminal/* lifecycle, bounded output, and tool_call_update terminal block resolution', async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-acp-term-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+
+  const kimiScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    const pending = new Map();
+    let seq = 1;
+    const callClient = (method, params) => new Promise((resolve) => {
+      const id = 'k-' + (++seq);
+      pending.set(id, resolve);
+      send({ id, method, params });
+    });
+    rl.on('line', async (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.id && !m.method && pending.has(m.id)) {
+        const resolve = pending.get(m.id);
+        pending.delete(m.id);
+        resolve(m);
+        return;
+      }
+      if (m.method === 'initialize') {
+        send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'kimi-mock', version: '1.0.0' } } });
+      } else if (m.method === 'session/new') {
+        send({ id: m.id, result: { sessionId: 'kimi-1' } });
+      } else if (m.method === 'session/prompt') {
+        const created = await callClient('terminal/create', {
+          command: process.execPath,
+          args: ['-e', 'process.stdout.write("TERMINAL_OK_" + process.env.KIMI_TOKEN)'],
+          env: [{ name: 'KIMI_TOKEN', value: '42' }],
+        });
+        const tid = created.result.terminalId;
+        send({
+          method: 'session/update',
+          params: {
+            sessionId: 'kimi-1',
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'tc-term-1',
+              title: 'Run check',
+              kind: 'execute',
+              status: 'in_progress',
+              _meta: { claudeCode: { toolName: 'Bash' } },
+            },
+          },
+        });
+        const waited = await callClient('terminal/wait_for_exit', { terminalId: tid });
+        const out = await callClient('terminal/output', { terminalId: tid });
+        await callClient('terminal/release', { terminalId: tid });
+
+        // Reference the released terminalId in tool_call_update to verify output still resolves.
+        send({
+          method: 'session/update',
+          params: {
+            sessionId: 'kimi-1',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tc-term-1',
+              status: 'completed',
+              content: [{ type: 'terminal', terminalId: tid }],
+            },
+          },
+        });
+
+        // Also test bounded outputByteLimit truncation.
+        const bounded = await callClient('terminal/create', {
+          command: process.execPath,
+          args: ['-e', 'process.stdout.write("A".repeat(120) + "TAIL")'],
+          outputByteLimit: 16,
+        });
+        await callClient('terminal/wait_for_exit', { terminalId: bounded.result.terminalId });
+        const boundedOut = await callClient('terminal/output', { terminalId: bounded.result.terminalId });
+        await callClient('terminal/release', { terminalId: bounded.result.terminalId });
+
+        send({
+          method: 'session/update',
+          params: {
+            sessionId: 'kimi-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: {
+                type: 'text',
+                text: JSON.stringify({
+                  exitCode: waited.result.exitCode,
+                  output: out.result.output,
+                  truncated: boundedOut.result.truncated,
+                  tail: boundedOut.result.output,
+                }),
+              },
+            },
+          },
+        });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+
+  const client = new AcpClient({
+    agent: 'kimi',
+    cwd: workspace,
+    command: process.execPath,
+    args: ['-e', kimiScript],
+  });
+  t.after(() => client.dispose());
+
+  const events = [];
+  client.on('event', (ev) => events.push(ev));
+
+  const res = await client.prompt('Run terminal');
+  assert.equal(res.stopReason, 'end_turn');
+
+  const toolStart = events.find((e) => e.type === 'tool_start');
+  const toolEnd = events.find((e) => e.type === 'tool_end');
+  assert.equal(toolStart?.name, 'Bash');
+  assert.equal(toolEnd?.output, 'TERMINAL_OK_42');
+  assert.equal(toolEnd?.error, false);
+
+  const summary = JSON.parse(events.find((e) => e.type === 'delta')?.text || '{}');
+  assert.equal(summary.exitCode, 0);
+  assert.equal(summary.output, 'TERMINAL_OK_42');
+  assert.equal(summary.truncated, true);
+  assert.ok(summary.tail.endsWith('TAIL'));
+  assert.ok(Buffer.byteLength(summary.tail, 'utf8') <= 16);
+});
+
+test('ACP wire mapping handles single-shot terminal tool_call, rawOutput objects, diff blocks, plan, and usage_update', () => {
+  const singleShot = mapSessionUpdateEvents({
+    sessionId: 's-1',
+    update: {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-done',
+      title: 'Run tests',
+      kind: 'execute',
+      status: 'completed',
+      _meta: { claudeCode: { toolName: 'Bash' } },
+      rawInput: { command: 'npm test' },
+      rawOutput: { stdout: '5 passed', stderr: '' },
+    },
+  }, { agent: 'opencode', cwd: '/repo' });
+
+  assert.equal(singleShot.length, 2);
+  assert.equal(singleShot[0].type, 'tool_start');
+  assert.equal(singleShot[0].name, 'Bash');
+  assert.equal(singleShot[0].command, 'npm test');
+  assert.equal(singleShot[0].output, '5 passed');
+  assert.equal(singleShot[1].type, 'tool_end');
+  assert.equal(singleShot[1].name, 'Bash');
+  assert.equal(singleShot[1].error, false);
+  assert.equal(singleShot[1].output, '5 passed');
+
+  const singleFail = mapSessionUpdateEvents({
+    sessionId: 's-1',
+    update: {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-fail',
+      title: 'Read missing',
+      kind: 'read',
+      status: 'failed',
+      _meta: { toolName: 'ReadFile' },
+      rawInput: { file_path: 'missing.txt' },
+      rawOutput: { error: 'ENOENT' },
+    },
+  }, { agent: 'opencode', cwd: '/repo' });
+  assert.equal(singleFail.length, 2);
+  assert.equal(singleFail[0].name, 'ReadFile');
+  assert.equal(singleFail[0].file, 'missing.txt');
+  assert.equal(singleFail[1].type, 'tool_end');
+  assert.equal(singleFail[1].error, true);
+  assert.equal(singleFail[1].output, 'ENOENT');
+
+  const diffEnd = mapSessionUpdate({
+    sessionId: 's-1',
+    update: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'tc-edit',
+      status: 'completed',
+      content: [{ type: 'diff', path: 'a.js', oldText: 'const x = 1;\n', newText: 'const x = 2;\n' }],
+    },
+  }, { agent: 'opencode' });
+  assert.equal(diffEnd.type, 'tool_end');
+  assert.equal(diffEnd.diff, '-const x = 1;\n+const x = 2;');
+
+  const planEv = mapSessionUpdate({
+    sessionId: 's-1',
+    update: {
+      sessionUpdate: 'plan',
+      entries: [{ content: 'Step 1', priority: 'high', status: 'in_progress' }],
+    },
+  }, { agent: 'opencode' });
+  assert.equal(planEv.type, 'plan');
+  assert.equal(planEv.entries[0].content, 'Step 1');
+
+  const usageEv = mapSessionUpdate({
+    sessionId: 's-1',
+    update: { sessionUpdate: 'usage_update', used: 9000, size: 200000 },
+  }, { agent: 'opencode' });
+  assert.deepEqual(usageEv, {
+    type: 'usage',
+    contextTokens: 9000,
+    tokens: 9000,
+    contextWindow: 200000,
+    limit: 200000,
+    agent: 'opencode',
+  });
+});
+
+test('RustStreamEngine ACP fullAccess auto-approves vs ask prompts UI, forwards env/model/planMode, and disposes on acpAgents change', async (t) => {
+  const permServerScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+    let curMode = 'code';
+    let curModel = 'default';
+    let pendingPromptId = null;
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') {
+        send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      } else if (m.method === 'session/new') {
+        send({
+          id: m.id,
+          result: {
+            sessionId: 'perm-sess-1',
+            modes: { currentModeId: 'code', availableModes: [{ id: 'code', name: 'Code' }, { id: 'plan', name: 'Plan' }] },
+          },
+        });
+      } else if (m.method === 'session/set_mode') {
+        curMode = m.params.modeId;
+        send({ id: m.id, result: {} });
+      } else if (m.method === 'session/set_model') {
+        curModel = m.params.modelId;
+        send({ id: m.id, result: {} });
+      } else if (m.method === 'session/prompt') {
+        pendingPromptId = m.id;
+        send({
+          id: 777,
+          method: 'session/request_permission',
+          params: {
+            sessionId: 'perm-sess-1',
+            toolCall: { toolCallId: 'tc-perm', title: 'Run build', kind: 'execute' },
+            options: [
+              { optionId: 'opt-allow-once', name: 'Allow once', kind: 'allow_once' },
+              { optionId: 'opt-reject', name: 'Reject', kind: 'reject_once' },
+            ],
+          },
+        });
+      } else if (m.id === 777 && m.result) {
+        const picked = m.result?.outcome?.optionId || 'none';
+        send({
+          method: 'session/update',
+          params: {
+            sessionId: 'perm-sess-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: {
+                type: 'text',
+                text: JSON.stringify({ picked, mode: curMode, model: curModel, env: process.env.CUSTOM_ACP_FLAG }),
+              },
+            },
+          },
+        });
+        send({ id: pendingPromptId, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+
+  // 1. fullAccess auto-approves immediately without emitting approval_required to UI.
+  const fullEngine = new RustStreamEngine({
+    cwd: process.cwd(),
+    permissionMode: 'fullAccess',
+    acpAgents: {
+      'acp-auto': {
+        command: process.execPath,
+        args: ['-e', permServerScript],
+        env: { CUSTOM_ACP_FLAG: 'yes-env' },
+        model: 'spec-model',
+      },
+    },
+  });
+  t.after(() => fullEngine.dispose());
+
+  const fullEvents = [];
+  const fullDone = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('fullAccess ACP turn timed out')), 5000);
+    fullEngine.on('event', (ev) => {
+      fullEvents.push(ev);
+      if (ev.type === 'turn_complete') {
+        clearTimeout(timer);
+        resolve(ev);
+      }
+    });
+  });
+
+  fullEngine.start({ agent: 'acp-auto', prompt: 'Build it', planMode: true, model: 'override-model' });
+  await fullDone;
+
+  assert.equal(fullEvents.some((e) => e.type === 'approval_required'), false, 'fullAccess must auto-approve without stalling UI');
+  const fullInfo = JSON.parse(fullEvents.find((e) => e.type === 'delta')?.text || '{}');
+  assert.equal(fullInfo.picked, 'opt-allow-once');
+  assert.equal(fullInfo.mode, 'plan');
+  assert.equal(fullInfo.model, 'override-model');
+  assert.equal(fullInfo.env, 'yes-env');
+
+  // Verify setAcpMode / setAcpModel passthrough on the warm client.
+  assert.equal(await fullEngine.setAcpMode('code', 'acp-auto'), true);
+  assert.equal(await fullEngine.setAcpModel('next-model', 'acp-auto'), true);
+
+  // Verify changing acpAgents config cleanly disposes the previous client.
+  const prevClient = fullEngine._acpClients.get('acp-auto');
+  assert.ok(prevClient && !prevClient._closed);
+  fullEngine.acpAgents = {};
+  assert.equal(prevClient._closed, true);
+  assert.equal(fullEngine._acpClients.size, 0);
+
+  // 2. ask mode surfaces approval_required to UI and waits for respondToApproval.
+  const askEngine = new RustStreamEngine({
+    cwd: process.cwd(),
+    permissionMode: 'ask',
+    acpAgents: {
+      'acp-ask': {
+        command: process.execPath,
+        args: ['-e', permServerScript],
+        env: { CUSTOM_ACP_FLAG: 'ask-env' },
+      },
+    },
+  });
+  t.after(() => askEngine.dispose());
+
+  let sawApprovalUi = false;
+  const askEvents = [];
+  const askDone = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('ask ACP turn timed out')), 5000);
+    askEngine.on('event', (ev) => {
+      askEvents.push(ev);
+      if (ev.type === 'approval_required') {
+        sawApprovalUi = true;
+        assert.equal(askEngine.respondToApproval(ev.actionId, true), true);
+      }
+      if (ev.type === 'turn_complete') {
+        clearTimeout(timer);
+        resolve(ev);
+      }
+    });
+  });
+
+  askEngine.start({ agent: 'acp-ask', prompt: 'Build it' });
+  await askDone;
+  assert.equal(sawApprovalUi, true, 'ask mode must surface approval_required to UI');
+  const askInfo = JSON.parse(askEvents.find((e) => e.type === 'delta')?.text || '{}');
+  assert.equal(askInfo.picked, 'opt-allow-once');
+  assert.equal(askInfo.env, 'ask-env');
+});
+
+test('probeAcpAgent succeeds against a real spawned mock ACP server and reports missing commands cleanly', async () => {
+  const probeScript = `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          id: m.id,
+          result: {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+            agentInfo: { name: 'probe-agent', title: 'Probe Agent', version: '3.1.4' },
+            authMethods: [{ id: 'api-key', name: 'API Key' }],
+          },
+        }) + '\\n');
+      }
+    });
+  `;
+
+  const okRes = await probeAcpAgent({
+    id: 'probe-test',
+    command: process.execPath,
+    args: ['-e', probeScript],
+    timeoutMs: 5000,
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.commandFound, true);
+  assert.equal(okRes.resolvedPath, process.execPath);
+  assert.equal(okRes.protocolVersion, 1);
+  assert.deepEqual(okRes.agentInfo, { name: 'probe-agent', title: 'Probe Agent', version: '3.1.4' });
+  assert.equal(okRes.agentCapabilities.loadSession, true);
+  assert.equal(okRes.authMethods.length, 1);
+  assert.equal(typeof okRes.latencyMs, 'number');
+  assert.equal(okRes.error, null);
+
+  const missingRes = await probeAcpAgent({
+    id: 'missing-test',
+    command: 'definitely-nonexistent-acp-command-99999',
+    timeoutMs: 2000,
+  });
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.commandFound, false);
+  assert.equal(missingRes.resolvedPath, null);
+  assert.ok(missingRes.error.includes('Command not found'));
 });

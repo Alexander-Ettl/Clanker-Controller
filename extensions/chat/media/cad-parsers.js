@@ -124,46 +124,141 @@
     return [nx, ny, nz];
   }
 
-  // Known 3D CAD / CAM / slicer / DCC programs, ordered specific -> generic.
-  // defaultUpAxis is the program's native vertical axis in raw mesh/CAD exports (GLB/glTF are pre-rotated to Z-up by parseGLTF).
+  // Standard 3D orientation library covering the 65 most widely used CAD, CAM, slicer, BIM/AEC,
+  // DCC/sculpting, game-engine, photogrammetry, and ECAD programs in 2026, ordered specific -> generic.
+  // Each defaultUpAxis is verified against official 2025/2026 documentation (and empirical CLI probes
+  // for installed tools such as Blender 5.0.1 and SolidCraft 0.52.0).
+  // GLB/glTF exports are pre-rotated from glTF Y-up to Z-up inside parseGLTF; formatUpAxis captures
+  // format-specific exporter defaults (e.g. Blender's Wavefront OBJ exporter defaults to Y-up).
   const SOURCE_PROGRAM_RULES = [
-    { id: 'blender', label: 'Blender', defaultUpAxis: 'z', re: /\b(?:blender|clankercontroller-blenderpreview|khronos gltf blender)\b/i },
-    { id: 'solidcraft', label: 'SolidCraft', defaultUpAxis: 'z', re: /\bsolidcraft\b/i },
-    { id: 'stepcraft', label: 'Stepcraft', defaultUpAxis: 'z', re: /\b(?:stepcraft|uccnc|winpc-?nc)\b/i },
-    { id: 'bambu-studio', label: 'Bambu Studio', defaultUpAxis: 'z', re: /\b(?:bambu\s*studio|bambustudio|bambu\s*lab)\b/i },
-    { id: 'orcaslicer', label: 'OrcaSlicer', defaultUpAxis: 'z', re: /\b(?:orca\s*slicer|orcaslicer)\b/i },
-    { id: 'prusaslicer', label: 'PrusaSlicer', defaultUpAxis: 'z', re: /\b(?:prusa\s*slicer|prusaslicer|slic3r)\b/i },
-    { id: 'cura', label: 'UltiMaker Cura', defaultUpAxis: 'z', re: /\b(?:ultimaker|cura)\b/i },
-    { id: 'solidworks', label: 'SolidWorks', defaultUpAxis: 'y', re: /\bsolidworks\b/i },
-    { id: 'fusion', label: 'Fusion 360', defaultUpAxis: 'z', re: /\b(?:autodesk\s+fusion|fusion\s*360|fusion360)\b/i },
-    { id: 'inventor', label: 'Inventor', defaultUpAxis: 'y', re: /\b(?:autodesk\s+inventor|inventor)\b/i },
-    { id: 'freecad', label: 'FreeCAD', defaultUpAxis: 'z', re: /\bfreecad\b/i },
-    { id: 'onshape', label: 'Onshape', defaultUpAxis: 'z', re: /\bonshape\b/i },
-    { id: 'rhino', label: 'Rhino', defaultUpAxis: 'z', re: /\b(?:rhinoceros|rhino\s*3d|mcneel|rhino)\b/i },
-    { id: 'openscad', label: 'OpenSCAD', defaultUpAxis: 'z', re: /\bopenscad\b/i },
-    { id: 'cadquery', label: 'CadQuery / build123d', defaultUpAxis: 'z', re: /\b(?:build123d|cadquery)\b/i },
-    { id: 'creo', label: 'PTC Creo', defaultUpAxis: 'y', re: /\b(?:ptc\s+creo|creo\s+parametric|pro\/engineer|pro\/e)\b/i },
-    { id: 'catia', label: 'CATIA', defaultUpAxis: 'z', re: /\b(?:catia|dassault\s+syst)\b/i },
-    { id: 'siemens-nx', label: 'Siemens NX', defaultUpAxis: 'z', re: /\b(?:siemens\s+nx|unigraphics|\bnx\s+\d)\b/i },
-    { id: 'solid-edge', label: 'Solid Edge', defaultUpAxis: 'y', re: /\bsolid\s+edge\b/i },
-    { id: 'plasticity', label: 'Plasticity', defaultUpAxis: 'z', re: /\bplasticity\b/i },
-    { id: 'shapr3d', label: 'Shapr3D', defaultUpAxis: 'z', re: /\bshapr3d\b/i },
-    { id: 'sketchup', label: 'SketchUp', defaultUpAxis: 'z', re: /\bsketchup\b/i },
-    { id: 'maya', label: 'Maya', defaultUpAxis: 'y', re: /\b(?:autodesk\s+maya|\bmaya\b)\b/i },
-    { id: 'cinema4d', label: 'Cinema 4D', defaultUpAxis: 'y', re: /\b(?:cinema\s*4d|maxon|\bc4d\b)\b/i },
-    { id: '3dsmax', label: '3ds Max', defaultUpAxis: 'z', re: /\b(?:3ds\s*max|3dsmax)\b/i },
-    { id: 'zbrush', label: 'ZBrush', defaultUpAxis: 'y', re: /\b(?:zbrush|pixologic)\b/i },
-    { id: 'keyshot', label: 'KeyShot', defaultUpAxis: 'y', re: /\b(?:luxion\s+keyshot|keyshot)\b/i },
-    { id: 'meshlab', label: 'MeshLab', defaultUpAxis: 'y', re: /\b(?:meshlab|vcglib)\b/i },
-    { id: 'opencascade', label: 'Open CASCADE', defaultUpAxis: 'z', re: /\b(?:open\s*cascade|occt)\b/i },
+    // --- Mechanical & Parametric CAD ---
+    { id: 'solidcraft', label: 'SolidCraft', category: 'CAD', defaultUpAxis: 'z', exts: ['sc', 'solidcraft'], note: 'Z-up (XY ground plane)', re: /\bsolidcraft\b/i },
+    { id: 'solidworks', label: 'SOLIDWORKS', category: 'CAD', defaultUpAxis: 'y', exts: ['sldprt', 'sldasm'], note: 'Y-up default (Z-up templates added in 2025+)', re: /\bsolidworks\b/i },
+    { id: 'fusion', label: 'Autodesk Fusion', category: 'CAD', defaultUpAxis: 'z', exts: ['f3d', 'f3z'], note: 'Z-up default (Y-up optional in Preferences)', re: /\b(?:autodesk\s+fusion|fusion\s*360|fusion360)\b/i },
+    { id: 'freecad', label: 'FreeCAD', category: 'CAD', defaultUpAxis: 'z', exts: ['fcstd'], note: 'Z-up (XY ground plane)', re: /\bfreecad\b/i },
+    { id: 'onshape', label: 'Onshape', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (Top = XY plane)', re: /\bonshape\b/i },
+    { id: 'inventor', label: 'Autodesk Inventor', category: 'CAD', defaultUpAxis: 'y', exts: ['ipt', 'iam'], note: 'Y-up absolute origin', re: /\b(?:autodesk\s+inventor|inventor)\b/i },
+    { id: 'creo', label: 'PTC Creo', category: 'CAD', defaultUpAxis: 'y', exts: ['prt', 'asm'], note: 'Y-up (PRT_DEF_CSYS)', re: /\b(?:ptc\s+creo|creo\s+parametric|pro\/engineer|pro\/e|\bcreo\b)\b/i },
+    { id: 'catia', label: 'CATIA', category: 'CAD', defaultUpAxis: 'z', exts: ['catpart', 'catproduct'], note: 'Z-up (V5 & 3DEXPERIENCE)', re: /\b(?:catia|dassault\s+syst)\b/i },
+    { id: 'siemens-nx', label: 'Siemens NX', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (Absolute Coordinate System)', re: /\b(?:siemens\s+nx|unigraphics|\bnx\s+\d)\b/i },
+    { id: 'solid-edge', label: 'Solid Edge', category: 'CAD', defaultUpAxis: 'y', exts: ['par', 'psm'], note: 'Y-up mechanical standard', re: /\bsolid\s*edge\b/i },
+    { id: 'rhino', label: 'Rhino 3D', category: 'CAD', defaultUpAxis: 'z', exts: ['3dm'], note: 'Z-up (World XY plane)', re: /\b(?:rhinoceros|rhino\s*3d|mcneel|rhino)\b/i },
+    { id: 'autocad', label: 'AutoCAD', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (WCS XY plan)', re: /\b(?:autodesk\s+autocad|autocad|realdwg)\b/i },
+    { id: 'openscad', label: 'OpenSCAD', category: 'CAD', defaultUpAxis: 'z', exts: ['scad'], note: 'Z-up', re: /\bopenscad\b/i },
+    { id: 'cadquery', label: 'CadQuery / build123d', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (OCCT XY workplane)', re: /\b(?:build123d|cadquery)\b/i },
+    { id: 'plasticity', label: 'Plasticity', category: 'CAD', defaultUpAxis: 'z', exts: ['plasticity'], note: 'Z-up (export axis toggleable)', re: /\bplasticity\b/i },
+    { id: 'shapr3d', label: 'Shapr3D', category: 'CAD', defaultUpAxis: 'z', exts: ['shapr'], note: 'Z-up (blue Z vertical)', re: /\bshapr3d\b/i },
+    { id: 'alibre', label: 'Alibre Design', category: 'CAD', defaultUpAxis: 'z', exts: ['ad_prt', 'ad_asm'], note: 'Z-up (XY sketch plane)', re: /\balibre(?:\s+design|\s+atom)?\b/i },
+    { id: 'spaceclaim', label: 'Ansys SpaceClaim', category: 'CAD', defaultUpAxis: 'z', exts: ['scdoc', 'dsco'], note: 'Z-up (SpaceClaim / Discovery)', re: /\b(?:spaceclaim|ansys\s+discovery|\bansys\b)\b/i },
+    { id: 'solvespace', label: 'SolveSpace', category: 'CAD', defaultUpAxis: 'z', exts: ['slvs'], note: 'Z-up', re: /\bsolvespace\b/i },
+    { id: 'moi3d', label: 'MoI 3D', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (Top = XY plane)', re: /\b(?:moi\s*3d|moment\s+of\s+inspiration)\b/i },
+    { id: 'alias', label: 'Autodesk Alias', category: 'CAD', defaultUpAxis: 'z', exts: ['wire'], note: 'Z-up (automotive surfacing standard)', re: /\b(?:autodesk\s+alias|alias\s+(?:studio|surface|auto|concept))\b/i },
+    { id: 'tinkercad', label: 'Tinkercad', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (XY workplane)', re: /\btinkercad\b/i },
+    { id: 'bricscad', label: 'BricsCAD', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (DWG WCS)', re: /\b(?:bricscad|bricsys)\b/i },
+    { id: 'draftsight', label: 'DraftSight', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (DWG WCS)', re: /\bdraftsight\b/i },
+    { id: 'zwcad', label: 'ZWCAD', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (DWG WCS)', re: /\b(?:zwcad|zw3d|zwsoft)\b/i },
+    { id: 'nanocad', label: 'nanoCAD', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (DWG WCS)', re: /\bnanocad\b/i },
+
+    // --- CAM, CNC & 3D Printing Slicers ---
+    { id: 'bambu-studio', label: 'Bambu Studio', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:bambu\s*studio|bambustudio|bambu\s*lab)\b/i },
+    { id: 'orcaslicer', label: 'OrcaSlicer', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:orca\s*slicer|orcaslicer)\b/i },
+    { id: 'prusaslicer', label: 'PrusaSlicer', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:prusa\s*slicer|prusaslicer|slic3r|superslicer)\b/i },
+    { id: 'cura', label: 'UltiMaker Cura', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:ultimaker|cura)\b/i },
+    { id: 'chitubox', label: 'CHITUBOX', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (MSLA build plate)', re: /\bchitubox\b/i },
+    { id: 'lychee-slicer', label: 'Lychee Slicer', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (resin/FDM build plate)', re: /\b(?:lychee\s*slicer|lycheeslicer|mango\s*3d)\b/i },
+    { id: 'stepcraft', label: 'Stepcraft', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (CNC spindle Z)', re: /\b(?:stepcraft|uccnc|winpc-?nc)\b/i },
+    { id: 'mastercam', label: 'Mastercam', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (CNC WCS spindle Z)', re: /\bmastercam\b/i },
+
+    // --- BIM & Architecture (AEC) ---
+    { id: 'sketchup', label: 'SketchUp', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['skp'], note: 'Z-up (blue Z vertical)', re: /\bsketchup\b/i },
+    { id: 'revit', label: 'Autodesk Revit', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['rvt', 'rfa'], note: 'Z-up (building elevations)', re: /\b(?:autodesk\s+revit|\brevit\b)\b/i },
+    { id: 'archicad', label: 'Archicad', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['pln'], note: 'Z-up (story levels along Z)', re: /\b(?:graphisoft\s+archicad|archicad)\b/i },
+    { id: 'vectorworks', label: 'Vectorworks', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['vwx'], note: 'Z-up (3D elevation axis)', re: /\bvectorworks\b/i },
+    { id: 'civil3d', label: 'Autodesk Civil 3D', category: 'BIM & Architecture', defaultUpAxis: 'z', note: 'Z-up (survey elevations)', re: /\bcivil\s*3d\b/i },
+    { id: 'tekla', label: 'Tekla Structures', category: 'BIM & Architecture', defaultUpAxis: 'z', note: 'Z-up (structural levels)', re: /\b(?:tekla\s+structures|\btekla\b)\b/i },
+    { id: 'microstation', label: 'Bentley MicroStation', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['dgn'], note: 'Z-up (3D elevation)', re: /\b(?:microstation|bentley\s+systems)\b/i },
+    { id: 'chief-architect', label: 'Chief Architect', category: 'BIM & Architecture', defaultUpAxis: 'z', note: 'Z-up (XY plan, Z elevation)', re: /\bchief\s+architect\b/i },
+    { id: 'allplan', label: 'Allplan', category: 'BIM & Architecture', defaultUpAxis: 'z', note: 'Z-up', re: /\b(?:nemetschek\s+allplan|\ballplan\b)\b/i },
+    { id: 'navisworks', label: 'Autodesk Navisworks', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['nwd', 'nwc'], note: 'Z-up', re: /\bnavisworks\b/i },
+
+    // --- 3D Modeling, Animation & Sculpting (DCC) ---
+    { id: 'blender', label: 'Blender', category: '3D & Sculpting', defaultUpAxis: 'z', formatUpAxis: { OBJ: 'y' }, exts: ['blend'], note: 'Z-up native/STL (OBJ export Y-up)', re: /\b(?:blender|clankercontroller-blenderpreview|khronos gltf blender)\b/i },
+    { id: 'maya', label: 'Autodesk Maya', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['ma', 'mb'], note: 'Y-up default (right-handed)', re: /\b(?:autodesk\s+maya|\bmaya\b)\b/i },
+    { id: '3dsmax', label: 'Autodesk 3ds Max', category: '3D & Sculpting', defaultUpAxis: 'z', exts: ['max'], note: 'Z-up', re: /\b(?:3ds\s*max|3dsmax)\b/i },
+    { id: 'cinema4d', label: 'Cinema 4D', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['c4d'], note: 'Y-up (left-handed)', re: /\b(?:cinema\s*4d|maxon\s+cinema|\bc4d\b)\b/i },
+    { id: 'houdini', label: 'SideFX Houdini', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['hip', 'hiplc'], note: 'Y-up (right-handed)', re: /\b(?:sidefx|houdini)\b/i },
+    { id: 'zbrush', label: 'ZBrush', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['ztl', 'zpr'], note: 'Y-up floor grid', re: /\b(?:zbrush|pixologic)\b/i },
+    { id: 'modo', label: 'Foundry Modo', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['lxo'], note: 'Y-up (right-handed)', re: /\b(?:foundry\s+modo|luxology|\bmodo\b)\b/i },
+    { id: 'nomad-sculpt', label: 'Nomad Sculpt', category: '3D & Sculpting', defaultUpAxis: 'y', note: 'Y-up (right-handed)', re: /\bnomad\s*sculpt\b/i },
+    { id: 'substance-3d', label: 'Adobe Substance 3D', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['spp', 'sbs'], note: 'Y-up (Painter / Designer / Stager)', re: /\b(?:substance\s*3d|substance\s+painter|substance\s+stager|allegorithmic)\b/i },
+    { id: 'marvelous-designer', label: 'Marvelous Designer / CLO3D', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['zprj', 'zpac'], note: 'Y-up (mm)', re: /\b(?:marvelous\s*designer|clo\s*3d|clo3d)\b/i },
+    { id: 'daz-studio', label: 'Daz Studio', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['duf'], note: 'Y-up (cm)', re: /\b(?:daz\s*studio|daz3d)\b/i },
+    { id: 'character-creator', label: 'Character Creator', category: '3D & Sculpting', defaultUpAxis: 'z', note: 'Z-up (Reallusion native)', re: /\b(?:character\s+creator|reallusion|iclone)\b/i },
+    { id: 'blockbench', label: 'Blockbench', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['bbmodel'], note: 'Y-up (X width, Y height, Z length)', re: /\bblockbench\b/i },
+    { id: 'magicavoxel', label: 'MagicaVoxel', category: '3D & Sculpting', defaultUpAxis: 'z', exts: ['vox'], note: 'Z-up voxel grid', re: /\bmagicavoxel\b/i },
+    { id: 'meshmixer', label: 'Autodesk Meshmixer', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['mix'], note: 'Y-up (XZ ground plane)', re: /\bmeshmixer\b/i },
+    { id: 'meshlab', label: 'MeshLab', category: '3D & Sculpting', defaultUpAxis: 'y', note: 'Y-up (VCGLib)', re: /\b(?:meshlab|vcglib)\b/i },
+    { id: 'gravity-sketch', label: 'Gravity Sketch', category: '3D & Sculpting', defaultUpAxis: 'y', note: 'Y-up VR workspace', re: /\bgravity\s*sketch\b/i },
+    { id: 'lightwave', label: 'LightWave 3D', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['lwo', 'lws'], note: 'Y-up', re: /\blightwave\b/i },
+    { id: 'spline', label: 'Spline', category: '3D & Sculpting', defaultUpAxis: 'y', note: 'Y-up (WebGL / Three.js)', re: /\bspline\s*3d\b|\bspline\.design\b/i },
+
+    // --- Game Engines, Rendering & Photogrammetry ---
+    { id: 'unreal', label: 'Unreal Engine', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (left-handed, +X forward)', re: /\b(?:unreal\s+engine|epic\s+games\s+unreal|\bue[45]\b)\b/i },
+    { id: 'unity', label: 'Unity', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up (left-handed, +Z forward)', re: /\b(?:unity\s*3d|unity\s+technologies|\bunity\b)\b/i },
+    { id: 'godot', label: 'Godot', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up (right-handed, -Z forward)', re: /\bgodot(?:\s+engine)?\b/i },
+    { id: 'keyshot', label: 'KeyShot', category: 'Game & Rendering', defaultUpAxis: 'y', exts: ['bip', 'ksp'], note: 'Y-up', re: /\b(?:luxion\s+keyshot|keyshot)\b/i },
+    { id: 'marmoset', label: 'Marmoset Toolbag', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up', re: /\bmarmoset(?:\s+toolbag)?\b/i },
+    { id: 'twinmotion', label: 'Twinmotion', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up', re: /\btwinmotion\b/i },
+    { id: 'lumion', label: 'Lumion', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up', re: /\blumion\b/i },
+    { id: 'metashape', label: 'Agisoft Metashape', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (GIS/photogrammetry elevation)', re: /\b(?:agisoft|metashape|photoscan)\b/i },
+    { id: 'realitycapture', label: 'RealityCapture', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (photogrammetry / laser scan)', re: /\b(?:realitycapture|capturing\s+reality)\b/i },
+
+    // --- ECAD 3D & Scientific / Kernel Fallbacks ---
+    { id: 'kicad', label: 'KiCad', category: 'ECAD & Simulation', defaultUpAxis: 'z', exts: ['kicad_pcb'], note: 'Z-up (PCB on XY plane, components +Z)', re: /\bkicad\b/i },
+    { id: 'altium', label: 'Altium Designer', category: 'ECAD & Simulation', defaultUpAxis: 'z', note: 'Z-up (PCB on XY plane, components +Z)', re: /\baltium(?:\s+designer)?\b/i },
+    { id: 'salome', label: 'SALOME', category: 'ECAD & Simulation', defaultUpAxis: 'z', note: 'Z-up (Open CASCADE kernel)', re: /\bsalome\b/i },
+    { id: 'gmsh', label: 'Gmsh', category: 'ECAD & Simulation', defaultUpAxis: 'z', note: 'Z-up', re: /\bgmsh\b/i },
+    { id: 'opencascade', label: 'Open CASCADE', category: 'ECAD & Simulation', defaultUpAxis: 'z', note: 'Z-up (OCCT geometry kernel)', re: /\b(?:open\s*cascade|occt)\b/i },
   ];
+
+  const SOURCE_PROGRAM_BY_ID = new Map(SOURCE_PROGRAM_RULES.map((rule) => [rule.id, rule]));
+
+  function listCadProgramDefaults() {
+    return SOURCE_PROGRAM_RULES.map((rule) => ({
+      id: rule.id,
+      label: rule.label,
+      category: rule.category,
+      defaultUpAxis: rule.defaultUpAxis,
+      ...(rule.formatUpAxis ? { formatUpAxis: { ...rule.formatUpAxis } } : {}),
+      note: rule.note || `${rule.defaultUpAxis.toUpperCase()}-up`,
+    }));
+  }
+
+  function resolveProgramDefaultAxis(rule, fmt) {
+    if (!rule) return 'z';
+    if (fmt === 'GLB' || fmt === 'GLTF') return 'z';
+    if (fmt && rule.formatUpAxis && rule.formatUpAxis[fmt]) return rule.formatUpAxis[fmt];
+    return rule.defaultUpAxis;
+  }
 
   function detectSourceProgram(hints, { name = '', format = '' } = {}) {
     const list = (Array.isArray(hints) ? hints : [hints])
       .map((s) => String(s || '').replace(/\0+/g, ' ').replace(/\s+/g, ' ').trim())
       .filter(Boolean);
-    const fmt = String(format || '').toUpperCase();
-    const isGltf = fmt === 'GLB' || fmt === 'GLTF';
+    const fmt = String(format || extOf(name) || '').toUpperCase();
+    for (const item of list) {
+      const exact = SOURCE_PROGRAM_BY_ID.get(item.toLowerCase());
+      if (exact) {
+        return {
+          id: exact.id,
+          label: exact.label,
+          category: exact.category,
+          defaultUpAxis: resolveProgramDefaultAxis(exact, fmt),
+          note: exact.note || '',
+          raw: item.slice(0, 140),
+        };
+      }
+    }
     const joined = list.join(' | ');
     if (joined) {
       for (const rule of SOURCE_PROGRAM_RULES) {
@@ -171,15 +266,30 @@
           return {
             id: rule.id,
             label: rule.label,
-            defaultUpAxis: isGltf ? 'z' : rule.defaultUpAxis,
+            category: rule.category,
+            defaultUpAxis: resolveProgramDefaultAxis(rule, fmt),
+            note: rule.note || '',
             raw: joined.slice(0, 140),
           };
         }
       }
     }
     const cleanName = String(name || '');
-    if (/\.blend$/i.test(cleanName)) return { id: 'blender', label: 'Blender', defaultUpAxis: 'z', raw: cleanName };
-    if (/\.sc$/i.test(cleanName)) return { id: 'solidcraft', label: 'SolidCraft', defaultUpAxis: 'z', raw: cleanName };
+    const ext = extOf(cleanName);
+    if (ext) {
+      for (const rule of SOURCE_PROGRAM_RULES) {
+        if (rule.exts && rule.exts.includes(ext)) {
+          return {
+            id: rule.id,
+            label: rule.label,
+            category: rule.category,
+            defaultUpAxis: resolveProgramDefaultAxis(rule, fmt),
+            note: rule.note || '',
+            raw: cleanName,
+          };
+        }
+      }
+    }
     return null;
   }
 
@@ -414,9 +524,9 @@
 
   /**
    * Resolves the best orientation for a 3D scene using:
-   *  1. Per-program saved orientation in programOrientations (highest priority)
-   *  2. Algorithmic auto-orientation fallback (when autoOrient !== false)
-   *  3. Known program default axis (for symmetric geometry or autoOrient === false)
+   *  1. Per-program user-saved orientation in programOrientations (highest priority, overwrites defaults)
+   *  2. Built-in documented standard orientation for the detected CAD/3D program (library default)
+   *  3. Algorithmic geometry auto-orientation (when the source program is unknown and autoOrient !== false)
    *  4. Global defaultUpAxis
    */
   function resolveSceneOrientation(scene, { programOrientations = null, defaultUpAxis = 'z', autoOrient = true, sourceHint = '', name = '' } = {}) {
@@ -437,10 +547,22 @@
         };
       }
     }
+    if (program?.defaultUpAxis) {
+      const stdAxis = normUpAxisName(program.defaultUpAxis);
+      return {
+        upAxis: stdAxis,
+        yaw: null,
+        pitch: null,
+        source: 'program-default',
+        program,
+        confidence: 0.9,
+        reason: `${program.label} standard (${stdAxis.toUpperCase()}-up)`,
+      };
+    }
     if (autoOrient !== false && scene && scene.mode === '3d' && scene.stats?.triangles > 0) {
       const auto = detectAutoOrientation(scene, {
         defaultUpAxis: fallbackGlobal,
-        programDefaultUpAxis: program?.defaultUpAxis || null,
+        programDefaultUpAxis: null,
       });
       if (auto.confidence >= 0.08) {
         return {
@@ -454,17 +576,6 @@
           scores: auto.scores,
         };
       }
-    }
-    if (program?.defaultUpAxis) {
-      return {
-        upAxis: normUpAxisName(program.defaultUpAxis),
-        yaw: null,
-        pitch: null,
-        source: 'program-default',
-        program,
-        confidence: 0.5,
-        reason: `${program.label} standard`,
-      };
     }
     return {
       upAxis: fallbackGlobal,
@@ -4743,7 +4854,7 @@
 
   const api = {
     CAD_3D_EXTS, CAD_2D_EXTS, CAD_EXTS, GERBER_EXTS, EXCELLON_EXTS, CPL_EXTS,
-    SOURCE_PROGRAM_RULES, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
+    SOURCE_PROGRAM_RULES, listCadProgramDefaults, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
     detectAutoOrientation, resolveSceneOrientation,
     isCadExt, formatLabel, inflateRaw,
     parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor,

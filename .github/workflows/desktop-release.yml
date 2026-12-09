@@ -22,6 +22,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build & Package (${{ matrix.target_name }})
@@ -47,15 +51,24 @@ jobs:
             exe_ext: ''
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: 24
+          cache: npm
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            apps/desktop
+          key: desktop-release-${{ matrix.target_name }}
 
       - name: Install Linux GPUI system libraries
         if: matrix.platform == 'linux'
@@ -136,7 +149,7 @@ jobs:
           node "${ARGS[@]}"
 
       - name: Upload platform artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.target_name }}
           path: ${{ runner.temp }}/desktop-dist/${{ matrix.target_name }}/*
@@ -148,7 +161,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download all platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/all-artifacts
           merge-multiple: true
@@ -162,7 +175,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Upload combined release bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: clanker-desktop-release-bundle
           path: ${{ runner.temp }}/all-artifacts/*

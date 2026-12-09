@@ -779,6 +779,8 @@ mod tests {
                 prompt_reactions: None,
                 codex_command: None,
                 codex_command_args: vec![],
+                acp_command: None,
+                acp_command_args: vec![],
                 attempt: None,
                 account_id: None,
                 env: BTreeMap::new(),

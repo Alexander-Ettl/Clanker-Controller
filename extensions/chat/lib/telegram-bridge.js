@@ -252,6 +252,7 @@ class TelegramBridge {
     this.isForum = String(this.chatId).startsWith('-100');
     this.webhookPort = webhookPort;
     this.webhookPublicUrl = webhookPublicUrl;
+    this.webhookRetryDelayMs = 2500;
     this.apiBaseUrl = apiBaseUrl.replace(/\/$/, '');
     this.commands = new Map();
     this.callbackHandlers = new Map();
@@ -310,7 +311,7 @@ class TelegramBridge {
           } catch (err) {
             lastErr = err;
             if (/Failed to resolve host|bad webhook|getaddrinfo/i.test(err?.message || '') && attempt < 9) {
-              await delay(2500, null, { ref: false });
+              await delay(this.webhookRetryDelayMs, null, { ref: false });
               continue;
             }
             throw err;

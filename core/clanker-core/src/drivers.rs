@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use clanker_stream::claude::ClaudeDriver;
 use clanker_stream::copilot::CopilotDriver;
 use clanker_stream::gemini::GeminiDriver;
-use clanker_stream::ProviderDriver;
+use clanker_stream::{AcpDriver, ProviderDriver};
 
 use crate::codex_server::CodexAppServerDriver;
 
@@ -34,8 +34,15 @@ impl DriverRegistry {
     }
 
     /// Creates a new `ProviderDriver` instance for `id`, if registered.
+    /// Supports dynamic custom ACP agents prefixed with `"acp:"` (e.g. `"acp:opencode"`).
     pub fn create(&self, id: &str) -> Option<Box<dyn ProviderDriver>> {
-        self.factories.get(id).map(|f| f())
+        if let Some(factory) = self.factories.get(id) {
+            return Some(factory());
+        }
+        if id.starts_with("acp:") && id.len() > 4 {
+            return Some(Box::new(AcpDriver::new(id.to_owned())));
+        }
+        None
     }
 
     /// Lists registered provider IDs in deterministic sorted order.
@@ -50,6 +57,23 @@ impl DriverRegistry {
         reg.register("codex", || Box::new(CodexAppServerDriver::default()));
         reg.register("copilot", || Box::new(CopilotDriver::new()));
         reg.register("gemini", || Box::new(GeminiDriver::new()));
+        reg.register("acp", || Box::new(AcpDriver::default()));
         reg
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DriverRegistry;
+
+    #[test]
+    fn resolves_builtin_and_dynamic_acp_drivers() {
+        let reg = DriverRegistry::default_v04();
+        let acp = reg.create("acp").expect("built-in acp driver");
+        assert_eq!(acp.id(), "acp");
+        let custom = reg.create("acp:opencode").expect("dynamic acp driver");
+        assert_eq!(custom.id(), "acp:opencode");
+        assert!(reg.create("acp:").is_none());
+        assert!(reg.create("unknown-agent").is_none());
     }
 }

@@ -203,7 +203,10 @@ function worktreeStatus({ path: dir, baseCommit, linked, setup = linked || DEFAU
   return { branch, dirty: dirty.length, ahead, files: dirty.map(([code, file]) => ({ code: code.trim() || '?', file })).slice(0, 200) };
 }
 
-async function worktreeStatusAsync({ path: dir, baseCommit, linked, setup = linked || DEFAULT_SETUP, env = process.env }) {
+/**
+ * @param {{ path: string, baseCommit?: string | null, linked?: any, setup?: any, env?: NodeJS.ProcessEnv }} opts
+ */
+async function worktreeStatusAsync({ path: dir, baseCommit = null, linked = undefined, setup = linked || DEFAULT_SETUP, env = process.env }) {
   const [branchOut, statusOut] = await Promise.all([
     gitAsync(dir, ['rev-parse', '--abbrev-ref', 'HEAD'], { env, readOnly: true }),
     gitAsync(dir, ['status', '--porcelain', '-z', '--untracked-files=all'], { env, readOnly: true }),

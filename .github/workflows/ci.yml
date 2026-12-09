@@ -6,30 +6,128 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
 jobs:
-  check:
-    # Windows is the original host; Linux is the development host since 2026-11-24 and has its own code paths
-    # (MPRIS media pause, systemd-inhibit, wl-copy/xclip, the dictation socket), so both run on every change.
-    name: check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  changes:
+    name: detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      js: ${{ steps.filter.outputs.js }}
+      win_js: ${{ steps.filter.outputs.win_js }}
+      rust: ${{ steps.filter.outputs.rust }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      vsix: ${{ steps.filter.outputs.vsix }}
+      preview_e2e: ${{ steps.filter.outputs.preview_e2e }}
+      atlas: ${{ steps.filter.outputs.atlas }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          emit_all() {
+            for k in js win_js rust desktop vsix preview_e2e atlas; do
+              echo "${k}=true" >> "$GITHUB_OUTPUT"
+            done
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch: running full verification matrix"
+            emit_all
+            exit 0
+          fi
+
+          BASE=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            BASE="$PR_BASE_SHA"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE="$PUSH_BEFORE_SHA"
+          fi
+
+          if [ -z "$BASE" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            echo "No valid base commit ($BASE); fail-safe running full matrix"
+            emit_all
+            exit 0
+          fi
+
+          FILES=$(git diff --name-only "$BASE" HEAD || true)
+          if [ -z "$FILES" ]; then
+            echo "Empty diff; fail-safe running JS checks"
+            echo "js=true" >> "$GITHUB_OUTPUT"
+            echo "win_js=false" >> "$GITHUB_OUTPUT"
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+            echo "vsix=false" >> "$GITHUB_OUTPUT"
+            echo "preview_e2e=false" >> "$GITHUB_OUTPUT"
+            echo "atlas=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Changed files:"
+          echo "$FILES"
+
+          match() {
+            echo "$FILES" | grep -Eq "$1" && echo "true" || echo "false"
+          }
+
+          JS=$(match '^(extensions/|packages/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
+          RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.js$|extensions/chat/test/routine-differential\.test\.js$|\.github/workflows/ci\.yml$)')
+          DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
+          VSIX=$(match '^(core/|extensions/chat/package\.json$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mjs$|\.github/workflows/ci\.yml$)')
+          PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.js$|extensions/chat/media/cad-.*\.js$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
+          ATLAS=$(match '^(apps/atlas/|scripts/(atlas-wiki|verify-atlas-wiki)\.mjs$)')
+
+          # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
+          # Pure webview CSS/UI or platform-agnostic PR edits stay fast on Linux only.
+          if [ "$JS" = "true" ]; then
+            if [ "$EVENT_NAME" = "push" ]; then
+              WIN_JS="true"
+            else
+              WIN_JS=$(match '^(extensions/chat/extension\.js$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.js$|extensions/usage/|packages/|scripts/|\.github/workflows/ci\.yml$)')
+            fi
+          else
+            WIN_JS="false"
+          fi
+
+          echo "js=${JS}" >> "$GITHUB_OUTPUT"
+          echo "win_js=${WIN_JS}" >> "$GITHUB_OUTPUT"
+          echo "rust=${RUST}" >> "$GITHUB_OUTPUT"
+          echo "desktop=${DESKTOP}" >> "$GITHUB_OUTPUT"
+          echo "vsix=${VSIX}" >> "$GITHUB_OUTPUT"
+          echo "preview_e2e=${PREVIEW}" >> "$GITHUB_OUTPUT"
+          echo "atlas=${ATLAS}" >> "$GITHUB_OUTPUT"
+          echo "Matrix: js=$JS win_js=$WIN_JS rust=$RUST desktop=$DESKTOP vsix=$VSIX preview_e2e=$PREVIEW atlas=$ATLAS"
+
+  check-linux:
+    name: check (ubuntu-latest)
+    needs: [changes]
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - name: Cache TS_TOOLS
         id: ts-tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ts-tools
           key: ts-tools-${{ runner.os }}-node24-ts5-types22-vscode1.85
@@ -41,9 +139,60 @@ jobs:
         env:
           TS_TOOLS: ${{ runner.temp }}/ts-tools
       - run: npm test
+        env:
+          SKIP_RUST_DIFF: "1"
+
+  check-windows:
+    name: check (windows-latest)
+    needs: [changes]
+    if: needs.changes.outputs.js == 'true' && needs.changes.outputs.win_js == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run check
+      - run: npm test
+        env:
+          SKIP_RUST_DIFF: "1"
+
+  preview-e2e:
+    name: preview-e2e (ubuntu-latest)
+    needs: [changes]
+    if: needs.changes.outputs.preview_e2e == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run test:preview-ui
+
+  atlas:
+    name: atlas-wiki
+    needs: [changes]
+    if: needs.changes.outputs.atlas == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run test:atlas
 
   rust:
     name: rust (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -55,19 +204,33 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-      - run: cargo fmt --all -- --check
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: JS <-> Rust routine_reducer differential tests
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          cargo build --example routine_diff_cli --manifest-path core/Cargo.toml
+          CLANKER_ROUTINE_DIFF_CLI="$PWD/core/target/debug/examples/routine_diff_cli" node --test extensions/chat/test/routine-differential.test.js
 
   desktop:
     name: desktop (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -79,19 +242,23 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop
-      - run: cargo fmt --all -- --check
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
   build-rust-core:
     name: build-rust-core (${{ matrix.platform_key }})
+    needs: [changes]
+    if: needs.changes.outputs.vsix == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -106,8 +273,8 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
@@ -120,7 +287,7 @@ jobs:
       - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
         run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
       - name: Upload Rust binaries (${{ matrix.platform_key }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-clanker-core-${{ matrix.platform_key }}
           path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker*
@@ -128,24 +295,26 @@ jobs:
 
   package-vsix:
     name: package-vsix
-    needs: [build-rust-core]
+    needs: [changes, build-rust-core]
+    if: needs.changes.outputs.vsix == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npm run sync:pdfjs -- --check
       - name: Download linux-x64 clanker-core
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ci-clanker-core-linux-x64
           path: ${{ runner.temp }}/clanker-bin/linux-x64
       - name: Download win32-x64 clanker-core
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ci-clanker-core-win32-x64
           path: ${{ runner.temp }}/clanker-bin/win32-x64
@@ -154,7 +323,7 @@ jobs:
       - name: Stage universal ai-chat-panel VSIX
         run: node scripts/package-marketplace.mjs --publisher clanker-controller --only chat --bin-dir "${{ runner.temp }}/clanker-bin" --stage "${{ runner.temp }}/clanker-stage"
       - name: Upload staged ai-chat-panel VSIX
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-ai-chat-panel-vsix
           path: ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
@@ -162,21 +331,48 @@ jobs:
 
   vsix-smoke:
     name: vsix-smoke (${{ matrix.os }})
-    needs: [package-vsix]
+    needs: [changes, package-vsix]
+    if: needs.changes.outputs.vsix == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Download staged ai-chat-panel VSIX
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ci-ai-chat-panel-vsix
           path: ${{ runner.temp }}/vsix
       - name: Extract VSIX and verify bin/manifest.json + clanker-core/clankerd --version
         run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
+
+  ci-gate:
+    name: CI Gate
+    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all triggered jobs succeeded
+        shell: bash
+        env:
+          RESULTS: ${{ toJson(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.RESULTS);
+            const failed = [];
+            for (const [name, info] of Object.entries(needs)) {
+              console.log(`${name}: ${info.result}`);
+              if (info.result !== "success" && info.result !== "skipped") {
+                failed.push(`${name}=${info.result}`);
+              }
+            }
+            if (failed.length) {
+              console.error("CI Gate failed:", failed.join(", "));
+              process.exit(1);
+            }
+          '

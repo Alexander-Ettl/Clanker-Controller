@@ -15,9 +15,26 @@
     "maxNodeModuleJsDepth": 0
   },
   "files": [
+    "extensions/chat/lib/acp-catalog.js",
+    "extensions/chat/lib/acp-presets.js",
+    "extensions/chat/lib/acp-tools.js",
+    "extensions/chat/media/acp-tools.js",
+    "extensions/chat/lib/cad-programs.js",
+    "extensions/chat/lib/chat-folders.js",
+    "extensions/chat/lib/chat-search-index.js",
     "extensions/chat/lib/chat-store.js",
+    "extensions/chat/lib/compaction-policy.js",
+    "extensions/chat/lib/context-reset.js",
+    "extensions/chat/lib/git-tree.js",
     "extensions/chat/lib/google-spend-cap.js",
+    "extensions/chat/lib/lifecycle-hooks.js",
     "extensions/chat/lib/paths.js",
-    "extensions/chat/lib/tool-output-store.js"
+    "extensions/chat/lib/post-turn-checks.js",
+    "extensions/chat/lib/project-folders.js",
+    "extensions/chat/lib/repo-trust.js",
+    "extensions/chat/lib/tool-output-store.js",
+    "extensions/chat/lib/turn-extras.js",
+    "extensions/chat/lib/turn-undo.js",
+    "extensions/chat/lib/ui-intent.js"
   ]
 }

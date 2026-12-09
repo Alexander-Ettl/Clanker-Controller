@@ -20,7 +20,29 @@
     button: 'Sign in to Gemini / Antigravity',
   };
   let authHoldVisible = false;
-  const settingsDemo = () => ['settings', 'settings-general', 'settings-models'].includes(activeState);
+  const settingsDemo = () => ['settings', 'settings-general', 'settings-models', 'settings-acp'].includes(activeState);
+
+  function buildAtlasAcpAgents() {
+    const presets = Array.isArray(window.ACP_PRESETS) ? window.ACP_PRESETS : [];
+    const byId = Object.fromEntries(presets.map((p) => [p.id, p]));
+    return [
+      { id: 'opencode', command: 'opencode', args: ['acp'], model: 'claude-sonnet-4-6', mode: 'code', installed: true },
+      { id: 'goose', command: 'goose', args: ['acp'], installed: true },
+      { id: 'mistral-vibe', command: 'vibe-acp', args: [], installed: false },
+      { id: 'kiro', command: 'kiro-cli', args: ['acp'], installed: false },
+    ].map((item) => {
+      const p = byId[item.id] || {};
+      return {
+        ...item,
+        label: p.label || item.id,
+        vendor: p.vendor || 'ACP',
+        argsText: item.args.join(' '),
+        color: p.color || '#14b8a6',
+        icon: p.icon || '',
+        installHint: p.installHint || '',
+      };
+    });
+  }
 
   function sendConnections() {
     post({ type: 'cliConnections', setupNeeded: false, checking: false,
@@ -111,6 +133,20 @@
             markup: m.markup || { version: 1, items: [] },
           },
         });
+        return;
+      }
+      if (m.type === 'testAcpAgent') {
+        const id = String(m.id || 'acp');
+        setTimeout(() => {
+          post({
+            type: 'acpProbeResult',
+            id,
+            ok: true,
+            commandFound: true,
+            agentInfo: { name: id, version: '1.0.0' },
+            latencyMs: 36,
+          });
+        }, 120);
         return;
       }
       if (m.type === 'send' && m.text) {
@@ -649,9 +685,33 @@
       return;
     }
 
-    if (activeState === 'settings-models') {
+    if (activeState === 'settings-models' || activeState === 'settings-acp') {
       sendConnections();
       post({ type: 'openSettings', tab: 'models' });
+      const sampleAcp = buildAtlasAcpAgents();
+      post({ type: 'acpAgents', agents: sampleAcp, presets: window.ACP_PRESETS || [] });
+      post({
+        type: 'acpProbeResult',
+        id: 'opencode',
+        ok: true,
+        commandFound: true,
+        agentInfo: { name: 'OpenCode', version: '0.4.2' },
+        latencyMs: 38,
+      });
+      if (activeState === 'settings-acp') {
+        requestAnimationFrame(() => {
+          const grp = document.querySelector('[data-role="acpAgentsGroup"]');
+          if (!grp) return;
+          let scroller = grp.parentElement;
+          while (scroller && scroller.scrollHeight <= scroller.clientHeight + 2) scroller = scroller.parentElement;
+          if (scroller) {
+            const top = grp.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 16;
+            scroller.scrollTop = Math.max(0, top);
+          } else {
+            grp.scrollIntoView({ block: 'start' });
+          }
+        });
+      }
       return;
     }
 

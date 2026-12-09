@@ -1,8 +1,16 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+
+/**
+ * @typedef {{ root: string, files: string[], fingerprint: string }} RepoConfigInfo
+ * @typedef {{ fingerprint: string, files: string[], trustedAt: number }} RepoTrustEntry
+ * @typedef {Record<string, RepoTrustEntry>} RepoTrustLedger
+ * @typedef {RepoConfigInfo & { needsTrust: boolean, trusted: boolean, changed: boolean }} RepoTrustStatus
+ */
 
 const SENSITIVE_REL_PATHS = [
   '.mcp.json',
@@ -11,15 +19,21 @@ const SENSITIVE_REL_PATHS = [
   path.join('.clanker', 'hooks.json'),
 ];
 
+/** @param {string} [workspaceDir] */
 function canonicalRoot(workspaceDir) {
   if (!workspaceDir) return '';
   try { return fs.realpathSync(workspaceDir); } catch { return path.resolve(workspaceDir); }
 }
 
-/** Finds repo-local MCP/hook config files and hashes their contents so any tampering re-triggers trust. */
+/**
+ * Finds repo-local MCP/hook config files and hashes their contents so any tampering re-triggers trust.
+ * @param {string} [workspaceDir]
+ * @returns {RepoConfigInfo}
+ */
 function inspectRepoConfigs(workspaceDir) {
   const root = canonicalRoot(workspaceDir);
   if (!root) return { root: '', files: [], fingerprint: '' };
+  /** @type {string[]} */
   const files = [];
   const hash = crypto.createHash('sha256');
   for (const rel of SENSITIVE_REL_PATHS) {
@@ -36,6 +50,10 @@ function inspectRepoConfigs(workspaceDir) {
   return { root, files, fingerprint: files.length ? hash.digest('hex') : '' };
 }
 
+/**
+ * @param {string} storeFile
+ * @returns {RepoTrustLedger}
+ */
 function readLedger(storeFile) {
   try {
     const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
@@ -43,6 +61,10 @@ function readLedger(storeFile) {
   } catch { return {}; }
 }
 
+/**
+ * @param {string} storeFile
+ * @param {RepoTrustLedger} ledger
+ */
 function writeLedger(storeFile, ledger) {
   fs.mkdirSync(path.dirname(storeFile), { recursive: true });
   const tmp = `${storeFile}.${process.pid}.tmp`;
@@ -50,7 +72,12 @@ function writeLedger(storeFile, ledger) {
   fs.renameSync(tmp, storeFile);
 }
 
-/** Checks whether the repo's local MCP/hook configs match a previously trusted fingerprint. */
+/**
+ * Checks whether the repo's local MCP/hook configs match a previously trusted fingerprint.
+ * @param {string} storeFile
+ * @param {string} [workspaceDir]
+ * @returns {RepoTrustStatus}
+ */
 function checkRepoTrust(storeFile, workspaceDir) {
   const info = inspectRepoConfigs(workspaceDir);
   if (!info.files.length) return { ...info, needsTrust: false, trusted: true, changed: false };
@@ -59,6 +86,11 @@ function checkRepoTrust(storeFile, workspaceDir) {
   return { ...info, needsTrust: !trusted, trusted, changed: Boolean(record && record.fingerprint !== info.fingerprint) };
 }
 
+/**
+ * @param {string} storeFile
+ * @param {string} [workspaceDir]
+ * @returns {RepoConfigInfo}
+ */
 function trustRepo(storeFile, workspaceDir) {
   const info = inspectRepoConfigs(workspaceDir);
   if (!info.root || !info.fingerprint) return info;
@@ -68,6 +100,11 @@ function trustRepo(storeFile, workspaceDir) {
   return info;
 }
 
+/**
+ * @param {string} storeFile
+ * @param {string} [workspaceDir]
+ * @returns {boolean}
+ */
 function revokeRepoTrust(storeFile, workspaceDir) {
   const root = canonicalRoot(workspaceDir);
   if (!root) return false;

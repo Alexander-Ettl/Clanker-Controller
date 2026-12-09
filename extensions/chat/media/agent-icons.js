@@ -27,11 +27,28 @@
   const list = window.PROVIDERS || [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, { id: 'gemini', name: 'Antigravity' }];
   const escapeXml = (text) => String(text).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const monogram = (provider) => `<svg viewBox="0 0 24 24" class="agent-logo" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8"/><text x="12" y="16.2" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor" font-family="sans-serif">${escapeXml(provider.name.charAt(0).toUpperCase())}</text></svg>`;
-  window.PROVIDER_IDS = list.map((provider) => provider.id);
-  window.AGENT_NAMES = Object.fromEntries(list.map((provider) => [provider.id, provider.name]));
-  for (const provider of list) {
-    if (provider.id in LOGOS) continue;
-    const svg = provider.icon || monogram(provider);
-    Object.defineProperty(window.AGENT_ICONS, provider.id, { enumerable: true, get: () => unique(svg) });
+  function applyProviders(providersList, accentCssText) {
+    const next = Array.isArray(providersList) && providersList.length
+      ? providersList
+      : [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, { id: 'gemini', name: 'Antigravity' }];
+    window.PROVIDERS = next;
+    window.PROVIDER_IDS = next.map((provider) => provider.id);
+    window.AGENT_NAMES = Object.fromEntries(next.map((provider) => [provider.id, provider.name]));
+    for (const provider of next) {
+      if (provider.id in LOGOS) continue;
+      const svg = provider.icon || monogram(provider);
+      Object.defineProperty(window.AGENT_ICONS, provider.id, { enumerable: true, configurable: true, get: () => unique(svg) });
+    }
+    if (typeof accentCssText === 'string' && accentCssText && typeof document !== 'undefined') {
+      let styleEl = document.getElementById('clanker-dynamic-provider-accent');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'clanker-dynamic-provider-accent';
+        document.head?.appendChild(styleEl);
+      }
+      styleEl.textContent = accentCssText;
+    }
   }
+  window.syncProviders = applyProviders;
+  applyProviders(list);
 })();

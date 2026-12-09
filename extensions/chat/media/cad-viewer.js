@@ -237,26 +237,32 @@
   const defaultUpAxis = () => normUpAxis(window.CAD_UP_AXIS);
   const autoOrientEnabled = () => window.CAD_AUTO_ORIENT !== false;
   const programOrientationsMap = () => (window.CAD_PROGRAM_ORIENTATIONS && typeof window.CAD_PROGRAM_ORIENTATIONS === 'object' ? window.CAD_PROGRAM_ORIENTATIONS : {});
-  const PROGRAM_PRESET_CHOICES = [
-    ['blender', 'Blender'],
-    ['solidcraft', 'SolidCraft'],
-    ['stepcraft', 'Stepcraft'],
-    ['bambu-studio', 'Bambu Studio'],
-    ['prusaslicer', 'PrusaSlicer'],
-    ['orcaslicer', 'OrcaSlicer'],
-    ['solidworks', 'SolidWorks'],
-    ['fusion', 'Fusion 360'],
-    ['freecad', 'FreeCAD'],
-    ['onshape', 'Onshape'],
-    ['rhino', 'Rhino'],
-    ['openscad', 'OpenSCAD'],
-    ['maya', 'Maya'],
-    ['cinema4d', 'Cinema 4D'],
-    ['inventor', 'Inventor'],
-    ['creo', 'PTC Creo'],
-    ['catia', 'CATIA'],
-    ['siemens-nx', 'Siemens NX'],
+  const FALLBACK_PROGRAM_PRESET_CHOICES = [
+    ['blender', 'Blender', 'z'],
+    ['solidcraft', 'SolidCraft', 'z'],
+    ['stepcraft', 'Stepcraft', 'z'],
+    ['bambu-studio', 'Bambu Studio', 'z'],
+    ['prusaslicer', 'PrusaSlicer', 'z'],
+    ['orcaslicer', 'OrcaSlicer', 'z'],
+    ['solidworks', 'SOLIDWORKS', 'y'],
+    ['fusion', 'Autodesk Fusion', 'z'],
+    ['freecad', 'FreeCAD', 'z'],
+    ['onshape', 'Onshape', 'z'],
+    ['rhino', 'Rhino 3D', 'z'],
+    ['openscad', 'OpenSCAD', 'z'],
+    ['maya', 'Autodesk Maya', 'y'],
+    ['cinema4d', 'Cinema 4D', 'y'],
+    ['inventor', 'Autodesk Inventor', 'y'],
+    ['creo', 'PTC Creo', 'y'],
+    ['catia', 'CATIA', 'z'],
+    ['siemens-nx', 'Siemens NX', 'z'],
   ];
+  const getProgramPresetChoices = () => {
+    const lib = globalThis.cadParsers?.listCadProgramDefaults?.();
+    if (Array.isArray(lib) && lib.length) return lib.map((item) => [item.id, item.label, item.defaultUpAxis]);
+    return FALLBACK_PROGRAM_PRESET_CHOICES;
+  };
+  const PROGRAM_PRESET_CHOICES = getProgramPresetChoices();
   // Cyclic right-handed frame (u, v, w): w is vertical height, (u, v) is the horizontal floor.
   const upFrame = (upAxis) => {
     const w = AXIS_INDEX[normUpAxis(upAxis)];
@@ -7577,13 +7583,15 @@
         axisHead.append(badge);
         toolDrawer.append(axisHead);
 
-        const hintAxis = progSaved?.upAxis || saved;
+        const hintAxis = progSaved?.upAxis || prog?.defaultUpAxis || saved;
         toolDrawer.append(axisPills(state.upAxis, (axis) => setUpAxis(axis), hintAxis, {
           ariaLabel: 'Height axis',
-          hintLabel: progSaved ? 'app' : 'def',
+          hintLabel: progSaved ? 'app' : (prog?.defaultUpAxis ? 'std' : 'def'),
           hintTitle: (a) => progSaved
-            ? `${a.toUpperCase()} — saved for ${prog.label}`
-            : `${a.toUpperCase()} — saved default height axis`,
+            ? `${a.toUpperCase()} — saved override for ${prog.label}`
+            : (prog?.defaultUpAxis
+              ? `${a.toUpperCase()} — ${prog.label} standard default`
+              : `${a.toUpperCase()} — saved default height axis`),
         }));
 
         // Per-program orientation recall / save
@@ -7625,17 +7633,18 @@
           placeholder.value = '';
           placeholder.textContent = `Save ${state.upAxis.toUpperCase()}-up for program…`;
           sel.append(placeholder);
-          for (const [pid, plabel] of PROGRAM_PRESET_CHOICES) {
+          const choices = getProgramPresetChoices();
+          for (const [pid, plabel, pStd] of choices) {
             const opt = document.createElement('option');
             opt.value = pid;
             const existing = progStore[pid];
-            opt.textContent = existing ? `${plabel} (${existing.upAxis.toUpperCase()})` : plabel;
+            opt.textContent = existing ? `${plabel} (${existing.upAxis.toUpperCase()} custom)` : `${plabel} (${String(pStd || 'z').toUpperCase()} std)`;
             sel.append(opt);
           }
           sel.addEventListener('change', () => {
             const pid = sel.value;
             if (!pid) return;
-            const entry = PROGRAM_PRESET_CHOICES.find(([id]) => id === pid);
+            const entry = choices.find(([id]) => id === pid);
             if (entry) saveProgramEntry(entry[0], entry[1]);
           });
           toolDrawer.append(sel);

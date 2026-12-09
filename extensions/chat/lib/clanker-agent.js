@@ -395,13 +395,13 @@ function describe(dir, status) {
   return lines.join('\n');
 }
 
-async function wait(dirs, timeoutSeconds, out) {
+async function wait(dirs, timeoutSeconds, out, { pollMs = 2000 } = {}) {
   const deadline = Date.now() + timeoutSeconds * 1000;
   let statuses;
   for (;;) {
     statuses = dirs.map((dir) => readStatus(dir));
     if (statuses.every((status) => TERMINAL.has(status.state)) || Date.now() >= deadline) break;
-    await sleep(2000);
+    await sleep(Math.min(pollMs, Math.max(10, deadline - Date.now())));
   }
   dirs.forEach((dir, i) => out(describe(dir, statuses[i])));
   if (statuses.some((status) => !TERMINAL.has(status.state))) { out(`Still running after ${clock(timeoutSeconds)}. It keeps going in the background: call \`wait\` again, or read result.partial.md for what exists.`); return 2; }
@@ -474,9 +474,9 @@ async function main(argv, io = {}) {
       out(`started   ${job.id}  ${job.target.agent}:${job.target.model}${job.target.effort ? ` (${job.target.effort})` : ''}`);
       out(`  folder   ${job.dir}`);
       out(`  result   ${path.join(job.dir, 'result.md')}  (result.partial.md while it works; status.json says running/done/failed)`);
-      if (io.inline) { await runJob(job.dir, io); return await wait([job.dir], 1, out); }
+      if (io.inline) { await runJob(job.dir, io); return await wait([job.dir], 1, out, { pollMs: io.pollMs }); }
       if (command === 'start') { out(`  next     wait ${job.id}${cwd === process.cwd() ? '' : ` --cwd "${cwd}"`}   (then read the result file)`); return 0; }
-      return await wait([job.dir], Number(flags.timeout) || WAIT_SECONDS, out);
+      return await wait([job.dir], Number(flags.timeout) || WAIT_SECONDS, out, { pollMs: io.pollMs });
     }
     if (command === 'list') {
       const root = jobsRoot(cwd);
@@ -488,7 +488,7 @@ async function main(argv, io = {}) {
     if (['wait', 'status', 'result', 'cancel'].includes(command)) {
       const dirs = names.map((name) => jobDir(name, cwd));
       if (!dirs.length) throw new Error(`${command} needs a task name.`);
-      if (command === 'wait') return await wait(dirs, Number(flags.timeout) || WAIT_SECONDS, out);
+      if (command === 'wait') return await wait(dirs, Number(flags.timeout) || WAIT_SECONDS, out, { pollMs: io.pollMs });
       if (command === 'status') { dirs.forEach((dir) => out(describe(dir, readStatus(dir)))); return 0; }
       if (command === 'cancel') { dirs.forEach((dir) => out(describe(dir, cancel(dir)))); return 0; }
       for (const dir of dirs) {

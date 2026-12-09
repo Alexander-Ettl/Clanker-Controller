@@ -166,6 +166,8 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
                 prompt_reactions: Some(true),
                 codex_command: None,
                 codex_command_args: vec![],
+                acp_command: None,
+                acp_command_args: vec![],
                 attempt: Some(0),
                 account_id: None,
                 env: BTreeMap::new(),

@@ -77,10 +77,10 @@ function resolveParents(folders) {
   const parentOf = new Map(folders.map(folder => [folder.id, folder.parentId]));
   const settled = new Set();
   for (const folder of folders) {
-    let parent = parentOf.get(folder.id);
+    let parent = parentOf.get(folder.id) ?? null;
     if (parent && (!ids.has(parent) || parent === folder.id)) parent = null;
     // A loop exists if walking up from the candidate parent reaches this folder (unsettled folders still carry their raw link).
-    for (let at = parent, hops = 0; parent && at; at = parentOf.get(at), hops++) {
+    for (let at = parent, hops = 0; parent && at; at = parentOf.get(at) ?? null, hops++) {
       if (at === folder.id || hops > folders.length) { parent = null; break; }
     }
     parentOf.set(folder.id, parent);
@@ -110,6 +110,7 @@ function folderDepth(folders, id) {
 
 /** Every folder below `id`, at any depth. @param {ProjectFolder[]} folders @param {string} id @returns {string[]} */
 function descendantFolderIds(folders, id) {
+  /** @type {string[]} */
   const out = [];
   const queue = [id];
   while (queue.length) {
@@ -119,14 +120,14 @@ function descendantFolderIds(folders, id) {
   return out;
 }
 
-/** How many levels the subtree under `id` has, counting `id` itself. */
+/** How many levels the subtree under `id` has, counting `id` itself. @param {ProjectFolder[]} folders @param {string} id @returns {number} */
 function subtreeHeight(folders, id) {
   let height = 1;
   for (const child of folders.filter(folder => folder.parentId === id)) height = Math.max(height, 1 + subtreeHeight(folders, child.id));
   return height;
 }
 
-/** Whether `id` may sit inside `parentId` (null = top level): no loop, and the whole subtree stays within MAX_DEPTH. */
+/** Whether `id` may sit inside `parentId` (null = top level): no loop, and the whole subtree stays within MAX_DEPTH. @param {ProjectFolder[]} folders @param {string} id @param {string | null} parentId @returns {boolean} */
 function canMoveFolder(folders, id, parentId) {
   if (!folders.some(folder => folder.id === id)) return false;
   if (!parentId) return true;
@@ -283,7 +284,9 @@ function setProjectFolder(folders, projectId, folderId, existingProjectIds = nul
 function setFolderProjects(folders, folderId, projectIds, existingProjectIds = null, now = Date.now()) {
   const base = normalizeFolders(folders, existingProjectIds);
   if (!base.some(folder => folder.id === folderId)) return base;
+  /** @type {string[]} */
   const nextIds = [];
+  /** @type {Set<string>} */
   const nextSet = new Set();
   for (const id of Array.isArray(projectIds) ? projectIds : []) {
     if (typeof id !== 'string' || !id || nextSet.has(id)) continue;

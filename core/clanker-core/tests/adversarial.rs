@@ -263,6 +263,8 @@ fn minimal_start_cmd(
         prompt_reactions: Some(false),
         codex_command: None,
         codex_command_args: Vec::new(),
+        acp_command: None,
+        acp_command_args: Vec::new(),
         attempt: Some(0),
         account_id: None,
         env: BTreeMap::new(),

@@ -19,9 +19,12 @@
     return null;
   }
 
-  /** The target of a whole card, from its command. `kind` is the card's kind (read, edit, search, web, ...). */
+  /** The target of a whole card, from its command. `kind` is the card's kind (read, edit, delete, move, search, web, ...). */
   function cardTarget(kind, command) {
-    const text = String(command || '').trim();
+    let text = String(command || '').trim();
+    if (kind === 'move' && text.includes(' → ')) {
+      text = text.split(' → ').pop().trim();
+    }
     const url = text.match(/^https?:\/\/[^\s"']+/i);
     if (url && (kind === 'web' || kind === 'other' || kind === 'read' || text === url[0])) return { type: 'url', value: url[0] };
     const file = pathIn(text);
@@ -29,8 +32,8 @@
     if (IMAGE.test(file)) return { type: 'image', value: file };
     if (AUDIO.test(file)) return { type: 'audio', value: file };
     if (VIDEO.test(file)) return { type: 'video', value: file };
-    // Only a read or an edit is known to name a file; a path inside another tool's command is left alone.
-    if ((kind === 'read' || kind === 'edit') && (/[\\/]|\.[A-Za-z0-9_+-]{1,16}$/.test(file) || KNOWN_FILE.test(file))) return { type: 'file', value: file };
+    // Read, edit, delete, move, or LSP diagnostics cards name a file target; a path inside another tool's command is left alone.
+    if ((kind === 'read' || kind === 'edit' || kind === 'delete' || kind === 'move' || kind === 'lsp') && (/[\\/]|\.[A-Za-z0-9_+-]{1,16}$/.test(file) || KNOWN_FILE.test(file))) return { type: 'file', value: file };
     return null;
   }
 

@@ -79,10 +79,10 @@ function cleanOptions(input) {
 }
 
 class InvestigationManager extends EventEmitter {
-  constructor({ storageDir, projects, runner, readQuota, isForegroundBusy = () => false, availableModels = () => [], now = Date.now, pollMs = 15000, maxParallel = () => 1, maxAgents = () => 12,
+  constructor({ storageDir, projects, runner, readQuota, isForegroundBusy = () => false, availableModels = () => [], now = Date.now, pollMs = 15000, resumeDelayMs = 1500, gatePollMs = 2000, maxParallel = () => 1, maxAgents = () => 12,
     keepAwake = null, resolveFixer = async () => null, resolveRole = async () => ({ target: null, skipped: [] }), canRun = () => ({ ok: true }), visorDir = () => null, compliance = () => ({}) }) {
     super();
-    Object.assign(this, { projects, runner, readQuota, isForegroundBusy, availableModels, now, pollMs, maxParallel, resolveFixer, roleResolver: resolveRole, canRun, visorDir, compliance, keepAwakeFactory: keepAwake });
+    Object.assign(this, { projects, runner, readQuota, isForegroundBusy, availableModels, now, pollMs, resumeDelayMs, gatePollMs, maxParallel, resolveFixer, roleResolver: resolveRole, canRun, visorDir, compliance, keepAwakeFactory: keepAwake });
     this.actives = new Map(); this.pending = new Set(); this.admitting = false; this.disposed = false; this.awake = null; this.saveTimer = null;
     this.slots = new Semaphore(Number(maxAgents()) || 12); this.maxAgents = maxAgents;
     this.dir = path.join(storageDir, 'investigations');
@@ -240,7 +240,7 @@ class InvestigationManager extends EventEmitter {
     if (this.timer || this.disposed) return;
     this.timer = setInterval(() => void this.tick(), this.pollMs);
     // A loop that was running when the IDE closed is picked up right away, without waiting for the first poll.
-    if (this.state.jobs.some(job => job.enabled && job.resumeRunId)) { const first = setTimeout(() => void this.tick(), 1500); first.unref?.(); }
+    if (this.state.jobs.some(job => job.enabled && job.resumeRunId)) { const first = setTimeout(() => void this.tick(), this.resumeDelayMs); first.unref?.(); }
   }
   defer(job, reason) { job.reason = reason; job.nextRunAt = this.now() + 60000; this.persist(); }
 
@@ -331,7 +331,7 @@ class InvestigationManager extends EventEmitter {
   async gate(job, run, signal) {
     if (!this.yieldsToForeground(job)) return;
     const started = this.now();
-    while (this.yieldsToForeground(job) && this.now() - started < GATE_MAX_MS) await sleep(2000, signal);
+    while (this.yieldsToForeground(job) && this.now() - started < GATE_MAX_MS) await sleep(this.gatePollMs, signal);
     run.pausedMs = (run.pausedMs || 0) + (this.now() - started);
   }
 

@@ -3059,4 +3059,35 @@ export const scenarios = [
     assert.equal(await card.locator('[data-role="rgQrBox"] svg').count(), 1);
     assert.equal(await card.locator('[data-role="rgToggle"]').textContent(), 'Stop gateway');
   } },
+  { id: 'a11y-keyboard-focus', height: 820, focus: MODAL, scope: MODAL, setup: async page => {
+    const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    await send({ type: 'openSettings', tab: 'chats' });
+    const modal = page.locator('#settingsModal');
+    // Background transcript and composer must be inert while modal is open
+    assert.equal(await page.locator('.transcript').evaluate(el => el.hasAttribute('inert')), true);
+    assert.equal(await page.locator('.compose-row').evaluate(el => el.hasAttribute('inert')), true);
+    // Tabs must link cleanly to their tabpanel via aria-controls / aria-labelledby
+    const chatsTab = modal.locator('.cs-tab[data-tab="chats"]');
+    assert.equal(await chatsTab.getAttribute('aria-controls'), 'cs-pane-chats');
+    assert.equal(await modal.locator('#cs-pane-chats').getAttribute('aria-labelledby'), 'cs-tab-chats');
+    // WAI-ARIA radiogroup arrow-key navigation in Post-Turn Checks mode picker
+    await send({
+      type: 'postTurnSettings',
+      projects: [{ id: 'clanker', name: 'Clanker Controller' }],
+      activeProjectId: 'clanker',
+      configs: { clanker: { mode: 'off', command: '', autoFix: false, maxBounces: 1, skill: '', onlySubstantive: true, locked: false } },
+      skills: [],
+    });
+    const offRadio = modal.locator('[data-pt-mode="off"]');
+    await offRadio.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await modal.locator('[data-pt-mode="command"]').getAttribute('aria-checked'), 'true');
+    assert.equal(await modal.locator('[data-pt-mode="command"]').evaluate(el => el === document.activeElement), true);
+    // Escape closes modal and removes inert from background, then reopen for screenshot check
+    await page.keyboard.press('Escape');
+    assert.equal(await modal.isVisible(), false);
+    assert.equal(await page.locator('.transcript').evaluate(el => el.hasAttribute('inert')), false);
+    await send({ type: 'openSettings', tab: 'chats' });
+    await page.evaluate(() => { const b = document.querySelector('#settingsModal .fs-modal-body'); if (b) b.scrollTop = 0; });
+  } },
 ];

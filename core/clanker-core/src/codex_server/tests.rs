@@ -77,6 +77,8 @@ fn make_turn_request(cwd: &str, turn: &Value) -> DriverTurnRequest {
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned),
             codex_command_args: Vec::new(),
+            acp_command: None,
+            acp_command_args: Vec::new(),
             attempt: turn
                 .get("attempt")
                 .and_then(Value::as_u64)

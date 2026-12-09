@@ -13,6 +13,8 @@
     "check": "node extensions/chat/test/check.js",
     "typecheck": "node scripts/typecheck.mjs",
     "test": "node --test extensions/chat/test/*.test.js extensions/chat/test/fake-cli/*.test.js extensions/usage/test/usage.test.js",
+    "test:atlas": "node scripts/verify-atlas-wiki.mjs",
+    "test:preview-ui": "node extensions/chat/test/clanker-preview-ui.mjs",
     "test:fake-cli": "node --test extensions/chat/test/fake-cli/*.test.js",
     "render": "node extensions/chat/test/audits/render.mjs",
     "verify:models": "node scripts/verify-model-provider-identity.mjs",
@@ -30,6 +32,7 @@
     "sync:dashboard": "node scripts/build-dev-dashboard.mjs"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "markdown-it": "^14.3.3",
     "pdfjs-dist": "6.4.299",
     "playwright": "^1.55.0"

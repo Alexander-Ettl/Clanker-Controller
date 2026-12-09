@@ -274,8 +274,8 @@
         </div>
         <div class="panes">
           <div class="pane">
-            <div class="pane-label"><b>Clanker Controller</b>0.5.3<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
-            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.5.3"></iframe></div>
+            <div class="pane-label"><b>Clanker Controller</b>0.5.6<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.5.6"></iframe></div>
           </div>
         </div>
       </section>
@@ -316,7 +316,7 @@
         <div class="doc-head">
           <div>
             <h1>Style guide</h1>
-            <p>The Liquid Glass system of Clanker Controller 0.5.3: tokens and components from <code>extensions/chat/media/style.css</code>, shown in the active theme.</p>
+            <p>The Liquid Glass system of Clanker Controller 0.5.6: tokens and components from <code>extensions/chat/media/style.css</code>, shown in the active theme.</p>
           </div>
         </div>
 
@@ -453,7 +453,9 @@
       { id: 'consultant', guide: 'atlas/screens-and-walkthroughs/#consultant-brief', group: 'Walkthroughs', title: 'Consultant brief', sub: '6-turn chat: pricing, Excel, redline & deck', state: 'consultant',
         lede: 'One chat for strategy and advisory work: EU competitor CSV, 3-year Excel unit economics, marked-up supplier MSA redline, quoted interview audio, and a board-ready PDF deck.', next: ['agents'] },
       { id: 'agents', guide: 'integrations/remote-and-editor-bridges/#multi-lane-routines-and-agents-panel', group: 'Agents', title: 'Managing agents', sub: 'Subagents, Councils, Routines & narrow rail', state: 'agents',
-        lede: 'Inspect live helper agents, multi-lane Routines and Council runs from the top-right Agents button; narrow panels collapse the list into a left-side vertical icon rail with spinners and status dots.', next: ['loops'] },
+        lede: 'Inspect live helper agents, multi-lane Routines and Council runs from the top-right Agents button; narrow panels collapse the list into a left-side vertical icon rail with spinners and status dots.', next: ['acp', 'loops'] },
+      { id: 'acp', guide: 'providers/turns-and-handoffs/#custom-acp-v1-agents', group: 'Agents', title: 'Custom ACP v1 agents', sub: '32 registry presets, brand SVGs & live handshake', state: 'settings-acp',
+        lede: 'Connect OpenCode, Goose, Kimi Code, Cline, Cursor Agent, Kiro, Qwen, Mistral Vibe and 20+ other ACP v1 stdio agents with official brand icons, workspace-confined fs/terminal capabilities, and one-click handshake testing.', next: ['loops', 'settings'] },
       { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', state: 'loops',
         lede: 'Long review and fix cycles show the current round, what was verified, and how much quota they keep in reserve.', next: [] },
       { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Mic loopback test, transcription and dictionary', state: 'voice',
@@ -466,8 +468,8 @@
         lede: 'Select completed turns, review highlighted redactions before saving a .clanker-share file or copying Markdown, and open received files read-only.', next: ['knowledge', 'manage'] },
       { id: 'knowledge', guide: 'chat/projects-and-worktrees/#knowledge-bases', group: 'Organize', title: 'Knowledge and team skills', sub: 'Offline GitHub repos and skill review', state: 'settings-knowledge',
         lede: 'Link GitHub or GitHub Enterprise repos to all projects or chosen ones for offline reference, and review repo skills before trusting them.', next: ['settings'] },
-      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Accounts, Usage History, Typing and routing', state: 'settings',
-        lede: 'Manage CLI accounts, Gemini API key pools, Usage History charts, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
+      { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Accounts, ACP, Usage History, Post-Turn & Remote', state: 'settings',
+        lede: 'Manage CLI accounts, Gemini API key pools, 32+ ACP v1 agents, Usage History across 30+ projects, per-project Post-Turn checks, Remote Gateway QR pairing, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
       { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', state: 'settings-developer',
         lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
     ];

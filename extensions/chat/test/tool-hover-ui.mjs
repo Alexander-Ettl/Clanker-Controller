@@ -47,6 +47,16 @@ try {
     await rowOf(read).hover();
     await page.waitForFunction(() => document.querySelector('#tool-hover-card .th-sub')?.textContent.includes('app.js'), null, { timeout: 900 });
     assert.ok(Date.now() - t0 < 900);
+    const inlineHead = await hover.evaluate((el) => {
+      const name = el.querySelector('.th-top > .th-name')?.getBoundingClientRect();
+      const sub = el.querySelector('.th-top > .th-sub.is-path.is-inline')?.getBoundingClientRect();
+      return {
+        inTop: Boolean(sub),
+        sameRow: Boolean(name && sub && Math.abs(name.top - sub.top) <= 6),
+        rightOfName: Boolean(name && sub && sub.left >= name.right),
+      };
+    });
+    assert.deepEqual(inlineHead, { inTop: true, sameRow: true, rightOfName: true }, 'file path renders inline in the popup header');
     assert.deepEqual(await hover.locator('.tv-n').allTextContents(), ['10', '11', '12']);
     await page.waitForTimeout(250);
     await hover.screenshot({ path: path.join(out, `read-${light ? 'light' : 'dark'}.png`) });

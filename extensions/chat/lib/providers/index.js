@@ -69,7 +69,7 @@ function autoCompacts(id, env = process.env) {
 }
 
 /** What the webviews need: no functions, nothing about the machine. */
-const displayList = () => all().map(({ id, name, accountName, company, color, cli, icon, headlessApprovals, optional }) => ({ id, name, accountName, company, color, cli, headlessApprovals: headlessApprovals !== false, ...(optional ? { optional: true } : {}), ...(icon ? { icon } : {}) }));
+const displayList = () => all().map(({ id, name, accountName, company, color, cli, icon, headlessApprovals, optional, isAcp }) => ({ id, name, accountName, company, color, cli, headlessApprovals: headlessApprovals !== false, ...(optional ? { optional: true } : {}), ...(isAcp ? { isAcp: true } : {}), ...(icon ? { icon } : {}) }));
 
 /** The accent rules a provider needs in the webviews (the built-in ones also sit in style.css; the same rule twice is harmless). */
 function accentCss(list = displayList()) {

@@ -14,7 +14,7 @@
     { id: 'grok', name: 'Grok', accountName: 'Grok Build', cli: 'grok', company: 'xAI', optional: true },
   ];
   const CLI_NAMES = Object.fromEntries(REGISTRY.map((provider) => [provider.id, provider.cli]));
-  const PROVIDERS = window.PROVIDER_IDS || ['claude', 'codex', 'gemini', 'copilot', 'grok']; // from the extension's registry (agent-icons.js)
+  const PROVIDERS = REGISTRY.filter((provider) => !provider.isAcp).map((provider) => provider.id); // built-in CLIs shown under Your CLIs; custom ACP agents live in ACP v1 Agents below
 
   // The same triangle as the Auto entry in the model picker (agent-icons.js).
   const autoGlyph = () => (window.autoIcon ? window.autoIcon() : ICON.route);
@@ -544,40 +544,29 @@
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Auto-orient 3D previews</span><span class="cs-desc">Detect the vertical axis and hero angle from geometry whenever a file’s program has no saved orientation.</span></div>
-            <button class="cs-switch" id="cadAutoOrientSwitch" type="button" role="switch" aria-checked="true" aria-label="Auto-orient 3D previews"></button>
+            <button class="cs-switch" id="cadAutoOrientSwitch" data-role="cadAutoOrientSwitch" type="button" role="switch" aria-checked="true" aria-label="Auto-orient 3D previews"></button>
           </div>
           <div class="cs-row cs-cad-progs-row">
-            <div class="cs-info"><span class="cs-title">Per-program 3D orientations</span><span class="cs-desc">Saved height axis and camera angles recalled automatically for each CAD/3D program (e.g. Blender, SolidCraft, Stepcraft, SolidWorks).</span></div>
+            <div class="cs-info"><span class="cs-title">Per-program 3D orientations</span><span class="cs-desc">Defaults automatically to each program’s documented standard axis across 77 CAD &amp; 3D tools (e.g. Blender, SolidCraft, SOLIDWORKS, Maya). Override any program below.</span></div>
             <div class="cad-prog-list" data-role="cadProgramOrientations"></div>
             <div class="cad-prog-add">
-              <select class="cs-select cad-prog-select" id="cadProgAddSelect" aria-label="Add program orientation">
-                <option value="">Add program…</option>
-                <option value="blender">Blender</option>
-                <option value="solidcraft">SolidCraft</option>
-                <option value="stepcraft">Stepcraft</option>
-                <option value="bambu-studio">Bambu Studio</option>
-                <option value="prusaslicer">PrusaSlicer</option>
-                <option value="orcaslicer">OrcaSlicer</option>
-                <option value="solidworks">SolidWorks</option>
-                <option value="fusion">Fusion 360</option>
-                <option value="freecad">FreeCAD</option>
-                <option value="onshape">Onshape</option>
-                <option value="rhino">Rhino</option>
-                <option value="openscad">OpenSCAD</option>
-                <option value="maya">Maya</option>
-                <option value="cinema4d">Cinema 4D</option>
-                <option value="inventor">Inventor</option>
-                <option value="creo">PTC Creo</option>
-                <option value="catia">CATIA</option>
-                <option value="siemens-nx">Siemens NX</option>
+              <select class="cs-select cad-prog-select" id="cadProgAddSelect" data-role="cadProgAddSelect" aria-label="Override program orientation">
+                <option value="">Override program…</option>
               </select>
-              <div class="pill-track cad-prog-add-axes" role="group" aria-label="Axis for added program">
+              <div class="pill-track cad-prog-add-axes" role="group" aria-label="Axis for selected program">
                 <button class="cad-prog-add-axis" data-axis="x" type="button">X</button>
                 <button class="cad-prog-add-axis" data-axis="y" type="button">Y</button>
                 <button class="cad-prog-add-axis active" data-axis="z" type="button">Z</button>
               </div>
-              <button class="cs-btn cad-prog-add-btn" id="cadProgAddBtn" type="button">Save</button>
+              <button class="cs-btn cad-prog-add-btn" id="cadProgAddBtn" data-role="cadProgAddBtn" type="button">Save</button>
             </div>
+            <details class="cad-prog-library" id="cadProgLibrary" data-role="cadProgLibrary">
+              <summary id="cadProgLibrarySummary" data-role="cadProgLibrarySummary">Browse built-in defaults</summary>
+              <div class="cad-prog-lib-body">
+                <input class="cad-prog-lib-filter" id="cadProgLibFilter" data-role="cadProgLibFilter" type="search" placeholder="Filter programs (e.g. SolidWorks, Maya, KiCad)…" aria-label="Filter built-in 3D program defaults">
+                <div class="cad-prog-lib-grid" id="cadProgLibGrid" data-role="cadProgLibGrid"></div>
+              </div>
+            </details>
           </div>
         </section>
       </div>
@@ -661,6 +650,10 @@
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats. Turn off to hide chat folder controls and list chats flat.</span></div>
             <button class="cs-switch" data-role="chatFolders" role="switch" aria-checked="true" aria-label="Chat folders" type="button"></button>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Early compaction threshold</span><span class="cs-desc">Automatically create a clean checkpoint once context reaches this share of the window (50–95%, default 90%). You can also run <code>/compact</code> anytime.</span></div>
+            <div class="cs-slider"><input type="range" data-role="autoCompactThreshold" min="50" max="95" step="5" value="90" aria-label="Early compaction threshold"><output data-role="autoCompactThresholdOut">90%</output></div>
           </div>
         </section>
       </div>
@@ -835,9 +828,9 @@
 
     <div class="cs-pane" data-pane="usageHistory" role="tabpanel" hidden>
       <div class="cs-pane-head cs-uh-pane-head">
-        <div>
+        <div class="cs-uh-head-copy">
           <h3 class="cs-pane-title">Usage History</h3>
-          <p class="cs-pane-sub">Tokens spent across models, providers, and project components with equivalent pay-per-token API cost.</p>
+          <p class="cs-pane-sub">Tokens and equivalent API value across time, projects, models, and providers.</p>
         </div>
         <div class="cs-uh-head-tools">
           <div class="cs-uh-seg" role="group" aria-label="Time range" data-role="uhRangeGroup">
@@ -856,7 +849,8 @@
           <div class="cs-uh-kpi-sub" data-role="uhTotalTurns">Loading history…</div>
         </div>
         <div class="cs-uh-kpi">
-          <span class="cs-uh-kpi-label">Input · Output · Cache</span>
+          <span class="cs-uh-kpi-label">Cache efficiency</span>
+          <div class="cs-uh-kpi-val" data-role="uhCacheHit">—</div>
           <div class="cs-uh-split-bar" data-role="uhSplitBar" aria-hidden="true"></div>
           <div class="cs-uh-kpi-sub" data-role="uhSplitText">—</div>
         </div>
@@ -882,16 +876,65 @@
             <div class="cs-uh-card-controls">
               <div class="cs-uh-seg" role="group" aria-label="Chart metric" data-role="uhMetricGroup">
                 <button type="button" class="cs-uh-seg-btn" data-uh-metric="tokens" aria-pressed="true">Tokens</button>
-                <button type="button" class="cs-uh-seg-btn" data-uh-metric="cost" aria-pressed="false">API cost</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-metric="cost" aria-pressed="false">Cost</button>
               </div>
               <div class="cs-uh-seg" role="group" aria-label="Chart stacking" data-role="uhStackGroup">
                 <button type="button" class="cs-uh-seg-btn" data-uh-stack="provider" aria-pressed="true">Provider</button>
-                <button type="button" class="cs-uh-seg-btn" data-uh-stack="type" aria-pressed="false">In / Out / Cache</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-stack="type" aria-pressed="false">In/Out/Cache</button>
               </div>
             </div>
           </div>
           <div class="cs-uh-chart-wrap" data-role="uhChartWrap"></div>
           <div class="cs-uh-legend" data-role="uhLegend"></div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <div class="cs-uh-proj-charts">
+          <section class="cs-card cs-uh-mini-card">
+            <div class="cs-uh-card-head">
+              <div class="cs-uh-card-title-wrap">
+                <span class="cs-uh-card-title">Project token share</span>
+                <span class="cs-uh-readout" data-role="uhDonutSub">Top projects vs. rest</span>
+              </div>
+            </div>
+            <div class="cs-uh-donut-body" data-role="uhDonutWrap"></div>
+          </section>
+          <section class="cs-card cs-uh-mini-card">
+            <div class="cs-uh-card-head">
+              <div class="cs-uh-card-title-wrap">
+                <span class="cs-uh-card-title" data-role="uhDistTitle">Distribution across projects</span>
+                <span class="cs-uh-readout" data-role="uhDistReadout">Ranked from highest to lowest</span>
+              </div>
+              <div class="cs-uh-seg" role="group" aria-label="Distribution scale" data-role="uhScaleGroup">
+                <button type="button" class="cs-uh-seg-btn" data-uh-scale="linear" aria-pressed="false">Lin</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-scale="log" aria-pressed="true">Log</button>
+              </div>
+            </div>
+            <div class="cs-uh-dist-wrap" data-role="uhDistWrap"></div>
+            <div class="cs-uh-extremes" data-role="uhExtremes"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-table-card cs-uh-projects-card">
+          <div class="cs-uh-card-head">
+            <div class="cs-uh-card-title-wrap">
+              <span class="cs-uh-card-title" data-role="uhProjectsTitle">Token usage by project</span>
+              <span class="cs-uh-readout" data-role="uhProjectsSub"></span>
+            </div>
+            <div class="cs-uh-card-controls">
+              <input type="search" class="cs-uh-search" data-role="uhProjectFilter" placeholder="Filter projects…" aria-label="Filter projects">
+              <div class="cs-uh-seg" role="group" aria-label="Sort projects" data-role="uhProjectSort">
+                <button type="button" class="cs-uh-seg-btn" data-uh-psort="most" aria-pressed="true">Most</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-psort="least" aria-pressed="false">Least</button>
+                <button type="button" class="cs-uh-seg-btn" data-uh-psort="name" aria-pressed="false">A–Z</button>
+              </div>
+            </div>
+          </div>
+          <div class="cs-uh-table cs-uh-projects-table" data-role="uhProjectsTable"></div>
+          <div class="cs-uh-projects-foot" data-role="uhProjectsFoot"></div>
         </section>
       </div>
 
@@ -909,11 +952,11 @@
       </div>
 
       <div class="cs-grp">
-        <details class="cs-card cs-group cs-uh-comp-card" data-role="uhCompDetails" open>
+        <details class="cs-card cs-group cs-uh-comp-card" data-role="uhCompDetails">
           <summary class="cs-row">
             <span class="cs-icon">${ICON.layers}</span>
             <div class="cs-info">
-              <span class="cs-title">By project component</span>
+              <span class="cs-title">By work component</span>
               <span class="cs-desc" data-role="uhCompSub">Categorized by chat work context (Interface, Backend, Research, Testing, CAD…).</span>
             </div>
             ${ICON.chevron}
@@ -1038,15 +1081,19 @@
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Suggestions</span></div>
         <section class="cs-card cs-typing">
-          <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Typing suggestions</span><span class="cs-desc">Uses your project vocabulary and recent prompts. Tab accepts the first suggestion.</span></div>
-            <select class="cs-select" data-role="typingPrediction" aria-label="Typing suggestions"><option value="off">Off</option><option value="pills">Pills</option><option value="ghost">Ghost text</option><option value="both">Both</option></select>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Typing suggestions</span><span class="cs-desc">Master switch for all typing suggestions. Your style, local model, and cloud fallback stay saved when turned off.</span></div>
+            <button class="cs-switch" data-role="typingSuggestions" role="switch" aria-checked="false" aria-label="Typing suggestions" type="button"></button>
           </div>
-          <div class="cs-row cs-row-wrap">
+          <div class="cs-row cs-row-wrap" data-typing-sub>
+            <div class="cs-info"><span class="cs-title">Suggestion style</span><span class="cs-desc">Instant local word completions use your dictionary, open file identifiers, and recent prompts — even with models off. Tab accepts the first suggestion.</span></div>
+            <select class="cs-select" data-role="typingPrediction" aria-label="Suggestion style"><option value="ghost">Ghost text</option><option value="pills">Pills</option><option value="both">Both</option></select>
+          </div>
+          <div class="cs-row cs-row-wrap" data-typing-sub>
             <div class="cs-info"><span class="cs-title">Local phrase model</span><span class="cs-desc">Optional model that runs on your CPU and suggests longer phrases.</span><span class="cs-typing-model" data-role="typingModelActions" hidden><span class="cs-tag" data-role="typingModelStatus" role="status"></span><button type="button" class="cs-btn is-small" data-role="typingInstall">Download</button></span></div>
             <select class="cs-select" data-role="typingModel" aria-label="Local phrase model"><option value="off">Off</option><option value="qwen3-0.6b">Qwen3 0.6B · Recommended</option><option value="qwen3-1.7b">Qwen3 1.7B</option></select>
           </div>
-          <div class="cs-row cs-row-wrap">
+          <div class="cs-row cs-row-wrap" data-typing-sub>
             <div class="cs-info"><span class="cs-title">Cloud fallback</span><span class="cs-desc">Sends the end of your draft when the local model has no phrase. Private projects stay local.</span></div>
             <select class="cs-select" data-role="typingFallback" aria-label="Cloud fallback"><option value="off">Off</option><option value="groq">Groq</option><option value="cloudflare-chat">Workers AI</option></select>
           </div>
@@ -1474,6 +1521,41 @@
       <div class="cs-cli-heading"><div class="cs-info"><span class="cs-title">Your CLIs</span><span class="cs-desc">Removing one only disconnects it from Clanker.</span></div><div class="cs-actions"><button class="cs-btn is-small" data-role="connectAllClis" type="button">${ICON.plug}<span>Set up all</span></button><button class="cs-btn is-small" data-role="checkCliConnections" type="button">${ICON.refresh}<span>Check</span></button></div></div>
       <div class="cs-providers" data-role="providers"></div>
       <div class="cs-pane-body" data-role="modelsBody">
+      <div class="cs-grp" data-role="acpAgentsGroup">
+        <div class="cs-grp-head"><span class="cs-grp-title">ACP v1 Agents</span><span class="cs-acp-proto">JSON-RPC stdio</span></div>
+        <section class="cs-card cs-acp-card" data-role="acpAgentsCard">
+          <div class="cs-row">
+            <span class="cs-icon">${ICON.plug}</span>
+            <div class="cs-info"><span class="cs-title">Custom ACP agents</span><span class="cs-desc">Add any ACP v1 stdio agent directly to the chat model picker.</span></div>
+            <button class="cs-btn is-small" data-role="acpAddBtn" type="button">+ Add agent</button>
+          </div>
+          <div class="cs-acp-presets" data-role="acpPresets" role="group" aria-label="ACP starter presets"></div>
+          <div class="cs-acp-more-wrap" data-role="acpMoreWrap" hidden>
+            <input class="cs-field cs-acp-search" data-role="acpSearch" type="search" placeholder="Filter 30+ ACP registry agents…" aria-label="Filter ACP agents" autocomplete="off" spellcheck="false">
+            <div class="cs-acp-presets is-more" data-role="acpMorePresets" role="group" aria-label="More ACP agents"></div>
+          </div>
+          <div class="cs-acp-list" data-role="acpList"></div>
+          <form class="cs-acp-form" data-role="acpForm" hidden>
+            <div class="cs-acp-install-hint" data-role="acpInstallHint" hidden></div>
+            <div class="cs-acp-grid">
+              <label class="cs-acp-field"><span>Agent ID</span><input class="cs-field" data-role="acpIdInput" type="text" placeholder="opencode" autocomplete="off" spellcheck="false" required></label>
+              <label class="cs-acp-field"><span>Display name</span><input class="cs-field" data-role="acpLabelInput" type="text" placeholder="OpenCode" autocomplete="off" spellcheck="false"></label>
+              <label class="cs-acp-field"><span>Command</span><input class="cs-field" data-role="acpCmdInput" type="text" placeholder="opencode" autocomplete="off" spellcheck="false" required></label>
+              <label class="cs-acp-field"><span>Arguments</span><input class="cs-field" data-role="acpArgsInput" type="text" placeholder="acp" autocomplete="off" spellcheck="false"></label>
+              <label class="cs-acp-field"><span>Model <em class="cs-acp-opt">(optional)</em></span><input class="cs-field" data-role="acpModelInput" type="text" placeholder="Default agent model" autocomplete="off" spellcheck="false"></label>
+              <label class="cs-acp-field"><span>Mode <em class="cs-acp-opt">(optional)</em></span><input class="cs-field" data-role="acpModeInput" type="text" placeholder="e.g. code" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <div class="cs-acp-form-foot">
+              <span class="cs-status cs-acp-status" data-role="acpStatus" role="status"></span>
+              <div class="cs-actions">
+                <button class="cs-btn is-quiet is-small" data-role="acpTestFormBtn" type="button">Test</button>
+                <button class="cs-btn is-quiet is-small" data-role="acpCancelBtn" type="button">Cancel</button>
+                <button class="cs-btn is-primary is-small" data-role="acpSaveBtn" type="submit">${ICON.check}<span>Save to Model Picker</span></button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">System Prompt</span></div>
         <section class="cs-card cs-sysprompt" data-role="systemPromptCard">
@@ -2167,6 +2249,46 @@
     const names = window.AGENT_NAMES || { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' };
     const tabs = body.querySelectorAll('.cs-tab');
     const panes = body.querySelectorAll('.cs-pane');
+    // A11Y-01: Link every tab <-> tabpanel via aria-controls / aria-labelledby and wire WAI-ARIA radiogroup arrow keys.
+    tabs.forEach((tab) => {
+      const id = tab.dataset.tab;
+      if (!id) return;
+      tab.id ||= `cs-tab-${id}`;
+      tab.setAttribute('aria-controls', `cs-pane-${id}`);
+    });
+    panes.forEach((pane) => {
+      const id = pane.dataset.pane;
+      if (!id) return;
+      pane.id ||= `cs-pane-${id}`;
+      pane.setAttribute('aria-labelledby', `cs-tab-${id}`);
+    });
+    const syncRadioTabIndexes = (group) => {
+      const radios = [...group.querySelectorAll('[role="radio"], .mode-pill, .provider-pill, .format-pill')];
+      if (!radios.length) return;
+      const checked = radios.find((r) => r.getAttribute('aria-checked') === 'true' || r.classList.contains('active')) || radios.find((r) => !r.disabled) || radios[0];
+      radios.forEach((r) => { r.tabIndex = r === checked ? 0 : -1; });
+    };
+    body.querySelectorAll('[role="radiogroup"]').forEach((group) => {
+      syncRadioTabIndexes(group);
+      group.addEventListener('click', () => requestAnimationFrame(() => syncRadioTabIndexes(group)));
+      group.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+        const radios = [...group.querySelectorAll('[role="radio"], .mode-pill, .provider-pill, .format-pill')].filter((r) => !r.disabled && !r.hidden);
+        if (radios.length < 2) return;
+        const cur = radios.indexOf(event.target.closest('button'));
+        if (cur < 0) return;
+        event.preventDefault();
+        const nextIdx = event.key === 'Home' ? 0
+          : event.key === 'End' ? radios.length - 1
+            : (event.key === 'ArrowRight' || event.key === 'ArrowDown')
+              ? (cur + 1) % radios.length
+              : (cur - 1 + radios.length) % radios.length;
+        const next = radios[nextIdx];
+        radios.forEach((r) => { r.tabIndex = r === next ? 0 : -1; });
+        next.focus();
+        next.click();
+      });
+    });
     const TAB_ALIASES = { general: 'accounts', loops: 'safety', compliance: 'safety' };
     const pingLabel = $('pingClis').querySelector('span');
     const formatPills = body.querySelectorAll('.format-pill');
@@ -2229,78 +2351,219 @@
     const cadProgAddSelect = $('cadProgAddSelect');
     const cadProgAddBtn = $('cadProgAddBtn');
     const cadProgAddAxisBtns = body.querySelectorAll('.cad-prog-add-axis');
+    const cadProgLibraryEl = $('cadProgLibrary');
+    const cadProgLibrarySummary = $('cadProgLibrarySummary');
+    const cadProgLibFilter = $('cadProgLibFilter');
+    const cadProgLibGrid = $('cadProgLibGrid');
+    const getCadProgramLibrary = () => {
+      const list = window.cadParsers?.listCadProgramDefaults?.() || window.CAD_PROGRAM_LIBRARY;
+      return Array.isArray(list) ? list : [];
+    };
+    const getCadProgramById = (id) => getCadProgramLibrary().find((p) => p.id === id) || null;
     let cadProgAddAxis = 'z';
-    const renderCadProgramOrientations = (map) => {
-      if (!cadProgListEl) return;
-      const entries = Object.entries(map && typeof map === 'object' ? map : {})
-        .filter(([, v]) => v && (v.upAxis === 'x' || v.upAxis === 'y' || v.upAxis === 'z'))
-        .sort((a, b) => (a[1].label || a[0]).localeCompare(b[1].label || b[0]));
-      cadProgListEl.innerHTML = '';
-      if (!entries.length) {
-        const empty = document.createElement('span');
-        empty.className = 'cad-prog-empty';
-        empty.textContent = 'None saved yet — auto-orient handles models until you save one.';
-        cadProgListEl.append(empty);
-        return;
+    const setCadProgAddAxis = (axis) => {
+      cadProgAddAxis = axis === 'x' || axis === 'y' || axis === 'z' ? axis : 'z';
+      for (const b of cadProgAddAxisBtns) b.classList.toggle('active', b.dataset.axis === cadProgAddAxis);
+    };
+    const populateCadProgramSelect = () => {
+      if (!cadProgAddSelect) return;
+      const lib = getCadProgramLibrary();
+      const prev = cadProgAddSelect.value;
+      cadProgAddSelect.innerHTML = '';
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = 'Override program…';
+      cadProgAddSelect.append(placeholder);
+      const byCategory = new Map();
+      for (const item of lib) {
+        const cat = item.category || 'Other';
+        if (!byCategory.has(cat)) byCategory.set(cat, []);
+        byCategory.get(cat).push(item);
       }
-      for (const [id, entry] of entries) {
-        const chip = document.createElement('div');
-        chip.className = 'cad-prog-chip';
-        chip.dataset.programId = id;
-        const nameEl = document.createElement('span');
-        nameEl.className = 'cad-prog-name';
-        nameEl.textContent = entry.label || id;
+      for (const [cat, items] of byCategory.entries()) {
+        const group = document.createElement('optgroup');
+        group.label = cat;
+        for (const item of items) {
+          const opt = document.createElement('option');
+          opt.value = item.id;
+          opt.dataset.label = item.label;
+          opt.textContent = `${item.label} (${String(item.defaultUpAxis || 'z').toUpperCase()}-up)`;
+          group.append(opt);
+        }
+        cadProgAddSelect.append(group);
+      }
+      if (prev) cadProgAddSelect.value = prev;
+      if (cadProgLibrarySummary && lib.length) {
+        cadProgLibrarySummary.textContent = `Browse ${lib.length} built-in defaults`;
+      }
+    };
+    populateCadProgramSelect();
+    const saveCadProgramOverride = (id, label, upAxis, extra = {}) => {
+      const next = {
+        ...(window.CAD_PROGRAM_ORIENTATIONS || {}),
+        [id]: {
+          upAxis,
+          label,
+          ...(Number.isFinite(extra.yaw) ? { yaw: extra.yaw } : {}),
+          ...(Number.isFinite(extra.pitch) ? { pitch: extra.pitch } : {}),
+        },
+      };
+      window.CAD_PROGRAM_ORIENTATIONS = next;
+      window.cadViewer?.setProgramOrientations?.(next);
+      renderCadProgramOrientations(next);
+      vscode.postMessage({
+        type: 'setCadProgramOrientation',
+        programId: id,
+        label,
+        upAxis,
+        ...(Number.isFinite(extra.yaw) ? { yaw: extra.yaw } : {}),
+        ...(Number.isFinite(extra.pitch) ? { pitch: extra.pitch } : {}),
+      });
+    };
+    const deleteCadProgramOverride = (id) => {
+      const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}) };
+      delete next[id];
+      window.CAD_PROGRAM_ORIENTATIONS = next;
+      window.cadViewer?.setProgramOrientations?.(next);
+      renderCadProgramOrientations(next);
+      vscode.postMessage({ type: 'deleteCadProgramOrientation', programId: id });
+    };
+    const renderCadProgramLibrary = (map) => {
+      if (!cadProgLibGrid) return;
+      const savedMap = map && typeof map === 'object' ? map : {};
+      const query = String(cadProgLibFilter?.value || '').trim().toLowerCase();
+      const lib = getCadProgramLibrary();
+      const filtered = query
+        ? lib.filter((p) => p.label.toLowerCase().includes(query) || p.id.includes(query) || String(p.category || '').toLowerCase().includes(query))
+        : lib;
+      cadProgLibGrid.innerHTML = '';
+      for (const item of filtered) {
+        const saved = savedMap[item.id];
+        const activeAxis = saved?.upAxis || item.defaultUpAxis;
+        const row = document.createElement('div');
+        row.className = `cad-prog-lib-item${saved ? ' is-custom' : ''}`;
+        row.title = item.note ? `${item.label}: ${item.note}` : item.label;
+        const lbl = document.createElement('span');
+        lbl.className = 'cad-prog-lib-label';
+        lbl.textContent = item.label;
         const axes = document.createElement('span');
         axes.className = 'cad-prog-axes';
         for (const ax of ['x', 'y', 'z']) {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = `cad-prog-ax${entry.upAxis === ax ? ' active' : ''}`;
+          b.className = `cad-prog-ax${activeAxis === ax ? ' active' : ''}`;
           b.textContent = ax.toUpperCase();
-          b.title = `Set ${entry.label || id} height axis to ${ax.toUpperCase()}`;
+          b.title = ax === item.defaultUpAxis && saved
+            ? `Reset ${item.label} to standard ${ax.toUpperCase()}-up`
+            : `Set ${item.label} height axis to ${ax.toUpperCase()}`;
           b.addEventListener('click', () => {
-            const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}), [id]: { ...entry, upAxis: ax } };
-            window.CAD_PROGRAM_ORIENTATIONS = next;
-            window.cadViewer?.setProgramOrientations?.(next);
-            renderCadProgramOrientations(next);
-            vscode.postMessage({
-              type: 'setCadProgramOrientation',
-              programId: id,
-              label: entry.label || id,
-              upAxis: ax,
-              ...(Number.isFinite(entry.yaw) ? { yaw: entry.yaw } : {}),
-              ...(Number.isFinite(entry.pitch) ? { pitch: entry.pitch } : {}),
-            });
+            if (ax === item.defaultUpAxis && saved && !Number.isFinite(saved.yaw)) {
+              deleteCadProgramOverride(item.id);
+            } else {
+              saveCadProgramOverride(item.id, item.label, ax, saved || {});
+            }
           });
           axes.append(b);
         }
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.className = 'cad-prog-rm';
-        rm.textContent = '×';
-        rm.title = `Remove saved orientation for ${entry.label || id}`;
-        rm.setAttribute('aria-label', `Remove ${entry.label || id}`);
-        rm.addEventListener('click', () => {
-          const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}) };
-          delete next[id];
-          window.CAD_PROGRAM_ORIENTATIONS = next;
-          window.cadViewer?.setProgramOrientations?.(next);
-          renderCadProgramOrientations(next);
-          vscode.postMessage({ type: 'deleteCadProgramOrientation', programId: id });
-        });
-        chip.append(nameEl, axes);
-        if (Number.isFinite(entry.yaw) && Number.isFinite(entry.pitch)) {
-          const ang = document.createElement('span');
-          ang.className = 'cad-prog-angle';
-          ang.textContent = 'view';
-          ang.title = 'Includes saved camera angle';
-          chip.append(ang);
-        }
-        chip.append(rm);
-        cadProgListEl.append(chip);
+        row.append(lbl, axes);
+        cadProgLibGrid.append(row);
       }
     };
+    const renderCadProgramOrientations = (map) => {
+      if (!cadProgListEl) return;
+      if (cadProgAddSelect && cadProgAddSelect.options.length <= 1) populateCadProgramSelect();
+      const savedMap = map && typeof map === 'object' ? map : {};
+      const savedEntries = Object.entries(savedMap)
+        .filter(([, v]) => v && (v.upAxis === 'x' || v.upAxis === 'y' || v.upAxis === 'z'))
+        .sort((a, b) => (a[1].label || a[0]).localeCompare(b[1].label || b[0]));
+      const detected = Array.isArray(window.CAD_DETECTED_PROGRAMS) ? window.CAD_DETECTED_PROGRAMS : [];
+      const installedDefaults = detected.filter((p) => p?.id && !Object.hasOwn(savedMap, p.id));
+      cadProgListEl.innerHTML = '';
+      const appendChip = ({ id, label, upAxis, isDefault, note, yaw, pitch }) => {
+        const chip = document.createElement('div');
+        chip.className = `cad-prog-chip${isDefault ? ' is-default' : ''}`;
+        chip.dataset.programId = id;
+        if (note) chip.title = `${label} — ${note}`;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'cad-prog-name';
+        nameEl.textContent = label || id;
+        const axes = document.createElement('span');
+        axes.className = 'cad-prog-axes';
+        for (const ax of ['x', 'y', 'z']) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `cad-prog-ax${upAxis === ax ? ' active' : ''}`;
+          b.textContent = ax.toUpperCase();
+          b.title = `Set ${label || id} height axis to ${ax.toUpperCase()}`;
+          b.addEventListener('click', () => {
+            saveCadProgramOverride(id, label || id, ax, { yaw, pitch });
+          });
+          axes.append(b);
+        }
+        chip.append(nameEl, axes);
+        if (isDefault) {
+          const tag = document.createElement('span');
+          tag.className = 'cad-prog-badge';
+          tag.textContent = 'installed';
+          tag.title = `Detected locally · using documented ${upAxis.toUpperCase()}-up default`;
+          chip.append(tag);
+        } else {
+          if (Number.isFinite(yaw) && Number.isFinite(pitch)) {
+            const ang = document.createElement('span');
+            ang.className = 'cad-prog-angle';
+            ang.textContent = 'view';
+            ang.title = 'Includes saved camera angle';
+            chip.append(ang);
+          }
+          const std = getCadProgramById(id);
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'cad-prog-rm';
+          rm.textContent = '×';
+          rm.title = std ? `Reset ${label || id} to built-in ${std.defaultUpAxis.toUpperCase()}-up default` : `Remove saved orientation for ${label || id}`;
+          rm.setAttribute('aria-label', std ? `Reset ${label || id} to default` : `Remove ${label || id}`);
+          rm.addEventListener('click', () => deleteCadProgramOverride(id));
+          chip.append(rm);
+        }
+        cadProgListEl.append(chip);
+      };
+      for (const [id, entry] of savedEntries) {
+        const std = getCadProgramById(id);
+        appendChip({
+          id,
+          label: entry.label || std?.label || id,
+          upAxis: entry.upAxis,
+          isDefault: false,
+          note: std?.note || '',
+          yaw: entry.yaw,
+          pitch: entry.pitch,
+        });
+      }
+      for (const prog of installedDefaults) {
+        appendChip({
+          id: prog.id,
+          label: prog.label || prog.id,
+          upAxis: prog.defaultUpAxis || 'z',
+          isDefault: true,
+          note: prog.note || '',
+        });
+      }
+      if (!savedEntries.length && !installedDefaults.length) {
+        const count = getCadProgramLibrary().length;
+        const empty = document.createElement('span');
+        empty.className = 'cad-prog-empty';
+        empty.textContent = count
+          ? `Using built-in defaults for ${count} CAD/3D programs — auto-orient handles unknown files.`
+          : 'None saved yet — auto-orient handles models until you save one.';
+        cadProgListEl.append(empty);
+      }
+      if (cadProgLibraryEl?.open) renderCadProgramLibrary(savedMap);
+    };
     renderCadProgramOrientations(window.CAD_PROGRAM_ORIENTATIONS);
+    cadProgLibraryEl?.addEventListener('toggle', () => {
+      if (cadProgLibraryEl.open) renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {});
+    });
+    cadProgLibFilter?.addEventListener('input', () => renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {}));
     let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
     const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
     const permissionPills = body.querySelectorAll('.permission-pill');
@@ -2371,6 +2634,7 @@
       }
       activeTab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
+      if (target === 'models') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
       settingsModal?.classList.toggle('is-sidebar-settings', target === 'sidebar');
       onSidebarTab?.(target === 'sidebar' && !settingsModal?.hidden);
@@ -3913,6 +4177,347 @@
       $('providers').replaceChildren(...PROVIDERS.map((agent) => providerCard(agent, lastFleet.models.filter((m) => m.agent === agent), lastFleet.clis[agent], lastFleet.pinged, lastFleet.permission)));
     }
 
+    // --- Custom ACP v1 Agents (Settings > Models) ---
+    const DEFAULT_ACP_PRESETS = [
+      { id: 'opencode', label: 'OpenCode', command: 'opencode', args: ['acp'], featured: true, description: 'OpenCode CLI over ACP v1 stdio' },
+      { id: 'goose', label: 'Goose', command: 'goose', args: ['acp'], featured: true, description: 'Block Goose agent over ACP v1 stdio' },
+      { id: 'kimi', label: 'Kimi Code', command: 'kimi', args: ['acp'], featured: true, description: 'Kimi Code over ACP v1 stdio' },
+      { id: 'custom-acp', label: 'Custom ACP Agent', command: '', args: ['acp'], featured: true, description: 'Any ACP v1 JSON-RPC 2.0 stdio agent' },
+    ];
+    let acpAgentsState = Array.isArray(window.ACP_AGENTS) ? [...window.ACP_AGENTS] : [];
+    let acpPresetsState = Array.isArray(window.ACP_PRESETS) && window.ACP_PRESETS.length ? [...window.ACP_PRESETS] : DEFAULT_ACP_PRESETS;
+    let acpEditingId = null;
+    let acpEditingColor = '';
+    let acpMoreOpen = false;
+    let acpFilterText = '';
+    let acpSvgSeq = 0;
+    const acpProbeState = new Map(); // id -> { testing, ok, version, name, latencyMs, error, commandFound }
+    const uniqueAcpSvg = (svg) => {
+      if (typeof svg !== 'string' || !svg.trim()) return '';
+      const n = ++acpSvgSeq;
+      return svg
+        .replace(/\bid="([^"]+)"/g, `id="$1-cs${n}"`)
+        .replace(/url\(#([^)]+)\)/g, `url(#$1-cs${n})`)
+        .replace(/href="#([^"]+)"/g, `href="#$1-cs${n}"`);
+    };
+    const acpIconFor = (entry) => {
+      if (entry?.icon) return uniqueAcpSvg(entry.icon);
+      const fromPreset = acpPresetsState.find((p) => p.id === entry?.id)?.icon;
+      if (fromPreset) return uniqueAcpSvg(fromPreset);
+      if (entry?.id && window.AGENT_ICONS?.[entry.id]) return window.AGENT_ICONS[entry.id];
+      return ICON.plug;
+    };
+
+    function openAcpForm(entry = null, { isEdit = false } = {}) {
+      const form = $('acpForm');
+      if (!form) return;
+      acpEditingId = isEdit && entry?.id ? entry.id : null;
+      acpEditingColor = entry?.color || '';
+      $('acpIdInput').value = entry?.id || '';
+      $('acpLabelInput').value = entry?.label || '';
+      $('acpCmdInput').value = entry?.command || '';
+      $('acpArgsInput').value = entry?.argsText != null ? entry.argsText : (Array.isArray(entry?.args) ? entry.args.join(' ') : '');
+      $('acpModelInput').value = entry?.model || entry?.defaultModel || '';
+      $('acpModeInput').value = entry?.mode || entry?.defaultMode || '';
+      const hint = $('acpInstallHint');
+      const preset = entry?.id ? acpPresetsState.find((p) => p.id === entry.id) : null;
+      const installHint = entry?.installHint || preset?.installHint || '';
+      if (hint) {
+        if (installHint) {
+          hint.replaceChildren();
+          const lbl = el('span', 'cs-acp-hint-lbl');
+          lbl.textContent = 'Install';
+          const code = el('code', 'cs-acp-hint-cmd');
+          code.textContent = installHint;
+          hint.append(lbl, code);
+          hint.hidden = false;
+        } else {
+          hint.hidden = true;
+          hint.replaceChildren();
+        }
+      }
+      setStatus($('acpStatus'), '', '');
+      form.hidden = false;
+      const focusTarget = !entry?.command ? $('acpCmdInput') : (!entry?.id ? $('acpIdInput') : $('acpSaveBtn'));
+      requestAnimationFrame(() => focusTarget?.focus());
+    }
+
+    function closeAcpForm() {
+      const form = $('acpForm');
+      if (!form) return;
+      form.hidden = true;
+      acpEditingId = null;
+      acpEditingColor = '';
+      setStatus($('acpStatus'), '', '');
+    }
+
+    function triggerAcpProbe({ id, command, args }) {
+      const key = String(id || 'acp').trim().toLowerCase() || 'acp';
+      acpProbeState.set(key, { testing: true });
+      renderAcpAgents();
+      vscode.postMessage({ type: 'testAcpAgent', id: key, command, args });
+    }
+
+    function makePresetChip(preset, existingIds) {
+      const added = existingIds.has(preset.id);
+      const chip = el('button', `cs-acp-chip${added ? ' is-added' : ''}`);
+      chip.type = 'button';
+      chip.dataset.acpPreset = preset.id;
+      chip.title = [preset.description || preset.label, preset.installHint ? `Install: ${preset.installHint}` : ''].filter(Boolean).join('\n');
+      const iconWrap = el('span', 'cs-acp-chip-icon');
+      iconWrap.innerHTML = acpIconFor(preset);
+      const lbl = el('span', 'cs-acp-chip-label');
+      lbl.textContent = preset.label;
+      chip.append(iconWrap, lbl);
+      if (added) {
+        const tick = el('span', 'cs-acp-chip-tick');
+        tick.textContent = '✓';
+        chip.append(tick);
+      }
+      chip.addEventListener('click', () => {
+        const existing = acpAgentsState.find((a) => a.id === preset.id);
+        if (existing) openAcpForm(existing, { isEdit: true });
+        else openAcpForm(preset, { isEdit: false });
+      });
+      return chip;
+    }
+
+    function renderAcpAgents() {
+      const presetsWrap = $('acpPresets');
+      const moreWrap = $('acpMoreWrap');
+      const moreWrapList = $('acpMorePresets');
+      const listWrap = $('acpList');
+      if (!presetsWrap || !listWrap) return;
+
+      const existingIds = new Set(acpAgentsState.map((item) => item.id));
+      const hasFeaturedFlag = acpPresetsState.some((p) => p.featured === false);
+      const featured = hasFeaturedFlag
+        ? acpPresetsState.filter((p) => p.featured !== false && p.id !== 'custom-acp')
+        : acpPresetsState.filter((p) => p.id !== 'custom-acp');
+      const extra = hasFeaturedFlag
+        ? acpPresetsState.filter((p) => p.featured === false)
+        : [];
+      const customPreset = acpPresetsState.find((p) => p.id === 'custom-acp');
+
+      const primaryChips = featured.map((preset) => makePresetChip(preset, existingIds));
+      if (customPreset) primaryChips.push(makePresetChip(customPreset, existingIds));
+      if (extra.length) {
+        const toggle = el('button', `cs-acp-chip is-more-toggle${acpMoreOpen ? ' is-open' : ''}`);
+        toggle.type = 'button';
+        toggle.dataset.role = 'acpMoreToggle';
+        toggle.setAttribute('aria-expanded', String(acpMoreOpen));
+        toggle.textContent = acpMoreOpen ? 'Hide catalog' : `+ ${extra.length} more`;
+        toggle.addEventListener('click', () => {
+          acpMoreOpen = !acpMoreOpen;
+          renderAcpAgents();
+          if (acpMoreOpen) requestAnimationFrame(() => $('acpSearch')?.focus());
+        });
+        primaryChips.push(toggle);
+      }
+      presetsWrap.replaceChildren(...primaryChips);
+
+      if (moreWrap && moreWrapList) {
+        moreWrap.hidden = !acpMoreOpen || !extra.length;
+        if (acpMoreOpen && extra.length) {
+          const q = acpFilterText.trim().toLowerCase();
+          const filtered = q
+            ? extra.filter((p) => `${p.label} ${p.id} ${p.vendor || ''} ${p.command} ${p.description || ''}`.toLowerCase().includes(q))
+            : extra;
+          if (filtered.length) {
+            moreWrapList.replaceChildren(...filtered.map((preset) => makePresetChip(preset, existingIds)));
+          } else {
+            const none = el('span', 'cs-acp-filter-empty');
+            none.textContent = `No ACP presets match "${acpFilterText.trim()}".`;
+            moreWrapList.replaceChildren(none);
+          }
+        }
+      }
+
+      if (!acpAgentsState.length) {
+        const empty = el('p', 'cs-acp-empty');
+        empty.textContent = 'No custom ACP agents configured yet. Pick a preset above or click Add agent.';
+        listWrap.replaceChildren(empty);
+        return;
+      }
+
+      listWrap.replaceChildren(
+        ...acpAgentsState.map((agent) => {
+          const row = el('div', 'cs-acp-item');
+          row.dataset.acpId = agent.id;
+
+          const badge = el('span', 'cs-acp-logo');
+          badge.style.setProperty('--acp-accent', agent.color || '#14b8a6');
+          badge.innerHTML = acpIconFor(agent);
+
+          const main = el('div', 'cs-acp-item-main');
+          const top = el('div', 'cs-acp-item-top');
+          const name = el('span', 'cs-acp-name');
+          name.textContent = agent.label || agent.id;
+          const slug = el('code', 'cs-acp-slug');
+          slug.textContent = `acp:${agent.id}`;
+          top.append(name, slug);
+
+          const probe = acpProbeState.get(agent.id);
+          if (probe?.testing) {
+            const st = el('span', 'cs-acp-state is-testing');
+            st.textContent = 'Testing handshake…';
+            top.append(st);
+          } else if (probe?.ok) {
+            const st = el('span', 'cs-acp-state is-ok');
+            const ver = probe.agentInfo?.version ? `v${String(probe.agentInfo.version).replace(/^v/i, '')}` : 'ACP v1';
+            const ms = Number.isFinite(probe.latencyMs) ? ` · ${probe.latencyMs}ms` : '';
+            st.textContent = `Connected · ${ver}${ms}`;
+            if (probe.resolvedPath) st.title = probe.resolvedPath;
+            top.append(st);
+          } else if (probe && !probe.ok) {
+            const st = el('span', 'cs-acp-state is-err');
+            st.textContent = probe.commandFound === false ? 'Not found on PATH' : 'Handshake failed';
+            if (probe.error) st.title = probe.error;
+            top.append(st);
+          } else if (agent.installed === true) {
+            const st = el('span', 'cs-acp-state is-installed');
+            st.textContent = 'Installed';
+            if (agent.resolvedPath) st.title = agent.resolvedPath;
+            top.append(st);
+          } else if (agent.installed === false) {
+            const st = el('span', 'cs-acp-state is-missing');
+            st.textContent = 'Not on PATH';
+            if (agent.installHint) st.title = `Install: ${agent.installHint}`;
+            top.append(st);
+          }
+
+          const meta = el('div', 'cs-acp-item-meta');
+          const cmd = el('code', 'cs-acp-cmd');
+          cmd.textContent = [agent.command, agent.argsText || (agent.args || []).join(' ')].filter(Boolean).join(' ');
+          meta.append(cmd);
+          if (agent.model) {
+            const tag = el('span', 'cs-acp-tag');
+            tag.textContent = `model: ${agent.model}`;
+            meta.append(tag);
+          }
+          if (agent.mode) {
+            const tag = el('span', 'cs-acp-tag');
+            tag.textContent = `mode: ${agent.mode}`;
+            meta.append(tag);
+          }
+          if (probe && !probe.ok && probe.error) {
+            const errNote = el('span', 'cs-acp-probe-err');
+            errNote.textContent = probe.error;
+            meta.append(errNote);
+          }
+          main.append(top, meta);
+
+          const actions = el('div', 'cs-actions');
+          const testBtn = el('button', 'cs-btn is-quiet is-small');
+          testBtn.type = 'button';
+          testBtn.textContent = probe?.testing ? 'Testing…' : 'Test';
+          testBtn.disabled = Boolean(probe?.testing);
+          testBtn.title = 'Run live ACP v1 initialize handshake';
+          testBtn.addEventListener('click', () => triggerAcpProbe({ id: agent.id, command: agent.command, args: agent.argsText || agent.args }));
+
+          const editBtn = el('button', 'cs-btn is-quiet is-small');
+          editBtn.type = 'button';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => openAcpForm(agent, { isEdit: true }));
+
+          const delBtn = el('button', 'cs-btn is-quiet is-small');
+          delBtn.type = 'button';
+          delBtn.textContent = 'Remove';
+          delBtn.addEventListener('click', () => {
+            acpProbeState.delete(agent.id);
+            vscode.postMessage({ type: 'deleteAcpAgent', id: agent.id });
+          });
+          actions.append(testBtn, editBtn, delBtn);
+
+          row.append(badge, main, actions);
+          return row;
+        }),
+      );
+    }
+
+    function acpAgents(payload = {}) {
+      if (Array.isArray(payload.agents)) acpAgentsState = payload.agents;
+      if (Array.isArray(payload.presets) && payload.presets.length) acpPresetsState = payload.presets;
+      renderAcpAgents();
+      if (payload.error) {
+        if ($('acpForm')?.hidden) $('acpForm').hidden = false;
+        setStatus($('acpStatus'), payload.error, 'error');
+      } else if (payload.savedId) {
+        closeAcpForm();
+      }
+    }
+
+    function acpProbeResult(payload = {}) {
+      const id = String(payload.id || '').trim().toLowerCase();
+      if (id) acpProbeState.set(id, { testing: false, ...payload });
+      renderAcpAgents();
+      const form = $('acpForm');
+      if (form && !form.hidden) {
+        const formId = ($('acpIdInput')?.value || '').trim().toLowerCase();
+        if (!id || formId === id) {
+          if (payload.ok) {
+            const who = payload.agentInfo?.name || id || 'Agent';
+            const ver = payload.agentInfo?.version ? ` v${String(payload.agentInfo.version).replace(/^v/i, '')}` : '';
+            const ms = Number.isFinite(payload.latencyMs) ? ` (${payload.latencyMs}ms)` : '';
+            setStatus($('acpStatus'), `Connected to ${who}${ver}${ms}`, 'ok');
+          } else {
+            setStatus($('acpStatus'), payload.error || 'ACP handshake failed.', 'error');
+          }
+        }
+      }
+    }
+
+    $('acpSearch')?.addEventListener('input', (event) => {
+      acpFilterText = event.target.value || '';
+      renderAcpAgents();
+    });
+    $('acpAddBtn')?.addEventListener('click', () => openAcpForm({ id: '', label: '', command: '', args: ['acp'] }, { isEdit: false }));
+    $('acpCancelBtn')?.addEventListener('click', () => closeAcpForm());
+    $('acpTestFormBtn')?.addEventListener('click', () => {
+      const id = ($('acpIdInput')?.value || '').trim().toLowerCase() || 'acp';
+      const command = ($('acpCmdInput')?.value || '').trim();
+      const args = ($('acpArgsInput')?.value || '').trim();
+      if (!command) {
+        setStatus($('acpStatus'), 'Enter the CLI command to test.', 'error');
+        $('acpCmdInput')?.focus();
+        return;
+      }
+      setStatus($('acpStatus'), 'Running ACP v1 initialize handshake…', '');
+      triggerAcpProbe({ id, command, args });
+    });
+    $('acpForm')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const id = ($('acpIdInput')?.value || '').trim().toLowerCase();
+      const label = ($('acpLabelInput')?.value || '').trim();
+      const command = ($('acpCmdInput')?.value || '').trim();
+      const args = ($('acpArgsInput')?.value || '').trim();
+      const model = ($('acpModelInput')?.value || '').trim();
+      const mode = ($('acpModeInput')?.value || '').trim();
+      if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) {
+        setStatus($('acpStatus'), 'Agent ID must be lowercase letters, digits, or hyphens.', 'error');
+        $('acpIdInput')?.focus();
+        return;
+      }
+      if (!command) {
+        setStatus($('acpStatus'), 'Enter the CLI command to launch this ACP agent.', 'error');
+        $('acpCmdInput')?.focus();
+        return;
+      }
+      setStatus($('acpStatus'), 'Saving…', '');
+      vscode.postMessage({
+        type: 'saveAcpAgent',
+        id,
+        previousId: acpEditingId,
+        label,
+        command,
+        args,
+        model,
+        mode,
+        ...(acpEditingColor ? { color: acpEditingColor } : {}),
+      });
+    });
+    renderAcpAgents();
+
     function cliConnections(next) {
       connections = next;
       syncCheckButton();
@@ -3979,6 +4584,7 @@
       $('confirmExternalLinks').setAttribute('aria-checked', String(services.confirmExternalLinks === true));
       $('completionSound').setAttribute('aria-checked', String(services.completionSound !== false));
       syncMediaVolumeSetting(services.mediaVolume ?? window.CLANKER_VOLUME ?? 100);
+      syncAutoCompactThreshold(services.autoCompactThresholdPercent ?? 90);
       $('resetNotifications').setAttribute('aria-checked', String(services.resetNotifications !== false));
       showChatIconMode(services.workContextIcons === true);
       $('chatFolders').setAttribute('aria-checked', String(services.chatFolders !== false));
@@ -4002,6 +4608,7 @@
       }
       showCadUpAxis(services.cadUpAxis || window.CAD_UP_AXIS || 'z');
       showCadAutoOrient(services.cadAutoOrient ?? window.CAD_AUTO_ORIENT);
+      if (Array.isArray(services.cadDetectedPrograms)) window.CAD_DETECTED_PROGRAMS = services.cadDetectedPrograms;
       renderCadProgramOrientations(services.cadProgramOrientations || window.CAD_PROGRAM_ORIENTATIONS || {});
       for (const pill of ringPills) pill.classList.toggle('active', pill.dataset.ring === (services.antigravityRing || 'split'));
       for (const pill of permissionPills) pill.classList.toggle('active', pill.dataset.mode === currentPermMode);
@@ -4083,20 +4690,22 @@
     window.addEventListener('cad-auto-orient-changed', (ev) => showCadAutoOrient(ev.detail?.enabled));
     window.addEventListener('cad-program-orientations-changed', (ev) => renderCadProgramOrientations(ev.detail?.orientations));
     for (const btn of cadProgAddAxisBtns) {
-      btn.addEventListener('click', () => {
-        cadProgAddAxis = btn.dataset.axis || 'z';
-        for (const b of cadProgAddAxisBtns) b.classList.toggle('active', b === btn);
-      });
+      btn.addEventListener('click', () => setCadProgAddAxis(btn.dataset.axis || 'z'));
     }
+    cadProgAddSelect?.addEventListener('change', () => {
+      const id = cadProgAddSelect.value;
+      if (!id) return;
+      const saved = (window.CAD_PROGRAM_ORIENTATIONS || {})[id];
+      const std = getCadProgramById(id);
+      setCadProgAddAxis(saved?.upAxis || std?.defaultUpAxis || 'z');
+    });
     cadProgAddBtn?.addEventListener('click', () => {
       const id = cadProgAddSelect?.value || '';
       if (!id) return;
-      const label = cadProgAddSelect.options[cadProgAddSelect.selectedIndex]?.textContent || id;
-      const next = { ...(window.CAD_PROGRAM_ORIENTATIONS || {}), [id]: { upAxis: cadProgAddAxis, label } };
-      window.CAD_PROGRAM_ORIENTATIONS = next;
-      window.cadViewer?.setProgramOrientations?.(next);
-      renderCadProgramOrientations(next);
-      vscode.postMessage({ type: 'setCadProgramOrientation', programId: id, label, upAxis: cadProgAddAxis });
+      const opt = cadProgAddSelect.options[cadProgAddSelect.selectedIndex];
+      const std = getCadProgramById(id);
+      const label = opt?.dataset?.label || std?.label || opt?.textContent || id;
+      saveCadProgramOverride(id, label, cadProgAddAxis);
       cadProgAddSelect.value = '';
     });
     for (const pill of ringPills) {
@@ -4185,6 +4794,22 @@
     });
     window.addEventListener('clanker-volume-changed', (ev) => syncMediaVolumeSetting(ev.detail?.volume));
     syncMediaVolumeSetting(window.CLANKER_VOLUME ?? 100);
+    const compactThresholdInput = $('autoCompactThreshold');
+    const compactThresholdOut = $('autoCompactThresholdOut');
+    function syncAutoCompactThreshold(pct) {
+      const n = Number(pct);
+      const next = Number.isFinite(n) ? Math.min(95, Math.max(50, Math.round(n))) : 90;
+      if (compactThresholdInput) compactThresholdInput.value = String(next);
+      if (compactThresholdOut) compactThresholdOut.textContent = `${next}%`;
+    }
+    compactThresholdInput?.addEventListener('input', () => {
+      if (compactThresholdOut) compactThresholdOut.textContent = `${compactThresholdInput.value}%`;
+    });
+    compactThresholdInput?.addEventListener('change', () => {
+      const v = Number(compactThresholdInput.value);
+      syncAutoCompactThreshold(v);
+      vscode.postMessage({ type: 'setAutoCompactThreshold', percent: v });
+    });
     $('resetNotifications').addEventListener('click', () => {
       const enabled = $('resetNotifications').getAttribute('aria-checked') !== 'true';
       $('resetNotifications').setAttribute('aria-checked', String(enabled));
@@ -4984,7 +5609,7 @@
             unbound: 'Portal connected, but no key is assigned yet.',
           };
           $('hotkeyLinuxText').textContent = portalActive
-            ? `Desktop portal active (${portal.trigger || 'bound'}).${portal.release === 'seen' ? ' Hold to talk supported.' : ''}`
+            ? `Desktop portal active (${portal.trigger || 'bound'}).${portal.release === 'unsupported' ? ' Press to talk only in background.' : ' Hold to talk supported.'}`
             : portal.state === 'binding' ? 'Waiting for desktop shortcut dialog…'
               : portalReasons[portal.reason] || 'Dictate while VS Code is in the background. Let the desktop portal assign the key, or bind a KDE or GNOME shortcut to the dictate script.';
           $('hotkeyPortalSetup').hidden = portalActive || portal.reason === 'no-interface' || portal.reason === 'no-portal' || portal.reason === 'python-gi-missing';
@@ -4995,15 +5620,18 @@
         }
       }
 
-      // Hold mode availability
-      const holdSupported = isWin || (portalActive && portal.release === 'seen');
+      // Hold mode works in the Clanker window on every platform (via keydown/keyup), and globally on Windows
+      // or Linux with the Desktop GlobalShortcuts portal active.
+      const globalHold = isWin || (portalActive && portal.release !== 'unsupported');
       for (const pill of modePills) {
         pill.classList.toggle('active', pill.dataset.mode === state.mode);
-        if (pill.dataset.mode === 'hold') pill.disabled = !holdSupported;
+        if (pill.dataset.mode === 'hold') pill.disabled = false;
       }
-      $('modeDesc').textContent = state.mode === 'hold' && !holdSupported
-        ? 'Hold needs Windows global key or a Linux portal reporting key release; using press to talk.'
-        : MODE_TEXT[state.mode];
+      $('modeDesc').textContent = state.mode === 'hold'
+        ? (globalHold
+          ? 'Hold the key while speaking, release to send. Works globally and while Clanker has focus.'
+          : 'Hold the key while speaking, release to send. Works while Clanker has focus; set up the global shortcut above for background use.')
+        : MODE_TEXT.toggle;
 
       renderHotkeyConflicts();
       renderProbeUi();
@@ -5540,8 +6168,12 @@
       dictStatus('Scanning all projects…');
       vscode.postMessage({ type: 'voiceDictionaryScan', all: true });
     });
-    const typingControls = { spelling: 'typingSpelling', prediction: 'typingPrediction', model: 'typingModel',
+    const typingControls = { spelling: 'typingSpelling', suggestions: 'typingSuggestions', prediction: 'typingPrediction', model: 'typingModel',
       fallback: 'typingFallback', grammar: 'typingGrammar', grammarLanguage: 'typingGrammarLanguage' };
+    const typingSubRows = [...body.querySelectorAll('[data-typing-sub]')];
+    const syncTypingSubState = (on) => {
+      for (const row of typingSubRows) row.classList.toggle('is-muted', !on);
+    };
     const isSwitch = input => input.getAttribute('role') === 'switch';
     for (const [key, role] of Object.entries(typingControls)) {
       const input = $(role);
@@ -5549,6 +6181,7 @@
         const on = input.getAttribute('aria-checked') !== 'true';
         input.setAttribute('aria-checked', String(on));
         if (key === 'grammar') $('typingLanguageRow').hidden = !on;
+        if (key === 'suggestions') syncTypingSubState(on);
         vscode.postMessage({ type: 'typingPreference', key, value: on });
       });
       else input.addEventListener('change', () => {
@@ -5559,11 +6192,17 @@
     $('typingOpenDictionary').addEventListener('click', () => showTab('voice'));
     $('typingInstall').addEventListener('click', () => vscode.postMessage({ type: 'typingInstall' }));
     function typingPrefs({ prefs, local }) {
+      const suggestionsOn = typeof prefs.suggestions === 'boolean'
+        ? prefs.suggestions && prefs.prediction !== 'off'
+        : Boolean(prefs.prediction && prefs.prediction !== 'off');
       for (const [key, role] of Object.entries(typingControls)) {
         const input = $(role);
-        if (isSwitch(input)) input.setAttribute('aria-checked', String(Boolean(prefs[key])));
+        if (key === 'suggestions') input.setAttribute('aria-checked', String(suggestionsOn));
+        else if (key === 'prediction') input.value = prefs.prediction && prefs.prediction !== 'off' ? prefs.prediction : 'ghost';
+        else if (isSwitch(input)) input.setAttribute('aria-checked', String(Boolean(prefs[key])));
         else input.value = prefs[key];
       }
+      syncTypingSubState(suggestionsOn);
       $('typingLanguageRow').hidden = !prefs.grammar;
       $('typingModelActions').hidden = prefs.model === 'off';
       const ready = Boolean(local?.ready);
@@ -5571,7 +6210,7 @@
       $('typingInstall').hidden = ready;
       $('typingModelStatus').textContent = local?.error || (local?.busy ? local.progress?.message || 'Downloading…' : ready ? 'Installed' : 'Not downloaded');
       $('typingModelStatus').className = `cs-tag${local?.error ? ' is-warn' : ready ? ' is-ok' : ''}`;
-      setTabMeta('tabMetaTyping', prefs.prediction === 'off' ? 'Suggestions off' : prefs.spelling ? 'Suggestions · spelling' : 'Suggestions');
+      setTabMeta('tabMetaTyping', suggestionsOn ? (prefs.spelling ? 'Suggestions · spelling' : 'Suggestions') : (prefs.spelling ? 'Spelling only' : 'Suggestions off'));
     }
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
@@ -5947,8 +6586,12 @@
       metric: 'tokens', // 'tokens' | 'cost'
       stack: 'provider', // 'provider' | 'type'
       groupBy: 'model', // 'model' | 'provider'
+      projSort: 'most', // 'most' | 'least' | 'name'
+      projFilter: '',
+      distScale: 'auto', // 'auto' | 'linear' | 'log'
       data: null,
     };
+    const UH_PROJECT_PALETTE = ['#d97742', '#7c6ff5', '#22a6c9', '#34c38f', '#e5a93c', '#94a3b8'];
 
     function fmtTokens(n) {
       const v = Number(n) || 0;
@@ -5957,13 +6600,27 @@
       if (v >= 1e3) return `${(v / 1e3).toFixed(v >= 1e5 ? 0 : 1)}k`;
       return String(Math.round(v));
     }
+    function fmtShare(ratio) {
+      const pct = (Number(ratio) || 0) * 100;
+      if (pct <= 0) return '0%';
+      if (pct < 0.1) return '<0.1%';
+      if (pct < 10) return `${pct.toFixed(1)}%`;
+      return `${Math.round(pct)}%`;
+    }
     function fmtCost(usd) {
       const v = Number(usd) || 0;
       if (v === 0) return '$0';
       if (v < 0.01) return '<$0.01';
-      if (v < 10) return `$${v.toFixed(2)}`;
-      if (v < 1000) return `$${v.toFixed(1)}`;
+      if (v < 100) return `$${v.toFixed(2)}`;
       return `$${Math.round(v).toLocaleString()}`;
+    }
+
+    function effectiveDistScale(projects) {
+      if (uhState.distScale === 'linear' || uhState.distScale === 'log') return uhState.distScale;
+      if (!projects || projects.length < 10) return 'linear';
+      const maxT = projects[0]?.total || 1;
+      const minT = Math.max(1, projects[projects.length - 1]?.total || 1);
+      return maxT / minT >= 20 ? 'log' : 'linear';
     }
 
     function syncUhButtons() {
@@ -5974,6 +6631,9 @@
         b.disabled = uhState.metric === 'cost' && b.dataset.uhStack === 'type';
       });
       body.querySelectorAll('[data-uh-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhGroup === uhState.groupBy)));
+      body.querySelectorAll('[data-uh-psort]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhPsort === uhState.projSort)));
+      const activeScale = effectiveDistScale(uhState.data?.byProject || []);
+      body.querySelectorAll('[data-uh-scale]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhScale === activeScale)));
     }
 
     function renderUhChart(data) {
@@ -6187,14 +6847,363 @@
       }
     }
 
+    function renderUhProjectCharts(data) {
+      const donutWrap = $('uhDonutWrap');
+      const donutSub = $('uhDonutSub');
+      const distWrap = $('uhDistWrap');
+      const distTitle = $('uhDistTitle');
+      const distReadout = $('uhDistReadout');
+      const extremesEl = $('uhExtremes');
+      donutWrap.replaceChildren();
+      distWrap.replaceChildren();
+      extremesEl.replaceChildren();
+
+      const projects = (data?.byProject || []).filter((p) => (p.total || 0) > 0);
+      const stats = data?.projectStats || {};
+      const grand = Math.max(1, data?.totals?.total || projects.reduce((s, p) => s + (p.total || 0), 0));
+
+      if (!projects.length) {
+        const e1 = document.createElement('div');
+        e1.className = 'cs-uh-empty';
+        e1.textContent = 'No project usage in this period yet.';
+        donutWrap.append(e1);
+        const e2 = document.createElement('div');
+        e2.className = 'cs-uh-empty';
+        e2.textContent = 'Project distribution appears once chats run.';
+        distWrap.append(e2);
+        donutSub.textContent = 'Top projects vs. rest';
+        distTitle.textContent = 'Distribution across projects';
+        distReadout.textContent = '';
+        return;
+      }
+
+      // --- Mini Chart A: Project Share Donut ---
+      const TOP_SLICES = 5;
+      const top = projects.slice(0, TOP_SLICES);
+      const rest = projects.slice(TOP_SLICES);
+      const restTotal = rest.reduce((sum, p) => sum + (p.total || 0), 0);
+      const slices = top.map((p, i) => ({
+        label: p.label,
+        total: p.total,
+        share: p.total / grand,
+        color: UH_PROJECT_PALETTE[i % (UH_PROJECT_PALETTE.length - 1)],
+      }));
+      if (restTotal > 0) {
+        slices.push({
+          label: `Other ${rest.length} project${rest.length === 1 ? '' : 's'}`,
+          total: restTotal,
+          share: restTotal / grand,
+          color: UH_PROJECT_PALETTE[UH_PROJECT_PALETTE.length - 1],
+          isOther: true,
+        });
+      }
+
+      const top3Pct = Math.round((stats.top3Share ?? (projects.slice(0, 3).reduce((s, p) => s + p.total, 0) / grand)) * 100);
+      donutSub.textContent = projects.length >= 3
+        ? `Top 3 projects account for ${top3Pct}% of tokens`
+        : `${projects.length} active project${projects.length === 1 ? '' : 's'}`;
+
+      const NS = 'http://www.w3.org/2000/svg';
+      const svgEl = (tag, attrs = {}) => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+      };
+      const R = 36;
+      const C = 2 * Math.PI * R;
+      const donutSvg = svgEl('svg', { class: 'cs-uh-donut-svg', viewBox: '0 0 96 96', role: 'img', 'aria-label': 'Project token share' });
+      donutSvg.append(svgEl('circle', { class: 'cs-uh-donut-track', cx: 48, cy: 48, r: R }));
+      const centerVal = svgEl('text', { class: 'cs-uh-donut-val', x: 48, y: 45, 'text-anchor': 'middle' });
+      const centerLbl = svgEl('text', { class: 'cs-uh-donut-lbl', x: 48, y: 58, 'text-anchor': 'middle' });
+      const resetCenter = () => {
+        centerVal.textContent = projects.length >= 3 ? `${top3Pct}%` : fmtShare(slices[0]?.share || 0);
+        centerLbl.textContent = projects.length >= 3 ? 'top 3' : 'top 1';
+      };
+      resetCenter();
+
+      let offset = 0;
+      const arcNodes = [];
+      const legList = document.createElement('div');
+      legList.className = 'cs-uh-donut-legend';
+
+      slices.forEach((slice, idx) => {
+        const segLen = Math.max(1.2, slice.share * C);
+        const gap = slices.length > 1 ? Math.min(1.8, segLen * 0.25) : 0;
+        const arc = svgEl('circle', {
+          class: 'cs-uh-donut-arc',
+          cx: 48,
+          cy: 48,
+          r: R,
+          stroke: slice.color,
+          'stroke-dasharray': `${Math.max(0.8, segLen - gap).toFixed(2)} ${C.toFixed(2)}`,
+          'stroke-dashoffset': (-offset).toFixed(2),
+          transform: 'rotate(-90 48 48)',
+        });
+        offset += segLen;
+        arcNodes.push(arc);
+        donutSvg.append(arc);
+
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'cs-uh-donut-row';
+        row.innerHTML = `<i style="background:${slice.color}"></i><span class="cs-uh-donut-name"></span><span class="cs-uh-donut-pct">${fmtShare(slice.share)}</span>`;
+        row.querySelector('.cs-uh-donut-name').textContent = slice.label;
+        row.title = `${slice.label}: ${fmtTokens(slice.total)} tokens (${fmtShare(slice.share)})`;
+        const focusSlice = () => {
+          arcNodes.forEach((a, j) => a.classList.toggle('is-dim', j !== idx));
+          centerVal.textContent = fmtShare(slice.share);
+          centerLbl.textContent = fmtTokens(slice.total);
+        };
+        const blurSlice = () => {
+          arcNodes.forEach((a) => a.classList.remove('is-dim'));
+          resetCenter();
+        };
+        arc.addEventListener('mouseenter', focusSlice);
+        arc.addEventListener('mouseleave', blurSlice);
+        row.addEventListener('mouseenter', focusSlice);
+        row.addEventListener('mouseleave', blurSlice);
+        row.addEventListener('focus', focusSlice);
+        row.addEventListener('blur', blurSlice);
+        legList.append(row);
+      });
+      donutSvg.append(centerVal, centerLbl);
+      donutWrap.append(donutSvg, legList);
+
+      // --- Mini Chart B: Ranked Distribution Across ALL Projects (Most -> Least) ---
+      const scale = effectiveDistScale(projects);
+      distTitle.textContent = `All ${projects.length} project${projects.length === 1 ? '' : 's'}`;
+      const defaultReadout = `Median ${fmtTokens(stats.medianTokens || 0)} · ${scale === 'log' ? 'log scale' : 'linear scale'}`;
+      distReadout.textContent = defaultReadout;
+
+      const W = 280;
+      const H = 98;
+      const padL = 6;
+      const padR = 6;
+      const padT = 8;
+      const padB = 16;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const maxT = Math.max(1, projects[0].total);
+      const minPos = Math.max(1, projects[projects.length - 1].total);
+      const logMin = Math.log10(Math.max(1, minPos * 0.5));
+      const logMax = Math.log10(Math.max(10, maxT));
+      const logSpan = Math.max(0.5, logMax - logMin);
+      const yFrac = (v) => {
+        if (v <= 0) return 0;
+        if (scale === 'log') return Math.max(0.06, Math.min(1, (Math.log10(Math.max(1, v)) - logMin) / logSpan));
+        return Math.max(0.03, Math.min(1, v / maxT));
+      };
+
+      const distSvg = svgEl('svg', { class: 'cs-uh-dist-svg', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Token distribution across ${projects.length} projects` });
+      // Baseline
+      distSvg.append(svgEl('line', { class: 'cs-uh-grid', x1: padL, x2: W - padR, y1: padT + plotH, y2: padT + plotH }));
+
+      // Median dashed guide
+      if (stats.medianTokens > 0 && projects.length >= 3) {
+        const my = padT + plotH * (1 - yFrac(stats.medianTokens));
+        distSvg.append(svgEl('line', { class: 'cs-uh-median-line', x1: padL, x2: W - padR, y1: my.toFixed(1), y2: my.toFixed(1) }));
+      }
+
+      const step = plotW / projects.length;
+      const barW = Math.max(1.8, Math.min(16, step * 0.74));
+      const n = projects.length;
+
+      projects.forEach((p, idx) => {
+        const h = Math.max(2, yFrac(p.total) * plotH);
+        const cx = padL + idx * step + step / 2;
+        const bx = cx - barW / 2;
+        const by = padT + plotH - h;
+        const isMost = idx === 0;
+        const isLeast = idx === n - 1 && n > 1;
+        const fill = isMost
+          ? UH_PROJECT_PALETTE[0]
+          : isLeast
+            ? '#34c38f'
+            : idx < 3
+              ? 'rgba(217, 119, 66, 0.72)'
+              : idx >= n - 3 && n > 6
+                ? 'rgba(52, 195, 143, 0.52)'
+                : 'rgba(124, 111, 245, 0.62)';
+
+        const g = svgEl('g', { class: 'cs-uh-dist-col', tabindex: '0' });
+        g.append(svgEl('rect', { class: 'cs-uh-hit', x: (padL + idx * step).toFixed(1), y: padT, width: step.toFixed(1), height: plotH }));
+        g.append(svgEl('rect', {
+          class: 'cs-uh-dist-bar',
+          x: bx.toFixed(1),
+          y: by.toFixed(1),
+          width: barW.toFixed(1),
+          height: h.toFixed(1),
+          rx: barW >= 4 ? 1.5 : 0.7,
+          fill,
+        }));
+        const show = () => {
+          distReadout.textContent = `#${p.rank} ${p.label} · ${fmtTokens(p.total)} (${fmtShare(p.share)})${p.usd > 0 ? ` · ≈ ${fmtCost(p.usd)}` : ''}`;
+        };
+        g.addEventListener('mouseenter', show);
+        g.addEventListener('focus', show);
+        g.addEventListener('mouseleave', () => { distReadout.textContent = defaultReadout; });
+        distSvg.append(g);
+      });
+
+      // Axis end labels (#1 Most ... #N Least)
+      const leftLbl = svgEl('text', { class: 'cs-uh-axis', x: padL, y: H - 3, 'text-anchor': 'start' });
+      leftLbl.textContent = '#1 Most';
+      const rightLbl = svgEl('text', { class: 'cs-uh-axis', x: W - padR, y: H - 3, 'text-anchor': 'end' });
+      rightLbl.textContent = `#${n} Least`;
+      distSvg.append(leftLbl, rightLbl);
+      distWrap.append(distSvg);
+
+      // Most / Least callout pills
+      if (stats.most) {
+        const hi = document.createElement('div');
+        hi.className = 'cs-uh-extreme is-most';
+        hi.innerHTML = `<span class="cs-uh-ext-tag">Most</span><span class="cs-uh-ext-name"></span><span class="cs-uh-ext-val">${fmtTokens(stats.most.total)} (${fmtShare(stats.most.share)})</span>`;
+        hi.querySelector('.cs-uh-ext-name').textContent = stats.most.label;
+        hi.title = `Highest token project: ${stats.most.label} — ${fmtTokens(stats.most.total)} tokens`;
+        extremesEl.append(hi);
+      }
+      if (stats.least && (!stats.most || stats.least.id !== stats.most.id)) {
+        const lo = document.createElement('div');
+        lo.className = 'cs-uh-extreme is-least';
+        lo.innerHTML = `<span class="cs-uh-ext-tag">Least</span><span class="cs-uh-ext-name"></span><span class="cs-uh-ext-val">${fmtTokens(stats.least.total)} (${fmtShare(stats.least.share)})</span>`;
+        lo.querySelector('.cs-uh-ext-name').textContent = stats.least.label;
+        lo.title = `Lowest active project: ${stats.least.label} — ${fmtTokens(stats.least.total)} tokens`;
+        extremesEl.append(lo);
+      }
+    }
+
+    function renderUhProjectsTable(data) {
+      const container = $('uhProjectsTable');
+      const title = $('uhProjectsTitle');
+      const sub = $('uhProjectsSub');
+      const foot = $('uhProjectsFoot');
+      container.replaceChildren();
+
+      const all = data?.byProject || [];
+      const stats = data?.projectStats || {};
+      const q = String(uhState.projFilter || '').trim().toLowerCase();
+      title.textContent = all.length ? `Token usage by project (${all.length})` : 'Token usage by project';
+      sub.textContent = stats.most && stats.least && all.length > 1
+        ? `Most: ${stats.most.label} (${fmtTokens(stats.most.total)}) · Least: ${stats.least.label} (${fmtTokens(stats.least.total)})`
+        : all.length === 1
+          ? `${all[0].label} · ${fmtTokens(all[0].total)} tokens`
+          : 'No project token usage recorded in this period.';
+
+      if (!all.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = 'No project usage in this time range.';
+        container.append(empty);
+        foot.textContent = '';
+        return;
+      }
+
+      const filtered = q ? all.filter((p) => p.label.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)) : [...all];
+      if (uhState.projSort === 'least') {
+        filtered.sort((a, b) => a.total - b.total || a.usd - b.usd || a.label.localeCompare(b.label));
+      } else if (uhState.projSort === 'name') {
+        filtered.sort((a, b) => a.label.localeCompare(b.label));
+      } else {
+        filtered.sort((a, b) => b.total - a.total || b.usd - a.usd || a.label.localeCompare(b.label));
+      }
+
+      if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = `No projects matching “${uhState.projFilter}”.`;
+        container.append(empty);
+        foot.textContent = `0 of ${all.length} projects shown`;
+        return;
+      }
+
+      const maxTotal = Math.max(...all.map((r) => r.total || 0), 1);
+      const totalCount = all.length;
+
+      const header = document.createElement('div');
+      header.className = 'cs-uh-row cs-uh-proj-row is-head';
+      header.innerHTML = '<span>Project</span><span class="is-num">Input</span><span class="is-num">Output</span><span class="is-num">Cache</span><span class="is-num">Total</span><span class="is-num">Share</span><span class="is-num">API cost</span>';
+      container.append(header);
+
+      for (const item of filtered) {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-row cs-uh-proj-row';
+
+        const nameCol = document.createElement('div');
+        nameCol.className = 'cs-uh-name-col';
+        const nameTop = document.createElement('div');
+        nameTop.className = 'cs-uh-name-top';
+
+        const rank = document.createElement('span');
+        const isTop = item.rank <= 3;
+        const isBottom = totalCount >= 6 && item.rank > totalCount - 3;
+        rank.className = `cs-uh-rank${isTop ? ' is-top' : isBottom ? ' is-bottom' : ''}`;
+        rank.textContent = `#${item.rank}`;
+        rank.title = isTop ? 'Top token consumer' : isBottom ? 'Lowest token consumer' : `Rank #${item.rank} of ${totalCount}`;
+
+        const dot = document.createElement('i');
+        dot.className = 'cs-uh-dot';
+        dot.style.background = UH_PROVIDER_COLORS[item.provider] || 'var(--accent)';
+        dot.title = `Primary provider: ${UH_PROVIDER_NAMES[item.provider] || item.provider}`;
+
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-uh-name';
+        lbl.textContent = item.label || item.id;
+        lbl.title = lbl.textContent;
+
+        const meta = document.createElement('span');
+        meta.className = 'cs-uh-sub';
+        meta.textContent = `${item.chats || 0}c · ${item.turns || 0}t`;
+        meta.title = `${item.chats || 0} chat${item.chats === 1 ? '' : 's'}, ${item.turns || 0} turn${item.turns === 1 ? '' : 's'}`;
+
+        nameTop.append(rank, dot, lbl, meta);
+
+        const barTrack = document.createElement('div');
+        barTrack.className = 'cs-uh-micro-bar';
+        const widthPct = Math.max(2, (item.total / maxTotal) * 100);
+        const total = Math.max(1, item.total);
+        for (const [val, color] of [[item.input, UH_TYPE_COLORS.input], [item.output, UH_TYPE_COLORS.output], [item.cache, UH_TYPE_COLORS.cache]]) {
+          const pct = (val / total) * widthPct;
+          if (pct <= 0) continue;
+          const seg = document.createElement('span');
+          seg.style.width = `${pct.toFixed(2)}%`;
+          seg.style.background = color;
+          barTrack.append(seg);
+        }
+        nameCol.append(nameTop, barTrack);
+
+        const cell = (txt, extra = '') => {
+          const s = document.createElement('span');
+          s.className = `is-num${extra ? ` ${extra}` : ''}`;
+          s.textContent = txt;
+          return s;
+        };
+
+        row.append(
+          nameCol,
+          cell(fmtTokens(item.input), 'is-in'),
+          cell(fmtTokens(item.output), 'is-out'),
+          cell(fmtTokens(item.cache), 'is-cache'),
+          cell(fmtTokens(item.total), 'is-total'),
+          cell(fmtShare(item.share), 'is-share'),
+          cell(item.usd > 0 ? `≈ ${fmtCost(item.usd)}` : '—', 'is-cost'),
+        );
+        container.append(row);
+      }
+
+      const parts = [`Showing ${filtered.length} of ${totalCount} active project${totalCount === 1 ? '' : 's'}`];
+      if (stats.idleCount > 0) parts.push(`${stats.idleCount} registered project${stats.idleCount === 1 ? '' : 's'} with 0 tokens in this range`);
+      foot.textContent = parts.join(' · ');
+    }
+
     function renderUsageHistory() {
       syncUhButtons();
       const data = uhState.data;
       if (!data) return;
       const t = data.totals || {};
+      const activeProjCount = data.projectStats?.activeCount ?? (data.byProject?.length || 0);
 
       $('uhTotalTokens').textContent = fmtTokens(t.total);
-      $('uhTotalTurns').textContent = `${(t.turns || 0).toLocaleString()} turns · ${(t.chats || 0).toLocaleString()} chats`;
+      $('uhTotalTurns').textContent = `${(t.turns || 0).toLocaleString()} turns · ${(t.chats || 0).toLocaleString()} chats${activeProjCount ? ` · ${activeProjCount} projects` : ''}`;
 
       const splitBar = $('uhSplitBar');
       splitBar.replaceChildren();
@@ -6212,7 +7221,8 @@
         splitBar.append(seg);
       }
       const cacheHitPct = (t.input + t.cache) > 0 ? Math.round(((t.cacheRead || 0) / (t.input + (t.cache || 0))) * 100) : 0;
-      $('uhSplitText').textContent = `In ${fmtTokens(t.input)} · Out ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cache)} (${cacheHitPct}% hit)`;
+      $('uhCacheHit').textContent = (t.total || 0) > 0 ? `${cacheHitPct}% hit` : '—';
+      $('uhSplitText').textContent = `In ${fmtTokens(t.input)} · Out ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cache)}`;
 
       $('uhTotalUsd').textContent = `≈ ${fmtCost(t.usd)}`;
       const low = fmtCost((t.usd || 0) * 0.8);
@@ -6227,6 +7237,8 @@
       setTabMeta('tabMetaUsageHistory', t.total > 0 ? `${fmtTokens(t.total)} · ${fmtCost(t.usd)}` : '');
 
       renderUhChart(data);
+      renderUhProjectCharts(data);
+      renderUhProjectsTable(data);
 
       const tableRows = uhState.groupBy === 'provider' ? data.byProvider : data.byModel;
       renderUhRows($('uhTable'), tableRows, { emptyText: 'No model usage in this time range.', showProviderDot: true });
@@ -6281,6 +7293,24 @@
         uhState.groupBy = btn.dataset.uhGroup;
         renderUsageHistory();
       });
+    });
+    body.querySelectorAll('[data-uh-scale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.distScale = btn.dataset.uhScale;
+        syncUhButtons();
+        if (uhState.data) renderUhProjectCharts(uhState.data);
+      });
+    });
+    body.querySelectorAll('[data-uh-psort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uhState.projSort = btn.dataset.uhPsort;
+        syncUhButtons();
+        if (uhState.data) renderUhProjectsTable(uhState.data);
+      });
+    });
+    $('uhProjectFilter')?.addEventListener('input', (ev) => {
+      uhState.projFilter = ev.target.value || '';
+      if (uhState.data) renderUhProjectsTable(uhState.data);
     });
     $('uhRefresh')?.addEventListener('click', () => {
       vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range, force: true });
@@ -7596,7 +8626,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

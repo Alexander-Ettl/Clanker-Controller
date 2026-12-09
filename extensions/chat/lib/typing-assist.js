@@ -7,18 +7,27 @@ const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decis
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
 const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary');
 
-const DEFAULTS = Object.freeze({ spelling: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
+const DEFAULTS = Object.freeze({ spelling: false, suggestions: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
 const GRAMMAR_RETRY_MS = 60_000;
 const PROMPT_EXAMPLES = 'User: Fix the layout of the settings panel.\nUser: Prüfe die Reihenfolge der Projekte.\nUser: ';
 function preferences(value = {}) {
+  const prediction = ['off', 'pills', 'ghost', 'both'].includes(value?.prediction) ? value.prediction : DEFAULTS.prediction;
+  const suggestions = typeof value?.suggestions === 'boolean' ? value.suggestions : prediction !== 'off';
   return {
     spelling: value?.spelling === true,
-    prediction: ['off', 'pills', 'ghost', 'both'].includes(value?.prediction) ? value.prediction : DEFAULTS.prediction,
+    suggestions,
+    prediction,
     model: ['qwen3-0.6b', 'qwen3-1.7b'].includes(value?.model) ? value.model : 'off',
     fallback: ['groq', 'cloudflare-chat'].includes(value?.fallback) ? value.fallback : 'off',
     grammar: value?.grammar === true,
     grammarLanguage: ['en-US', 'de-DE'].includes(value?.grammarLanguage) ? value.grammarLanguage : 'auto',
   };
+}
+
+function suggestionsEnabled(prefs) {
+  if (!prefs) return false;
+  const on = typeof prefs.suggestions === 'boolean' ? prefs.suggestions : true;
+  return on && Boolean(prefs.prediction && prefs.prediction !== 'off');
 }
 
 function predictions(text, target, terms, history) {
@@ -182,4 +191,4 @@ class TypingAssist {
   }
 }
 
-module.exports = { DEFAULTS, preferences, predictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping, TypingAssist };
+module.exports = { DEFAULTS, preferences, suggestionsEnabled, predictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping, TypingAssist };

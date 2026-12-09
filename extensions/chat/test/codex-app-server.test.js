@@ -177,7 +177,7 @@ test('Codex sends original images as native inputs on new, resumed and recovered
         dispose() {}
       }
       const server = new Server();
-      const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server });
+      const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server, backoffMs: [10, 10, 10] });
       try {
         engine.start({ agent: 'codex', prompt: 'Match these references', attachments: [first, document, second, missing],
           ...(mode !== 'new' ? { resume: 'thread-images', freshPrompt: 'Recovered design brief' } : {}) });
@@ -268,7 +268,7 @@ test('late notifications from an interrupted Codex turn cannot complete its repl
     dispose() {}
   }
   const server = new RacingServer();
-  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server });
+  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server, backoffMs: [10, 10, 10] });
   const events = [];
   engine.on('event', (event) => events.push(event));
   engine.start({ agent: 'codex', prompt: 'old', model: 'gpt-test' });
@@ -303,7 +303,7 @@ test('Codex can reuse an interrupted native turn for a follow-up', async () => {
     dispose() {}
   }
   const server = new Server();
-  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server });
+  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server, backoffMs: [10, 10, 10] });
   const events = [];
   engine.on('event', event => events.push(event));
   try {
@@ -373,7 +373,7 @@ test('Codex capacity retry keeps the selected model and thread, is bounded, and 
     dispose() {}
   }
   const server = new FakeServer();
-  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server });
+  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server, backoffMs: [10, 10, 10] });
   const events = [];
   engine.on('event', event => events.push(event));
   const failure = 'Selected model is at capacity. Please try a different model.';
@@ -424,7 +424,7 @@ test('Codex resumes partial work after capacity and routing failures without rep
     dispose() {}
   }
   const server = new Server();
-  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server });
+  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server, backoffMs: [10, 10, 10] });
   const events = [];
   engine.on('event', event => events.push(event));
   const notify = (method, params) => server.emit('notification', { method, params: { threadId: 'partial-thread', turnId: `partial-${server.turns}`, ...params } });
@@ -487,7 +487,7 @@ test('Codex routing failure recovery is cancellable and transient resume failure
     dispose() {}
   }
   const server = new Server();
-  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server });
+  const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => server, backoffMs: [10, 10, 10] });
   const events = [];
   engine.on('event', event => events.push(event));
   try {

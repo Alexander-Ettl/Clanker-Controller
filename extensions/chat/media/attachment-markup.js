@@ -5,6 +5,13 @@
   const COLORS = [['#ff3b30', 'Red'], ['#ffd60a', 'Yellow'], ['#30d158', 'Green'], ['#0a84ff', 'Blue'], ['#ffffff', 'White'], ['#000000', 'Black']];
   const WHEEL_PRESETS = [['#ff6b6b', 'Coral'], ['#ff9f0a', 'Amber'], ['#2dd4bf', 'Mint'], ['#38bdf8', 'Sky'], ['#818cf8', 'Indigo'], ['#f472b6', 'Rose']];
   const THICKNESS = [['Thin', 0.6], ['Medium', 1], ['Thick', 1.8]];
+  const STROKE_STYLES = [['solid', 'Solid line'], ['dashed', 'Dashed line'], ['dotted', 'Dotted line']];
+  const dashPattern = (style, size) => {
+    const s = Math.max(1, Number(size) || 4);
+    if (style === 'dashed') return [s * 2.8, s * 2.4];
+    if (style === 'dotted') return [0.01, s * 2.15];
+    return [];
+  };
   const MAX_EXPORT_EDGE = 4000, MAX_HISTORY = 60, MAX_TEXT_LEN = 600, LINE_HEIGHT = 1.25;
   const EXTEND_BG = '#d4d7dc';
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -48,18 +55,22 @@
   };
   const ICONS = {
     pen: icon(`<path d="M10.5 3.5l2 2M3 13l.7-2.8 7-7 2.1 2.1-7 7L3 13z" ${stroke}/>`),
+    line: icon(`<path d="M3.2 12.8 12.8 3.2" ${stroke}/>`),
     highlight: icon(`<path d="M2.5 13.6h11" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" opacity="0.35"/><path d="M4.2 7.7 2.5 11.4h2.6l2.1-.7" fill="currentColor" fill-opacity="0.24" ${stroke}/><path d="M10 1.9 13 4.9 7.2 10.7 4.2 7.7z" ${stroke}/>`),
     arrow: icon(`<path d="M3.2 12.8 12.6 3.4M7.2 3.4h5.4v5.4" ${stroke}/>`),
     rect: icon(`<rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.6" ${stroke}/>`),
     ellipse: icon(`<circle cx="8" cy="8" r="4.9" ${stroke}/>`),
     text: icon(`<path d="M3.5 4.5v-1h9v1M8 3.5v9M6 12.5h4" ${stroke}/>`),
     erase: icon(`<path d="M9.5 3.5l3 3-5.2 5.5H4.8L3 10.2 9.5 3.5zM7.3 12H13M5.5 7.5l3 3" ${stroke}/>`),
+    solid: icon(`<path d="M2.5 8h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`),
+    dashed: icon(`<path d="M2.4 8h2.6M6.8 8h2.4M11 8h2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`),
+    dotted: icon(`<circle cx="3.1" cy="8" r="1.15" fill="currentColor"/><circle cx="6.35" cy="8" r="1.15" fill="currentColor"/><circle cx="9.65" cy="8" r="1.15" fill="currentColor"/><circle cx="12.9" cy="8" r="1.15" fill="currentColor"/>`),
     undo: icon(`<path d="M5.5 4L3 6.5 5.5 9M3.5 6.5h5.8a3.2 3.2 0 010 6.4H7" ${stroke}/>`),
     redo: icon(`<path d="M10.5 4L13 6.5 10.5 9M12.5 6.5H6.7a3.2 3.2 0 000 6.4H9" ${stroke}/>`),
     clear: icon(`<path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.5 8h5l.5-8" ${stroke}/>`),
     download: icon(`<path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M3.25 12.75h9.5" ${stroke}/>`),
   };
-  const SHAPE_KINDS = new Set(['rect', 'ellipse']);
+  const SHAPE_KINDS = new Set(['rect', 'ellipse', 'line']);
   function pathLength(points) {
     let total = 0;
     for (let i = 1; i < points.length; i++) total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
@@ -171,6 +182,7 @@
       if (p.length >= 2) {
         const b = p.at(-1);
         ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = item.size; ctx.strokeStyle = item.color;
+        ctx.setLineDash(dashPattern(item.dash, item.size));
         ctx.beginPath();
         ctx.moveTo(p[0][0], p[0][1]);
         if (p.length === 2) {
@@ -181,9 +193,23 @@
           }
           ctx.lineTo(b[0], b[1]);
         }
-        const wings = arrowWings(p, item.size);
-        if (wings) { ctx.moveTo(wings[0][0], wings[0][1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(wings[1][0], wings[1][1]); }
         ctx.stroke();
+        // Keep the arrowhead crisp and solid even when the shaft is dashed or dotted.
+        const wings = arrowWings(p, item.size);
+        if (wings) {
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(wings[0][0], wings[0][1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(wings[1][0], wings[1][1]);
+          ctx.stroke();
+        }
+      }
+    } else if (item.kind === 'line') {
+      const p = item.points;
+      if (p.length >= 2) {
+        const [a, b] = [p[0], p.at(-1)];
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = item.size; ctx.strokeStyle = item.color;
+        ctx.setLineDash(dashPattern(item.dash, item.size));
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
       }
     } else if (item.kind === 'rect') {
       const p = item.points;
@@ -192,6 +218,7 @@
         const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
         if (w > 0.5 || h > 0.5) {
           ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = item.size; ctx.strokeStyle = item.color;
+          ctx.setLineDash(dashPattern(item.dash, item.size));
           ctx.strokeRect(x, y, w, h);
         }
       }
@@ -201,13 +228,15 @@
         const [a, b] = [p[0], p.at(-1)];
         const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, rx = Math.abs(b[0] - a[0]) / 2, ry = Math.abs(b[1] - a[1]) / 2;
         if (rx > 0.5 || ry > 0.5) {
-          ctx.lineWidth = item.size; ctx.strokeStyle = item.color;
+          ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = item.size; ctx.strokeStyle = item.color;
+          ctx.setLineDash(dashPattern(item.dash, item.size));
           ctx.beginPath(); ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2); ctx.stroke();
         }
       }
     } else {
       ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = item.size; ctx.strokeStyle = ctx.fillStyle = item.color;
       if (item.kind === 'highlight') ctx.globalAlpha = 0.4;
+      ctx.setLineDash(dashPattern(item.dash, item.size));
       const p = item.points;
       if (p.length === 1) { ctx.beginPath(); ctx.arc(p[0][0], p[0][1], item.size / 2, 0, Math.PI * 2); ctx.fill(); }
       else {
@@ -611,7 +640,7 @@
         syncingUndoSink = false;
       }
     };
-    let tool = 'pen', color = isSketch ? '#000000' : COLORS[0][0], thick = 1, discardArmed = 0, active = null, draft = null;
+    let tool = 'pen', color = isSketch ? '#000000' : COLORS[0][0], thick = 1, strokeStyle = 'solid', discardArmed = 0, active = null, draft = null;
     let ext = { left: 0, top: 0, right: W, bottom: H };
 
     const isExtended = (b = ext) => b.left < 0 || b.top < 0 || b.right > W || b.bottom > H;
@@ -757,25 +786,31 @@
       if (drawLiveStroke && previewItem.points?.length) {
         const strokeW = Math.max(1, previewItem.size * sx);
         const opacity = previewItem.kind === 'highlight' ? 0.4 : 1;
+        const dashArr = dashPattern(previewItem.dash, strokeW);
+        const dashAttrs = dashArr.length ? { 'stroke-dasharray': dashArr.map(n => n.toFixed(2)).join(' ') } : {};
         if (previewItem.kind === 'arrow' && previewItem.points.length >= 2) {
           const b = previewItem.points.at(-1);
           const [bx, by] = [mapX(b[0]), mapY(b[1])];
           const wings = arrowWings(previewItem.points, previewItem.size);
-          let d = strokePathD(previewItem.points, p => [mapX(p[0]), mapY(p[1])]);
+          const shaftD = strokePathD(previewItem.points, p => [mapX(p[0]), mapY(p[1])]);
+          liveSvg.append(svgEl('path', { d: shaftD, fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...dashAttrs }));
           if (wings) {
-            d += ` M ${mapX(wings[0][0]).toFixed(1)} ${mapY(wings[0][1]).toFixed(1)} L ${bx.toFixed(1)} ${by.toFixed(1)} L ${mapX(wings[1][0]).toFixed(1)} ${mapY(wings[1][1]).toFixed(1)}`;
+            const headD = `M ${mapX(wings[0][0]).toFixed(1)} ${mapY(wings[0][1]).toFixed(1)} L ${bx.toFixed(1)} ${by.toFixed(1)} L ${mapX(wings[1][0]).toFixed(1)} ${mapY(wings[1][1]).toFixed(1)}`;
+            liveSvg.append(svgEl('path', { d: headD, fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
           }
-          liveSvg.append(svgEl('path', { d, fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        } else if (previewItem.kind === 'line' && previewItem.points.length >= 2) {
+          const [a, b] = [previewItem.points[0], previewItem.points.at(-1)];
+          liveSvg.append(svgEl('line', { x1: mapX(a[0]), y1: mapY(a[1]), x2: mapX(b[0]), y2: mapY(b[1]), stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', ...dashAttrs }));
         } else if (previewItem.kind === 'rect' && previewItem.points.length >= 2) {
           const [a, b] = [previewItem.points[0], previewItem.points.at(-1)];
           const x = Math.min(mapX(a[0]), mapX(b[0])), y = Math.min(mapY(a[1]), mapY(b[1]));
           const w = Math.abs(mapX(b[0]) - mapX(a[0])), h = Math.abs(mapY(b[1]) - mapY(a[1]));
-          liveSvg.append(svgEl('rect', { x, y, width: w, height: h, fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linejoin': 'round' }));
+          liveSvg.append(svgEl('rect', { x, y, width: w, height: h, fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...dashAttrs }));
         } else if (previewItem.kind === 'ellipse' && previewItem.points.length >= 2) {
           const [a, b] = [previewItem.points[0], previewItem.points.at(-1)];
           const cx = (mapX(a[0]) + mapX(b[0])) / 2, cy = (mapY(a[1]) + mapY(b[1])) / 2;
           const rx = Math.abs(mapX(b[0]) - mapX(a[0])) / 2, ry = Math.abs(mapY(b[1]) - mapY(a[1])) / 2;
-          liveSvg.append(svgEl('ellipse', { cx, cy, rx: Math.max(0.5, rx), ry: Math.max(0.5, ry), fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW }));
+          liveSvg.append(svgEl('ellipse', { cx, cy, rx: Math.max(0.5, rx), ry: Math.max(0.5, ry), fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW, 'stroke-linecap': 'round', ...dashAttrs }));
         } else if (previewItem.points.length === 1) {
           const [cx, cy] = [mapX(previewItem.points[0][0]), mapY(previewItem.points[0][1])];
           liveSvg.append(svgEl('circle', { cx, cy, r: strokeW / 2, fill: previewItem.color, opacity }));
@@ -783,7 +818,7 @@
           liveSvg.append(svgEl('path', {
             d: strokePathD(previewItem.points, p => [mapX(p[0]), mapY(p[1])]),
             fill: 'none', stroke: previewItem.color, 'stroke-width': strokeW,
-            'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity,
+            'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity, ...dashAttrs,
           }));
         }
       }
@@ -839,7 +874,7 @@
     let suppressNextStageDown = false;
 
     const tools = group('Tool');
-    for (const [id, label] of [['pen', 'Pen'], ['highlight', 'Highlighter'], ['arrow', 'Arrow'], ['rect', 'Rectangle'], ['ellipse', 'Circle / Oval'], ['text', 'Type text'], ['erase', 'Eraser']]) {
+    for (const [id, label] of [['pen', 'Pen'], ['line', 'Line'], ['highlight', 'Highlighter'], ['arrow', 'Arrow'], ['rect', 'Rectangle'], ['ellipse', 'Circle / Oval'], ['text', 'Type text'], ['erase', 'Eraser']]) {
       const b = button('markup-tool', label, ICONS[id]); b.dataset.tool = id; toolButtons[id] = b;
       b.addEventListener('click', () => { commitText(); tool = id; sync(); }); tools.append(b);
     }
@@ -881,7 +916,14 @@
       b.addEventListener('pointerdown', (e) => { if (draft) e.preventDefault(); });
       b.addEventListener('click', () => { thick = value; sync(); }); sizeButtons.push(b); sizes.append(b);
     }
-    bar.append(tools, colors, sizes);
+    const styles = group('Stroke style'), styleButtons = [];
+    for (const [id, label] of STROKE_STYLES) {
+      const b = button('markup-style', label, ICONS[id]); b.dataset.style = id;
+      b.addEventListener('pointerdown', (e) => { if (draft) e.preventDefault(); });
+      b.addEventListener('click', () => { strokeStyle = id; if (tool === 'erase' || tool === 'text') tool = 'line'; sync(); });
+      styleButtons.push(b); styles.append(b);
+    }
+    bar.append(tools, colors, sizes, styles);
 
     // Top studio header: history (left), subtle title + count (center), actions (right)
     const historyPill = group('History', 'markup-pill glass');
@@ -919,6 +961,8 @@
       wheelBtn.classList.toggle('has-custom', !isPresetSwatch);
       wheelBtn.style.setProperty('--custom-color', color);
       sizeButtons.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.size) === thick)));
+      styleButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.style === strokeStyle)));
+      styles.classList.toggle('is-muted', tool === 'text' || tool === 'erase');
       undo.disabled = !history.length; redo.disabled = !redoStack.length; clear.disabled = !marks.length;
       if (isSketch) done.disabled = !marks.length;
       countLabel.textContent = marks.length
@@ -930,6 +974,7 @@
       hint.textContent = discardArmed ? (isSketch ? 'Press Esc again to discard your sketch.' : 'Press Esc again to discard your marks.')
         : tool === 'text' ? 'Click anywhere to add text. Enter saves, Shift+Enter adds a line.'
         : tool === 'erase' ? 'Drag over a stroke to erase it.'
+        : tool === 'line' ? 'Drag to draw a straight line. Hold Shift to snap to 45°.'
         : tool === 'arrow' ? 'Drag to draw a smooth curved arrow. Hold Shift for straight, Ctrl+Shift for 45°.'
         : tool === 'rect' ? 'Drag to draw a rectangle. Hold Shift for a square.'
         : tool === 'ellipse' ? 'Drag to draw an oval. Hold Shift for a circle.'
@@ -1064,7 +1109,7 @@
       commitText();
       focusUndoSink();
       if (tool === 'erase') { active = { erasing: true, kind: 'erase', remembered: false }; erase(point); return; }
-      active = { kind: tool, color, size: Math.max(1, Math.round(base * thick / Math.max(0.5, navigation.scale) * (tool === 'highlight' ? 5 : 1))), points: [point], free: [point], to: point };
+      active = { kind: tool, color, size: Math.max(1, Math.round(base * thick / Math.max(0.5, navigation.scale) * (tool === 'highlight' ? 5 : 1))), ...(strokeStyle !== 'solid' ? { dash: strokeStyle } : {}), points: [point], free: [point], to: point };
       schedule();
     });
     // Shift draws a straight line from where the stroke began; Shift+Ctrl also locks it to 45° steps.
@@ -1084,6 +1129,8 @@
         active.points = event.shiftKey && active.free.length
           ? [active.free[0], straighten(active.free[0], active.to, event.ctrlKey || event.metaKey)]
           : smoothArrowPoints(active.free, active.size);
+      } else if (active.kind === 'line') {
+        active.points = [active.free[0], straighten(active.free[0], active.to, event.shiftKey)];
       } else if (active.kind === 'rect' || active.kind === 'ellipse') {
         active.points = [active.free[0], constrainBox(active.free[0], active.to, event.shiftKey)];
       } else {

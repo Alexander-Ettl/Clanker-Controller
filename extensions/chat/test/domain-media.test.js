@@ -72,7 +72,7 @@ test('detectCadActivityStart identifies Blender, SolidCraft, build123d, and CAD 
 
 test('detectCadActivityStart ignores non-CAD shell commands and test suites that merely mention blender or CAD names', () => {
   const falsePositives = [
-    { name: 'bash', command: 'export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH" && cd /home/alex/dev/Clanker-Controller && for f in extensions/chat/test/blender-preview-ui.mjs extensions/chat/test/cad-preview-ui.mjs; do node "$f"; done' },
+    { name: 'bash', command: 'export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH" && cd /home/user/dev/Clanker-Controller && for f in extensions/chat/test/blender-preview-ui.mjs extensions/chat/test/cad-preview-ui.mjs; do node "$f"; done' },
     { name: 'bash', command: 'node extensions/chat/test/blender-preview-ui.mjs' },
     { name: 'bash', command: 'node --test extensions/chat/test/domain-media.test.js' },
     { name: 'bash', command: 'rg -n "solidcraft|blender|openscad" extensions/chat/' },
@@ -81,7 +81,7 @@ test('detectCadActivityStart ignores non-CAD shell commands and test suites that
     { name: 'bash', command: 'which blender && blender --version' },
     { name: 'bash', command: 'python3 -m pytest tests/test_blender_export.py' },
     { name: 'bash', command: 'python3 -c "print(\'blender scene.blend\')"' },
-    { name: 'bash', command: '"/home/alex/.clanker/clanker-preview" validate part.stl --json' },
+    { name: 'bash', command: '"/home/user/.clanker/clanker-preview" validate part.stl --json' },
     { name: 'edit_file', file: 'scripts/model_pricing.py' },
     { name: 'edit_file', file: 'tests/test_blender_preview.py' },
   ];
@@ -105,7 +105,7 @@ test('detectCadActivityStart ignores non-CAD shell commands and test suites that
     'Rendering in Blender'
   );
   assert.equal(
-    detectCadActivityStart({ name: 'bash', command: 'node "/home/alex/.clanker/clanker-preview.js" render part.stl --out shot.png', toolId: 'r4' }, createCadLiveTracker())?.stepLabel,
+    detectCadActivityStart({ name: 'bash', command: 'node "/home/user/.clanker/clanker-preview.js" render part.stl --out shot.png', toolId: 'r4' }, createCadLiveTracker())?.stepLabel,
     'Rendering CAD preview'
   );
   assert.equal(
@@ -390,7 +390,7 @@ test('detectAutoOrientation identifies Z-up, Y-up, and X-up across plates, enclo
   assert.equal(cubeRes.upAxis, 'y');
 });
 
-test('resolveSceneOrientation prioritizes per-program store over algorithmic fallback and global default', () => {
+test('resolveSceneOrientation prioritizes user overrides, then 50+ program library defaults, then geometry auto-orient', () => {
   const yPlateTris = [];
   pushBox(yPlateTris, -50, 0, -30, 50, 6, 30, 0);
   const blenderScene = cadParsers.finalizeScene({
@@ -401,45 +401,134 @@ test('resolveSceneOrientation prioritizes per-program store over algorithmic fal
     sourceProgram: { id: 'blender', label: 'Blender', defaultUpAxis: 'z' },
   });
 
-  // 1. Saved per-program orientation wins over geometry and recalls saved camera angles
+  // 1. Saved per-program user override wins over library default and geometry, recalling camera angles
   const saved = cadParsers.resolveSceneOrientation(blenderScene, {
-    programOrientations: { blender: { upAxis: 'z', yaw: 1.25, pitch: 0.42, label: 'Blender' } },
+    programOrientations: { blender: { upAxis: 'y', yaw: 1.25, pitch: 0.42, label: 'Blender' } },
     defaultUpAxis: 'x',
     autoOrient: true,
   });
   assert.equal(saved.source, 'program-saved');
-  assert.equal(saved.upAxis, 'z');
+  assert.equal(saved.upAxis, 'y');
   assert.equal(saved.yaw, 1.25);
   assert.equal(saved.pitch, 0.42);
 
-  // 2. Without a saved entry for Blender, algorithmic fallback detects Y-up from geometry
-  const fallback = cadParsers.resolveSceneOrientation(blenderScene, {
+  // 2. Without a user override for Blender, built-in standard orientation library applies (Z-up for STL)
+  const libDefault = cadParsers.resolveSceneOrientation(blenderScene, {
     programOrientations: { stepcraft: { upAxis: 'x', label: 'Stepcraft' } },
+    defaultUpAxis: 'x',
+    autoOrient: true,
+  });
+  assert.equal(libDefault.source, 'program-default');
+  assert.equal(libDefault.upAxis, 'z');
+
+  // 3. Unknown source program falls back to algorithmic geometry auto-orientation
+  const unknownScene = cadParsers.finalizeScene({ mode: '3d', format: 'STL', parts: [{ name: 'Part' }], triList: yPlateTris });
+  const autoFallback = cadParsers.resolveSceneOrientation(unknownScene, {
+    programOrientations: {},
     defaultUpAxis: 'z',
     autoOrient: true,
   });
-  assert.equal(fallback.source, 'auto');
-  assert.equal(fallback.upAxis, 'y');
+  assert.equal(autoFallback.source, 'auto');
+  assert.equal(autoFallback.upAxis, 'y');
 
-  // 3. sourceHint recalls saved program orientation even when file has no embedded header
-  const rawScene = cadParsers.finalizeScene({ mode: '3d', format: 'STL', parts: [{ name: 'Part' }], triList: yPlateTris });
-  const hinted = cadParsers.resolveSceneOrientation(rawScene, {
-    programOrientations: { solidcraft: { upAxis: 'z', label: 'SolidCraft' } },
+  // 4. sourceHint recalls saved program orientation even when file has no embedded header
+  const hinted = cadParsers.resolveSceneOrientation(unknownScene, {
+    programOrientations: { solidcraft: { upAxis: 'x', label: 'SolidCraft' } },
     sourceHint: 'solidcraft',
     autoOrient: true,
   });
   assert.equal(hinted.source, 'program-saved');
-  assert.equal(hinted.upAxis, 'z');
+  assert.equal(hinted.upAxis, 'x');
   assert.equal(hinted.program?.id, 'solidcraft');
 
-  // 4. With autoOrient disabled and no saved entry, falls back to program standard then global default
-  const manual = cadParsers.resolveSceneOrientation(blenderScene, {
+  // 5. With autoOrient disabled and unknown program, falls back to global default
+  const manual = cadParsers.resolveSceneOrientation(unknownScene, {
     programOrientations: {},
     defaultUpAxis: 'x',
     autoOrient: false,
   });
-  assert.equal(manual.source, 'program-default');
-  assert.equal(manual.upAxis, 'z');
+  assert.equal(manual.source, 'global-default');
+  assert.equal(manual.upAxis, 'x');
+});
+
+test('CAD program orientation library ships 50+ doc-verified 2026 standards with format-aware defaults and local CLI detection', () => {
+  const catalog = cadParsers.listCadProgramDefaults();
+  assert.ok(catalog.length >= 50, `expected >= 50 programs, got ${catalog.length}`);
+  const byId = new Map(catalog.map((p) => [p.id, p]));
+  assert.equal(byId.size, catalog.length, 'every program id must be unique');
+  for (const p of catalog) {
+    assert.ok(['x', 'y', 'z'].includes(p.defaultUpAxis), `invalid axis for ${p.id}`);
+    assert.ok(p.label && p.category, `missing label/category for ${p.id}`);
+  }
+
+  // Spot-check doc-verified orientations across CAD, CAM/slicers, BIM, DCC, ECAD, and game engines
+  const expected = {
+    blender: 'z',
+    solidcraft: 'z',
+    solidworks: 'y',
+    fusion: 'z',
+    freecad: 'z',
+    onshape: 'z',
+    inventor: 'y',
+    creo: 'y',
+    catia: 'z',
+    'siemens-nx': 'z',
+    'solid-edge': 'y',
+    rhino: 'z',
+    autocad: 'z',
+    openscad: 'z',
+    plasticity: 'z',
+    shapr3d: 'z',
+    'bambu-studio': 'z',
+    prusaslicer: 'z',
+    orcaslicer: 'z',
+    cura: 'z',
+    revit: 'z',
+    archicad: 'z',
+    vectorworks: 'z',
+    'chief-architect': 'z',
+    maya: 'y',
+    '3dsmax': 'z',
+    cinema4d: 'y',
+    houdini: 'y',
+    zbrush: 'y',
+    blockbench: 'y',
+    unity: 'y',
+    unreal: 'z',
+    godot: 'y',
+    kicad: 'z',
+    altium: 'z',
+  };
+  for (const [id, axis] of Object.entries(expected)) {
+    assert.equal(byId.get(id)?.defaultUpAxis, axis, `${id} should default to ${axis}-up`);
+  }
+
+  // Format-aware export override: Blender native/STL is Z-up, Blender OBJ export defaults to Y-up, GLB is Z-up (normalized)
+  assert.equal(cadParsers.detectSourceProgram('# Blender 5.0.1', { name: 'part.obj', format: 'OBJ' })?.defaultUpAxis, 'y');
+  assert.equal(cadParsers.detectSourceProgram('Blender', { name: 'part.stl', format: 'STL' })?.defaultUpAxis, 'z');
+  assert.equal(cadParsers.detectSourceProgram('Khronos glTF Blender', { name: 'part.glb', format: 'GLB' })?.defaultUpAxis, 'z');
+  assert.equal(cadParsers.detectSourceProgram('SolidCraft', { name: 'box.obj', format: 'OBJ' })?.defaultUpAxis, 'z');
+
+  // Local CLI detection helper finds installed binaries without spawning processes
+  const { detectInstalledCadPrograms } = require('../lib/cad-programs.js');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-cad-progs-'));
+  try {
+    fs.writeFileSync(path.join(tmpBin, 'solidcraft-cli'), '#!/bin/sh\n');
+    fs.writeFileSync(path.join(tmpBin, 'bambu-studio'), '#!/bin/sh\n');
+    const found = detectInstalledCadPrograms({
+      platform: 'linux',
+      env: { PATH: tmpBin },
+      homeDir: tmpBin,
+    });
+    const ids = new Set(found.map((p) => p.id));
+    assert.equal(ids.has('solidcraft'), true);
+    assert.equal(ids.has('bambu-studio'), true);
+  } finally {
+    fs.rmSync(tmpBin, { recursive: true, force: true });
+  }
 });
 
 })();
@@ -1012,6 +1101,35 @@ test('markup validates arrows, rectangles, and ellipses and describes them clear
     assert.match(prompt, /red arrow pointing to x 40%, y 40%/);
     assert.match(prompt, /yellow rectangle around/);
     assert.match(prompt, /green circle\/oval around/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('markup preserves dashed and dotted stroke styles across lines, arrows, and shapes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-markup-dash-'));
+  try {
+    const original = path.join(dir, 'source.png'), composite = path.join(dir, 'marked.png');
+    fs.writeFileSync(original, 'original'); fs.writeFileSync(composite, 'composite');
+    const saved = writeMarkup(composite, original, {
+      width: 400,
+      height: 300,
+      items: [
+        { kind: 'line', color: '#0a84ff', size: 4, dash: 'dashed', points: [[20, 40], [300, 40]] },
+        { kind: 'arrow', color: '#ff3b30', size: 4, dash: 'dotted', points: [[40, 120], [200, 180]] },
+        { kind: 'rect', color: '#30d158', size: 4, dash: 'dashed', points: [[50, 150], [180, 240]] },
+        { kind: 'ellipse', color: '#000000', size: 4, dash: 'solid', points: [[220, 150], [340, 250]] },
+        { kind: 'pen', color: '#000000', size: 4, dash: 'bogus', points: [[10, 10], [30, 30]] },
+      ],
+    });
+    assert.equal(saved.items[0].kind, 'line');
+    assert.equal(saved.items[0].dash, 'dashed');
+    assert.equal(saved.items[1].dash, 'dotted');
+    assert.equal(saved.items[2].dash, 'dashed');
+    assert.equal(saved.items[3].dash, undefined, 'solid omits dash field');
+    assert.equal(saved.items[4].dash, undefined, 'invalid dash values are scrubbed');
+    const prompt = markupPrompt(composite);
+    assert.match(prompt, /blue dashed line across/);
+    assert.match(prompt, /red dotted arrow pointing to/);
+    assert.match(prompt, /green dashed rectangle around/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

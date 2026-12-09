@@ -68,6 +68,7 @@ class CliAccounts {
   // status command (null when there is none), `action` the message the ring's button sends, `steps` what fixes it. Raw CLI
   // output is never included here: only the damaged-install line, which is the point of showing it.
   fault(agent) {
+    if (providers.get(agent)?.isAcp) return null;
     if (!this.enabled.has(agent)) return null;
     const { accountName, login } = providers.get(agent);
     const code = this.codes[agent] > 0 ? this.codes[agent] : null;
@@ -94,9 +95,17 @@ class CliAccounts {
   }
   // "Enabled" is what the rest of Clanker asks (picker, Auto, scheduler, rail): added and not known to be out of access.
   // `connectedAgents` is what you added, which Settings lists and the setup flow checks.
-  connectedAgents() { return providers.ids().filter(agent => this.enabled.has(agent)); }
-  enabledAgents() { return this.connectedAgents().filter(agent => !this.unavailable[agent]); }
-  isEnabled(agent) { return this.enabled.has(agent) && !this.unavailable[agent]; }
+  // Custom ACP agents (`isAcp: true`) are explicitly user-configured and enabled immediately without a built-in CLI sign-in.
+  connectedAgents() { return providers.ids().filter(agent => !providers.get(agent)?.isAcp && this.enabled.has(agent)); }
+  enabledAgents() {
+    const builtin = this.connectedAgents().filter(agent => !this.unavailable[agent]);
+    const acp = providers.ids().filter(agent => providers.get(agent)?.isAcp && !this.unavailable[agent]);
+    return [...builtin, ...acp];
+  }
+  isEnabled(agent) {
+    if (providers.get(agent)?.isAcp) return !this.unavailable[agent];
+    return this.enabled.has(agent) && !this.unavailable[agent];
+  }
   isUnavailable(agent) { return Boolean(this.unavailable[agent]); }
   autoAgents(agents) { return agents.filter(agent => this.isEnabled(agent) && this.find(agent).path && !this.fault(agent)); }
   async checkAutoAgents(agents) {

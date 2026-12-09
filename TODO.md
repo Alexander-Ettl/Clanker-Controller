@@ -1,6 +1,6 @@
 # Clanker Controller — Backlog (v1 Roadmap)
 
-Single source of truth for open work after **v0.5.3**. Shipped v0.1–v0.5.3 items live in Git history and the field-guide wiki ([docs/wiki/README.md](docs/wiki/README.md)).
+Single source of truth for open work after **v0.5.5**. Shipped v0.1–v0.5.5 items live in Git history and the field-guide wiki ([docs/wiki/README.md](docs/wiki/README.md)).
 
 ## Priority — Ready for V1
 
@@ -23,16 +23,16 @@ Single source of truth for open work after **v0.5.3**. Shipped v0.1–v0.5.3 ite
 - **LID-01 · Lid-closed headless agent mode** — Closing the editor and closing the laptop lid are separate operations today (Linux `systemd-inhibit` blanks/locks the display while awake; the optional closed-editor timer runs due scheduled tasks while awake). A full lid-closed agent mode that keeps active runs alive safely without thermal/sleep hazards is planned for a later release.
 - **SERVER-01 · Multi-machine Environments & personal cloud** — Run-on switcher, personal server sync, lid-closed continuity, and cross-machine agent orchestration.
 - **VCS-01 · Multi-VCS, forges & issue trackers** — Support non-Git VCS (jj/Perforce/Mercurial), GitLab/Forgejo/Bitbucket, and Linear/Jira trackers beyond Git + GitHub.
-- **A11Y-01 · Full accessibility compliance** — Complete WCAG AA keyboard, screen-reader, focus-trap, and high-contrast audit for v1.
+- **A11Y-01 · Full accessibility compliance** — Core keyboard/focus-trap/high-contrast pass shipped (modal background `inert` + hardened Tab trap in `main.js`, Settings `tablist` `aria-controls`/`aria-labelledby` + WAI-ARIA `radiogroup` arrow-key/roving-tabindex nav in `settings.js`, `forced-colors` + VS Code high-contrast borders in `style.css`, Playwright `a11y-keyboard-focus` check); remaining: live NVDA/VoiceOver/Orca screen-reader walkthrough and Stage modal audit.
 - **ONBOARD-01..03 · First-run setup & role presets** — Streamlined first-install onboarding, optional walkthrough, and profession/role-based presets.
 - **HOST-UI-01 · Cross-app visual language** — Define native integration look & feel across VS Code, JetBrains, Blender, Onshape, and standalone hosts.
-- **ACP-01 & DAEMON-01 · Shared ACP v1 & daemon client ecosystem** — Expand `clankerd` + ACP v1 beyond VS Code to JetBrains and CLI/web clients.
+- **ACP-01 & DAEMON-01 · Shared ACP v1 & daemon client ecosystem** — Native Rust ACP v1 `AcpDriver` (`core/clanker-stream/src/acp/mod.rs`, dynamic `acp:<id>` in `DriverRegistry`, `acpCommand`/`acpCommandArgs` in `StartTurnCommand`), dynamic model-picker registration (`lib/acp-presets.js` + `CliHub.syncAcpModels`), and Settings → Models **ACP v1 Agents** UI (starter presets + inline Add/Edit/Remove) shipped; remaining: host `fs/*`/`terminal/*` ACP capability callbacks and JetBrains/web daemon clients.
 - **BENCH-01 · v1 head-to-head workflow benchmark** — Reproducible multi-step workflow and auto-parallel orchestration benchmark suite.
-- **SEARCH-01 · Full conversation message search** — Indexed cross-chat message search in Manage Chats (benchmark before adding dependencies).
+- **SEARCH-01 · Full conversation message search** — Shipped zero-dependency incremental inverted token index (`extensions/chat/lib/chat-search-index.js` persisted to `chat-search-index.json` alongside `chat-summaries.json`, wired into `ChatStore.searchMessages`); 200-chat cold-restart benchmark verifies ≤2 candidate file reads in <65ms.
 - **MAC-01 · macOS & remote workspaces** — Verify `caffeinate`, macOS dictation hotkeys, keychain sign-out, and SSH/DevContainer remote workspaces.
 - **TELEMETRY-01 · Opt-out harmless product telemetry & Agy telemetry controls** — Define privacy-first optional telemetry and confirm Antigravity telemetry flags.
-- **TS-01 · Incremental TypeScript / JSDoc strictness** — Expand `npm run typecheck` coverage across core extension modules.
-- **CONTEXT-03 · Optional early compaction** — Let users trigger proactive context compaction before hitting provider limits.
+- **TS-01 · Incremental TypeScript / JSDoc strictness** — Expanded `tsconfig.json` `npm run typecheck` coverage 4× from 4 to 16 `// @ts-check` modules under `extensions/chat/lib/`; continue rolling out across remaining engine/provider modules.
+- **CONTEXT-03 · Optional early compaction** — Shipped configurable auto-compaction threshold (`aiChatPanel.autoCompactThresholdPercent`, 50%–95%, default 90%, Settings slider) + manual early compaction (`/compact [focus]`, `aiChatPanel.compactContext` command, `extensions/chat/lib/compaction-policy.js`).
 - **ATT-02 · Additional preview formats** — Expand inline viewers beyond current image/PDF/Office/audio/video/CAD/table set.
 - **QUOTA-01 & PROVIDER-01 · Additional quota pools & provider runners** — Support additional daily/weekly provider usage windows and runner parity.
 - **HARDEN-01 · Contributor harness & diagnostics** — Streamline local contributor setup and diagnostic bundles.

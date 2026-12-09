@@ -47,10 +47,10 @@ function createHotkeyDispatcher({ mode, isRecording, begin, finish, cancel, now 
 
   /**
    * Routes a trigger edge.
-   * `source`: 'editor' | 'windows' | 'portal' | 'socket'
+   * `source`: 'editor' | 'webview' | 'windows' | 'portal' | 'socket'
    * `phase`: 'down' | 'up'
    */
-  function dispatch(source, phase = 'down', { supportsHold = source === 'windows' || source === 'portal' } = {}) {
+  function dispatch(source, phase = 'down', { supportsHold = source === 'windows' || source === 'portal' || source === 'webview' } = {}) {
     const t = now();
     if (probe && t > probe.until) stopProbe({ expired: true });
 
@@ -73,8 +73,14 @@ function createHotkeyDispatcher({ mode, isRecording, begin, finish, cancel, now 
     }
 
     if (phase === 'down') {
-      // Cross-source dedupe: e.g. Windows global listener + VS Code editor command both seeing F9 within 250ms.
+      // Cross-source dedupe: e.g. Windows/webview/portal listener + VS Code editor command both seeing F9 within 250ms.
       if (lastAcceptedSource && lastAcceptedSource !== source && t - lastAcceptedDownAt < DEDUPE_MS) {
+        // If a toggle-only source ('editor') beat a hold-capable source ('webview'/'portal'/'windows') by a few ms,
+        // upgrade the in-flight recording to Hold so releasing the key stops dictation cleanly.
+        if (supportsHold && !activeHoldSource && mode?.() === 'hold') {
+          activeHoldSource = source;
+          holdHandlers.adoptDown?.(lastAcceptedDownAt);
+        }
         return { handled: 'deduped', source, phase };
       }
       lastAcceptedDownAt = t;

@@ -15,7 +15,7 @@ function fixture(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-loop-resume-'));
   const root = path.join(dir, 'project'); fs.mkdirSync(root);
   const clock = { now: Date.parse('2026-10-08T09:00:00Z') };
-  const make = extra => new InvestigationManager({ storageDir: path.join(dir, 'storage'), projects: { get: () => ({ id: 'p', root }) }, now: () => clock.now, pollMs: 1e9,
+  const make = extra => new InvestigationManager({ storageDir: path.join(dir, 'storage'), projects: { get: () => ({ id: 'p', root }) }, now: () => clock.now, pollMs: 1e9, resumeDelayMs: 15, gatePollMs: 15,
     readQuota: async () => ({ remaining: 90, observedAt: clock.now }), availableModels: () => [], ...options, ...extra });
   const managers = [];
   const open = extra => { const manager = make(extra); managers.push(manager); return manager; };
@@ -95,7 +95,7 @@ test('foreground work pauses between calls of the full loop but never aborts it'
   const job = manager.create({ projectId: 'p', recipe: 'full' }); manager.job(job.id).enabled = true; manager.job(job.id).forced = true; void manager.tick();
   await until(() => manager.active);
   manager.job(job.id).forced = false; go(); // the user is working: the gate waits
-  await new Promise(resolve => setTimeout(resolve, 2300));
+  await new Promise(resolve => setTimeout(resolve, 75));
   assert.equal(gated, false); assert.equal(manager.active.run.status, 'running', 'still running while the user chats');
   busy = false; await finished; assert.equal(gated, true);
 });

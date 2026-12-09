@@ -433,3 +433,80 @@ test('step_update error_message post-error silence watchdog terminates hung agy 
   assert.ok(events.some((e) => e.type === 'delta' && /Gemini error:.*Error 500/.test(e.text)), 'reports final error text');
   assert.ok(events.some((e) => e.type === 'turn_complete' && e.interrupted), 'completes turn so UI never stays stuck');
 });
+
+test('silent error_message + empty result on resumed API-key turn probes AI Studio error, emits api_cap, and bills $0', async (t) => {
+  const { probeGeminiApiKeyHealth } = require('../lib/google-spend-cap.js');
+  // Unit-check probeGeminiApiKeyHealth directly with a mocked 429 response.
+  const probed = await probeGeminiApiKeyHealth(KEY_A, {
+    fetchImpl: async () => ({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { status: 'RESOURCE_EXHAUSTED', message: 'Your project is temporarily rate-limited to prevent exceeding its monthly spending cap.' } }),
+    }),
+  });
+  assert.equal(probed.ok, false);
+  assert.equal(probed.exhausted, true);
+  assert.match(probed.reason, /monthly spending cap/i);
+
+  const { EventEmitter } = require('node:events');
+  const keys = await pool({ priority: 'api-first' });
+  await keys.setCap(9);
+  keys.probeKey = async () => probed;
+  setCurrent(keys);
+  t.after(() => setCurrent(null));
+  const keyOne = keys.snapshot().keys[0];
+  let fakeChild = null;
+  let killed = false;
+  const engine = new StreamEngine({
+    cwd: process.cwd(),
+    keepAgyWarm: false,
+    locateImpl: () => ({ agent: 'gemini', path: '/usr/bin/agy', checked: [] }),
+    agyLatestIdxReader: () => 50,
+    agyUsageReader: () => null,
+    // Simulate agy not writing the ERROR_MESSAGE step into transcript.jsonl (generic fallback).
+    agyErrorReader: () => null,
+    spawnImpl: () => {
+      fakeChild = new EventEmitter();
+      fakeChild.pid = 99005;
+      fakeChild.exitCode = null;
+      fakeChild.signalCode = null;
+      fakeChild.stdout = new EventEmitter();
+      fakeChild.stderr = new EventEmitter();
+      fakeChild.stdin = Object.assign(new EventEmitter(), { writable: true, end() {}, write() {} });
+      fakeChild.kill = () => { killed = true; };
+      return fakeChild;
+    },
+  });
+  const events = [];
+  engine.on('event', (e) => events.push(e));
+
+  engine.start({
+    agent: 'gemini',
+    prompt: 'continue',
+    model: 'gemini-4-neon-high',
+    resume: '55555555-5555-4555-8555-555555555555',
+    billing: { keyId: keyOne.id },
+  });
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
+    event: 'step_update',
+    step_update: { conversation_id: '55555555-5555-4555-8555-555555555555', step_index: 51, state: 'DONE', step_type: 'error_message' },
+  }) + '\n'));
+  // 4 seconds later agy emits result with huge cumulative tokens from previous subscription turns and 0 new text.
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
+    event: 'result',
+    usage: { input_tokens: 400000, cache_read_tokens: 9000000, output_tokens: 20000 },
+  }) + '\n'));
+
+  const deadline = Date.now() + 2000;
+  while (!events.some((e) => e.type === 'api_cap') && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+
+  const capEvent = events.find((e) => e.type === 'api_cap');
+  assert.ok(capEvent, 'must emit api_cap instead of finishing silently as empty turn');
+  assert.equal(capEvent.capSource, 'google');
+  assert.match(capEvent.text, /monthly spending cap/i, 'surfaces real Google AI Studio spend cap message');
+  assert.equal(keys.spent(keyOne.id), 0, 'failed zero-output turn must NEVER charge cumulative $6.98 or $0.80 to key ledger');
+  assert.equal(keys.isCooledDown(keyOne.id), true, 'key is marked cooled down');
+  assert.equal(killed, true);
+});

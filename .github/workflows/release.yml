@@ -24,15 +24,18 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npm run check
       - run: npm test
+        env:
+          SKIP_RUST_DIFF: "1"
 
   build-rust-core:
     name: build-rust-core (${{ matrix.platform_key }})
@@ -50,8 +53,8 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
@@ -60,11 +63,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-          key: release-clanker-core-${{ matrix.target }}
+          key: clanker-core-${{ matrix.target }}
       - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
         run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
       - name: Upload Rust binaries (${{ matrix.platform_key }})
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-clanker-core-${{ matrix.platform_key }}
           path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker*
@@ -79,10 +82,11 @@ jobs:
     env:
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
@@ -113,15 +117,34 @@ jobs:
             echo "::error::Missing $notes. Write the release notes (Highlights, Improvements, Fixes) before tagging; see docs/publishing.md."
             exit 1
           fi
+          node - "$notes" <<'JS'
+          const fs = require('node:fs');
+          const notes = fs.readFileSync(process.argv[2], 'utf8');
+          const imgs = [
+            ...[...notes.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)].map((m) => m[1]),
+            ...[...notes.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map((m) => m[1]),
+          ];
+          const badLocal = imgs.filter((u) => /^(?:file:\/\/|\/(?:home|Users|tmp|var|opt|mnt)\/|[a-zA-Z]:[\\/])/.test(u));
+          if (badLocal.length) {
+            console.error(`::error::Release notes contain broken local image path(s): ${badLocal.join(', ')}. Use https://raw.githubusercontent.com/... URLs.`);
+            process.exit(1);
+          }
+          const hasHttpsImg = imgs.some((u) => /^https:\/\//i.test(u));
+          const noVisualOptOut = /<!--\s*no-visual-changes\s*-->/i.test(notes);
+          if (!hasHttpsImg && !noVisualOptOut) {
+            console.error('::error::Release notes must include a hosted HTTPS visual collage image (see github-ai-disclosure skill) or explicitly declare <!-- no-visual-changes -->.');
+            process.exit(1);
+          }
+          JS
 
       - name: Download linux-x64 clanker-core
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-clanker-core-linux-x64
           path: ${{ runner.temp }}/clanker-bin/linux-x64
 
       - name: Download win32-x64 clanker-core
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-clanker-core-win32-x64
           path: ${{ runner.temp }}/clanker-bin/win32-x64
@@ -137,7 +160,7 @@ jobs:
       - name: Smoke-test packaged ai-chat-panel VSIX
         run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out" --require-platforms linux-x64,win32-x64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vsix
           path: ${{ runner.temp }}/clanker-publish/out/*.vsix

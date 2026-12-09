@@ -176,7 +176,9 @@ function setChatFolder(folders, chatId, folderId, existingChatIds = null, now = 
 function setFolderChats(folders, folderId, chatIds, existingChatIds = null, now = Date.now()) {
   const base = normalizeFolders(folders, existingChatIds);
   if (!base.some(folder => folder.id === folderId)) return base;
+  /** @type {string[]} */
   const nextIds = [];
+  /** @type {Set<string>} */
   const nextSet = new Set();
   for (const id of Array.isArray(chatIds) ? chatIds : []) {
     if (typeof id !== 'string' || !id || nextSet.has(id)) continue;

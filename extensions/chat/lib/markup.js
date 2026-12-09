@@ -9,7 +9,8 @@ const { cleanReview, reviewPrompt } = require('./pdf-review');
 const SUFFIX = '.markup.json';
 const MAX_ITEMS = 400, MAX_POINTS = 2000, MAX_TEXT = 600, MAX_GROUPS = 12;
 const COLORS = { '#ff3b30': 'red', '#ffd60a': 'yellow', '#30d158': 'green', '#0a84ff': 'blue', '#ffffff': 'white', '#000000': 'black' };
-const KINDS = new Set(['pen', 'highlight', 'arrow', 'rect', 'ellipse', 'text']);
+const KINDS = new Set(['pen', 'line', 'highlight', 'arrow', 'rect', 'ellipse', 'text']);
+const DASHES = new Set(['dashed', 'dotted']);
 
 const sidecarPath = (file) => `${file}${SUFFIX}`;
 const isSidecar = (name) => name.endsWith(SUFFIX);
@@ -108,7 +109,8 @@ function cleanMarkup(raw) {
       if (text && finite(item.x) && finite(item.y)) items.push({ kind: 'text', color, size, x: item.x, y: item.y, text });
     } else {
       const points = (Array.isArray(item.points) ? item.points.slice(0, MAX_POINTS) : []).filter((p) => Array.isArray(p) && finite(p[0]) && finite(p[1])).map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
-      if (points.length) items.push({ kind: item.kind, color, size, points });
+      const dash = DASHES.has(item.dash) ? item.dash : undefined;
+      if (points.length) items.push({ kind: item.kind, color, size, ...(dash ? { dash } : {}), points });
     }
   }
   return { version: 1, width, height, ...(sketch ? { sketch: true } : {}), ...(canvas ? { canvas } : {}), ...(page ? { page } : {}), ...(cad ? { cad } : {}), ...(video ? { video } : {}), ...(review.length ? { review } : {}), items };
@@ -159,16 +161,16 @@ function regions(markup) {
   const { width, height } = markup, gap = Math.max(width, height) * 0.03, out = [];
   for (const item of markup.items) {
     const box = bounds(item, width, height);
-    const found = !MERGEABLE_KINDS.has(item.kind) ? null : out.find((r) => r.kind === item.kind && r.color === item.color && touching(r.box, box, gap));
+    const found = !MERGEABLE_KINDS.has(item.kind) ? null : out.find((r) => r.kind === item.kind && r.color === item.color && (r.dash || '') === (item.dash || '') && touching(r.box, box, gap));
     if (found) {
       found.box = { x0: Math.min(found.box.x0, box.x0), y0: Math.min(found.box.y0, box.y0), x1: Math.max(found.box.x1, box.x1), y1: Math.max(found.box.y1, box.y1) };
       found.count++;
-    } else out.push({ kind: item.kind, color: item.color, box, count: 1, text: item.text, points: item.points });
+    } else out.push({ kind: item.kind, color: item.color, ...(item.dash ? { dash: item.dash } : {}), box, count: 1, text: item.text, points: item.points });
   }
   // Two regions can grow into each other after merging; one more pass keeps the list short.
   for (let i = 0; i < out.length; i++) for (let j = out.length - 1; j > i; j--) {
     const a = out[i], b = out[j];
-    if (MERGEABLE_KINDS.has(a.kind) && a.kind === b.kind && a.color === b.color && touching(a.box, b.box, gap)) {
+    if (MERGEABLE_KINDS.has(a.kind) && a.kind === b.kind && a.color === b.color && (a.dash || '') === (b.dash || '') && touching(a.box, b.box, gap)) {
       a.box = { x0: Math.min(a.box.x0, b.box.x0), y0: Math.min(a.box.y0, b.box.y0), x1: Math.max(a.box.x1, b.box.x1), y1: Math.max(a.box.y1, b.box.y1) };
       a.count += b.count; out.splice(j, 1);
     }
@@ -183,6 +185,7 @@ function describeRegions(markup) {
   const list = regions(markup).sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0);
   const lines = list.slice(0, MAX_GROUPS).map((r, i) => {
     const colour = COLORS[r.color] || r.color;
+    const stylePrefix = r.dash ? `${r.dash} ` : '';
     const outside = r.box.x1 <= 0 || r.box.y1 <= 0 || r.box.x0 >= width || r.box.y0 >= height;
     const area = outside
       ? `${place(r.box, width, height)} (extended canvas)`
@@ -193,11 +196,12 @@ function describeRegions(markup) {
       const tipNote = tip && tip[0] >= 0 && tip[0] <= width && tip[1] >= 0 && tip[1] <= height
         ? `pointing to x ${pct(tip[0], width)}%, y ${pct(tip[1], height)}%`
         : `around ${area}`;
-      return `${i + 1}. ${colour} arrow ${tipNote}`;
+      return `${i + 1}. ${colour} ${stylePrefix}arrow ${tipNote}`;
     }
-    if (r.kind === 'rect') return `${i + 1}. ${colour} rectangle around ${area}`;
-    if (r.kind === 'ellipse') return `${i + 1}. ${colour} circle/oval around ${area}`;
-    return `${i + 1}. ${colour} ${r.kind === 'highlight' ? 'highlighter over' : 'pen marks around'} ${area}`;
+    if (r.kind === 'line') return `${i + 1}. ${colour} ${stylePrefix}line across ${area}`;
+    if (r.kind === 'rect') return `${i + 1}. ${colour} ${stylePrefix}rectangle around ${area}`;
+    if (r.kind === 'ellipse') return `${i + 1}. ${colour} ${stylePrefix}circle/oval around ${area}`;
+    return `${i + 1}. ${colour} ${stylePrefix}${r.kind === 'highlight' ? 'highlighter over' : 'pen marks around'} ${area}`;
   });
   if (list.length > MAX_GROUPS) lines.push(`…and ${list.length - MAX_GROUPS} more marked regions.`);
   return lines;

@@ -908,7 +908,7 @@ class StreamEngine extends EventEmitter {
     this.agyContextReader = agyContextReader;
     this.agyUsageReader = agyUsageReader;
     this.agyLatestIdxReader = agyLatestIdxReader;
-    this.agyErrorReader = agyErrorReader || ((conversationId, stepIndex) => agyStepOutput.readStepError(conversationId, stepIndex, { home: this.agyHome }));
+    this.agyErrorReader = agyErrorReader || ((conversationId, stepIndex, home) => agyStepOutput.readStepError(conversationId, stepIndex, { home: home || this.agyHome }));
     this.agyErrorHangMs = Number.isFinite(agyErrorHangMs) && agyErrorHangMs > 0 ? agyErrorHangMs : AGY_ERROR_HANG_MS;
     this.costPricer = costPricer;
     this.keyTurn = null;
@@ -1580,16 +1580,20 @@ class StreamEngine extends EventEmitter {
     const pool = geminiApiKeys();
     if (!pool) return null;
     let deltaReported = reportedUsage;
+    let hadPriorConvBaseline = false;
     if (reportedUsage && turn.conversationId) {
-      deltaReported = usageRise(this.agyResultUsageByConv.get(turn.conversationId) || null, reportedUsage);
+      const prior = this.agyResultUsageByConv.get(turn.conversationId) || null;
+      hadPriorConvBaseline = Boolean(prior);
+      deltaReported = usageRise(prior, reportedUsage);
       this.agyResultUsageByConv.set(turn.conversationId, reportedUsage);
     }
     if (skipRecord) { pool.release(turn.turnId); return null; }
     const measured = this.measureKeyTurnUsd(turn);
     // Prefer per-call trajectory/step measurement for this turn; agy's result.usage is cumulative across the whole
-    // conversation, so only fall back to its delta when live/trajectory measurement was unavailable.
+    // conversation, so never bill raw cumulative usage on a resumed conversation without a prior baseline.
     const directUsd = Math.max(measured.usd || 0, turn.liveUsd || 0);
-    const fallbackUsd = directUsd > 0 ? 0 : (deltaReported ? (this.costPricer({ model: turn.model, usage: deltaReported })?.usd || 0) : 0);
+    const canUseReportedFallback = Boolean(deltaReported && (!turn.resumed || hadPriorConvBaseline));
+    const fallbackUsd = directUsd > 0 ? 0 : (canUseReportedFallback ? (this.costPricer({ model: turn.model, usage: deltaReported })?.usd || 0) : 0);
     const bestUsd = directUsd > 0 ? directUsd : fallbackUsd;
     const estimated = !(bestUsd > 0);
     const settledUsd = bestUsd > 0 ? bestUsd : null;
@@ -1599,15 +1603,33 @@ class StreamEngine extends EventEmitter {
     return { keyId: turn.id, usd: amount, estimated };
   }
 
+  /** Recovers the real Google AI Studio error when `agy` emits an empty/generic `error_message` step and exits. */
+  async resolveSilentApiKeyError(child, lastDiagnostic = '') {
+    const generic = /^Gemini API returned an error\.?$/i;
+    const direct = [child?.lastAgyError, this.agyLimit, lastDiagnostic]
+      .map((s) => String(s || '').replace(/\s+/g, ' ').trim())
+      .find((s) => s && !generic.test(s));
+    if (direct) return direct.slice(0, 360);
+    const pool = geminiApiKeys();
+    if (this.keyTurn?.id && typeof pool?.checkKeyHealth === 'function') {
+      try {
+        const health = await pool.checkKeyHealth(this.keyTurn.id, { force: true });
+        if (health && !health.ok && health.reason) return String(health.reason).slice(0, 360);
+      } catch { /* ignore probe error */ }
+    }
+    return 'Gemini API key returned an error (Google AI Studio budget or quota may have been reached).';
+  }
+
   /** Stops a running Gemini API-key turn immediately when live usage or Google's own spend cap halts the key. */
-  stopForCap(child, { capSource = 'clanker', text = '' } = {}) {
+  stopForCap(child, { capSource = 'clanker', text = '', skipRecord = null } = {}) {
     const turn = this.keyTurn;
     const pool = geminiApiKeys();
     if (!turn || turn.settled) return;
     if (capSource === 'google' && pool) {
       void pool.markExhausted(turn.id, { reason: text || 'Google spend cap reached' });
     }
-    const settled = this.settleKeyTurn();
+    const zeroOutputGoogleReject = capSource === 'google' && !this.hadText && !this.sawOutput && !(turn.liveUsd > 0);
+    const settled = this.settleKeyTurn({ skipRecord: skipRecord !== null ? Boolean(skipRecord) : zeroOutputGoogleReject });
     // settleKeyTurn() already updated pool.ledger synchronously via pool.record(), so pool.spent() includes settled.usd.
     const spentUsd = pool ? Math.round(pool.spent(turn.id) * 10000) / 10000 : (settled?.usd || 0);
     const next = pool ? pool.pick({ excludeId: turn.id }) : null;
@@ -1758,6 +1780,7 @@ class StreamEngine extends EventEmitter {
     });
     if (wrapped.scopeUnit) child._clankerScopeUnit = wrapped.scopeUnit;
     this.child = child;
+    child.agyHome = spec.env?.HOME || this.agyHome;
     child.permissionMode = this.effectivePermissionMode(agent, permissionMode);
     if (live) { child.live = true; child.turnCompleted = true; this.live = child; } // idle until a message arrives
     if (agent === 'gemini' && spec.keepStdinOpen && !live) {
@@ -1840,7 +1863,14 @@ class StreamEngine extends EventEmitter {
       if (this.child !== child) return;
       if (stdoutBuffer.trim()) this.consumeLine(stdoutBuffer, agent);
       if (stderrBuffer.trim()) { rememberDiagnostic(stderrBuffer); this.consumeStderrLine(stderrBuffer, agent); }
-      if (agent === 'gemini' && this.keyTurn && !this.keyTurn.settled) this.settleKeyTurn({ skipRecord: Boolean(child.reportedError) });
+      if (agent === 'gemini' && this.keyTurn && !this.keyTurn.settled) {
+        if (!this.hadText && !this.sawOutput && (child.agyErrorCount > 0 || this.agyLimit || GOOGLE_SPEND_CAP_RE.test(lastDiagnostic) || GEMINI_API_KEY_FATAL_RE.test(lastDiagnostic))) {
+          const reason = await this.resolveSilentApiKeyError(child, lastDiagnostic);
+          this.stopForCap(child, { capSource: 'google', text: reason, skipRecord: true });
+          return;
+        }
+        this.settleKeyTurn({ skipRecord: Boolean(child.reportedError) });
+      }
       // Subagents run inside this process: whatever it didn't report finished ended with it.
       for (const id of this.subagentIds) this.emit('event', { type: 'subagent_status', id, status: code ? 'failed' : 'ended', agent });
       this.subagentIds.clear();
@@ -2059,6 +2089,11 @@ class StreamEngine extends EventEmitter {
     }
 
     if (agent === 'gemini' && !this.agyLimit && /^(?:E\d{4}\s[^\r\n]*errorreport\.go:\d+\]|RESOURCE_EXHAUSTED\b|(?:Individual|Third-party) quota reached\b)/.test(line.trim())) this.agyLimit = agyLimit(line);
+    if (agent === 'gemini' && this.keyTurn && !this.keyTurn.settled && (GOOGLE_SPEND_CAP_RE.test(line) || GEMINI_API_KEY_FATAL_RE.test(line))) {
+      const cleanLine = line.replace(/\s+/g, ' ').trim().slice(0, 360);
+      this.stopForCap(this.child, { capSource: 'google', text: cleanLine });
+      return;
+    }
 
     // 2. Isolate diagnostics: Stderr chatter NEVER emits a 'delta' event.
     // Route to diagnostic event for internal extension/terminal telemetry.
@@ -2109,7 +2144,7 @@ class StreamEngine extends EventEmitter {
       if (!errText && Number.isSafeInteger(step.step_index)) {
         for (let attempt = 0; attempt < 6 && this.child === child; attempt++) {
           try {
-            const read = await this.agyErrorReader(convId, step.step_index);
+            const read = await this.agyErrorReader(convId, step.step_index, child.agyHome || this.agyHome);
             if (read) { errText = String(read).trim(); break; }
           } catch { /* ignore transient transcript read failure */ }
           await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2176,6 +2211,11 @@ class StreamEngine extends EventEmitter {
       if (begins || raw?.event === 'result') this.emitAgyContext(child, step?.conversation_id, raw?.event === 'result');
       if (this.keyTurn && !this.keyTurn.settled) {
         if (raw?.event === 'result') {
+          if (!this.hadText && !this.sawOutput && (child.agyErrorCount > 0 || this.agyLimit)) {
+            const reason = await this.resolveSilentApiKeyError(child, '');
+            this.stopForCap(child, { capSource: 'google', text: reason, skipRecord: true });
+            return;
+          }
           const reportedUsage = this.parseAgyUsage(raw.usage || raw.result?.usage);
           this.settleKeyTurn({ reportedUsage });
         } else if (step?.usage || begins || step?.state === 'DONE') {
@@ -2205,14 +2245,15 @@ class StreamEngine extends EventEmitter {
         if (typeof params.toolSummary === 'string') summaries.set(step.step_index, params.toolSummary);
         if (String(step.tool_name).toLowerCase().replace(/[-_]/g, '') !== 'managetask' || typeof params.TaskId !== 'string') return undefined;
         const known = tasks.get(params.TaskId.split('/').pop());
-        const label = known || agyStepOutput.taskLabel(agyStepOutput.findTaskDescription(conversationId, params.TaskId, { home: this.agyHome }),
-          agyStepOutput.readTaskLog(conversationId, params.TaskId, { home: this.agyHome, lines: 1, head: true }));
+        const home = child.agyHome || this.agyHome;
+        const label = known || agyStepOutput.taskLabel(agyStepOutput.findTaskDescription(conversationId, params.TaskId, { home }),
+          agyStepOutput.readTaskLog(conversationId, params.TaskId, { home, lines: 1, head: true }));
         if (label && !known) tasks.set(params.TaskId.split('/').pop(), label);
         if (!label) return undefined;
         return JSON.stringify({ ...raw, step_update: { ...step, tool_info: { ...step.tool_info, parameters: { ...params, TaskLabel: label } } } });
       }
       if (step.state !== 'DONE' && step.state !== 'ERROR') return undefined;
-      const result = agyStepOutput.readStepResult(conversationId, step.step_index, { home: this.agyHome });
+      const result = agyStepOutput.readStepResult(conversationId, step.step_index, { home: child.agyHome || this.agyHome });
       if (!result) return undefined;
       if (result.task) tasks.set(agyStepOutput.shortTaskId(result.task.id), agyStepOutput.taskLabel(summaries.get(step.step_index) || result.task.description, ''));
       if (!result.text) return undefined;

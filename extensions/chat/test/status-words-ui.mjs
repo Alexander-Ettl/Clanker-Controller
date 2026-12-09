@@ -103,6 +103,67 @@ try {
     assert.ok(['Working', 'Thinking', 'Busy', 'Active', 'Running', 'Processing', 'In progress', 'On it', 'Still working', 'Handling it'].includes(plainLabel), `plain mode shows neutral word, got "${plainLabel}"`);
     await send({ type: 'statusWording', mode: 'expressive' });
 
+    // Continuity regression: adding new steps must never detach/re-insert .msg-pending,
+    // replay .is-entering, or reset the orb spinner clock.
+    await page.evaluate(() => {
+      window.__pillMutations = { removed: 0, added: 0 };
+      const pillEl = document.querySelector('.msg-pending');
+      window.__pillRef = pillEl;
+      window.__pillObs = new MutationObserver((records) => {
+        for (const r of records) {
+          for (const n of r.removedNodes) if (n === pillEl) window.__pillMutations.removed += 1;
+          for (const n of r.addedNodes) if (n === pillEl) window.__pillMutations.added += 1;
+        }
+      });
+      window.__pillObs.observe(document.getElementById('transcript'), { childList: true, subtree: true });
+    });
+
+    await send({ type: 'tool_start', toolId: 't-step-1', name: 'read_file', command: 'extensions/chat/media/main.js' });
+    await page.clock.runFor(200);
+    await send({ type: 'tool_end', toolId: 't-step-1', output: 'ok' });
+    await page.clock.runFor(200);
+    await send({ type: 'tool_start', toolId: 't-step-2', name: 'grep', command: 'syncPending' });
+    await page.clock.runFor(200);
+    await send({ type: 'tool_end', toolId: 't-step-2', output: '3 matches' });
+    await page.clock.runFor(200);
+    await send({ type: 'notice', text: 'Reusing cached index' });
+    await page.clock.runFor(250);
+
+    const stepStability = await page.evaluate(() => {
+      window.__pillObs?.disconnect();
+      const pillEl = document.querySelector('.msg-pending');
+      const anims = pillEl
+        ? pillEl.getAnimations({ subtree: true })
+          .filter((a) => a.animationName?.startsWith('pending-') && a.animationName !== 'pending-in' && a.animationName !== 'pending-label-swap')
+          .map((a) => ({ name: a.animationName, startTime: a.startTime, currentTime: a.currentTime }))
+        : [];
+      return {
+        sameNode: pillEl === window.__pillRef,
+        isLast: Boolean(pillEl && pillEl.parentElement?.lastElementChild === pillEl),
+        isEntering: Boolean(pillEl?.classList.contains('is-entering')),
+        mutations: window.__pillMutations,
+        anims,
+      };
+    });
+    assert.equal(stepStability.sameNode, true, 'pill node must remain the exact same DOM node');
+    assert.equal(stepStability.isLast, true, 'pill must stay at the end of the turn');
+    assert.equal(stepStability.isEntering, false, 'pill must not replay entrance animation on new steps');
+    assert.deepEqual(stepStability.mutations, { removed: 0, added: 0 }, 'adding steps must never detach or re-insert .msg-pending');
+    const spinAnim = stepStability.anims.find((a) => a.name === 'pending-spin');
+    assert.ok(spinAnim, 'pending-spin animation should be active');
+    assert.equal(spinAnim.startTime, 0, 'pending-spin must stay pinned to document timeline origin (startTime=0)');
+
+    // Hidden thoughts (detail level 1) must never hide the pill while reasoning streams.
+    await send({ type: 'detailLevel', level: 1 });
+    await send({ type: 'thought', text: 'Checking detail level fallback.' });
+    await page.clock.runFor(200);
+    assert.equal(await pill.count(), 1, 'pill stays visible when thought block is hidden by detail level');
+    await send({ type: 'tool_start', toolId: 't-step-3', name: 'edit_file', command: 'extensions/chat/media/main.js' });
+    await send({ type: 'tool_end', toolId: 't-step-3', output: 'edited' });
+    await send({ type: 'detailLevel', level: 3 });
+    await page.clock.runFor(200);
+    assert.equal(await pill.evaluate((el) => el.classList.contains('is-entering')), false, 'pill must not flicker back in with .is-entering mid-turn');
+
     // Settings > Appearance exposes escalating Plain / Expressive / Silly / Unhinged slider and posts setStatusWording.
     await send({ type: 'openSettings', tab: 'look' });
     const row = page.locator('[data-role="statusWordingRow"]');

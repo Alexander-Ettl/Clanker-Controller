@@ -171,10 +171,13 @@ body:not(.vscode-light) .markup-bar .markup-swatch:not(.is-light)[aria-pressed="
 .image-lightbox:has(.image-lightbox-nav):has(.image-color-bar) .image-zoom-viewport img { max-height: calc(100dvh - 292px); }
 .image-lightbox:has(.image-lightbox-nav):has(.image-color-bar) img.attachment-svg-preview { width: min(600px, calc(100vw - 48px), calc(100vh - 256px)); height: min(600px, calc(100vw - 48px), calc(100vh - 256px)); }
 
-.markup-size { width: 28px; height: 28px; border-radius: 999px; color: var(--text-secondary); }
+.markup-size, .markup-style { width: 28px; height: 28px; border-radius: 999px; color: var(--text-secondary); }
 .markup-size::before { content: ''; width: var(--dot); height: var(--dot); border-radius: 50%; background: currentColor; transition: transform 0.16s var(--eo-ease); }
-.markup-size:hover { background: rgb(var(--ink) / 0.085); color: var(--text-primary); }
-.markup-size[aria-pressed="true"] { background: rgb(var(--ink) / 0.12); color: var(--text-primary); }
+.markup-style svg { width: 16px; height: 16px; }
+.markup-size:hover, .markup-style:hover { background: rgb(var(--ink) / 0.085); color: var(--text-primary); }
+.markup-size:active, .markup-style:active { transform: scale(0.92); }
+.markup-size[aria-pressed="true"], .markup-style[aria-pressed="true"] { background: rgb(var(--ink) / 0.12); color: var(--text-primary); }
+.markup-group.is-muted { opacity: 0.45; }
 
 .markup-pill .markup-cancel, .markup-pill .markup-done { height: 32px; border-radius: 999px; white-space: nowrap; }
 .markup-pill .markup-cancel { padding: 0 12px; color: var(--text-secondary); font-weight: 500; }
@@ -225,7 +228,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .markup-text::placeholder { color: rgb(40 44 52 / 0.55); text-shadow: none; }
 .markup-hint { flex-shrink: 0; color: var(--text-secondary); opacity: 0.82; font-size: 11px; line-height: 1.3; text-align: center; letter-spacing: 0.005em; }
 
-@media (max-width: 620px) {
+@media (max-width: 720px) {
   .markup-editor { padding: 10px 10px 8px; gap: 8px; }
   .markup-title-wrap { display: none; }
   .markup-bar { flex-wrap: wrap; justify-content: center; border-radius: 20px; padding: 6px 10px; gap: 6px 8px; }

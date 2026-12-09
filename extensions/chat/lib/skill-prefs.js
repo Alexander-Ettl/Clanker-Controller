@@ -63,6 +63,7 @@ const PRESET_LIST = [
   ['battery', 'Batteries'],
   ['solar', 'Energy'],
   ['robot', 'Robotics'],
+  ['bot', 'Robot Head'],
   ['neural', 'Machine Learning'],
   ['print3d', '3D Printing'],
   ['gear', 'Manufacturing'],
@@ -288,39 +289,51 @@ const FALLBACK_MOTIFS = [
     '<circle cx="8" cy="8.5" r="3.4"/><path d="M6.2 5.2a2 2 0 0 1 3.6 0M8 5.2v6.6M4.6 8.5H2.4M11.4 8.5h2.2M5.2 6.2 3.6 4.8M10.8 6.2l1.6-1.4"/>',
   ]],
   [/sync|cloud|deploy|worker|git|config|devops|docker|cli/i, [
-    '<path d="M4.6 11.8h7a2.4 2.4 0 0 0 .3-4.8A3.8 3.8 0 0 0 4.7 6a2.8 2.8 0 0 0-.1 5.8z"/><path d="M8 8.2v3.6M6.5 9.7 8 8.2l1.5 1.5"/>',
-    '<path d="M12.8 6.4A5.2 5.2 0 0 0 3.5 5.4M3.2 9.6a5.2 5.2 0 0 0 9.3 1"/><path d="M12.8 3.6v2.8H10M3.2 12.4V9.6H6"/>',
-    '<circle cx="4.8" cy="4.2" r="1.4"/><circle cx="4.8" cy="11.8" r="1.4"/><circle cx="11.4" cy="6.2" r="1.4"/><path d="M4.8 5.6v4.8M11.4 7.6a3.4 3.4 0 0 1-3.4 3.4H6.2"/>',
-    '<rect x="2.2" y="2.8" width="11.6" height="10.4" rx="2"/><path d="m4.8 6.4 2.2 1.8-2.2 1.8M8.4 10h2.8"/>',
+    // Cloud wired to distributed nodes
+    '<path d="M4.6 9.6h7a2.2 2.2 0 0 0 .3-4.3A3.4 3.4 0 0 0 5.2 4.6a2.5 2.5 0 0 0-.6 5z"/><path d="M8 9.6v2.6M4.8 12.2h6.4"/><circle cx="4.8" cy="13.5" r="0.9"/><circle cx="8" cy="13.5" r="0.9"/><circle cx="11.2" cy="13.5" r="0.9"/>',
+    // CI/CD infinity loop
+    '<path d="M5.4 5.8a2.2 2.2 0 1 0 0 4.4c1.6 0 3.6-4.4 5.2-4.4a2.2 2.2 0 1 1 0 4.4c-1.6 0-3.6-4.4-5.2-4.4z"/><path d="M10.4 4.3 11.9 5.8 10.4 7.3"/>',
+    // Horizontal commit rail with diamond merge commit & tag
+    '<path d="M3.6 10.8h2.2M10.2 10.8h2.2"/><circle cx="2.6" cy="10.8" r="1.1"/><circle cx="13.4" cy="10.8" r="1.1"/><polygon points="8,8.5 10.3,10.8 8,13.1 5.7,10.8"/><path d="M8 8.5V6.4"/><rect x="5.5" y="3" width="5" height="3.4" rx="1"/>',
+    // Split-pane console window
+    '<rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.8"/><path d="M2.2 5.8h11.6M8 5.8v7.4M4.2 8.2l1.4 1.2-1.4 1.2M9.8 8.4h2.4M9.8 10.8h1.8"/>',
   ]],
   [/audio|voice|sound|music|wav|mic|speech|dictat/i, [
-    '<path d="M3 8v0M5.5 5.2v5.6M8 3v10M10.5 5.2v5.6M13 8v0"/>',
-    '<rect x="6" y="2.4" width="4" height="6.4" rx="2"/><path d="M4 7.4a4 4 0 0 0 8 0M8 11.4v2.4M5.8 13.8h4.4"/>',
+    // Speaking profile with sound waves
+    '<circle cx="5.8" cy="5.5" r="2.1"/><path d="M2.5 13v-.8a3.2 3.2 0 0 1 6.4 0v.8M10.4 6a2.3 2.3 0 0 1 0 3.2M12.2 4.4a4.5 4.5 0 0 1 0 6.4"/>',
+    // Acoustic waveform inside rounded badge
+    '<rect x="2.4" y="3.2" width="11.2" height="9.6" rx="2"/><path d="M4.2 8h1.4l1-2.6 1.6 5.2 1.4-3.4.8.8h1.4"/>',
     '<path d="M3 6.2h2.6l3-2.6v8.8l-3-2.6H3z"/><path d="M11 6a2.8 2.8 0 0 1 0 4M12.8 4.4a5 5 0 0 1 0 7.2"/>',
     '<circle cx="8" cy="8" r="5.5"/><path d="M5.5 8.8v-1.6M8 10.6V5.4M10.5 8.8v-1.6"/>',
   ]],
   [/plant|sim|cad|3d|hardware|pcb|product|solidcraft|sheetmetal|mech/i, [
-    '<path d="m8 2.2 5 2.8v6L8 13.8 3 11V5z"/><path d="M3 5l5 2.9L13 5M8 7.9v5.9"/>',
+    // Dimensioned L-bracket CAD drafting part
+    '<path d="M3 2.8h3.4v6.4h6.4v3.4H3z"/><path d="M3 14.2h9.8M9.6 2.8h3.2v3.2"/>',
     '<circle cx="6.2" cy="9.4" r="2.3"/><path d="M6.2 6.1v1M6.2 11.7v1M2.9 9.4h1M8.5 9.4h1"/><circle cx="11.2" cy="5.2" r="1.7"/><path d="M11.2 2.7v.8M11.2 6.9v.8M8.7 5.2h.8M12.9 5.2h.8"/>',
     '<path d="M3.4 3.2h3v6.6h6.4v3H3.4z"/><path d="M6.4 9.8 9 7.2"/>',
     '<path d="M2.4 13.2V7l4 2.3V7l4 2.3V3.5h3.2v9.7z"/><path d="M5 11h1.4M8.5 11h1.4"/>',
   ]],
   [/image|photo|flow|video|media|gflow|gallery|camera/i, [
-    '<rect x="2.4" y="3" width="11.2" height="10" rx="2"/><circle cx="6" cy="6.6" r="1.1"/><path d="m3 11.4 3.4-3.1 2.2 2 1.7-1.6 2.7 2.7"/>',
-    '<path d="M2.4 5.6A1.4 1.4 0 0 1 3.8 4.2h1.4l1-1.4h3.6l1 1.4h1.4a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H3.8a1.4 1.4 0 0 1-1.4-1.4z"/><circle cx="8" cy="8.4" r="2.2"/>',
-    '<rect x="2.2" y="3.4" width="11.6" height="9.2" rx="1.8"/><polygon points="6.6,6 10.6,8 6.6,10"/>',
-    '<rect x="2.4" y="3.2" width="11.2" height="9.6" rx="2"/><path d="M8 5.2 9 7.2 11 8 9 8.8 8 10.8 7 8.8 5 8 7 7.2z"/>',
+    // Stacked Polaroid prints
+    '<path d="M5 3.6V2.8A1 1 0 0 1 6 1.8h6.8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-1"/><rect x="2.4" y="4" width="9" height="10" rx="1.2"/><rect x="4" y="5.6" width="5.8" height="5.4" rx="0.4"/>',
+    // Aperture iris lens
+    '<circle cx="8" cy="8" r="5.6"/><path d="M9.5 5.4 12.4 10.4M6.5 5.4h5.8M5 8l3-5M6.5 10.6 3.6 5.6M9.5 10.6H3.7M11 8l-3 5"/>',
+    // Film clapperboard
+    '<rect x="2.4" y="6.8" width="11.2" height="6.6" rx="1.2"/><path d="M2.4 6.8 13 4.2l-.6-2.1L2 4.7zM5.6 3.8l1.2 2M9 3l1.2 2"/>',
+    '<rect x="2.4" y="3.2" width="11.2" height="9.6" rx="2"/><path d="M5 11 10.6 5.4M9.2 4.2l2.6 2.6"/>',
   ]],
   [/search|find|research|market|discover|explore|skill/i, [
-    '<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.4 3.4"/>',
+    // Binoculars
+    '<circle cx="4.6" cy="10.4" r="2.4"/><circle cx="11.4" cy="10.4" r="2.4"/><path d="M2.8 8.8 4.4 4.6a1 1 0 0 1 1-.7h.8M13.2 8.8 11.6 4.6a1 1 0 0 0-1-.7h-.8M7 10h2M6.2 5.8h3.6"/>',
     '<circle cx="8" cy="8" r="5.6"/><polygon points="10.4,5.6 8.9,8.9 5.6,10.4 7.1,7.1"/>',
     '<circle cx="8" cy="8" r="5.4"/><circle cx="8" cy="8" r="2.4"/><path d="M8 2.6v1.6M8 11.8v1.6M2.6 8h1.6M11.8 8h1.6"/>',
-    '<path d="M2.8 13h10.4"/><rect x="3.8" y="8.4" width="2" height="4.6" rx="0.5"/><rect x="7" y="5.8" width="2" height="7.2" rx="0.5"/><rect x="10.2" y="3.4" width="2" height="9.6" rx="0.5"/>',
+    // Pie chart with highlight wedge
+    '<path d="M12.5 9A5 5 0 1 1 7 3.5V9z"/><path d="M9 2.4A5 5 0 0 1 13.6 7H9z"/>',
   ]],
 ];
 
 const GENERIC_FALLBACK_SHAPES = [
-  '<path d="M8 2.2 9.7 6.3 13.8 8 9.7 9.7 8 13.8 6.3 9.7 2.2 8 6.3 6.3z"/>',
+  '<polygon points="8,2.2 12.6,6.8 8,13.8 3.4,6.8"/><path d="M3.4 6.8h9.2"/>',
   '<polygon points="8,2 13.5,8 8,14 2.5,8"/><circle cx="8" cy="8" r="1.8"/>',
   '<circle cx="8" cy="8" r="5.5"/><polygon points="10.3,5.7 8.9,8.9 5.7,10.3 7.1,7.1"/>',
   '<polygon points="8,2.2 13,5.1 13,10.9 8,13.8 3,10.9 3,5.1"/><circle cx="8" cy="8" r="1.8"/>',

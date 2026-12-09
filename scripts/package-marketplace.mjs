@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyManifestDir } from './build-rust-core.mjs';
 import { syncPdfjs } from './sync-pdfjs.mjs';
+import { bundleStagedChatExtension } from './bundle-extension.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -37,6 +38,7 @@ if (store !== 'ovsx' && store !== 'marketplace') {
   console.error(`Unknown --store "${store}". Expected "ovsx" or "marketplace".`);
   process.exit(2);
 }
+const noBundle = args.includes('--no-bundle');
 const stage = path.resolve(opt('stage', process.platform === 'win32' ? 'C:/Dev/clanker-publish' : path.join(os.tmpdir(), 'clanker-publish')));
 if (/[\\/](Nextcloud|OneDrive)[\\/]/i.test(stage)) {
   console.error(`Refusing to stage inside a synced folder: ${stage}`);
@@ -99,7 +101,7 @@ function prepareRustBinaries(dest) {
 const EXTENSIONS = [
   {
     key: 'chat', dir: 'extensions/chat',
-    prepare(dest) {
+    async prepare(dest) {
       copyTree(path.join(root, 'packages', 'voice-router', 'lib'), path.join(dest, 'voice-router', 'lib')); // lib/voice-capture.js prefers this copy
       for (const reqFile of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
         const p = path.join(dest, 'media', 'vendor', 'pdfjs', reqFile);
@@ -107,6 +109,10 @@ const EXTENSIONS = [
       }
       fs.writeFileSync(path.join(dest, 'README.md'), absolutise(fs.readFileSync(path.join(root, 'README.md'), 'utf8')));
       prepareRustBinaries(dest);
+      if (!noBundle) {
+        const stats = await bundleStagedChatExtension(dest);
+        console.log(`[package] Bundled extension.bundle.js (${Math.round(stats.bundleBytes / 1024)} KB; JS files ${stats.beforeJsCount} -> ${stats.afterJsCount}, pruned ${stats.prunedCount})`);
+      }
     },
   },
   // VS Code Marketplace already has an unrelated/retired listing under `antigravity-usage-statusbar`,
@@ -126,7 +132,7 @@ for (const ext of EXTENSIONS) {
   fs.rmSync(dest, { recursive: true, force: true });
   copyTree(path.join(root, ext.dir), dest);
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dest, 'LICENSE'));
-  ext.prepare(dest);
+  await ext.prepare(dest);
 
   const manifestPath = path.join(dest, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

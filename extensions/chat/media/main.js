@@ -2995,6 +2995,20 @@
   }
   // One popup at a time: opening one closes whichever is open (they used to pile up, and the covered one could no longer
   // be opened again). The button that opened a popup toggles it: a second click closes it.
+  function syncModalBackgroundInert() {
+    const anyOpen = Boolean(document.querySelector('.fs-modal:not([hidden])'));
+    for (const sel of ['.transcript', '.compose-row', '.topbar']) {
+      const node = document.querySelector(sel);
+      if (!node) continue;
+      if (anyOpen) {
+        node.setAttribute('inert', '');
+        node.setAttribute('aria-hidden', 'true');
+      } else {
+        node.removeAttribute('inert');
+        node.removeAttribute('aria-hidden');
+      }
+    }
+  }
   function openModal(modal) {
     const others = [...document.querySelectorAll('.fs-modal:not([hidden])')].filter((el) => el !== modal.el);
     if (!others.length) lastFocus = document.activeElement; // the first popup remembers where focus was; a switch keeps that
@@ -3009,6 +3023,7 @@
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
     modal.el.hidden = false;
     setSidebarPreview(modal === settingsModal && modal.el.classList.contains('is-sidebar-settings'));
+    syncModalBackgroundInert();
     if (modal === settingsModal) chatSettings.mountModelPicker();
     if (modal === historyModal) renderHistory(historySessions);
     if (modal === projectModal) renderProjectGallery();
@@ -3050,6 +3065,7 @@
     if (el.id === 'cliSetupModal') { chatSettings.mountModelPicker(); chatSettings.mountAuxiliaryModels(); vscode.postMessage({ type: 'completeCliSetup' }); }
     if (el.id === 'logsModal') logViewer?.hide();
     if (el.id === 'queueCompressModal') onQueueCompressClosed();
+    syncModalBackgroundInert();
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
     else if (el.id === 'projectsModal') document.getElementById('allProjectsBtn')?.focus();
   }
@@ -3361,6 +3377,42 @@
     }));
   }
 
+  let voiceHotkeyState = (window.VOICE_HOTKEY_STATE && typeof window.VOICE_HOTKEY_STATE === 'object')
+    ? { hotkey: String(window.VOICE_HOTKEY_STATE.hotkey || 'F9').trim() || 'F9', mode: window.VOICE_HOTKEY_STATE.mode === 'hold' ? 'hold' : 'toggle' }
+    : { hotkey: 'F9', mode: 'toggle' };
+  let activeVoiceHold = null;
+  const releaseActiveVoiceHold = () => {
+    if (!activeVoiceHold) return;
+    activeVoiceHold = null;
+    vscode.postMessage({ type: 'voiceHotkeyEdge', phase: 'up' });
+  };
+  const modKeyReleased = (event, mods) => {
+    const code = String(event.code || '');
+    if (mods.includes('Ctrl') && /^Control(Left|Right)$/.test(code)) return true;
+    if (mods.includes('Alt') && /^Alt(Left|Right)$/.test(code)) return true;
+    if (mods.includes('Shift') && /^Shift(Left|Right)$/.test(code)) return true;
+    if (mods.includes('Win') && /^(Meta|OS)(Left|Right)$/.test(code)) return true;
+    return false;
+  };
+  window.addEventListener('keydown', (event) => {
+    if (voiceHotkeyState.mode !== 'hold' || !voiceHotkeyState.hotkey) return;
+    if (event.repeat || event.isComposing) return;
+    if (document.querySelector('.cs-keycap.is-listening')) return;
+    const combo = window.voiceHotkey?.fromKeyEvent?.(event);
+    if (!combo || combo !== voiceHotkeyState.hotkey) return;
+    const parsed = window.voiceHotkey?.parse?.(combo);
+    event.preventDefault();
+    activeVoiceHold = { code: event.code, mods: parsed?.mods || [] };
+    vscode.postMessage({ type: 'voiceHotkeyEdge', phase: 'down' });
+  }, true);
+  window.addEventListener('keyup', (event) => {
+    if (!activeVoiceHold) return;
+    if (event.code === activeVoiceHold.code || modKeyReleased(event, activeVoiceHold.mods)) {
+      releaseActiveVoiceHold();
+    }
+  }, true);
+  window.addEventListener('blur', releaseActiveVoiceHold);
+
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target;
@@ -3371,7 +3423,7 @@
       }
       if (event.key === 'Tab') {
         const items = visibleControls(open, 'button, a[href], input, select, textarea, summary, [tabindex], iframe')
-          .filter(el => el.tabIndex >= 0);
+          .filter(el => el.tabIndex >= 0 && !el.disabled && !el.closest('[inert]'));
         const first = items[0], last = items.at(-1);
         if (!first || (event.shiftKey ? target === first || !items.includes(target) : target === last || !items.includes(target))) {
           event.preventDefault();
@@ -4264,7 +4316,13 @@
   vscode.postMessage({ type: 'requestApiValue' });
   // ---------- Send feedback: report a bug or request a feature (media/feedback.js, lib/feedback.js) ----------
   const feedbackModal = createModal('feedbackModal', 'Send feedback');
-  const feedback = window.initFeedback({ vscode, body: feedbackModal.body });
+  const feedback = window.initFeedback({
+    vscode,
+    body: feedbackModal.body,
+    modal: feedbackModal.el,
+    hideForCapture: () => { closeModal(feedbackModal.el); },
+    restoreAfterCapture: () => { openModal(feedbackModal); },
+  });
   const feedbackBtn = document.getElementById('feedbackBtn');
   const feedbackBadge = document.createElement('span');
   feedbackBadge.className = 'rail-reply-badge';
@@ -8367,6 +8425,37 @@
   const pendingTokens = pendingEl.querySelector('.pending-tokens');
   const pendingProgress = pendingEl.querySelector('.pending-progress');
   let pendingHoverTool = null;
+  let pendingEnteredTurn = null;
+  let pendingEnterTimer = 0;
+  // Keeps every pending-* animation (orb spin, glow breath, text sweep) locked to one continuous
+  // document.timeline origin so tool/state transitions or host switches never jump or reset the spinner.
+  let pendingAnimPinFrame = 0;
+  function pinPendingAnimations({ scheduleFrame = false } = {}) {
+    if (!pendingEl.isConnected || typeof pendingEl.getAnimations !== 'function') return;
+    let hasPending = false;
+    for (const anim of pendingEl.getAnimations({ subtree: true })) {
+      if (anim.animationName?.startsWith('pending-') && anim.animationName !== 'pending-in' && anim.animationName !== 'pending-label-swap') {
+        if (anim.startTime !== 0) anim.startTime = 0;
+        if (anim.pending) hasPending = true;
+      }
+    }
+    if ((scheduleFrame || hasPending) && !pendingAnimPinFrame) {
+      pendingAnimPinFrame = requestAnimationFrame(() => {
+        pendingAnimPinFrame = 0;
+        if (pendingEl.isConnected) pinPendingAnimations();
+      });
+    }
+  }
+  // Inserts a new step directly before pendingEl when it lives in the same host so pendingEl is never
+  // detached/re-attached (which in Chromium flashes backdrop-filter and restarts CSS animations).
+  function appendBeforePending(host, node) {
+    if (!host || !node) return;
+    if (pendingEl.parentNode === host && node !== pendingEl) host.insertBefore(node, pendingEl);
+    else host.appendChild(node);
+  }
+  pendingEl.addEventListener('animationend', (event) => {
+    if (event.animationName === 'pending-in') pendingEl.classList.remove('is-entering');
+  });
   const startWaits = { turn: {}, scheduler: {} };
   const startWait = () => startWaits.turn.state || startWaits.scheduler.state;
   // Monetary comparisons live in Settings, including the current chat's estimate.
@@ -8377,7 +8466,7 @@
   function renderPendingClock() {
     const now = Date.now();
     const preparing = startWait();
-    const host = !preparing && pendingEl.isConnected && !liveThought ? turnHost() : null;
+    const host = !preparing && pendingEl.isConnected ? turnHost() : null;
     let activeTool = null;
     for (const card of document.querySelectorAll('.tool-card.is-running[data-started-at]')) {
       const elapsed = now - Number(card.dataset.startedAt);
@@ -8400,9 +8489,7 @@
       pendingToolIcon.hidden = !kind;
     }
     if (Boolean(tool) !== wasTool && pendingEl.isConnected) {
-      for (const anim of pendingEl.getAnimations({ subtree: true })) {
-        if (anim.animationName?.startsWith('pending-') && anim.animationName !== 'pending-in') anim.startTime = 0;
-      }
+      pinPendingAnimations({ scheduleFrame: true });
     }
     if (preparing) {
       if (pendingEl.dataset.stage !== preparing.stage) pendingEl.dataset.stage = preparing.stage;
@@ -8457,8 +8544,9 @@
         pendingLabel.classList.remove('is-swapping');
         void pendingLabel.offsetWidth;
         pendingLabel.classList.add('is-swapping');
+        pinPendingAnimations();
         clearTimeout(pendingSwapTimer);
-        pendingSwapTimer = setTimeout(() => pendingLabel.classList.remove('is-swapping'), 200);
+        pendingSwapTimer = setTimeout(() => { pendingLabel.classList.remove('is-swapping'); pinPendingAnimations(); }, 200);
       }
     }
     if (pendingLive && pendingLive.textContent !== picked.announced) pendingLive.textContent = picked.announced;
@@ -8643,6 +8731,7 @@
         hydrateThoughtBody(fold, body);
         requestAnimationFrame(() => syncThoughtFade(body));
       }
+      if (liveThought?.fold === fold) syncPending();
     });
     return state;
   }
@@ -8754,18 +8843,45 @@
     if (Array.isArray(mutations) && !mutations.some((m) => m.target === host || m.target === transcriptEl)) return;
     let last = host.lastElementChild;
     while (last && last === pendingEl) last = last.previousElementSibling;
-    const show = (Boolean(startWait()) || (busy && !isCompacting && !liveThought && Boolean(last))) && !last?.matches('.approval-card, .question-card');
+    const liveThoughtVisible = Boolean(
+      liveThought?.fold?.isConnected
+      && liveThought.fold.open
+      && getComputedStyle(liveThought.fold).display !== 'none'
+    );
+    const show = (Boolean(startWait()) || (busy && !isCompacting && !liveThoughtVisible && Boolean(last)))
+      && !last?.matches('.approval-card:not(.resolved), .question-card:not(.resolved)');
     if (show && host.lastElementChild === pendingEl) { syncPendingClockTick(); return; }
     if (show && host.lastElementChild !== pendingEl) {
-      pendingEl.classList.toggle('is-entering', !pendingEl.isConnected);
-      host.appendChild(pendingEl);
+      if (pendingEl.parentNode === host) {
+        // Move newly appended trailing siblings ahead of pendingEl instead of detaching/re-inserting
+        // pendingEl itself, so its spinner and frosted layer stay uninterrupted.
+        while (pendingEl.nextSibling) host.insertBefore(pendingEl.nextSibling, pendingEl);
+      } else {
+        const turnKey = currentTurnEl || turnStartedAt || 'wait';
+        const firstEnter = !pendingEl.isConnected && pendingEnteredTurn !== turnKey;
+        if (firstEnter) pendingEnteredTurn = turnKey;
+        clearTimeout(pendingEnterTimer);
+        pendingEl.classList.toggle('is-entering', firstEnter);
+        if (firstEnter) pendingEnterTimer = setTimeout(() => pendingEl.classList.remove('is-entering'), 500);
+        host.appendChild(pendingEl);
+        pinPendingAnimations({ scheduleFrame: true });
+      }
       scrollTranscriptToEnd();
     }
-    else if (!show && pendingEl.isConnected) { pendingEl.remove(); syncPinnedScroll(); }
+    else if (!show && pendingEl.isConnected) {
+      clearTimeout(pendingEnterTimer);
+      pendingEl.classList.remove('is-entering');
+      if (!busy && !startWait()) pendingEnteredTurn = null;
+      pendingEl.remove();
+      syncPinnedScroll();
+    }
     renderPendingClock();
     syncPendingClockTick();
   }
   new MutationObserver(syncPending).observe(transcriptEl, { childList: true, subtree: true });
+  window.addEventListener('clanker-detail-changed', () => {
+    if (busy || startWait() || pendingEl.isConnected) syncPending();
+  });
 
   let lastTurn = null; // P17-I: what an upstream_error card's Retry resends
   function dispatchTurn(turn, steer = true) { // steer false: a queued turn taking its turn, which the host lines up behind whatever it has running
@@ -11337,6 +11453,13 @@
     // /undo is Clanker's own: the host asks, then puts the last turn's file changes back.
     if (/^\/undo\s*$/i.test(text)) {
       vscode.postMessage({ type: 'undoTurn' });
+      promptInput.value = '';
+      closeSlashMenu(); autoGrow(); renderComposerState();
+      return;
+    }
+    const compactCmd = /^\/compact(?:\s+([\s\S]+))?$/i.exec(text);
+    if (compactCmd) {
+      vscode.postMessage({ type: 'compactContext', focus: (compactCmd[1] || '').trim() });
       promptInput.value = '';
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
@@ -15215,7 +15338,7 @@
     } else if (event.type === 'tool_start') {
       ensureAgentTurnRole(turn, agent);
       const command = event.command || event.file;
-      const card = appendToolCard({ name: event.name, command, intent: event.summary, output: { text: '' }, toolId: event.toolId, done: event.done, diff: event.diff, startedAt: event.startedAt ?? event.at, durationMs: event.durationMs, host: turn });
+      const card = appendToolCard({ name: event.name, command, intent: event.summary, acpKind: event.kind || '', title: event.title || '', output: { text: '' }, toolId: event.toolId, done: event.done, diff: event.diff, startedAt: event.startedAt ?? event.at, durationMs: event.durationMs, host: turn });
       if (event.toolId) agentLog.cards.set(event.toolId, card);
       if (follow) syncTurnSteps(turn);
     } else if (event.type === 'tool_progress') {
@@ -17100,8 +17223,7 @@
     if (!host) return;
     const grid = host.querySelector(':scope > .chat-image-grid.is-live-imagegen');
     if (!grid || !grid.querySelector('.chat-image-card.is-generating:not(.is-gen-error)')) return;
-    host.append(grid);
-    if (pendingEl.parentElement === host) host.append(pendingEl);
+    appendBeforePending(host, grid);
   }
   function cleanupImageGenGrid(grid) {
     if (!grid?.isConnected) return;
@@ -17321,8 +17443,7 @@
     if (!host) return;
     const entry = liveCadSessions.get(host);
     if (!entry || entry.settled || !entry.card.isConnected) return;
-    host.append(entry.card);
-    if (pendingEl.parentElement === host) host.append(pendingEl);
+    appendBeforePending(host, entry.card);
   }
   function syncLiveCadHeader(entry) {
     const activeTab = entry.viewMode === 'render' && entry.render ? 'render' : (entry.model ? '3d' : (entry.render ? 'render' : 'none'));
@@ -18509,8 +18630,8 @@
   function loadedSkillNames(name, command = '') {
     if (/^(skill|load[ _-]?skill)$/i.test(name)) return command ? [command] : [];
     let reads = [];
-    if (/^(read|view_file|read_file|view_content)$/i.test(name)) reads = [command];
-    else if (SHELL_TOOLS.test(name)) {
+    if (/^(read|view_file|read_file|view_content|readfile|fs_read|read_many_files)$/i.test(name)) reads = [command];
+    else if (SHELL_TOOLS.test(name) || /^(execute|execute_command|run_shell_command|developer__shell)$/i.test(name)) {
       const shell = command.replace(/^.*?\s-(?:Command|c|lc)\s+(['"])([\s\S]*)\1\s*$/i, '$2');
       reads = [...shell.matchAll(/(?:^|[;&|\n])\s*(?:Get-Content|cat|head|tail|more|type|sed\s+-n)\s+([^;&|\n]*)/gi)].map(match => match[1]);
     }
@@ -18519,7 +18640,7 @@
     return [...new Set(skills)];
   }
 
-  function toolKind(name) {
+  function toolKind(name, acpKind = '', title = '') {
     const raw = String(name || '').trim();
     if (TASK_TOOLS.test(raw)) return 'task';
     if (SHELL_TOOLS.test(raw)) return 'shell';
@@ -18528,8 +18649,10 @@
     if (WEB_TOOLS.test(raw)) return 'web';
     if (SEARCH_TOOLS.test(raw)) return 'search';
     if (AGENT_TOOLS.test(raw)) return 'agent';
-    // The rarer tools each get a glyph; anything still unknown keeps the clock.
+    // The rarer tools each get a glyph; anything still unknown delegates to the ACP tool catalog before falling back.
     for (const [kind, pattern] of TOOL_PATTERNS) if (pattern.test(raw)) return kind;
+    const acpUiKind = window.ClankerAcpTools?.classifyAcpTool?.(raw, acpKind, title);
+    if (acpUiKind && acpUiKind !== 'other') return acpUiKind;
     return 'other';
   }
   const TOOL_PATTERNS = [
@@ -18550,13 +18673,15 @@
     ['remote', /^remotetrigger$/i],
   ];
 
-  function toolDisplayName(name, kind) {
+  function toolDisplayName(name, kind, acpKind = '', title = '') {
     const raw = String(name || '').trim();
     const clean = raw.toLowerCase().replace(/[-_]/g, '');
 
     if (kind === 'skill') return 'Load Skill';
     if (kind === 'shell') return 'Run';
     if (kind === 'edit') return 'Edit';
+    if (kind === 'delete') return 'Delete';
+    if (kind === 'move') return 'Move';
     if (kind === 'read' || /^(viewfile|viewfileoutline|readfile|view|read|listdir|viewcontent)$/i.test(clean)) return 'View';
     if (/^(searchweb|websearch)$/i.test(clean)) return 'Web Search';
     if (/^(readurlcontent|webfetch|openbrowserurl)$/i.test(clean)) return 'Web Fetch';
@@ -18581,6 +18706,10 @@
     if (/^(taskstop|killshell|killbash)$/i.test(clean)) return 'Stop';
     if (/^(enterworktree|exitworktree)$/i.test(clean)) return 'Worktree';
     if (/^(remotetrigger)$/i.test(clean)) return 'Remote';
+    if (window.ClankerAcpTools?.displayNameForAcpTool) {
+      const acpLabel = window.ClankerAcpTools.displayNameForAcpTool(raw, kind, acpKind, title);
+      if (acpLabel) return acpLabel;
+    }
     if (/^mcp__/i.test(raw)) return raw.slice(5).replace('__', ' · ');
     if (raw.includes('_') || raw.includes('-')) {
       return raw.split(/[-_]+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
@@ -18589,9 +18718,10 @@
   }
 
   const lineIcon = (body) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const TOOL_EDIT_SVG = PENCIL_SVG.replace('viewBox="7.99 7.95 496.01 496.06"', 'viewBox="-72 -72 656 656"');
   const TOOL_ICONS = {
     shell: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8 11.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    edit: PENCIL_SVG,
+    edit: TOOL_EDIT_SVG,
     search: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="m10.2 10.2 3.3 3.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     read: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.75 8S4.25 3.5 8 3.5 14.25 8 14.25 8 11.75 12.5 8 12.5 1.75 8 1.75 8z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.5"/></svg>',
     task: lineIcon('<rect x="3" y="3" width="10" height="10.5" rx="1.5"/><path d="M6 1.75h4v2.5H6z"/><path d="m5.5 8 1.8 1.8 3.2-3.2"/>'),
@@ -18612,6 +18742,13 @@
     plug: lineIcon('<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7V8a3.5 3.5 0 0 1-7 0zM8 11.5V14"/>'),
     worktree: lineIcon('<circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M11.5 7.5c0 2.5-3 2-7 3.5"/>'),
     remote: lineIcon('<path d="M9 2 3.5 9H7.5L7 14l5.5-7h-4z"/>'),
+    delete: lineIcon('<path d="M3 4.5h10M6 4.5V3.25A1.25 1.25 0 0 1 7.25 2h1.5A1.25 1.25 0 0 1 10 3.25V4.5M4.5 4.5l.7 8.5a1.25 1.25 0 0 0 1.25 1.15h3.1a1.25 1.25 0 0 0 1.25-1.15l.7-8.5"/>'),
+    move: lineIcon('<path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"/>'),
+    think: lineIcon('<path d="M8 2.25a4.25 4.25 0 0 0-2.5 7.68c.42.32.75.8.75 1.32h3.5c0-.52.33-1 .75-1.32A4.25 4.25 0 0 0 8 2.25Z"/><path d="M6.25 13h3.5"/>'),
+    mode: lineIcon('<path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.5" fill="currentColor"/><circle cx="10.5" cy="11" r="1.5" fill="currentColor"/>'),
+    memory: lineIcon('<path d="M4 2.5h8a1 1 0 0 1 1 1v10.5l-5-3-5 3V3.5a1 1 0 0 1 1-1Z"/>'),
+    lsp: lineIcon('<path d="M5.5 3.5C4 3.5 4 5 4 6.25S2.5 8 2.5 8s1.5.5 1.5 1.75S4 12.5 5.5 12.5M10.5 3.5c1.5 0 1.5 1.5 1.5 2.75S13.5 8 13.5 8s-1.5.5-1.5 1.75 0 2.75-1.5 2.75"/>'),
+    git: lineIcon('<circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M11.5 7.5c0 2.5-3 2-7 3.5"/>'),
   };
   // A tool that only waits: a Monitor/TaskOutput poll, or a shell that is just a sleep. Returns the seconds a leading
   // `sleep N` promises (0 when unknown), or null when the tool does real work.
@@ -19056,18 +19193,18 @@
     const text = window.toolFormat.normalize(rawToolOutput(card));
     const running = card.classList.contains('is-running'), failed = card.classList.contains('is-error');
     if (info.kind === 'shell') return viewShell(info, text, running, failed, big, expand);
-    if (!text.trim() && !failed && info.name === 'web_search' && info.command) {
+    const display = toolDisplayName(info.name, info.kind, info.acpKind, info.title);
+    if (!text.trim() && !failed && (info.name === 'web_search' || display === 'Web Search') && info.command) {
       const queries = info.command.split('\n').map(query => ({ text: query }));
       return tvFrame({ left: [tvLabel(queries.length === 1 ? 'Query' : 'Queries')], content: [tvRows(queries, { gutter: false }).el], copy: info.command, wrap: true });
     }
     if (!text.trim()) return null;
     if (!failed && info.kind === 'todo') return viewChecklist(text);
     const format = window.toolFormat;
-    const display = toolDisplayName(info.name, info.kind);
     if (info.kind === 'read') { const parsed = format.parseNumbered(text); if (parsed) return viewRead(info, parsed, big, expand); }
-    if (display === 'Grep') { const grep = format.parseGrep(text); if (grep) return viewGrep(info, grep, big, expand); }
-    if (display === 'Grep' || display === 'Glob' || info.kind === 'read') { const list = format.parseFileList(text); if (list) return viewList(list, big, expand); }
-    if (!failed && info.kind === 'plan') return viewMarkdown(text);
+    if (display === 'Grep' || info.kind === 'search') { const grep = format.parseGrep(text); if (grep) return viewGrep(info, grep, big, expand); }
+    if (display === 'Grep' || display === 'Glob' || info.kind === 'search' || info.kind === 'read') { const list = format.parseFileList(text); if (list) return viewList(list, big, expand); }
+    if (!failed && (info.kind === 'plan' || info.kind === 'think' || info.kind === 'memory')) return viewMarkdown(text);
     if (!failed && info.kind === 'web') { const search = format.parseSearch(text); return search ? viewSearch(info, search) : viewMarkdown(text); }
     if (!failed && (info.kind === 'agent' || info.kind === 'task' || info.kind === 'other')) {
       const statusList = format.parseStatusList(text);
@@ -19102,7 +19239,7 @@
     lazyToolOutputs.delete(card); card.classList.remove('is-lazy');
     if (typeof message.diff === 'string') {
       const info = toolInfo.get(card);
-      if (info && info.kind === 'edit') {
+      if (info && (info.kind === 'edit' || info.kind === 'delete' || info.kind === 'move')) {
         info.diffLines = message.diff.split('\n');
         card.dataset.diff = '1';
       }
@@ -19169,24 +19306,32 @@
     toolHoverBody.replaceChildren(); toolHoverHead.replaceChildren();
   }
 
-  // The header: what ran, how it ended, how long it took. The subject (path, query, intent) repeats the row's own label.
+  // The header: what ran, how it ended, how long it took. File paths sit inline beside the tool name for compactness.
   function buildToolHoverHead(card, info) {
     const frag = document.createDocumentFragment();
     const top = tvEl('div', 'th-top');
     top.append(Object.assign(tvEl('span', 'th-icon'), { innerHTML: TOOL_ICONS[info.kind] || TOOL_ICONS.other }), tvEl('span', 'th-name', toolDisplayName(info.name, info.kind)));
+    const label = card.querySelector('.tool-label');
+    const hasSub = Boolean(label?.textContent && info.kind !== 'todo' && (info.kind !== 'shell' || card.classList.contains('has-summary')));
+    const isPathSub = hasSub && label.classList.contains('is-path');
+    if (isPathSub) {
+      const sub = label.cloneNode(true);
+      sub.className = 'th-sub is-path is-inline';
+      top.append(sub);
+    } else {
+      top.append(tvEl('span', 'th-spacer'));
+    }
     const running = card.classList.contains('is-running');
     const status = card.classList.contains('is-error') ? tvChip('Failed', 'is-error') : card.classList.contains('is-cancelled') ? tvChip('Interrupted') : running ? tvChip('Running…', 'is-running') : null;
     const note = card.querySelector('.tool-meta')?.textContent || '';
     const time = (hoverAnchor === pendingEl ? pendingTime : card.querySelector('.tool-time'))?.textContent;
-    top.append(tvEl('span', 'th-spacer'));
     if (status) top.append(status);
     if (note) top.append(tvEl('span', 'th-meta', note));
     if (time) top.append(tvEl('span', 'th-meta th-time', time));
     frag.append(top);
-    const label = card.querySelector('.tool-label');
-    if (label?.textContent && info.kind !== 'todo' && (info.kind !== 'shell' || card.classList.contains('has-summary'))) {
+    if (hasSub && !isPathSub) {
       const sub = label.cloneNode(true);
-      sub.className = `th-sub${label.classList.contains('is-path') ? ' is-path' : ''}`;
+      sub.className = 'th-sub';
       frag.append(sub);
     }
     return frag;
@@ -19511,7 +19656,7 @@
   }
 
   // `host`: where the card goes (the agents viewer passes its own pane); default, the running turn.
-  function appendToolCard({ name, command, intent = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null, previewOnly = false }) {
+  function appendToolCard({ name, command, intent = '', acpKind = '', title = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null, previewOnly = false }) {
     if (!host) clearEmptyState();
     // Older Codex page opens saved the URL only in the output.
     if (name === 'web_search' && !command && done) {
@@ -19519,13 +19664,13 @@
       if (url) { name = 'web_fetch'; command = url; }
     }
     const skills = loadedSkillNames(name, command || '');
-    const kind = skills.length ? 'skill' : toolKind(name);
+    const kind = skills.length ? 'skill' : toolKind(name, acpKind, title);
     if (kind === 'stop') command = window.toolFormat?.stopTarget?.(output?.text, command) || command || '';
-    // An edit's own "-"/"+" lines become its body and its +N -N count.
-    const diffLines = kind === 'edit' && diff ? diff.split('\n') : null;
+    // An edit/delete/move's own "-"/"+" lines become its body and its +N -N count.
+    const diffLines = (kind === 'edit' || kind === 'delete' || kind === 'move') && diff ? diff.split('\n') : null;
     if (diffLines) output = { ...output, added: diffLines.filter((l) => l[0] === '+').length, removed: diffLines.filter((l) => l[0] === '-').length };
     const details = document.createElement('details');
-    toolInfo.set(details, { name, kind, command: command || '', diffLines, previewOnly });
+    toolInfo.set(details, { name, kind, acpKind, title, command: command || '', diffLines, previewOnly });
     details.className = `tool-card tool-${kind}${done ? '' : ' is-running'}${error ? ' is-error' : ''}${cancelled ? ' is-cancelled' : ''}`;
     if (toolId) details.dataset.toolId = String(toolId);
     if (cancelled) details.title = 'Interrupted before a result was saved';
@@ -19546,12 +19691,12 @@
     icon.innerHTML = TOOL_ICONS[kind] || TOOL_ICONS.other;
     const tool = document.createElement('span');
     tool.className = 'tool-name';
-    tool.textContent = toolDisplayName(name, kind);
+    tool.textContent = toolDisplayName(name, kind, acpKind, title);
     const label = document.createElement('span');
     label.className = 'tool-label';
     label.title = command || '';
     // A file path reads like the Explorer: the name up front, its folder dimmed after it.
-    const isPath = (kind === 'read' || kind === 'edit') && typeof command === 'string' && !command.includes('\n') && (
+    const isPath = (kind === 'read' || kind === 'edit' || kind === 'delete' || kind === 'lsp') && typeof command === 'string' && !command.includes('\n') && (
       /^[^\s"]+$/.test(command) || /^(?:[a-zA-Z]:[\\/]|[\\/]|(?:\.\.?[\\/])|[\w.-]+[\\/])/.test(command.trim())
     );
     const path = isPath ? command.trim().match(/^(.*[\\/])?([^\\/]+)$/) : null;
@@ -19685,12 +19830,10 @@
     }
     if (/^(Grep|Glob)$/.test(toolDisplayName(name, kind))) details.dataset.results = '1';
     if (host) {
-      const tailPending = host.lastElementChild?.classList?.contains('msg-pending') ? host.lastElementChild : null;
-      if (tailPending) host.insertBefore(details, tailPending);
-      else host.appendChild(details);
+      appendBeforePending(host, details);
       return details;
     }
-    turnHost().appendChild(details);
+    appendBeforePending(turnHost(), details);
     if (toolId) toolCards.set(toolId, details);
     scrollTranscriptToEnd();
     return details;
@@ -19970,7 +20113,7 @@
     bar.append(ident, actions);
     card.append(bar, stage);
     setLivePreviewCardLive(card, isLive);
-    turn.appendChild(card);
+    appendBeforePending(turn, card);
     if (!restoringHistory) scrollTranscriptToEnd();
     return card;
   }
@@ -20006,7 +20149,7 @@
     return call.benign;
   }
 
-  function finishToolCard(card, { name, command, output, error, durationMs, images }) {
+  function finishToolCard(card, { name, command, output, diff, error, durationMs, images }) {
     if (!card) return;
     const startedAt = Number(card.dataset.startedAt);
     delete card.dataset.startedAt;
@@ -20022,6 +20165,31 @@
     const taskOutput = [typeof error === 'string' ? error : '', typeof output === 'string' ? output : ''].join('\n');
     const benign = info?.kind === 'task' && decorateTaskCard(card, info.command, taskOutput);
     card.classList.toggle('is-error', Boolean(error) && !benign);
+    if (diff && !error && info && (info.kind === 'edit' || info.kind === 'delete' || info.kind === 'move')) {
+      const diffLines = String(diff).split('\n');
+      info.diffLines = diffLines;
+      card.dataset.diff = '1';
+      const added = diffLines.filter((l) => l[0] === '+').length;
+      const removed = diffLines.filter((l) => l[0] === '-').length;
+      const trail = card.querySelector('.tool-trail');
+      if (trail && (added || removed)) {
+        let stat = trail.querySelector('.diff-stat');
+        if (!stat) {
+          stat = document.createElement('span');
+          stat.className = 'diff-stat';
+          const addEl = document.createElement('span');
+          addEl.className = 'diff-add';
+          const delEl = document.createElement('span');
+          delEl.className = 'diff-del';
+          stat.append(addEl, delEl);
+          trail.appendChild(stat);
+        }
+        const addEl = stat.querySelector('.diff-add');
+        const delEl = stat.querySelector('.diff-del');
+        if (addEl) addEl.textContent = `+${added}`;
+        if (delEl) delEl.textContent = `-${removed}`;
+      }
+    }
     if (info?.kind === 'web' && name) {
       info.name = name;
       card.querySelector('.tool-name').textContent = toolDisplayName(name, info.kind);
@@ -20122,7 +20290,7 @@
       note.textContent = 'Install the Antigravity CLI (agy) or put it on PATH, then Auto-Locate.';
     }
     card.append(head, paths, note, actions);
-    turnHost().appendChild(card);
+    appendBeforePending(turnHost(), card);
     scrollTranscriptToEnd();
   }
 
@@ -20446,6 +20614,7 @@
       card.querySelector('.question-answer').textContent = summaryText;
       renderResolvedQuestionBody(card, text, tone, answersMap);
       card.open = false;
+      syncPending();
       return;
     }
     let status = card.querySelector('.approval-status');
@@ -20455,6 +20624,7 @@
       card.appendChild(status);
     }
     status.textContent = text;
+    syncPending();
   }
   function parseLegacyQuestionAnswers(questions, userText) {
     const raw = String(userText || '').trim();
@@ -20583,7 +20753,7 @@
       if (card.classList.contains('resolved')) return;
       if (event.key === 'Escape') { event.preventDefault(); resolve(false, false); }
     });
-    turnHost().appendChild(card);
+    appendBeforePending(turnHost(), card);
     pendingCards.set(actionId, card);
     scrollTranscriptToEnd();
     allow.focus({ preventScroll: true });
@@ -20741,7 +20911,7 @@
       }
     });
     refresh();
-    turnHost().appendChild(card);
+    appendBeforePending(turnHost(), card);
     if (storedSettlement) settleCard(card, storedSettlement.text, storedSettlement.tone, storedAnswers);
     else pendingCards.set(actionId, card);
     scrollTranscriptToEnd();
@@ -20793,13 +20963,18 @@
     const icon = make('span', 'auth-hold-icon');
     icon.innerHTML = WARN_SVG;
     const body = make('div', 'auth-hold-body');
-    const title = hold.reason === 'midTurn'
-      ? `Stopped at ${hold.label || 'API key'}’s ${fmt(hold.capUsd)} cap · this turn ${fmt(hold.turnUsd)}`
-      : 'Gemini API keys reached their cap';
+    const isGoogleCap = hold.capSource === 'google';
+    const title = isGoogleCap
+      ? `Google AI Studio budget/quota reached on ${hold.label || 'API key'}${hold.turnUsd > 0 ? ` · this turn ${fmt(hold.turnUsd)}` : ''}`
+      : hold.reason === 'midTurn'
+        ? `Stopped at ${hold.label || 'API key'}’s ${fmt(hold.capUsd)} cap · this turn ${fmt(hold.turnUsd)}`
+        : 'Gemini API keys reached their cap';
     const resets = hold.resetsAt ? new Date(hold.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-    const detail = hold.nextKey
-      ? `${hold.nextKey.label} still has ${fmt(hold.nextKey.left)} left. Continuing on your subscription uses it for this turn only.`
-      : `${resets ? `Caps reset ${resets}. ` : ''}Your subscription is used for this turn only; the API key switch stays on.`;
+    const detail = isGoogleCap
+      ? `${hold.text ? `${hold.text} ` : ''}Your Clanker cap (${fmt(hold.capUsd)}) was not reached, but Google AI Studio rejected requests on this key. Raise the spend cap in AI Studio, switch keys, or continue on your subscription.`
+      : hold.nextKey
+        ? `${hold.nextKey.label} still has ${fmt(hold.nextKey.left)} left. Continuing on your subscription uses it for this turn only.`
+        : `${resets ? `Caps reset ${resets}. ` : ''}Your subscription is used for this turn only; the API key switch stays on.`;
     body.append(make('strong', '', title), make('span', '', detail));
     const actions = make('div', 'auth-hold-actions');
     if (hold.nextKey) {
@@ -20889,7 +21064,7 @@
     flag.title = `${label} (${agent || 'provider'}: ${signature || 'unknown'}${keyHint}). Click to open Logs and inspect the schema.`;
     flag.innerHTML = `<span class="unrendered-dot" aria-hidden="true"></span><span>${escapeHtml(label)}: <b>${escapeHtml(agent || 'cli')}</b> · ${escapeHtml(signature || 'unknown')}</span>`;
     flag.addEventListener('click', () => openLogs('warn'));
-    turnHost().appendChild(flag);
+    appendBeforePending(turnHost(), flag);
     scrollTranscriptToEnd();
   }
 
@@ -21057,7 +21232,7 @@
         ...(typeof message.event?.diffAdded === 'number' ? { added: message.event.diffAdded, removed: message.event.diffRemoved || 0 } : {}),
         ...(lazyLength ? { lazy: { index: firstIndex + at, toolId: message.event.toolId, length: lazyLength, ...(message.event?.diffTruncated ? { diff: true } : {}) } } : {}),
       };
-      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, output, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
+      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, acpKind: message.event?.kind || '', title: message.event?.title || '', output, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
       if (isTodo && card) { card.open = true; ensureToolView(card); }
       if (message.event?.livePreview?.url) {
         renderLivePreviewCard(message.event.livePreview, card, { initialLive: false });
@@ -23290,7 +23465,7 @@
           settleThought();
         }
         noteWorkingFile(message.file);
-        openToolCard = appendToolCard({ name: message.name, command: message.command || message.file, intent: message.summary, output: { text: message.output || '' }, toolId: message.toolId, done: message.done, diff: message.diff, startedAt: message.startedAt, durationMs: message.durationMs });
+        openToolCard = appendToolCard({ name: message.name, command: message.command || message.file, intent: message.summary, acpKind: message.kind || '', title: message.title || '', output: { text: message.output || '' }, toolId: message.toolId, done: message.done, diff: message.diff, startedAt: message.startedAt, durationMs: message.durationMs });
         if (!restoringHistory && !message.done && isImageGenTool(message)) {
           const genKey = `tool:${message.toolId || openToolCard?.dataset.toolId || 'current'}`;
           startImageGen(genKey, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.command || message.summary) });
@@ -23669,7 +23844,17 @@
       case 'permission': receivePermission(message); break;
       case 'apiValue': chatSettings.apiValue(message); break;
       case 'usageHistory': chatSettings.usageHistory(message.data); break;
-      case 'voice': chatSettings.voice(message.voice); break;
+      case 'voice': {
+        chatSettings.voice(message.voice);
+        const v = message.voice;
+        if (v && typeof v === 'object') {
+          voiceHotkeyState = {
+            hotkey: String(v.hotkey || v.layers?.editor?.key || 'F9').trim() || 'F9',
+            mode: v.mode === 'hold' ? 'hold' : 'toggle',
+          };
+        }
+        break;
+      }
       case 'hotkeyConflicts': chatSettings.hotkeyConflicts?.(message); break;
       case 'hotkeyProbeHit': chatSettings.hotkeyProbeHit?.(message); break;
       case 'hotkeyProbeEnded': chatSettings.hotkeyProbeEnded?.(message); break;
@@ -23687,6 +23872,12 @@
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
       case 'postTurnSettings': chatSettings.postTurnSettings?.(message); break;
       case 'remoteGateway': chatSettings.remoteGateway?.(message); break;
+      case 'acpAgents':
+        if (Array.isArray(message.providers) && window.syncProviders) window.syncProviders(message.providers, message.accentCss);
+        chatSettings.acpAgents?.(message);
+        if (menuOpen()) renderModelMenu();
+        break;
+      case 'acpProbeResult': chatSettings.acpProbeResult?.(message); break;
       case 'postTurnConfig': {
         postTurnState = {
           projectId: message.projectId || 'default',
@@ -23863,6 +24054,7 @@
       // Settings and the picker share discovered names. A restored chat keeps
       // its exact model even when that model is not currently favorited.
       case 'modelCatalog':
+        if (Array.isArray(message.providers) && window.syncProviders) window.syncProviders(message.providers, message.accentCss);
         window.MODEL_CATALOG = message.catalog;
         MODEL_OPTIONS.splice(1, MODEL_OPTIONS.length, ...message.catalog); // the menu re-renders each time it opens
         availableModels = message.available || [];

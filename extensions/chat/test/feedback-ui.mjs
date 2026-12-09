@@ -90,6 +90,35 @@ try {
     await modal.getByRole('button', { name: 'Remove screenshot.png' }).click();
     assert.match(await submit.innerText(), /Send to GitHub/);
 
+    // Capturing the live Clanker Controller view opens the built-in markup editor and attaches the annotated PNG.
+    await modal.getByRole('button', { name: /Capture view/ }).click();
+    const markupEditor = page.locator('.markup-editor');
+    await markupEditor.waitFor({ state: 'visible', timeout: 5000 });
+    const drawCanvas = markupEditor.locator('.markup-stage canvas');
+    const box = await drawCanvas.boundingBox();
+    assert.ok(box && box.width > 50 && box.height > 50, 'captured Clanker view renders in markup editor');
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.65, box.y + box.height * 0.55, { steps: 6 });
+    await page.mouse.up();
+    if (out && theme === 'light') await page.screenshot({ path: path.join(out, 'feedback-markup-light.png') });
+    await markupEditor.getByRole('button', { name: /Attach to Report/ }).click();
+    await markupEditor.waitFor({ state: 'hidden' });
+    await modal.locator('.fb-file').waitFor();
+    assert.match(await modal.locator('.fb-file').innerText(), /Annotated/);
+    if (out) await shot(page, `feedback-captured-${theme}.png`);
+    await modal.locator('.fb-remove').click();
+    assert.match(await submit.innerText(), /Send to GitHub/);
+
+    // Pick view minimizes Feedback into a floating capture bar and restores on Cancel.
+    await modal.getByRole('button', { name: /Pick view/ }).click();
+    await modal.waitFor({ state: 'hidden' });
+    const capBar = page.locator('.fb-capture-bar');
+    await capBar.waitFor({ state: 'visible' });
+    await capBar.getByRole('button', { name: 'Cancel' }).click();
+    await capBar.waitFor({ state: 'hidden' });
+    await modal.waitFor({ state: 'visible' });
+
     await submit.click();
     const submitted = (await sent('feedbackSubmit'))[0].report;
     assert.deepEqual({ type: submitted.type, title: submitted.title, diagnostics: submitted.diagnostics, channel: submitted.channel }, { type: 'bug', title: 'Chat freezes when I attach a PDF', diagnostics: true, channel: 'auto' });

@@ -270,6 +270,7 @@ test('setWebhook retries upon temporary DNS host resolution failure before trycl
   const { bridge, calls } = fixture();
   bridge.webhookPublicUrl = 'https://delayed-dns-tunnel.trycloudflare.com';
   bridge.webhookPort = 0;
+  bridge.webhookRetryDelayMs = 10;
   let attempts = 0;
   bridge.api = async (method, payload) => {
     calls.push({ method, payload });

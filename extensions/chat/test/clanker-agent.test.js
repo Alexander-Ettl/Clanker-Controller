@@ -37,7 +37,7 @@ const CATALOG_WITH_OPUS = [
   entry('claude', 'claude-opus-5-5-medium', 'Claude Opus Medium', { model: 'claude-opus-5-5', effort: 'medium', isDefault: true }),
   entry('claude', 'claude-opus-5-5-high', 'Claude Opus High', { model: 'claude-opus-5-5', effort: 'high' }),
 ];
-const run = async (argv, extra = {}) => { const lines = []; const code = await agent.main(argv, { out: (t) => lines.push(t), err: (t) => lines.push(t), catalog: CATALOG, ...extra }); return { code, text: lines.join('\n') }; };
+const run = async (argv, extra = {}) => { const lines = []; const code = await agent.main(argv, { out: (t) => lines.push(t), err: (t) => lines.push(t), catalog: CATALOG, pollMs: 25, ...extra }); return { code, text: lines.join('\n') }; };
 
 test('the names a person types find the model, including the two from the failed run', () => {
   assert.deepEqual(agent.resolveTarget('Gemini 4 Argon Medium', CATALOG), { agent: 'gemini', model: 'gemini-4-argon-medium', effort: null, label: 'Gemini 4 Argon Medium' });
@@ -217,12 +217,12 @@ test('cancel stops a running task, keeps its partial answer and a dead worker is
     const dir = path.join(cwd, '_work', 'clanker', 'hang');
     const progress = /^RUNNING[\s\S]*progress\s+\d+ chars so far/;
     let running = await run(['status', 'hang', '--cwd', cwd]);
-    for (let i = 0; i < 40 && !progress.test(running.text); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+    for (let i = 0; i < 120 && !progress.test(running.text); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
       running = await run(['status', 'hang', '--cwd', cwd]);
     }
     assert.match(running.text, progress);
-    const timedOut = await run(['wait', 'hang', '--cwd', cwd, '--timeout', '1']);
+    const timedOut = await run(['wait', 'hang', '--cwd', cwd, '--timeout', '0.15']);
     assert.equal(timedOut.code, 2, 'still running is its own exit code');
     const cancelled = await run(['cancel', 'hang', '--cwd', cwd]);
     assert.match(cancelled.text, /^CANCELLED/);

@@ -188,7 +188,8 @@
           at = seg.end;
         }
         if (at < value.length) nodes.push(document.createTextNode(value.slice(at)));
-        if (active && ['ghost', 'both'].includes(prefs.prediction)) {
+        const suggestionsActive = (typeof prefs?.suggestions === 'boolean' ? prefs.suggestions : true) && Boolean(prefs?.prediction && prefs.prediction !== 'off');
+        if (active && suggestionsActive && ['ghost', 'both'].includes(prefs.prediction)) {
           const ghost = options[0].slice(target.prefix.length);
           const line = value.slice(value.lastIndexOf('\n') + 1);
           // Keep the ghost on the same row so it cannot change the textarea's wrapping or scroll height.
@@ -206,7 +207,8 @@
         if (!nodes.length || value.endsWith('\n')) nodes.push(document.createTextNode('\u200b'));
         ink.replaceChildren(...nodes);
       }
-      const hidePills = !active || !['pills', 'both'].includes(prefs.prediction);
+      const suggestionsActive = (typeof prefs?.suggestions === 'boolean' ? prefs.suggestions : true) && Boolean(prefs?.prediction && prefs.prediction !== 'off');
+      const hidePills = !active || !suggestionsActive || !['pills', 'both'].includes(prefs.prediction);
       if (pills.hidden !== hidePills) pills.hidden = hidePills;
       visible = ghostFits || !hidePills;
       if (!hidePills) {
@@ -376,8 +378,9 @@
       target = null;
       dismissed = false;
       paint();
+      const suggestionsActive = (typeof prefs?.suggestions === 'boolean' ? prefs.suggestions : true) && Boolean(prefs?.prediction && prefs.prediction !== 'off');
       const wantsCheck = !composing && current && nextDraft.trim()
-        && (prefs.spelling || prefs.grammar || (prefs.prediction && prefs.prediction !== 'off'));
+        && (prefs.spelling || prefs.grammar || suggestionsActive);
       if (!wantsCheck) return;
       const request = id;
       const cursor = input.selectionStart;

@@ -129,10 +129,10 @@ const COMPETITOR_MATRIX = [
     verdict: 'Revert a user message to fork the transcript and restore the prompt. Double Esc in the empty, idle composer targets the latest visible user message. A usable Git snapshot can also restore affected files.',
   },
   {
-    id: 'lifecycle-hooks', name: 'Prompt and turn lifecycle hooks', category: 'Workflow & Safety', status: 'partial', priority: '',
-    clanker: '/hooks · PrePrompt and PostTurn',
+    id: 'lifecycle-hooks', name: 'Prompt, turn lifecycle hooks & Post-Turn Checks', category: 'Workflow & Safety', status: 'have', priority: '',
+    clanker: '/hooks · per-project Post-Turn Checks (/verify)',
     providers: { claude: ['part', 'Native hook viewer'] },
-    verdict: 'Configure prompt guards and post-turn checks for editor turns. Tool-event hooks can appear in the picker, with dispatch wired for PrePrompt and PostTurn.',
+    verdict: 'Configure prompt guards (PrePrompt) and per-project Post-Turn Checks (Command or Skill mode with substantive-turn gating, bounce-back, Settings UI and composer #postTurnPill).',
   },
   {
     id: 'local-review', name: 'Local Git review', category: 'Planning & Review', status: 'have', priority: '',
@@ -182,10 +182,10 @@ const COMPETITOR_MATRIX = [
     verdict: 'Auto re-evaluates the model per turn and favors the current CLI while it can resume within the configured score margin. It routes again after a usage limit when continuation is enabled.',
   },
   {
-    id: 'web-mobile', name: 'Cross-device web & mobile companion', category: 'Context & Session', status: 'partial', priority: '',
-    clanker: 'Telegram, tunnel & native sessions',
+    id: 'web-mobile', name: 'Cross-device web & mobile companion', category: 'Context & Session', status: 'have', priority: '',
+    clanker: 'Local Remote Gateway (QR), Telegram & native sessions',
     providers: { claude: ['yes', 'Remote Control'], codex: ['yes', 'Thread sync'] },
-    verdict: 'Use Telegram for remote prompts and follow-ups, Claude Remote Control for a shared session, or Codex native sync for external turns. Atlas pairing is local.',
+    verdict: 'Enable the opt-in Local Remote Gateway (LAN/Tailscale bind, QR pairing, token expiry and rate limiting) for portrait mobile continuity alongside Telegram, Claude Remote Control and Codex native sync.',
   },
   {
     id: 'sandbox-toggle', name: 'Per-chat sandbox & network switch', category: 'Workflow & Safety', status: 'gap', priority: '',
@@ -215,9 +215,9 @@ const COMPETITOR_MATRIX = [
     verdict: 'Access depends on the provider and model. Antigravity’s deferred questions survive reload and hold dispatch until answered or skipped. Closed-editor turns stop when interaction is required.',
   },
   {
-    id: 'context-compaction', name: 'Context meter, compaction & session resume', category: 'Context & Session', status: 'have', priority: '',
-    clanker: 'Context meter · provider commands · local history',
-    verdict: 'Inspect context use when reported and use the active CLI’s advertised commands. Native session IDs and saved history support resume and handoff.',
+    id: 'context-compaction', name: 'Context meter, early compaction & cross-chat search', category: 'Context & Session', status: 'have', priority: '',
+    clanker: 'Context meter · early compaction · indexed search',
+    verdict: 'Inspect context use, configure optional early compaction thresholds or trigger manual compaction before provider limits, and search across all saved conversations with the indexed message search.',
   },
   {
     id: 'multi-provider-handoff', name: 'Four providers in one chat with handoffs', category: 'Providers & Routing', status: 'edge', priority: '',
@@ -252,10 +252,10 @@ const COMPETITOR_MATRIX = [
     verdict: 'Codex reads live quota from App Server. Codex and Antigravity can sync reset credits. Add other credits manually and get expiry or low-weekly-usage reminders. API value estimates the cost of saved turns at API rates.',
   },
   {
-    id: 'inline-media-markup', name: 'Inline media, image generation & CAD markup', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'Image, PDF, audio, video, table & CAD cards',
+    id: 'inline-media-markup', name: 'Inline media, StageManager CAD & markup sketch', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'StageManager CAD · 50-program auto-orient · dashed/dotted markup',
     providers: { codex: ['yes', 'Image generation events'], gemini: ['yes', 'Image generation events'] },
-    verdict: 'Mark up images and PDFs, quote an audio range or inspect and attach a CAD view. Supported Antigravity and Codex image generation shows progress before the finished image.',
+    verdict: 'Open big-screen CAD Stage or Native GitHub Stage, auto-orient STEP/STL/3MF/OBJ/GLB models from a 50-program CAD library, and annotate images/PDFs/sketches with solid, dashed and dotted lines, arrows and shapes.',
   },
   {
     id: 'cross-vendor-orchestration', name: 'Multi-lane Routines, Councils & investigations', category: 'Providers & Routing', status: 'edge', priority: '',
@@ -285,8 +285,8 @@ const COMPETITOR_MATRIX = [
   },
   {
     id: 'step-hover-preview', name: 'Hover preview of a closed step', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'Rest the pointer on a step',
-    verdict: 'After a second, a card shows what the opened step would: output, code, diffs, pictures and players. The next row switches after about 180 ms, and the card never takes the pointer.',
+    clanker: 'Rest the pointer on a step (inline file header)',
+    verdict: 'After a second, a compact card shows the file name and path inline in the header above the output, code, diffs, pictures or players. The next row switches after about 180 ms, and the card never takes the pointer.',
   },
   {
     id: 'suggest-open-file', name: 'Open-file attachment suggestion', category: 'Editor & Chat', status: 'have', priority: '',
@@ -300,19 +300,35 @@ const COMPETITOR_MATRIX = [
     verdict: 'Highlight, strike through and comment on a PDF, Word document or text file and attach an annotated PDF copy. Pin comments to image pixels or 3D model coordinates and quote them in the draft.',
   },
   {
-    id: 'send-feedback', name: 'In-app bug reports & feature requests', category: 'Workflow & Safety', status: 'edge', priority: '',
-    clanker: 'Send feedback on the rail',
-    verdict: 'Files a GitHub issue under your own account, with files and a diagnostics preview you can switch off. Your reports shows its status and lets you edit or withdraw it.',
+    id: 'send-feedback', name: 'In-app bug reports & live view capture', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Send feedback · Capture live view & mark up',
+    verdict: 'Capture the live Clanker view directly inside the modernized feedback sheet, annotate it with the markup tool, attach files or diagnostics, and track/edit/withdraw filed GitHub issues under Your reports.',
   },
   {
     id: 'usage-history', name: 'Historical token & cost Usage History', category: 'Providers & Routing', status: 'have', priority: '',
-    clanker: 'Settings → Usage History',
-    verdict: 'Aggregates input, cached, cache-write and output tokens plus equivalent API cost across stored chats by time range, provider, model and work-context component.',
+    clanker: 'Settings → Usage History (30+ projects)',
+    verdict: 'Aggregates input, cached, cache-write and output tokens plus equivalent API cost across 30+ projects with project distribution charts, top/least extremes, median, ranks, and provider/model/component breakdowns.',
   },
   {
-    id: 'queue-pause-barrier', name: 'Queue Pause-before barriers & inline scheduling', category: 'Workflow & Safety', status: 'edge', priority: '',
-    clanker: 'Right-click → Pause before / Schedule prompt',
-    verdict: 'Place a one-shot pause barrier before any queued or scheduled prompt so earlier turns auto-fire and stop before it, or switch between queue and 3-mode scheduling inline while preserving attachments and order.',
+    id: 'acp-agents', name: 'Custom ACP v1 agents & universal tool rendering', category: 'Extensibility', status: 'edge', priority: '',
+    clanker: '32 ACP presets · real SVGs · fs/terminal · Rust AcpDriver',
+    providers: { claude: ['yes', 'claude-agent-acp'], codex: ['yes', 'codex-acp'], gemini: ['yes', 'gemini --acp'], copilot: ['yes', 'copilot --acp'] },
+    verdict: 'Add OpenCode, Goose, Kimi Code, Cline, Cursor Agent, Kiro, Qwen, Mistral Vibe and 20+ other ACP v1 stdio agents with official brand SVG icons, live handshake testing, workspace-confined fs/* & terminal/* host RPCs, 28-kind tool rendering and live plan checklists.',
+  },
+  {
+    id: 'intelligent-ui', name: 'Intelligent UI blocks (charts, calcs, maps)', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'clanker-ui blocks · local ui-intent routing',
+    verdict: 'Automatically detects chart, plot, calculator, metric, comparison and map intent (EN/DE) and renders interactive sandboxed clanker-ui blocks inline in replies.',
+  },
+  {
+    id: 'status-wording', name: 'Continuous Thinking Pill & wording modes', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Plain / Expressive / Silly / Unhinged · continuous orb clock',
+    verdict: 'Choose from four status wording tiers while real active tool labels always take precedence; the frosted Thinking Pill stays mounted across new steps with a continuous, flicker-free spinner clock.',
+  },
+  {
+    id: 'queue-pause-barrier', name: 'Queue Pause-before barriers, account-switch release & scheduling', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Pause before · inline 3-mode schedule · instant switch release',
+    verdict: 'Place one-shot pause barriers, switch between queue and 3-mode scheduling inline, and automatically release quota-held prompts as soon as you switch to an account with available headroom.',
   },
 ].map(row => ({
   ...row,

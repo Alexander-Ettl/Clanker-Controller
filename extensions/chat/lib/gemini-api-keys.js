@@ -7,7 +7,8 @@
 // never process.env, so billing-mode.js keeps warm-up pings off.
 
 const crypto = require('node:crypto');
-const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap } = require('./google-spend-cap.js');
+const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap, probeGeminiApiKeyHealth } = require('./google-spend-cap.js');
+const KEY_HEALTH_TTL_MS = 60_000;
 
 const DEFAULT_CAP_USD = 8;
 const MIN_START_USD = 0.25; // never start a turn on a key with only pennies left
@@ -70,8 +71,10 @@ function pruneDays(days, now) {
 }
 
 class GeminiApiKeys {
-  constructor({ store, secrets, now = Date.now, onChange = () => {} }) {
+  constructor({ store, secrets, now = Date.now, onChange = () => {}, probeKey = null } = {}) {
     Object.assign(this, { store, secrets, now, onChange });
+    this.probeKey = typeof probeKey === 'function' ? probeKey : probeGeminiApiKeyHealth;
+    this.healthCache = new Map(); // id -> { ok, checkedAt, reason }
     const saved = store.get() || {};
     this.enabled = saved.enabled === true;
     this.allowAutomation = saved.allowAutomation === true;
@@ -146,6 +149,7 @@ class GeminiApiKeys {
       delete row.cooldownUntil;
       delete row.cooldownReason;
     }
+    this.healthCache.delete(id);
     this.ledger[id] = row;
     await this.save();
     return { ok: true, id, spentUsd: row.usd, remainingUsd: this.remaining(id) };
@@ -196,9 +200,79 @@ class GeminiApiKeys {
     if (!this.keys.some((k) => k.id === id)) return false;
     const ms = Math.max(60_000, Math.min(7 * 86400_000, Number(cooldownMs) || 6 * 3600_000));
     const row = { ...this.row(id), cooldownUntil: this.now() + ms, ...(reason ? { cooldownReason: String(reason).slice(0, 200) } : {}) };
+    this.healthCache.delete(id);
     this.ledger[id] = row;
     await this.save();
     return true;
+  }
+
+  /**
+   * Preflight-checks whether `id` is actually usable on Google AI Studio right now (not blocked by a
+   * Google-side project spend cap, billing hold, or 429 quota limit). Healthy results are cached briefly
+   * so consecutive turns add zero latency; exhausted keys are immediately marked cooled down with Google's reason.
+   */
+  async checkKeyHealth(id, { force = false, probeImpl = null, readCapImpl = null } = {}) {
+    const key = this.keys.find((k) => k.id === id);
+    if (!key) return { ok: false, exhausted: true, capSource: 'google', reason: 'API key not found.' };
+    if (this.isCooledDown(id)) {
+      const reason = this.isGoogleEnforced(id)
+        ? 'Google Cloud Spend Cap is enforced on this project.'
+        : (this.row(id).cooldownReason || 'Google AI Studio spend cap or quota reached.');
+      return { ok: false, exhausted: true, capSource: 'google', reason };
+    }
+    const now = this.now();
+    const cached = this.healthCache.get(id);
+    if (!force && cached?.ok && now - cached.checkedAt < KEY_HEALTH_TTL_MS) {
+      return { ok: true, cached: true };
+    }
+    if (key.googleCap?.source === 'api' && key.googleCap.billingAccount && key.googleCap.projectId) {
+      try {
+        const readCap = typeof readCapImpl === 'function' ? readCapImpl : readGoogleSpendCapStatus;
+        const status = await readCap({ billingAccount: key.googleCap.billingAccount, projectId: key.googleCap.projectId });
+        if (status?.ok && status.found && status.outputState === 'ENFORCED') {
+          await this.setGoogleCap(id, { ...key.googleCap, outputState: 'ENFORCED', ...(status.capUsd ? { capUsd: status.capUsd } : {}), verifiedAt: now });
+          const reason = `Google Cloud Spend Cap${status.capUsd ? ` ($${status.capUsd})` : ''} is enforced on this project.`;
+          await this.markExhausted(id, { reason });
+          return { ok: false, exhausted: true, capSource: 'google', reason };
+        }
+      } catch { /* fall through to lightweight key probe */ }
+    }
+    const secret = this.secretsCache.get(id);
+    if (!secret) return { ok: false, exhausted: true, capSource: 'google', reason: 'API key secret is missing from keychain.' };
+    const probe = typeof probeImpl === 'function' ? probeImpl : this.probeKey;
+    if (typeof probe !== 'function') return { ok: true, skipped: true };
+    const res = await probe(secret);
+    if (res && res.ok === false && res.exhausted) {
+      const reason = res.reason || 'Google AI Studio spend cap or quota reached.';
+      await this.markExhausted(id, { reason });
+      return { ok: false, exhausted: true, capSource: 'google', status: res.status, reason };
+    }
+    if (!res?.skipped) this.healthCache.set(id, { ok: true, checkedAt: now });
+    return { ok: true, ...(res?.skipped ? { skipped: true } : {}) };
+  }
+
+  /** Picks the best available API key that passes Google AI Studio preflight; skips and marks exhausted any capped keys. */
+  async pickHealthy({ excludeId = null, force = false, probeImpl = null, readCapImpl = null } = {}) {
+    const excluded = new Set(excludeId ? [excludeId] : []);
+    const rejected = [];
+    for (let i = 0; i < this.keys.length; i++) {
+      let candidate = null;
+      const floor = Math.min(MIN_START_USD, this.capUsd);
+      for (const { id, label, hint } of this.keys) {
+        if (excluded.has(id) || this.isCooledDown(id)) continue;
+        const secret = this.secretsCache.get(id);
+        const left = this.remaining(id);
+        if (secret && left >= floor && (!candidate || left > candidate.left)) {
+          candidate = { id, label, hint: hint || '', key: secret, left };
+        }
+      }
+      if (!candidate) break;
+      const health = await this.checkKeyHealth(candidate.id, { force, probeImpl, readCapImpl });
+      if (health.ok) return { key: candidate, rejected };
+      excluded.add(candidate.id);
+      rejected.push({ id: candidate.id, label: candidate.label, hint: candidate.hint, reason: health.reason });
+    }
+    return { key: null, rejected };
   }
 
   /** Total live in-flight spend reserved on `id`, optionally excluding one turnId (the caller's own turn). */

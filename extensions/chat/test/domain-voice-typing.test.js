@@ -872,6 +872,47 @@ test('hotkey-dispatch deduplicates across sources within 250ms and probe swallow
   disp.dispose();
 });
 
+test('hotkey-dispatch supports webview Hold to talk and upgrades editor-first down within dedupe window', async () => {
+  let t = 1000;
+  let recording = false;
+  let begins = 0;
+  let finishes = 0;
+  let cancels = 0;
+  const disp = createHotkeyDispatcher({
+    mode: () => 'hold',
+    isRecording: () => recording,
+    begin: () => { begins++; recording = true; },
+    finish: () => { finishes++; recording = false; },
+    cancel: () => { cancels++; recording = false; },
+    now: () => t,
+  });
+
+  // 1. Direct webview hold: down -> hold 600ms -> up finishes recording
+  assert.equal(disp.dispatch('webview', 'down').handled, 'action');
+  assert.equal(begins, 1);
+  assert.equal(recording, true);
+  t += 600;
+  assert.equal(disp.dispatch('webview', 'up').handled, 'action');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(finishes, 1);
+  assert.equal(recording, false);
+
+  // 2. Editor keybinding fires 5ms before webview keydown: upgraded to Hold so keyup stops it
+  t += 500;
+  assert.equal(disp.dispatch('editor', 'down', { supportsHold: false }).handled, 'action');
+  assert.equal(begins, 2);
+  t += 5;
+  assert.equal(disp.dispatch('webview', 'down', { supportsHold: true }).handled, 'deduped');
+  assert.equal(begins, 2);
+  t += 600;
+  assert.equal(disp.dispatch('webview', 'up', { supportsHold: true }).handled, 'action');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(finishes, 2);
+  assert.equal(cancels, 0);
+  assert.equal(recording, false);
+  disp.dispose();
+});
+
 test('DictateSocket relays portal down/up edges and ensureDesktopEntry writes valid desktop file', async (t) => {
   if (process.platform !== 'linux') return t.skip('Linux socket test');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-portal-sock-'));

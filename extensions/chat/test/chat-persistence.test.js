@@ -87,7 +87,7 @@ test('a checkpoint cannot overwrite a final save, flush or resurrect a deleted c
     return handle;
   });
   chat.draft = 'older';
-  store.checkpoint(chat); await delay(280);
+  store.checkpoint(chat, { delay: 10 }); await delay(25);
   const first = store.writes.get(chat.id).promise;
   chat.draft = 'final'; store.save(chat);
   release(); await first;
@@ -96,7 +96,7 @@ test('a checkpoint cannot overwrite a final save, flush or resurrect a deleted c
   let releaseFlush;
   const flushBlock = new Promise(resolve => { releaseFlush = resolve; });
   gate = flushBlock;
-  store.checkpoint(chat); await delay(280);
+  store.checkpoint(chat, { delay: 10 }); await delay(25);
   const flushing = store.writes.get(chat.id).promise;
   store.flush(); releaseFlush(); await flushing;
   assert.equal(store.load(chat.id).draft, 'flush');
@@ -104,7 +104,7 @@ test('a checkpoint cannot overwrite a final save, flush or resurrect a deleted c
   let releaseDelete;
   const deleteBlock = new Promise(resolve => { releaseDelete = resolve; });
   gate = deleteBlock;
-  store.checkpoint(chat); await delay(280);
+  store.checkpoint(chat, { delay: 10 }); await delay(25);
   const last = store.writes.get(chat.id).promise;
   store.delete(chat.id); releaseDelete(); await last;
   assert.equal(store.load(chat.id), null);
@@ -118,7 +118,7 @@ test('checkpoint failures remain flushable and incomplete UTF-16 stays lossless'
   const original = fs.promises.open;
   let fail = true;
   t.mock.method(fs.promises, 'open', async (...args) => { if (fail) throw new Error('test disk failure'); return original(...args); });
-  chat.draft = 'must survive'; store.checkpoint(chat); await delay(280);
+  chat.draft = 'must survive'; store.checkpoint(chat, { delay: 10 }); await delay(25);
   await store.writes.get(chat.id).promise;
   assert.ok(store.writes.get(chat.id).error);
   fail = false;
@@ -135,7 +135,7 @@ test('async checkpoints recheck cross-window ownership at commit time', async t 
     const handle = await original(...args), write = handle.writeFile.bind(handle);
     handle.writeFile = async (...values) => { await block; return write(...values); }; return handle;
   });
-  chat.draft = 'local draft'; store.checkpoint(chat); await delay(280);
+  chat.draft = 'local draft'; store.checkpoint(chat, { delay: 10 }); await delay(25);
   const pending = store.writes.get(chat.id).promise;
   const other = { ...chat, messages: [{ role: 'assistant', text: 'Other IDE', inProgress: true, hostPid: process.ppid }] };
   fs.writeFileSync(store.fileFor(chat.id), JSON.stringify(other));
@@ -165,12 +165,12 @@ function longChat(store, settled = 300) {
 test('a checkpoint that reuses the settled history writes exactly what a full save would', async t => {
   const store = fixture(t), chat = longChat(store);
   const settled = chat.messages.length - 2;
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   const cached = store.heads.get(chat.id);
   assert.ok(cached && cached.count === settled, 'the settled history was serialised once');
   chat.messages.at(-1).text = 'streaming…';
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   assert.equal(store.heads.get(chat.id), cached, 'the next checkpoint reuses it');
   const viaCheckpoint = JSON.parse(fs.readFileSync(store.fileFor(chat.id), 'utf8'));
@@ -185,13 +185,13 @@ test('a checkpoint that reuses the settled history writes exactly what a full sa
 test('a full save drops the reused history, so a changed settled message is never written stale', async t => {
   const store = fixture(t), chat = longChat(store, 20);
   const settled = chat.messages.length - 2;
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   assert.ok(store.heads.get(chat.id));
   chat.messages[0].text = 'Edited question';
   store.save(chat);
   assert.equal(store.heads.get(chat.id), undefined);
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   assert.equal(JSON.parse(fs.readFileSync(store.fileFor(chat.id), 'utf8')).messages[0].text, 'Edited question');
 });
@@ -199,7 +199,7 @@ test('a full save drops the reused history, so a changed settled message is neve
 test('trusted checkpoints skip re-reading the file and refresh the backup only now and then', async t => {
   const store = fixture(t), chat = longChat(store, 20);
   const settled = chat.messages.length - 2;
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   const file = store.fileFor(chat.id);
   const backupBefore = fs.statSync(file + '.bak').mtimeMs;
@@ -207,7 +207,7 @@ test('trusted checkpoints skip re-reading the file and refresh the backup only n
   const read = fs.readFileSync;
   t.mock.method(fs, 'readFileSync', (target, ...rest) => { reads.push(String(target)); return read(target, ...rest); });
   chat.messages.at(-1).text = 'more';
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   assert.deepEqual(reads.filter(name => name === file), [], 'the existing snapshot was not parsed again');
   assert.equal(fs.statSync(file + '.bak').mtimeMs, backupBefore, 'a fresh backup is left alone');
@@ -218,11 +218,11 @@ test('an idle chat saves a changed draft without serialising its messages again'
   const store = fixture(t), chat = longChat(store, 20);
   chat.messages.pop(); chat.messages.pop();
   const settled = chat.messages.length;
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   const head = store.heads.get(chat.id);
   chat.draft = 'half-typed thought';
-  store.checkpoint(chat, { settled });
+  store.checkpoint(chat, { settled, delay: 10 });
   await written(store, chat.id);
   assert.equal(store.heads.get(chat.id), head);
   const disk = JSON.parse(fs.readFileSync(store.fileFor(chat.id), 'utf8'));
