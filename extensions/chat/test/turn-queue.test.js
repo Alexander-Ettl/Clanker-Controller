@@ -1388,7 +1388,7 @@ function fixture(t) {
     host.attach(run);
     return host;
   };
-  t.after(() => { quotaHook = null; clearTimeout(manager.openTimer); for (const run of manager.runs.values()) run.streamEngine.dispose(); deps.chatStore.flush(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { quotaHook = null; clearTimeout(manager.openTimer); for (const run of manager.runs.values()) run.streamEngine.dispose(); deps.chatStore.flush(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   return { deps, manager, chat, host };
 }
 
