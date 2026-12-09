@@ -30,8 +30,8 @@ function linkPath(target, at) {
 const cleanLabel = (label) => String(label || '').trim().slice(0, MAX_LABEL);
 
 class ProviderAccounts {
-  constructor({ store, root, home = os.homedir(), onSwitch = async () => {}, onChange = () => {}, onSignOut = async () => {}, onSignIn = async () => {} }) {
-    Object.assign(this, { store, root, home, onSwitch, onChange, onSignOut, onSignIn });
+  constructor({ store, root, home = os.homedir(), onSwitch = async () => {}, onChange = () => {}, onSignOut = async () => {}, onSignIn = async () => {}, onSwitched = async () => {} }) {
+    Object.assign(this, { store, root, home, onSwitch, onChange, onSignOut, onSignIn, onSwitched });
     const saved = store.get() || {};
     this.accounts = (saved.accounts || []).filter((a) => a?.id && a.id !== DEFAULT && typeof a.label === 'string');
     this.defaultLabel = cleanLabel(saved.defaultLabel) || 'Default';
@@ -173,7 +173,7 @@ class ProviderAccounts {
     const done = () => { if (this.switching === switching) { this.switching = null; this.onChange(); } };
     if (this.active !== before) {
       const active = this.active;
-      this.switched = Promise.resolve().then(() => this.onSwitch(op === 'add' ? 'add' : 'use', active)).catch(() => {}).finally(done);
+      this.switched = Promise.resolve().then(() => this.onSwitch(op === 'add' ? 'add' : 'use', active)).then(() => op === 'add' ? null : this.onSwitched(active)).catch(() => {}).finally(done);
     } else done();
     return this.active;
   }

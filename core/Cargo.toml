@@ -7,9 +7,10 @@ members = [
     "clanker-client",
     "clankerd",
 ]
+exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.5.4"
+version = "0.5.5"
 edition = "2021"
 license = "MPL-2.0"
 rust-version = "1.82"
@@ -21,6 +22,7 @@ thiserror = "2.0"
 regex = { version = "1.11", default-features = false, features = ["std", "perf-cache", "perf-literal", "perf-inline", "perf-onepass", "unicode-case", "unicode-perl"] }
 subtle = "2.6"
 proptest = "1.6"
+stateright = "0.31"
 libc = "0.2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

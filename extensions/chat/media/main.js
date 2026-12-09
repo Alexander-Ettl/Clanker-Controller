@@ -7620,6 +7620,33 @@
   // The chip shows that effective mode; picking one changes the same thing it was read from, so nothing is hidden behind it.
   const permBtn = document.getElementById('permBtn');
   const planBtn = document.getElementById('planBtn');
+  const postTurnPill = document.getElementById('postTurnPill');
+  let postTurnState = { projectId: 'default', config: null, pillLabel: '', running: false };
+  function renderPostTurnPill() {
+    if (!postTurnPill) return;
+    const label = String(postTurnState.pillLabel || '').trim();
+    postTurnPill.hidden = !label;
+    postTurnPill.classList.toggle('is-running', Boolean(postTurnState.running));
+    postTurnPill.classList.toggle('is-skill', postTurnState.config?.mode === 'skill');
+    const labelEl = postTurnPill.querySelector('.post-turn-pill-label');
+    if (labelEl) labelEl.textContent = postTurnState.running ? `Running ${label.replace(/^(Check|After turn):\s*/, '')}…` : label;
+    if (label) {
+      const modeHint = postTurnState.config?.mode === 'skill'
+        ? `Post-turn skill: ${postTurnState.config.skill} — click to configure`
+        : `Post-turn command: ${postTurnState.config?.command || ''}${postTurnState.config?.autoFix ? ` (auto-fix ×${postTurnState.config.maxBounces})` : ''} — click to configure`;
+      postTurnPill.title = modeHint;
+      postTurnPill.setAttribute('aria-label', modeHint);
+    }
+    if (typeof fitComposerBar === 'function') fitComposerBar();
+  }
+  if (postTurnPill) {
+    postTurnPill.addEventListener('click', () => {
+      if (settingsModal.el.hidden) openModal(settingsModal);
+      vscode.postMessage({ type: 'requestFleet' });
+      chatSettings.focusPostTurn?.(postTurnState.projectId || railActiveProject || 'default');
+    });
+  }
+  vscode.postMessage({ type: 'requestPostTurnConfig' });
   let planMode = false;
   function setPlanMode(on) {
     planMode = Boolean(on);
@@ -7947,6 +7974,7 @@
     };
     for (const id of pins) put(composerTools, id);
     for (const id of Object.keys(BAR_CONTROLS)) if (!all.includes(id)) put(composerTools, id);
+    if (postTurnPill && postTurnPill.parentElement === composerTools) composerTools.append(postTurnPill);
     for (const id of pinsRight) put(composerToolsEnd, id);
     composerEl.classList.toggle('show-skill-names', composerLayout.showSkillNames);
     composerEl.classList.toggle('has-end-pins', pinsRight.some(isAvailablePin));
@@ -11313,13 +11341,25 @@
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
     }
-    // /verify toggles Auto-Verify; /verify npm test pins that command and turns it on; /verify off clears it.
+    // /verify configures per-project post-turn checks: /verify <cmd>, /verify skill <name>, /verify off, or /verify (opens settings).
     const verify = /^\/verify(?:\s+([\s\S]+))?$/i.exec(text);
     if (verify) {
-      const command = (verify[1] || '').trim();
-      if (!command) setAutoVerify(!autoVerify);
-      else if (/^(off|none|auto)$/i.test(command)) { vscode.postMessage({ type: 'setVerifyCommand', command: '' }); setAutoVerify(true); }
-      else { vscode.postMessage({ type: 'setVerifyCommand', command }); setAutoVerify(true); }
+      const arg = (verify[1] || '').trim();
+      const pid = postTurnState.projectId || railActiveProject || 'default';
+      if (!arg) {
+        if (settingsModal.el.hidden) openModal(settingsModal);
+        chatSettings.focusPostTurn?.(pid);
+      } else if (/^(off|none|disable)$/i.test(arg)) {
+        vscode.postMessage({ type: 'setPostTurnConfig', projectId: pid, config: { mode: 'off' } });
+        showToast('Post-turn check disabled for this project.');
+      } else if (/^skill\s+(.+)$/i.test(arg)) {
+        const skillName = arg.replace(/^skill\s+/i, '').trim();
+        vscode.postMessage({ type: 'setPostTurnConfig', projectId: pid, config: { mode: 'skill', skill: skillName } });
+        showToast(`Post-turn skill set to ${skillName}.`);
+      } else {
+        vscode.postMessage({ type: 'setPostTurnConfig', projectId: pid, config: { mode: 'command', command: arg } });
+        showToast(`Post-turn command set to ${arg}.`);
+      }
       promptInput.value = '';
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
@@ -23645,6 +23685,24 @@
       case 'micTestState': chatSettings.micTestState?.(message); break;
       case 'micTestChunk': chatSettings.micTestChunk?.(message); break;
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
+      case 'postTurnSettings': chatSettings.postTurnSettings?.(message); break;
+      case 'remoteGateway': chatSettings.remoteGateway?.(message); break;
+      case 'postTurnConfig': {
+        postTurnState = {
+          projectId: message.projectId || 'default',
+          config: message.config || null,
+          pillLabel: message.pillLabel || '',
+          running: false,
+        };
+        renderPostTurnPill();
+        break;
+      }
+      case 'postTurnCheckState': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        postTurnState.running = message.status === 'running';
+        renderPostTurnPill();
+        break;
+      }
       case 'openSharedSkill':
         if (settingsModal.el.hidden) openModal(settingsModal);
         chatSettings.showTab('skills');

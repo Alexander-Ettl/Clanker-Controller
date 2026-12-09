@@ -346,6 +346,13 @@ fn start_step(step: &mut StepState, ts: &str) {
     step.error = None;
 }
 
+fn is_stale_attempt(lane: &LaneState, attempt: Option<u32>) -> bool {
+    match attempt {
+        Some(a) => a == 0 || a != lane.attempts || lane.status == LaneStatus::Pending,
+        None => false,
+    }
+}
+
 fn dispatch_lane(lane: &mut LaneState, run_id: &str, ts: &str, isolated: bool) -> Effect {
     lane.attempts += 1;
     lane.error = None;
@@ -415,10 +422,14 @@ impl Transition {
                 lane_id,
                 worktree,
                 error,
+                attempt,
             } if !terminal => {
                 let Some(lane) = s.lanes.get_mut(&lane_id) else {
                     return;
                 };
+                if is_stale_attempt(lane, attempt) {
+                    return;
+                }
                 if let Some(error) = error.filter(|e| !e.is_empty()) {
                     let abort = s
                         .routine
@@ -446,14 +457,28 @@ impl Transition {
                     }
                 }
             }
-            LaneTurnStarted { lane_id, chat_id } => {
+            LaneTurnStarted {
+                lane_id,
+                chat_id,
+                attempt,
+            } => {
                 if let Some(lane) = s.lanes.get_mut(&lane_id) {
+                    if is_stale_attempt(lane, attempt) {
+                        return;
+                    }
                     replace_nonempty(&mut lane.chat_id, chat_id);
                     lane.started_at.get_or_insert_with(|| ts.clone());
                 }
             }
-            LaneToolProgress { lane_id, tool } => {
+            LaneToolProgress {
+                lane_id,
+                tool,
+                attempt,
+            } => {
                 if let Some(lane) = s.lanes.get_mut(&lane_id) {
+                    if is_stale_attempt(lane, attempt) {
+                        return;
+                    }
                     lane.current_tool = tool.filter(|tool| !tool.is_empty());
                 }
             }
@@ -461,10 +486,14 @@ impl Transition {
                 lane_id,
                 summary,
                 head_commit,
+                attempt,
             } if !terminal => {
                 let Some(lane) = s.lanes.get_mut(&lane_id) else {
                     return;
                 };
+                if is_stale_attempt(lane, attempt) {
+                    return;
+                }
                 lane.current_tool = None;
                 replace_nonempty(&mut lane.summary, summary);
                 replace_nonempty(&mut lane.head_commit, head_commit);
@@ -482,10 +511,14 @@ impl Transition {
                 violations,
                 head_commit,
                 error,
+                attempt,
             } if !terminal => {
                 let Some(lane) = s.lanes.get_mut(&lane_id) else {
                     return;
                 };
+                if is_stale_attempt(lane, attempt) {
+                    return;
+                }
                 lane.changed_files = changed_files;
                 lane.violations = violations;
                 replace_nonempty(&mut lane.head_commit, head_commit);
@@ -513,10 +546,14 @@ impl Transition {
                 lane_id,
                 error,
                 no_retry,
+                attempt,
             } if !terminal => {
                 let Some(lane) = s.lanes.get_mut(&lane_id) else {
                     return;
                 };
+                if is_stale_attempt(lane, attempt) {
+                    return;
+                }
                 lane.current_tool = None;
                 let error = text_or(error, "Turn failed.");
                 lane.error = Some(error.clone());

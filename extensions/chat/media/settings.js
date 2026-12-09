@@ -664,6 +664,50 @@
           </div>
         </section>
       </div>
+      <div class="cs-grp" data-role="postTurnGroup">
+        <div class="cs-grp-head"><span class="cs-grp-title">Post-Turn Checks</span></div>
+        <section class="cs-card" data-role="postTurnCard">
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Project</span><span class="cs-desc">Runs automatically after substantive turns in this project. Off by default.</span></div>
+            <select class="cs-select" data-role="postTurnProject" aria-label="Project for post-turn checks"></select>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Check mode</span><span class="cs-desc">Run a shell command with optional auto-fix retries, or invoke a review skill once.</span></div>
+            <div class="pill-track" role="radiogroup" aria-label="Post-turn check mode" data-role="postTurnMode">
+              <button class="mode-pill active" data-pt-mode="off" type="button" role="radio" aria-checked="true">Off</button>
+              <button class="mode-pill" data-pt-mode="command" type="button" role="radio" aria-checked="false">Command</button>
+              <button class="mode-pill" data-pt-mode="skill" type="button" role="radio" aria-checked="false">Skill</button>
+            </div>
+          </div>
+          <div class="cs-row cs-row-wrap" data-role="postTurnCommandRow" hidden>
+            <div class="cs-info"><span class="cs-title">Command</span><span class="cs-desc">Shell command executed in the project folder after substantive turns.</span></div>
+            <input class="cs-field" data-role="postTurnCommand" type="text" placeholder="e.g. npm test" maxlength="400" autocomplete="off" spellcheck="false" aria-label="Post-turn command">
+          </div>
+          <div class="cs-row cs-row-wrap" data-role="postTurnAutoFixRow" hidden>
+            <div class="cs-info"><span class="cs-title">Auto-fix on failure</span><span class="cs-desc">Bounce failing command output back to the agent with a bounded retry cap.</span></div>
+            <div class="cs-ractions">
+              <select class="cs-select" data-role="postTurnMaxBounces" aria-label="Max auto-fix retries" hidden>
+                <option value="0">0 retries</option>
+                <option value="1" selected>1 retry</option>
+                <option value="2">2 retries</option>
+                <option value="3">3 retries</option>
+              </select>
+              <button class="cs-switch" data-role="postTurnAutoFix" role="switch" aria-checked="false" aria-label="Auto-fix on failure" type="button"></button>
+            </div>
+          </div>
+          <div class="cs-row cs-row-wrap" data-role="postTurnSkillRow" hidden>
+            <div class="cs-info"><span class="cs-title">Skill</span><span class="cs-desc">Skill invoked once after substantive turns (never recurses on its own reply).</span></div>
+            <input class="cs-field" data-role="postTurnSkill" list="cs-postturn-skills" type="text" placeholder="e.g. ship-check" maxlength="120" autocomplete="off" spellcheck="false" aria-label="Post-turn skill">
+            <datalist id="cs-postturn-skills" data-role="postTurnSkillList"></datalist>
+          </div>
+          <div class="cs-row" data-role="postTurnSubstantiveRow" hidden>
+            <div class="cs-info"><span class="cs-title">Only substantive turns</span><span class="cs-desc">Skip short Q&amp;A replies with no file edits or tool calls.</span></div>
+            <button class="cs-switch" data-role="postTurnSubstantive" role="switch" aria-checked="true" aria-label="Only substantive turns" type="button"></button>
+          </div>
+          <p class="cs-note" data-role="postTurnLockNote" hidden></p>
+          <p class="cs-status cs-status-flush" data-role="postTurnStatus" role="status" aria-live="polite"></p>
+        </section>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Sound &amp; Audio</span></div>
         <section class="cs-card">
@@ -1237,7 +1281,43 @@
 
 
     <div class="cs-pane" data-pane="remote" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Phone approvals via Telegram, Cloudflare tunnels, and status bar.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Mobile continuity over LAN or Tailscale, Telegram approvals, and Cloudflare tunnels.</p></div>
+      <div class="cs-grp" data-role="remoteGatewayGroup">
+        <div class="cs-grp-head"><span class="cs-grp-title">Mobile Continuity</span></div>
+        <section class="cs-card" data-role="remoteGatewayCard">
+          <div class="cs-row">
+            <div class="cs-info">
+              <span class="cs-title">Local web companion</span>
+              <span class="cs-desc" data-role="rgDesc">Opt-in authenticated web UI for iPhone &amp; tablet. Off by default; private projects stay hidden.</span>
+            </div>
+            <span class="cs-tag" data-role="rgTag">Off</span>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Bind interface</span><span class="cs-desc">Defaults to loopback only (127.0.0.1). Pick Tailscale or LAN explicitly for phone access.</span></div>
+            <div class="pill-track" role="radiogroup" aria-label="Gateway bind interface" data-role="rgScope">
+              <button class="mode-pill active" data-rg-scope="loopback" type="button" role="radio" aria-checked="true">Loopback</button>
+              <button class="mode-pill" data-rg-scope="tailscale" type="button" role="radio" aria-checked="false">Tailscale</button>
+              <button class="mode-pill" data-rg-scope="lan" type="button" role="radio" aria-checked="false">LAN</button>
+            </div>
+          </div>
+          <div class="cs-actions">
+            <button class="cs-btn is-primary" data-role="rgToggle" type="button">Start gateway</button>
+            <button class="cs-btn" data-role="rgRotateQr" type="button" hidden>New QR code</button>
+            <button class="cs-btn is-danger" data-role="rgRevokeAll" type="button" hidden>Revoke all</button>
+          </div>
+          <div class="cs-rg-qr" data-role="rgQrPanel" hidden>
+            <div class="cs-rg-qr-box" data-role="rgQrBox" aria-label="Mobile pairing QR code"></div>
+            <div class="cs-rg-qr-meta">
+              <span class="cs-title" data-role="rgUrlTitle">Scan with your phone camera</span>
+              <span class="cs-desc" data-role="rgMetaDesc">Single-use pairing link · expires in 5 minutes · 0 paired devices.</span>
+              <div class="cs-actions cs-rg-qr-actions">
+                <button class="cs-btn is-small" data-role="rgCopyUrl" type="button">Copy pairing link</button>
+              </div>
+            </div>
+          </div>
+          <p class="cs-status cs-status-flush" data-role="rgStatus" role="status" aria-live="polite"></p>
+        </section>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Mobile &amp; Webhooks</span></div>
         <section class="cs-card">
@@ -2295,10 +2375,12 @@
       settingsModal?.classList.toggle('is-sidebar-settings', target === 'sidebar');
       onSidebarTab?.(target === 'sidebar' && !settingsModal?.hidden);
       if (target === 'look') vscode.postMessage({ type: 'requestProjectIcons' });
+      if (target === 'chats') vscode.postMessage({ type: 'requestPostTurnSettings' });
       if (target === 'usage') vscode.postMessage({ type: 'requestResets' });
       if (target === 'usageHistory') vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
       if (target === 'skills') vscode.postMessage({ type: 'requestSkills' });
       if (target === 'knowledge') vscode.postMessage({ type: 'requestKnowledge' });
+      if (target === 'remote') vscode.postMessage({ type: 'requestRemoteGateway' });
       if (target !== 'voice') stopMicTest();
       if (target === 'voice') { // devices come and go and an AI may have edited the dictionary, so look each time the tab opens
         vscode.postMessage({ type: 'requestMicDevices' });
@@ -5494,6 +5576,241 @@
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
 
+    // ---------- Mobile Continuity Local Gateway (SERVER-01) ----------
+    let rgSelectedScope = 'loopback';
+    let rgLastStatus = { running: false, scope: 'loopback', pairUrl: null, qrSvg: null, activeSessions: 0, expiresAt: null, url: null };
+    let rgTargets = null;
+    const rgTag = $('rgTag');
+    const rgDesc = $('rgDesc');
+    const rgScopeGroup = $('rgScope');
+    const rgToggle = $('rgToggle');
+    const rgRotateQr = $('rgRotateQr');
+    const rgRevokeAll = $('rgRevokeAll');
+    const rgQrPanel = $('rgQrPanel');
+    const rgQrBox = $('rgQrBox');
+    const rgMetaDesc = $('rgMetaDesc');
+    const rgCopyUrl = $('rgCopyUrl');
+    const rgStatus = $('rgStatus');
+
+    function renderRemoteGateway() {
+      const st = rgLastStatus || { running: false };
+      const running = Boolean(st.running);
+      const scope = running ? (st.scope || 'loopback') : rgSelectedScope;
+      rgTag.textContent = running ? (scope === 'tailscale' ? 'Tailscale' : scope === 'lan' ? 'LAN' : 'Loopback') : 'Off';
+      rgTag.classList.toggle('is-ok', running);
+      rgDesc.textContent = running && st.url
+        ? `Listening on ${st.url} · ${st.activeSessions || 0} paired ${st.activeSessions === 1 ? 'device' : 'devices'}. Private projects stay hidden.`
+        : 'Opt-in authenticated web UI for iPhone & tablet. Off by default; private projects stay hidden.';
+      rgScopeGroup.querySelectorAll('.mode-pill').forEach((btn) => {
+        const s = btn.dataset.rgScope;
+        const active = s === scope;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+        const targetInfo = rgTargets?.[s];
+        const unavailable = Boolean(rgTargets && s !== 'loopback' && !targetInfo?.available);
+        btn.disabled = running || unavailable;
+        btn.title = targetInfo?.host ? `${s}: ${targetInfo.host}${targetInfo.interfaceName ? ` (${targetInfo.interfaceName})` : ''}` : (unavailable ? `No ${s} interface detected` : '');
+      });
+      rgToggle.textContent = running ? 'Stop gateway' : 'Start gateway';
+      rgToggle.classList.toggle('is-primary', !running);
+      rgRotateQr.hidden = !running;
+      rgRevokeAll.hidden = !running;
+      rgQrPanel.hidden = !running;
+      if (running) {
+        rgQrBox.replaceChildren();
+        if (st.qrSvg && typeof DOMParser === 'function') {
+          try {
+            const doc = new DOMParser().parseFromString(st.qrSvg, 'image/svg+xml');
+            const svg = doc.documentElement;
+            if (svg && svg.nodeName.toLowerCase() === 'svg') rgQrBox.append(document.importNode(svg, true));
+          } catch {}
+        }
+        const remMin = st.expiresAt ? Math.max(1, Math.ceil((st.expiresAt - Date.now()) / 60000)) : 0;
+        rgMetaDesc.textContent = st.pairUrl
+          ? `Single-use QR link · expires in ~${remMin} min · ${st.activeSessions || 0} paired ${st.activeSessions === 1 ? 'device' : 'devices'}.`
+          : `Pairing code used or expired · ${st.activeSessions || 0} paired ${st.activeSessions === 1 ? 'device' : 'devices'}. Click "New QR code" to pair another device.`;
+        rgCopyUrl.hidden = !st.pairUrl;
+      }
+    }
+
+    rgScopeGroup.addEventListener('click', (event) => {
+      const btn = event.target.closest('.mode-pill');
+      if (!btn || btn.disabled) return;
+      rgSelectedScope = btn.dataset.rgScope || 'loopback';
+      renderRemoteGateway();
+    });
+    rgToggle.addEventListener('click', () => {
+      setStatus(rgStatus, '');
+      if (rgLastStatus?.running) vscode.postMessage({ type: 'stopRemoteGateway' });
+      else vscode.postMessage({ type: 'startRemoteGateway', scope: rgSelectedScope });
+    });
+    rgRotateQr.addEventListener('click', () => vscode.postMessage({ type: 'rotateRemoteGatewayQr' }));
+    rgRevokeAll.addEventListener('click', () => vscode.postMessage({ type: 'revokeRemoteGatewaySessions' }));
+    rgCopyUrl.addEventListener('click', () => {
+      if (rgLastStatus?.pairUrl) vscode.postMessage({ type: 'copyRemoteGatewayUrl', url: rgLastStatus.pairUrl });
+    });
+
+    function remoteGateway(payload) {
+      if (!payload) return;
+      if (payload.targets) rgTargets = payload.targets;
+      if (payload.status) {
+        rgLastStatus = payload.status;
+        if (payload.status.running && payload.status.scope) rgSelectedScope = payload.status.scope;
+      }
+      renderRemoteGateway();
+      if (payload.error) setStatus(rgStatus, payload.error, 'error');
+      else if (payload.notice) setStatus(rgStatus, payload.notice, 'ok');
+    }
+
+    // ---------- Per-project Post-Turn Checks (POSTTURN-01) ----------
+    let ptState = { projects: [], activeProjectId: 'default', configs: {}, skills: [] };
+    let ptSelectedId = 'default';
+    let ptSaveTimer = null;
+    const ptProjectSel = $('postTurnProject');
+    const ptModeGroup = $('postTurnMode');
+    const ptCommandRow = $('postTurnCommandRow');
+    const ptCommandInput = $('postTurnCommand');
+    const ptAutoFixRow = $('postTurnAutoFixRow');
+    const ptAutoFixSwitch = $('postTurnAutoFix');
+    const ptMaxBouncesSel = $('postTurnMaxBounces');
+    const ptSkillRow = $('postTurnSkillRow');
+    const ptSkillInput = $('postTurnSkill');
+    const ptSkillList = $('postTurnSkillList');
+    const ptSubstantiveRow = $('postTurnSubstantiveRow');
+    const ptSubstantiveSwitch = $('postTurnSubstantive');
+    const ptLockNote = $('postTurnLockNote');
+    const ptStatus = $('postTurnStatus');
+
+    function currentPostTurnDraft() {
+      const activePill = ptModeGroup.querySelector('.mode-pill.active');
+      const mode = activePill?.dataset.ptMode || 'off';
+      return {
+        mode,
+        command: ptCommandInput.value.trim(),
+        autoFix: ptAutoFixSwitch.getAttribute('aria-checked') === 'true',
+        maxBounces: Number(ptMaxBouncesSel.value) || 0,
+        skill: ptSkillInput.value.trim(),
+        onlySubstantive: ptSubstantiveSwitch.getAttribute('aria-checked') !== 'false',
+      };
+    }
+
+    function renderPostTurnForm() {
+      const cfg = ptState.configs[ptSelectedId] || { mode: 'off', command: '', autoFix: false, maxBounces: 1, skill: '', onlySubstantive: true, locked: false };
+      const mode = cfg.mode === 'command' || cfg.mode === 'skill' ? cfg.mode : 'off';
+      const locked = Boolean(cfg.locked);
+      ptModeGroup.querySelectorAll('.mode-pill').forEach((btn) => {
+        const active = btn.dataset.ptMode === mode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+        btn.disabled = locked;
+      });
+      if (document.activeElement !== ptCommandInput) ptCommandInput.value = cfg.command || '';
+      if (document.activeElement !== ptSkillInput) ptSkillInput.value = cfg.skill || '';
+      ptCommandInput.disabled = locked;
+      ptSkillInput.disabled = locked;
+      const autoFixOn = Boolean(cfg.autoFix);
+      ptAutoFixSwitch.setAttribute('aria-checked', String(autoFixOn));
+      ptAutoFixSwitch.disabled = locked;
+      ptMaxBouncesSel.value = String(Math.max(0, Math.min(3, Number(cfg.maxBounces ?? 1))));
+      ptMaxBouncesSel.disabled = locked;
+      ptMaxBouncesSel.hidden = !autoFixOn;
+      ptSubstantiveSwitch.setAttribute('aria-checked', String(cfg.onlySubstantive !== false));
+      ptSubstantiveSwitch.disabled = locked;
+
+      ptCommandRow.hidden = mode !== 'command';
+      ptAutoFixRow.hidden = mode !== 'command';
+      ptSkillRow.hidden = mode !== 'skill';
+      ptSubstantiveRow.hidden = mode === 'off';
+      if (locked) {
+        ptLockNote.textContent = cfg.lockReason ? `Enforced by organization policy: ${cfg.lockReason}` : 'Enforced by organization policy.';
+        ptLockNote.hidden = false;
+      } else {
+        ptLockNote.hidden = true;
+      }
+    }
+
+    function savePostTurnNow(immediate = true) {
+      if (ptSaveTimer) { clearTimeout(ptSaveTimer); ptSaveTimer = null; }
+      const draft = currentPostTurnDraft();
+      ptState.configs[ptSelectedId] = { ...(ptState.configs[ptSelectedId] || {}), ...draft };
+      const send = () => {
+        vscode.postMessage({ type: 'savePostTurnConfig', projectId: ptSelectedId, config: draft });
+        setStatus(ptStatus, draft.mode === 'off' ? 'Post-turn checks turned off for this project.' : 'Saved.', 'ok');
+      };
+      if (immediate) send();
+      else ptSaveTimer = setTimeout(send, 350);
+    }
+
+    ptProjectSel.addEventListener('change', () => {
+      ptSelectedId = ptProjectSel.value || 'default';
+      ptStatus.textContent = '';
+      renderPostTurnForm();
+    });
+    ptModeGroup.addEventListener('click', (event) => {
+      const btn = event.target.closest('.mode-pill');
+      if (!btn || btn.disabled) return;
+      const mode = btn.dataset.ptMode || 'off';
+      ptModeGroup.querySelectorAll('.mode-pill').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-checked', String(active));
+      });
+      ptState.configs[ptSelectedId] = { ...(ptState.configs[ptSelectedId] || {}), mode };
+      renderPostTurnForm();
+      savePostTurnNow(true);
+    });
+    ptCommandInput.addEventListener('input', () => savePostTurnNow(false));
+    ptCommandInput.addEventListener('change', () => savePostTurnNow(true));
+    ptSkillInput.addEventListener('input', () => savePostTurnNow(false));
+    ptSkillInput.addEventListener('change', () => savePostTurnNow(true));
+    ptAutoFixSwitch.addEventListener('click', () => {
+      if (ptAutoFixSwitch.disabled) return;
+      const next = ptAutoFixSwitch.getAttribute('aria-checked') !== 'true';
+      ptAutoFixSwitch.setAttribute('aria-checked', String(next));
+      ptMaxBouncesSel.hidden = !next;
+      savePostTurnNow(true);
+    });
+    ptMaxBouncesSel.addEventListener('change', () => savePostTurnNow(true));
+    ptSubstantiveSwitch.addEventListener('click', () => {
+      if (ptSubstantiveSwitch.disabled) return;
+      const next = ptSubstantiveSwitch.getAttribute('aria-checked') !== 'true';
+      ptSubstantiveSwitch.setAttribute('aria-checked', String(next));
+      savePostTurnNow(true);
+    });
+
+    function postTurnSettings(payload) {
+      if (!payload) return;
+      ptState = {
+        projects: Array.isArray(payload.projects) && payload.projects.length ? payload.projects : [{ id: 'default', name: 'Current workspace' }],
+        activeProjectId: payload.activeProjectId || 'default',
+        configs: payload.configs && typeof payload.configs === 'object' ? { ...payload.configs } : {},
+        skills: Array.isArray(payload.skills) ? payload.skills : [],
+      };
+      const ids = new Set(ptState.projects.map((p) => p.id));
+      if (!ids.has(ptSelectedId)) ptSelectedId = ids.has(ptState.activeProjectId) ? ptState.activeProjectId : ptState.projects[0].id;
+      ptProjectSel.replaceChildren(...ptState.projects.map((p) => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.name || p.id;
+        return opt;
+      }));
+      ptProjectSel.value = ptSelectedId;
+      ptSkillList.replaceChildren(...ptState.skills.map((s) => {
+        const opt = document.createElement('option');
+        opt.value = s.name;
+        if (s.description) opt.label = s.description;
+        return opt;
+      }));
+      renderPostTurnForm();
+    }
+
+    function focusPostTurn(projectId) {
+      if (projectId) ptSelectedId = projectId;
+      showTab('chats');
+      vscode.postMessage({ type: 'requestPostTurnSettings', projectId: ptSelectedId });
+      requestAnimationFrame(() => $('postTurnCard')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }));
+    }
+
     // Project icons: one row per registered project. The extension owns the storage (projects.json) and answers every
     // action with a fresh 'projectIcons' list, so a favicon an AI wrote into the file appears here too.
     const monogram = (name) => {
@@ -7279,7 +7596,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

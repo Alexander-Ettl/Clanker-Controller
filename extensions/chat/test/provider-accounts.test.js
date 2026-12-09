@@ -331,6 +331,22 @@ test('sign out chooses the account and hands it to the sign-out hook; sign in ac
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('onSwitched runs once the new account is in place, for a switch but not for adding an account', async () => {
+  const { base, home } = tmpFixture();
+  const order = [];
+  const accounts = new CodexAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(base, 'codex-accounts'), home,
+    onSwitch: async (kind) => { await new Promise((resolve) => setTimeout(resolve, 5)); order.push(`switch:${kind}`); },
+    onSwitched: async (id) => { order.push(`switched:${id}`); } });
+  await accounts.add('Work'); // already active; the direct call raises no switch
+  await accounts.act({ op: 'use', id: DEFAULT });
+  await accounts.switched;
+  assert.deepEqual(order, ['switch:use', `switched:${DEFAULT}`]);
+  await accounts.act({ op: 'add', label: 'Studio' });
+  await accounts.switched;
+  assert.deepEqual(order.slice(2), ['switch:add'], 'adding signs out first: nothing to release yet');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('each account shows who it is signed in as, and a sign-in to an account already on the list is caught once', async () => {
   const { base, home } = tmpFixture();
   const jwt = (claims) => `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.y`;

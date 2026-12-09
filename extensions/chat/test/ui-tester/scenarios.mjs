@@ -2970,4 +2970,93 @@ export const scenarios = [
     assert.equal(await page.locator('.work-summary').first().isVisible(), false, 'L1 hides folded step bundles');
     await send({ type: 'detailLevel', level: 3 });
   } },
+  { id: 'post-turn-pill', height: 520, focus: '.composer', setup: async page => {
+    const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    const pill = page.locator('#postTurnPill');
+    assert.equal(await pill.isVisible(), false, 'pill hidden when post-turn check is off');
+    await send({
+      type: 'postTurnConfig',
+      projectId: 'clanker',
+      config: { mode: 'command', command: 'npm run check', autoFix: true, maxBounces: 2, skill: '', onlySubstantive: true, locked: false },
+      pillLabel: 'Check: npm run check',
+    });
+    await pill.waitFor({ state: 'visible' });
+    assert.equal(await pill.locator('.post-turn-pill-label').textContent(), 'Check: npm run check');
+    await send({
+      type: 'postTurnConfig',
+      projectId: 'clanker',
+      config: { mode: 'skill', command: '', autoFix: false, maxBounces: 1, skill: 'ship-check', onlySubstantive: true, locked: false },
+      pillLabel: 'After turn: ship-check',
+    });
+    assert.equal(await pill.locator('.post-turn-pill-label').textContent(), 'After turn: ship-check');
+    assert.equal(await pill.evaluate(el => el.classList.contains('is-skill')), true);
+    await send({
+      type: 'postTurnConfig',
+      projectId: 'clanker',
+      config: { mode: 'command', command: 'npm test', autoFix: true, maxBounces: 2, skill: '', onlySubstantive: true, locked: false },
+      pillLabel: 'Check: npm test',
+    });
+  } },
+  { id: 'post-turn-settings', height: 860, focus: MODAL, scope: MODAL, setup: async page => {
+    const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    await send({ type: 'openSettings', tab: 'chats' });
+    await send({
+      type: 'postTurnSettings',
+      projects: [{ id: 'clanker', name: 'Clanker Controller' }, { id: 'visor', name: 'Visor' }],
+      activeProjectId: 'clanker',
+      configs: {
+        clanker: { mode: 'off', command: '', autoFix: false, maxBounces: 1, skill: '', onlySubstantive: true, locked: false },
+        visor: { mode: 'skill', command: '', autoFix: false, maxBounces: 1, skill: 'ship-check', onlySubstantive: true, locked: false },
+      },
+      skills: [{ name: 'ship-check', description: 'Verify before release' }, { name: 'anti-ai-slop-writing', description: 'Human-sounding prose' }],
+    });
+    const modal = page.locator('#settingsModal');
+    const card = modal.locator('[data-role="postTurnCard"]');
+    await card.locator('[data-pt-mode="command"]').click();
+    const cmdInput = card.locator('[data-role="postTurnCommand"]');
+    await cmdInput.fill('npm run check');
+    await cmdInput.dispatchEvent('change');
+    await card.locator('[data-role="postTurnAutoFix"]').click();
+    assert.equal(await card.locator('[data-role="postTurnMaxBounces"]').isVisible(), true);
+    const lastSaved = await page.evaluate(() => window.sent.findLast(m => m.type === 'savePostTurnConfig'));
+    assert.equal(lastSaved.projectId, 'clanker');
+    assert.equal(lastSaved.config.mode, 'command');
+    assert.equal(lastSaved.config.command, 'npm run check');
+    assert.equal(lastSaved.config.autoFix, true);
+    await page.evaluate(() => { const b = document.querySelector('#settingsModal .fs-modal-body'); if (b) b.scrollTop = 0; });
+  } },
+  { id: 'settings-remote-gateway', height: 860, focus: '[data-role="remoteGatewayGroup"]', scope: MODAL, setup: async page => {
+    const { renderQrSvg } = require('../../lib/qr-svg');
+    const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    await send({ type: 'openSettings', tab: 'remote' });
+    const modal = page.locator('#settingsModal');
+    const card = modal.locator('[data-role="remoteGatewayCard"]');
+    assert.equal(await card.locator('[data-role="rgTag"]').textContent(), 'Off');
+    assert.equal(await card.locator('[data-role="rgQrPanel"]').isVisible(), false);
+    const pairUrl = 'http://100.88.12.34:48721/pair?code=AbCdEf1234567890XyZaBcDe';
+    const pageNow = await page.evaluate(() => Date.now());
+    await send({
+      type: 'remoteGateway',
+      targets: {
+        loopback: { scope: 'loopback', host: '127.0.0.1', interfaceName: 'lo', available: true },
+        tailscale: { scope: 'tailscale', host: '100.88.12.34', interfaceName: 'tailscale0', available: true },
+        lan: { scope: 'lan', host: '192.168.1.44', interfaceName: 'wlan0', available: true },
+      },
+      status: {
+        running: true,
+        scope: 'tailscale',
+        host: '100.88.12.34',
+        port: 48721,
+        url: 'http://100.88.12.34:48721',
+        pairUrl,
+        qrSvg: renderQrSvg(pairUrl, { ecc: 'M', size: 160 }),
+        activeSessions: 1,
+        expiresAt: pageNow + 5 * 60 * 1000,
+      },
+    });
+    await card.locator('[data-role="rgQrPanel"]').waitFor({ state: 'visible' });
+    assert.equal(await card.locator('[data-role="rgTag"]').textContent(), 'Tailscale');
+    assert.equal(await card.locator('[data-role="rgQrBox"] svg').count(), 1);
+    assert.equal(await card.locator('[data-role="rgToggle"]').textContent(), 'Stop gateway');
+  } },
 ];

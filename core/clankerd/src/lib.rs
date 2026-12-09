@@ -19,6 +19,7 @@ pub mod config;
 pub mod daemon;
 pub mod frames;
 pub mod hub;
+pub mod hub_core;
 pub mod signals;
 pub mod state;
 pub mod transport;
@@ -32,6 +33,10 @@ pub use config::{
 pub use daemon::{run, DaemonError, ShutdownReason};
 pub use frames::{METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_LIST_SESSIONS};
 pub use hub::{AttachSessionResult, DetachSessionResult, SessionHub, SessionSummary};
+pub use hub_core::{
+    ApprovalId, AttachOutcome, ClientDeliveryState, ClientId, HubApprovalDisposition, HubCore,
+    HubEventKind, Seq, SequencedEvent,
+};
 pub use state::{default_shared_state_path, SharedDaemonState};
 
 /// Environment variable the parent uses to hand over the bearer token.

@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { ChatStore } = require('../lib/chat-store');
 const { ProjectRegistry } = require('../lib/projects');
-const { SchedulerQueue, isDue, resetObserved } = require('../lib/scheduler-queue');
+const { SchedulerQueue, isDue, resetObserved, freedBySwitch } = require('../lib/scheduler-queue');
 require('./model-fixture').seedModels();
 // The naming default may run on fake turn completion. Only the title tests install a fake Groq transport.
 process.env.GROQ_API_KEY = '';
@@ -404,6 +404,29 @@ test('a usage reset that comes early frees the prompt waiting for the old reset 
   await watcher.tick();
   assert.ok(Date.parse(await waitingFor()) <= Date.now(), 'the saved reset time no longer holds it back');
   assert.equal(isDue((await queue.getQueue())[0], Date.now()), true);
+});
+
+test('switching the account frees prompts waiting for the old account\'s reset when the new account has usage left', async t => {
+  const f = fixture(t), run = f.chat();
+  const queue = f.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const notBefore = new Date(Date.now() + 12000000).toISOString();
+  const oldEnd = Date.parse(notBefore) / 1000;
+  const mine = await queue.enqueue({ model: 'codex', modelId: 'gpt-6.1-sol-high', chatId: run.chat.id, prompt: 'continue', dispatchTrigger: 'quota-reset', notBefore });
+  const other = await queue.enqueue({ model: 'claude', modelId: 'claude-opus-5-5-medium', prompt: 'other agent', dispatchTrigger: 'quota-reset', notBefore });
+  const watcher = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore, onQueueChange() {}, resumeInChat: () => false, isChatBusy: () => true });
+  t.after(() => watcher.engine.dispose());
+  const waitingFor = async id => (await queue.getQueue()).find(item => item.id === id).notBefore;
+  // The new account's window ends sooner than the saved time, so resetObserved alone never frees the prompt.
+  quotaHook = () => ({ codex: { remaining: 0, resetsAt: oldEnd - 3600 }, claude: { remaining: 80, resetsAt: oldEnd - 3600 } });
+  assert.equal(await watcher.releaseOnAccountSwitch('codex'), 0, 'the new account is out of usage too: keep waiting');
+  quotaHook = () => ({ codex: { remaining: 55, resetsAt: oldEnd - 3600 }, claude: { remaining: 80, resetsAt: oldEnd - 3600 } });
+  assert.equal(resetObserved((await queue.getQueue())[0], { remaining: 55, resetsAt: oldEnd - 3600 }), false);
+  assert.equal(await watcher.releaseOnAccountSwitch('codex'), 1);
+  assert.ok(Date.parse(await waitingFor(mine.id)) <= Date.now(), 'the switched agent\'s prompt is ready');
+  assert.equal(await waitingFor(other.id), notBefore, 'another agent\'s prompt keeps its wait');
+  assert.equal(freedBySwitch({ dispatchTrigger: 'quota-reset', status: 'pending' }, { remaining: 55, secondary: { remaining: 0 } }), false, 'a spent week still holds it');
+  assert.equal(freedBySwitch({ dispatchTrigger: 'quota-reset', status: 'pending', resetWindow: '7d' }, { remaining: 0, secondary: { remaining: 30 } }), true);
+  assert.equal(freedBySwitch({ dispatchTrigger: 'fixed-time', status: 'pending' }, { remaining: 100 }), false);
 });
 
 test('a reset is recognised from a fresh undated window and for the weekly window', () => {

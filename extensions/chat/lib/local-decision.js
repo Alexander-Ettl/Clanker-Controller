@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
+const { matchUiBlocksIntent } = require('./ui-intent.js');
 
 const LLAMA_RELEASES_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15';
 const DEFAULT_DECISION_MODEL = 'h2o-lightning-4b';
@@ -775,6 +776,35 @@ class LocalDecisionManager {
       throw new Error(`Local decision server returned ${response.status}: ${msg}`);
     }
     return data;
+  }
+
+  /**
+   * Suggests the `clanker-ui-blocks` skill when a prompt clearly benefits from an inline
+   * interactive UI block (heuristic fast-path + optional local System-One confirmation on
+   * borderline prompts when the local model is ready). Always fails open (`null`).
+   */
+  async suggestUiBlocks({
+    prompt = '',
+    skills = [],
+    autoMatch = {},
+    usedSkills = null,
+    modelId = this.defaultModel,
+    signal = null,
+    timeoutMs = 3500,
+  } = {}) {
+    const selectedModel = modelId || this.defaultModel;
+    const ready = this.isReady(selectedModel);
+    return matchUiBlocksIntent({
+      prompt,
+      skills,
+      autoMatch,
+      usedSkills,
+      localDecision: ready ? this : null,
+      allowLocalModel: ready,
+      modelId: selectedModel,
+      signal,
+      timeoutMs,
+    });
   }
 }
 

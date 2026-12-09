@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use clanker_core::chat_run::{ChatRun, Command, QueueError, QueueHead, QueuedTurn, TurnOutcome};
 use clanker_core::routine_reducer::{
-    create_run_state, reduce_routine, Effect, EventKind, Routine, RoutineEvent, RunOptions,
-    RunStatus, Timestamp, WorktreeRef,
+    create_run_state, reduce_routine, Effect, EventKind, LaneStatus, Routine, RoutineEvent,
+    RunOptions, RunStatus, Timestamp, WorktreeRef,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -420,11 +420,13 @@ proptest! {
                         managed: Some(true),
                     }),
                     error: None,
+                    attempt: None,
                 },
                 3 => EventKind::LaneTurnDone {
                     lane_id: "work".into(),
                     summary: Some("done".into()),
                     head_commit: Some("abc".into()),
+                    attempt: None,
                 },
                 4 => EventKind::LaneFilesVerified {
                     lane_id: "work".into(),
@@ -433,6 +435,7 @@ proptest! {
                     violations: vec![],
                     head_commit: Some("abc".into()),
                     error: None,
+                    attempt: None,
                 },
                 5 => EventKind::GateResult {
                     step_id: "verify".into(),
@@ -474,4 +477,227 @@ proptest! {
             run = tr.state;
         }
     }
+
+    #[test]
+    fn routine_reducer_ignores_stale_lane_attempt_events(
+        stale_offset in 1u32..5,
+        future_offset in 1u32..5,
+        event_kind in 0u8..6,
+    ) {
+        let mut run = create_run_state(
+            "prop-attempt",
+            gate_routine(),
+            "chat-attempt",
+            RunOptions {
+                gate_trust_approved: true,
+                now: Timestamp::Millis(1_000),
+                ..Default::default()
+            },
+        );
+        // Start dispatches attempt 1.
+        run = reduce_routine(
+            &run,
+            RoutineEvent {
+                kind: EventKind::Start,
+                now: Timestamp::Millis(2_000),
+            },
+        )
+        .state;
+        prop_assert_eq!(run.lanes["work"].attempts, 1);
+
+        // RetryStep restarts the lane -> attempt 2.
+        run = reduce_routine(
+            &run,
+            RoutineEvent {
+                kind: EventKind::RetryStep {
+                    step_id: Some("work".into()),
+                    lane_id: Some("work".into()),
+                },
+                now: Timestamp::Millis(3_000),
+            },
+        )
+        .state;
+        let current_attempt = run.lanes["work"].attempts;
+        prop_assert_eq!(current_attempt, 2);
+
+        let stale_attempt = current_attempt.saturating_sub(stale_offset);
+        let future_attempt = current_attempt.saturating_add(future_offset);
+
+        for bad_attempt in [0u32, stale_attempt, future_attempt] {
+            let before_lane = run.lanes["work"].clone();
+            let before_status = run.status;
+            let kind = match event_kind {
+                0 => EventKind::LaneWorktreeReady {
+                    lane_id: "work".into(),
+                    worktree: None,
+                    error: Some("stale worktree err".into()),
+                    attempt: Some(bad_attempt),
+                },
+                1 => EventKind::LaneTurnStarted {
+                    lane_id: "work".into(),
+                    chat_id: Some("stale-chat".into()),
+                    attempt: Some(bad_attempt),
+                },
+                2 => EventKind::LaneToolProgress {
+                    lane_id: "work".into(),
+                    tool: Some("stale-tool".into()),
+                    attempt: Some(bad_attempt),
+                },
+                3 => EventKind::LaneTurnDone {
+                    lane_id: "work".into(),
+                    summary: Some("stale summary".into()),
+                    head_commit: Some("stale-sha".into()),
+                    attempt: Some(bad_attempt),
+                },
+                4 => EventKind::LaneFilesVerified {
+                    lane_id: "work".into(),
+                    ok: false,
+                    changed_files: vec!["bad.rs".into()],
+                    violations: vec!["violation".into()],
+                    head_commit: Some("stale-sha".into()),
+                    error: Some("stale verify fail".into()),
+                    attempt: Some(bad_attempt),
+                },
+                _ => EventKind::LaneTurnFailed {
+                    lane_id: "work".into(),
+                    error: Some("stale fail".into()),
+                    no_retry: true,
+                    attempt: Some(bad_attempt),
+                },
+            };
+            let tr = reduce_routine(
+                &run,
+                RoutineEvent {
+                    kind,
+                    now: Timestamp::Millis(4_000),
+                },
+            );
+            prop_assert_eq!(&tr.state.lanes["work"], &before_lane);
+            prop_assert_eq!(tr.state.status, before_status);
+            prop_assert_eq!(tr.effects.len(), 2); // only Persist + NotifyUi
+        }
+
+        // Valid current attempt is still accepted.
+        let tr = reduce_routine(
+            &run,
+            RoutineEvent {
+                kind: EventKind::LaneTurnDone {
+                    lane_id: "work".into(),
+                    summary: Some("fresh summary".into()),
+                    head_commit: Some("fresh-sha".into()),
+                    attempt: Some(current_attempt),
+                },
+                now: Timestamp::Millis(5_000),
+            },
+        );
+        prop_assert_eq!(tr.state.lanes["work"].status, LaneStatus::Verifying);
+        prop_assert_eq!(tr.state.lanes["work"].summary.as_deref(), Some("fresh summary"));
+    }
+}
+
+#[test]
+fn routine_reducer_stale_attempt_guard_blocks_events_after_quota_hold_and_retry() {
+    let mut run = create_run_state(
+        "attempt-unit",
+        gate_routine(),
+        "chat-1",
+        RunOptions {
+            gate_trust_approved: true,
+            now: Timestamp::Millis(1_000),
+            ..Default::default()
+        },
+    );
+    // Before start (attempts == 0, status == Pending), attempt=Some(1) is ignored.
+    let pre = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::LaneToolProgress {
+                lane_id: "work".into(),
+                tool: Some("Read".into()),
+                attempt: Some(1),
+            },
+            now: Timestamp::Millis(1_100),
+        },
+    );
+    assert_eq!(pre.state.lanes["work"].current_tool, None);
+
+    // Start -> attempt 1
+    run = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::Start,
+            now: Timestamp::Millis(1_200),
+        },
+    )
+    .state;
+    assert_eq!(run.lanes["work"].attempts, 1);
+
+    // QuotaHold resets lane to Pending -> attempt 1 event arriving during WaitingQuota is stale.
+    run = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::QuotaHold {
+                agent: Some("claude".into()),
+                resets_at: None,
+                reason: Some("cap".into()),
+            },
+            now: Timestamp::Millis(1_300),
+        },
+    )
+    .state;
+    assert_eq!(run.lanes["work"].status, LaneStatus::Pending);
+    let during_hold = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::LaneTurnDone {
+                lane_id: "work".into(),
+                summary: Some("late".into()),
+                head_commit: None,
+                attempt: Some(1),
+            },
+            now: Timestamp::Millis(1_400),
+        },
+    );
+    assert_eq!(during_hold.state.lanes["work"].status, LaneStatus::Pending);
+    assert_eq!(during_hold.state.lanes["work"].summary, None);
+
+    // QuotaResumed dispatches attempt 2 -> attempt 1 is still stale, attempt 2 succeeds.
+    run = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::QuotaResumed,
+            now: Timestamp::Millis(1_500),
+        },
+    )
+    .state;
+    assert_eq!(run.lanes["work"].attempts, 2);
+    let stale = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::LaneTurnFailed {
+                lane_id: "work".into(),
+                error: Some("old crash".into()),
+                no_retry: true,
+                attempt: Some(1),
+            },
+            now: Timestamp::Millis(1_600),
+        },
+    );
+    assert_eq!(stale.state.lanes["work"].status, LaneStatus::Running);
+    assert_eq!(stale.state.status, RunStatus::Running);
+
+    let fresh = reduce_routine(
+        &run,
+        RoutineEvent {
+            kind: EventKind::LaneTurnDone {
+                lane_id: "work".into(),
+                summary: Some("ok".into()),
+                head_commit: Some("sha2".into()),
+                attempt: Some(2),
+            },
+            now: Timestamp::Millis(1_700),
+        },
+    );
+    assert_eq!(fresh.state.lanes["work"].status, LaneStatus::Verifying);
+    assert_eq!(fresh.state.lanes["work"].summary.as_deref(), Some("ok"));
 }

@@ -286,6 +286,11 @@ function scheduleCurrentStep(state, effects, now) {
   }
 }
 
+function isStaleAttempt(lane, attempt) {
+  if (attempt === undefined || attempt === null) return false;
+  return attempt === 0 || attempt !== lane.attempts || lane.status === 'pending';
+}
+
 /**
  * Pure transition: `(prevState, event) => { state, effects }`.
  */
@@ -353,7 +358,7 @@ function reduceRoutine(prevState, event) {
 
     case 'LANE_WORKTREE_READY': {
       const lane = state.lanes[event.laneId];
-      if (!lane || isTerminal) break;
+      if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       if (event.error) {
         lane.status = 'failed';
         lane.error = String(event.error);
@@ -374,7 +379,7 @@ function reduceRoutine(prevState, event) {
         }
         break;
       }
-      lane.worktree = event.worktree;
+      lane.worktree = event.worktree || null;
       if (state.status === 'running') {
         lane.status = 'running';
         lane.startedAt = lane.startedAt || ts;
@@ -387,7 +392,7 @@ function reduceRoutine(prevState, event) {
 
     case 'LANE_TURN_STARTED': {
       const lane = state.lanes[event.laneId];
-      if (!lane) break;
+      if (!lane || isStaleAttempt(lane, event.attempt)) break;
       lane.chatId = event.chatId || lane.chatId;
       lane.startedAt = lane.startedAt || ts;
       break;
@@ -395,14 +400,14 @@ function reduceRoutine(prevState, event) {
 
     case 'LANE_TOOL_PROGRESS': {
       const lane = state.lanes[event.laneId];
-      if (!lane) break;
+      if (!lane || isStaleAttempt(lane, event.attempt)) break;
       lane.currentTool = event.tool || null;
       break;
     }
 
     case 'LANE_TURN_DONE': {
       const lane = state.lanes[event.laneId];
-      if (!lane || isTerminal) break;
+      if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       lane.currentTool = null;
       lane.summary = event.summary || lane.summary;
       lane.headCommit = event.headCommit || lane.headCommit;
@@ -413,7 +418,7 @@ function reduceRoutine(prevState, event) {
 
     case 'LANE_FILES_VERIFIED': {
       const lane = state.lanes[event.laneId];
-      if (!lane || isTerminal) break;
+      if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       lane.changedFiles = Array.isArray(event.changedFiles) ? event.changedFiles : [];
       lane.violations = Array.isArray(event.violations) ? event.violations : [];
       lane.headCommit = event.headCommit || lane.headCommit;
@@ -448,7 +453,7 @@ function reduceRoutine(prevState, event) {
 
     case 'LANE_TURN_FAILED': {
       const lane = state.lanes[event.laneId];
-      if (!lane || isTerminal) break;
+      if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       lane.currentTool = null;
       lane.error = String(event.error || 'Turn failed.');
       const step = state.routine.steps.find((s) => s.id === lane.stepId);
@@ -479,9 +484,11 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'MERGE_RESULT': {
+      if (state.status !== 'running') break;
+      const step = state.routine.steps[state.currentStepIndex];
+      if (!step || step.kind !== 'merge' || step.id !== event.stepId) break;
       const ss = state.stepStates[event.stepId];
-      const step = state.routine.steps.find((s) => s.id === event.stepId);
-      if (!ss || !step || isTerminal) break;
+      if (!ss || ss.status !== 'running') break;
       if (Array.isArray(event.mergedLanes)) {
         ss.mergedLanes = [...new Set([...(ss.mergedLanes || []), ...event.mergedLanes])];
         for (const id of event.mergedLanes) {
@@ -544,9 +551,11 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'GATE_RESULT': {
+      if (state.status !== 'running') break;
+      const step = state.routine.steps[state.currentStepIndex];
+      if (!step || step.kind !== 'gate' || step.id !== event.stepId) break;
       const ss = state.stepStates[event.stepId];
-      const step = state.routine.steps.find((s) => s.id === event.stepId);
-      if (!ss || !step || isTerminal) break;
+      if (!ss || ss.status !== 'running') break;
       ss.gateResults = Array.isArray(event.results) ? event.results : [];
       if (event.ok) {
         ss.status = 'done';
@@ -581,7 +590,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'QUOTA_HOLD': {
-      if (isTerminal) break;
+      if (isTerminal || state.status === 'pending' || state.status === 'awaiting_gate_trust') break;
       state.status = 'waiting_quota';
       state.quotaHold = {
         agent: String(event.agent || 'unknown'),
@@ -640,7 +649,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'RETRY_STEP': {
-      if (isTerminal) break;
+      if (isTerminal || state.status === 'pending' || state.status === 'awaiting_gate_trust') break;
       const stepId = event.stepId || state.routine.steps[state.currentStepIndex]?.id;
       const idx = state.routine.steps.findIndex((s) => s.id === stepId);
       if (idx < 0) break;
@@ -664,7 +673,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'SKIP_STEP': {
-      if (isTerminal) break;
+      if (isTerminal || state.status === 'pending' || state.status === 'awaiting_gate_trust') break;
       const step = state.routine.steps[state.currentStepIndex];
       if (!step) break;
       const ss = state.stepStates[step.id];

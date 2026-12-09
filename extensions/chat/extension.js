@@ -416,7 +416,7 @@ const chatShare = require('./lib/chat-share');
 const { discoverSkills, resolveAttachedSkillNotes, skillWatchDirs } = require('./lib/skills-catalog.js');
 const { readSkillEntry } = require('./lib/skill-files.js');
 const { PRESET_LIST, presetIcons, normalizeSkillPrefs, isSkillAutoEnabled, isSkillAutoExcludedByDefault, skillIcon, generateSkillIcon } = require('./lib/skill-prefs.js');
-const { shouldMatchSkills, eligibleSkills, buildSkillQuestion, alreadyUsedSkillsInSession, resolvePiggybackedSkill, matchSkillStandalone } = require('./lib/skill-matcher.js');
+const { shouldMatchSkills, eligibleSkills, buildSkillQuestion, alreadyUsedSkillsInSession, resolvePiggybackedSkill, matchSkillStandalone, matchUiBlocksIntent } = require('./lib/skill-matcher.js');
 const { normalizeComposerLayout, togglePin, pinnedSkills, reconcileSkillPins } = require('./lib/composer-layout.js');
 const { connectCompare } = require('./lib/atlas-compare');
 const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
@@ -432,7 +432,7 @@ const { createPreviewTracker, detectLivePreview, isLoopbackHttpUrl, probeLoopbac
 const { createStageManager } = require('./lib/stage-manager.js');
 const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('./lib/cad-live-preview.js');
 const { showAuthPrompt } = require('./lib/auth-prompt.js');
-const { SchedulerQueue, ACTIVE_STATUSES, isDue, resetObserved, firstPrompt } = require('./lib/scheduler-queue.js');
+const { SchedulerQueue, ACTIVE_STATUSES, isDue, resetObserved, freedBySwitch, firstPrompt } = require('./lib/scheduler-queue.js');
 const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./lib/attachments');
 const { keepAwake } = require('./lib/keep-awake');
 const { IdePresence, runnerActive } = require('./lib/runner-lock.js');
@@ -482,6 +482,7 @@ const gitTree = require('./lib/git-tree.js');
 const { verifyInstruction, ARCHITECT_PREFIX, buildInstruction } = require('./lib/turn-extras.js');
 const { buildReviewPrompt } = require('./lib/local-review.js');
 const lifecycleHooks = require('./lib/lifecycle-hooks.js');
+const postTurnChecks = require('./lib/post-turn-checks.js');
 const customAgents = require('./lib/custom-agents.js');
 const projectMemory = require('./lib/project-memory.js');
 const repoTrust = require('./lib/repo-trust.js');
@@ -490,6 +491,7 @@ const routineReducer = require('./lib/routine-reducer.js');
 const { RoutineRunner } = require('./lib/routine-runner.js');
 const { CtlSocketServer } = require('./lib/ctl-socket.js');
 const clankerCtl = require('./lib/clanker-ctl.js');
+const { createRemoteGateway, detectBindTargets } = require('./lib/remote-gateway.js');
 
 const PLAN_MODE_PREFIX = 'PLAN MODE (read-only): Inspect the codebase and propose a concise, step-by-step implementation plan with target files and checks. Do NOT edit files or run mutating commands until the user approves the plan.';
 const repoTrustFile = (dir) => {
@@ -750,6 +752,23 @@ class SchedulerWatchdog {
     const now = new Date().toISOString(); // a time in the past reads as "ready" everywhere, not as the new window's countdown
     for (const task of released) await this.queue.update(task.id, (item) => { if (item.status === 'pending') item.notBefore = now; });
     this.onQueueChange();
+  }
+  /**
+   * The signed-in account of `agent` changed: prompts waiting for the old account's usage reset go by the new account's usage.
+   * Free when it has some left; otherwise they keep waiting.
+   */
+  async releaseOnAccountSwitch(agent) {
+    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now() && this.taskEnabled(task)
+      && (task.model === agent || (task.model === 'auto' && (!task.resetAgent || task.resetAgent === agent))));
+    if (!waiting.length) return 0;
+    const quotas = await readQuotas();
+    const released = waiting.filter((task) => freedBySwitch(task, quotaFor(quotas, task.model === 'auto' ? null : task.modelId, task.model === 'auto' ? agent : task.model)));
+    if (!released.length) return 0;
+    const now = new Date().toISOString();
+    for (const task of released) await this.queue.update(task.id, (item) => { if (item.status === 'pending') item.notBefore = now; });
+    this.onQueueChange();
+    void this.tick();
+    return released.length;
   }
   /** P17-H: Run Now on an interrupted card dispatches at once, quota or not. False while another task runs. */
   async runNow(taskId) {
@@ -1261,13 +1280,18 @@ async function planTurn(run, message, deps) {
     : vscode.workspace.getConfiguration('aiChatPanel').get('autoSkillMatch', false);
   let eligibleAutoSkills = [];
   let skillQuestion = null;
-  if (autoSkillOn && !slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && deps.routing) {
+  let discoveredSkillList = null;
+  let activeSkillPrefs = null;
+  if (!slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer) {
     const check = shouldMatchSkills(text, { restartRecovery: Boolean(message.restartRecovery), slashCommand: Boolean(slashAgent || codexCommand) });
     if (!check.skip) {
       const skillCatalog = discoverSkills({ workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) });
-      const skillPrefs = deps.getSkillPrefs ? deps.getSkillPrefs() : normalizeSkillPrefs();
-      eligibleAutoSkills = eligibleSkills(skillCatalog.skills, skillPrefs);
-      skillQuestion = buildSkillQuestion(eligibleAutoSkills);
+      discoveredSkillList = skillCatalog.skills;
+      activeSkillPrefs = deps.getSkillPrefs ? deps.getSkillPrefs() : normalizeSkillPrefs();
+      if (autoSkillOn && deps.routing) {
+        eligibleAutoSkills = eligibleSkills(discoveredSkillList, activeSkillPrefs);
+        skillQuestion = buildSkillQuestion(eligibleAutoSkills);
+      }
     }
   }
   let routingDecision = null;
@@ -1308,8 +1332,10 @@ async function planTurn(run, message, deps) {
   // Auto Skill Matcher: reuse the piggybacked System-One decision from Auto-Routing when available,
   // or run a fast standalone decision on manual-model turns. Attaches at most 1 skill.
   let autoSkill = null;
+  const alreadyUsed = (eligibleAutoSkills.length || discoveredSkillList?.length)
+    ? alreadyUsedSkillsInSession(run.chat.messages, dispatch.agent, routingDecision?.action === 'new' ? 'new' : 'continue')
+    : null;
   if (eligibleAutoSkills.length) {
-    const alreadyUsed = alreadyUsedSkillsInSession(run.chat.messages, dispatch.agent, routingDecision?.action === 'new' ? 'new' : 'continue');
     if (routingDecision?.skill_answer) {
       autoSkill = resolvePiggybackedSkill(routingDecision.skill_answer, eligibleAutoSkills, { alreadyUsed });
     } else if (deps.routing) {
@@ -1323,14 +1349,36 @@ async function planTurn(run, message, deps) {
         projectAliases: [deps.workspaceDir, deps.projects?.get(run.chat.projectId)?.name].filter(Boolean),
         stack: projectStack(deps.workspaceDir),
         eligible: eligibleAutoSkills,
+        autoMatch: activeSkillPrefs?.autoMatch || {},
         alreadyUsed,
         log: (msg) => log.info('skill-matcher', msg),
       });
     }
-    if (routingDecision && Object.hasOwn(routingDecision, 'skill_answer')) {
-      const { skill_answer: _drop, ...cleanDecision } = routingDecision;
-      routingDecision = { ...cleanDecision, ...(autoSkill ? { auto_skill: autoSkill.name } : {}) };
-    }
+  }
+  // GENUI-01: Local UI-intent suggestion via `matchUiBlocksIntent` + `local-decision.js` when no other skill matched.
+  if (!autoSkill && discoveredSkillList?.length) {
+    const router = deps.routing?.router;
+    const localDecisionMgr = router?.useLocalDecision?.() ? router.localDecision : null;
+    const localModelId = router?.getLocalDecisionModel?.();
+    autoSkill = localDecisionMgr?.suggestUiBlocks
+      ? await localDecisionMgr.suggestUiBlocks({
+          prompt: text,
+          skills: discoveredSkillList,
+          autoMatch: activeSkillPrefs?.autoMatch || {},
+          usedSkills: alreadyUsed,
+          modelId: localModelId,
+        })
+      : await matchUiBlocksIntent({
+          prompt: text,
+          skills: discoveredSkillList,
+          autoMatch: activeSkillPrefs?.autoMatch || {},
+          usedSkills: alreadyUsed,
+          allowLocalModel: false,
+        });
+  }
+  if (routingDecision && Object.hasOwn(routingDecision, 'skill_answer')) {
+    const { skill_answer: _drop, ...cleanDecision } = routingDecision;
+    routingDecision = { ...cleanDecision, ...(autoSkill ? { auto_skill: autoSkill.name } : {}) };
   }
   // Normalize Gemini aliases (e.g. /grillme -> /grill-me) for CLI execution
   let promptText = text;
@@ -1447,6 +1495,10 @@ class ChatRun {
     this.startVersion = 0;
     this.subagentLog = []; // this chat's subagent events, for the agents viewer (not saved to disk)
     this.subagentLogBytes = 0;
+    this.turnPostTurnMeta = null;
+    this.turnBounceDepth = 0;
+    this.turnModelId = null;
+    this.runningPostTurnCheck = false;
     this.previewTracker = createPreviewTracker();
     this.cadLiveTracker = createCadLiveTracker();
     const liveCostPricer = (turn) => {
@@ -1686,12 +1738,13 @@ class ChatRun {
     if (event.interrupted) return;
     if (!plan || /^(Claude|Gemini|Codex) error:/.test(plan)) { this.post({ type: 'notice', text: 'The architect turn ended without a plan, so nothing was built.' }); return; }
     this.post({ type: 'notice', text: `Plan ready. Handing it to ${modelOption(pipeline.editorModel)?.shortLabel || 'the editor model'}.` });
+    const postTurnActive = Boolean(this.deps.postTurnStore && this.deps.postTurnStore.resolveForProject(this.chat.projectId || 'default', { legacyVerifyCommand: pipeline.verifyCommand }).mode !== 'off');
     this.queue.unshift({
       text: 'Build the plan above.',
       modelId: pipeline.editorModel,
       pipelineBuild: true,
       promptPrefix: buildInstruction(plan, pipeline.task),
-      promptSuffix: pipeline.verify ? verifyInstruction(pipeline.verifyCommand) : undefined,
+      promptSuffix: pipeline.verify && !postTurnActive ? verifyInstruction(pipeline.verifyCommand) : undefined,
       attachments: [],
     });
   }
@@ -2544,7 +2597,7 @@ class ChatRun {
   }
 
   drain() {
-    if (this.disposed || this.turn || this.starting || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
+    if (this.disposed || this.turn || this.starting || this.runningPostTurnCheck || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
     if (this.deps.chatWindowManager?.routines?.activeRunForChat(this.chat.id)) return;
     const priority = this.queue[0]?.priority === true;
     if (this.queuePaused && !priority) return;
@@ -2735,9 +2788,10 @@ class ChatRun {
       const planPrefix = message.planMode ? PLAN_MODE_PREFIX : '';
       const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? ARCHITECT_PREFIX : '';
       const combinedPrefix = [profilePrefix, planPrefix, basePrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
+      const postTurnActive = Boolean(this.deps.postTurnStore && this.deps.postTurnStore.resolveForProject(this.chat.projectId || 'default', { legacyVerifyCommand: verifyCommand }).mode !== 'off');
       const extras = message.pipelineBuild ? { promptPrefix: combinedPrefix, promptSuffix: message.promptSuffix }
         : message.pipeline ? { promptPrefix: combinedPrefix, promptSuffix: undefined }
-          : { promptPrefix: combinedPrefix, promptSuffix: message.verify ? verifyInstruction(verifyCommand) : undefined };
+          : { promptPrefix: combinedPrefix, promptSuffix: message.verify && !postTurnActive ? verifyInstruction(verifyCommand) : undefined };
       const modelId = message.pipeline ? pipelineModel('architectModel', 'claude') : pinned ? pipelineModel('editorModel', 'codex') : selected;
       const plan = await planTurn(this, { ...message, text, ...extras, modelId }, this.deps);
       if (version !== this.startVersion) return false;
@@ -2749,6 +2803,9 @@ class ChatRun {
       this.turnPlanMode = Boolean(message.planMode && !message.pipeline && !message.pipelineBuild);
       this.turnCombinedSources = Array.isArray(message.combined?.sources) && message.combined.sources.length ? message.combined.sources : null;
       this.turnRepoTrusted = repoTrusted;
+      this.turnPostTurnMeta = message.postTurnMeta && typeof message.postTurnMeta === 'object' ? message.postTurnMeta : null;
+      this.turnBounceDepth = Number(this.turnPostTurnMeta?.bounceIndex) || 0;
+      this.turnModelId = selected;
       // A provider picked while its idle update is finishing starts on the new binary.
       await this.gate('update', `Updating ${providers.get(plan.agent)?.name || plan.agent}…`, this.deps.waitForCliUpdate?.(plan.agent));
       // Keep system RAM under the configured ceiling: queued prompts wait early; interactive sends only pause when RAM is already at the cap.
@@ -3461,6 +3518,12 @@ class ChatRun {
       const finishedShareIntent = this.pendingShareIntent;
       this.pendingShareIntent = null;
       const finishedReplyText = this.activeAssistantMessage?.text || '';
+      const finishedToolsCount = Array.isArray(this.activeAssistantMessage?.tools) ? this.activeAssistantMessage.tools.length : 0;
+      const finishedPostTurnMeta = this.turnPostTurnMeta;
+      const finishedBounceDepth = this.turnBounceDepth;
+      const finishedModelId = this.turnModelId || this.chat.modelId || 'auto';
+      this.turnPostTurnMeta = null;
+      this.turnBounceDepth = 0;
       const finishedUserIndex = (() => {
         const turns = [...chatShare.completedTurns(this.chat.messages).keys()];
         return turns.length ? turns[turns.length - 1] : -1;
@@ -3493,6 +3556,16 @@ class ChatRun {
             this.post({ type: 'notice', text: `Hook "${out.hook}" ${out.ok ? 'passed' : 'failed'}${out.output ? `: ${out.output.split('\n')[0]}` : '.'}` });
           }
         }
+      }
+      if (!event.interrupted && !autoCompact && !spilledToApi && !this.pipeline && !event.error && this.deps.postTurnStore) {
+        this.runPostTurnCheck({
+          undoCount,
+          toolsCount: finishedToolsCount,
+          replyText: finishedReplyText,
+          postTurnMeta: finishedPostTurnMeta,
+          bounceDepth: finishedBounceDepth,
+          modelId: finishedModelId,
+        });
       }
     }
     // Session IDs and tool boundaries are saved within moments, text and context during the turn even when no window shows it.
@@ -3528,6 +3601,99 @@ class ChatRun {
       this.deps.notifyHistory();
       // Drops out of Active Chats once the five minutes are up.
       setTimeout(() => this.deps.notifyHistory(), ACTIVE_WINDOW_MS + 1000).unref?.();
+    }
+  }
+
+  /** Evaluates and runs per-project POSTTURN-01 checks (Command with bounded auto-fix, or Skill with zero self-recursion). */
+  runPostTurnCheck({ undoCount, toolsCount, replyText, postTurnMeta, bounceDepth, modelId }) {
+    const store = this.deps.postTurnStore;
+    if (!store) return;
+    const projectId = this.chat.projectId || 'default';
+    const legacyVerifyCommand = vscode.workspace.getConfiguration('aiChatPanel').get('verifyCommand', '');
+    const config = store.resolveForProject(projectId, { legacyVerifyCommand });
+    const turnSummary = {
+      editedFiles: undoCount,
+      toolCalls: toolsCount,
+      replyText,
+      interrupted: false,
+      failed: false,
+      postTurnMeta,
+      bounceDepth,
+    };
+    const plan = postTurnChecks.planPostTurnAction({ config, turnSummary, bounceDepth });
+    if (plan.action === 'none') return;
+
+    if (plan.action === 'enqueue-skill') {
+      this.post({ type: 'notice', text: `Running post-turn skill "${plan.skill}"…` });
+      const turn = {
+        id: crypto.randomUUID(),
+        text: plan.prompt,
+        promptTitle: `After turn: ${plan.skill}`,
+        modelId,
+        attachments: [],
+        queued: true,
+        priority: true,
+        postTurnMeta: plan.meta,
+      };
+      this.queue.unshift(turn);
+      this.queueOrder.unshift(`turn:${turn.id}`);
+      this.queueChanged();
+      return;
+    }
+
+    if (plan.action === 'run-command') {
+      const context = this.chat.projectId
+        ? this.deps.projects?.context(this.chat.projectId, { worktree: this.chat.worktree, allowMissing: true })
+        : null;
+      const cwd = context?.workspaceDir || this.deps.workspaceDir || process.cwd();
+      const checkVersion = this.startVersion;
+      this.runningPostTurnCheck = true;
+      this.post({ type: 'postTurnCheckState', chatId: this.chat.id, status: 'running', mode: 'command', command: plan.command });
+      void postTurnChecks.runPostTurnCommand(plan.command, { cwd }).then((cmdResult) => {
+        this.runningPostTurnCheck = false;
+        if (this.disposed || this.startVersion !== checkVersion) return;
+        this.post({
+          type: 'postTurnCheckState',
+          chatId: this.chat.id,
+          status: cmdResult.ok ? 'passed' : 'failed',
+          mode: 'command',
+          command: plan.command,
+          exitCode: cmdResult.exitCode,
+          timedOut: cmdResult.timedOut,
+          durationMs: cmdResult.durationMs,
+        });
+        const firstLine = String(cmdResult.output || '').split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 140) || '';
+        if (cmdResult.ok) {
+          this.post({ type: 'notice', text: `Post-turn check "${plan.command}" passed (${(cmdResult.durationMs / 1000).toFixed(1)}s).` });
+        } else {
+          const reason = cmdResult.timedOut ? 'timed out' : `exit ${cmdResult.exitCode ?? '?'}`;
+          this.post({ type: 'notice', text: `Post-turn check "${plan.command}" failed (${reason})${firstLine ? `: ${firstLine}` : '.'}` });
+        }
+        const followUp = postTurnChecks.planPostTurnAction({ config, turnSummary, bounceDepth, commandResult: cmdResult });
+        if (followUp.action === 'enqueue-fix' && !this.turn && !this.starting) {
+          const turn = {
+            id: crypto.randomUUID(),
+            text: followUp.prompt,
+            promptTitle: `Post-turn fix (${followUp.meta.bounceIndex}/${config.maxBounces})`,
+            modelId,
+            attachments: [],
+            queued: true,
+            priority: true,
+            postTurnMeta: followUp.meta,
+          };
+          this.queue.unshift(turn);
+          this.queueOrder.unshift(`turn:${turn.id}`);
+          this.queueChanged();
+        }
+        void this.drain();
+      }).catch((error) => {
+        this.runningPostTurnCheck = false;
+        log.warn('post-turn', 'Post-turn command failed to run:', error?.message || error);
+        if (!this.disposed) {
+          this.post({ type: 'postTurnCheckState', chatId: this.chat.id, status: 'failed', mode: 'command', command: plan.command });
+          void this.drain();
+        }
+      });
     }
   }
 }
@@ -4663,6 +4829,20 @@ class ChatWindowHost {
         void vscode.workspace.getConfiguration('aiChatPanel').update('verifyCommand', command, vscode.ConfigurationTarget.Global).then(() => this.panel.webview.postMessage({ type: 'verifyInfo', command }));
         break;
       }
+      case 'requestPostTurnConfig': this.postPostTurnConfig(); break;
+      case 'setPostTurnConfig': {
+        const store = this.deps.postTurnStore;
+        if (!store) break;
+        const projectId = String(message.projectId || this.chat.projectId || 'default').trim() || 'default';
+        const current = store.get(projectId);
+        const next = postTurnChecks.normalizePostTurnConfig({ ...current, ...(message.config || {}) });
+        store.set(projectId, next);
+        for (const host of this.deps.chatWindowManager?.hosts || [this]) {
+          host.postPostTurnConfig();
+          host.settingsPane?.postPostTurnSettings(projectId);
+        }
+        break;
+      }
       case 'requestSchedulerQueue': await this.pushSchedulerQueue(); break;
       case 'cancelScheduledTask': if (message.taskId) { await this.deps.schedulerQueue.dequeue(message.taskId); this.deps.notifySchedulerQueue?.(); } break;
       case 'restoreScheduledTask': if (message.taskId) {
@@ -5108,7 +5288,21 @@ class ChatWindowHost {
     const projects = this.deps.projects.list().map(describeProject);
     const folders = this.deps.chatWindowManager?.listProjectFolders?.() || [];
     this.panel.webview.postMessage({ type: 'project', project, projects, projectFolders: folders, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project });
+    this.postPostTurnConfig();
     this.pushWorktreeState();
+  }
+  postPostTurnConfig() {
+    const store = this.deps.postTurnStore;
+    if (!store) return;
+    const projectId = this.chat.projectId || 'default';
+    const legacyVerifyCommand = vscode.workspace.getConfiguration('aiChatPanel').get('verifyCommand', '');
+    const config = store.resolveForProject(projectId, { legacyVerifyCommand });
+    this.panel.webview.postMessage({
+      type: 'postTurnConfig',
+      projectId,
+      config,
+      pillLabel: postTurnChecks.postTurnPillLabel(config),
+    });
   }
   focusProjectTerminal() {
     try {
@@ -8187,6 +8381,10 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.1a4.2 4.2 0 0 0-2.55 7.55c.45.35.75.85.8 1.45h3.5c.05-.6.35-1.1.8-1.45A4.2 4.2 0 0 0 8 2.1Z"/><path d="M6.4 13.1h3.2M7.1 14.5h1.8"/></svg>
           <span class="plan-chip-label">Plan</span>
         </button>
+        <button class="post-turn-pill" id="postTurnPill" type="button" hidden title="Per-project post-turn check — click to configure">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.4 11.6 12.8 4.6"/></svg>
+          <span class="post-turn-pill-label"></span>
+        </button>
         <span class="mic-wrap" id="micWrap">
           <button class="composer-icon-btn polish-btn" id="polishBtn" type="button" title="Polish prompt: restructure what you typed (Ctrl+Z undoes it)" aria-label="Polish prompt">
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -10246,9 +10444,57 @@ class LauncherViewProvider {
       host.panel.webview.postMessage({ type: 'dictionaryChanged' });
     }
   }
+  postRemoteGateway(extra = {}) {
+    const gw = this.deps.remoteGateway;
+    if (!gw) return;
+    this.view?.webview.postMessage({
+      type: 'remoteGateway',
+      status: gw.status(),
+      targets: detectBindTargets(),
+      ...extra,
+    });
+  }
+  broadcastRemoteGateway(extra = {}) {
+    this.postRemoteGateway(extra);
+    for (const host of this.deps.chatWindowManager?.hosts || []) {
+      if (host.settingsPane && host.settingsPane !== this) host.settingsPane.postRemoteGateway(extra);
+    }
+  }
   postProjectIcons() {
     const registry = this.deps.chatWindowManager.deps.projects;
     if (registry) this.view?.webview.postMessage({ type: 'projectIcons', projects: registry.list().map(describeProject) });
+  }
+  postPostTurnSettings(selectedProjectId = null) {
+    const store = this.deps.chatWindowManager.deps.postTurnStore;
+    if (!store) return;
+    const registry = this.deps.chatWindowManager.deps.projects;
+    const projectList = (registry?.list() || []).map((p) => ({ id: p.id, name: p.name, root: p.root }));
+    const activeProjectId = selectedProjectId
+      || this.chatHost?.chat?.projectId
+      || projectList[0]?.id
+      || 'default';
+    const legacyVerifyCommand = vscode.workspace.getConfiguration('aiChatPanel').get('verifyCommand', '');
+    const configs = {};
+    const ids = new Set(projectList.map((p) => p.id));
+    ids.add(activeProjectId);
+    for (const id of ids) {
+      configs[id] = store.resolveForProject(id, { legacyVerifyCommand });
+    }
+    const workspaceDir = this.chatHost?.deps?.workspaceDir || this.deps.chatWindowManager.deps.workspaceDir || '';
+    const installedSkills = (() => {
+      try {
+        return discoverSkills(this.skillCatalogOptions()).map((s) => ({ name: s.name, description: s.description || '' }));
+      } catch {
+        return [];
+      }
+    })();
+    this.view?.webview.postMessage({
+      type: 'postTurnSettings',
+      projects: projectList.length ? projectList : [{ id: 'default', name: 'Current workspace', root: workspaceDir }],
+      activeProjectId,
+      configs,
+      skills: installedSkills,
+    });
   }
   /** Applies `pick(project)` as the project's icon ('' clears it; null leaves it alone), then tells every window. */
   setProjectIcon(id, pick) {
@@ -10476,6 +10722,51 @@ class LauncherViewProvider {
       case 'openModelSettings': void vscode.commands.executeCommand('workbench.action.openSettings', 'aiChatPanel.models'); break;
       case 'resetCliCache': refreshBinaries(); void this.pushFleet(); break;
       case 'configureTelegram': void this.deps.configureTelegram?.().then(() => this.pushFleet()); break;
+      case 'requestRemoteGateway': this.postRemoteGateway(); break;
+      case 'startRemoteGateway': {
+        const gw = this.deps.remoteGateway;
+        if (!gw) break;
+        const scope = ['loopback', 'tailscale', 'lan'].includes(message.scope) ? message.scope : 'loopback';
+        void gw.start({ scope, port: 0 }).then(() => {
+          this.broadcastRemoteGateway({ notice: `Listening on ${gw.status().url}` });
+        }).catch((error) => {
+          this.postRemoteGateway({ error: error?.message || 'Could not start remote gateway.' });
+        });
+        break;
+      }
+      case 'stopRemoteGateway': {
+        const gw = this.deps.remoteGateway;
+        if (!gw) break;
+        void gw.stop().then(() => {
+          this.broadcastRemoteGateway({ notice: 'Mobile Continuity gateway stopped.' });
+        }).catch((error) => {
+          this.postRemoteGateway({ error: error?.message || 'Could not stop remote gateway.' });
+        });
+        break;
+      }
+      case 'rotateRemoteGatewayQr': {
+        const gw = this.deps.remoteGateway;
+        if (!gw || !gw.status().running) break;
+        gw.rotatePairingCode();
+        this.broadcastRemoteGateway({ notice: 'Generated a fresh single-use QR code (5-minute expiry).' });
+        break;
+      }
+      case 'revokeRemoteGatewaySessions': {
+        const gw = this.deps.remoteGateway;
+        if (!gw) break;
+        const result = gw.revokeAllSessions();
+        this.broadcastRemoteGateway({ notice: `Revoked ${result.revokedCount} paired ${result.revokedCount === 1 ? 'session' : 'sessions'} and rotated pairing code.` });
+        break;
+      }
+      case 'copyRemoteGatewayUrl': {
+        const url = typeof message.url === 'string' ? message.url.trim() : '';
+        if (url && /^http:\/\//.test(url)) {
+          void vscode.env.clipboard.writeText(url).then(() => {
+            this.postRemoteGateway({ notice: 'Copied pairing link to clipboard.' });
+          });
+        }
+        break;
+      }
       case 'testTelegram': {
         const bridge = this.deps.getTelegramBridge?.();
         if (!bridge || !bridge.isConfigured()) {
@@ -10736,6 +11027,35 @@ class LauncherViewProvider {
       }
       // Settings > General > Project icons. The registry file is the storage; the watcher in activate() also covers an AI editing it.
       case 'requestProjectIcons': this.postProjectIcons(); break;
+      case 'requestPostTurnSettings': this.postPostTurnSettings(message.projectId || null); break;
+      case 'savePostTurnConfig': {
+        const store = this.deps.chatWindowManager.deps.postTurnStore;
+        if (!store) break;
+        const projectId = String(message.projectId || 'default').trim() || 'default';
+        const legacyVerifyCommand = vscode.workspace.getConfiguration('aiChatPanel').get('verifyCommand', '');
+        const resolved = store.resolveForProject(projectId, { legacyVerifyCommand });
+        if (resolved.locked) {
+          this.postPostTurnSettings(projectId);
+          break;
+        }
+        store.set(projectId, message.config || {});
+        for (const host of this.deps.chatWindowManager.hosts) {
+          host.postPostTurnConfig();
+          host.settingsPane?.postPostTurnSettings(projectId);
+        }
+        break;
+      }
+      case 'resetPostTurnConfig': {
+        const store = this.deps.chatWindowManager.deps.postTurnStore;
+        if (!store) break;
+        const projectId = String(message.projectId || 'default').trim() || 'default';
+        store.remove(projectId);
+        for (const host of this.deps.chatWindowManager.hosts) {
+          host.postPostTurnConfig();
+          host.settingsPane?.postPostTurnSettings(projectId);
+        }
+        break;
+      }
       case 'pickProjectIcon': void this.pickProjectIcon(message.id); break;
       case 'detectProjectIcon': this.setProjectIcon(message.id, project => findIcon(project.root) || (vscode.window.showInformationMessage(`No favicon or logo found in ${project.name}. Choose one, or ask an AI.`), null)); break;
       case 'clearProjectIcon': this.setProjectIcon(message.id, () => ''); break;
@@ -11681,6 +12001,7 @@ function activate(context) {
   setAccountManager('copilot', copilotAccounts);
   setAccountManager('grok', grokAccounts);
   const providerAccounts = { gemini: geminiAccounts, codex: codexAccounts, copilot: copilotAccounts, grok: grokAccounts };
+  for (const [agent, manager] of Object.entries(providerAccounts)) manager.onSwitched = () => watchdog?.releaseOnAccountSwitch(agent);
   // A sign-in made here that lands on an account already on the list is undone: a new account is removed again (its sign-in with
   // it) and the one used before comes back; Sign in on an existing account signs it out. The card and a warning say which one.
   const turnAwayDuplicates = async (onlyAgent = null, onlyAccountId = null) => {
@@ -11985,9 +12306,10 @@ function activate(context) {
     notifyWarning: (message) => void vscode.window.showWarningMessage(`Clanker Controller: ${message}`),
   });
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
+  const postTurnStore = postTurnChecks.createPostTurnStore(path.join(SESSION_DIR, 'post-turn-checks.json'));
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -12314,7 +12636,108 @@ function activate(context) {
   // Frontend work can subscribe to manager.change and call its API without another scheduler.
   chatWindowManager.deps.investigations = investigations;
 
+  const remoteGateway = createRemoteGateway({
+    listProjects: () => (projects?.list() || []).map((p) => ({ id: p.id, name: p.name, root: p.root, private: Boolean(p.private || p.isPrivate) })),
+    listChats: () => {
+      const summaries = chatStore.list().slice(0, 40);
+      return summaries.map((entry) => {
+        const liveRun = chatWindowManager?.runs.get(entry.id);
+        const proj = entry.projectId ? projects?.get(entry.projectId) : null;
+        const pendingApprovals = liveRun ? [...liveRun.pending.values()].filter((ev) => ev.type === 'approval_required').map((ev) => ({
+          actionId: ev.actionId,
+          chatId: entry.id,
+          tool: ev.tool || ev.name || 'tool',
+          command: ev.command || '',
+          summary: ev.summary || ev.command || ev.tool || 'Approval required',
+        })) : [];
+        return {
+          id: entry.id,
+          title: entry.title || 'Untitled chat',
+          model: entry.models?.[0] || null,
+          status: liveRun?.state || 'idle',
+          running: liveRun?.state === 'running',
+          waiting: liveRun?.state === 'waiting',
+          projectId: entry.projectId || null,
+          projectRoot: proj?.root || null,
+          projectName: proj?.name || null,
+          private: Boolean(proj?.private || proj?.isPrivate),
+          updatedAt: entry.updatedAt || null,
+          pendingApprovals,
+        };
+      });
+    },
+    getChat: (id) => {
+      const liveRun = chatWindowManager?.runs.get(id);
+      const chat = liveRun?.chat || chatStore.load(id);
+      if (!chat) return null;
+      const proj = chat.projectId ? projects?.get(chat.projectId) : null;
+      const pendingApprovals = liveRun ? [...liveRun.pending.values()].filter((ev) => ev.type === 'approval_required').map((ev) => ({
+        actionId: ev.actionId,
+        chatId: chat.id,
+        tool: ev.tool || ev.name || 'tool',
+        command: ev.command || '',
+        summary: ev.summary || ev.command || ev.tool || 'Approval required',
+      })) : [];
+      return {
+        id: chat.id,
+        title: chat.title || 'Untitled chat',
+        model: chat.modelId || null,
+        status: liveRun?.state || 'idle',
+        running: liveRun?.state === 'running',
+        waiting: liveRun?.state === 'waiting',
+        projectId: chat.projectId || null,
+        projectRoot: proj?.root || null,
+        projectName: proj?.name || null,
+        private: Boolean(proj?.private || proj?.isPrivate),
+        messages: (chat.messages || []).filter((m) => m.role === 'user' || m.role === 'assistant').map((m, idx) => ({
+          id: String(idx),
+          role: m.role,
+          text: m.text || '',
+          model: m.modelLabel || m.agent || null,
+        })),
+        pendingApprovals,
+        pendingQuestions: [],
+      };
+    },
+    sendPrompt: async ({ chatId, text, model }) => {
+      const run = chatWindowManager?.runFor(chatId);
+      if (!run) throw new Error('Chat not found.');
+      await run.startTurn({ text, ...(model ? { modelId: model } : {}), steer: false });
+      return { queued: true };
+    },
+    settleApproval: ({ actionId, chatId, approved, always }) => {
+      const run = chatId ? chatWindowManager?.runs.get(chatId) : [...(chatWindowManager?.runs.values() || [])].find((r) => r.pending.has(actionId));
+      if (!run || !run.pending.has(actionId)) return { found: false };
+      const settled = run.respond(actionId, (engine) => engine.respondApproval(actionId, approved, always));
+      if (settled === false) return { found: false };
+      run.post({ type: 'approval_cancelled', actionId });
+      remoteGateway.broadcast({ type: 'card_settled', chatId: run.chat.id, actionId });
+      return { settled: true };
+    },
+  });
+  context.subscriptions.push({ dispose: () => { void remoteGateway.stop(); } });
+
   function onTelegramEvent(run, event) {
+    if (remoteGateway.status().running) {
+      const proj = run.chat.projectId ? projects?.get(run.chat.projectId) : null;
+      const isPrivate = Boolean(proj?.private || proj?.isPrivate);
+      if (!isPrivate) {
+        if (event.type === 'delta' && typeof event.text === 'string' && event.text) {
+          remoteGateway.broadcast({ type: 'delta', chatId: run.chat.id, text: event.text });
+        } else if (event.type === 'approval_required') {
+          remoteGateway.broadcast({
+            type: 'approval_required',
+            chatId: run.chat.id,
+            actionId: event.actionId,
+            tool: event.tool || event.name || 'tool',
+            command: event.command || '',
+            summary: event.summary || event.command || event.tool || 'Approval required',
+          });
+        } else if (event.type === 'turn_complete') {
+          remoteGateway.broadcast({ type: 'chat_update', chatId: run.chat.id });
+        }
+      }
+    }
     const bridge = telegram;
     if (!bridge?.running) return;
     // Short id only to tell same-named chats apart; forum topic names cut at the '('.
@@ -13059,7 +13482,7 @@ function activate(context) {
   const launcherDeps = {
     settingsFile, groqAccount, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
-    getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(),
+    getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
     skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void context.globalState.update('skillPrefs', value) },
     skillPinMetaStore: { get: () => context.globalState.get('skillPinMeta', {}), set: (value) => void context.globalState.update('skillPinMeta', value) },

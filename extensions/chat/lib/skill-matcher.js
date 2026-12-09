@@ -11,6 +11,7 @@ const { config: routingConfig, redact, privateProject, splitQuote } = require('.
 const { isSubstantive } = require('./work-context');
 const { extractAttachedSkillNames } = require('./skills-catalog');
 const { isSkillAutoEnabled } = require('./skill-prefs');
+const { UI_SKILL_NAME, detectUiIntent, matchUiBlocksIntent } = require('./ui-intent');
 
 const NONE_ID = 'none';
 
@@ -220,11 +221,27 @@ async function matchSkillStandalone({
   projectAliases = [],
   stack = '',
   eligible = [],
+  autoMatch = {},
   alreadyUsed = null,
   signal = null,
   log = () => {},
 } = {}) {
-  if (!router || !Array.isArray(eligible) || !eligible.length) return null;
+  if (!Array.isArray(eligible) || !eligible.length) return null;
+  const localDecisionMgr = router?.useLocalDecision?.() ? router.localDecision : null;
+  const localModelId = router?.getLocalDecisionModel?.();
+  const allowLocalUiModel = Boolean(localDecisionMgr && (typeof localDecisionMgr.isReady !== 'function' || localDecisionMgr.isReady(localModelId)));
+  const fastUiMatch = await matchUiBlocksIntent({
+    prompt,
+    skills: eligible,
+    autoMatch,
+    usedSkills: alreadyUsed,
+    localDecision: allowLocalUiModel ? localDecisionMgr : null,
+    allowLocalModel: allowLocalUiModel,
+    modelId: localModelId,
+    signal,
+  });
+  if (fastUiMatch) return fastUiMatch;
+  if (!router) return null;
   const question = buildSkillQuestion(eligible);
   if (!question) return null;
   try {
@@ -322,4 +339,7 @@ module.exports = {
   resolvePiggybackedSkill,
   buildStandalonePayload,
   matchSkillStandalone,
+  UI_SKILL_NAME,
+  detectUiIntent,
+  matchUiBlocksIntent,
 };

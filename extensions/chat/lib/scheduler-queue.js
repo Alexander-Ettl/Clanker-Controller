@@ -553,6 +553,15 @@ function resetObserved(task, quota, now = Date.now()) {
   if (typeof window.resetsAt === 'number') return window.resetsAt * 1000 > Date.parse(task.notBefore) + RESET_SLACK_MS;
   return window.remaining >= 99; // "0% used" right after a reset, before the next window has a time
 }
+/**
+ * A "when usage resets" task waits for the reset time of the account it was scheduled under. After the account is switched
+ * that time is another account's: if the new account has usage left (and no other limit, the week, holds) the task is free now.
+ */
+function freedBySwitch(task, quota) {
+  if (task?.dispatchTrigger !== 'quota-reset' || task.status !== 'pending') return false;
+  const window = task.resetWindow === '7d' ? quota?.secondary : quota;
+  return typeof window?.remaining === 'number' && window.remaining > 0 && quota?.secondary?.remaining !== 0;
+}
 async function exists(file) { try { await fs.access(file); return true; } catch { return false; } }
 function mimeFor(name) {
   const ext = path.extname(name).toLowerCase();
@@ -566,4 +575,4 @@ function firstPrompt(state = {}, tasks = []) {
     .sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9))[0];
 }
 
-module.exports = { SchedulerQueue, normalizeRecurrence, isDue, resetObserved, firstPrompt, MAX_QUEUE_SIZE, MAX_ATTACHMENT_BYTES, ACTIVE_STATUSES: [...ACTIVE] };
+module.exports = { SchedulerQueue, normalizeRecurrence, isDue, resetObserved, freedBySwitch, firstPrompt, MAX_QUEUE_SIZE, MAX_ATTACHMENT_BYTES, ACTIVE_STATUSES: [...ACTIVE] };

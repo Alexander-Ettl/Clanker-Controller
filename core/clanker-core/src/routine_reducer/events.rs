@@ -33,16 +33,22 @@ pub enum EventKind {
         worktree: Option<WorktreeRef>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
     },
     LaneTurnStarted {
         lane_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         chat_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
     },
     LaneToolProgress {
         lane_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         tool: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
     },
     LaneTurnDone {
         lane_id: String,
@@ -50,6 +56,8 @@ pub enum EventKind {
         summary: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         head_commit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
     },
     LaneFilesVerified {
         lane_id: String,
@@ -62,6 +70,8 @@ pub enum EventKind {
         head_commit: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
     },
     LaneTurnFailed {
         lane_id: String,
@@ -69,6 +79,8 @@ pub enum EventKind {
         error: Option<String>,
         #[serde(default)]
         no_retry: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
     },
     MergeResult {
         step_id: String,
