@@ -88,7 +88,7 @@ jobs:
           DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
           VSIX=$(match '^(core/|extensions/chat/package\.json$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mjs$|\.github/workflows/ci\.yml$)')
           PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.js$|extensions/chat/media/cad-.*\.js$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
-          ATLAS=$(match '^(apps/atlas/|scripts/(atlas-wiki|verify-atlas-wiki)\.mjs$)')
+          ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mjs$|\.github/workflows/ci\.yml$)')
 
           # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
           # Pure webview CSS/UI or platform-agnostic PR edits stay fast on Linux only.
@@ -187,6 +187,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npm run test:atlas
 
   rust:

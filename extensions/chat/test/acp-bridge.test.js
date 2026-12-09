@@ -736,9 +736,19 @@ test('E2E spawned Goose-style ACP agent: session/load error falls back cleanly t
 test('E2E spawned Cline-style ACP agent: workspace-confined fs/read_text_file (line/limit), fs/write_text_file, and path traversal/symlink rejection (-32602)', async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-acp-ws-'));
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-acp-out-'));
-  t.after(() => {
-    fs.rmSync(workspace, { recursive: true, force: true });
-    fs.rmSync(outsideDir, { recursive: true, force: true });
+  let client = null;
+  t.after(async () => {
+    const pid = client?.pid;
+    try { client?.dispose(); } catch { /* ignore */ }
+    if (Number.isInteger(pid) && pid > 1) {
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        try { process.kill(pid, 0); } catch { break; }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    }
+    fs.rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    fs.rmSync(outsideDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   const outsideSecret = path.join(outsideDir, 'secret.txt');
@@ -802,13 +812,12 @@ test('E2E spawned Cline-style ACP agent: workspace-confined fs/read_text_file (l
     });
   `;
 
-  const client = new AcpClient({
+  client = new AcpClient({
     agent: 'cline',
     cwd: workspace,
     command: process.execPath,
     args: ['-e', clineScript],
   });
-  t.after(() => client.dispose());
 
   const events = [];
   client.on('event', (ev) => events.push(ev));
@@ -827,7 +836,19 @@ test('E2E spawned Cline-style ACP agent: workspace-confined fs/read_text_file (l
 
 test('E2E spawned Kimi-style ACP agent: terminal/* lifecycle, bounded output, and tool_call_update terminal block resolution', async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-acp-term-'));
-  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  let client = null;
+  t.after(async () => {
+    const pid = client?.pid;
+    try { client?.dispose(); } catch { /* ignore */ }
+    if (Number.isInteger(pid) && pid > 1) {
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        try { process.kill(pid, 0); } catch { break; }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    }
+    fs.rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
 
   const kimiScript = `
     const rl = require('node:readline').createInterface({ input: process.stdin });
@@ -924,13 +945,12 @@ test('E2E spawned Kimi-style ACP agent: terminal/* lifecycle, bounded output, an
     });
   `;
 
-  const client = new AcpClient({
+  client = new AcpClient({
     agent: 'kimi',
     cwd: workspace,
     command: process.execPath,
     args: ['-e', kimiScript],
   });
-  t.after(() => client.dispose());
 
   const events = [];
   client.on('event', (ev) => events.push(ev));

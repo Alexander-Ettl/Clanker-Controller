@@ -519,7 +519,7 @@ test('CAD program orientation library ships 50+ doc-verified 2026 standards with
     fs.writeFileSync(path.join(tmpBin, 'solidcraft-cli'), '#!/bin/sh\n');
     fs.writeFileSync(path.join(tmpBin, 'bambu-studio'), '#!/bin/sh\n');
     const found = detectInstalledCadPrograms({
-      platform: 'linux',
+      platform: process.platform,
       env: { PATH: tmpBin },
       homeDir: tmpBin,
     });

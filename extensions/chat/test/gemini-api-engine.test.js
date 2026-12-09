@@ -497,8 +497,8 @@ test('silent error_message + empty result on resumed API-key turn probes AI Stud
     usage: { input_tokens: 400000, cache_read_tokens: 9000000, output_tokens: 20000 },
   }) + '\n'));
 
-  const deadline = Date.now() + 2000;
-  while (!events.some((e) => e.type === 'api_cap') && Date.now() < deadline) {
+  const deadline = Date.now() + 5000;
+  while ((!killed || !events.some((e) => e.type === 'api_cap')) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 15));
   }
 

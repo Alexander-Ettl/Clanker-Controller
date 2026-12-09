@@ -63,8 +63,10 @@ function killChildTree(child) {
   const pid = child.pid;
   if (Number.isInteger(pid) && pid > 1) {
     if (process.platform === 'win32') {
+      try { child.kill(); } catch { /* best effort */ }
       try {
-        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+        const killer = execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+        killer.unref?.();
       } catch { /* best effort */ }
       return;
     }
@@ -1822,6 +1824,8 @@ class AcpClient extends EventEmitter {
     const child = this.child;
     this.child = null;
     const stdin = this._stdin;
+    const stdout = this._stdout;
+    const stderr = this._stderr;
     this._stdin = null;
     this._stdout = null;
     this._stderr = null;
@@ -1829,8 +1833,15 @@ class AcpClient extends EventEmitter {
     if (stdin && typeof stdin.end === 'function') {
       try { stdin.end(); } catch { /* ignore */ }
     }
+    if (stdout && typeof stdout.destroy === 'function') {
+      try { stdout.destroy(); } catch { /* ignore */ }
+    }
+    if (stderr && typeof stderr.destroy === 'function') {
+      try { stderr.destroy(); } catch { /* ignore */ }
+    }
     if (child) {
       this.killTree(child);
+      try { child.unref?.(); } catch { /* ignore */ }
     }
   }
 
