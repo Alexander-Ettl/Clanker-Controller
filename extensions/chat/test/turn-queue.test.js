@@ -3619,8 +3619,9 @@ test('unscheduleToQueue preserves attachments, pauseBefore, slot order, and chat
 
 test('connection outages auto-retry 5 times immediately then every 5 minutes and resume overnight queues', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  // Fast injectable schedule mirroring 5 immediate retries + sustained polling
-  run.deps.connectionRetrySchedule = { immediateMs: [10, 10, 10, 10, 10], pollMs: 25 };
+  // Injectable schedule mirroring 5 immediate retries + sustained polling. The first immediate delay and the poll delay
+  // stay well above one slow-CI-runner tick so the state assertions below never race the retry timers.
+  run.deps.connectionRetrySchedule = { immediateMs: [400, 10, 10, 10, 10], pollMs: 400 };
 
   await run.startTurn({ text: 'Overnight task', modelId: 'gpt-6.1-sol-high' });
   run.enqueue({ id: 'overnight-2', text: 'Second overnight task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });

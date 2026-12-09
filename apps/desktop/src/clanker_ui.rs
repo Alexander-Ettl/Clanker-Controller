@@ -19,9 +19,8 @@ pub const MAX_ACTIONS: usize = 4;
 pub const MAX_ACTION_PROMPT: usize = 1200;
 pub const MAX_STATE_KEYS: usize = 16;
 
-pub const SUPPORTED_TYPES: &[&str] = &[
-    "calc", "chart", "compare", "group", "map", "metric", "plot",
-];
+pub const SUPPORTED_TYPES: &[&str] =
+    &["calc", "chart", "compare", "group", "map", "metric", "plot"];
 
 const FORBIDDEN_IDENTS: &[&str] = &[
     "__proto__",
@@ -46,10 +45,7 @@ fn sanitize_ident(raw: &str) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
-    if clean.is_empty()
-        || clean.as_bytes()[0].is_ascii_digit()
-        || is_forbidden_ident(&clean)
-    {
+    if clean.is_empty() || clean.as_bytes()[0].is_ascii_digit() || is_forbidden_ident(&clean) {
         return String::new();
     }
     clean
@@ -650,7 +646,10 @@ pub fn heal_partial_json(raw: &str) -> Option<String> {
                     });
                     i += kw.len();
                 } else {
-                    if ["true", "false", "null"].iter().any(|kw| kw.starts_with(rest)) {
+                    if ["true", "false", "null"]
+                        .iter()
+                        .any(|kw| kw.starts_with(rest))
+                    {
                         break;
                     }
                     return None;
@@ -665,19 +664,16 @@ pub fn heal_partial_json(raw: &str) -> Option<String> {
         changed = false;
         let top = tokens.last().unwrap().kind.clone();
         let container = stack.last().copied();
-        if matches!(top, JTokKind::Comma | JTokKind::Colon) {
+        let dangling_key = container == Some('{')
+            && top == JTokKind::String
+            && tokens.len() >= 2
+            && matches!(
+                tokens[tokens.len() - 2].kind,
+                JTokKind::LBrace | JTokKind::Comma
+            );
+        if matches!(top, JTokKind::Comma | JTokKind::Colon) || dangling_key {
             tokens.pop();
             changed = true;
-        } else if container == Some('{') && top == JTokKind::String {
-            if tokens.len() >= 2
-                && matches!(
-                    tokens[tokens.len() - 2].kind,
-                    JTokKind::LBrace | JTokKind::Comma
-                )
-            {
-                tokens.pop();
-                changed = true;
-            }
         }
     }
 
@@ -1140,7 +1136,7 @@ fn prepare_spec_inner(
                         let tab_label = child
                             .get("tabLabel")
                             .and_then(Value::as_str)
-                            .or_else(|| prepared.title.as_deref())
+                            .or(prepared.title.as_deref())
                             .unwrap_or(prepared.block_type.as_str())
                             .trim()
                             .chars()
@@ -1297,10 +1293,7 @@ fn prepare_spec_inner(
                         }
                         continue;
                     };
-                    let raw_name = pobj
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
+                    let raw_name = pobj.get("name").and_then(Value::as_str).unwrap_or("");
                     let name = if raw_name.is_empty() {
                         format!("p{}", params.len() + 1)
                     } else {
@@ -1337,32 +1330,35 @@ fn prepare_spec_inner(
                 }
             }
 
-            let raw_curves: Vec<(String, Option<String>)> =
-                if let Some(arr) = obj.get("curves").and_then(Value::as_array).filter(|a| !a.is_empty()) {
-                    arr.iter()
-                        .take(8)
-                        .map(|c| match c {
-                            Value::String(s) => (s.clone(), None),
-                            Value::Object(m) => (
-                                m.get("expr")
-                                    .or_else(|| m.get("fn"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned(),
-                                opt_str(m, "label"),
-                            ),
-                            _ => (String::new(), None),
-                        })
-                        .collect()
-                } else if let Some(expr) = obj
-                    .get("fn")
-                    .or_else(|| obj.get("expr"))
-                    .and_then(Value::as_str)
-                {
-                    vec![(expr.to_owned(), opt_str(obj, "label"))]
-                } else {
-                    Vec::new()
-                };
+            let raw_curves: Vec<(String, Option<String>)> = if let Some(arr) = obj
+                .get("curves")
+                .and_then(Value::as_array)
+                .filter(|a| !a.is_empty())
+            {
+                arr.iter()
+                    .take(8)
+                    .map(|c| match c {
+                        Value::String(s) => (s.clone(), None),
+                        Value::Object(m) => (
+                            m.get("expr")
+                                .or_else(|| m.get("fn"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                            opt_str(m, "label"),
+                        ),
+                        _ => (String::new(), None),
+                    })
+                    .collect()
+            } else if let Some(expr) = obj
+                .get("fn")
+                .or_else(|| obj.get("expr"))
+                .and_then(Value::as_str)
+            {
+                vec![(expr.to_owned(), opt_str(obj, "label"))]
+            } else {
+                Vec::new()
+            };
 
             let mut curves = Vec::new();
             for (idx, (expr, label)) in raw_curves.into_iter().enumerate() {
@@ -1674,7 +1670,8 @@ fn prepare_spec_inner(
             let sortable =
                 obj.get("sortable").and_then(Value::as_bool) != Some(false) && rows.len() >= 2;
             UiBlockKind::Compare(CompareSpec {
-                feature_label: opt_str(obj, "featureLabel").unwrap_or_else(|| "Criteria".to_owned()),
+                feature_label: opt_str(obj, "featureLabel")
+                    .unwrap_or_else(|| "Criteria".to_owned()),
                 columns,
                 rows,
                 sortable,
@@ -1773,6 +1770,8 @@ fn value_to_display_string(v: &Value) -> String {
 
 // ---------- Markdown fence extractor for GPUI transcript ----------
 
+// A prepared block is built once per transcript render; boxing it would ripple through every match site for no gain.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiBlockOutcome {
     Ready {
@@ -1787,6 +1786,7 @@ pub enum UiBlockOutcome {
     },
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranscriptSegment {
     Text(String),
@@ -1948,12 +1948,17 @@ mod tests {
         for c in data["cases"].as_array().unwrap() {
             let id = c["id"].as_str().unwrap();
             let raw = serde_json::to_string(&c["input"]).unwrap();
-            let parsed = parse_spec(&raw).unwrap_or_else(|e| panic!("{id}: parse_spec failed: {e}"));
-            let prepared =
-                prepare_spec(&parsed.spec).unwrap_or_else(|e| panic!("{id}: prepare_spec failed: {e}"));
+            let parsed =
+                parse_spec(&raw).unwrap_or_else(|e| panic!("{id}: parse_spec failed: {e}"));
+            let prepared = prepare_spec(&parsed.spec)
+                .unwrap_or_else(|e| panic!("{id}: prepare_spec failed: {e}"));
             let exp = &c["expected"];
             assert_eq!(prepared.block_type, exp["type"].as_str().unwrap(), "{id}");
-            assert_eq!(prepared.skipped, exp["skipped"].as_u64().unwrap() as usize, "{id}");
+            assert_eq!(
+                prepared.skipped,
+                exp["skipped"].as_u64().unwrap() as usize,
+                "{id}"
+            );
             match &prepared.kind {
                 UiBlockKind::Chart(ch) => {
                     if let Some(v) = exp.get("variant").and_then(Value::as_str) {
@@ -1967,22 +1972,54 @@ mod tests {
                     }
                 }
                 UiBlockKind::Plot(pl) => {
-                    assert_eq!(pl.curves.len(), exp["curveCount"].as_u64().unwrap() as usize, "{id}");
-                    assert_eq!(pl.params.len(), exp["paramCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        pl.curves.len(),
+                        exp["curveCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
+                    assert_eq!(
+                        pl.params.len(),
+                        exp["paramCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                 }
                 UiBlockKind::Calc(ca) => {
-                    assert_eq!(ca.inputs.len(), exp["inputCount"].as_u64().unwrap() as usize, "{id}");
-                    assert_eq!(ca.outputs.len(), exp["outputCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        ca.inputs.len(),
+                        exp["inputCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
+                    assert_eq!(
+                        ca.outputs.len(),
+                        exp["outputCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                 }
                 UiBlockKind::Metric(m) => {
-                    assert_eq!(m.items.len(), exp["itemCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        m.items.len(),
+                        exp["itemCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                 }
                 UiBlockKind::Compare(co) => {
-                    assert_eq!(co.columns.len(), exp["colCount"].as_u64().unwrap() as usize, "{id}");
-                    assert_eq!(co.rows.len(), exp["rowCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        co.columns.len(),
+                        exp["colCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
+                    assert_eq!(
+                        co.rows.len(),
+                        exp["rowCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                 }
                 UiBlockKind::Map(mp) => {
-                    assert_eq!(mp.pins.len(), exp["pinCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        mp.pins.len(),
+                        exp["pinCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                     assert_eq!(mp.is_route, exp["isRoute"].as_bool().unwrap(), "{id}");
                 }
                 UiBlockKind::Group(_) => unreachable!(),
@@ -2079,7 +2116,10 @@ mod tests {
                     .to_string();
                     assert!(payload.len() > MAX_JSON_BYTES, "{id}: UTF-8 > 64 KiB");
                     assert!(parse_spec(&payload).is_err(), "{id}: parse_spec rejects");
-                    assert!(parse_partial_spec(&payload).is_err(), "{id}: parse_partial_spec rejects");
+                    assert!(
+                        parse_partial_spec(&payload).is_err(),
+                        "{id}: parse_partial_spec rejects"
+                    );
                 }
                 "parse-reject" => {
                     assert!(parse_spec(c["raw"].as_str().unwrap()).is_err(), "{id}");
@@ -2109,7 +2149,11 @@ mod tests {
             let prepared = prepare_spec(&parsed.spec).unwrap();
             let exp = &c["expected"];
             assert_eq!(prepared.block_type, exp["type"].as_str().unwrap(), "{id}");
-            assert_eq!(prepared.skipped, exp["skipped"].as_u64().unwrap() as usize, "{id}");
+            assert_eq!(
+                prepared.skipped,
+                exp["skipped"].as_u64().unwrap() as usize,
+                "{id}"
+            );
             if let Some(n) = exp.get("actionCount").and_then(Value::as_u64) {
                 assert_eq!(prepared.actions.len(), n as usize, "{id}: actionCount");
             }
@@ -2123,11 +2167,23 @@ mod tests {
             match &prepared.kind {
                 UiBlockKind::Group(g) => {
                     assert_eq!(g.layout, exp["layout"].as_str().unwrap(), "{id}");
-                    assert_eq!(g.items.len(), exp["itemCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        g.items.len(),
+                        exp["itemCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                 }
                 UiBlockKind::Compare(co) => {
-                    assert_eq!(co.columns.len(), exp["colCount"].as_u64().unwrap() as usize, "{id}");
-                    assert_eq!(co.rows.len(), exp["rowCount"].as_u64().unwrap() as usize, "{id}");
+                    assert_eq!(
+                        co.columns.len(),
+                        exp["colCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
+                    assert_eq!(
+                        co.rows.len(),
+                        exp["rowCount"].as_u64().unwrap() as usize,
+                        "{id}"
+                    );
                     assert_eq!(co.sortable, exp["sortable"].as_bool().unwrap(), "{id}");
                 }
                 _ => {}
@@ -2141,7 +2197,13 @@ mod tests {
         let segs = extract_segments(md, true);
         assert_eq!(segs.len(), 3);
         assert_eq!(segs[0], TranscriptSegment::Text("Intro line.".to_owned()));
-        assert!(matches!(segs[1], TranscriptSegment::UiBlock(UiBlockOutcome::Ready { streaming: false, .. })));
+        assert!(matches!(
+            segs[1],
+            TranscriptSegment::UiBlock(UiBlockOutcome::Ready {
+                streaming: false,
+                ..
+            })
+        ));
         assert_eq!(segs[2], TranscriptSegment::Text("Closing note.".to_owned()));
     }
 }

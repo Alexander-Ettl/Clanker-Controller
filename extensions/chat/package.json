@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, and Grok in VS Code and Antigravity IDE — with parallel worktrees, Routines, CAD/GitHub Stage, and inline interactive UI blocks.",
-    "version": "0.5.3",
+    "version": "0.5.4",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {

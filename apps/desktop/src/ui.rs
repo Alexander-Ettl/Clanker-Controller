@@ -1596,7 +1596,12 @@ fn render_clanker_ui_body(
                     .bg(palette.well)
                     .border_1()
                     .border_color(palette.border_subtle)
-                    .child(div().text_xs().text_color(palette.secondary).child(item.label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.secondary)
+                            .child(item.label),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1618,9 +1623,10 @@ fn render_clanker_ui_body(
                             })),
                     )
                     .children(spark.map(|s| div().text_xs().text_color(palette.accent).child(s)))
-                    .children((!item.note.is_empty()).then(|| {
-                        div().text_xs().text_color(palette.muted).child(item.note)
-                    }))
+                    .children(
+                        (!item.note.is_empty())
+                            .then(|| div().text_xs().text_color(palette.muted).child(item.note)),
+                    )
             }))
             .into_any_element(),
         UiBlockKind::Chart(spec) => {
@@ -1636,10 +1642,7 @@ fn render_clanker_ui_body(
                 .flex_col()
                 .gap(px(6.0))
                 .children(spec.labels.iter().enumerate().map(|(i, lbl)| {
-                    let val = first
-                        .and_then(|s| s.values.get(i))
-                        .copied()
-                        .unwrap_or(0.0);
+                    let val = first.and_then(|s| s.values.get(i)).copied().unwrap_or(0.0);
                     let pct = ((val.abs() / max_val) * 180.0).clamp(4.0, 180.0) as f32;
                     let fmt = format_number(val, spec.decimals, &spec.prefix, &spec.unit);
                     div()
@@ -1654,17 +1657,13 @@ fn render_clanker_ui_body(
                                 .child(div().text_xs().text_color(palette.secondary).child(fmt)),
                         )
                         .child(
-                            div()
-                                .h(px(6.0))
-                                .rounded(px(999.0))
-                                .bg(palette.well)
-                                .child(
-                                    div()
-                                        .w(px(pct))
-                                        .h(px(6.0))
-                                        .rounded(px(999.0))
-                                        .bg(palette.accent),
-                                ),
+                            div().h(px(6.0)).rounded(px(999.0)).bg(palette.well).child(
+                                div()
+                                    .w(px(pct))
+                                    .h(px(6.0))
+                                    .rounded(px(999.0))
+                                    .bg(palette.accent),
+                            ),
                         )
                 }))
                 .into_any_element()
@@ -1703,8 +1702,11 @@ fn render_clanker_ui_body(
                     .child(div().text_sm().text_color(palette.accent).child(spark))
             }))
             .children((!spec.params.is_empty()).then(|| {
-                div().flex().flex_wrap().gap(px(6.0)).children(
-                    spec.params.into_iter().map(|p| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .children(spec.params.into_iter().map(|p| {
                         div()
                             .px(px(8.0))
                             .py(px(3.0))
@@ -1719,40 +1721,38 @@ fn render_clanker_ui_body(
                                 p.label,
                                 format_number(p.value, None, "", &p.unit)
                             ))
-                    }),
-                )
+                    }))
             }))
             .into_any_element(),
-        UiBlockKind::Calc(spec) => div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .children((!spec.inputs.is_empty()).then(|| {
-                div().flex().flex_wrap().gap(px(6.0)).children(
-                    spec.inputs.into_iter().map(|inp| {
-                        div()
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(7.0))
-                            .bg(palette.well)
-                            .border_1()
-                            .border_color(palette.border_subtle)
-                            .text_xs()
-                            .text_color(palette.secondary)
-                            .child(format!(
-                                "{}: {}",
-                                inp.label,
-                                format_number(inp.value, None, &inp.prefix, &inp.unit)
-                            ))
-                    }),
-                )
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .children(spec.outputs.into_iter().map(|o| {
+        UiBlockKind::Calc(spec) => {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .children((!spec.inputs.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .children(spec.inputs.into_iter().map(|inp| {
+                            div()
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .rounded(px(7.0))
+                                .bg(palette.well)
+                                .border_1()
+                                .border_color(palette.border_subtle)
+                                .text_xs()
+                                .text_color(palette.secondary)
+                                .child(format!(
+                                    "{}: {}",
+                                    inp.label,
+                                    format_number(inp.value, None, &inp.prefix, &inp.unit)
+                                ))
+                        }))
+                }))
+                .child(div().flex().flex_wrap().gap(px(8.0)).children(
+                    spec.outputs.into_iter().map(|o| {
                         div()
                             .flex()
                             .flex_col()
@@ -1779,9 +1779,10 @@ fn render_clanker_ui_body(
                                     .text_color(palette.ink)
                                     .child(o.formatted),
                             )
-                    })),
-            )
-            .into_any_element(),
+                    }),
+                ))
+                .into_any_element()
+        }
         UiBlockKind::Compare(spec) => {
             let cols = spec.columns;
             div()
@@ -1987,9 +1988,11 @@ fn render_clanker_ui_card(
                                 .text_color(palette.ink)
                                 .child(t)
                         }))
-                        .children(block.subtitle.map(|s| {
-                            div().text_xs().text_color(palette.secondary).child(s)
-                        })),
+                        .children(
+                            block
+                                .subtitle
+                                .map(|s| div().text_xs().text_color(palette.secondary).child(s)),
+                        ),
                 )
                 .child(
                     div()

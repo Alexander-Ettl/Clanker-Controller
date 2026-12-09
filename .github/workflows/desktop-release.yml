@@ -83,12 +83,17 @@ jobs:
           fi
 
       - name: Import macOS signing certificate (when configured)
-        if: matrix.platform == 'darwin' && secrets.APPLE_CERT_P12 != '' && secrets.APPLE_CERT_PASSWORD != ''
+        if: matrix.platform == 'darwin'
         shell: bash
         env:
           APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
         run: |
+          # `secrets` is not available in step `if:` expressions, so the opt-in check lives here.
+          if [ -z "$APPLE_CERT_P12" ] || [ -z "$APPLE_CERT_PASSWORD" ]; then
+            echo "No Apple signing certificate configured; building unsigned."
+            exit 0
+          fi
           KEYCHAIN="$RUNNER_TEMP/clanker-sign.keychain-db"
           security create-keychain -p "temp-pass" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
