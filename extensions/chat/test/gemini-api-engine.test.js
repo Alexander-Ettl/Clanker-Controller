@@ -372,7 +372,8 @@ test('step_update error_message with Google monthly spending cap stops the turn 
     step_update: { conversation_id: convId, step_index: 7750, state: 'DONE', step_type: 'error_message' },
   }) + '\n'));
 
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  // The transcript is read off the host thread; poll instead of a fixed sleep so slow CI runners do not miss it.
+  for (const end = Date.now() + 5000; !killed && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20));
 
   assert.equal(killed, true, 'hung/retrying agy process must be terminated immediately');
   assert.equal(keys.isCooledDown(activeKeyId), true, 'exhausted key must be cooled down immediately');
