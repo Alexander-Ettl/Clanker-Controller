@@ -9,6 +9,22 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.js');
+const { fetchGithubImageDataUrl } = require('./github-refs.js');
+
+const MEDIA_DIR = path.join(__dirname, '..', 'media');
+let cachedGithubViewAssets = null;
+function readInlineGithubViewAssets() {
+  if (cachedGithubViewAssets) return cachedGithubViewAssets;
+  try {
+    cachedGithubViewAssets = {
+      css: fs.readFileSync(path.join(MEDIA_DIR, 'github-view.css'), 'utf8'),
+      js: fs.readFileSync(path.join(MEDIA_DIR, 'github-view.js'), 'utf8'),
+    };
+  } catch {
+    cachedGithubViewAssets = { css: '', js: '' };
+  }
+  return cachedGithubViewAssets;
+}
 
 const MAX_STAGE_SLOTS = 4;
 
@@ -226,6 +242,8 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
 /** Calm, Liquid Glass Native GitHub Stage with PRs, Issues, Releases, and Select-to-Quote into Clanker. */
 function renderGithubStageHtml({
   cspSource = '',
+  githubViewCssUri = '',
+  githubViewJsUri = '',
   repoName = 'GitHub Stage',
   items = [],
   releases = [],
@@ -233,10 +251,17 @@ function renderGithubStageHtml({
   activeTab = 'prs',
 } = {}) {
   const nonce = makeNonce();
+  const inlineAssets = (!githubViewCssUri || !githubViewJsUri) ? readInlineGithubViewAssets() : null;
   const csp = cspSource
-    ? `default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';`
-    : `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';`;
+    ? `default-src 'none'; img-src ${cspSource} https: data: blob:; style-src ${cspSource} 'unsafe-inline'; script-src ${cspSource} 'nonce-${nonce}'; font-src ${cspSource} data:;`
+    : `default-src 'none'; img-src https: data: blob:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src data:;`;
   const payload = escapeScriptJson({ repoName, items, releases, selectedDetail, activeTab });
+  const viewCssTag = githubViewCssUri
+    ? `<link rel="stylesheet" href="${escapeHtml(githubViewCssUri)}">`
+    : `<style>${inlineAssets?.css || ''}</style>`;
+  const viewJsTag = githubViewJsUri
+    ? `<script nonce="${nonce}" src="${escapeHtml(githubViewJsUri)}"></script>`
+    : `<script nonce="${nonce}">${(inlineAssets?.js || '').replace(/<\/script/gi, '<\\/script')}</script>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -245,26 +270,32 @@ function renderGithubStageHtml({
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <title>${escapeHtml(repoName)} — GitHub Stage</title>
+${viewCssTag}
 <style>
   :root {
-    --gh-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --gh-font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     --gh-bg: var(--vscode-editor-background, #141519);
     --gh-surface: var(--vscode-editorWidget-background, rgba(255,255,255,0.035));
     --gh-fg: var(--vscode-foreground, #e5e7eb);
     --gh-muted: var(--vscode-descriptionForeground, #9ca3af);
-    --gh-border: var(--vscode-panel-border, rgba(128,128,128,0.18));
-    --gh-accent: var(--vscode-textLink-foreground, #3b82f6);
-    --gh-open: #22c55e;
-    --gh-merged: #a855f7;
-    --gh-closed: #ef4444;
+    --gh-border: color-mix(in srgb, var(--gh-fg) 12%, transparent);
+    --gh-accent: var(--vscode-textLink-foreground, #0a84ff);
+    --gh-open: #3fb950;
+    --gh-merged: #a371f7;
+    --gh-closed: #f85149;
+    --gh-draft: #8b949e;
   }
   body.vscode-light {
     --gh-bg: var(--vscode-editor-background, #f6f6f7);
     --gh-surface: var(--vscode-editorWidget-background, #ffffff);
-    --gh-fg: var(--vscode-foreground, #111827);
-    --gh-muted: var(--vscode-descriptionForeground, #6b7280);
-    --gh-border: var(--vscode-panel-border, rgba(15,23,42,0.1));
+    --gh-fg: var(--vscode-foreground, #1f2328);
+    --gh-muted: var(--vscode-descriptionForeground, #656d76);
+    --gh-border: color-mix(in srgb, #1f2328 12%, transparent);
     --gh-accent: var(--vscode-textLink-foreground, #0969da);
+    --gh-open: #1a7f37;
+    --gh-merged: #8250df;
+    --gh-closed: #cf222e;
+    --gh-draft: #656d76;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; padding: 0; background: var(--gh-bg); color: var(--gh-fg); font: 400 13px/1.5 var(--gh-font); }
@@ -273,100 +304,69 @@ function renderGithubStageHtml({
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
     padding: 9px 16px; border-bottom: 1px solid var(--gh-border); background: var(--gh-surface);
   }
-  .gh-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .gh-repo { font: 600 13px/1.2 var(--gh-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gh-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .gh-mark { display: inline-grid; place-items: center; width: 22px; height: 22px; color: var(--gh-fg); opacity: 0.85; flex: none; }
+  .gh-mark svg { width: 16px; height: 16px; }
+  .gh-repo { font: 650 13px/1.2 var(--gh-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }
   .gh-tabs {
-    display: inline-flex; padding: 2px; border-radius: 8px; border: 1px solid var(--gh-border);
+    display: inline-flex; padding: 2px; border-radius: 999px; border: 1px solid var(--gh-border);
     background: color-mix(in srgb, var(--gh-fg) 4%, transparent);
   }
   .gh-tab {
     appearance: none; border: 0; background: transparent; color: var(--gh-muted); cursor: pointer;
-    padding: 4px 10px; border-radius: 6px; font: 550 11.5px/1.2 var(--gh-font);
+    padding: 4px 11px; border-radius: 999px; font: 550 11.5px/1.2 var(--gh-font);
+    transition: background 0.14s ease, color 0.14s ease;
   }
-  .gh-tab[aria-selected='true'] { background: var(--gh-surface); color: var(--gh-fg); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+  .gh-tab:hover { color: var(--gh-fg); }
+  .gh-tab[aria-selected='true'] { background: var(--gh-surface); color: var(--gh-fg); box-shadow: 0 1px 3px rgba(0,0,0,0.14); }
   .gh-tools { display: flex; align-items: center; gap: 6px; }
   .gh-search {
-    height: 27px; width: 170px; padding: 0 9px; border-radius: 7px;
-    border: 1px solid var(--gh-border); background: transparent; color: var(--gh-fg); font: 400 12px var(--gh-font);
+    height: 28px; width: 180px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid var(--gh-border); background: color-mix(in srgb, var(--gh-fg) 3%, transparent); color: var(--gh-fg); font: 400 12px var(--gh-font);
   }
-  .gh-search:focus { outline: none; border-color: var(--gh-accent); }
+  .gh-search:focus { outline: none; border-color: var(--gh-accent); background: var(--gh-bg); }
   .gh-btn {
-    appearance: none; height: 27px; padding: 0 10px; border-radius: 7px; cursor: pointer;
-    border: 1px solid var(--gh-border); background: transparent; color: var(--gh-fg); font: 500 11.5px/1 var(--gh-font);
+    appearance: none; height: 28px; padding: 0 11px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--gh-border); background: color-mix(in srgb, var(--gh-fg) 3%, transparent); color: var(--gh-fg); font: 550 11.5px/1 var(--gh-font);
+    transition: background 0.14s ease, border-color 0.14s ease;
   }
   .gh-btn:hover { background: color-mix(in srgb, var(--gh-fg) 8%, transparent); }
-  .gh-btn.is-accent { color: var(--gh-accent); border-color: color-mix(in srgb, var(--gh-accent) 36%, var(--gh-border)); }
-  .gh-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 265px minmax(0, 1fr); }
-  @media (max-width: 680px) {
-    .gh-main { grid-template-columns: 1fr; grid-template-rows: 190px minmax(0, 1fr); }
+  .gh-btn.is-accent { color: var(--gh-accent); border-color: color-mix(in srgb, var(--gh-accent) 34%, var(--gh-border)); background: color-mix(in srgb, var(--gh-accent) 8%, transparent); }
+  .gh-btn.is-accent:hover { background: color-mix(in srgb, var(--gh-accent) 15%, transparent); }
+  .gh-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 278px minmax(0, 1fr); }
+  @media (max-width: 700px) {
+    .gh-main { grid-template-columns: 1fr; grid-template-rows: 196px minmax(0, 1fr); }
     .gh-list { border-right: 0 !important; border-bottom: 1px solid var(--gh-border); }
   }
   .gh-list { overflow-y: auto; border-right: 1px solid var(--gh-border); padding: 8px; display: flex; flex-direction: column; gap: 3px; }
   .gh-item {
-    appearance: none; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 8px;
+    appearance: none; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 10px;
     background: transparent; color: var(--gh-fg); padding: 8px 10px; cursor: pointer;
-    display: flex; flex-direction: column; gap: 3px; transition: background 0.12s ease;
+    display: flex; flex-direction: column; gap: 4px; transition: background 0.12s ease, border-color 0.12s ease;
   }
   .gh-item:hover { background: color-mix(in srgb, var(--gh-fg) 5%, transparent); }
   .gh-item.is-active { background: color-mix(in srgb, var(--gh-accent) 11%, transparent); border-color: color-mix(in srgb, var(--gh-accent) 28%, transparent); }
-  .gh-item-top { display: flex; align-items: center; gap: 6px; font: 550 12px/1.3 var(--gh-font); }
-  .gh-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--gh-muted); }
-  .gh-dot.is-open { background: var(--gh-open); }
-  .gh-dot.is-merged { background: var(--gh-merged); }
-  .gh-dot.is-closed { background: var(--gh-closed); }
-  .gh-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
-  .gh-item-sub { font: 450 11px/1.25 var(--gh-font); color: var(--gh-muted); font-variant-numeric: tabular-nums; display: flex; gap: 6px; }
-  .gh-detail { position: relative; overflow-y: auto; padding: 18px 24px 48px; }
-  .gh-detail-head { display: flex; flex-direction: column; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--gh-border); }
-  .gh-detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  .gh-detail-title { margin: 0; font: 650 17px/1.3 var(--gh-font); letter-spacing: -0.015em; }
-  .gh-detail-num { color: var(--gh-muted); font-weight: 500; margin-left: 6px; font-variant-numeric: tabular-nums; }
-  .gh-meta-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font: 450 12px/1.3 var(--gh-font); color: var(--gh-muted); }
-  .gh-state {
-    display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
-    font: 600 11px/1.3 var(--gh-font); text-transform: capitalize;
-    background: color-mix(in srgb, var(--gh-fg) 8%, transparent); color: var(--gh-fg);
-  }
-  .gh-state.is-open { background: color-mix(in srgb, var(--gh-open) 16%, transparent); color: var(--gh-open); }
-  .gh-state.is-merged { background: color-mix(in srgb, var(--gh-merged) 16%, transparent); color: var(--gh-merged); }
-  .gh-state.is-closed { background: color-mix(in srgb, var(--gh-closed) 16%, transparent); color: var(--gh-closed); }
-  .gh-chip { padding: 1px 7px; border-radius: 999px; font: 500 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--gh-border); color: var(--gh-muted); }
-  .gh-hint { font: 450 11px/1.3 var(--gh-font); color: var(--gh-muted); margin-top: 2px; }
-  .gh-section { margin-top: 16px; }
-  .gh-section-title { font: 600 11px/1.2 var(--gh-font); text-transform: uppercase; letter-spacing: 0.06em; color: var(--gh-muted); margin: 0 0 8px; }
-  .gh-body {
-    padding: 13px 15px; border-radius: 10px; border: 1px solid var(--gh-border); background: var(--gh-surface);
-    white-space: pre-wrap; word-break: break-word; font: 400 13px/1.6 var(--gh-font);
-  }
-  .gh-body code { font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--gh-fg) 8%, transparent); }
-  .gh-files { display: flex; flex-direction: column; gap: 4px; }
-  .gh-file-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 10px; border-radius: 7px; background: var(--gh-surface); border: 1px solid var(--gh-border); font: 450 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .gh-item-top { display: flex; align-items: flex-start; gap: 7px; font: 550 12.5px/1.32 var(--gh-font); }
+  .gh-item-ico { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-top: 1px; flex: none; color: var(--gh-muted); }
+  .gh-item-ico svg { width: 14px; height: 14px; }
+  .gh-item-ico.is-open { color: var(--gh-open); }
+  .gh-item-ico.is-merged { color: var(--gh-merged); }
+  .gh-item-ico.is-closed { color: var(--gh-closed); }
+  .gh-item-ico.is-draft { color: var(--gh-draft); }
+  .gh-item-title { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; flex: 1 1 auto; }
+  .gh-item-sub { font: 450 11px/1.25 var(--gh-font); color: var(--gh-muted); font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 6px; padding-left: 21px; }
   .gh-add { color: var(--gh-open); }
   .gh-del { color: var(--gh-closed); }
-  .gh-diff {
-    margin-top: 8px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--gh-border); background: var(--gh-surface);
-    font: 400 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: pre;
-  }
-  .gh-comments { display: flex; flex-direction: column; gap: 8px; }
-  .gh-comment { padding: 11px 14px; border-radius: 10px; border: 1px solid var(--gh-border); background: var(--gh-surface); }
-  .gh-comment-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; font: 600 12px/1.2 var(--gh-font); }
-  .gh-comment-time { font-weight: 400; color: var(--gh-muted); }
-  .gh-comment-body { white-space: pre-wrap; word-break: break-word; }
-  .gh-quote-pop {
-    position: fixed; z-index: 50; display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 11px; border-radius: 999px; cursor: pointer;
-    border: 1px solid color-mix(in srgb, var(--gh-accent) 45%, var(--gh-border));
-    background: var(--gh-fg); color: var(--gh-bg);
-    font: 600 11.5px/1.2 var(--gh-font); box-shadow: 0 6px 20px rgba(0,0,0,0.28);
-  }
-  .gh-quote-pop[hidden] { display: none; }
-  .gh-empty { padding: 28px 16px; text-align: center; color: var(--gh-muted); }
+  .gh-detail { position: relative; overflow-y: auto; padding: 20px 26px 64px; }
+  .gh-detail-inner { max-width: 860px; margin: 0 auto; }
+  .gh-empty { padding: 36px 18px; text-align: center; color: var(--gh-muted); font-size: 13px; line-height: 1.6; }
 </style>
 </head>
 <body>
   <div class="gh-app">
     <header class="gh-top">
       <div class="gh-brand">
+        <span class="gh-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></span>
         <span class="gh-repo" id="ghRepoName">${escapeHtml(repoName)}</span>
         <div class="gh-tabs" role="tablist" aria-label="GitHub views">
           <button type="button" class="gh-tab" data-tab="prs" role="tab">PRs</button>
@@ -382,31 +382,55 @@ function renderGithubStageHtml({
     </header>
     <div class="gh-main">
       <aside class="gh-list" id="ghList" aria-label="GitHub items"></aside>
-      <main class="gh-detail" id="ghDetail" aria-live="polite"></main>
+      <main class="gh-detail" id="ghDetail" aria-live="polite"><div class="gh-detail-inner" id="ghDetailInner"></div></main>
     </div>
   </div>
-  <button type="button" class="gh-quote-pop" id="ghQuotePop" hidden>Quote to Clanker</button>
+  ${viewJsTag}
   <script nonce="${nonce}">
     const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage() {} };
+    const GHV = window.ClankerGithubView;
     const state = Object.assign({ repoName: 'GitHub Stage', items: [], releases: [], selectedDetail: null, activeTab: 'prs', query: '' }, ${payload});
     const listEl = document.getElementById('ghList');
     const detailEl = document.getElementById('ghDetail');
+    const detailInner = document.getElementById('ghDetailInner');
     const searchEl = document.getElementById('ghSearch');
     const extBtn = document.getElementById('ghExternalBtn');
-    const quotePop = document.getElementById('ghQuotePop');
     const repoEl = document.getElementById('ghRepoName');
-    let pendingQuoteText = '';
+    const pendingImages = new Map();
+    let imgReqSeq = 0;
 
-    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const fmtDate = (iso) => {
-      if (!iso) return '';
-      try { return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
-      catch { return String(iso).slice(0, 10); }
-    };
-    const stateCls = (st) => {
-      const s = String(st || '').toLowerCase();
-      return s === 'merged' ? 'is-merged' : s === 'closed' ? 'is-closed' : 'is-open';
-    };
+    function requestGithubImage(url) {
+      return new Promise((resolve) => {
+        const requestId = ++imgReqSeq;
+        pendingImages.set(requestId, resolve);
+        vscode.postMessage({ type: 'fetchGithubImage', requestId, url });
+        setTimeout(() => {
+          if (pendingImages.has(requestId)) {
+            pendingImages.delete(requestId);
+            resolve('');
+          }
+        }, 9000);
+      });
+    }
+
+    const viewCtrl = GHV.createController({
+      container: detailEl,
+      quoteBarId: 'ghQuotePop',
+      getDetail: () => state.selectedDetail,
+      onOpenExternal: (url) => vscode.postMessage({ type: 'openExternal', url }),
+      onFetchImage: requestGithubImage,
+      onQuote: (q) => {
+        vscode.postMessage({
+          type: 'quoteToChat',
+          text: q.text,
+          sourceLabel: q.sourceLabel,
+          sourceUrl: q.sourceUrl || '',
+          kind: q.kind || 'github',
+          number: q.number || null,
+          focusComposer: Boolean(q.focusComposer),
+        });
+      },
+    });
 
     function filteredList() {
       const q = (state.query || '').trim().toLowerCase().replace(/^#/, '');
@@ -437,97 +461,27 @@ function renderGithubStageHtml({
       listEl.innerHTML = rows.map((row) => {
         if (state.activeTab === 'releases') {
           const key = 'rel:' + row.tagName;
-          return '<button type="button" class="gh-item' + (key === activeKey ? ' is-active' : '') + '" data-kind="release" data-tag="' + esc(row.tagName) + '">'
-            + '<span class="gh-item-top"><span class="gh-dot is-open"></span><span class="gh-item-title">' + esc(row.name || row.tagName) + '</span></span>'
-            + '<span class="gh-item-sub"><span>' + esc(row.tagName) + '</span>' + (row.publishedAt ? '<span>' + esc(fmtDate(row.publishedAt)) + '</span>' : '') + '</span></button>';
+          return '<button type="button" class="gh-item' + (key === activeKey ? ' is-active' : '') + '" data-kind="release" data-tag="' + GHV.esc(row.tagName) + '">'
+            + '<span class="gh-item-top"><span class="gh-item-ico is-open">' + GHV.OCTICONS.tag + '</span><span class="gh-item-title">' + GHV.esc(row.name || row.tagName) + '</span></span>'
+            + '<span class="gh-item-sub"><span>' + GHV.esc(row.tagName) + '</span>' + (row.publishedAt ? '<span>' + GHV.esc(GHV.formatDate(row.publishedAt)) + '</span>' : '') + '</span></button>';
         }
         const key = row.kind + ':' + row.number;
-        const diff = row.kind === 'pr' && (row.additions || row.deletions) ? '<span class="gh-add">+' + row.additions + '</span><span class="gh-del">-' + row.deletions + '</span>' : '';
-        return '<button type="button" class="gh-item' + (key === activeKey ? ' is-active' : '') + '" data-kind="' + esc(row.kind) + '" data-number="' + esc(row.number) + '" data-url="' + esc(row.url || '') + '">'
-          + '<span class="gh-item-top"><span class="gh-dot ' + stateCls(row.state) + '"></span><span class="gh-item-title">' + esc(row.title) + '</span></span>'
-          + '<span class="gh-item-sub"><span>#' + esc(row.number) + '</span>' + (row.author ? '<span>@' + esc(row.author) + '</span>' : '') + diff + '</span></button>';
+        const st = GHV.stateInfo(row);
+        const diff = row.kind === 'pr' && (row.additions || row.deletions) ? '<span class="gh-add">+' + row.additions + '</span><span class="gh-del">−' + row.deletions + '</span>' : '';
+        const comments = Number(row.commentsCount) > 0 ? '<span>· ' + row.commentsCount + '</span>' : '';
+        return '<button type="button" class="gh-item' + (key === activeKey ? ' is-active' : '') + '" data-kind="' + GHV.esc(row.kind) + '" data-number="' + GHV.esc(row.number) + '" data-url="' + GHV.esc(row.url || '') + '">'
+          + '<span class="gh-item-top"><span class="gh-item-ico ' + st.cls + '">' + st.icon + '</span><span class="gh-item-title">' + GHV.esc(row.title) + '</span></span>'
+          + '<span class="gh-item-sub"><span>#' + GHV.esc(row.number) + '</span>' + (row.author ? '<span>@' + GHV.esc(row.author) + '</span>' : '') + diff + comments + '</span></button>';
       }).join('');
     }
 
     function renderDetail() {
       const d = state.selectedDetail;
       extBtn.hidden = !(d && d.url);
-      if (!d) {
-        detailEl.innerHTML = '<div class="gh-empty">Select a PR, issue, or release on the left.<br>Highlight any text to quote it straight into Clanker.</div>';
-        return;
-      }
-      if (d.kind === 'release') {
-        detailEl.innerHTML = '<div class="gh-detail-head"><div class="gh-detail-title-row"><h1 class="gh-detail-title">' + esc(d.name || d.tagName) + '<span class="gh-detail-num">' + esc(d.tagName) + '</span></h1><button type="button" class="gh-btn is-accent" id="ghQuoteWholeBtn">Quote release</button></div><div class="gh-meta-row">' + (d.isLatest ? '<span class="gh-state is-open">Latest</span>' : '') + (d.publishedAt ? '<span>Published ' + esc(fmtDate(d.publishedAt)) + '</span>' : '') + '</div><div class="gh-hint">Select any text below to send a quote directly into Clanker chat.</div></div><div class="gh-section"><div class="gh-body">' + esc(d.body || 'No release notes.') + '</div></div>';
-      } else {
-        const branch = d.kind === 'pr' && d.headRefName ? '<span class="gh-chip">' + esc(d.headRefName) + ' → ' + esc(d.baseRefName || 'main') + '</span>' : '';
-        const labels = (d.labels || []).map((l) => '<span class="gh-chip">' + esc(l) + '</span>').join('');
-        const checks = Array.isArray(d.checks) && d.checks.length
-          ? '<div class="gh-section"><h2 class="gh-section-title">Checks</h2><div class="gh-meta-row">' + d.checks.map((c) => '<span class="gh-chip">' + esc((c.conclusion || c.state || '').toLowerCase() === 'success' ? '✓ ' : '• ') + esc(c.name) + '</span>').join('') + '</div></div>'
-          : '';
-        const files = Array.isArray(d.files) && d.files.length
-          ? '<div class="gh-section"><h2 class="gh-section-title">Changed files (' + d.files.length + ')</h2><div class="gh-files">' + d.files.slice(0, 20).map((f) => '<div class="gh-file-row"><span>' + esc(f.path) + '</span><span><span class="gh-add">+' + (f.additions || 0) + '</span> <span class="gh-del">-' + (f.deletions || 0) + '</span></span></div>').join('') + '</div></div>'
-          : '';
-        const comments = Array.isArray(d.comments) && d.comments.length
-          ? '<div class="gh-section"><h2 class="gh-section-title">Discussion (' + d.comments.length + ')</h2><div class="gh-comments">' + d.comments.map((c) => '<article class="gh-comment"><div class="gh-comment-head"><span>@' + esc(c.author || 'unknown') + '</span><span class="gh-comment-time">' + esc(fmtDate(c.createdAt)) + '</span></div><div class="gh-comment-body">' + esc(c.body || '') + '</div></article>').join('') + '</div></div>'
-          : '';
-        const diff = d.diff
-          ? '<details class="gh-section"><summary class="gh-section-title" style="cursor:pointer">Unified diff</summary><pre class="gh-diff">' + esc(d.diff) + '</pre></details>'
-          : '';
-        detailEl.innerHTML = '<div class="gh-detail-head"><div class="gh-detail-title-row"><h1 class="gh-detail-title">' + esc(d.title) + '<span class="gh-detail-num">#' + esc(d.number) + '</span></h1><button type="button" class="gh-btn is-accent" id="ghQuoteWholeBtn">Quote #' + esc(d.number) + '</button></div><div class="gh-meta-row"><span class="gh-state ' + stateCls(d.state) + '">' + esc(d.isDraft ? 'Draft' : d.state || 'Open') + '</span>' + (d.author ? '<span>by @' + esc(d.author) + '</span>' : '') + branch + labels + '</div><div class="gh-hint">Highlight any text below to quote it straight into Clanker.</div></div>'
-          + '<div class="gh-section"><div class="gh-body">' + esc(d.body || 'No description provided.') + '</div></div>'
-          + checks + files + comments + diff;
-      }
-      document.getElementById('ghQuoteWholeBtn')?.addEventListener('click', () => {
-        const label = d.kind === 'release' ? ('Release ' + d.tagName) : ((d.kind === 'pr' ? 'PR #' : 'Issue #') + d.number + ': ' + d.title);
-        const snippet = [label, d.url, (d.body || '').slice(0, 600)].filter(Boolean).join('\\n');
-        vscode.postMessage({ type: 'quoteToChat', text: snippet, sourceLabel: label, sourceUrl: d.url || '', kind: d.kind, number: d.number || null });
-      });
+      viewCtrl.hideBar();
+      detailInner.innerHTML = GHV.renderDetailHtml(d, { mode: 'stage' });
+      viewCtrl.hydrateMedia();
     }
-
-    function hideQuotePop() {
-      quotePop.hidden = true;
-      pendingQuoteText = '';
-    }
-
-    function updateSelectionQuote() {
-      const sel = window.getSelection?.();
-      const text = sel ? sel.toString().trim() : '';
-      if (!text || text.length < 2 || !sel.rangeCount || !detailEl.contains(sel.anchorNode)) {
-        hideQuotePop();
-        return;
-      }
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
-      if (!rect || (rect.width === 0 && rect.height === 0)) { hideQuotePop(); return; }
-      pendingQuoteText = text.slice(0, 2000);
-      quotePop.hidden = false;
-      const top = Math.max(8, rect.top - 36);
-      const left = Math.max(12, Math.min(window.innerWidth - 150, rect.left + rect.width / 2 - 64));
-      quotePop.style.top = top + 'px';
-      quotePop.style.left = left + 'px';
-    }
-
-    quotePop.addEventListener('mousedown', (e) => e.preventDefault());
-    quotePop.addEventListener('click', () => {
-      if (!pendingQuoteText) return;
-      const d = state.selectedDetail;
-      const sourceLabel = d ? (d.kind === 'release' ? ('Release ' + d.tagName) : ((d.kind === 'pr' ? 'PR #' : 'Issue #') + d.number)) : 'GitHub';
-      vscode.postMessage({
-        type: 'quoteToChat',
-        text: pendingQuoteText,
-        sourceLabel,
-        sourceUrl: d?.url || '',
-        kind: d?.kind || 'github',
-        number: d?.number || null,
-      });
-      hideQuotePop();
-      window.getSelection?.()?.removeAllRanges?.();
-    });
-
-    detailEl.addEventListener('mouseup', () => setTimeout(updateSelectionQuote, 10));
-    detailEl.addEventListener('keyup', () => setTimeout(updateSelectionQuote, 10));
-    document.addEventListener('selectionchange', () => {
-      if (!window.getSelection?.()?.toString().trim()) hideQuotePop();
-    });
 
     listEl.addEventListener('click', (e) => {
       const btn = e.target.closest('.gh-item');
@@ -574,6 +528,12 @@ function renderGithubStageHtml({
         state.selectedDetail = msg.detail;
         renderList();
         renderDetail();
+      } else if (msg.type === 'githubImageData' && msg.requestId != null) {
+        const resolve = pendingImages.get(msg.requestId);
+        if (resolve) {
+          pendingImages.delete(msg.requestId);
+          resolve(msg.dataUrl || '');
+        }
       }
     });
 
@@ -865,14 +825,20 @@ function createStageManager(vscodeApi, opts = {}) {
       evictIfFull(slotId);
     }
 
+    const mediaUri = opts.extensionUri && vscodeApi.Uri?.joinPath
+      ? vscodeApi.Uri.joinPath(opts.extensionUri, 'media')
+      : null;
     const panel = vscodeApi.window.createWebviewPanel(
       'aiChatPanel.githubStage',
       `${displayRepo} · GitHub`,
       { viewColumn: targetColumn, preserveFocus },
-      { enableScripts: true, retainContextWhenHidden: true },
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaUri].filter(Boolean) },
     );
+    const assetUri = (...segs) => (mediaUri && panel.webview.asWebviewUri ? String(panel.webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs))) : '');
     panel.webview.html = renderGithubStageHtml({
       cspSource: panel.webview.cspSource || '',
+      githubViewCssUri: assetUri('github-view.css'),
+      githubViewJsUri: assetUri('github-view.js'),
       repoName: displayRepo,
       ...bundle,
     });
@@ -903,6 +869,9 @@ function createStageManager(vscodeApi, opts = {}) {
         panel.webview.postMessage({ type: 'githubStageData', repoName: record.repoName || displayRepo, ...refreshed });
       } else if (msg.type === 'openExternal' && typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url)) {
         void vscodeApi.env?.openExternal?.(vscodeApi.Uri.parse(msg.url));
+      } else if (msg.type === 'fetchGithubImage' && typeof msg.url === 'string') {
+        const dataUrl = await fetchGithubImageDataUrl(msg.url, { cwd: record.repoRoot || process.cwd() }).catch(() => '');
+        panel.webview.postMessage({ type: 'githubImageData', requestId: msg.requestId, url: msg.url, dataUrl });
       } else if (msg.type === 'quoteToChat' && msg.text) {
         opts.onQuoteToChat?.({
           chatId: record.chatId,
@@ -911,6 +880,7 @@ function createStageManager(vscodeApi, opts = {}) {
           sourceUrl: String(msg.sourceUrl || ''),
           kind: msg.kind || 'github',
           number: msg.number || null,
+          focusComposer: Boolean(msg.focusComposer),
         });
       }
     });

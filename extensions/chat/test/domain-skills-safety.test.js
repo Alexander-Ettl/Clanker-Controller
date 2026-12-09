@@ -1140,4 +1140,35 @@ test('discoverSkills parses replaces/aliases frontmatter and skillWatchDirs reso
   }
 });
 
+test('bundled council skill ships with Theo Browne MIT attribution and delivers across all providers', () => {
+  const { isSkillAutoEnabled } = require('../lib/skill-prefs');
+  const bundledDir = path.resolve(__dirname, '..', 'skills');
+  const licensePath = path.join(bundledDir, 'council', 'LICENSE');
+  assert.ok(fs.existsSync(licensePath), 'council MIT LICENSE file must be bundled');
+  const licenseText = fs.readFileSync(licensePath, 'utf8');
+  assert.match(licenseText, /MIT License/);
+  assert.match(licenseText, /Theo Browne/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-bundled-council-'));
+  try {
+    const home = path.join(tmp, 'home');
+    const opts = { home, env: {}, bundledDir };
+    const { skills } = discoverSkills(opts);
+    const council = skills.find((s) => s.name === 'council');
+    assert.ok(council, 'bundled council skill must be discovered');
+    assert.equal(council.origin, 'bundled');
+    assert.equal(council.author, 'Theo Browne (t3.gg)');
+    assert.equal(council.authorUrl, 'https://github.com/t3dotgg/tstack');
+    assert.equal(isSkillAutoEnabled(council, {}), false, 'council stays opt-in for Auto Skill Matcher');
+
+    for (const provider of ['claude', 'codex', 'gemini', 'copilot']) {
+      const note = resolveAttachedSkillNotes('use skill council\n\nReview this PR', provider, opts);
+      assert.ok(note.includes('Attached skill "council":'), `bundled council skill path must be injected for ${provider}`);
+      assert.ok(note.includes(path.join('council', 'SKILL.md')));
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 })();

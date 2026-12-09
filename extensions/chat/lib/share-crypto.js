@@ -9,6 +9,7 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const MAX_PLAINTEXT_BYTES = 5 * 1024 * 1024;
 const DEFAULT_TTL_SECONDS = 7 * 86400;
+const DEFAULT_SHARE_ENDPOINT = 'https://clanker-share-worker.ettl-alexander.workers.dev';
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -265,6 +266,7 @@ module.exports = {
   SHARE_ENVELOPE_ALG,
   MAX_PLAINTEXT_BYTES,
   DEFAULT_TTL_SECONDS,
+  DEFAULT_SHARE_ENDPOINT,
   encryptSharePayload,
   decryptSharePayload,
   buildShareUrl,

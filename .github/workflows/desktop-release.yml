@@ -1,0 +1,171 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Desktop package version (defaults to apps/desktop/Cargo.toml)'
+        required: false
+        default: ''
+      features:
+        description: 'Cargo features for clanker-desktop (e.g. gpui-ui or empty for headless core)'
+        required: false
+        default: 'gpui-ui'
+      require_sign:
+        description: 'Fail if signing secrets are missing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build & Package (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target_name: linux-x64
+            os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            exe_ext: ''
+          - target_name: win32-x64
+            os: windows-latest
+            platform: win32
+            arch: x64
+            exe_ext: '.exe'
+          - target_name: darwin-arm64
+            os: macos-15
+            platform: darwin
+            arch: arm64
+            exe_ext: ''
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux GPUI system libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libfontconfig1-dev libfreetype6-dev libvulkan-dev pkg-config dpkg-dev
+
+      - name: Build clankerd (release)
+        shell: bash
+        run: |
+          cargo build --release --manifest-path core/Cargo.toml -p clankerd --bin clankerd
+
+      - name: Build clanker-desktop (release)
+        shell: bash
+        env:
+          DESKTOP_FEATURES: ${{ github.event_name == 'workflow_dispatch' && inputs.features || 'gpui-ui' }}
+        run: |
+          if [ -n "$DESKTOP_FEATURES" ]; then
+            cargo build --release --manifest-path apps/desktop/Cargo.toml --features "$DESKTOP_FEATURES"
+          else
+            cargo build --release --manifest-path apps/desktop/Cargo.toml
+          fi
+
+      - name: Import macOS signing certificate (when configured)
+        if: matrix.platform == 'darwin' && secrets.APPLE_CERT_P12 != '' && secrets.APPLE_CERT_PASSWORD != ''
+        shell: bash
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/clanker-sign.keychain-db"
+          security create-keychain -p "temp-pass" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "temp-pass" "$KEYCHAIN"
+          echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Package desktop installer & bundle
+        shell: bash
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REQUIRE_SIGN: ${{ inputs.require_sign }}
+        run: |
+          VERSION="${INPUT_VERSION}"
+          if [ -z "$VERSION" ] && [[ "${GITHUB_REF_NAME}" == desktop-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#desktop-v}"
+          fi
+          ARGS=(
+            scripts/package-desktop.mjs
+            --platform "${{ matrix.platform }}"
+            --arch "${{ matrix.arch }}"
+            --bin "apps/desktop/target/release/clanker-desktop${{ matrix.exe_ext }}"
+            --clankerd "core/target/release/clankerd${{ matrix.exe_ext }}"
+            --out "${RUNNER_TEMP}/desktop-dist/${{ matrix.target_name }}"
+            --sign
+          )
+          if [ -n "$VERSION" ]; then
+            ARGS+=(--version "$VERSION")
+          fi
+          if [ "$REQUIRE_SIGN" = "true" ]; then
+            ARGS+=(--require-sign)
+          fi
+          node "${ARGS[@]}"
+
+      - name: Upload platform artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target_name }}
+          path: ${{ runner.temp }}/desktop-dist/${{ matrix.target_name }}/*
+          if-no-files-found: error
+
+  publish:
+    name: Assemble Checksums & Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/all-artifacts
+          merge-multiple: true
+
+      - name: Build combined SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd "${RUNNER_TEMP}/all-artifacts"
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clanker-desktop-release-bundle
+          path: ${{ runner.temp }}/all-artifacts/*
+
+      - name: Create GitHub Release (desktop-v* tags)
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: ${{ runner.temp }}/all-artifacts/*

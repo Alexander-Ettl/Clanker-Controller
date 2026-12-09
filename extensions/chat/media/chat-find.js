@@ -13,7 +13,7 @@
   'use strict';
 
   const BLOCK = 'p, li, div, pre, h1, h2, h3, h4, h5, h6, td, th, blockquote, tr, dt, dd, summary';
-  const ROOTS_ALL = '.msg-user-text, .msg-assistant .msg-body, .msg-attachments .attachment-name, .tool-card, .thought-body, .question-body';
+  const ROOTS_ALL = '.msg-user-text, .msg-assistant .msg-body, .msg-attachments .attachment-name, .tool-card, .thought-title, .thought-body, .question-body';
   const ROOTS_REPLIES = '.msg-assistant .msg-body';
   const SKIP = 'button:not(.file-badge, .question-option, .tv-item, .tv-file), svg, .katex-mathml, [aria-hidden="true"], .msg-actions, .code-head, .code-copy, .tool-meta, .tool-time, .tool-state, .tv-head, .tv-num';
   const ALIASES_ALL = '.file-badge[data-path], .chat-image-card[data-path], a[data-external-url], .msg-attachments .attachment-chip, .tool-label[title], .tv-item[data-path], .tv-file[data-path]';

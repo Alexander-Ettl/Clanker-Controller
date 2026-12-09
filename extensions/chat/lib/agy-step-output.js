@@ -79,6 +79,32 @@ function readStepResult(conversationId, stepIndex, { home } = {}) {
   return { text: cleanResult(text), task: parseBackgroundTask(text) };
 }
 
+/**
+ * Reads an `ERROR_MESSAGE` step's text from agy's transcript (`logs/transcript.jsonl` or `logs/transcript_full.jsonl`).
+ * agy emits `step_update` with `step_type: "error_message"` without the error string; the actual API error lives here.
+ */
+function readStepError(conversationId, stepIndex, { home } = {}) {
+  const dir = brainDir(conversationId, home);
+  if (!dir || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
+  for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
+    try {
+      const { text: tail, whole } = readPart(path.join(dir, 'logs', name), TRANSCRIPT_TAIL, true);
+      const lines = tail.split('\n');
+      if (!whole) lines.shift();
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes(`"step_index":${stepIndex},`) && !lines[i].includes(`"step_index": ${stepIndex},`)) continue;
+        let entry;
+        try { entry = JSON.parse(lines[i]); } catch { continue; }
+        if (entry?.step_index === stepIndex && (entry.type === 'ERROR_MESSAGE' || entry.status === 'ERROR')) {
+          const msg = at(entry.error).trim() || at(entry.content).trim();
+          if (msg) return msg;
+        }
+      }
+    } catch { /* try next transcript file */ }
+  }
+  return null;
+}
+
 /** The number that ends a task id: "<conversation>/task-262" -> "task-262". */
 const shortTaskId = (id) => at(id).split('/').pop();
 
@@ -126,4 +152,4 @@ function findTaskDescription(conversationId, taskId, { home } = {}) {
   return '';
 }
 
-module.exports = { brainDir, readStepResult, readTaskLog, taskLabel, findTaskDescription, parseBackgroundTask, cleanResult, shortTaskId };
+module.exports = { brainDir, readStepResult, readStepError, readTaskLog, taskLabel, findTaskDescription, parseBackgroundTask, cleanResult, shortTaskId };

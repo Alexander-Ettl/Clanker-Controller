@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "group-grid-stateful",
+      "input": {
+        "type": "group",
+        "layout": "grid",
+        "title": "Damped Filter Explorer",
+        "subtitle": "Shared live state across calculator, KPI, and curve",
+        "state": { "d": 0.2, "w": 2.2 },
+        "items": [
+          {
+            "type": "calc",
+            "title": "Parameters",
+            "inputs": [
+              { "name": "d", "label": "Damping (d)", "min": 0.05, "max": 0.8, "step": 0.05, "value": 0.2 },
+              { "name": "w", "label": "Frequency (w)", "min": 0.5, "max": 5, "step": 0.1, "value": 2.2 }
+            ],
+            "outputs": [
+              { "label": "Decay @ t=5", "expr": "exp(-d*5)", "decimals": 3, "highlight": true },
+              { "label": "Period", "expr": "2*pi/w", "unit": " s", "decimals": 2 }
+            ]
+          },
+          {
+            "type": "plot",
+            "title": "Impulse Response",
+            "domain": [0, 10],
+            "range": [-1.2, 1.2],
+            "curves": [
+              { "label": "y(t)", "expr": "exp(-d*x) * cos(w*x)" },
+              { "label": "envelope", "expr": "exp(-d*x)" }
+            ]
+          },
+          {
+            "type": "metric",
+            "title": "Live KPI",
+            "items": [
+              { "label": "Q-factor", "expr": "w / (2 * d)", "decimals": 2 },
+              { "label": "Half-life", "expr": "ln(2) / d", "unit": " s", "decimals": 2 }
+            ]
+          }
+        ],
+        "actions": [
+          { "label": "Apply parameters", "prompt": "Tune the filter with d={{d}} and w={{w}}.", "variant": "primary" },
+          { "label": "Export coefficients", "prompt": "Generate C coefficients for d={{d}}, w={{w}}." }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "type": "group",
+        "layout": "grid",
+        "itemCount": 3,
+        "actionCount": 2,
+        "skipped": 0,
+        "interpolatedPrompt": "Tune the filter with d=0.2 and w=2.2."
+      }
+    },
+    {
+      "id": "group-tabs-recovery",
+      "input": {
+        "type": "group",
+        "layout": "tabs",
+        "title": "Architecture Views",
+        "items": [
+          {
+            "type": "metric",
+            "tabLabel": "Metrics",
+            "items": [{ "label": "p95", "value": "27 ms", "delta": "-19%", "trend": "up" }]
+          },
+          {
+            "type": "group",
+            "layout": "stack",
+            "items": [{ "type": "metric", "items": [{ "label": "Nested", "value": "nope" }] }]
+          },
+          {
+            "type": "compare",
+            "tabLabel": "Matrix",
+            "columns": [{ "label": "Rust", "highlight": true }, "Legacy"],
+            "rows": [
+              { "feature": "Binary", "values": ["2.3 MB", "3.8 MB"] },
+              { "feature": "Offline", "values": [true, false] }
+            ]
+          },
+          {
+            "type": "unknown-widget",
+            "items": []
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "type": "group",
+        "layout": "tabs",
+        "itemCount": 2,
+        "actionCount": 0,
+        "skipped": 2
+      }
+    },
+    {
+      "id": "compare-sortable-actions",
+      "input": {
+        "type": "compare",
+        "title": "Runtime Candidates",
+        "featureLabel": "Metric",
+        "columns": [
+          { "label": "clankerd", "badge": "Fastest", "highlight": true },
+          { "label": "Node host" }
+        ],
+        "rows": [
+          { "feature": "Binary size", "values": ["2.3 MB", "85 MB"] },
+          { "feature": "Cold start", "values": ["8 ms", "125 ms"] },
+          { "feature": "Zero C deps", "values": [true, false] }
+        ],
+        "actions": [
+          { "label": "Benchmark clankerd", "prompt": "Run the clankerd benchmark suite now.", "variant": "primary" },
+          { "label": "Missing prompt" }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "type": "compare",
+        "colCount": 2,
+        "rowCount": 3,
+        "sortable": true,
+        "actionCount": 1,
+        "skipped": 1
+      }
+    }
+  ]
+}

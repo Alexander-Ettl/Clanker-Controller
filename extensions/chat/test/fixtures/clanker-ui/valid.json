@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "chart-multi-series",
+      "input": {
+        "type": "chart",
+        "variant": "bar",
+        "title": "Latency p95",
+        "unit": " ms",
+        "labels": ["Jan", "Feb", "Mar"],
+        "series": [
+          { "name": "Rust", "values": [42, 31, 27] },
+          { "name": "Legacy", "values": [95, 88, 84] }
+        ]
+      },
+      "expected": { "type": "chart", "variant": "bar", "seriesCount": 2, "labelCount": 3, "skipped": 0 }
+    },
+    {
+      "id": "chart-donut-shorthand",
+      "input": {
+        "type": "Chart",
+        "variant": "donut",
+        "title": "Token Split",
+        "data": [
+          { "label": "Context", "value": 42 },
+          { "label": "Output", "value": 18 }
+        ]
+      },
+      "expected": { "type": "chart", "variant": "donut", "seriesCount": 1, "labelCount": 2, "skipped": 0 }
+    },
+    {
+      "id": "plot-parametric",
+      "input": {
+        "type": "plot",
+        "title": "Damped Wave",
+        "domain": [0, 10],
+        "curves": [
+          { "label": "wave", "expr": "exp(-d*x)*cos(w*x)" },
+          { "label": "env", "expr": "exp(-d*x)" }
+        ],
+        "params": [
+          { "name": "d", "min": 0.05, "max": 1, "value": 0.2 },
+          { "name": "w", "min": 0.5, "max": 5, "value": 2 }
+        ]
+      },
+      "expected": { "type": "plot", "curveCount": 2, "paramCount": 2, "skipped": 0 }
+    },
+    {
+      "id": "calc-monthly-spend",
+      "input": {
+        "type": "calc",
+        "title": "Spend",
+        "inputs": [
+          { "name": "mtok", "min": 1, "max": 50, "value": 10 },
+          { "name": "price", "min": 0.5, "max": 15, "value": 3 }
+        ],
+        "outputs": [
+          { "label": "Monthly", "expr": "mtok * price * 30", "prefix": "$" },
+          { "label": "Daily", "expr": "mtok * price", "prefix": "$" }
+        ]
+      },
+      "expected": { "type": "calc", "inputCount": 2, "outputCount": 2, "skipped": 0 }
+    },
+    {
+      "id": "metric-kpi-grid",
+      "input": {
+        "type": "metric",
+        "title": "Health",
+        "items": [
+          { "label": "Tests", "value": "518", "delta": "+24", "trend": "up", "sparkline": [460, 490, 518] },
+          { "label": "Errors", "value": "0", "trend": "flat" }
+        ]
+      },
+      "expected": { "type": "metric", "itemCount": 2, "skipped": 0 }
+    },
+    {
+      "id": "compare-matrix",
+      "input": {
+        "type": "compare",
+        "title": "Renderers",
+        "columns": [{ "label": "Vanilla", "highlight": true }, "CDN"],
+        "rows": [
+          { "feature": "Offline", "values": [true, false] },
+          { "feature": "Size", "values": ["15 KB", "900 KB"] }
+        ]
+      },
+      "expected": { "type": "compare", "colCount": 2, "rowCount": 2, "skipped": 0 }
+    },
+    {
+      "id": "map-route",
+      "input": {
+        "type": "map",
+        "title": "Munich Walk",
+        "route": true,
+        "pins": [
+          { "label": "Marienplatz", "lat": 48.1371, "lng": 11.5754 },
+          { "label": "TUM", "lat": 48.1497, "lng": 11.5679 }
+        ]
+      },
+      "expected": { "type": "map", "pinCount": 2, "isRoute": true, "skipped": 0 }
+    }
+  ]
+}

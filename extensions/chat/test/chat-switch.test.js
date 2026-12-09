@@ -11,18 +11,28 @@ const { ChatRecovery } = require('../lib/chat-recovery');
 const { ChatFind } = require('../lib/chat-find');
 
 const origModuleLoad = Module._load;
-let ChatWindowHost, ChatWindowManager;
+const createdPanels = [];
+let ChatWindowHost, ChatWindowManager, LauncherViewProvider;
 try {
   Module._load = function (request, ...args) {
     return request === 'vscode'
       ? {
+          ViewColumn: { Beside: -2 },
+          Uri: { joinPath: (...parts) => parts.join('/'), file: (p) => p },
           env: { language: 'en' },
           workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-          window: { showInformationMessage: () => {} },
+          window: {
+            showInformationMessage: () => {},
+            createWebviewPanel: (viewType, title, showOptions, options) => {
+              const panel = { viewType, title, showOptions, options, revealed: 0, reveal() { this.revealed++; } };
+              createdPanels.push(panel);
+              return panel;
+            },
+          },
         }
       : origModuleLoad.call(this, request, ...args);
   };
-  ({ ChatWindowHost, ChatWindowManager } = require('../extension'));
+  ({ ChatWindowHost, ChatWindowManager, LauncherViewProvider } = require('../extension'));
 } finally {
   Module._load = origModuleLoad;
 }
@@ -199,4 +209,51 @@ test('restoreChat cancels stale cold loads when the user switches again before d
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(attached, ['chat-c'], 'stale chat-b load never overwrites chat-c');
   assert.deepEqual(released, ['chat-b'], 'stale unused run-b is released');
+});
+
+test('ChatWindowManager.open({ detached: true }) pops out sidebar chat into an editor tab and reuses an existing detached tab', async () => {
+  createdPanels.length = 0;
+  const runA = { chat: { id: 'chat-a', title: 'Active sidebar chat', messages: [] } };
+  const sidebarHost = { chat: runA.chat, panel: { revealed: 0, reveal() { this.revealed++; } } };
+  const manager = new ChatWindowManager('/ext', {
+    sessionDir: '/tmp/session',
+    defaultProjectId: null,
+  });
+  manager.sidebar = sidebarHost;
+  manager.hosts.add(sidebarHost);
+  manager.runFor = (id) => (id === 'chat-a' ? runA : null);
+  manager.wire = (panel, run) => {
+    const detachedHost = { chat: run.chat, panel };
+    manager.hosts.add(detachedHost);
+    return detachedHost;
+  };
+
+  // Non-detached open still reveals the sidebar showing chat-a.
+  const reusedSidebar = manager.open('chat-a', { detached: false });
+  assert.equal(reusedSidebar, sidebarHost);
+  assert.equal(sidebarHost.panel.revealed, 1);
+  assert.equal(createdPanels.length, 0);
+
+  // Detached open pops chat-a out into a new editor panel instead of revealing sidebar.
+  const popped = manager.open('chat-a', { detached: true });
+  assert.notEqual(popped, sidebarHost);
+  assert.equal(createdPanels.length, 1);
+  assert.equal(createdPanels[0].viewType, 'aiChatPanel.chatWindow');
+  assert.equal(sidebarHost.panel.revealed, 1, 'sidebar is not revealed again when popping out');
+
+  // Calling detached open again reveals the already-open detached tab instead of duplicating it.
+  const poppedAgain = manager.open('chat-a', { detached: true });
+  assert.equal(poppedAgain, popped);
+  assert.equal(createdPanels.length, 1);
+  assert.equal(popped.panel.revealed, 1);
+
+  // Both ChatWindowHost and LauncherViewProvider route popOutChat to open(id, { detached: true }).
+  const openCalls = [];
+  const stubManager = { open: (id, opts) => openCalls.push({ id, opts }) };
+  await ChatWindowHost.prototype.handleMessage.call({ deps: { chatWindowManager: stubManager } }, { type: 'popOutChat', id: 'chat-a' });
+  LauncherViewProvider.prototype.handleMessage.call({ deps: { chatWindowManager: stubManager } }, { type: 'popOutChat', id: 'chat-b' });
+  assert.deepEqual(openCalls, [
+    { id: 'chat-a', opts: { detached: true } },
+    { id: 'chat-b', opts: { detached: true } },
+  ]);
 });

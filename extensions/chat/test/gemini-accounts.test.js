@@ -244,3 +244,44 @@ test('a one-off quota read for another profile runs its own hub under that HOME 
   assert.match(spawned.args[1], /--hub --hub-port \d+ --csrf_token /);
   assert.equal(spawned.child.killed, true);
 });
+
+test('readQuotaOnce retries RetrieveUserQuotaSummary after startup ECONNREFUSED instead of degrading to 1-stat GetUserStatus', async () => {
+  const { readQuotaOnce } = require('../lib/antigravity-quota.js');
+  if (process.platform !== 'linux') return;
+  const http = require('node:http');
+  const { EventEmitter } = require('node:events');
+
+  const fullSummary = {
+    groups: [
+      { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.85, resetTime: '2026-12-09T08:00:00Z' }, { bucketId: 'gemini-weekly', remainingFraction: 0.03, resetTime: '2026-12-13T13:29:00Z' }] },
+      { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', remainingFraction: 1 }, { bucketId: '3p-weekly', remainingFraction: 0.42, resetTime: '2026-12-13T13:29:00Z' }] },
+    ],
+  };
+  let server = null;
+  const hits = [];
+  const spawnFn = (_file, args) => {
+    const port = Number(args[1].match(/--hub-port (\d+)/)[1]);
+    const child = new EventEmitter();
+    child.pid = 999998;
+    child.kill = () => { server?.close(); };
+    // Start listening AFTER the first poll attempt so attempt 0 hits genuine ECONNREFUSED.
+    setTimeout(() => {
+      server = http.createServer((req, res) => {
+        hits.push(req.url);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (req.url.endsWith('RetrieveUserQuotaSummary')) res.end(JSON.stringify(fullSummary));
+        else res.end(JSON.stringify({ userStatus: { cascadeModelConfigData: { clientModelConfigs: [{ label: 'Gemini 4 Neon', quotaInfo: { remainingFraction: 0.03, resetTime: '2026-12-13T13:29:00Z' } }] } } }));
+      });
+      server.listen(port, '127.0.0.1');
+    }, 45);
+    return child;
+  };
+  try {
+    const data = await readQuotaOnce({ account: 'ettl4', env: { HOME: '/profiles/ettl4' }, agyPath: '/bin/agy', spawnFn, attempts: 12, waitMs: 20 });
+    assert.deepEqual(data, fullSummary, 'must return full multi-group summary once hub finishes starting');
+    assert.ok(hits.some((u) => u.endsWith('RetrieveUserQuotaSummary')), 'must retry RetrieveUserQuotaSummary');
+    assert.ok(!hits.some((u) => u.endsWith('GetUserStatus')), 'must not degrade to 1-stat GetUserStatus after ECONNREFUSED');
+  } finally {
+    server?.close();
+  }
+});

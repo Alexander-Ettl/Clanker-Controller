@@ -1252,6 +1252,54 @@ test('loadTree returns chats-only mode for a non-Git project directory', async (
   }
 });
 
+test('loadTree flags merged secondary worktrees while leaving fresh and unmerged worktrees active', async () => {
+  const root = makeTempDir('clanker-wt-merged-');
+  const repo = path.join(root, 'repo');
+  const wtMerged = path.join(root, 'wt-merged');
+  const wtActive = path.join(root, 'wt-active');
+  const wtFresh = path.join(root, 'wt-fresh');
+  fs.mkdirSync(repo, { recursive: true });
+  const git = (cwd, args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString('utf8');
+  try {
+    git(repo, ['init', '-b', 'main']);
+    git(repo, ['config', 'user.email', 'test@example.com']);
+    git(repo, ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
+    git(repo, ['add', 'base.txt']);
+    git(repo, ['commit', '-m', 'Initial commit']);
+
+    // Create a feature branch in a worktree, commit, merge it into main, then advance main.
+    git(repo, ['worktree', 'add', '-b', 'feat-merged', wtMerged]);
+    fs.writeFileSync(path.join(wtMerged, 'merged.txt'), 'done\n');
+    git(wtMerged, ['add', 'merged.txt']);
+    git(wtMerged, ['commit', '-m', 'Merged feature']);
+    git(repo, ['merge', '--no-ff', 'feat-merged', '-m', 'Merge feat-merged']);
+    fs.writeFileSync(path.join(repo, 'after.txt'), 'after\n');
+    git(repo, ['add', 'after.txt']);
+    git(repo, ['commit', '-m', 'Post-merge commit']);
+
+    // Create an unmerged active worktree with its own commit.
+    git(repo, ['worktree', 'add', '-b', 'feat-active', wtActive]);
+    fs.writeFileSync(path.join(wtActive, 'wip.txt'), 'wip\n');
+    git(wtActive, ['add', 'wip.txt']);
+    git(wtActive, ['commit', '-m', 'Active feature']);
+
+    // Create a fresh worktree sitting at main's tip (not yet committed).
+    git(repo, ['worktree', 'add', '-b', 'feat-fresh', wtFresh]);
+
+    const tree = await gitTree.loadTree({ workspaceDir: repo });
+    const byBranch = new Map(tree.worktrees.map((w) => [w.branch, w]));
+    assert.equal(byBranch.get('feat-merged')?.merged, true);
+    assert.equal(byBranch.get('feat-merged')?.mergedInto, 'main');
+    assert.equal(byBranch.get('feat-merged')?.dirtyCount, 0);
+    assert.equal(byBranch.get('feat-active')?.merged, false);
+    assert.equal(byBranch.get('feat-active')?.mergedInto, null);
+    assert.equal(byBranch.get('feat-fresh')?.merged, false, 'fresh worktree at main HEAD must not be labeled merged');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('ChatStore summary index preserves fork and git provenance metadata', () => {
   const dir = makeTempDir('clanker-store-prov-');
   try {

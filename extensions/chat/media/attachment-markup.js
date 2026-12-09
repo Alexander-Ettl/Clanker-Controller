@@ -583,9 +583,10 @@
       const prevActive = document.activeElement;
       syncingUndoSink = true;
       try {
+        // Blur + refocus breaks Blink's TypingCommand coalescing so each stroke is always its own native undo entry.
+        if (document.activeElement === undoSink) undoSink.blur();
         undoSink.focus({ preventScroll: true });
         undoSink.setSelectionRange(undoSink.value.length, undoSink.value.length);
-        // Alternating tokens with a newline prevent Chromium from coalescing consecutive steps into a single undo entry.
         const token = `${(++undoSinkSeq % 2) ? 'a' : 'b'}\n`;
         if (!document.execCommand('insertText', false, token)) undoSink.value += token;
       } finally {
@@ -659,7 +660,7 @@
       const half = (item.size || 0) / 2;
       return item.points.some(p => p[0] - half < b.left || p[1] - half < b.top || p[0] + half > b.right || p[1] + half > b.bottom);
     };
-    function applyBounds(next) {
+    function applyBounds(next, { forceReset = false } = {}) {
       const extW = next.right - next.left, extH = next.bottom - next.top;
       const changed = canvas.width !== extW || canvas.height !== extH || !stage.style.aspectRatio || next.left !== ext.left || next.top !== ext.top || next.right !== ext.right || next.bottom !== ext.bottom;
       ext = next;
@@ -672,6 +673,10 @@
         image.style.width = `${(W / extW) * 100}%`;
         image.style.height = `${(H / extH) * 100}%`;
         stage.classList.toggle('is-extended', isExtended(ext));
+      } else if (forceReset) {
+        // Reassigning canvas.width resets the 2D backing store and unconditionally marks the GPU canvas layer dirty
+        // in Chromium/Electron, preventing stale compositor textures after Ctrl+Z / Undo / Redo / Clear.
+        canvas.width = extW;
       }
     }
 
@@ -786,6 +791,7 @@
 
     const redraw = () => {
       const extW = ext.right - ext.left, extH = ext.bottom - ext.top;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, extW, extH);
       if (isExtended(ext)) {
         // Fill only the newly extended area outside [0..W, 0..H] so transparent originals keep their checkerboard.
@@ -815,8 +821,16 @@
       else if (draft) renderLiveOverlay(draftPreviewItem(), false);
       else clearLiveOverlay();
     };
-    const refreshBoundsAndRedraw = () => { applyBounds(computeBounds(marks)); redraw(); };
-    let frame = 0; const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; redraw(); }); };
+    let frame = 0;
+    const cancelScheduled = () => { if (frame) { cancelAnimationFrame(frame); frame = 0; } };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; redraw(); }); };
+    const refreshBoundsAndRedraw = ({ forceReset = false } = {}) => {
+      cancelScheduled();
+      applyBounds(computeBounds(marks), { forceReset });
+      redraw();
+      // Kick one rAF repaint after destructive history/clear updates so Electron's compositor commits the frame at once.
+      if (forceReset) schedule();
+    };
     const remember = () => { history.push(JSON.stringify(marks)); if (history.length > MAX_HISTORY) history.shift(); redoStack.length = 0; armUndoSinkStep(); sync(); };
 
     // ---------- toolbar & color wheel ----------
@@ -924,27 +938,34 @@
           : `${marks.length ? `${marks.length} ${marks.length === 1 ? 'mark' : 'marks'}. ` : ''}Draw outside the image to expand. Shift for straight line · Scroll to zoom · Alt-drag to pan.`;
     }
     function performUndo({ fromSink = false } = {}) {
+      cancelScheduled();
+      active = null;
+      clearLiveOverlay();
       commitText();
       const previous = history.pop();
       if (previous != null) {
         redoStack.push(JSON.stringify(marks));
         if (redoStack.length > MAX_HISTORY) redoStack.shift();
         marks = JSON.parse(previous);
-        refreshBoundsAndRedraw();
+        refreshBoundsAndRedraw({ forceReset: true });
         if (!fromSink) syncUndoSinkAfterHistoryMove('undo');
         else if (history.length > 0 && !undoSink.value) armUndoSinkStep();
       }
       sync();
     }
     function performRedo({ fromSink = false } = {}) {
+      cancelScheduled();
+      active = null;
+      clearLiveOverlay();
       commitText();
       const next = redoStack.pop();
       if (next != null) {
         history.push(JSON.stringify(marks));
         if (history.length > MAX_HISTORY) history.shift();
         marks = JSON.parse(next);
-        refreshBoundsAndRedraw();
+        refreshBoundsAndRedraw({ forceReset: true });
         if (!fromSink) syncUndoSinkAfterHistoryMove('redo');
+        else if (history.length > 0 && !undoSink.value) armUndoSinkStep();
       }
       sync();
     }
@@ -965,7 +986,7 @@
     });
     undo.addEventListener('click', (e) => { performUndo(); if (e.detail > 0) focusUndoSink(); });
     redo.addEventListener('click', (e) => { performRedo(); if (e.detail > 0) focusUndoSink(); });
-    clear.addEventListener('click', (e) => { commitText(); if (!marks.length) return; remember(); marks = []; refreshBoundsAndRedraw(); sync(); if (e.detail > 0) focusUndoSink(); });
+    clear.addEventListener('click', (e) => { commitText(); if (!marks.length) return; remember(); marks = []; active = null; refreshBoundsAndRedraw({ forceReset: true }); sync(); if (e.detail > 0) focusUndoSink(); });
 
     // ---------- pointer ----------
     const pointOf = (event) => {
@@ -1004,8 +1025,8 @@
       if (!draft) return;
       const { input, at, size, color: hex } = draft; draft = null;
       const text = cleanNoteText(input.value); input.remove();
-      if (text) { remember(); marks.push({ kind: 'text', color: hex, size, x: Math.round(at[0] * 10) / 10, y: Math.round(at[1] * 10) / 10, text }); refreshBoundsAndRedraw(); sync(); }
-      else { liveSvg.replaceChildren(); }
+      if (text) { remember(); marks.push({ kind: 'text', color: hex, size, x: Math.round(at[0] * 10) / 10, y: Math.round(at[1] * 10) / 10, text }); refreshBoundsAndRedraw({ forceReset: true }); sync(); }
+      else { liveSvg.replaceChildren(); focusUndoSink(); }
     }
     function startText(point) {
       const size = Math.max(12, Math.round(Math.max(W, H) / 30 * thick / Math.max(0.5, navigation.scale)));
@@ -1031,7 +1052,7 @@
       const radius = base * 2.5 / Math.max(0.5, navigation.scale), left = marks.filter(m => !hits(ctx, m, point, radius));
       if (left.length === marks.length) return;
       if (!active.remembered) { remember(); active.remembered = true; } // one undo step per drag
-      marks = left; refreshBoundsAndRedraw(); sync();
+      marks = left; refreshBoundsAndRedraw({ forceReset: true }); sync();
     }
     stageWrap.addEventListener('pointerdown', (event) => {
       if (suppressNextStageDown) { suppressNextStageDown = false; return; }
@@ -1096,6 +1117,7 @@
       active = null; refreshBoundsAndRedraw(); sync();
     };
     stageWrap.addEventListener('pointerup', lift); stageWrap.addEventListener('pointercancel', lift);
+    stageWrap.addEventListener('lostpointercapture', (event) => { if (active) lift(event); });
 
     // ---------- finish ----------
     function exportPng() {
@@ -1174,7 +1196,7 @@
       }
     }
     root.addEventListener('click', (event) => {
-      if (event.detail > 0 && event.target.closest('button') && !event.target.closest('.markup-wheel-pop') && !wheel.isOpen) focusUndoSink();
+      if (event.detail > 0 && !event.target.closest('input, textarea, .markup-wheel-pop') && !wheel.isOpen) focusUndoSink();
     });
     window.addEventListener('keydown', onKey, true);
     applyBounds(computeBounds(marks));

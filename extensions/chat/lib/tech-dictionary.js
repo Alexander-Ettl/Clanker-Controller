@@ -298,11 +298,17 @@ function formatCandidate(candidate, originalStem, suffix) {
   return suffix ? out + suffix : out;
 }
 
-const PRECOMPUTED = TECH_DICTIONARY.map(term => {
-  const f = fold(term);
-  const p = phoneticKey(f);
-  return { term, f, p, c: consonantKey(p), boost: 0 };
-});
+let precomputedPool = null;
+function getPrecomputed() {
+  if (!precomputedPool) {
+    precomputedPool = TECH_DICTIONARY.map(term => {
+      const f = fold(term);
+      const p = phoneticKey(f);
+      return { term, f, p, c: consonantKey(p), boost: 0 };
+    });
+  }
+  return precomputedPool;
+}
 
 /**
  * Ranks spelling suggestions from the built-in tech dictionary plus user/project terms.
@@ -315,7 +321,7 @@ function suggestFromVocabulary(word, extraTerms = [], { limit = 5 } = {}) {
   const qPhon = phoneticKey(qFold);
   const qCons = consonantKey(qPhon);
 
-  const pool = [...PRECOMPUTED];
+  const pool = [...getPrecomputed()];
   const seenFold = new Set(TECH_FOLDED);
   for (const raw of extraTerms) {
     if (typeof raw !== 'string' || !raw.trim()) continue;

@@ -181,10 +181,10 @@ const FIXTURES = {
       api.fleet({ models: [], clis: {}, services: { routing: { config: ${JSON.stringify(ROUTING_DEFAULTS)}, usage: { neurons: 1200, groq_requests: 86, groq_tokens: 197631 }, models: ${JSON.stringify(SAMPLE_MODELS)}, connected: { cloudflare: ${flag('connected', 'both') !== 'none'}, groq: ${flag('connected', 'both') === 'both'} }, reset: new Date(Date.now() + 5 * 3600e3).toISOString() } } });
       ${flag('open') ? "document.querySelectorAll('.cs-route-hero, .cs-svc').forEach((node) => { node.open = true; });" : ''}`,
   },
-  // The composer picker (main.js renderModelMenu): Auto, models and Auto-Verify.
+  // The composer picker (main.js renderModelMenu): Auto and models.
   'model-menu': {
     width: 300,
-    body: `<div class="model-menu is-open glass" style="position:static;opacity:1;visibility:visible;transform:none;border-radius:16px"><div class="model-group"><button class="model-option" aria-selected="true"><span class="model-option-text"><span class="model-option-label">Auto</span><span class="model-option-hint">Picks a model for each task</span></span></button></div><div class="model-group"><div class="model-group-head">Claude Code</div><button class="model-option" aria-selected="false"><span class="model-option-text"><span class="model-option-label">Claude Sonnet 5.5 High</span></span></button></div><div class="model-group model-footer"><button class="model-verify" role="switch" aria-checked="false"><span class="model-verify-icon"></span><span class="model-option-text"><span class="model-option-label">Auto-Verify</span><span class="model-option-hint">Check the work after every change, for every model</span></span><span class="model-verify-switch"></span></button></div></div>`,
+    body: `<div class="model-menu is-open glass" style="position:static;opacity:1;visibility:visible;transform:none;border-radius:16px"><div class="model-group"><button class="model-option" aria-selected="true"><span class="model-option-text"><span class="model-option-label">Auto</span><span class="model-option-hint">Picks a model for each task</span></span></button></div><div class="model-group"><div class="model-group-head">Claude Code</div><button class="model-option" aria-selected="false"><span class="model-option-text"><span class="model-option-label">Claude Sonnet 5.5 High</span></span></button></div></div>`,
   },
   settings: {
     width: 440,

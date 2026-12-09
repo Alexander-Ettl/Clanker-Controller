@@ -847,44 +847,118 @@
   const FOLDER_OPEN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 9.8 3.5-3.6 3.5 3.6"/></svg>';
   const PIN_BADGE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>';
   const MENU_ICONS = {
+    popout: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 9v2.5a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2H7"/><path d="M10 2.5h3.5V6M13.5 2.5 8 8"/></svg>',
     rename: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l2 2M3 13l.7-2.8 7-7 2.1 2.1-7 7L3 13z"/></svg>',
     pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>',
+    category: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 8.3V3.8A1.2 1.2 0 0 1 3.8 2.6h4.5l5.1 5.1a1.4 1.4 0 0 1 0 2l-3.7 3.7a1.4 1.4 0 0 1-2 0z"/><circle cx="5.9" cy="5.9" r="1" fill="currentColor" stroke="none"/></svg>',
+    folder: FOLDER_ICON_SVG,
     fork: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="11" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M5 5v1.5A2.5 2.5 0 0 0 7.5 9h1A2.5 2.5 0 0 0 11 6.5V5M8 9v2"/></svg>',
+    branches: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.4"/><circle cx="4.5" cy="12.5" r="1.4"/><circle cx="11.5" cy="8" r="1.4"/><path d="M4.5 4.9v6.2M4.5 8h5.6"/></svg>',
+    share: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9.5v-7m0 0L5.5 5M8 2.5 10.5 5M3 10.5v1.8A1.2 1.2 0 0 0 4.2 13.5h7.6a1.2 1.2 0 0 0 1.2-1.2v-1.8"/></svg>',
     stop: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg>',
     delete: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.5a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.5"/></svg>',
   };
 
-  function showRailMenu(x, y, label, entries) {
+  function showRailMenu(x, y, label, entries, options = {}) {
     if (typeof window.showClankerContextMenu === 'function') {
-      window.showClankerContextMenu(x, y, label, entries);
+      window.showClankerContextMenu(x, y, label, entries, null, options);
       return;
     }
     closeRailMenu?.();
+    const { heading = '', subheading = '', badge = null, className = '' } = options || {};
     const menu = document.createElement('div');
-    menu.className = 'image-context-menu';
+    menu.className = `image-context-menu${className ? ` ${className}` : ''}`;
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', label);
-    const items = entries.map(({ icon, text, action, danger, disabled, run }) => {
+    const items = [];
+    const buildItem = ({ icon = '', text, action, hint, danger, disabled, title, selected, accent, run }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `image-context-item${danger ? ' is-danger' : ''}`;
+      btn.className = `image-context-item${danger ? ' is-danger' : ''}${selected ? ' is-selected' : ''}${accent ? ` is-accent-${accent}` : ''}`;
+      if (selected !== undefined) btn.setAttribute('aria-checked', String(Boolean(selected)));
       btn.dataset.action = action;
       btn.setAttribute('role', 'menuitem');
       if (disabled) btn.disabled = true;
+      if (title) btn.title = title;
       btn.innerHTML = icon;
       const span = document.createElement('span');
+      span.className = 'image-context-label';
       span.textContent = text;
       btn.append(span);
+      if (hint) {
+        const kbd = document.createElement('kbd');
+        kbd.className = 'image-context-hint';
+        kbd.textContent = hint;
+        btn.append(kbd);
+      }
       btn.addEventListener('click', (e) => { e.stopPropagation(); if (disabled) return; closeRailMenu?.(); run(); });
+      items.push(btn);
       return btn;
-    });
-    menu.append(...items);
+    };
+    if (heading) {
+      if (subheading || badge) {
+        const head = document.createElement('div');
+        head.className = 'image-context-chat-head';
+        const topRow = document.createElement('div');
+        topRow.className = 'image-context-chat-row';
+        const titleNode = document.createElement('span');
+        titleNode.className = 'image-context-chat-title';
+        titleNode.textContent = heading;
+        titleNode.title = heading;
+        topRow.append(titleNode);
+        if (badge && badge.text) {
+          const pill = document.createElement('span');
+          pill.className = `image-context-chat-badge${badge.tone ? ` is-${badge.tone}` : ''}`;
+          pill.textContent = badge.text;
+          topRow.append(pill);
+        }
+        head.append(topRow);
+        if (subheading) {
+          const sub = document.createElement('div');
+          sub.className = 'image-context-chat-sub';
+          sub.textContent = subheading;
+          sub.title = subheading;
+          head.append(sub);
+        }
+        menu.append(head);
+      } else {
+        const head = document.createElement('div');
+        head.className = 'image-context-heading';
+        head.textContent = heading;
+        menu.append(head);
+      }
+    }
+    for (const entry of entries) {
+      if (entry.divider) {
+        const sep = document.createElement('div');
+        sep.className = 'image-context-divider';
+        sep.setAttribute('role', 'separator');
+        menu.append(sep);
+      } else if (Array.isArray(entry.pair)) {
+        const pair = document.createElement('div');
+        pair.className = 'image-context-pair';
+        pair.append(...entry.pair.map(buildItem));
+        menu.append(pair);
+      } else {
+        menu.append(buildItem(entry));
+      }
+    }
+    const enabled = items.filter((b) => !b.disabled);
     document.body.appendChild(menu);
     const rect = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
     menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
     const onPointerDown = (e) => { if (!menu.contains(e.target)) closeRailMenu?.(); };
-    const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRailMenu?.(); } };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRailMenu?.(); return; }
+      if (e.key === 'Tab') { closeRailMenu?.(); return; }
+      if (!enabled.length || !menu.contains(e.target)) return;
+      const idx = enabled.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); enabled[(idx + 1 + enabled.length) % enabled.length].focus({ preventScroll: true }); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); enabled[(idx - 1 + enabled.length) % enabled.length].focus({ preventScroll: true }); }
+      else if (e.key === 'Home') { e.preventDefault(); enabled[0].focus({ preventScroll: true }); }
+      else if (e.key === 'End') { e.preventDefault(); enabled[enabled.length - 1].focus({ preventScroll: true }); }
+    };
     const dismiss = () => closeRailMenu?.();
     closeRailMenu = () => {
       closeRailMenu = null;
@@ -896,7 +970,7 @@
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('blur', dismiss);
-    (items.find((b) => !b.disabled) || items[0])?.focus({ preventScroll: true });
+    (enabled.find((b) => b.classList.contains('is-selected')) || enabled[0])?.focus({ preventScroll: true });
   }
 
   let closeRailConfirm = null;
@@ -1101,20 +1175,63 @@
     item.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      const activeFolders = chatFoldersEnabled ? lastFolders : [];
+      const currentFolder = activeFolders.find((folder) => Array.isArray(folder.chatIds) && folder.chatIds.includes(session.id)) || null;
+      const badge = session.state === 'waiting'
+        ? { text: 'Waiting', tone: 'amber' }
+        : session.state
+          ? { text: 'Running', tone: 'primary' }
+          : session.pinned
+            ? { text: 'Pinned', tone: 'muted' }
+            : null;
+      const metaParts = [];
+      if (session.projectName) metaParts.push(session.projectName);
+      if (currentFolder?.name) metaParts.push(currentFolder.name);
+      if (session.worktreeBranch) metaParts.push(session.worktreeBranch.replace(/^clanker\//, ''));
       const entries = [
-        { icon: MENU_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => startRailRename(item, title, 'Chat title', (next) => vscode.postMessage({ type: 'renameChat', id: session.id, title: next })) },
-        { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
-        { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
-        { icon: MENU_ICONS.fork, text: 'Share chat…', action: 'shareChat', run: () => vscode.postMessage({ type: 'chatShare', action: 'list', id: session.id }) },
+        {
+          icon: MENU_ICONS.popout,
+          text: 'Pop out',
+          accent: 'primary',
+          action: 'popOutChat',
+          title: 'Open this chat in a detached editor tab',
+          run: () => vscode.postMessage({ type: 'popOutChat', id: session.id }),
+        },
+        {
+          pair: [
+            { icon: MENU_ICONS.rename, text: 'Rename', action: 'renameChat', run: () => startRailRename(item, title, 'Chat title', (next) => vscode.postMessage({ type: 'renameChat', id: session.id, title: next })) },
+            { icon: MENU_ICONS.pin, text: session.pinned ? 'Unpin' : 'Pin', action: 'pinChat', run: () => vscode.postMessage({ type: 'pinChat', id: session.id, pinned: !session.pinned }) },
+          ],
+        },
+        { icon: MENU_ICONS.category, text: 'Work category\u2026', action: 'setChatCategory', run: () => vscode.postMessage({ type: 'setChatCategory', id: session.id }) },
       ];
-      if (session.branchCount > 1) {
+      if (activeFolders.length) {
         entries.push({
-          icon: MENU_ICONS.fork,
-          text: `View branches (${session.branchCount})`,
-          action: 'viewBranches',
+          icon: MENU_ICONS.folder,
+          text: 'Move to folder\u2026',
+          hint: currentFolder ? currentFolder.name : '',
+          action: 'moveChatToFolder',
           run: () => {
-            if (typeof window.openClankerBranchTree === 'function') window.openClankerBranchTree(session.id);
-            else vscode.postMessage({ type: 'openBranchTree', chatId: session.id });
+            const folderItems = activeFolders.map((folder) => ({
+              icon: MENU_ICONS.folder,
+              text: folder.name,
+              selected: currentFolder?.id === folder.id,
+              action: `setChatFolder:${folder.id}`,
+              run: () => vscode.postMessage({ type: 'setChatFolder', chatId: session.id, folderId: currentFolder?.id === folder.id ? null : folder.id }),
+            }));
+            if (currentFolder) {
+              folderItems.push({ divider: true }, {
+                icon: MENU_ICONS.folder,
+                text: 'Remove from folder',
+                action: 'removeChatFromFolder',
+                run: () => vscode.postMessage({ type: 'setChatFolder', chatId: session.id, folderId: null }),
+              });
+            }
+            showRailMenu(event.clientX, event.clientY, `Move “${title}” to folder`, folderItems, {
+              heading: 'Move to folder',
+              subheading: title,
+              className: 'is-chat-menu',
+            });
           },
         });
       }
@@ -1122,7 +1239,35 @@
         const moveEntry = window.clankerMoveChatEntry(session, event.clientX, event.clientY);
         if (moveEntry) entries.push(moveEntry);
       }
-      if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
+      entries.push(
+        { divider: true },
+        { icon: MENU_ICONS.fork, text: 'Fork chat', action: 'forkChat', run: () => vscode.postMessage({ type: 'forkChat', id: session.id }) },
+      );
+      if (session.branchCount > 1) {
+        entries.push({
+          icon: MENU_ICONS.branches,
+          text: 'View branches',
+          hint: String(session.branchCount),
+          action: 'viewBranches',
+          run: () => {
+            if (typeof window.openClankerBranchTree === 'function') window.openClankerBranchTree(session.id);
+            else vscode.postMessage({ type: 'openBranchTree', chatId: session.id });
+          },
+        });
+      }
+      entries.push(
+        {
+          icon: MENU_ICONS.share,
+          text: 'Share chat\u2026',
+          action: 'shareChat',
+          run: () => {
+            if (typeof window.openClankerChatShare === 'function') window.openClankerChatShare(session.id);
+            else vscode.postMessage({ type: 'chatShare', action: 'list', id: session.id });
+          },
+        },
+        { divider: true },
+      );
+      if (session.state) entries.push({ icon: MENU_ICONS.stop, text: 'Stop', accent: 'amber', action: 'stopChat', run: () => vscode.postMessage({ type: 'stopChat', id: session.id }) });
       entries.push({
         icon: MENU_ICONS.delete,
         text: 'Delete',
@@ -1153,7 +1298,12 @@
           });
         },
       });
-      showRailMenu(event.clientX, event.clientY, `Actions for ${title}`, entries);
+      showRailMenu(event.clientX, event.clientY, `Actions for ${title}`, entries, {
+        heading: title,
+        subheading: metaParts.join(' · '),
+        badge,
+        className: 'is-chat-menu',
+      });
     });
     if (agent) item.dataset.agent = agent; // the provider's colour for the orb
     item.append(row, time, wideTitle, historyPeek(session, row.className, agent, title, context, options));
@@ -1171,6 +1321,12 @@
       orb.className = 'pending-orb history-spinner';
       orb.setAttribute('aria-hidden', 'true');
       item.append(orb);
+    } else if (session.state === 'waiting') {
+      const attn = document.createElement('span');
+      attn.className = 'history-attention-badge';
+      attn.textContent = '!';
+      attn.setAttribute('aria-hidden', 'true');
+      item.append(attn);
     }
     if (session.branchCount > 1) {
       const branches = document.createElement('span');
@@ -1229,10 +1385,20 @@
       event.preventDefault();
       event.stopPropagation();
       showRailMenu(event.clientX, event.clientY, `Actions for ${folder.name}`, [
-        { icon: MENU_ICONS.rename, text: 'Rename folder', action: 'renameFolder', run: () => startRailRename(item, folder.name, 'Folder name', (next) => vscode.postMessage({ type: 'renameChatFolder', id: folder.id, name: next })) },
-        { icon: MENU_ICONS.pin, text: folder.pinned ? 'Unpin' : 'Pin', action: 'pinFolder', run: () => vscode.postMessage({ type: 'pinChatFolder', id: folder.id, pinned: !folder.pinned }) },
+        {
+          pair: [
+            { icon: MENU_ICONS.rename, text: 'Rename', action: 'renameFolder', run: () => startRailRename(item, folder.name, 'Folder name', (next) => vscode.postMessage({ type: 'renameChatFolder', id: folder.id, name: next })) },
+            { icon: MENU_ICONS.pin, text: folder.pinned ? 'Unpin' : 'Pin', action: 'pinFolder', run: () => vscode.postMessage({ type: 'pinChatFolder', id: folder.id, pinned: !folder.pinned }) },
+          ],
+        },
+        { divider: true },
         { icon: MENU_ICONS.delete, text: 'Delete folder', action: 'deleteFolder', danger: true, run: () => { if (expandedFolderId === folder.id) expandedFolderId = null; vscode.postMessage({ type: 'deleteChatFolder', id: folder.id }); } },
-      ]);
+      ], {
+        heading: folder.name,
+        subheading: `${members.length} chat${members.length === 1 ? '' : 's'}`,
+        badge: folder.pinned ? { text: 'Pinned', tone: 'muted' } : null,
+        className: 'is-chat-menu',
+      });
     });
     if (entry.latestAgent) item.dataset.agent = entry.latestAgent;
     item.append(row, label, folderPeek(entry, row.className, expanded));
@@ -1252,7 +1418,40 @@
     return item;
   }
 
+  const attentionBtn = document.getElementById('attentionBtn');
+  let waitingSessions = [];
+  function nextWaitingSession() {
+    if (!waitingSessions.length) return null;
+    return waitingSessions.find((s) => !s.selected) || waitingSessions[0];
+  }
+  function syncAttentionButton(sessions) {
+    waitingSessions = (Array.isArray(sessions) ? sessions : []).filter((s) => s?.state === 'waiting');
+    if (!attentionBtn) return;
+    const target = nextWaitingSession();
+    attentionBtn.hidden = !target;
+    if (!target) return;
+    const countEl = attentionBtn.querySelector('.attention-count');
+    if (countEl) countEl.textContent = String(waitingSessions.length);
+    const title = target.title || target.preview || 'Waiting chat';
+    const tip = attentionBtn.querySelector('.round-btn-tip');
+    if (tip) tip.textContent = `Jump to waiting: ${title} (Alt+Shift+U)`;
+    attentionBtn.setAttribute('aria-label', `Jump to waiting chat ${title} (${waitingSessions.length} waiting)`);
+  }
+  function jumpToWaitingChat() {
+    const target = nextWaitingSession();
+    if (!target) return false;
+    vscode.postMessage({ type: 'restoreChat', id: target.id });
+    return true;
+  }
+  attentionBtn?.addEventListener('click', () => { jumpToWaitingChat(); });
+  window.addEventListener('keydown', (event) => {
+    if ((event.altKey || event.metaKey) && event.shiftKey && !event.ctrlKey && event.key.toLowerCase() === 'u') {
+      if (jumpToWaitingChat()) event.preventDefault();
+    }
+  });
+
   function renderHistory(sessions, folders = lastFolders) {
+    syncAttentionButton(sessions);
     lastSessions = sessions;
     lastFolders = Array.isArray(folders) ? folders : [];
     clearTimeout(recentTimer);

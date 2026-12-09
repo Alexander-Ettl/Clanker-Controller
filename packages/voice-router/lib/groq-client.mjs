@@ -16,7 +16,23 @@ const DEFAULT_CHAT_MODEL = 'openai/gpt-oss-120b';
 const DEFAULT_TRANSCRIPTION_MODEL = 'whisper-large-v3-turbo';
 // The same open model on Cloudflare Workers AI: free within 10,000 Neurons a day, without training on prompts.
 const CLOUDFLARE_CHAT_MODEL = '@cf/openai/gpt-oss-120b';
+const CLOUDFLARE_WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 const CLOUDFLARE_MAX_TOKENS = 2048; // the model reasons first, and reasoning counts against the limit
+const DEFAULT_CUSTOM_CHAT_MODEL = 'gpt-4o-mini';
+const DEFAULT_CUSTOM_WHISPER_MODEL = 'whisper-1';
+
+/** Validates and normalizes an OpenAI-compatible base URL (rejects non-HTTP schemes and inline credentials). */
+export function normalizeCustomBaseUrl(raw) {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  let parsed;
+  try { parsed = new URL(trimmed); } catch { return ''; }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+  if (parsed.username || parsed.password) return '';
+  return trimmed;
+}
+const customBaseUrl = () => normalizeCustomBaseUrl(process.env.OPENAI_COMPAT_BASE_URL);
+const customReady = () => Boolean(customBaseUrl());
 
 // Every Groq call goes through here so a host (the chat panel's Settings) can count requests and read the daily limit
 // Groq reports in the response headers. The listener gets { kind: 'chat' | 'transcription', status, headers }.
@@ -57,28 +73,61 @@ async function cloudflareFetch(init) {
   return { ok: true, status: response.status, json: async () => payload, text: async () => JSON.stringify(payload) };
 }
 
-// Chat calls (dictation cleanup, titles, Auto) use Groq. Cloudflare answers instead when Groq is nearly used up (as the
-// host reports), was out of its allowance a moment ago, or has no key here; and it is the backup when Groq answers 429
-// (daily allowance), 413, 5xx or is unreachable. Set CHAT_PROVIDER=cloudflare to prefer it. Transcription stays on Groq.
+async function customChatFetch(init) {
+  const baseUrl = customBaseUrl();
+  if (!baseUrl) throw new Error('Custom OpenAI-compatible provider base URL is not configured.');
+  const body = JSON.parse(init.body);
+  delete body.reasoning_effort;
+  const apiKey = String(process.env.OPENAI_COMPAT_API_KEY || '').trim();
+  const headers = { ...init.headers };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  else delete headers.Authorization;
+  return fetch(`${baseUrl}/chat/completions`, {
+    ...init,
+    headers,
+    body: JSON.stringify({
+      ...body,
+      model: process.env.OPENAI_COMPAT_CHAT_MODEL || DEFAULT_CUSTOM_CHAT_MODEL,
+    }),
+  });
+}
+
+// Chat calls (dictation cleanup, titles, Auto) use Groq by default, spilling to Cloudflare Workers AI or a configured
+// custom OpenAI-compatible endpoint when Groq is unconfigured, paused, or returns 429/413/5xx.
 async function chatFetch(url, init, { timeoutMs, groqOnly = false } = {}) {
-  if (chatSpill.callChat) {
+  if (chatSpill.callChat && process.env.CHAT_PROVIDER !== 'custom') {
     const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(groqOnly && { groqOnly }), ...(init.signal && { signal: init.signal }) });
     return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
   }
   const attemptInit = () => (timeoutMs ? { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) } : init);
   if (groqOnly) return groqFetch(url, attemptInit());
-  if (!process.env.GROQ_API_KEY) return cloudflareFetch(attemptInit());
-  if (!cloudflareReady()) return groqFetch(url, attemptInit());
-  const first = process.env.CHAT_PROVIDER === 'cloudflare' || Date.now() < groqPausedUntil || chatSpill.shouldSpill();
-  const [primary, backup] = first
-    ? [() => cloudflareFetch(attemptInit()), () => groqFetch(url, attemptInit())]
-    : [() => groqFetch(url, attemptInit()), () => cloudflareFetch(attemptInit())];
-  try {
-    const response = await primary();
-    if (response.ok || !(first || response.status === 429 || response.status === 413 || response.status >= 500)) return response;
-  } catch { /* the other service answers */ }
-  init.signal?.throwIfAborted();
-  return backup();
+  const candidates = [];
+  const preferCustom = process.env.CHAT_PROVIDER === 'custom';
+  const preferCloudflare = process.env.CHAT_PROVIDER === 'cloudflare' || Date.now() < groqPausedUntil || chatSpill.shouldSpill();
+  const addGroq = () => { if (process.env.GROQ_API_KEY) candidates.push(() => groqFetch(url, attemptInit())); };
+  const addCf = () => { if (cloudflareReady()) candidates.push(() => cloudflareFetch(attemptInit())); };
+  const addCustom = () => { if (customReady()) candidates.push(() => customChatFetch(attemptInit())); };
+  if (preferCustom) { addCustom(); addGroq(); addCf(); }
+  else if (preferCloudflare) { addCf(); addGroq(); addCustom(); }
+  else { addGroq(); addCf(); addCustom(); }
+  if (!candidates.length) throw new Error('No chat provider is configured (Groq, Cloudflare, or Custom OpenAI-compatible).');
+  let lastResponse = null;
+  let lastError = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    try {
+      const response = await candidates[i]();
+      if (response.ok) return response;
+      lastResponse = response;
+      const retryable = response.status === 429 || response.status === 413 || response.status >= 500 || (i === 0 && (preferCloudflare || preferCustom));
+      if (!retryable || i === candidates.length - 1) return response;
+    } catch (err) {
+      lastError = err;
+      init.signal?.throwIfAborted();
+      if (i === candidates.length - 1) throw err;
+    }
+  }
+  if (lastResponse) return lastResponse;
+  throw lastError || new Error('All chat providers failed.');
 }
 
 /** One-token chat request: the cheapest way to make Groq report the current limits (it counts as one request). */
@@ -304,12 +353,13 @@ async function cleanPart(rawTranscript, context, responseFormat) {
   return content.trim();
 }
 
-/** The key a chat call needs: Groq's, or Cloudflare's when Groq is not set up. */
+/** The key a chat call needs: Groq's, Cloudflare's, or a custom OpenAI-compatible endpoint. */
 function requireChatKey() {
-  if (chatSpill.callChat) return 'host-managed';
-  const apiKey = process.env.GROQ_API_KEY || (cloudflareReady() ? process.env.CLOUDFLARE_API_TOKEN : '');
-  if (!apiKey) throw new Error('Neither GROQ_API_KEY nor CLOUDFLARE_ACCOUNT_ID with CLOUDFLARE_API_TOKEN is set. Export one before running the router.');
-  return apiKey;
+  if (chatSpill.callChat && process.env.CHAT_PROVIDER !== 'custom') return 'host-managed';
+  if (process.env.GROQ_API_KEY) return process.env.GROQ_API_KEY;
+  if (cloudflareReady()) return process.env.CLOUDFLARE_API_TOKEN;
+  if (customReady()) return process.env.OPENAI_COMPAT_API_KEY || 'custom-no-key';
+  throw new Error('No chat provider is set. Configure Groq, Cloudflare Workers AI, or a Custom OpenAI-compatible provider in Settings.');
 }
 
 function requireApiKey() {
@@ -320,23 +370,11 @@ function requireApiKey() {
   return apiKey;
 }
 
-/**
- * Stage 1: Whisper transcription of a local audio file via Groq.
- * `options.vocabularyPrompt` is Whisper's own `prompt` field -- a short
- * text hint (real limit is short, ~224 tokens) that biases recognition
- * toward specific words without changing anything else about the request.
- * P11-J passes the Astro editor's own persistent voice dictionary through
- * it; the CLI's own call site (router.mjs) omits it and behaves exactly as
- * before.
- */
-export async function transcribeAudio(filePath, options = {}) {
+async function groqTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }) {
   const apiKey = requireApiKey();
-  const buffer = await readFile(filePath);
-
   const form = new FormData();
   form.append('file', new Blob([buffer]), path.basename(filePath));
   form.append('model', options.model || process.env.GROQ_WHISPER_MODEL || DEFAULT_TRANSCRIPTION_MODEL);
-  const wantVerbose = Boolean(options.verbose || options.wordTimestamps);
   form.append('response_format', wantVerbose ? 'verbose_json' : 'text');
   if (options.wordTimestamps) {
     form.append('timestamp_granularities[]', 'word');
@@ -346,20 +384,133 @@ export async function transcribeAudio(filePath, options = {}) {
   if (options.language) form.append('language', options.language);
   if (options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
 
-  const timeoutMs = options.timeoutMs ?? Math.min(90000, 20000 + Math.ceil(buffer.length / 50000) * 1000);
   const response = await groqFetch(GROQ_TRANSCRIPTION_URL, {
     method: 'POST',
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
   });
-
   if (!response.ok) {
     const body = await response.text().catch(() => '');
-    throw new Error(`Groq transcription error ${response.status}: ${body}`);
+    const err = new Error(`Groq transcription error ${response.status}: ${body}`);
+    err.status = response.status;
+    throw err;
+  }
+  return wantVerbose ? response.json() : (await response.text()).trim();
+}
+
+async function cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerbose }) {
+  if (!cloudflareReady()) {
+    throw new Error('Cloudflare Workers AI is not configured (connect Cloudflare Account ID & API token in Settings > Auto-Routing).');
+  }
+  const model = process.env.CLOUDFLARE_WHISPER_MODEL || CLOUDFLARE_WHISPER_MODEL;
+  const payload = { audio: buffer.toString('base64') };
+  if (options.language) payload.language = options.language;
+  if (options.vocabularyPrompt) payload.initial_prompt = options.vocabularyPrompt;
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
+    method: 'POST',
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    const err = new Error(`Cloudflare Whisper error ${response.status}: ${body}`);
+    err.status = response.status;
+    throw err;
+  }
+  const data = await response.json();
+  const result = data?.result || data || {};
+  const text = String(result.text || '').trim();
+  if (wantVerbose) {
+    return { text, segments: Array.isArray(result.segments) ? result.segments : [], words: Array.isArray(result.words) ? result.words : [] };
+  }
+  return text;
+}
+
+async function customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }) {
+  const baseUrl = customBaseUrl();
+  if (!baseUrl) {
+    throw new Error('Custom OpenAI-compatible provider base URL is not set. Configure it in Settings > Voice.');
+  }
+  const form = new FormData();
+  form.append('file', new Blob([buffer]), path.basename(filePath));
+  form.append('model', options.customModel || process.env.OPENAI_COMPAT_WHISPER_MODEL || DEFAULT_CUSTOM_WHISPER_MODEL);
+  form.append('response_format', wantVerbose ? 'verbose_json' : 'json');
+  form.append('temperature', '0');
+  if (options.language) form.append('language', options.language);
+  if (options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
+  const apiKey = String(process.env.OPENAI_COMPAT_API_KEY || '').trim();
+  const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+  const response = await fetch(`${baseUrl}/audio/transcriptions`, {
+    method: 'POST',
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+    headers,
+    body: form,
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    const err = new Error(`Custom Whisper error ${response.status}: ${body}`);
+    err.status = response.status;
+    throw err;
+  }
+  const contentType = String(response.headers?.get?.('content-type') || '');
+  if (wantVerbose) return response.json();
+  if (contentType.includes('application/json')) {
+    const data = await response.json();
+    return String(data?.text || '').trim();
+  }
+  const raw = (await response.text()).trim();
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.text === 'string') return parsed.text.trim();
+  } catch { /* plain text response */ }
+  return raw;
+}
+
+/**
+ * Stage 1: Whisper transcription of a local audio file via Groq, Cloudflare Workers AI
+ * (`@cf/openai/whisper-large-v3-turbo`), or a Custom OpenAI-compatible endpoint.
+ * When `provider` is `'groq'` (default), rate limits (429), payload limits (413), 5xx,
+ * network errors, or a missing Groq key automatically fall back to Cloudflare or Custom if configured.
+ */
+export async function transcribeAudio(filePath, options = {}) {
+  const buffer = await readFile(filePath);
+  const wantVerbose = Boolean(options.verbose || options.wordTimestamps);
+  const timeoutMs = options.timeoutMs ?? Math.min(90000, 20000 + Math.ceil(buffer.length / 50000) * 1000);
+  const preferred = String(options.provider || process.env.STT_PROVIDER || 'groq').toLowerCase();
+
+  if (preferred === 'cloudflare') {
+    return cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerbose });
+  }
+  if (preferred === 'custom') {
+    return customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose });
   }
 
-  return wantVerbose ? response.json() : (await response.text()).trim();
+  // Default `'groq'`: try Groq first when configured, then gracefully spill to Cloudflare / Custom on fallback errors.
+  const chain = [];
+  if (process.env.GROQ_API_KEY) chain.push(() => groqTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }));
+  if (cloudflareReady()) chain.push(() => cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerbose }));
+  if (customReady()) chain.push(() => customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }));
+  if (!chain.length) {
+    throw new Error('No cloud speech-to-text provider is configured (Groq, Cloudflare Workers AI, or Custom OpenAI-compatible).');
+  }
+  let lastError = null;
+  for (let i = 0; i < chain.length; i += 1) {
+    try {
+      return await chain[i]();
+    } catch (err) {
+      lastError = err;
+      options.signal?.throwIfAborted();
+      const status = Number(err?.status);
+      const retryable = !status || status === 429 || status === 413 || status >= 500;
+      if (!retryable || i === chain.length - 1) throw err;
+    }
+  }
+  throw lastError;
 }
 
 /** Stage 2/3: single-pass cleaner + intent classifier via Groq chat completions. */

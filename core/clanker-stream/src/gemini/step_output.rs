@@ -207,6 +207,58 @@ pub fn read_step_result(
     })
 }
 
+/// Reads an `ERROR_MESSAGE` step's text from `logs/transcript.jsonl` or `logs/transcript_full.jsonl`.
+pub fn read_step_error(
+    conversation_id: &str,
+    step_index: i64,
+    home: Option<&Path>,
+) -> Option<String> {
+    if step_index < 0 {
+        return None;
+    }
+    let dir = brain_dir(conversation_id, home)?;
+    let needle_compact = format!("\"step_index\":{step_index},");
+    let needle_spaced = format!("\"step_index\": {step_index},");
+    for file_name in ["transcript.jsonl", "transcript_full.jsonl"] {
+        let transcript_path = dir.join("logs").join(file_name);
+        let Ok((tail, whole)) = read_part(&transcript_path, TRANSCRIPT_TAIL, true) else {
+            continue;
+        };
+        let mut lines: Vec<&str> = tail.split('\n').collect();
+        if !whole && !lines.is_empty() {
+            lines.remove(0);
+        }
+        for line in lines.into_iter().rev() {
+            if !line.contains(&needle_compact) && !line.contains(&needle_spaced) {
+                continue;
+            }
+            let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let is_err = entry.get("type").and_then(Value::as_str) == Some("ERROR_MESSAGE")
+                || entry.get("status").and_then(Value::as_str) == Some("ERROR");
+            if entry.get("step_index").and_then(Value::as_i64) == Some(step_index) && is_err {
+                let msg = entry
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        entry
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    });
+                if let Some(found) = msg {
+                    return Some(found.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Extracts the short task id: `"<conversation>/task-262"` -> `"task-262"`.
 pub fn short_task_id(id: &str) -> &str {
     id.rsplit('/').next().unwrap_or("")

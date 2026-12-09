@@ -376,6 +376,9 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
   const rawWorktrees = parseWorktrees(wtOut);
   const normKey = (p) => (process.platform === 'win32' ? canonicalPath(p).toLowerCase() : canonicalPath(p));
   const currentWorktreeKey = normKey(repoRoot);
+  const mainWorktree = rawWorktrees.find((wt) => wt.isMain && !wt.bare) || null;
+  const mergeTargetName = mainWorktree?.branch || head.branch || null;
+  const mergeTargetSha = mainWorktree?.head || head.sha || null;
   const chatsByWt = new Map();
   for (const c of normalizedChats) {
     if (!c.worktreePath) continue;
@@ -387,16 +390,25 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
     const key = normKey(wt.path);
     const isCurrentCheckout = key === currentWorktreeKey;
     let dirtyCount = isCurrentCheckout ? dirtyFiles.length : null;
+    let merged = false;
     if (!isCurrentCheckout && !wt.missing && !wt.bare && !wt.prunable && index < 12) {
       try {
         const st = await chatWorktree.worktreeStatusAsync({ path: wt.path });
         dirtyCount = st.dirty;
       } catch { dirtyCount = null; }
     }
+    if (!wt.isMain && !wt.missing && !wt.bare && !wt.prunable && index < 12 && wt.head && mergeTargetSha && wt.head !== mergeTargetSha) {
+      try {
+        await execGit(repoRoot, ['merge-base', '--is-ancestor', wt.head, mergeTargetSha]);
+        merged = true;
+      } catch { merged = false; }
+    }
     return {
       ...wt,
       isCurrentCheckout,
       dirtyCount,
+      merged,
+      mergedInto: merged ? (mergeTargetName || 'main') : null,
       linkedChatIds: chatsByWt.get(key) || [],
     };
   }));

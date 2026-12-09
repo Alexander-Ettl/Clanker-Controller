@@ -100,24 +100,44 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
       emit(event);
     };
     const chunk = buffer.toString('utf8', 0, terminal && atEnd ? bytes : end);
+    let pendingText = null;
+    const flushPendingText = () => {
+      if (!pendingText) return;
+      emitStep(pendingText);
+      pendingText = null;
+    };
+    const emitOrCoalesce = (event) => {
+      if (!event || !LOG_EVENT_TYPES.has(event.type)) return;
+      if (event.type === 'delta' && typeof event.text === 'string') {
+        if (pendingText && (pendingText.text.length + event.text.length) <= MAX_RESULT_BYTES) {
+          pendingText.text += event.text;
+          return;
+        }
+        flushPendingText();
+        pendingText = { ...event };
+        return;
+      }
+      flushPendingText();
+      emitStep(event);
+    };
     for (const line of chunk.split('\n')) {
       if (!line.trim()) continue;
       let raw;
       try { raw = JSON.parse(line); } catch { continue; }
       if (raw?.type === 'clanker_notice' && typeof raw.text === 'string' && raw.text.trim()) {
-        emitStep({ type: 'notice', text: raw.text, ...(raw.kind ? { kind: raw.kind } : {}), ...(raw.detail ? { detail: raw.detail } : {}), agent });
+        emitOrCoalesce({ type: 'notice', text: raw.text, ...(raw.kind ? { kind: raw.kind } : {}), ...(raw.detail ? { detail: raw.detail } : {}), agent });
         continue;
       }
       if (agent === 'copilot') {
         if (!/^(tool\.(?:execution_(?:start|complete|partial_result)|shell_output)|skill\.invoked|assistant\.reasoning|session\.warning)$/.test(raw?.type)) continue;
         const event = normalizeCopilot(raw);
-        if (event) emitStep(event);
+        if (event) emitOrCoalesce(event);
         continue;
       }
       if (agent === 'grok') {
         if (!/^(tool_call|tool_call_update|thought|plan|max_turns_reached)$/.test(raw?.type)) continue;
         const normalized = normalizeGrok(raw);
-        for (const event of Array.isArray(normalized) ? normalized : normalized ? [normalized] : []) emitStep(event);
+        for (const event of Array.isArray(normalized) ? normalized : normalized ? [normalized] : []) emitOrCoalesce(event);
         continue;
       }
       if (raw?.parent_tool_use_id && raw?.type !== 'tool_progress') continue; // skip nested sub-subagents in Claude logs
@@ -129,9 +149,10 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
             event.durationMs = Math.round(step.duration_seconds * 1000);
           }
         }
-        emitStep(event);
+        emitOrCoalesce(event);
       }
     }
+    flushPendingText();
     return cursor.offset >= size;
   } finally { fs.closeSync(fd); }
 }

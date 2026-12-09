@@ -8,6 +8,7 @@ const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./attachments');
 
 const MAX_QUEUE_SIZE = 50;
 const RETRY_BACKOFF_MS = 60000;
+const CONNECTION_RETRY_INTERVAL_MS = 5 * 60 * 1000;
 const MODELS = { has: (agent) => agent === 'auto' || providers.has(agent) }; // Auto or any registered provider (lib/providers)
 // Statuses still shown in the Scheduled tab and counted against MAX_QUEUE_SIZE.
 const ACTIVE = new Set(['pending', 'dispatched', 'interrupted']);
@@ -116,13 +117,15 @@ class SchedulerQueue {
   async enqueue(task, rawAttachments = []) {
     await this.load();
     return this.withWrite(async () => {
-      if (isContinue(task)) {
-        const existing = this.tasks.find(item => item.chatId === task.chatId && item.model === task.model && ACTIVE.has(item.status) && isContinue(item));
+      if (isQuotaContinue(task)) {
+        const existing = this.tasks.find(item => item.chatId === task.chatId && item.model === task.model && (item.status === 'pending' || item.status === 'interrupted') && isQuotaContinue(item));
         if (existing?.status === 'interrupted') {
-          // A new limit is a new request to continue: the interrupted copy is put back instead of silently standing in for it.
+          // A new limit or manual Continue is a fresh request: revive the interrupted copy instead of silently standing in for it.
           existing.status = 'pending'; existing.retryCount = 0;
           delete existing.error; delete existing.retryAfter; delete existing.interruptedAt; delete existing.interruptedReason; delete existing.notBefore;
           if (Number.isFinite(Date.parse(task.notBefore || ''))) existing.notBefore = new Date(task.notBefore).toISOString();
+          if (task.fromLimit === true) { existing.fromLimit = true; delete existing.manual; }
+          else if (task.manual === true) { existing.manual = true; delete existing.fromLimit; }
           await this.persist();
         }
         if (existing) return copyTask(existing);
@@ -167,7 +170,7 @@ class SchedulerQueue {
         retryCount: 0,
         createdAt: new Date().toISOString(),
       };
-      const firstInChat = isContinue(scheduled) ? this.tasks.findIndex(item => item.chatId === scheduled.chatId && item.status === 'pending') : -1;
+      const firstInChat = isQuotaContinue(scheduled) ? this.tasks.findIndex(item => item.chatId === scheduled.chatId && item.status === 'pending') : -1;
       if (firstInChat >= 0) this.tasks.splice(firstInChat, 0, scheduled); else this.tasks.push(scheduled);
       await this.persist();
       return { ...scheduled, attachments: scheduled.attachments.map((attachment) => ({ ...attachment })) };
@@ -306,10 +309,17 @@ class SchedulerQueue {
     return stopped;
   }
 
-  async markFailed(taskIdValue, error) {
+  async markFailed(taskIdValue, error, { connectionError = false, connectionRetryMs = CONNECTION_RETRY_INTERVAL_MS } = {}) {
     return this.update(taskIdValue, (task) => {
-      task.retryCount = Math.min(3, Number(task.retryCount || 0) + 1);
       task.error = String(error || 'Unknown scheduler error').slice(0, 1000);
+      if (connectionError) {
+        // Sustained connection outages keep retrying every 5 minutes so overnight scheduled tasks still finish.
+        task.retryCount = Number(task.retryCount || 0) + 1;
+        task.status = 'pending';
+        task.retryAfter = new Date(Date.now() + Math.max(1000, Number(connectionRetryMs) || CONNECTION_RETRY_INTERVAL_MS)).toISOString();
+        return;
+      }
+      task.retryCount = Math.min(3, Number(task.retryCount || 0) + 1);
       if (task.retryCount >= 3) {
         task.status = 'failed';
         task.completedAt = new Date().toISOString();
@@ -523,6 +533,7 @@ function alignClaudeResets(tasks) {
 }
 function copyTask(task) { return { ...task, attachments: task.attachments.map((attachment) => ({ ...attachment })) }; }
 function isContinue(task) { return Boolean(task?.chatId) && /^\s*continue\s*[.!]?\s*$/i.test(task.prompt); }
+function isQuotaContinue(task) { return task?.dispatchTrigger === 'quota-reset' && isContinue(task); }
 function isDue(task, now) {
   if (task.editing || !String(task.prompt || '').trim()) return false;
   if (task.notBefore && Date.parse(task.notBefore) > now) return false;

@@ -399,7 +399,7 @@ test('Codex capacity retry keeps the selected model and thread, is bounded, and 
     engine.cancel();
     assert.equal(engine.retryTimer, null);
 
-    engine.start({ agent: 'codex', prompt: 'Do the task', model: 'manually-selected-model', attempt: 2 });
+    engine.start({ agent: 'codex', prompt: 'Do the task', model: 'manually-selected-model', attempt: 5 });
     await new Promise(resolve => setImmediate(resolve));
     server.emit('notification', { method: 'item/agentMessage/delta', params: { threadId: 'capacity-thread', turnId: `capacity-${server.turns}`, delta: 'Saved work.' } });
     rejectTurn();

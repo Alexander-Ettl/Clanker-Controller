@@ -464,6 +464,7 @@ function discoverSkills({
           plugin: root.plugin || '',
           pluginRoot: root.pluginRoot || '',
           shared: Boolean(root.shared),
+          nativeShared: Boolean(root.shared) && root.origin !== 'bundled' && root.origin !== 'team',
           providers: new Set(),
           explicitProviders: new Set(),
           models: new Set(),
@@ -480,6 +481,7 @@ function discoverSkills({
         if (meta.disableSlashCommand) record.disableSlashCommand = true;
         if (meta.disableModelInvocation) record.disableModelInvocation = true;
         if (root.shared) record.shared = true;
+        if (root.shared && root.origin !== 'bundled' && root.origin !== 'team') record.nativeShared = true;
         if ((ORIGIN_PRIORITY[root.origin] ?? 9) < (ORIGIN_PRIORITY[record.origin] ?? 9)) {
           record.origin = root.origin;
           record.file = entry.file;
@@ -523,6 +525,7 @@ function discoverSkills({
     if (!author) author = parseLicenseAuthor(record.file, [record.pluginRoot]);
     if (!author && record.origin === 'bundled') author = 'Clanker Controller';
 
+    const nativeProviders = record.nativeShared ? [...ALL_PROVIDERS] : ALL_PROVIDERS.filter((id) => discovered.includes(id));
     const replaces = [...record.replaces];
     const base = {
       name: record.name,
@@ -538,6 +541,7 @@ function discoverSkills({
       ...(replaces.length ? { replaces } : {}),
       scope,
       providers,
+      nativeProviders,
       models,
     };
     skills.push({ ...base, ...buildSkillCalls(base) });
@@ -595,7 +599,10 @@ function resolveAttachedSkillNotes(text, agent, discoverOpts = {}) {
   for (const name of attached) {
     const skill = byKey.get(name.toLowerCase());
     if (!skill?.file) continue;
-    if (skill.origin !== 'team' && agent && Array.isArray(skill.providers) && skill.providers.includes(agent)) continue;
+    const native = Array.isArray(skill.nativeProviders)
+      ? skill.nativeProviders
+      : (skill.origin !== 'team' && skill.origin !== 'bundled' ? skill.providers : []);
+    if (agent && Array.isArray(native) && native.includes(agent)) continue;
     lines.push(`Attached skill "${skill.name}": read and follow its instructions at ${skill.file} (skill folder: ${path.dirname(skill.file)}).`);
   }
   return lines.join('\n');

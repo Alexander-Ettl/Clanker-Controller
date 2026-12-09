@@ -16,7 +16,7 @@ const row = (group, usage) => (usage ? { group, span: usage.windowLabel === 'mon
 
 function geminiWindows(data) {
   const rows = [];
-  for (const [name, group] of [['Gemini models', 'Gemini Models'], ['Claude and GPT models', 'Claude']]) {
+  for (const [name, group] of [['Gemini models', 'Gemini Models'], ['Claude and GPT models', 'Claude'], ['Gemini 4 Argon', 'Gemini 4 Argon']]) {
     const quota = parseAntigravityQuota(data, group);
     if (!quota) continue;
     rows.push(row(name, quota.primary), row(name, quota.secondary));

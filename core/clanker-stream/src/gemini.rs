@@ -40,8 +40,8 @@ use crate::common::usage::{
 };
 
 pub use step_output::{
-    brain_dir, clean_result, find_task_description, parse_background_task, read_step_result,
-    read_task_log, short_task_id, task_label, BackgroundTask, StepResult,
+    brain_dir, clean_result, find_task_description, parse_background_task, read_step_error,
+    read_step_result, read_task_log, short_task_id, task_label, BackgroundTask, StepResult,
 };
 pub use subagents::{
     plain_args, step_output as subagent_step_output, transcript_events, AgySubagentTracker,
@@ -1071,6 +1071,51 @@ impl GeminiDriver {
                     ContextResetKind::Native,
                     Some("auto".to_owned()),
                     Some(pre_tokens),
+                )));
+            }
+            return;
+        }
+
+        if step_type == "error_message" {
+            let inline = ["error", "error_message", "message"]
+                .into_iter()
+                .map(|k| field_str(Some(step), k).trim())
+                .find(|s| !s.is_empty())
+                .map(str::to_owned);
+            let conv_id = {
+                let c = field_str(Some(step), "conversation_id");
+                if !c.is_empty() {
+                    c.to_owned()
+                } else {
+                    self.conversation_id.clone().unwrap_or_default()
+                }
+            };
+            let step_index = step.get("step_index").and_then(Value::as_i64).unwrap_or(-1);
+            let err_text = inline.or_else(|| {
+                if !conv_id.is_empty() && step_index >= 0 {
+                    read_step_error(&conv_id, step_index, self.agy_home.as_deref())
+                } else {
+                    None
+                }
+            });
+            if let Some(raw_err) = err_text {
+                let clean: String = raw_err
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(360)
+                    .collect();
+                if self.agy_limit_err.is_none() {
+                    if let Some(lim) = agy_limit(&clean) {
+                        self.agy_limit_err = Some(lim);
+                    }
+                }
+                actions.push(DriverAction::Emit(events::provider_notice(
+                    AGENT_ID,
+                    clean,
+                    Some(true),
+                    Some(3),
                 )));
             }
             return;

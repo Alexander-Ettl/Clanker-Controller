@@ -216,3 +216,26 @@ test('the bridge viewer settles a running job if its task folder is cleaned up b
     assert.equal(events.length, countBeforeTransient + 2);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test('readJobLog coalesces hundreds of token-by-token Gemini delta chunks without dropping tool steps', () => {
+  const { readJobLog } = require('../lib/bridge-agents');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-gemini-coalesce-'));
+  try {
+    const lines = [
+      JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: path.join(dir, 'a.js') } } } }),
+      JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'tool', tool_name: 'read_file', duration_seconds: 0.2, tool_info: { name: 'read_file', output: 'ok' } } }),
+    ];
+    const body = '## Findings\n\n```js\nconst X = [\n' + Array.from({ length: 420 }, (_, i) => `  'item-${i}',\n`).join('') + '];\n```\n\n**Why it works:** intact.\n';
+    for (let i = 0; i < body.length; i += 16) {
+      lines.push(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: body.slice(i, i + 16) } }));
+    }
+    fs.writeFileSync(path.join(dir, 'log.jsonl'), `${lines.join('\n')}\n`);
+
+    const emitted = [];
+    const cursor = { offset: 0, startedTools: new Set() };
+    const drained = readJobLog(dir, 'gemini', dir, cursor, true, (ev) => emitted.push(ev));
+    assert.equal(drained, true);
+    assert.deepEqual(emitted.map((e) => e.type), ['tool_start', 'tool_end', 'delta']);
+    assert.equal(emitted[2].text, body);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

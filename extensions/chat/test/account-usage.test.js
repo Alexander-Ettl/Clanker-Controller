@@ -8,6 +8,7 @@ const manager = (active = 'a1') => ({ active, has: (id) => ['default', 'a1', 'a2
 const summary = { groups: [
   { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0.91, resetTime: '2026-12-02T18:00:00Z', description: 'used' }, { bucketId: 'gemini-weekly', remainingFraction: 0.05, resetTime: '2026-12-08T18:00:00Z', description: 'used' }] },
   { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-weekly', remainingFraction: 1 }] },
+  { displayName: 'Gemini 4 Argon', buckets: [{ bucketId: 'argon-weekly', remainingFraction: 0.6, resetTime: '2026-12-08T18:00:00Z', description: 'used' }] },
 ] };
 
 test('another Antigravity account is read once under its own profile, never by switching', async () => {
@@ -17,7 +18,12 @@ test('another Antigravity account is read once under its own profile, never by s
     quotaActive: async () => { throw new Error('the active hub must not be used'); },
   });
   assert.deepEqual(calls, [{ account: 'a2', env: { HOME: '/profiles/a2' } }]);
-  assert.deepEqual(result.windows.map((w) => [w.group, w.span, w.remaining]), [['Gemini models', '5-hour', 91], ['Gemini models', 'Weekly', 5], ['Claude and GPT models', 'Weekly', 100]]);
+  assert.deepEqual(result.windows.map((w) => [w.group, w.span, w.remaining]), [
+    ['Gemini models', '5-hour', 91],
+    ['Gemini models', 'Weekly', 5],
+    ['Claude and GPT models', 'Weekly', 100],
+    ['Gemini 4 Argon', 'Weekly', 60],
+  ]);
 });
 
 test('the active account uses the readers the usage rings already use', async () => {
@@ -25,7 +31,7 @@ test('the active account uses the readers the usage rings already use', async ()
     quotaOnce: async () => { throw new Error('no second hub for the active account'); },
     quotaActive: async () => ({ data: summary }),
   });
-  assert.equal(result.windows.length, 3);
+  assert.equal(result.windows.length, 4);
 });
 
 test('Codex reads the other account through its own CODEX_HOME; failures become a reason, not a throw', async () => {

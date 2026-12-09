@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "plot-skips-bad-and-forbidden-curve",
+      "input": {
+        "type": "plot",
+        "domain": [0, 6],
+        "curves": [
+          { "label": "valid", "expr": "sin(x)" },
+          { "label": "broken", "expr": "sin(x + * 2)" },
+          { "label": "forbidden", "expr": "eval(1)" }
+        ]
+      },
+      "expected": { "ok": true, "count": 1, "skipped": 2 }
+    },
+    {
+      "id": "calc-skips-invalid-output",
+      "input": {
+        "type": "calc",
+        "inputs": [{ "name": "x", "min": 0, "max": 10, "value": 5 }],
+        "outputs": [
+          { "label": "Double", "expr": "2*x" },
+          { "label": "Bad", "expr": "window + x" }
+        ]
+      },
+      "expected": { "ok": true, "count": 1, "skipped": 1 }
+    },
+    {
+      "id": "map-skips-out-of-range-pin",
+      "input": {
+        "type": "map",
+        "route": true,
+        "pins": [
+          { "label": "Marienplatz", "lat": 48.1371, "lng": 11.5754 },
+          { "label": "Invalid Mars Pin", "lat": 999, "lng": 10 },
+          { "label": "TUM", "lat": 48.1497, "lng": 11.5679 }
+        ]
+      },
+      "expected": { "ok": true, "count": 2, "skipped": 1 }
+    },
+    {
+      "id": "chart-skips-non-numeric-row",
+      "input": {
+        "type": "chart",
+        "variant": "bar",
+        "data": [
+          { "label": "A", "value": 10 },
+          { "label": "Broken", "value": "not-a-number" },
+          { "label": "B", "value": 25 }
+        ]
+      },
+      "expected": { "ok": true, "count": 2, "skipped": 1 }
+    },
+    {
+      "id": "metric-skips-empty-item",
+      "input": {
+        "type": "metric",
+        "items": [
+          { "label": "OK", "value": "99%" },
+          { "label": "Missing value" },
+          null
+        ]
+      },
+      "expected": { "ok": true, "count": 1, "skipped": 2 }
+    },
+    {
+      "id": "compare-skips-malformed-row",
+      "input": {
+        "type": "compare",
+        "columns": ["A", "B", ""],
+        "rows": [
+          { "feature": "Fast", "values": [true, false] },
+          { "feature": "Incomplete" }
+        ]
+      },
+      "expected": { "ok": true, "count": 1, "skipped": 2 }
+    },
+    {
+      "id": "plot-all-curves-bad-fails",
+      "input": {
+        "type": "plot",
+        "curves": [{ "label": "bad", "expr": "Function('1')" }]
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "id": "map-all-pins-bad-fails",
+      "input": {
+        "type": "map",
+        "pins": [{ "label": "Nowhere", "lat": -120, "lng": 400 }]
+      },
+      "expected": { "ok": false }
+    }
+  ]
+}

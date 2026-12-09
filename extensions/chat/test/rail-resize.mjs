@@ -89,6 +89,7 @@ try {
 
   const slim = await railState();
   assert.deepEqual(slim, { width: 58, label: 0, iconRight: slim.iconRight, stacked: true, button: 30, ring: 34, row: 34, overflow: false });
+  assert.equal(await page.locator('.rail-resizer-grip').count(), 0, 'resting drag handle pill is removed');
   await capture('slim-dark.png');
 
   await dragTo(103, 3);

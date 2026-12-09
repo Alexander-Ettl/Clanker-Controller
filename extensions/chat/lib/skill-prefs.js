@@ -441,6 +441,7 @@ const DEFAULT_SKILL_ICONS = {
   'blender': 'cad',
   'electrical-engineering': 'bolt',
   'dataviz': 'chart',
+  'clanker-ui-blocks': 'chart',
   'text-to-cad:pcb': 'chip',
   'text-to-cad:print3d': 'print3d',
   'text-to-cad:robot-simulation': 'robot',

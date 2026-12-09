@@ -17,6 +17,7 @@ use std::path::Path;
 
 use clanker_protocol::{Envelope, PROTOCOL_VERSION};
 use serde_json::Value;
+use subtle::ConstantTimeEq;
 use thiserror::Error;
 
 use crate::TOKEN_ENV;
@@ -68,13 +69,9 @@ impl Token {
         Ok(Self(hex))
     }
 
-    /// Constant-time comparison (only the length is observable).
+    /// Constant-time comparison via `subtle::ConstantTimeEq`.
     pub fn verify(&self, candidate: &str) -> bool {
-        let (a, b) = (self.0.as_bytes(), candidate.as_bytes());
-        if a.len() != b.len() {
-            return false;
-        }
-        a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+        bool::from(self.0.as_bytes().ct_eq(candidate.as_bytes()))
     }
 
     pub fn expose(&self) -> &str {

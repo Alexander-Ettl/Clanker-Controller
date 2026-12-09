@@ -367,7 +367,7 @@ try {
     const recollapsedBox = await quoteBody.boundingBox();
     assert.ok(Math.abs(recollapsedBox.height - collapsedBox.height) < 4, `${theme}: Show less must restore the truncated height`);
 
-    // Assistant markdown blockquotes render as rounded Liquid Glass cards without a left accent bar and override VS Code's default blockquote rule.
+    // Assistant markdown blockquotes render as quiet Apple-style typographic quotes (no box/shadow) and override VS Code's default blockquote rule.
     await page.evaluate(() => {
       const style = document.createElement('style');
       style.textContent = 'blockquote { background: rgba(127, 127, 127, 0.14); border-left: 5px solid rgba(0, 122, 204, 0.5); padding: 0 7px 0 5px; }';
@@ -379,7 +379,7 @@ try {
         id: `md-quote-${theme}`,
         messages: [
           { role: 'user', text: 'Pitch options' },
-          { role: 'assistant', agent: 'claude', modelLabel: 'Claude Opus 5.5 High', text: '- **Konzept A:**\n  > „Verbindet Zielen und Auslösen in einem Gerät.“\n  - *Offene Fragen:* Passt die Auflage?' },
+          { role: 'assistant', agent: 'claude', modelLabel: 'Claude Opus 5.5 High', text: '- **Konzept A:**\n  > „Verbindet Zielen und Auslösen in einem Gerät.“\n  - *Offene Fragen:* Passt die Auflage?\n\n> `Error 429: RESOURCE_EXHAUSTED`' },
         ],
       },
     });
@@ -387,13 +387,29 @@ try {
     await mdQuote.waitFor();
     const qStyles = await mdQuote.evaluate(el => {
       const cs = getComputedStyle(el);
-      return { left: cs.borderLeftWidth, top: cs.borderTopWidth, radius: cs.borderRadius, pad: cs.padding, pMargin: getComputedStyle(el.firstElementChild).margin };
+      const rail = getComputedStyle(el, '::before');
+      return {
+        left: cs.borderLeftWidth,
+        top: cs.borderTopWidth,
+        bg: cs.backgroundColor,
+        shadow: cs.boxShadow,
+        radius: cs.borderRadius,
+        pad: cs.padding,
+        railWidth: rail.width,
+        pMargin: getComputedStyle(el.firstElementChild).margin,
+      };
     });
-    assert.equal(qStyles.left, '1px', `${theme}: uniform hairline border without left accent bar`);
-    assert.equal(qStyles.top, '1px');
-    assert.equal(qStyles.radius, '14px');
-    assert.equal(qStyles.pad, '12px 16px');
+    assert.equal(qStyles.left, '0px', `${theme}: overrides VS Code default 5px border-left`);
+    assert.equal(qStyles.top, '0px');
+    assert.equal(qStyles.bg, 'rgba(0, 0, 0, 0)', `${theme}: transparent typographic quote without background box`);
+    assert.equal(qStyles.shadow, 'none', `${theme}: no glass drop shadow on markdown blockquote`);
+    assert.equal(qStyles.radius, '0px');
+    assert.equal(qStyles.pad, '1px 0px 1px 13px');
+    assert.equal(qStyles.railWidth, '2px');
     assert.equal(qStyles.pMargin, '0px');
+    const codeQuote = page.locator('.msg-assistant blockquote.is-code-quote').first();
+    assert.equal(await codeQuote.count(), 1, `${theme}: code-only blockquote gets .is-code-quote`);
+    assert.equal(await codeQuote.locator('code').evaluate(el => getComputedStyle(el).boxShadow), 'none');
 
     assert.deepEqual(errors, [], `zero page errors in ${theme}`);
     await page.close();

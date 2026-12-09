@@ -9,7 +9,7 @@ const { pathToFileURL } = require('node:url');
 const { TerminalSessionManager } = require('./lib/pty-session.js');
 const { playableVideo } = require('./lib/video-compat.js');
 const { imageSize: previewImageSize, readPreviewImageSize } = require('./lib/preview-image-size.js');
-const { FeedbackService } = require('./lib/feedback.js');
+const getFeedbackService = () => require('./lib/feedback.js').FeedbackService;
 const { repairStorage, describe: describeRepair } = require('./lib/repair.js');
 const { createSettingsFile, schemaFrom: settingsSchemaFrom, SCHEMA_FILE: SETTINGS_SCHEMA_FILE, applyRecommendedSettings } = require('./lib/settings-file.js');
 const log = require('./lib/log.js'); // the Logs popup and the "Clanker Controller" output channel
@@ -35,7 +35,9 @@ function refreshClaudeUsage(cwd, maxAge = USAGE_PROBE_AFTER_MS) {
   return usageProbe;
 }
 const { readMarkup, writeMarkup, cleanMarkup, sidecarPath } = require('./lib/markup.js');
-const { annotatePdf, cleanReview } = require('./lib/pdf-review.js');
+const getPdfReview = () => require('./lib/pdf-review.js');
+const annotatePdf = (...args) => getPdfReview().annotatePdf(...args);
+const cleanReview = (...args) => getPdfReview().cleanReview(...args);
 const editorHooks = require('./lib/editor-hooks.js');
 const { VoiceCapture } = require('./lib/voice-capture.js');
 const { LocalSttManager, DEFAULT_LOCAL_MODEL, LOCAL_STT_MODELS } = require('./lib/local-stt.js');
@@ -47,26 +49,32 @@ const { launchFailure } = require('./lib/providers/shared.js');
 const { VoiceHotkey, createHotkeyHandlers } = require('./lib/voice-hotkey.js');
 const { DictateSocket } = require('./lib/dictate-socket.js');
 const { GroqAccount } = require('./lib/groq-account.js');
-const { TypingAssist, preferences: typingPreferences, predictions: typingPredictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping } = require('./lib/typing-assist');
+const getTypingAssistMod = () => require('./lib/typing-assist');
+const typingPreferences = (...args) => getTypingAssistMod().preferences(...args);
+const typingPredictions = (...args) => getTypingAssistMod().predictions(...args);
+const spellTargets = (...args) => getTypingAssistMod().spellTargets(...args);
+const suggestFromVocabulary = (...args) => getTypingAssistMod().suggestFromVocabulary(...args);
+const allowsRemoteTyping = (...args) => getTypingAssistMod().allowsRemoteTyping(...args);
 const { fold: foldTypingWord, mask: maskTypingProse, predictionTarget } = require('./media/prose-mask');
 let typingAssist;
 let typingPreferenceWrite = Promise.resolve();
 const typingPrefs = () => typingPreferences(vscode.workspace.getConfiguration('aiChatPanel').get('typingAssist'));
 const voiceDictionary = require('./lib/voice-dictionary.js');
-const { scanProjects } = require('./lib/voice-scan-projects.js');
+const scanProjects = (...args) => require('./lib/voice-scan-projects.js').scanProjects(...args);
 const chatFamilies = require('./lib/chat-families.js');
 const { resolveSessionDir } = require('./lib/session-dir.js');
-const { openSecureTransfer } = require('./lib/secure-transfer-panel.js');
+const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.js').openSecureTransfer(...args);
 const { ChatRecovery } = require('./lib/chat-recovery.js');
-const { writeMicroHandoff, formatMicroHandoffPrompt } = require('./lib/handoff.js');
+const writeMicroHandoff = (...args) => require('./lib/handoff.js').writeMicroHandoff(...args);
+const formatMicroHandoffPrompt = (...args) => require('./lib/handoff.js').formatMicroHandoffPrompt(...args);
 const toolQuote = require('./lib/tool-quote.js');
 const composerMentions = require('./media/composer-mentions.js');
-const { GithubRefService, parseGitHubUrl } = require('./lib/github-refs.js');
+const { GithubRefService, parseGitHubUrl, fetchGithubImageDataUrl } = require('./lib/github-refs.js');
 const contactsStore = require('./lib/contacts.js');
 const { MediaBinStore, VIDEO_EXT_RE, readVideoHarnessDoc } = require('./lib/media-bin.js');
-const { summarizeOtioFile } = require('./lib/otio-summary.js');
-const videoPresets = require('./lib/video-presets.js');
-const videoRoutines = require('./lib/video-routines.js');
+const summarizeOtioFile = (...args) => require('./lib/otio-summary.js').summarizeOtioFile(...args);
+const getVideoPresets = () => require('./lib/video-presets.js');
+const getVideoRoutines = () => require('./lib/video-routines.js');
 const { detectLanePreviewFromEvent, buildLaneHandoffPrompt, LaneSupervisor } = require('./lib/lane-supervisor.js');
 
 let sharedMediaBin = null;
@@ -403,7 +411,7 @@ const { accountUsage } = require('./lib/account-usage.js');
 const { resetCopilotUsageCache } = require('./lib/copilot-usage.js');
 const { DEFAULT_SYSTEM_PROMPT, cleanPrompt, resolveSystemPrompt, promptFor, permissionFor, appendInstructions } = require('./media/model-prompts.js');
 const { KnowledgeStore } = require('./lib/knowledge');
-const { teamSkillsReviewText } = require('./lib/team-skills');
+const teamSkillsReviewText = (...args) => require('./lib/team-skills').teamSkillsReviewText(...args);
 const chatShare = require('./lib/chat-share');
 const { discoverSkills, resolveAttachedSkillNotes, skillWatchDirs } = require('./lib/skills-catalog.js');
 const { readSkillEntry } = require('./lib/skill-files.js');
@@ -420,7 +428,7 @@ const queueCompress = require('./lib/queue-compress.js');
 const { AuthGate } = require('./lib/auth-gate.js');
 const clankerAgent = require('./lib/clanker-agent.js');
 const clankerPreview = require('./lib/clanker-preview.js');
-const { createPreviewTracker, detectLivePreview, isLoopbackHttpUrl } = require('./lib/live-preview.js');
+const { createPreviewTracker, detectLivePreview, isLoopbackHttpUrl, probeLoopbackLive, createLivePreviewWatch } = require('./lib/live-preview.js');
 const { createStageManager } = require('./lib/stage-manager.js');
 const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('./lib/cad-live-preview.js');
 const { showAuthPrompt } = require('./lib/auth-prompt.js');
@@ -603,7 +611,11 @@ function setMediaVolumeEverywhere(hosts, volume) {
   void vscode.workspace.getConfiguration('aiChatPanel').update('mediaVolume', next, vscode.ConfigurationTarget.Global);
 }
 const reducedEffects = () => vscode.workspace.getConfiguration('aiChatPanel').get('reducedEffects', false) === true;
-const statusWording = () => vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'expressive') === 'plain' ? 'plain' : 'expressive';
+const STATUS_WORDING_MODES = new Set(['plain', 'expressive', 'silly', 'unhinged']);
+const statusWording = () => {
+  const raw = vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'expressive');
+  return STATUS_WORDING_MODES.has(raw) ? raw : 'expressive';
+};
 const chatFoldersEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('chatFolders', true) !== false;
 const fileManagerLabel = (platform = process.platform, env = process.env) => {
   if (platform === 'win32') return 'Reveal in Explorer';
@@ -852,7 +864,10 @@ class SchedulerWatchdog {
       if (/^Unable to start\b/i.test(String(event.text || ''))) this.failed = String(event.text);
     }
     if (event.type === 'binary_missing') this.failed = `Agent binary not found: "${event.agent}"`;
-    if (event.type === 'upstream_error') this.failed = `Upstream unavailable (${event.agent}): ${event.detail}`;
+    if (event.type === 'upstream_error') {
+      this.failed = `Upstream unavailable (${event.agent}): ${event.detail}`;
+      this.failedConnection = event.kind !== 'verify';
+    }
     if (event.type === 'approval_required' || event.type === 'question_required') {
       await forwardRequest(this.telegram, event, { engine: this.engine, title: `Scheduled task ${this.activeTaskId}`, respond: (_id, callback) => callback(this.engine) });
       return;
@@ -873,7 +888,17 @@ class SchedulerWatchdog {
       if (event.interrupted) this.reply.interrupted = true;
       this.chatStore.save(this.chat); this.chat = null; this.reply = null; this.onHistoryChange();
     }
-    if (this.failed) { await this.queue.markFailed(taskId, this.failed); await this.telegram?.sendMarkdown(`Scheduler retry/failure for \`${taskId}\`: ${this.failed}`); }
+    const netErr = !event.interrupted && !outage ? networkFailure(this.reply?.text || this.output) : null;
+    if (netErr && !this.failed) {
+      this.failed = `Connection error (${event.agent}): ${netErr.detail}`;
+      this.failedConnection = true;
+    }
+    const isConnectionFailure = Boolean(this.failedConnection || (!outage && netErr));
+    this.failedConnection = false;
+    if (this.failed) {
+      await this.queue.markFailed(taskId, this.failed, { connectionError: isConnectionFailure });
+      await this.telegram?.sendMarkdown(`Scheduler ${isConnectionFailure ? 'connection retry (every 5m)' : 'retry/failure'} for \`${taskId}\`: ${this.failed}`);
+    }
     else {
       await this.queue.markCompleted(taskId, this.output);
       await this.telegram?.sendMarkdown(`Scheduler completed \`${taskId}\` (${this.output || 'no output'}).`);
@@ -1358,12 +1383,19 @@ async function planTurn(run, message, deps) {
       user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
       reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined) },
       routing: { agentId: dispatch.agent, modelLabel: used?.label, roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
-      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode) },
+      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
     },
   };
 }
 
 const continueAfterCrash = () => vscode.workspace.getConfiguration('aiChatPanel').get('continueAfterCrash', true);
+const CONNECTION_RETRY_IMMEDIATE_MS = [1500, 2500, 4000, 6000, 10000]; // 5 quick retries for brief drops
+const CONNECTION_RETRY_POLL_MS = 5 * 60 * 1000; // then retry every 5 minutes overnight until back online
+function formatRetryDelay(ms) {
+  if (ms >= 60000) return `${Math.max(1, Math.round(ms / 60000))}m`;
+  if (ms >= 1000) return `${Number((ms / 1000).toFixed(1))}s`;
+  return `${Math.max(1, Math.round(ms))}ms`;
+}
 
 class ChatRun {
   constructor(chat, deps) {
@@ -1406,6 +1438,9 @@ class ChatRun {
     this.queuePaused = chat.turnQueue?.paused === true;
     this.queueOrder = cleanQueueOrder(chat.turnQueue?.order);
     this.authHold = null; // { agent, bannerDismissed }: the queue waits for this CLI to be signed in
+    this.connectionRetry = null; // { timer, phase, attempt, immediateUsed, immediateMax, pollCount, nextAt, delayMs, retryTurn, queuedId, resumeQueue, agent, kind, detail, startedAt }
+    this.activeConnectionRetry = null; // carried across a retried turn so consecutive failures advance from immediate -> 5m poll
+    this._resumingFromConnectionRetry = false;
     this.starting = false; // a queued message is being planned; its turn hasn't begun yet
     this.schedulingReset = 0; // a limit-reset Continue/reschedule is being persisted ahead of later prompts
     this.planning = 0;
@@ -1777,13 +1812,155 @@ class ChatRun {
   }
   syncAwake() {
     const runnableQueue = this.queue.length > 0 && (!this.queuePaused || this.queue[0]?.priority === true);
-    const needed = !this.disposed && Boolean(this.turn || this.starting || runnableQueue || this.streamEngine.hasBackgroundAgents);
+    const needed = !this.disposed && Boolean(this.turn || this.starting || runnableQueue || this.streamEngine.hasBackgroundAgents || this.connectionRetry);
     if (needed && !this.awake && this.deps.keepAwake) this.awake = this.deps.keepAwake({ reason: `Chat run ${String(this.chat.id || '').slice(0, 8)}` });
     else if (!needed && this.awake) { this.awake.release(); this.awake = null; }
+  }
+  connectionRetryConfig() {
+    const custom = this.deps.connectionRetrySchedule;
+    return {
+      immediateMs: Array.isArray(custom?.immediateMs) ? custom.immediateMs : CONNECTION_RETRY_IMMEDIATE_MS,
+      pollMs: Number.isFinite(custom?.pollMs) && custom.pollMs > 0 ? custom.pollMs : CONNECTION_RETRY_POLL_MS,
+    };
+  }
+  connectionRetryPayload(state = this.connectionRetry) {
+    if (!state) return { type: 'connectionRetryState', chatId: this.chat.id, active: false };
+    return {
+      type: 'connectionRetryState',
+      chatId: this.chat.id,
+      active: true,
+      phase: state.phase,
+      attempt: state.attempt,
+      immediateUsed: state.immediateUsed,
+      immediateMax: state.immediateMax,
+      pollCount: state.pollCount,
+      nextAt: state.nextAt,
+      delayMs: state.delayMs,
+      agent: state.agent,
+      kind: state.kind,
+      detail: state.detail,
+      startedAt: state.startedAt,
+    };
+  }
+  clearConnectionRetry({ reason = 'cleared', silent = false } = {}) {
+    const had = Boolean(this.connectionRetry || this.activeConnectionRetry);
+    if (this.connectionRetry?.timer) clearTimeout(this.connectionRetry.timer);
+    this.connectionRetry = null;
+    this.activeConnectionRetry = null;
+    if (had) {
+      this.syncAwake();
+      if (!silent) this.post({ type: 'connectionRetryState', chatId: this.chat.id, active: false, reason });
+    }
+  }
+  scheduleConnectionRetry({ retryTurn, queuedId = null, agent = '', kind = 'upstream', detail = '', immediateUsed = 0, pollCount = 0, resumeQueue = false, startedAt = null } = {}) {
+    if (this.disposed || (!queuedId && !String(retryTurn?.text || '').trim())) return null;
+    const prevStartedAt = startedAt || this.connectionRetry?.startedAt || Date.now();
+    if (this.connectionRetry?.timer) clearTimeout(this.connectionRetry.timer);
+    const { immediateMs, pollMs } = this.connectionRetryConfig();
+    const isImmediate = immediateUsed < immediateMs.length;
+    const delayMs = isImmediate ? immediateMs[immediateUsed] : pollMs;
+    const phase = isImmediate ? 'immediate' : 'poll';
+    const nextImmediateUsed = isImmediate ? immediateUsed + 1 : immediateMs.length;
+    const nextPollCount = isImmediate ? 0 : pollCount + 1;
+    const state = {
+      timer: null,
+      phase,
+      attempt: isImmediate ? immediateUsed + 1 : nextPollCount,
+      immediateUsed: nextImmediateUsed,
+      immediateMax: immediateMs.length,
+      pollCount: nextPollCount,
+      delayMs,
+      nextAt: Date.now() + delayMs,
+      retryTurn: retryTurn ? { ...retryTurn, attachments: Array.isArray(retryTurn.attachments) ? [...retryTurn.attachments] : [] } : null,
+      queuedId,
+      resumeQueue: Boolean(resumeQueue),
+      agent,
+      kind,
+      detail: String(detail || '').trim().slice(0, 400),
+      startedAt: prevStartedAt,
+    };
+    state.timer = setTimeout(() => { void this.runConnectionRetry(); }, delayMs);
+    state.timer.unref?.();
+    this.connectionRetry = state;
+    this.syncAwake();
+    this.post(this.connectionRetryPayload(state));
+    return state;
+  }
+  async retryConnectionNow() {
+    if (!this.connectionRetry) return false;
+    return this.runConnectionRetry({ manual: true });
+  }
+  async runConnectionRetry({ manual = false } = {}) {
+    const state = this.connectionRetry;
+    if (!state || this.disposed || this.turn || this.starting) return false;
+    if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+    if (!manual && this.deps.checkOnline) {
+      const net = await this.deps.checkOnline({ timeoutMs: 1200 }).catch(() => ({ online: false }));
+      if (this.disposed || this.connectionRetry !== state) return false;
+      if (!net?.online) {
+        this.scheduleConnectionRetry({
+          retryTurn: state.retryTurn,
+          queuedId: state.queuedId,
+          agent: state.agent,
+          kind: 'offline',
+          detail: state.detail || 'No Wi-Fi or internet connection detected.',
+          immediateUsed: state.immediateUsed,
+          pollCount: state.pollCount,
+          resumeQueue: state.resumeQueue,
+          startedAt: state.startedAt,
+        });
+        return false;
+      }
+    }
+    this.connectionRetry = null;
+    this.activeConnectionRetry = {
+      phase: state.phase,
+      immediateUsed: state.immediateUsed,
+      pollCount: state.pollCount,
+      resumeQueue: state.resumeQueue,
+      startedAt: state.startedAt,
+      agent: state.agent,
+    };
+    this.post({ type: 'connectionRetryState', chatId: this.chat.id, active: false, reason: 'retrying' });
+    this.syncAwake();
+    try {
+      if (state.queuedId && this.queue.some((q) => q.id === state.queuedId)) {
+        this._resumingFromConnectionRetry = true;
+        try { this.pauseQueue(false); } finally { this._resumingFromConnectionRetry = false; }
+        return true;
+      }
+      if (!state.retryTurn?.text?.trim()) { this.activeConnectionRetry = null; return false; }
+      const started = await this.startTurn({
+        ...state.retryTurn,
+        fromConnectionRetry: true,
+        singleAttempt: state.phase === 'poll',
+        retry: true,
+      });
+      if (started === false && !this.connectionRetry && !this.turn && !this.starting) {
+        this.activeConnectionRetry = null;
+      }
+      return Boolean(started);
+    } catch (error) {
+      log.warn('queue', 'Connection auto-retry failed to launch:', error?.message || error);
+      this.activeConnectionRetry = null;
+      this.scheduleConnectionRetry({
+        retryTurn: state.retryTurn,
+        queuedId: state.queuedId,
+        agent: state.agent,
+        kind: state.kind,
+        detail: error?.message || state.detail,
+        immediateUsed: state.immediateUsed,
+        pollCount: state.pollCount,
+        resumeQueue: state.resumeQueue,
+        startedAt: state.startedAt,
+      });
+      return false;
+    }
   }
   pauseQueue(paused) {
     this.queuePaused = Boolean(paused);
     if (!this.queuePaused && this.usageWait) { clearTimeout(this.usageTimer); this.usageWait = null; } // Resume tries again now
+    if (!this.queuePaused && !this._resumingFromConnectionRetry && this.connectionRetry) this.clearConnectionRetry({ reason: 'resumed' });
     this.queueChanged();
     if (!this.queuePaused) {
       void this.drain();
@@ -1802,6 +1979,7 @@ class ChatRun {
   }
   stop() {
     this.startVersion++; // Stop also cancels an Auto decision still in flight.
+    this.clearConnectionRetry({ reason: 'stopped' });
     if (this.externalCodexTurn && !this.turn) {
       if (this.queue.length) this.pauseQueue(true);
       for (const host of this.hosts) host.replay({ synced: true });
@@ -2513,6 +2691,7 @@ class ChatRun {
         return false;
       }
     }
+    if (!queued && !message.fromConnectionRetry) this.clearConnectionRetry({ reason: 'new_turn' });
     if (!queued) this.suggestWorktree();
     if (!queued) noteVoiceUse(text, this.chat.projectId);
     if (this.turn?.compact) { this.afterCompact = message; return; }
@@ -2584,11 +2763,32 @@ class ChatRun {
         const net = await this.gate('network', 'Checking connection…', this.deps.checkOnline({ timeoutMs: 900 }));
         if (version !== this.startVersion) return false;
         if (!net.online) {
+          const prevRetry = this.activeConnectionRetry;
+          this.activeConnectionRetry = null;
+          const retryTurn = { text, modelId, attachments: message.attachments || [] };
+          const scheduled = this.scheduleConnectionRetry({
+            retryTurn,
+            queuedId: queued ? queued.id : null,
+            agent: plan.agent,
+            kind: 'offline',
+            detail: 'No Wi-Fi or internet connection detected.',
+            immediateUsed: prevRetry ? prevRetry.immediateUsed : 0,
+            pollCount: prevRetry ? prevRetry.pollCount : 0,
+            resumeQueue: Boolean(queued || this.queue.length || this.hasPendingScheduled()),
+            startedAt: prevRetry?.startedAt || null,
+          });
+          const retryHint = scheduled
+            ? (scheduled.phase === 'immediate'
+              ? `auto-retrying in ${formatRetryDelay(scheduled.delayMs)} (${scheduled.attempt}/${scheduled.immediateMax}), then every ${formatRetryDelay(this.connectionRetryConfig().pollMs)}`
+              : `auto-retrying every ${formatRetryDelay(scheduled.delayMs)} until back online`)
+            : 'retry or resume when back online';
           if (queued) {
             this.pauseQueue(true);
-            this.post({ type: 'notice', text: 'No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — retry or resume when back online.' });
+            if (!prevRetry) this.post({ type: 'notice', text: `No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — ${retryHint}.` });
           } else {
-            this.post({ type: 'upstream_error', kind: 'offline', agent: plan.agent, detail: 'No Wi-Fi or internet connection detected.', retryTurn: { text, modelId, attachments: message.attachments || [] } });
+            if (!prevRetry) {
+              this.post({ type: 'upstream_error', kind: 'offline', agent: plan.agent, detail: 'No Wi-Fi or internet connection detected.', retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
+            }
             this.post({ type: 'turn_complete' });
           }
           return false;
@@ -2642,11 +2842,24 @@ class ChatRun {
       if (net.online) return;
       this.pipeline = null;
       if (onlyLine && reply) { reply.text = ''; this.save(); }
-      this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine), retryTurn: reply ? this.resendAfterAuth(reply) : null });
+      const retryTurn = reply ? this.resendAfterAuth(reply) : null;
       const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
-      if (this.queue.length || hasPendingScheduled) {
+      const hadQueue = Boolean(this.queue.length || hasPendingScheduled);
+      const scheduled = retryTurn ? this.scheduleConnectionRetry({
+        retryTurn,
+        agent: reply?.agent || 'agent',
+        kind: 'offline',
+        detail: errLine,
+        immediateUsed: 0,
+        resumeQueue: hadQueue,
+      }) : null;
+      this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
+      if (hadQueue) {
         this.pauseQueue(true);
-        this.post({ type: 'notice', text: 'No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — retry or resume when back online.' });
+        const hint = scheduled
+          ? `auto-retrying in ${formatRetryDelay(scheduled.delayMs)} (${scheduled.attempt}/${scheduled.immediateMax}), then every ${formatRetryDelay(this.connectionRetryConfig().pollMs)}`
+          : 'retry or resume when back online';
+        this.post({ type: 'notice', text: `No Wi-Fi or internet connection. Queue paused with your queued prompts unchanged — ${hint}.` });
       }
     } catch { /* ignore probe failure */ }
   }
@@ -2712,8 +2925,25 @@ class ChatRun {
   }
 
   rememberSubagent(event) {
-    this.subagentLog.push(event);
-    this.subagentLogBytes = (this.subagentLogBytes || 0) + Buffer.byteLength(JSON.stringify(event));
+    const prev = this.subagentLog[this.subagentLog.length - 1];
+    const inner = event?.type === 'subagent_event' ? event.event : null;
+    if (
+      prev?.type === 'subagent_event'
+      && prev.id === event.id
+      && inner?.type === 'delta'
+      && prev.event?.type === 'delta'
+      && typeof prev.event.text === 'string'
+      && typeof inner.text === 'string'
+      && prev.event.text.length + inner.text.length <= 128 * 1024
+    ) {
+      const before = Buffer.byteLength(JSON.stringify(prev));
+      prev.event = { ...prev.event, text: prev.event.text + inner.text };
+      prev.at = event.at;
+      this.subagentLogBytes = (this.subagentLogBytes || 0) + (Buffer.byteLength(JSON.stringify(prev)) - before);
+    } else {
+      this.subagentLog.push(event);
+      this.subagentLogBytes = (this.subagentLogBytes || 0) + Buffer.byteLength(JSON.stringify(event));
+    }
     while (this.subagentLog.length && (this.subagentLog.length > SUBAGENT_LOG_LIMIT || this.subagentLogBytes > 2 * 1024 * 1024)) {
       this.subagentLogBytes -= Buffer.byteLength(JSON.stringify(this.subagentLog.shift()));
     }
@@ -2766,7 +2996,11 @@ class ChatRun {
     if (event.type === 'notice' && event.agent === this.turnAgent && /upstream is unavailable\. Retrying/i.test(event.text || '')) this.upstreamRetried = true;
     if (event.type === 'upstream_error' && event.agent === this.turnAgent) {
       if (LIMIT_RE.test(event.detail || '')) this.limitNotice = event.detail;
-      else this.upstreamFailure = { agent: event.agent, kind: event.kind || 'upstream', detail: String(event.detail || '').trim() };
+      else {
+        this.upstreamFailure = { agent: event.agent, kind: event.kind || 'upstream', retries: Number(event.retries) || 0, detail: String(event.detail || '').trim() };
+        // During sustained every-5-min auto-retry probes, update the existing card's countdown instead of stacking duplicate cards overnight.
+        if (this.activeConnectionRetry && event.kind !== 'verify') return;
+      }
       if (!event.retryTurn && this.activeAssistantMessage) event.retryTurn = this.resendAfterAuth(this.activeAssistantMessage);
     }
     if (event.type === 'upstream_error' && event.kind === 'verify') void this.deps.cliAccounts?.check();
@@ -2814,8 +3048,11 @@ class ChatRun {
       const keyTag = event.hint ? `…${event.hint}` : (event.label || 'API key');
       const activeModelId = this.activeAssistantMessage?.modelId || this.chat.modelId || null;
       const holdAttachments = event.reason === 'start' ? (lastUser?.attachments || lastUser?.files || []) : [];
+      const capSource = event.capSource === 'google' ? 'google' : 'clanker';
+      const capPhrase = capSource === 'google' ? "hit Google's spend cap" : `reached its $${event.capUsd || 8} cap`;
       const hold = {
         reason: event.reason === 'midTurn' ? 'midTurn' : 'start',
+        capSource,
         text: event.text || '',
         keyId: event.keyId || null,
         label: event.label || null,
@@ -2836,7 +3073,7 @@ class ChatRun {
         const canAutoContinue = () => !this.disposed && this.startVersion === switchVersion && !this.turn && !this.starting;
         if (event.nextKey?.id) {
           const nextTag = event.nextKey.hint ? `…${event.nextKey.hint}` : (event.nextKey.label || 'next key');
-          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on API key (${nextTag}).` });
+          this.post({ type: 'notice', text: `Gemini API key (${keyTag}) ${capPhrase} — continuing on API key (${nextTag}).` });
           setImmediate(() => {
             if (!canAutoContinue()) return;
             void this.startTurn({ text: 'continue', modelId: nextModelId, apiKeyId: event.nextKey.id })
@@ -2861,7 +3098,7 @@ class ChatRun {
           const subVals = [sub?.remaining, sub?.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
           const subConfirmedReady = subSignedIn && subVals.length > 0 && Math.min(...subVals) > 0;
           if (subConfirmedReady) {
-            this.post({ type: 'notice', text: `Gemini API key (${keyTag}) reached its $${hold.capUsd} cap — continuing on Antigravity subscription.` });
+            this.post({ type: 'notice', text: `Gemini API key (${keyTag}) ${capPhrase} — continuing on Antigravity subscription.` });
             void this.startTurn({ text: 'continue', modelId: nextModelId, skipApiKey: true })
               .catch((error) => log.error('queue', 'Could not continue on Antigravity subscription:', error));
             return;
@@ -2926,13 +3163,17 @@ class ChatRun {
       const mergedTool = { ...(step?.event || {}), ...event };
       const live = detectLivePreview(mergedTool, this.previewTracker);
       if (live) {
-        event.livePreview = live;
-        if (step?.event) step.event.livePreview = live;
-        if (live.autoOpen && this.deps.livePreview) {
-          const viewColumn = this.host?.panel?.sidebar ? vscode.ViewColumn.One : vscode.ViewColumn.Beside;
-          this.deps.livePreview.open({ ...live, preserveFocus: true, viewColumn });
-        }
-        this.post({ type: 'livePreview', chatId: this.chat.id, ...live });
+        void probeLoopbackLive(live.url).then((isLive) => {
+          if (!isLive) return; // never flash a dead Live Preview card when a tool merely printed a loopback URL string
+          event.livePreview = live;
+          if (step?.event) { step.event.livePreview = live; this.save(); }
+          if (live.autoOpen && this.deps.livePreview) {
+            const viewColumn = this.host?.panel?.sidebar ? vscode.ViewColumn.One : vscode.ViewColumn.Beside;
+            this.deps.livePreview.open({ ...live, preserveFocus: true, viewColumn });
+          }
+          this.post({ type: 'livePreview', chatId: this.chat.id, ...live, live: true });
+          this.deps.livePreviewWatch?.watch(live.url, { chatId: this.chat.id });
+        }).catch(() => {});
       }
       const cwd = this.streamEngine?.cwd || this.deps.projects?.get(this.chat.projectId)?.root || this.deps.workspaceDir;
       const cadArtifact = detectCadArtifact(mergedTool, this.cadLiveTracker, cwd);
@@ -3071,32 +3312,79 @@ class ChatRun {
           }
         }
       }
-      const connectionError = !event.interrupted && reply && !reply.compact && !outage && !limitNotice
+      const prevConnectionRetry = this.activeConnectionRetry;
+      this.activeConnectionRetry = null;
+      const isVerifyError = upstreamFailure?.kind === 'verify';
+      const connectionError = !event.interrupted && reply && !reply.compact && !outage && !limitNotice && !isVerifyError
         ? (upstreamFailure
           || networkFailure(reply.text)
           || (upstreamRetried && !String(reply.text || '').trim()
-            ? { agent: reply.agent, kind: 'upstream', detail: `${reply.agent} disconnected after automatic retries.` }
+            ? { agent: reply.agent, kind: 'upstream', retries: this.connectionRetryConfig().immediateMs.length, detail: `${reply.agent} disconnected after automatic retries.` }
             : null))
         : null;
-      if (connectionError) {
+      if (isVerifyError) {
         this.pipeline = null;
-        if (!upstreamFailure) {
-          const isNet = connectionError.kind === 'network';
-          if (isNet && connectionError.onlyLine) reply.text = '';
-          if (isNet || !String(reply.text || '').trim()) {
-            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn: this.resendAfterAuth(reply) });
-          }
-        }
         const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
         if (this.queue.length || hasPendingScheduled) {
           this.pauseQueue(true);
-          const name = providers.get(reply.agent)?.name || reply.agent;
-          const reason = connectionError.detail ? `: ${connectionError.detail}` : '';
-          this.post({ type: 'notice', text: `Connection error (${name}${reason}). Queue paused with your queued prompts unchanged — retry or resume when back online.` });
+          this.post({ type: 'notice', text: `${providers.get(reply.agent)?.name || reply.agent} requires account verification before continuing. Queue paused with your queued prompts unchanged.` });
+        }
+      } else if (connectionError) {
+        this.pipeline = null;
+        const retryTurn = this.resendAfterAuth(reply);
+        const hasPendingScheduled = Boolean(this.deps.schedulerQueue?.tasks?.some(task => task.status === 'pending' && task.chatId === this.chat.id));
+        const hadQueue = Boolean(this.queue.length || hasPendingScheduled);
+        const { immediateMs, pollMs } = this.connectionRetryConfig();
+        const engineExhausted = Boolean(upstreamRetried || (Number(connectionError.retries) >= immediateMs.length));
+        const immediateUsed = prevConnectionRetry
+          ? prevConnectionRetry.immediateUsed
+          : (engineExhausted ? immediateMs.length : 0);
+        const scheduled = this.scheduleConnectionRetry({
+          retryTurn,
+          agent: reply.agent,
+          kind: connectionError.kind === 'network' ? 'offline' : (connectionError.kind || 'upstream'),
+          detail: connectionError.detail,
+          immediateUsed,
+          pollCount: prevConnectionRetry?.pollCount || 0,
+          resumeQueue: Boolean(prevConnectionRetry?.resumeQueue || hadQueue),
+          startedAt: prevConnectionRetry?.startedAt || null,
+        });
+        if (!upstreamFailure && !prevConnectionRetry) {
+          const isNet = connectionError.kind === 'network';
+          if (isNet && connectionError.onlyLine) reply.text = '';
+          if (isNet || !String(reply.text || '').trim()) {
+            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
+          }
+        }
+        if (hadQueue) {
+          this.pauseQueue(true);
+          if (!prevConnectionRetry) {
+            const name = providers.get(reply.agent)?.name || reply.agent;
+            const reason = connectionError.detail ? `: ${connectionError.detail}` : '';
+            const hint = scheduled
+              ? (scheduled.phase === 'immediate'
+                ? `auto-retrying in ${formatRetryDelay(scheduled.delayMs)} (${scheduled.attempt}/${scheduled.immediateMax}), then every ${formatRetryDelay(pollMs)}`
+                : `auto-retrying every ${formatRetryDelay(pollMs)} until back online`)
+              : 'retry or resume when back online';
+            this.post({ type: 'notice', text: `Connection error (${name}${reason}). Queue paused with your queued prompts unchanged — ${hint}.` });
+          }
         }
       } else if (!event.interrupted && reply && !reply.compact && !outage && !limitNotice && this.deps.checkOnline) {
         const cliErr = cliErrorLine(reply.text);
         if (cliErr) void this.catchOfflineError(reply, cliErr.line, cliErr.onlyLine);
+        else if (prevConnectionRetry) {
+          this.post({ type: 'connectionRetryState', chatId: this.chat.id, active: false, reason: 'succeeded' });
+          if (prevConnectionRetry.resumeQueue && this.queuePaused) {
+            this._resumingFromConnectionRetry = true;
+            try { this.pauseQueue(false); } finally { this._resumingFromConnectionRetry = false; }
+          }
+        }
+      } else if (prevConnectionRetry && !event.interrupted && !outage && !limitNotice) {
+        this.post({ type: 'connectionRetryState', chatId: this.chat.id, active: false, reason: 'succeeded' });
+        if (prevConnectionRetry.resumeQueue && this.queuePaused) {
+          this._resumingFromConnectionRetry = true;
+          try { this.pauseQueue(false); } finally { this._resumingFromConnectionRetry = false; }
+        }
       }
       const autoContinue = vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true);
       const limitModel = reply && limitNotice ? AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel) || modelOption(reply.modelId) : null;
@@ -3563,13 +3851,27 @@ class ChatWindowHost {
         }
         return;
       }
-      if (message.action !== 'save' && message.action !== 'saveHtml' && message.action !== 'copy') return;
+      if (message.action !== 'save' && message.action !== 'saveHtml' && message.action !== 'copy' && message.action !== 'copyLink') return;
       const reviewed = this.reviewedChatShare;
       if (!reviewed || reviewed.token !== message.token) throw new Error('Review the selected turns again.');
       await source(reviewed.id);
       if (reviewed !== this.reviewedChatShare) return;
-      if (message.action === 'copy') await vscode.env.clipboard.writeText(chatShare.shareMarkdown(reviewed.bundle));
-      else if (message.action === 'saveHtml') {
+      if (message.action === 'copy') {
+        await vscode.env.clipboard.writeText(chatShare.shareMarkdown(reviewed.bundle));
+        post({ state: 'copied' });
+        return;
+      }
+      if (message.action === 'copyLink') {
+        const configuredEndpoint = String(vscode.workspace.getConfiguration('aiChatPanel').get('shareEndpoint') || '').trim();
+        const endpoint = configuredEndpoint || chatShare.DEFAULT_SHARE_ENDPOINT;
+        const uploaded = await chatShare.uploadEncryptedShare({ endpoint, payload: reviewed.bundle });
+        if (reviewed !== this.reviewedChatShare) return;
+        this.lastEncryptedShare = { id: uploaded.id, endpoint, revokeToken: uploaded.revokeToken, expiresAt: uploaded.expiresAt };
+        await vscode.env.clipboard.writeText(uploaded.url);
+        post({ state: 'linkCopied', url: uploaded.url, expiresAt: uploaded.expiresAt });
+        return;
+      }
+      if (message.action === 'saveHtml') {
         const slug = chatShare.shareSlug(reviewed.bundle.title);
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(os.homedir(), `${slug}.clanker-share.html`)),
           saveLabel: 'Save HTML', filters: { 'HTML transcript': ['html'] } });
@@ -3588,7 +3890,7 @@ class ChatWindowHost {
         if (reviewed !== this.reviewedChatShare) return;
         await fs.promises.writeFile(target.fsPath, JSON.stringify(reviewed.bundle), { mode: 0o600 });
       }
-      post({ state: message.action === 'copy' ? 'copied' : 'saved' });
+      post({ state: 'saved' });
     } catch (error) { post({ state: 'error', text: error.message }); }
   }
 
@@ -3669,6 +3971,8 @@ class ChatWindowHost {
       }
       case 'stop': this.run.stop(); break;
       case 'stopChat': this.deps.chatWindowManager.runs.get(message.id)?.stop(); break;
+      case 'cancelConnectionRetry': this.run.clearConnectionRetry({ reason: 'cancelled' }); break;
+      case 'retryConnectionNow': void this.run.retryConnectionNow(); break;
       case 'focusTerminal': {
         if (this.deps.projects) { this.focusProjectTerminal(); break; }
         // An Opus pick opens the Opus terminal (P17-D), not the plain Claude one.
@@ -3782,6 +4086,7 @@ class ChatWindowHost {
       }
       case 'chatShare': await this.handleChatShare(message); break;
       case 'restoreChat': this.restoreChat(message.id); break;
+      case 'popOutChat': if (typeof message.id === 'string' && message.id) this.deps.chatWindowManager.open(message.id, { detached: true }); break;
       case 'deleteChat': await this.deps.chatWindowManager.deleteChat(message.id, { scope: message.scope }); break;
       case 'restoreDeletedChat': this.deps.chatWindowManager.restoreDeletedChat(message.id); break;
       case 'purgeDeletedChat': this.deps.chatWindowManager.purgeDeletedChat(message.id); break;
@@ -3794,20 +4099,7 @@ class ChatWindowHost {
       case 'pinChatFolder': await this.deps.chatWindowManager.pinChatFolder(message.id, message.pinned); break;
       case 'setChatFolder': await this.deps.chatWindowManager.setChatFolder(message.chatId, message.folderId); break;
       case 'setFolderChats': await this.deps.chatWindowManager.setFolderChats(message.id, message.chatIds); break;
-      case 'setChatCategory': {
-        const run = this.deps.chatWindowManager.runs.get(message.id);
-        const chat = run?.chat || this.deps.chatStore.load(message.id);
-        if (!chat) break;
-        const { CHAT_ICON_OPTIONS } = require('./lib/work-context.js');
-        const choice = await vscode.window.showQuickPick([{ label: 'Automatic', id: null }, ...CHAT_ICON_OPTIONS], { placeHolder: 'Choose this chat’s work category' });
-        if (!choice) break;
-        if (choice.id) chat.workContext = { version: 1, categoryId: choice.id, manual: true, updatedAt: new Date().toISOString() };
-        else delete chat.workContext;
-        if (run) { run.save(); if (!choice.id) run.considerWorkContext({ initial: true }); }
-        else this.deps.chatStore.save(chat);
-        this.deps.notifyHistory();
-        break;
-      }
+      case 'setChatCategory': await this.deps.chatWindowManager.pickChatCategory(message.id); break;
       case 'pickAttachments': await this.pickAttachments(message); break;
       case 'openSecureTransfer':
         if (this.panel.active) await openSecureTransfer(vscode, this.panel.viewColumn);
@@ -3843,6 +4135,8 @@ class ChatWindowHost {
         break;
       }
       case 'requestVideoPresets': {
+        const videoPresets = getVideoPresets();
+        const videoRoutines = getVideoRoutines();
         const tools = await videoPresets.probeVideoTools().catch(() => ({ ffmpeg: { ok: false }, ffprobe: { ok: false }, uvx: { ok: false } }));
         const ws = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
         const hasHarnessDoc = Boolean(ws && fs.existsSync(path.join(ws, 'VIDEO_HARNESS.md')));
@@ -3864,7 +4158,7 @@ class ChatWindowHost {
       case 'createVideoHarnessDoc': {
         const ws = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
         try {
-          const result = videoPresets.writeStarterVideoHarness(ws);
+          const result = getVideoPresets().writeStarterVideoHarness(ws);
           this.panel?.webview.postMessage({ type: 'videoHarnessDocResult', ...result });
         } catch (err) {
           this.panel?.webview.postMessage({ type: 'videoHarnessDocResult', error: err?.message || 'Could not create VIDEO_HARNESS.md.' });
@@ -3874,7 +4168,7 @@ class ChatWindowHost {
       case 'installVideoRoutineTemplate': {
         const ws = this.run?.deps?.workspaceDir || this.deps.workspaceDir || '';
         try {
-          const result = videoRoutines.installVideoRoutineTemplate(ws, message.id, { overwrite: Boolean(message.overwrite) });
+          const result = getVideoRoutines().installVideoRoutineTemplate(ws, message.id, { overwrite: Boolean(message.overwrite) });
           this.panel?.webview.postMessage({ type: 'videoRoutineInstalled', id: message.id, ...result });
         } catch (err) {
           this.panel?.webview.postMessage({ type: 'videoRoutineInstalled', id: message.id, error: err?.message || 'Could not install routine template.' });
@@ -4017,17 +4311,31 @@ class ChatWindowHost {
       }
       case 'openLivePreview': {
         if (!isLoopbackHttpUrl(message.url)) break;
+        const chatId = this.run?.chat?.id || '';
         const viewColumn = this.panel?.sidebar ? vscode.ViewColumn.One : vscode.ViewColumn.Beside;
-        this.deps.stageManager?.openWeb({
-          url: message.url,
-          title: typeof message.title === 'string' && message.title.trim() ? message.title.trim() : 'Live Preview',
-          displayUrl: typeof message.displayUrl === 'string' ? message.displayUrl : undefined,
-          kind: message.kind === 'cad' ? 'cad' : 'web',
-          preserveFocus: message.preserveFocus === true,
-          viewColumn,
-          chatId: this.run?.chat?.id || '',
-          owner: 'user',
-        });
+        void probeLoopbackLive(message.url).then((isLive) => {
+          if (!isLive) {
+            void this.panel?.webview.postMessage({ type: 'livePreviewState', chatId, url: message.url, live: false });
+            return;
+          }
+          this.deps.livePreviewWatch?.watch(message.url, { chatId });
+          this.deps.stageManager?.openWeb({
+            url: message.url,
+            title: typeof message.title === 'string' && message.title.trim() ? message.title.trim() : 'Live Preview',
+            displayUrl: typeof message.displayUrl === 'string' ? message.displayUrl : undefined,
+            kind: message.kind === 'cad' ? 'cad' : 'web',
+            preserveFocus: message.preserveFocus === true,
+            viewColumn,
+            chatId,
+            owner: 'user',
+          });
+        }).catch(() => {});
+        break;
+      }
+      case 'probeLivePreview': {
+        if (!isLoopbackHttpUrl(message.url)) break;
+        const chatId = this.run?.chat?.id || '';
+        void this.deps.livePreviewWatch?.checkNow(message.url, { chatId });
         break;
       }
       case 'openCadStage': {
@@ -4078,6 +4386,16 @@ class ChatWindowHost {
         }).catch(() => ({ items: [], source: 'local', offline: true }));
         if (this.run === run) {
           this.panel.webview.postMessage({ type: 'githubRefs', requestId: message.requestId, chatId: run.chat.id, ...res });
+        }
+        break;
+      }
+      case 'fetchGithubImage': {
+        if (typeof message.url !== 'string') break;
+        const run = this.run;
+        const repoRoot = run?.deps?.workspaceDir || this.deps.workspaceDir;
+        const dataUrl = await fetchGithubImageDataUrl(message.url, { cwd: repoRoot }).catch(() => '');
+        if (this.run === run) {
+          this.panel.webview.postMessage({ type: 'githubImageData', requestId: message.requestId, url: message.url, dataUrl });
         }
         break;
       }
@@ -4480,10 +4798,10 @@ class ChatWindowHost {
     };
     try {
       const scope = this.deps.projects?.context(run.chat.projectId) || run.deps;
-      const continuing = /^\s*continue\s*[.!]?\s*$/i.test(task.prompt);
+      const continuing = task?.dispatchTrigger === 'quota-reset' && /^\s*continue\s*[.!]?\s*$/i.test(task.prompt);
       if (continuing) {
-        const existing = (await this.deps.schedulerQueue.getQueue()).find(item => item.chatId === task.chatId && item.model === task.model && ['pending', 'dispatched', 'interrupted'].includes(item.status) && /^\s*continue\s*[.!]?\s*$/i.test(item.prompt));
-        const lastLimit = run.chat.messages.findLastIndex(item => item.role === 'assistant' && isLimitNotice(item.text));
+        const existing = (await this.deps.schedulerQueue.getQueue()).find(item => item.chatId === task.chatId && item.model === task.model && item.dispatchTrigger === 'quota-reset' && item.status === 'pending' && /^\s*continue\s*[.!]?\s*$/i.test(item.prompt));
+        const lastLimit = task.fromLimit === true ? run.chat.messages.findLastIndex(item => item.role === 'assistant' && isLimitNotice(item.text)) : -1;
         if (existing || (lastLimit >= 0 && run.chat.messages.slice(lastLimit + 1).some(item => item.role === 'user' && /^\s*continue\s*[.!]?\s*$/i.test(item.text)))) {
           this.panel.webview.postMessage({ type: 'taskScheduled' });
           this.deps.notifySchedulerQueue?.();
@@ -4861,6 +5179,7 @@ class ChatWindowHost {
     void run.drain();
     const hold = run.authHold && !run.authHold.bannerDismissed && this.deps.authGate?.incident(run.authHold.agent);
     if (hold) this.panel.webview.postMessage(run.authHoldMessage(hold));
+    if (run.connectionRetry) this.panel.webview.postMessage(run.connectionRetryPayload());
     for (const event of run.pending.values()) this.panel.webview.postMessage(event);
     if (run.subagentLog.length) this.panel.webview.postMessage({ type: 'subagentReplay', events: run.subagentLog });
     const mic = this.deps.chatWindowManager?.mic;
@@ -6558,7 +6877,7 @@ class ChatWindowHost {
   /** Structured snippet from the editor, diagnostics, terminal, or Git diff: lands in the composer's reply bud. */
   postReplyQuote(quote) {
     if (!quote?.text) return;
-    this.panel.reveal?.(undefined, false);
+    this.panel.reveal?.(undefined, quote.preserveFocus === true);
     if (this.webviewReady) {
       this.panel.webview.postMessage({ type: 'addReplyQuote', ...quote });
     } else {
@@ -7399,7 +7718,8 @@ class ChatWindowHost {
   async createDictationPipeline(dir, { bypassTrim = false } = {}) {
     const [, { transcribeAudio, cleanDictationPart, cleanDictationWithTitle, splitTranscript }] = await loadVoiceRouterModules();
     const cfg = vscode.workspace.getConfiguration('aiChatPanel');
-    const provider = cfg.get('voiceProvider', 'groq') === 'local' ? 'local' : 'groq';
+    const rawProvider = String(cfg.get('voiceProvider', 'groq') || 'groq').toLowerCase();
+    const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(rawProvider) ? rawProvider : 'groq';
     const groqModel = cfg.get('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
@@ -7415,10 +7735,11 @@ class ChatWindowHost {
     const dictionaryTerms = terms.slice(0, voiceDictionary.LIMITS.cleanupTerms);
     const aliases = voiceDictionary.learnedAliases(voicePaths(), this.chat.projectId || '');
     const textProviders = await this.deps.routing?.connected();
-    const canClean = textProviders?.local || textProviders?.groq || textProviders?.cloudflare || groqAccount?.snapshot?.().source;
+    const customReady = Boolean(String(cfg.get('customProviderBaseUrl', '') || '').trim());
+    const canClean = textProviders?.local || textProviders?.groq || textProviders?.cloudflare || customReady || groqAccount?.snapshot?.().source;
     const rawTranscribe = provider === 'local'
       ? (file, signal) => this.deps.localStt.transcribe(file, { signal, modelId: localModel, vocabularyPrompt, ffmpeg })
-      : (file, signal) => transcribeAudio(file, { signal, vocabularyPrompt, model: groqModel });
+      : (file, signal) => transcribeAudio(file, { signal, vocabularyPrompt, provider, model: groqModel });
     const transcribe = bypassTrim ? rawTranscribe : voiceArchive.withSilenceTrim(rawTranscribe, {
       ffmpeg, format: provider === 'local' ? 'wav' : 'flac', tailOnly: true, minBytes: 12000,
       detectSpeechEnd: (file, signal) => this.deps.localStt?.speechEnd(file, signal),
@@ -7788,6 +8109,10 @@ class ChatWindowHost {
     const gitTreeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.js'));
     const routineStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'routine-card.css'));
     const routineUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'routine-card.js'));
+    const uiBlocksStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-ui-blocks.css'));
+    const uiBlocksUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-ui-blocks.js'));
+    const githubViewStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'github-view.css'));
+    const githubViewUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'github-view.js'));
     const timerStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.css'));
     const bubbleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'bubble-shape.js'));
     const themePaletteUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'theme-palette.js'));
@@ -7819,7 +8144,7 @@ class ChatWindowHost {
 <html lang="en" data-ui-loading${reducedEffects() ? ' data-reduced-effects' : ''}>
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; frame-src data: blob: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} blob:; img-src ${webview.cspSource} data: blob:; media-src ${webview.cspSource} data: blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; frame-src data: blob: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} blob:; img-src ${webview.cspSource} https://github.com https://*.githubusercontent.com data: blob:; media-src ${webview.cspSource} data: blob:;">
 <style>html[data-ui-loading] { background: var(--vscode-editor-background, #111216); } html[data-ui-loading] body { opacity: 0; pointer-events: none; } .startup-error { padding: 16px; font: 13px var(--vscode-font-family, sans-serif); color: var(--vscode-editor-foreground, #ddd); }</style>
 <link rel="stylesheet" href="${katexCssUri}">
 <link rel="stylesheet" href="${styleUri}">
@@ -7828,6 +8153,8 @@ class ChatWindowHost {
 <link rel="stylesheet" href="${loopsStyleUri}">
 <link rel="stylesheet" href="${gitTreeStyleUri}">
 <link rel="stylesheet" href="${routineStyleUri}">
+<link rel="stylesheet" href="${uiBlocksStyleUri}">
+<link rel="stylesheet" href="${githubViewStyleUri}">
 <link rel="stylesheet" href="${timerStyleUri}">
 <link rel="stylesheet" href="${attachmentDocsStyleUri}">
 <link rel="stylesheet" href="${glassUiStyleUri}">
@@ -7928,8 +8255,10 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
 <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
 <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
+<script defer nonce="${nonce}" src="${githubViewUri}"></script>
 <script defer nonce="${nonce}" src="${gitTreeUri}"></script>
 <script defer nonce="${nonce}" src="${routineUri}"></script>
+<script defer nonce="${nonce}" src="${uiBlocksUri}"></script>
 <script defer nonce="${nonce}" src="${proseMaskUri}"></script>
 <script defer nonce="${nonce}" src="${typingAssistUri}"></script>
 ${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}
@@ -9093,7 +9422,7 @@ class ChatWindowManager {
   release(run, { cache = true, deferCleanup = false } = {}) {
     // A chat under Remote Control stays alive with no window: the phone is still driving it.
     // Nor is one whose background agents are still working: disposing the engine would kill them mid-task.
-    if (!run.host && !run.turn && !run.starting && !run.titlePending && !run.queue.length && !run.remote && !run.streamEngine.hasBackgroundAgents && this.runs.get(run.chat.id) === run) {
+    if (!run.host && !run.turn && !run.starting && !run.titlePending && !run.queue.length && !run.remote && !run.streamEngine.hasBackgroundAgents && !run.connectionRetry && this.runs.get(run.chat.id) === run) {
       run.revokeCtlEnv?.();
       run.streamEngine.dispose();
       this.deps.chatStore.flush(run.chat.id); // persist pending edits; an unchanged chat needs no full snapshot write
@@ -9292,6 +9621,21 @@ class ChatWindowManager {
     const existing = new Set(this.deps.chatStore.list().map(session => session.id));
     const folders = chatFolders.setChatFolder(this.listFolders(), chatId, typeof folderId === 'string' && folderId ? folderId : null, existing);
     await this.saveFolders(folders);
+  }
+
+  async pickChatCategory(id) {
+    if (typeof id !== 'string' || !id) return;
+    const run = this.runs.get(id);
+    const chat = run?.chat || this.deps.chatStore.load(id);
+    if (!chat) return;
+    const { CHAT_ICON_OPTIONS } = require('./lib/work-context.js');
+    const choice = await vscode.window.showQuickPick([{ label: 'Automatic', id: null }, ...CHAT_ICON_OPTIONS], { placeHolder: 'Choose this chat’s work category' });
+    if (!choice) return;
+    if (choice.id) chat.workContext = { version: 1, categoryId: choice.id, manual: true, updatedAt: new Date().toISOString() };
+    else delete chat.workContext;
+    if (run) { run.save(); if (!choice.id) run.considerWorkContext({ initial: true }); }
+    else this.deps.chatStore.save(chat);
+    this.deps.notifyHistory();
   }
 
   async setFolderChats(id, chatIds) {
@@ -9553,7 +9897,9 @@ class ChatWindowManager {
    * working on several chats at once. The tab is the same window as the sidebar chat minus its launcher rail.
    */
   open(chatId, { viewColumn = vscode.ViewColumn.Beside, preserveFocus = false, detached = false, projectId = this.activeHost ? this.activeHost.chat.projectId : this.selectedProjectId || this.deps.defaultProjectId } = {}) {
-    const existing = chatId && this.hostFor(chatId);
+    const existing = chatId && (detached
+      ? [...this.hosts].reverse().find((host) => host.chat.id === chatId && host !== this.sidebar) || null
+      : this.hostFor(chatId));
     if (existing) {
       existing.panel.reveal(viewColumn, preserveFocus);
       return existing;
@@ -9772,7 +10118,9 @@ class ChatWindowManager {
   dispose() {
     // Invalidate pending routing and stop queues before closing the webviews.
     for (const run of this.runs.values()) {
-      run.disposed = true; run.syncAwake();
+      run.disposed = true;
+      run.clearConnectionRetry?.({ silent: true });
+      run.syncAwake();
       run.startVersion++;
       if (run.queue.length) run.queuePaused = true;
       run.chat.turnQueue = run.queueState();
@@ -9942,6 +10290,10 @@ class LauncherViewProvider {
       case 'openHistory': this.showInChat('openHistory'); break;
       case 'openSettings': this.showInChat('openSettings'); break;
       case 'openChat': this.deps.chatWindowManager.open(message.id); break;
+      case 'popOutChat': if (typeof message.id === 'string' && message.id) this.deps.chatWindowManager.open(message.id, { detached: true }); break;
+      case 'chatShare': void this.deps.chatWindowManager.getOrCreateActive().handleChatShare(message); break;
+      case 'setChatCategory': void this.deps.chatWindowManager.pickChatCategory(message.id); break;
+      case 'setChatFolder': void this.deps.chatWindowManager.setChatFolder(message.chatId, message.folderId); break;
       case 'openBranchTree': this.showInChat('openBranchTree', { chatId: message.chatId }); break;
       case 'deleteChat': void this.deps.chatWindowManager.deleteChat(message.id, { scope: message.scope }); break;
       case 'restoreDeletedChat': this.deps.chatWindowManager.restoreDeletedChat(message.id); break;
@@ -10231,7 +10583,7 @@ class LauncherViewProvider {
       case 'setResetNotifications': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('resetNotifications', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCompletionSound': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('completionSound', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setReducedEffects': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('reducedEffects', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setStatusWording': if (message.mode === 'expressive' || message.mode === 'plain') void vscode.workspace.getConfiguration('aiChatPanel').update('statusWording', message.mode, vscode.ConfigurationTarget.Global); break;
+      case 'setStatusWording': if (STATUS_WORDING_MODES.has(message.mode)) void vscode.workspace.getConfiguration('aiChatPanel').update('statusWording', message.mode, vscode.ConfigurationTarget.Global); break;
       case 'setOpenFailedToolCards': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('openFailedToolCards', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setSuggestActiveFile': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('suggestActiveFile', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setDetailLevel': {
@@ -10319,7 +10671,8 @@ class LauncherViewProvider {
       case 'enableEditorShortcuts': void vscode.workspace.getConfiguration('aiChatPanel').update('enableEditorShortcuts', true, vscode.ConfigurationTarget.Global); break;
       case 'setVoiceMic': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceMicDevice', String(message.device || ''), vscode.ConfigurationTarget.Global); break;
       case 'setVoiceProvider': {
-        const provider = message.provider === 'local' ? 'local' : 'groq';
+        const raw = String(message.provider || 'groq').toLowerCase();
+        const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(raw) ? raw : 'groq';
         void vscode.workspace.getConfiguration('aiChatPanel').update('voiceProvider', provider, vscode.ConfigurationTarget.Global);
         break;
       }
@@ -10417,6 +10770,12 @@ class LauncherViewProvider {
       case 'stopMicTest': void this.deps.stopMicTest?.({ view: this.view, reason: 'stopped' }); break;
       case 'saveGroqKey': void this.deps.groqAccount.save(message.key).then((result) => this.view?.webview.postMessage({ type: 'groqResult', action: 'save', ...result })); break;
       case 'clearGroqKey': void this.deps.groqAccount.clear(); break;
+      case 'saveCustomProvider':
+        void this.deps.saveCustomProvider?.(message).then((result) => this.view?.webview.postMessage({ type: 'customProviderResult', action: 'save', ...(result || { ok: false, error: 'Unavailable.' }) }));
+        break;
+      case 'clearCustomProviderKey':
+        void this.deps.clearCustomProviderKey?.().then(() => this.view?.webview.postMessage({ type: 'customProviderResult', action: 'clear', ok: true }));
+        break;
       case 'checkGroqUsage':
         void loadVoiceRouterModules()
           .then(([, groq]) => this.deps.groqAccount.check(groq.probeRateLimits))
@@ -11165,6 +11524,11 @@ function railMarkup(buttons) {
         </svg>
         <span class="round-btn-tip" aria-hidden="true">Refresh</span>
       </button>
+      <button class="round-btn round-btn-attention" id="attentionBtn" type="button" aria-label="Jump to waiting agent" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5a3.8 3.8 0 0 0-3.8 3.8v2.2l-1 1.7h9.6l-1-1.7V6.3A3.8 3.8 0 0 0 8 2.5Z"/><path d="M6.6 12.2a1.5 1.5 0 0 0 2.8 0"/></svg>
+        <span class="attention-count" aria-hidden="true"></span>
+        <span class="round-btn-tip" aria-hidden="true">Jump to waiting (Alt+Shift+U)</span>
+      </button>
       <button class="round-btn round-btn-update" id="updatesBtn" type="button" aria-label="CLI updates" hidden>
         <svg class="upd-icon upd-up" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
         <svg class="upd-icon upd-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
@@ -11207,6 +11571,7 @@ function activate(context) {
   const repoWikiPath = path.join(repoRoot(__dirname), 'docs', 'provider-outputs-wiki.md');
   unrenderedTracker.configure({ sessionDir: SESSION_DIR, flagInChat: flagUnrenderedEventsEnabled, wikiPath: fs.existsSync(repoWikiPath) ? repoWikiPath : null });
   context.subscriptions.push({ dispose: () => unrenderedTracker.flush() });
+  const FeedbackService = getFeedbackService();
   feedbackService = new FeedbackService({
     dir: path.join(SESSION_DIR, 'feedback'),
     host: {
@@ -11550,7 +11915,7 @@ function activate(context) {
       if (host) void host.openFile(filePath);
       else void vscode.window.showTextDocument(vscode.Uri.file(filePath), { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
     },
-    onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl, filePath, kind }) => {
+    onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl, filePath, kind, focusComposer }) => {
       const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
       if (!host || !text) return;
       const body = sourceUrl && !String(text).includes(sourceUrl) ? `${text}\n${sourceUrl}` : text;
@@ -11558,6 +11923,7 @@ function activate(context) {
         text: body,
         source: sourceLabel || 'Stage quote',
         kind: kind || 'github',
+        preserveFocus: focusComposer === false,
         ...(filePath ? { path: filePath } : {}),
       });
     },
@@ -11582,7 +11948,16 @@ function activate(context) {
     },
   });
   const livePreview = stageManager.asLivePreviewAdapter();
-  context.subscriptions.push({ dispose: () => stageManager.dispose() });
+  const livePreviewWatch = createLivePreviewWatch({
+    onChange: ({ chatId, url, live }) => {
+      for (const host of chatWindowManager?.hosts || []) {
+        if (!chatId || host.run?.chat?.id === chatId) {
+          void host.panel.webview.postMessage({ type: 'livePreviewState', chatId, url, live });
+        }
+      }
+    },
+  });
+  context.subscriptions.push({ dispose: () => { livePreviewWatch.dispose(); stageManager.dispose(); } });
   const workspaceSync = createWorkspaceProjectSync({
     vscode,
     projects,
@@ -11612,7 +11987,7 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, stageManager,
+    sessionManager, chatStore, projects, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -11710,6 +12085,27 @@ function activate(context) {
         chatId: host?.run?.chat?.id || '',
         owner: 'user',
       });
+    }),
+    vscode.commands.registerCommand('aiChatPanel.jumpToWaitingAgent', async () => {
+      const runs = chatWindowManager ? [...chatWindowManager.runs.values()] : [];
+      const waiting = runs.filter((r) => Boolean(r?.pendingApproval || r?.pendingQuestion || r?.state === 'waiting'));
+      const activeId = chatWindowManager?.activeHost?.()?.run?.chat?.id || '';
+      const target = waiting.find((r) => r.chat?.id && r.chat.id !== activeId) || waiting[0] || null;
+      const targetId = target?.chat?.id || activityTargetChatId;
+      if (targetId) {
+        const existingHost = chatWindowManager?.hostFor?.(targetId);
+        if (existingHost) {
+          existingHost.panel.reveal?.();
+          return;
+        }
+        const host = chatWindowManager?.activeHost?.() || [...(chatWindowManager?.hosts || [])][0];
+        if (host?.restoreChat) {
+          await host.restoreChat(targetId);
+          host.panel.reveal?.();
+          return;
+        }
+      }
+      await vscode.commands.executeCommand('aiChatPanel.launcher.focus').catch(() => {});
     }),
     vscode.commands.registerCommand('aiChatPanel.focusActiveActivity', async () => {
       if (activityTargetChatId) {
@@ -12079,6 +12475,7 @@ function activate(context) {
     }
   };
   localDecision = new LocalDecisionManager({ onChange: broadcastLocalDecision });
+  const { TypingAssist } = getTypingAssistMod();
   typingAssist = new TypingAssist();
   const refreshTyping = () => { for (const host of chatWindowManager.hosts) host.postTypingPrefs(); };
   typingAssist.model.onChange = refreshTyping;
@@ -12350,8 +12747,56 @@ function activate(context) {
     };
     return scanConflicts({ hotkey, platform: process.platform, layers, sources });
   };
+  const CUSTOM_PROVIDER_SECRET_KEY = 'customOpenAiApiKey';
+  let customProviderMaskedKey = '';
+  const syncCustomProviderEnv = async () => {
+    const cfg = voiceConfig();
+    const baseUrl = String(cfg.get('customProviderBaseUrl', '') || '').trim().replace(/\/+$/, '');
+    const whisperModel = String(cfg.get('customProviderWhisperModel', '') || '').trim();
+    const chatModel = String(cfg.get('customProviderChatModel', '') || '').trim();
+    const secretKey = String((await context.secrets.get(CUSTOM_PROVIDER_SECRET_KEY)) || '').trim();
+    customProviderMaskedKey = secretKey ? `${secretKey.slice(0, 4)}…${secretKey.slice(-4)}` : '';
+    if (baseUrl) process.env.OPENAI_COMPAT_BASE_URL = baseUrl; else delete process.env.OPENAI_COMPAT_BASE_URL;
+    if (secretKey) process.env.OPENAI_COMPAT_API_KEY = secretKey; else delete process.env.OPENAI_COMPAT_API_KEY;
+    if (whisperModel) process.env.OPENAI_COMPAT_WHISPER_MODEL = whisperModel; else delete process.env.OPENAI_COMPAT_WHISPER_MODEL;
+    if (chatModel) process.env.OPENAI_COMPAT_CHAT_MODEL = chatModel; else delete process.env.OPENAI_COMPAT_CHAT_MODEL;
+    const rawProv = String(cfg.get('voiceProvider', 'groq') || 'groq').toLowerCase();
+    if (rawProv === 'custom') process.env.CHAT_PROVIDER = 'custom';
+    else if (process.env.CHAT_PROVIDER === 'custom') delete process.env.CHAT_PROVIDER;
+  };
+  void syncCustomProviderEnv();
+  const saveCustomProvider = async (payload = {}) => {
+    const rawUrl = String(payload.baseUrl || '').trim().replace(/\/+$/, '');
+    if (rawUrl) {
+      let parsed;
+      try { parsed = new URL(rawUrl); } catch { return { ok: false, error: 'Enter a valid http:// or https:// base URL.' }; }
+      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+        return { ok: false, error: 'Base URL must use http:// or https:// without embedded credentials.' };
+      }
+    }
+    const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+    await cfg.update('customProviderBaseUrl', rawUrl, vscode.ConfigurationTarget.Global);
+    if (typeof payload.whisperModel === 'string') {
+      await cfg.update('customProviderWhisperModel', payload.whisperModel.trim(), vscode.ConfigurationTarget.Global);
+    }
+    if (typeof payload.chatModel === 'string') {
+      await cfg.update('customProviderChatModel', payload.chatModel.trim(), vscode.ConfigurationTarget.Global);
+    }
+    if (typeof payload.apiKey === 'string' && payload.apiKey.trim()) {
+      await context.secrets.store(CUSTOM_PROVIDER_SECRET_KEY, payload.apiKey.trim());
+    }
+    await syncCustomProviderEnv();
+    broadcastVoice();
+    return { ok: true };
+  };
+  const clearCustomProviderKey = async () => {
+    await context.secrets.delete(CUSTOM_PROVIDER_SECRET_KEY);
+    await syncCustomProviderEnv();
+    broadcastVoice();
+  };
   const voiceState = () => {
-    const provider = voiceConfig().get('voiceProvider', 'groq') === 'local' ? 'local' : 'groq';
+    const rawProvider = String(voiceConfig().get('voiceProvider', 'groq') || 'groq').toLowerCase();
+    const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(rawProvider) ? rawProvider : 'groq';
     const groqModel = voiceConfig().get('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
@@ -12373,6 +12818,14 @@ function activate(context) {
       },
       conflicts,
       provider, groqModel, localModel,
+      cloudflareConnected: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN),
+      customProvider: {
+        baseUrl: String(voiceConfig().get('customProviderBaseUrl', '') || '').trim(),
+        whisperModel: String(voiceConfig().get('customProviderWhisperModel', '') || '').trim(),
+        chatModel: String(voiceConfig().get('customProviderChatModel', '') || '').trim(),
+        hasKey: Boolean(customProviderMaskedKey),
+        maskedKey: customProviderMaskedKey,
+      },
       localStt: localStt ? localStt.snapshot(localModel) : null,
       groq: groqAccount.snapshot(),
     };
@@ -12518,7 +12971,9 @@ function activate(context) {
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'mediaVolume', volume: vol });
         void launcher.sendFleet(false);
       }
-      if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceGroqModel', 'voiceLocalModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) broadcastVoice();
+      if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceGroqModel', 'voiceLocalModel', 'customProviderBaseUrl', 'customProviderWhisperModel', 'customProviderChatModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) {
+        void syncCustomProviderEnv().then(() => broadcastVoice());
+      }
       if (event.affectsConfiguration('aiChatPanel.localTextModel') || event.affectsConfiguration('aiChatPanel.groqTextModel')) {
         routing.notifyChange();
         broadcastVoice();
@@ -12602,7 +13057,7 @@ function activate(context) {
     },
   });
   const launcherDeps = {
-    settingsFile, groqAccount, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
+    settingsFile, groqAccount, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(),
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,

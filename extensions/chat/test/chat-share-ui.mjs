@@ -58,9 +58,33 @@ try {
     const saveHtmlReq = await request('saveHtml');
     assert.equal(saveHtmlReq.token, 'reviewed');
     await send({ type: 'chatShare', state: 'cancelled', requestId: saveHtmlReq.requestId });
+    await share.getByRole('button', { name: 'Copy encrypted link' }).click();
+    const copyLinkReq = await request('copyLink');
+    assert.equal(copyLinkReq.token, 'reviewed');
+    assert.match(await share.locator('.share-status').textContent(), /Encrypting & uploading/);
+    await send({ type: 'chatShare', state: 'error', requestId: copyLinkReq.requestId, text: 'Temporary network error.' });
+    assert.equal(await share.locator('.share-status').textContent(), 'Temporary network error.');
+    assert.equal(await share.getByRole('button', { name: 'Copy encrypted link' }).isDisabled(), false);
+    await share.getByRole('button', { name: 'Copy encrypted link' }).click();
+    const copyLinkOk = await request('copyLink');
+    assert.equal(copyLinkOk.token, 'reviewed');
+    await send({ type: 'chatShare', state: 'linkCopied', requestId: copyLinkOk.requestId, url: 'https://clanker-share-worker.ettl-alexander.workers.dev/s/demo#k=abc' });
+    await share.waitFor({ state: 'hidden' });
+
+    // Re-open review briefly to confirm Copy Markdown still works as before.
+    await send({ type: 'openHistory' });
+    await page.locator('#historyModal .history-card[data-id="release-notes"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Share chat…' }).click();
+    const list2 = await request('list');
+    await send({ type: 'chatShare', state: 'select', requestId: list2.requestId, id: chat.id, turns: [
+      { id: 2, label: 'Prepare the release notes for [email].' },
+    ] });
+    await share.getByRole('button', { name: 'Review share' }).click();
+    const msg2 = await request('review');
+    await send({ type: 'chatShare', state: 'review', requestId: msg2.requestId, bundle, token: 'reviewed-2' });
     await share.getByRole('button', { name: 'Copy Markdown' }).press('Enter');
     const copy = await request('copy');
-    assert.equal(copy.token, 'reviewed');
+    assert.equal(copy.token, 'reviewed-2');
     await send({ type: 'chatShare', state: 'copied', requestId: copy.requestId });
     await share.waitFor({ state: 'hidden' });
 

@@ -1,3 +1,4 @@
+pub mod clanker_ui;
 pub mod preview;
 pub mod session;
 pub mod state;

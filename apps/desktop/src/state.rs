@@ -150,6 +150,8 @@ pub struct ChatSession {
     pub buffered_events: usize,
     #[serde(default)]
     pub remote_session: bool,
+    #[serde(default)]
+    pub remote_pending_approvals: usize,
     pub items: Vec<TranscriptItem>,
     pub pending_approvals: Vec<PendingApproval>,
     pub diff_cards: Vec<DiffCard>,
@@ -182,6 +184,7 @@ impl ChatSession {
             subscribers: 0,
             buffered_events: 0,
             remote_session: false,
+            remote_pending_approvals: 0,
             items: Vec::new(),
             pending_approvals: Vec::new(),
             diff_cards: Vec::new(),
@@ -220,10 +223,24 @@ impl ChatSession {
         self.pending_approvals.first()
     }
 
+    /// Total pending approvals on this chat, combining attached approval payloads
+    /// and `clankerd/list_sessions` summary counts for unattached background chats.
+    pub fn pending_approval_count(&self) -> usize {
+        self.pending_approvals
+            .len()
+            .max(self.remote_pending_approvals)
+    }
+
+    /// Returns `true` when this chat needs user attention (pending approval).
+    pub fn needs_attention(&self) -> bool {
+        self.pending_approval_count() > 0
+    }
+
     /// Clears a pending approval locally right after the user clicks Allow/Reject.
     pub fn settle_approval_locally(&mut self, action_id: &str) -> bool {
         let before = self.pending_approvals.len();
         self.pending_approvals.retain(|p| p.action_id != action_id);
+        self.remote_pending_approvals = self.pending_approvals.len();
         self.pending_approvals.len() != before
     }
 
@@ -446,9 +463,13 @@ impl ChatSession {
                     can_always_allow: payload.can_always_allow.unwrap_or(true),
                 };
                 self.upsert_pending_approval(approval);
+                self.remote_pending_approvals = self
+                    .remote_pending_approvals
+                    .max(self.pending_approvals.len());
             }
             StreamEvent::ApprovalCancelled { action_id, .. } => {
                 self.pending_approvals.retain(|p| p.action_id != *action_id);
+                self.remote_pending_approvals = self.pending_approvals.len();
             }
             StreamEvent::Notice { text, .. } | StreamEvent::ProviderNotice { text, .. } => {
                 self.items.push(TranscriptItem {
@@ -468,6 +489,7 @@ impl ChatSession {
             StreamEvent::TurnComplete(payload) => {
                 self.running = false;
                 self.pending_approvals.clear();
+                self.remote_pending_approvals = 0;
                 if let Some(total) = payload.total_tokens {
                     self.total_tokens = Some(total);
                 }
@@ -692,6 +714,18 @@ impl ChatSession {
             escape_html(&self.title),
         )
     }
+}
+
+/// Cross-session attention state for the desktop sidebar/header attention ring
+/// and jump-to-waiting-approval banner.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AttentionSummary {
+    pub total_pending_approvals: usize,
+    pub sessions_waiting: usize,
+    pub active_chat_pending: usize,
+    pub other_sessions_waiting: usize,
+    pub next_waiting_chat_id: Option<String>,
+    pub next_waiting_title: Option<String>,
 }
 
 /// Top-level desktop app state shared between the GPUI view and daemon runtime.
@@ -956,6 +990,64 @@ impl DesktopAppState {
         self.active_chat().is_some_and(|chat| chat.running)
     }
 
+    /// Computes cross-session attention-ring metrics and the next waiting chat
+    /// to jump to when any session has pending approvals.
+    pub fn attention_summary(&self) -> AttentionSummary {
+        let mut total_pending_approvals = 0usize;
+        let mut waiting_ids: Vec<&str> = Vec::new();
+        for (id, chat) in &self.chats {
+            let count = chat.pending_approval_count();
+            if count > 0 {
+                total_pending_approvals += count;
+                waiting_ids.push(id.as_str());
+            }
+        }
+        let sessions_waiting = waiting_ids.len();
+        let active_chat_pending = self
+            .active_chat()
+            .map_or(0, ChatSession::pending_approval_count);
+        let other_waiting: Vec<&str> = waiting_ids
+            .iter()
+            .copied()
+            .filter(|id| *id != self.active_chat_id.as_str())
+            .collect();
+        let other_sessions_waiting = other_waiting.len();
+
+        let next_waiting_chat_id = if !other_waiting.is_empty() {
+            other_waiting
+                .iter()
+                .copied()
+                .find(|id| *id > self.active_chat_id.as_str())
+                .or_else(|| other_waiting.first().copied())
+                .map(str::to_owned)
+        } else if active_chat_pending > 0 {
+            Some(self.active_chat_id.clone())
+        } else {
+            None
+        };
+
+        let next_waiting_title = next_waiting_chat_id
+            .as_deref()
+            .and_then(|id| self.chats.get(id))
+            .map(|c| c.title.clone());
+
+        AttentionSummary {
+            total_pending_approvals,
+            sessions_waiting,
+            active_chat_pending,
+            other_sessions_waiting,
+            next_waiting_chat_id,
+            next_waiting_title,
+        }
+    }
+
+    /// Switches `active_chat_id` to the next session awaiting approval, if any.
+    pub fn jump_to_next_waiting_approval(&mut self) -> Option<String> {
+        let target = self.attention_summary().next_waiting_chat_id?;
+        self.set_active_chat(&target);
+        Some(target)
+    }
+
     fn clamp_cursor(&self) -> usize {
         self.composer_cursor.min(self.composer_text.chars().count())
     }
@@ -990,6 +1082,7 @@ impl DesktopAppState {
             }
             chat.subscribers = summary.subscribers;
             chat.buffered_events = summary.buffered_events;
+            chat.remote_pending_approvals = summary.pending_approvals;
             chat.remote_session = true;
         }
 
@@ -998,6 +1091,7 @@ impl DesktopAppState {
                 chat.running = false;
                 chat.subscribers = 0;
                 chat.buffered_events = 0;
+                chat.remote_pending_approvals = 0;
             }
         }
     }
@@ -1086,6 +1180,7 @@ impl DesktopAppState {
 
         if let Some(chat) = self.chats.get_mut(&chat_id) {
             chat.running = result.active;
+            chat.remote_pending_approvals = chat.pending_approvals.len();
             if chat.applied_turn_key.is_none() {
                 chat.applied_turn_key = incoming_key;
             }
@@ -2034,5 +2129,65 @@ mod tests {
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(!html.contains("<img src=x"));
         assert!(html.contains("&lt;img src=x onerror=pwned&gt;"));
+    }
+
+    #[test]
+    fn attention_summary_tracks_attached_and_remote_approvals_and_jumps_cleanly() {
+        let mut app = DesktopAppState::initial("/workspace/demo");
+        assert_eq!(app.attention_summary(), AttentionSummary::default());
+        assert_eq!(app.jump_to_next_waiting_approval(), None);
+
+        // Background remote session reports 2 pending approvals before attach.
+        app.apply_session_list(vec![SessionSummary {
+            chat_id: "chat-remote".into(),
+            active: true,
+            turn_id: Some("t-remote".into()),
+            agent: Some("claude".into()),
+            model: Some("claude-sonnet-5-5-high".into()),
+            subscribers: 1,
+            buffered_events: 4,
+            pending_approvals: 2,
+        }]);
+
+        // Another attached chat receives a local ApprovalRequired event.
+        app.apply_stream_event(
+            "chat-z",
+            &ev(json!({
+                "type": "approval_required",
+                "actionId": "act-z1",
+                "tool": "Bash",
+                "command": "cargo test"
+            })),
+        );
+
+        let summary = app.attention_summary();
+        assert_eq!(summary.total_pending_approvals, 3);
+        assert_eq!(summary.sessions_waiting, 2);
+        assert_eq!(summary.active_chat_pending, 0);
+        assert_eq!(summary.other_sessions_waiting, 2);
+        assert_eq!(summary.next_waiting_chat_id.as_deref(), Some("chat-remote"));
+
+        // First jump goes to chat-remote, second jump cycles to chat-z.
+        assert_eq!(
+            app.jump_to_next_waiting_approval().as_deref(),
+            Some("chat-remote")
+        );
+        assert_eq!(app.active_chat_id, "chat-remote");
+        assert_eq!(
+            app.jump_to_next_waiting_approval().as_deref(),
+            Some("chat-z")
+        );
+        assert_eq!(app.active_chat_id, "chat-z");
+
+        // Settling the approval clears chat-z attention cleanly.
+        assert!(app.settle_approval_locally(Some("chat-z"), "act-z1"));
+        assert!(!app.chats.get("chat-z").unwrap().needs_attention());
+        let after_settle = app.attention_summary();
+        assert_eq!(after_settle.total_pending_approvals, 2);
+        assert_eq!(after_settle.sessions_waiting, 1);
+        assert_eq!(
+            after_settle.next_waiting_chat_id.as_deref(),
+            Some("chat-remote")
+        );
     }
 }

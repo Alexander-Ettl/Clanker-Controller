@@ -410,6 +410,11 @@ body.vscode-light .gt-merged-tag {
   background: rgb(var(--ink) / 0.03);
 }
 
+.gt-wt-strip.is-merged-only {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
 .gt-wt-strip-head {
   display: flex;
   align-items: center;
@@ -418,6 +423,52 @@ body.vscode-light .gt-merged-tag {
   font: 600 10.5px/1.2 var(--font-text);
   letter-spacing: 0.02em;
   color: var(--text-tertiary);
+}
+
+.gt-wt-merged-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 4px;
+  border-radius: 6px;
+  font: 600 10.5px/1.2 var(--font-text);
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s var(--eo-ease), color 0.12s var(--eo-ease);
+}
+
+.gt-wt-merged-toggle.has-above {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(var(--ink) / 0.07);
+  border-radius: 0 0 6px 6px;
+}
+
+.gt-wt-merged-toggle:hover {
+  background: rgb(var(--ink) / 0.04);
+  color: var(--text-secondary);
+}
+
+.gt-wt-merged-toggle:focus-visible {
+  outline: 2px solid var(--accent, #2f7df6);
+  outline-offset: 1px;
+}
+
+.gt-wt-merged-toggle .gt-chev {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  transition: transform 0.14s var(--eo-ease);
+}
+
+.gt-wt-merged-toggle[aria-expanded='true'] .gt-chev {
+  transform: rotate(90deg);
 }
 
 .gt-wt-row {
@@ -436,6 +487,14 @@ body.vscode-light .gt-merged-tag {
 
 .gt-wt-row.is-current {
   background: color-mix(in srgb, var(--accent, #2f7df6) 11%, transparent);
+}
+
+.gt-wt-row.is-merged {
+  opacity: 0.78;
+}
+
+.gt-wt-row.is-merged:hover {
+  opacity: 1;
 }
 
 .gt-wt-main {
@@ -483,6 +542,12 @@ body.vscode-light .gt-merged-tag {
 .gt-wt-tag.is-current {
   border-color: color-mix(in srgb, var(--accent, #2f7df6) 45%, transparent);
   color: var(--accent, #2f7df6);
+}
+
+.gt-wt-tag.is-merged {
+  border-color: color-mix(in srgb, var(--fg-green, #34d399) 42%, transparent);
+  background: color-mix(in srgb, var(--fg-green, #34d399) 10%, transparent);
+  color: var(--fg-green, #34d399);
 }
 
 .gt-wt-tag.is-external {

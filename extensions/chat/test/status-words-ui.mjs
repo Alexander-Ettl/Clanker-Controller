@@ -14,7 +14,8 @@ try {
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     if (theme === 'light') {
       await page.evaluate(() => {
-        document.body.classList.replace('vscode-dark', 'vscode-light');
+        document.body.classList.remove('vscode-dark');
+        document.body.classList.add('vscode-light');
         document.documentElement.style.setProperty('--vscode-editor-background', '#f2f1ed');
         document.documentElement.style.setProperty('--vscode-sideBar-background', '#f2f1ed');
         document.documentElement.style.setProperty('--vscode-editor-foreground', '#1f1f1f');
@@ -53,7 +54,7 @@ try {
     });
 
     // Honest state: thought stream hides the pill while the live thought block is shown,
-    // then streaming text folds the thought and brings the pill back with "Writing reply".
+    // then streaming text folds the thought and brings the pill back with "Working".
     await send({ type: 'thought', text: 'Inspecting parser tokens.' });
     await page.clock.runFor(200);
     assert.equal(await pill.count(), 0, 'pill hides while live thought block is open');
@@ -61,8 +62,8 @@ try {
     await send({ type: 'delta', text: 'Here is the updated parser:', model: 'gemini' });
     await page.clock.runFor(1100);
     await pill.waitFor({ state: 'visible' });
-    assert.equal(await pill.locator('.pending-label').textContent(), 'Writing reply');
-    assert.equal(await pill.locator('.pending-live').textContent(), 'Writing reply');
+    assert.equal(await pill.locator('.pending-label').textContent(), 'Working');
+    assert.equal(await pill.locator('.pending-live').textContent(), 'Working');
 
     // Fact always wins: active shell command after 2s -> Running command.
     await send({ type: 'tool_start', toolId: 't-sh', name: 'run_command', command: 'npm test', startedAt: (await page.evaluate(() => Date.now())) - 3000 });
@@ -79,22 +80,58 @@ try {
     assert.equal(await pill.locator('.pending-label').textContent(), 'Planning next step');
     assert.equal(await pill.locator('.pending-live').textContent(), 'Planning next step');
 
-    // Switching statusWording to plain snaps immediately back to Thinking.
-    await send({ type: 'statusWording', mode: 'plain' });
-    assert.equal(await pill.locator('.pending-label').textContent(), 'Thinking');
-    await send({ type: 'statusWording', mode: 'expressive' });
+    // Switching statusWording to silly / unhinged / plain updates live immediately while keeping calm AT announcements.
+    await send({ type: 'statusWording', mode: 'silly' });
+    const sillyLabel = await pill.locator('.pending-label').textContent();
+    assert.ok(sillyLabel && sillyLabel !== 'Planning next step', `silly mode shows fun phrase, got "${sillyLabel}"`);
+    assert.equal(await pill.locator('.pending-live').textContent(), 'Planning next step');
 
-    // Settings > Appearance exposes the Expressive / Plain toggle and posts setStatusWording.
-    await send({ type: 'openSettings', tab: 'look' });
-    const row = page.locator('[data-role="statusWordingPills"]').locator('..');
-    await row.waitFor({ state: 'visible' });
-    const rowBox = await row.boundingBox();
+    await send({ type: 'statusWording', mode: 'unhinged' });
+    const unhingedLabel = await pill.locator('.pending-label').textContent();
+    assert.ok(unhingedLabel && unhingedLabel !== 'Planning next step', `unhinged mode shows fun phrase, got "${unhingedLabel}"`);
+    assert.equal(await pill.locator('.pending-live').textContent(), 'Planning next step');
     if (theme === 'dark') {
+      const unhingedBox = await pill.boundingBox();
       await page.screenshot({
-        path: path.join(outDir, 'settings-wording-dark.png'),
-        clip: { x: Math.max(0, rowBox.x - 10), y: Math.max(0, rowBox.y - 8), width: Math.min(720, rowBox.width + 20), height: rowBox.height + 16 },
+        path: path.join(outDir, 'pill-unhinged-dark.png'),
+        clip: { x: Math.max(0, unhingedBox.x - 12), y: Math.max(0, unhingedBox.y - 10), width: Math.min(720, unhingedBox.width + 24), height: unhingedBox.height + 20 },
       });
     }
+
+    await send({ type: 'statusWording', mode: 'plain' });
+    const plainLabel = await pill.locator('.pending-label').textContent();
+    assert.ok(['Working', 'Thinking', 'Busy', 'Active', 'Running', 'Processing', 'In progress', 'On it', 'Still working', 'Handling it'].includes(plainLabel), `plain mode shows neutral word, got "${plainLabel}"`);
+    await send({ type: 'statusWording', mode: 'expressive' });
+
+    // Settings > Appearance exposes escalating Plain / Expressive / Silly / Unhinged slider and posts setStatusWording.
+    await send({ type: 'openSettings', tab: 'look' });
+    const row = page.locator('[data-role="statusWordingRow"]');
+    await row.waitFor({ state: 'visible' });
+    await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+
+    // Preview pill is intentionally removed from Settings.
+    assert.equal(await row.locator('[data-role="statusWordingPreview"]').count(), 0, 'preview pill must not be rendered');
+
+    // Drag/step slider through all 4 stops and capture escalating progression on dark & light.
+    for (const [idx, mode] of [[0, 'plain'], [1, 'expressive'], [2, 'silly'], [3, 'unhinged']]) {
+      await row.locator(`[data-status-wording="${mode}"]`).click();
+      await page.clock.runFor(220);
+      assert.equal(await row.getAttribute('data-level'), String(idx));
+      assert.equal(await row.locator('[data-role="statusWordingRange"]').inputValue(), String(idx));
+      assert.deepEqual(
+        await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),
+        { type: 'setStatusWording', mode },
+      );
+      if (theme === 'dark' || mode === 'unhinged') {
+        await row.screenshot({ path: path.join(outDir, `slider-${mode}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+
+    await row.locator('[data-status-wording="silly"]').click();
+    assert.deepEqual(
+      await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),
+      { type: 'setStatusWording', mode: 'silly' },
+    );
     await row.locator('[data-status-wording="plain"]').click();
     assert.deepEqual(
       await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),

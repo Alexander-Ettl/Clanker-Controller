@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "utf8-multibyte-over-64kib",
+      "kind": "utf8-limit",
+      "repeatChar": "€",
+      "repeatCount": 25000,
+      "note": "25,000 UTF-16 chars (well under 65,536) but 75,000 UTF-8 bytes (> 64 KiB cap)"
+    },
+    {
+      "id": "unsupported-type-iframe",
+      "kind": "parse-reject",
+      "raw": "{\"type\":\"iframe\",\"src\":\"https://example.com\"}"
+    },
+    {
+      "id": "array-root-rejected",
+      "kind": "parse-reject",
+      "raw": "[{\"type\":\"metric\"}]"
+    },
+    {
+      "id": "malformed-middle-token",
+      "kind": "partial-reject",
+      "raw": "{\"type\":\"metric\", garbage: 1"
+    },
+    {
+      "id": "trailing-garbage-after-root",
+      "kind": "partial-reject",
+      "raw": "{\"type\":\"metric\",\"items\":[{\"label\":\"A\",\"value\":\"1\"}]} extra"
+    },
+    {
+      "id": "deeply-nested-partial-dos",
+      "kind": "depth-reject",
+      "depth": 40
+    }
+  ]
+}

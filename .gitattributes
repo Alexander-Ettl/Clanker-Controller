@@ -4,3 +4,8 @@
 *.json text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
+
+# Mark vendored third-party bundles so GitHub Linguist reports real first-party language ratios.
+extensions/chat/media/vendor/** linguist-vendored
+extensions/chat/lib/vendor/** linguist-vendored
+extensions/chat/test/fixtures/** linguist-vendored

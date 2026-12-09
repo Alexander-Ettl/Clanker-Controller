@@ -313,3 +313,119 @@ test('resumed API-key turn with missing pre-turn DB baseline never re-bills prio
   // 20k*$3 + 400k*$0.15 + 4k*$15 = $0.06 + $0.06 + $0.06 = $0.18 (NOT $2.70!)
   assert.equal(keys.snapshot().spentUsd, 0.18);
 });
+
+test('step_update error_message with Google monthly spending cap stops the turn immediately, marks key exhausted, and offers nextKey', async (t) => {
+  const { EventEmitter } = require('node:events');
+  const keys = await pool({ priority: 'api-first', autoSwitch: true });
+  setCurrent(keys);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-google-cap-err-'));
+  const agyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-home-'));
+  t.after(() => {
+    setCurrent(null);
+    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(agyHome, { recursive: true, force: true });
+  });
+
+  const convId = '33333333-3333-4333-8333-333333333333';
+  const logsDir = path.join(agyHome, '.gemini', 'antigravity-cli', 'brain', convId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(path.join(logsDir, 'transcript.jsonl'), JSON.stringify({
+    step_index: 7750,
+    source: 'SYSTEM',
+    type: 'ERROR_MESSAGE',
+    status: 'DONE',
+    error: 'API error (attempt 1): Error 429, Message: Your project is temporarily rate-limited to prevent exceeding its monthly spending cap. Please raise your project spend cap or wait before retrying., Status: RESOURCE_EXHAUSTED, Details: []',
+  }) + '\n');
+
+  let killed = false;
+  let fakeChild;
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.pid = 99003;
+    child.exitCode = null;
+    child.signalCode = null;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = { writable: true, write() {}, end() {}, on() {} };
+    child.kill = () => { killed = true; };
+    fakeChild = child;
+    return child;
+  };
+  const engine = new StreamEngine({
+    cwd,
+    agyHome,
+    keepAgyWarm: false,
+    locateImpl: () => ({ agent: 'gemini', path: '/fake/agy', checked: [] }),
+    spawnImpl,
+    agyLatestIdxReader: () => -1,
+  });
+  const events = [];
+  engine.on('event', (e) => events.push(e));
+
+  engine.start({ agent: 'gemini', prompt: 'continue', model: 'gemini-4-neon-high' });
+  const activeKeyId = engine.turnApiKeyId;
+  assert.ok(activeKeyId);
+
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'init', conversation_id: convId }) + '\n'));
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
+    event: 'step_update',
+    step_update: { conversation_id: convId, step_index: 7750, state: 'DONE', step_type: 'error_message' },
+  }) + '\n'));
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  assert.equal(killed, true, 'hung/retrying agy process must be terminated immediately');
+  assert.equal(keys.isCooledDown(activeKeyId), true, 'exhausted key must be cooled down immediately');
+  const capEv = events.find((e) => e.type === 'api_cap');
+  assert.ok(capEv, 'must emit api_cap event');
+  assert.equal(capEv.reason, 'midTurn');
+  assert.equal(capEv.capSource, 'google');
+  assert.match(capEv.text, /monthly spending cap/i);
+  assert.ok(capEv.nextKey && capEv.nextKey.id !== activeKeyId, 'must suggest the second available API key');
+  assert.ok(events.some((e) => e.type === 'turn_complete' && e.capStop && e.interrupted), 'must end the running state cleanly');
+});
+
+test('step_update error_message post-error silence watchdog terminates hung agy cleanly when result never arrives', async (t) => {
+  const { EventEmitter } = require('node:events');
+  setCurrent(null);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-err-hang-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+
+  let killed = false;
+  let fakeChild;
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.pid = 99004;
+    child.exitCode = null;
+    child.signalCode = null;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = { writable: true, write() {}, end() {}, on() {} };
+    child.kill = () => { killed = true; };
+    fakeChild = child;
+    return child;
+  };
+  const engine = new StreamEngine({
+    cwd,
+    keepAgyWarm: false,
+    locateImpl: () => ({ agent: 'gemini', path: '/fake/agy', checked: [] }),
+    spawnImpl,
+    agyErrorReader: () => 'API error (attempt 8): Error 500 Internal Server Error',
+    agyErrorHangMs: 60,
+  });
+  const events = [];
+  engine.on('event', (e) => events.push(e));
+
+  engine.start({ agent: 'gemini', prompt: 'hello', model: 'gemini-4-neon-high' });
+  fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
+    event: 'step_update',
+    step_update: { conversation_id: '44444444-4444-4444-8444-444444444444', step_index: 12, state: 'DONE', step_type: 'error_message' },
+  }) + '\n'));
+
+  await new Promise((resolve) => setTimeout(resolve, 140));
+
+  assert.equal(killed, true, 'hung agy must be killed when no result arrives after error_message');
+  assert.ok(events.some((e) => e.type === 'provider_notice' && /Error 500/.test(e.text)), 'surfaces retry error visibly');
+  assert.ok(events.some((e) => e.type === 'delta' && /Gemini error:.*Error 500/.test(e.text)), 'reports final error text');
+  assert.ok(events.some((e) => e.type === 'turn_complete' && e.interrupted), 'completes turn so UI never stays stuck');
+});

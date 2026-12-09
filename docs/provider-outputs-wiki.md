@@ -136,8 +136,8 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | `gemini` | `unmapped_event` | `step_update:agent_response` | 199 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds, usage` |
 | `claude` | `unmapped_event` | `system:notification` | 196 | 2026-12-07 | `type, subtype, key, text, priority, session_id` |
 | `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 170 | 2026-12-07 | `threadId, turnId, itemId, processId, stdin` |
+| `gemini` | `unmapped_event` | `step_update:error_message` | 130 | 2026-12-08 | `conversation_id, step_index, state, step_type` |
 | `codex` | `unmapped_event` | `thread/readState/changed` | 129 | 2026-12-03 | `threadId, readState` |
-| `gemini` | `unmapped_event` | `step_update:error_message` | 120 | 2026-12-08 | `conversation_id, step_index, state, step_type` |
 | `codex` | `unmapped_event` | `thread/settings/updated` | 119 | 2026-12-07 | `threadId, threadSettings` |
 | `codex` | `unmapped_event` | `remoteControl/status/changed` | 114 | 2026-12-07 | `status, serverName, installationId, environmentId` |
 | `claude` | `unmapped_event` | `system:commands_changed` | 100 | 2026-12-05 | `type, subtype, commands, uuid, session_id` |

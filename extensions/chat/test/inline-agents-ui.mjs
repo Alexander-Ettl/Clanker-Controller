@@ -192,6 +192,9 @@ try {
       const councilRect = council.getBoundingClientRect();
       const forkPaths = council.querySelectorAll('.ia-manifold.is-fork path.ia-manifold-path[data-agent]').length;
       const forkBus = council.querySelector('.ia-manifold.is-fork path.ia-manifold-bus');
+      const convergeBus = council.querySelector('.ia-manifold.is-converge path.ia-manifold-bus');
+      const forkBusDash = forkBus ? getComputedStyle(forkBus).strokeDasharray : 'none';
+      const convergeBusDash = convergeBus ? getComputedStyle(convergeBus).strokeDasharray : 'none';
       const forkGradStops = council.querySelectorAll('.ia-manifold.is-fork linearGradient stop').length;
       const convergePaths = council.querySelectorAll('.ia-manifold.is-converge path.ia-manifold-path[data-agent]').length;
       const cols = council.querySelectorAll('.ia-col').length;
@@ -222,10 +225,13 @@ try {
       const doneDotVisible = !doneCol.querySelector('.ia-dot').hidden;
       const doneStats = doneCol.querySelector('.ia-col-stats').textContent;
       const doneTime = doneCol.querySelector('.ia-col-time').textContent;
-      const spineDotReady = [...council.querySelectorAll('.ia-col-spine')].every((spine) => {
-        const after = getComputedStyle(spine, '::after');
-        return after.content !== 'none' && parseFloat(after.width) >= 5 && parseFloat(after.height) >= 5;
+      const spineDotReady = [...council.querySelectorAll('.ia-col')].every((col) => {
+        const after = getComputedStyle(col.querySelector('.ia-col-spine'), '::after');
+        if (col.classList.contains('is-connected')) return after.display === 'none';
+        return after.content !== 'none' && after.display !== 'none' && parseFloat(after.width) >= 5 && parseFloat(after.height) >= 5;
       });
+      const connectedDotHidden = doneCol.classList.contains('is-connected') && getComputedStyle(doneCol.querySelector('.ia-col-spine'), '::after').display === 'none';
+      const endpointDotShown = !runningCol.classList.contains('is-connected') && getComputedStyle(runningCol.querySelector('.ia-col-spine'), '::after').display !== 'none';
       return {
         children,
         blockCount: blocks.length,
@@ -246,8 +252,12 @@ try {
         doneStats,
         doneTime,
         spineDotReady,
+        connectedDotHidden,
+        endpointDotShown,
         excerptCount,
         forkBusGradient: Boolean(forkBus && /^url\(#ia-bus-/.test(forkBus.getAttribute('stroke') || '') && forkGradStops >= 3),
+        forkBusDashed: Boolean(forkBusDash && forkBusDash !== 'none'),
+        convergeBusDashed: Boolean(convergeBusDash && convergeBusDash !== 'none'),
         hasSingleBtn: Boolean(single.querySelector('.ia-single-btn')),
         hasCouncilGroup: Boolean(council.querySelector('.ia-group')),
         forkPaths,
@@ -271,8 +281,12 @@ try {
     assert.match(inlineCheck.doneStats, /1 step · \d+s/, `${theme}: finished card shows steps and duration (${inlineCheck.doneStats})`);
     assert.match(inlineCheck.doneTime, /\d{1,2}:\d{2}/, `${theme}: finished card shows timestamp (${inlineCheck.doneTime})`);
     assert.equal(inlineCheck.excerptCount, 0, `${theme}: noisy command/comment preview removed from parallel agent cards`);
-    assert.equal(inlineCheck.spineDotReady, true, `${theme}: every parallel agent branch track ends with a terminal dot`);
+    assert.equal(inlineCheck.spineDotReady, true, `${theme}: terminal dots appear only on unconnected branch endpoints`);
+    assert.equal(inlineCheck.connectedDotHidden, true, `${theme}: connected finished columns hide intermediate spine dot`);
+    assert.equal(inlineCheck.endpointDotShown, true, `${theme}: unconnected running column keeps endpoint spine dot`);
     assert.equal(inlineCheck.forkBusGradient, true, `${theme}: top handle uses multi-color provider gradient`);
+    assert.equal(inlineCheck.forkBusDashed, true, `${theme}: top handle bus is dashed/dotted when agents do not use a worktree`);
+    assert.equal(inlineCheck.convergeBusDashed, true, `${theme}: bottom converge bus is dashed/dotted when agents do not use a worktree`);
     assert.equal(inlineCheck.doneSpinnerHidden, true, `${theme}: finished card hides spinner`);
     assert.equal(inlineCheck.doneDotVisible, true, `${theme}: finished card shows settled dot`);
     assert.equal(inlineCheck.hasSingleBtn, true);

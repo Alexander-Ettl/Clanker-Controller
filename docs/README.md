@@ -9,12 +9,14 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [Agent instructions](../AGENTS.md) | Before edits or commands |
 | [Development guide](development.md) | Repository map, install, checks, usage windows and CLI maintenance |
 | [Legal launch review](legal-launch-review.md) | Provider terms, data flows and German/EU release decisions |
+| [V1 launch readiness](v1-launch-readiness.md) | Go/No-Go checklist for `BRAND-01`, `LEGAL-01`, and `STORE-01` |
 | [Publishing](publishing.md) | Marketplace and Open VSX packages, publisher setup and release steps |
 | [Chat extension](../extensions/chat/README.md) | Architecture, installation, voice input and local checks |
 | [Projects and storage](../extensions/chat/PROJECTS.md) | Project selection, chat ownership and repository boundaries |
 | [Chat storage and recovery](chat-recovery.md) | Backup location, automatic restore, and protection against Full Access tools |
 | [Rust core](../core/README.md) | `clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd` daemon |
 | [V1 GPUI & 3D architecture](architecture-v1-gpui.md) | Decided standalone GPUI desktop + `clankerd` + hybrid 3D `PreviewSurface` + sharing roadmap |
+| [Desktop installers](desktop-installers.md) | Standalone GPUI desktop packaging, installers and code signing (`HOST-01` M5) |
 | [Voice router](../packages/voice-router/README.md) | CLI/daemon setup, capture, routing and batch commands |
 | [Usage status extension](../extensions/usage/README.md) | Statusbar setup and usage checks |
 | [UI tester](ui-tester.md) | Browser fixtures, reports and visual verification |
@@ -24,7 +26,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | Area | Documents |
 |---|---|
 | Product capabilities | [Capabilities inventory](capabilities.md) |
-| UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [Stage canvas, multiplexing & portrait continuity](stage-and-multiplexing.md) |
+| UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [Stage canvas, multiplexing & portrait continuity](stage-and-multiplexing.md), [Intelligent UI blocks (`GENUI-01`)](intelligent-ui.md) |
 | Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
 | Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |
 | Loops | [Loop guide](loops.md) |

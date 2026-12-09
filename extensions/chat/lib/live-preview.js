@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const net = require('node:net');
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const CAD_VIEW_LINE_RE = /\bview:\s*(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/[^\s"'<>]+)/gi;
@@ -366,6 +367,123 @@ function createLivePreviewManager(vscodeApi) {
   };
 }
 
+function probeTcp(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch {}
+      resolve(ok);
+    };
+    const socket = net.createConnection({ host, port });
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
+
+/**
+ * Fast, side-effect-free loopback TCP liveness check (<2ms on localhost).
+ * Returns true iff a local server is actually accepting connections on the URL's host:port.
+ */
+async function probeLoopbackLive(rawUrl, { timeoutMs = 350 } = {}) {
+  if (!isLoopbackHttpUrl(rawUrl)) return false;
+  let parsed;
+  try { parsed = new URL(rawUrl.trim()); } catch { return false; }
+  const port = Number(parsed.port);
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost') {
+    if (await probeTcp('127.0.0.1', port, timeoutMs)) return true;
+    return probeTcp('::1', port, timeoutMs);
+  }
+  return probeTcp(host, port, timeoutMs);
+}
+
+/**
+ * Tracks active live-preview loopback URLs and notifies callers when a server stops listening.
+ * Stops polling automatically once a URL goes offline so stopped previews cost zero CPU.
+ */
+function createLivePreviewWatch({ probe = probeLoopbackLive, intervalMs = 3000, onChange = () => {} } = {}) {
+  const entries = new Map(); // key = `${chatId}\0${url}` -> { chatId, url, live }
+  let timer = null;
+  let polling = false;
+
+  const stopTimerIfIdle = () => {
+    const anyLive = [...entries.values()].some((e) => e.live);
+    if (!anyLive && timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const ensureTimer = () => {
+    if (timer) return;
+    timer = setInterval(() => { void tick(); }, Math.max(250, intervalMs));
+    timer.unref?.();
+  };
+
+  const tick = async () => {
+    if (polling) return;
+    const active = [...entries.entries()].filter(([, e]) => e.live);
+    if (!active.length) { stopTimerIfIdle(); return; }
+    polling = true;
+    try {
+      await Promise.all(active.map(async ([key, entry]) => {
+        const ok = await probe(entry.url).catch(() => false);
+        if (!entries.has(key)) return;
+        if (!ok && entry.live) {
+          entry.live = false;
+          entries.delete(key);
+          try { onChange({ chatId: entry.chatId, url: entry.url, live: false }); } catch {}
+        }
+      }));
+    } finally {
+      polling = false;
+      stopTimerIfIdle();
+    }
+  };
+
+  const watch = (url, { chatId = '' } = {}) => {
+    if (!isLoopbackHttpUrl(url)) return false;
+    const key = `${chatId}\0${url}`;
+    entries.set(key, { chatId, url, live: true });
+    ensureTimer();
+    return true;
+  };
+
+  const checkNow = async (url, { chatId = '' } = {}) => {
+    if (!isLoopbackHttpUrl(url)) return false;
+    const ok = await probe(url).catch(() => false);
+    const key = `${chatId}\0${url}`;
+    if (ok) {
+      entries.set(key, { chatId, url, live: true });
+      ensureTimer();
+    } else {
+      entries.delete(key);
+      stopTimerIfIdle();
+    }
+    try { onChange({ chatId, url, live: ok }); } catch {}
+    return ok;
+  };
+
+  const unwatchChat = (chatId) => {
+    const prefix = `${chatId}\0`;
+    for (const key of [...entries.keys()]) {
+      if (key.startsWith(prefix)) entries.delete(key);
+    }
+    stopTimerIfIdle();
+  };
+
+  const dispose = () => {
+    entries.clear();
+    if (timer) { clearInterval(timer); timer = null; }
+  };
+
+  return { watch, checkNow, tick, unwatchChat, dispose, size: () => entries.size };
+}
+
 module.exports = {
   isLoopbackHttpUrl,
   redactPreviewUrl,
@@ -373,4 +491,6 @@ module.exports = {
   detectLivePreview,
   renderLivePreviewHtml,
   createLivePreviewManager,
+  probeLoopbackLive,
+  createLivePreviewWatch,
 };

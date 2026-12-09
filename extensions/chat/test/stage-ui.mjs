@@ -70,12 +70,15 @@ try {
     if (theme === 'light') await page.evaluate(() => document.body.classList.add('vscode-light'));
     await page.waitForTimeout(80);
 
-    // Programmatically select a sentence inside the PR comment and verify the floating "Quote to Clanker" pill appears!
+    // Programmatically select a sentence inside the PR comment and verify the floating "Quote to Clanker" bar appears!
     await page.evaluate(() => {
-      const commentBody = document.querySelector('.gh-comment-body');
+      const commentBody = document.querySelectorAll('.gh-comment-body')[1] || document.querySelector('.gh-comment-body');
+      commentBody.scrollIntoView({ block: 'center' });
+      const walker = document.createTreeWalker(commentBody, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode();
       const range = document.createRange();
-      range.setStart(commentBody.firstChild, 0);
-      range.setEnd(commentBody.firstChild, 48);
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, Math.min(48, textNode.textContent.length));
       const sel = window.getSelection();
       sel.removeAllRanges();
       sel.addRange(range);

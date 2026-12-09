@@ -1,0 +1,1902 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root && typeof root === 'object') root.ClankerUiBlocks = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, () => {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const MAX_JSON_BYTES = 64 * 1024;
+  const MAX_JSON_DEPTH = 32;
+  const MAX_EXPR_CHARS = 320;
+  const MAX_EXPR_TOKENS = 128;
+  const MAX_EXPR_DEPTH = 24;
+  const MAX_GROUP_ITEMS = 6;
+  const MAX_ACTIONS = 4;
+  const MAX_ACTION_PROMPT = 1200;
+  const MAX_STATE_KEYS = 16;
+  const SUPPORTED_TYPES = new Set(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'group']);
+  const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+  function utf8ByteLength(str) {
+    if (UTF8_ENCODER) return UTF8_ENCODER.encode(str).length;
+    if (typeof Buffer !== 'undefined') return Buffer.byteLength(str, 'utf8');
+    let bytes = 0;
+    for (let i = 0; i < str.length; i += 1) {
+      const code = str.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; i += 1; continue; }
+        bytes += 3;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+
+  const PALETTE = [
+    'var(--accent, #2563eb)',
+    'var(--claude-color, #d97757)',
+    'var(--fg-green, #16a34a)',
+    'var(--fg-purple, #8b5cf6)',
+    'var(--fg-orange, #ea580c)',
+    'var(--fg-cyan, #0891b2)',
+  ];
+
+  const MATH_CONSTANTS = Object.freeze({
+    pi: Math.PI,
+    PI: Math.PI,
+    e: Math.E,
+    E: Math.E,
+    tau: Math.PI * 2,
+    TAU: Math.PI * 2,
+  });
+
+  const MATH_FUNCS = Object.freeze({
+    sin: (x) => Math.sin(x),
+    cos: (x) => Math.cos(x),
+    tan: (x) => Math.tan(x),
+    asin: (x) => Math.asin(x),
+    acos: (x) => Math.acos(x),
+    atan: (x) => Math.atan(x),
+    atan2: (y, x) => Math.atan2(y, x),
+    sinh: (x) => Math.sinh(x),
+    cosh: (x) => Math.cosh(x),
+    tanh: (x) => Math.tanh(x),
+    sqrt: (x) => Math.sqrt(x),
+    cbrt: (x) => Math.cbrt(x),
+    abs: (x) => Math.abs(x),
+    ln: (x) => Math.log(x),
+    log: (x, base) => (base === undefined ? Math.log(x) : Math.log(x) / Math.log(base)),
+    log10: (x) => Math.log10(x),
+    log2: (x) => Math.log2(x),
+    exp: (x) => Math.exp(x),
+    floor: (x) => Math.floor(x),
+    ceil: (x) => Math.ceil(x),
+    round: (x) => Math.round(x),
+    trunc: (x) => Math.trunc(x),
+    sign: (x) => Math.sign(x),
+    pow: (a, b) => Math.pow(a, b),
+    min: (...xs) => (xs.length ? Math.min(...xs) : NaN),
+    max: (...xs) => (xs.length ? Math.max(...xs) : NaN),
+    clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)),
+  });
+
+  const FORBIDDEN_IDENT = new Set(['__proto__', 'constructor', 'prototype', 'window', 'globalThis', 'Function', 'eval']);
+
+  function tokenizeMath(raw) {
+    const src = String(raw || '').trim();
+    if (!src || src.length > MAX_EXPR_CHARS) throw new Error('Math expression empty or too long.');
+    const tokens = [];
+    let i = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      if (/\s/.test(ch)) { i += 1; continue; }
+      if (tokens.length >= MAX_EXPR_TOKENS) throw new Error('Math expression has too many tokens.');
+      if ((ch >= '0' && ch <= '9') || (ch === '.' && src[i + 1] >= '0' && src[i + 1] <= '9')) {
+        let j = i;
+        while (j < src.length && ((src[j] >= '0' && src[j] <= '9') || src[j] === '.')) j += 1;
+        if (j < src.length && (src[j] === 'e' || src[j] === 'E')) {
+          let k = j + 1;
+          if (src[k] === '+' || src[k] === '-') k += 1;
+          if (k < src.length && src[k] >= '0' && src[k] <= '9') {
+            while (k < src.length && src[k] >= '0' && src[k] <= '9') k += 1;
+            j = k;
+          }
+        }
+        const num = Number(src.slice(i, j));
+        if (!Number.isFinite(num)) throw new Error('Invalid numeric literal.');
+        tokens.push({ kind: 'num', value: num });
+        i = j;
+        continue;
+      }
+      if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_') {
+        let j = i + 1;
+        while (j < src.length && /[a-zA-Z0-9_]/.test(src[j])) j += 1;
+        const name = src.slice(i, j);
+        if (FORBIDDEN_IDENT.has(name)) throw new Error(`Forbidden identifier: ${name}`);
+        tokens.push({ kind: 'id', value: name });
+        i = j;
+        continue;
+      }
+      if (ch === '*' && src[i + 1] === '*') {
+        tokens.push({ kind: 'op', value: '^' });
+        i += 2;
+        continue;
+      }
+      if ('+-*/%^(),'.includes(ch)) {
+        tokens.push({ kind: ch === '(' || ch === ')' || ch === ',' ? ch : 'op', value: ch });
+        i += 1;
+        continue;
+      }
+      throw new Error(`Unexpected character "${ch}" in math expression.`);
+    }
+    return tokens;
+  }
+
+  /**
+   * Compiles a safe arithmetic/trigonometric expression into a pure evaluator function `(vars) => number`.
+   * Zero `eval` or `Function`; strict CSP safe.
+   */
+  function compileMath(expr) {
+    const tokens = tokenizeMath(expr);
+    let pos = 0;
+    const peek = () => tokens[pos] || null;
+    const take = () => tokens[pos++] || null;
+
+    function parseExpr(depth) {
+      if (depth > MAX_EXPR_DEPTH) throw new Error('Math expression nesting limit exceeded.');
+      let left = parseTerm(depth + 1);
+      while (peek()?.kind === 'op' && (peek().value === '+' || peek().value === '-')) {
+        const op = take().value;
+        const right = parseTerm(depth + 1);
+        const l = left;
+        const r = right;
+        left = op === '+' ? (v) => l(v) + r(v) : (v) => l(v) - r(v);
+      }
+      return left;
+    }
+
+    function canImplicitMul(next) {
+      return Boolean(next && (next.kind === 'id' || next.kind === '('));
+    }
+
+    function parseTerm(depth) {
+      if (depth > MAX_EXPR_DEPTH) throw new Error('Math expression nesting limit exceeded.');
+      let left = parseUnary(depth + 1);
+      while (true) {
+        const next = peek();
+        if (next?.kind === 'op' && (next.value === '*' || next.value === '/' || next.value === '%')) {
+          const op = take().value;
+          const right = parseUnary(depth + 1);
+          const l = left;
+          const r = right;
+          left = op === '*'
+            ? (v) => l(v) * r(v)
+            : op === '/'
+              ? (v) => l(v) / r(v)
+              : (v) => l(v) % r(v);
+        } else if (canImplicitMul(next)) {
+          const right = parseUnary(depth + 1);
+          const l = left;
+          const r = right;
+          left = (v) => l(v) * r(v);
+        } else {
+          break;
+        }
+      }
+      return left;
+    }
+
+    function parseUnary(depth) {
+      if (depth > MAX_EXPR_DEPTH) throw new Error('Math expression nesting limit exceeded.');
+      if (peek()?.kind === 'op' && (peek().value === '+' || peek().value === '-')) {
+        const op = take().value;
+        const operand = parseUnary(depth + 1);
+        return op === '-' ? (v) => -operand(v) : operand;
+      }
+      return parsePower(depth + 1);
+    }
+
+    function parsePower(depth) {
+      if (depth > MAX_EXPR_DEPTH) throw new Error('Math expression nesting limit exceeded.');
+      const base = parsePrimary(depth + 1);
+      if (peek()?.kind === 'op' && peek().value === '^') {
+        take();
+        const exp = parseUnary(depth + 1);
+        return (v) => Math.pow(base(v), exp(v));
+      }
+      return base;
+    }
+
+    function parsePrimary(depth) {
+      if (depth > MAX_EXPR_DEPTH) throw new Error('Math expression nesting limit exceeded.');
+      const tok = take();
+      if (!tok) throw new Error('Unexpected end of math expression.');
+      if (tok.kind === 'num') {
+        const val = tok.value;
+        return () => val;
+      }
+      if (tok.kind === '(') {
+        const inner = parseExpr(depth + 1);
+        if (take()?.kind !== ')') throw new Error('Unclosed parenthesis in math expression.');
+        return inner;
+      }
+      if (tok.kind === 'id') {
+        const name = tok.value;
+        if (peek()?.kind === '(') {
+          if (!Object.prototype.hasOwnProperty.call(MATH_FUNCS, name)) {
+            throw new Error(`Unsupported math function "${name}".`);
+          }
+          take(); // '('
+          const args = [];
+          if (peek()?.kind !== ')') {
+            args.push(parseExpr(depth + 1));
+            while (peek()?.kind === ',') {
+              take();
+              args.push(parseExpr(depth + 1));
+            }
+          }
+          if (take()?.kind !== ')') throw new Error(`Unclosed call to ${name}().`);
+          const fn = MATH_FUNCS[name];
+          return (v) => fn(...args.map((a) => a(v)));
+        }
+        return (v) => {
+          if (v && Object.prototype.hasOwnProperty.call(v, name)) {
+            const val = Number(v[name]);
+            return Number.isFinite(val) ? val : NaN;
+          }
+          if (Object.prototype.hasOwnProperty.call(MATH_CONSTANTS, name)) {
+            return MATH_CONSTANTS[name];
+          }
+          return NaN;
+        };
+      }
+      throw new Error(`Unexpected token "${tok.value}".`);
+    }
+
+    const fn = parseExpr(0);
+    if (pos !== tokens.length) throw new Error('Trailing tokens in math expression.');
+    return fn;
+  }
+
+  function evalMath(expr, vars = {}) {
+    const fn = compileMath(expr);
+    return fn(vars);
+  }
+
+  function clampNum(v, lo, hi, fallback) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(hi, Math.max(lo, n));
+  }
+
+  function sanitizeColor(color, index) {
+    if (typeof color === 'string') {
+      const c = color.trim();
+      if (/^#[0-9a-fA-F]{3,8}$/.test(c) || /^rgb\([0-9,\s.%/]+\)$/.test(c) || /^hsl\([0-9,\s.%deg/]+\)$/.test(c)) {
+        return c;
+      }
+    }
+    return PALETTE[index % PALETTE.length];
+  }
+
+  function formatNumber(n, { decimals, prefix = '', unit = '' } = {}) {
+    if (!Number.isFinite(n)) return '—';
+    let body;
+    if (Number.isInteger(decimals) && decimals >= 0 && decimals <= 8) {
+      body = n.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    } else if (Math.abs(n) >= 1000) {
+      body = n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    } else if (Math.abs(n) >= 10) {
+      body = Number(n.toFixed(2)).toString();
+    } else if (Math.abs(n) >= 0.01 || n === 0) {
+      body = Number(n.toFixed(3)).toString();
+    } else {
+      body = n.toExponential(2);
+    }
+    const suffix = unit ? (unit === '%' || unit.startsWith('°') ? unit : ` ${unit}`) : '';
+    return `${prefix}${body}${suffix}`;
+  }
+
+  function haversineKm(a, b) {
+    const R = 6371;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(b.lat - a.lat);
+    const dLng = toRad(b.lng - a.lng);
+    const lat1 = toRad(a.lat);
+    const lat2 = toRad(b.lat);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  function normalizePins(rawPins) {
+    if (!Array.isArray(rawPins)) return [];
+    const out = [];
+    for (const p of rawPins.slice(0, 40)) {
+      const lat = Number(p?.lat);
+      const lng = Number(p?.lng ?? p?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+      out.push({
+        lat,
+        lng,
+        label: String(p?.label || p?.name || `Pin ${out.length + 1}`).trim().slice(0, 80),
+        note: String(p?.note || p?.description || '').trim().slice(0, 180),
+        color: p?.color || '',
+      });
+    }
+    return out;
+  }
+
+  /** Builds keyless, zero-API-key Google Maps, Apple Maps, and OpenStreetMap handoff URLs. */
+  function buildMapLinks(pins, { route = false } = {}) {
+    const clean = normalizePins(pins);
+    if (!clean.length) return [];
+    const fmt = (p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+    if (route && clean.length >= 2) {
+      const origin = clean[0];
+      const dest = clean[clean.length - 1];
+      const mids = clean.slice(1, -1).slice(0, 8);
+      const gParams = new URLSearchParams({ api: '1', origin: fmt(origin), destination: fmt(dest) });
+      if (mids.length) gParams.set('waypoints', mids.map(fmt).join('|'));
+      const aParams = new URLSearchParams({ saddr: fmt(origin), daddr: fmt(dest) });
+      const osmRoute = `${fmt(origin)};${fmt(dest)}`;
+      return [
+        { id: 'google', label: 'Google Maps', url: `https://www.google.com/maps/dir/?${gParams.toString()}` },
+        { id: 'apple', label: 'Apple Maps', url: `https://maps.apple.com/?${aParams.toString()}` },
+        { id: 'osm', label: 'OpenStreetMap', url: `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${encodeURIComponent(osmRoute)}` },
+      ];
+    }
+    const focus = clean[0];
+    const gParams = new URLSearchParams({ api: '1', query: fmt(focus) });
+    const aParams = new URLSearchParams({ ll: fmt(focus), q: focus.label });
+    return [
+      { id: 'google', label: 'Google Maps', url: `https://www.google.com/maps/search/?${gParams.toString()}` },
+      { id: 'apple', label: 'Apple Maps', url: `https://maps.apple.com/?${aParams.toString()}` },
+      { id: 'osm', label: 'OpenStreetMap', url: `https://www.openstreetmap.org/?mlat=${focus.lat.toFixed(6)}&mlon=${focus.lng.toFixed(6)}#map=13/${focus.lat.toFixed(6)}/${focus.lng.toFixed(6)}` },
+    ];
+  }
+
+  /**
+   * Attempts to heal an incomplete streaming JSON object prefix into parseable JSON.
+   * Closes open strings (trimming dangling escapes), pops incomplete trailing tokens/keys/colons/commas,
+   * and closes open arrays/objects. Returns healed JSON text or `null` if structurally invalid.
+   */
+  function healPartialJson(raw) {
+    const src = String(raw || '').trimStart();
+    if (!src || src[0] !== '{') return null;
+    if (utf8ByteLength(src) > MAX_JSON_BYTES) return null;
+
+    const tokens = [];
+    const stack = [];
+    let i = 0;
+    const len = src.length;
+
+    while (i < len) {
+      const ch = src[i];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') { i += 1; continue; }
+      if (stack.length === 0 && tokens.length > 0) return null; // trailing tokens after root '}'
+
+      if (ch === '{' || ch === '[') {
+        if (stack.length >= MAX_JSON_DEPTH) return null;
+        stack.push(ch);
+        tokens.push({ kind: ch, raw: ch });
+        i += 1;
+        continue;
+      }
+      if (ch === '}' || ch === ']') {
+        const open = stack.pop();
+        if ((ch === '}' && open !== '{') || (ch === ']' && open !== '[')) return null;
+        tokens.push({ kind: ch, raw: ch });
+        i += 1;
+        continue;
+      }
+      if (ch === ':' || ch === ',') {
+        tokens.push({ kind: ch, raw: ch });
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        let j = i + 1;
+        let escaped = false;
+        let unicodeLeft = 0;
+        let unicodeStart = -1;
+        let closed = false;
+        while (j < len) {
+          const c = src[j];
+          const code = c.charCodeAt(0);
+          if (code < 0x20) return null;
+          if (unicodeLeft > 0) {
+            if (!/[0-9a-fA-F]/.test(c)) return null;
+            unicodeLeft -= 1;
+            j += 1;
+            continue;
+          }
+          if (escaped) {
+            if (c === 'u') { unicodeStart = j - 1; unicodeLeft = 4; }
+            else if (!'"\\/bfnrt'.includes(c)) return null;
+            escaped = false;
+            j += 1;
+            continue;
+          }
+          if (c === '\\') { escaped = true; j += 1; continue; }
+          if (c === '"') { closed = true; j += 1; break; }
+          j += 1;
+        }
+        if (closed) {
+          tokens.push({ kind: 'string', raw: src.slice(i, j), partial: false });
+          i = j;
+        } else {
+          let end = len;
+          if (unicodeLeft > 0 && unicodeStart >= i) end = unicodeStart;
+          else if (escaped) end = len - 1;
+          tokens.push({ kind: 'string', raw: `${src.slice(i, end)}"`, partial: true });
+          i = len;
+        }
+        continue;
+      }
+      if (ch === '-' || (ch >= '0' && ch <= '9')) {
+        let j = i;
+        let partial = false;
+        if (src[j] === '-') {
+          j += 1;
+          if (j >= len) partial = true;
+        }
+        if (!partial) {
+          if (src[j] === '0') {
+            j += 1;
+          } else if (src[j] >= '1' && src[j] <= '9') {
+            while (j < len && src[j] >= '0' && src[j] <= '9') j += 1;
+          } else {
+            return null;
+          }
+          if (j < len && src[j] === '.') {
+            j += 1;
+            if (j >= len) partial = true;
+            else if (src[j] >= '0' && src[j] <= '9') {
+              while (j < len && src[j] >= '0' && src[j] <= '9') j += 1;
+            } else {
+              return null;
+            }
+          }
+          if (!partial && j < len && (src[j] === 'e' || src[j] === 'E')) {
+            j += 1;
+            if (j < len && (src[j] === '+' || src[j] === '-')) j += 1;
+            if (j >= len) partial = true;
+            else if (src[j] >= '0' && src[j] <= '9') {
+              while (j < len && src[j] >= '0' && src[j] <= '9') j += 1;
+            } else {
+              return null;
+            }
+          }
+        }
+        if (!partial && j < len && !' \t\n\r,}]'.includes(src[j])) return null;
+        tokens.push({ kind: 'number', raw: src.slice(i, j), partial });
+        i = j;
+        continue;
+      }
+      if (ch >= 'a' && ch <= 'z') {
+        let j = i + 1;
+        while (j < len && src[j] >= 'a' && src[j] <= 'z') j += 1;
+        const word = src.slice(i, j);
+        if (word === 'true' || word === 'false' || word === 'null') {
+          tokens.push({ kind: 'literal', raw: word, partial: false });
+          i = j;
+          continue;
+        }
+        if (j === len && ('true'.startsWith(word) || 'false'.startsWith(word) || 'null'.startsWith(word))) {
+          tokens.push({ kind: 'literal', raw: word, partial: true });
+          i = j;
+          continue;
+        }
+        return null;
+      }
+      return null;
+    }
+
+    if (!tokens.length) return null;
+
+    // Pop incomplete trailing primitive (e.g. "1e-", "tru") so it never corrupts a value.
+    const lastTok = tokens[tokens.length - 1];
+    if (lastTok && lastTok.partial && (lastTok.kind === 'number' || lastTok.kind === 'literal')) {
+      tokens.pop();
+    }
+
+    // Trim dangling commas, colons, and keyless object property names until closeable.
+    let changed = true;
+    while (changed && tokens.length > 0) {
+      changed = false;
+      const top = tokens[tokens.length - 1];
+      const container = stack[stack.length - 1];
+      if (top.kind === ',') {
+        tokens.pop();
+        changed = true;
+      } else if (top.kind === ':') {
+        tokens.pop();
+        if (tokens[tokens.length - 1]?.kind === 'string') tokens.pop();
+        changed = true;
+      } else if (container === '{' && top.kind === 'string') {
+        const prev = tokens[tokens.length - 2];
+        if (prev && (prev.kind === '{' || prev.kind === ',')) {
+          tokens.pop();
+          changed = true;
+        }
+      }
+    }
+
+    if (!tokens.length) return null;
+    let out = tokens.map((t) => t.raw).join('');
+    for (let s = stack.length - 1; s >= 0; s -= 1) {
+      out += stack[s] === '{' ? '}' : ']';
+    }
+    return out;
+  }
+
+  /** Parses and validates a complete `clanker-ui` JSON block. Returns `{ ok, spec, error }`. */
+  function parseSpec(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { ok: false, error: 'Empty block.' };
+    if (utf8ByteLength(text) > MAX_JSON_BYTES) return { ok: false, error: 'Visual spec exceeds 64 KiB limit.' };
+    let data;
+    try { data = JSON.parse(text); } catch (err) {
+      return { ok: false, error: err?.message || 'Invalid JSON.' };
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { ok: false, error: 'Visual spec must be a JSON object.' };
+    }
+    const type = String(data.type || '').trim().toLowerCase();
+    if (!SUPPORTED_TYPES.has(type)) {
+      return { ok: false, error: `Unsupported clanker-ui type "${type || 'none'}".` };
+    }
+    return { ok: true, spec: { ...data, type }, partial: false };
+  }
+
+  /** Parses either a complete or partial streaming `clanker-ui` JSON block. */
+  function parsePartialSpec(raw) {
+    const strict = parseSpec(raw);
+    if (strict.ok) return strict;
+    const text = String(raw || '').trim();
+    if (!text) return { ok: false, error: 'Empty block.' };
+    if (utf8ByteLength(text) > MAX_JSON_BYTES) return { ok: false, error: 'Visual spec exceeds 64 KiB limit.' };
+    const healed = healPartialJson(text);
+    if (!healed) return strict;
+    let data;
+    try { data = JSON.parse(healed); } catch {
+      return strict;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { ok: false, error: 'Visual spec must be a JSON object.' };
+    }
+    const type = String(data.type || '').trim().toLowerCase();
+    if (!SUPPORTED_TYPES.has(type)) {
+      return { ok: false, error: `Unsupported clanker-ui type "${type || 'none'}".` };
+    }
+    return { ok: true, spec: { ...data, type }, partial: true };
+  }
+
+  function isFiniteValue(v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return false;
+    return Number.isFinite(Number(v));
+  }
+
+  function sanitizeIdent(raw) {
+    const clean = String(raw || '').replace(/[^a-zA-Z0-9_]/g, '');
+    if (!clean || /^[0-9]/.test(clean) || FORBIDDEN_IDENT.has(clean)) return '';
+    return clean;
+  }
+
+  function normalizeState(rawState, skip) {
+    const out = Object.create(null);
+    if (!rawState || typeof rawState !== 'object' || Array.isArray(rawState)) return out;
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(rawState)) {
+      if (count >= MAX_STATE_KEYS) break;
+      const key = sanitizeIdent(rawKey);
+      if (!key || !isFiniteValue(rawVal)) {
+        skip?.(`State "${String(rawKey)}" invalid`);
+        continue;
+      }
+      out[key] = clampNum(rawVal, -1e12, 1e12, 0);
+      count += 1;
+    }
+    return out;
+  }
+
+  function normalizeActions(rawActions, skip) {
+    if (!Array.isArray(rawActions) || !rawActions.length) return [];
+    const actions = [];
+    for (const [idx, raw] of rawActions.slice(0, MAX_ACTIONS).entries()) {
+      if (!raw || typeof raw !== 'object') { skip?.(`Action ${idx + 1} invalid`); continue; }
+      const label = String(raw.label || '').trim().slice(0, 48);
+      const prompt = String(raw.prompt || '').trim().slice(0, MAX_ACTION_PROMPT);
+      if (!label || !prompt) { skip?.(`Action ${idx + 1} missing label or prompt`); continue; }
+      actions.push({
+        label,
+        prompt,
+        variant: raw.variant === 'primary' ? 'primary' : 'secondary',
+      });
+    }
+    return actions;
+  }
+
+  function interpolateTemplate(template, state) {
+    return String(template || '').replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, (full, name) => {
+      if (!state || !Object.prototype.hasOwnProperty.call(state, name)) return full;
+      const val = Number(state[name]);
+      if (!Number.isFinite(val)) return full;
+      return formatNumber(val);
+    });
+  }
+
+  function createNumericStore(initial = null) {
+    const values = Object.create(null);
+    if (initial && typeof initial === 'object') {
+      for (const [k, v] of Object.entries(initial)) {
+        if (sanitizeIdent(k) && isFiniteValue(v)) values[k] = Number(v);
+      }
+    }
+    const listeners = new Set();
+    return {
+      get: () => values,
+      read: (name) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] : undefined),
+      seed: (name, val) => {
+        if (!sanitizeIdent(name) || !Number.isFinite(val)) return;
+        if (!Object.prototype.hasOwnProperty.call(values, name)) values[name] = val;
+      },
+      set: (name, val, source = null) => {
+        if (!sanitizeIdent(name) || !Number.isFinite(val)) return;
+        if (values[name] === val) return;
+        values[name] = val;
+        for (const fn of listeners) fn(name, val, source);
+      },
+      subscribe: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+  }
+
+  const UNIT_SCALE = Object.freeze({ k: 1e3, m: 1e6, b: 1e9, g: 1e9, kb: 1e3, mb: 1e6, gb: 1e9, ms: 1e-3, s: 1 });
+
+  function parseCompareSortKey(val) {
+    if (val === true) return { rank: 0, num: 1, str: '1' };
+    if (val === false) return { rank: 0, num: 0, str: '0' };
+    if (val === null || val === undefined || val === '' || val === '—' || val === '-') {
+      return { rank: 3, num: 0, str: '' };
+    }
+    if (typeof val === 'number' && Number.isFinite(val)) return { rank: 1, num: val, str: String(val) };
+    const text = String(val).trim();
+    const m = /^[<>~≈$€£+\s]*(-?\d+(?:[.,]\d+)?)\s*(%|kb|mb|gb|ms|[kmbg s])?\b/i.exec(text);
+    if (m) {
+      const n = Number(m[1].replace(',', '.'));
+      if (Number.isFinite(n)) {
+        const suffix = (m[2] || '').trim().toLowerCase();
+        const mult = UNIT_SCALE[suffix] || 1;
+        return { rank: 1, num: n * mult, str: text.toLowerCase() };
+      }
+    }
+    return { rank: 2, num: 0, str: text.toLowerCase() };
+  }
+
+  /**
+   * Normalizes and validates a parsed spec with per-item error recovery.
+   * Invalid items/curves/rows/pins are dropped individually and counted in `skipped`
+   * rather than failing the whole visual block.
+   */
+  function prepareSpec(spec, { allowGroup = true } = {}) {
+    if (!spec || typeof spec !== 'object') return { ok: false, error: 'Invalid spec.' };
+    const type = String(spec.type || '').trim().toLowerCase();
+    if (!SUPPORTED_TYPES.has(type)) return { ok: false, error: `Unsupported clanker-ui type "${type || 'none'}".` };
+    const warnings = [];
+    let skipped = 0;
+    const skip = (reason) => { skipped += 1; if (warnings.length < 6) warnings.push(reason); };
+    const actions = normalizeActions(spec.actions, skip);
+
+    if (type === 'group') {
+      if (!allowGroup) return { ok: false, error: 'Nested group blocks are not supported.' };
+      const layout = ['stack', 'grid', 'tabs'].includes(spec.layout) ? spec.layout : 'stack';
+      const state = normalizeState(spec.state, skip);
+      const rawChildren = Array.isArray(spec.items) ? spec.items : (Array.isArray(spec.blocks) ? spec.blocks : []);
+      const items = [];
+      for (const [idx, child] of rawChildren.slice(0, MAX_GROUP_ITEMS).entries()) {
+        const res = prepareSpec(child, { allowGroup: false });
+        if (!res.ok) {
+          skip(`Child ${idx + 1}: ${res.error}`);
+          continue;
+        }
+        if (res.skipped > 0) {
+          skipped += res.skipped;
+          for (const w of res.warnings) if (warnings.length < 6) warnings.push(w);
+        }
+        items.push({
+          ...res.normalized,
+          tabLabel: String(child?.tabLabel || child?.title || res.normalized.type || `Panel ${items.length + 1}`).trim().slice(0, 36),
+        });
+      }
+      if (!items.length) return { ok: false, error: 'Group block requires at least one valid child block.' };
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, layout, state, items, actions } };
+    }
+
+    if (type === 'chart') {
+      const variant = ['bar', 'hbar', 'line', 'area', 'donut'].includes(spec.variant) ? spec.variant : 'bar';
+      const unit = String(spec.unit || '');
+      const prefix = String(spec.prefix || '');
+      const decimals = Number.isInteger(spec.decimals) ? spec.decimals : undefined;
+      let labels = [];
+      let series = [];
+
+      if (Array.isArray(spec.series) && spec.series.length) {
+        labels = Array.isArray(spec.labels) ? spec.labels.slice(0, 60).map((x) => String(x)) : [];
+        for (const [idx, s] of spec.series.slice(0, 6).entries()) {
+          if (!s || typeof s !== 'object' || !Array.isArray(s.values)) {
+            skip(`Series ${idx + 1} missing values`);
+            continue;
+          }
+          const vals = s.values.slice(0, 60).map((n) => (isFiniteValue(n) ? Number(n) : NaN));
+          if (!vals.some(Number.isFinite)) {
+            skip(`Series "${String(s.name || idx + 1)}" has no finite numbers`);
+            continue;
+          }
+          series.push({
+            name: String(s.name || `Series ${series.length + 1}`),
+            color: sanitizeColor(s.color, series.length),
+            values: vals.map((n) => (Number.isFinite(n) ? n : 0)),
+          });
+        }
+        if (!labels.length && series[0]) labels = series[0].values.map((_, i) => String(i + 1));
+      } else if (Array.isArray(spec.data) && spec.data.length) {
+        const rows = [];
+        for (const [idx, d] of spec.data.slice(0, 60).entries()) {
+          if (!d || typeof d !== 'object' || !isFiniteValue(d.value)) {
+            skip(`Row ${idx + 1} missing numeric value`);
+            continue;
+          }
+          rows.push({
+            label: String(d.label ?? d.name ?? rows.length + 1),
+            value: Number(d.value),
+            color: d.color ? sanitizeColor(d.color, rows.length) : null,
+          });
+        }
+        if (rows.length) {
+          labels = rows.map((r) => r.label);
+          series = [{
+            name: String(spec.seriesName || spec.title || 'Value'),
+            color: sanitizeColor(spec.color, 0),
+            values: rows.map((r) => r.value),
+            itemColors: rows.map((r) => r.color),
+          }];
+        }
+      }
+      if (!labels.length || !series.length) return { ok: false, error: 'Chart requires non-empty data or series.' };
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, variant, unit, prefix, decimals, labels, series, actions } };
+    }
+
+    if (type === 'plot') {
+      const rawCurves = Array.isArray(spec.curves) && spec.curves.length
+        ? spec.curves.slice(0, 8)
+        : (spec.fn || spec.expr)
+          ? [{ expr: spec.fn || spec.expr, label: spec.label || `f(x) = ${spec.fn || spec.expr}` }]
+          : [];
+      const compiled = [];
+      for (const [idx, c] of rawCurves.entries()) {
+        const expr = typeof c === 'string' ? c : String(c?.expr || c?.fn || '');
+        try {
+          const evalFn = compileMath(expr);
+          compiled.push({
+            expr,
+            label: String((typeof c === 'object' && c?.label) || expr || `f${compiled.length + 1}(x)`),
+            color: sanitizeColor(typeof c === 'object' ? c?.color : null, compiled.length),
+            evalFn,
+          });
+        } catch (err) {
+          skip(`Curve ${idx + 1}: ${err?.message || 'invalid expression'}`);
+        }
+      }
+      if (!compiled.length) return { ok: false, error: 'Plot requires at least one valid math expression.' };
+
+      const xMin = clampNum(spec.domain?.[0], -1e6, 1e6, -10);
+      const xMax = clampNum(spec.domain?.[1], -1e6, 1e6, 10);
+      if (xMax <= xMin) return { ok: false, error: 'Plot domain must satisfy xMax > xMin.' };
+
+      const hasCustomRange = Array.isArray(spec.range) && spec.range.length === 2
+        && isFiniteValue(spec.range[0]) && isFiniteValue(spec.range[1])
+        && Number(spec.range[1]) > Number(spec.range[0]);
+
+      const params = [];
+      if (Array.isArray(spec.params)) {
+        for (const [idx, p] of spec.params.slice(0, 6).entries()) {
+          if (!p || typeof p !== 'object') { skip(`Param ${idx + 1} invalid`); continue; }
+          const name = String(p.name || `p${params.length + 1}`).replace(/[^a-zA-Z0-9_]/g, '') || `p${params.length + 1}`;
+          if (FORBIDDEN_IDENT.has(name)) { skip(`Param "${name}" forbidden`); continue; }
+          const min = clampNum(p.min, -1e6, 1e6, -5);
+          const max = clampNum(p.max, -1e6, 1e6, 5);
+          const lo = Math.min(min, max);
+          const hi = Math.max(min, max);
+          const step = clampNum(p.step, 1e-6, Math.max(1e-6, hi - lo), (hi - lo) / 100 || 0.1);
+          const value = clampNum(p.value, lo, hi, (lo + hi) / 2);
+          params.push({ name, label: String(p.label || name), min: lo, max: hi, step, value, unit: String(p.unit || '') });
+        }
+      }
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, compiled, xMin, xMax, hasCustomRange, params, actions } };
+    }
+
+    if (type === 'calc') {
+      const rawInputs = Array.isArray(spec.inputs) ? spec.inputs.slice(0, 12) : [];
+      const rawOutputs = Array.isArray(spec.outputs) ? spec.outputs.slice(0, 12) : [];
+      const inputs = [];
+      for (const [idx, inp] of rawInputs.entries()) {
+        if (!inp || typeof inp !== 'object') { skip(`Input ${idx + 1} invalid`); continue; }
+        const name = String(inp.name || `v${inputs.length + 1}`).replace(/[^a-zA-Z0-9_]/g, '') || `v${inputs.length + 1}`;
+        if (FORBIDDEN_IDENT.has(name)) { skip(`Input "${name}" forbidden`); continue; }
+        const min = clampNum(inp.min, -1e12, 1e12, 0);
+        const max = clampNum(inp.max, -1e12, 1e12, 100);
+        const lo = Math.min(min, max);
+        const hi = Math.max(min, max);
+        const value = clampNum(inp.value, lo, hi, lo);
+        const step = clampNum(inp.step, 1e-6, Math.max(1e-6, hi - lo), (hi - lo) / 100 || 1);
+        inputs.push({
+          name,
+          label: String(inp.label || name),
+          min: lo,
+          max: hi,
+          step,
+          value,
+          unit: String(inp.unit || ''),
+          prefix: String(inp.prefix || ''),
+          kind: inp.type === 'number' ? 'number' : 'slider',
+        });
+      }
+      const outputs = [];
+      for (const [idx, o] of rawOutputs.entries()) {
+        if (!o || typeof o !== 'object') { skip(`Output ${idx + 1} invalid`); continue; }
+        const expr = String(o.expr || o.formula || '');
+        try {
+          const evalFn = compileMath(expr);
+          outputs.push({
+            label: String(o.label || `Result ${outputs.length + 1}`),
+            expr,
+            evalFn,
+            unit: String(o.unit || ''),
+            prefix: String(o.prefix || ''),
+            decimals: Number.isInteger(o.decimals) ? o.decimals : undefined,
+            highlight: Boolean(o.highlight || outputs.length === 0),
+          });
+        } catch (err) {
+          skip(`Output ${idx + 1}: ${err?.message || 'invalid formula'}`);
+        }
+      }
+      if (!outputs.length) return { ok: false, error: 'Calc block requires at least one valid output expression.' };
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, inputs, outputs, actions } };
+    }
+
+    if (type === 'metric') {
+      const rawItems = Array.isArray(spec.items) ? spec.items.slice(0, 12) : [];
+      const items = [];
+      for (const [idx, item] of rawItems.entries()) {
+        if (!item || typeof item !== 'object') { skip(`Item ${idx + 1} invalid`); continue; }
+        let evalFn = null;
+        const expr = typeof item.expr === 'string' && item.expr.trim() ? item.expr.trim() : '';
+        if (expr) {
+          try { evalFn = compileMath(expr); } catch (err) { skip(`Item ${idx + 1}: ${err?.message || 'invalid expr'}`); continue; }
+        }
+        const hasVal = item.value !== undefined && item.value !== null && String(item.value).trim() !== '';
+        if (!hasVal && !evalFn) { skip(`Item ${idx + 1} missing value`); continue; }
+        items.push({
+          label: String(item.label || 'Metric'),
+          value: hasVal ? String(item.value) : '',
+          expr,
+          evalFn,
+          prefix: String(item.prefix || ''),
+          unit: String(item.unit || ''),
+          decimals: Number.isInteger(item.decimals) ? item.decimals : undefined,
+          delta: item.delta ? String(item.delta) : '',
+          trend: item.trend === 'up' || item.trend === 'down' ? item.trend : 'flat',
+          sparkline: Array.isArray(item.sparkline) ? item.sparkline.slice(0, 40).filter(isFiniteValue).map(Number) : [],
+          note: item.note ? String(item.note) : '',
+        });
+      }
+      if (!items.length) return { ok: false, error: 'Metric block requires at least one valid item.' };
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, items, actions } };
+    }
+
+    if (type === 'compare') {
+      const rawCols = Array.isArray(spec.columns) ? spec.columns.slice(0, 8) : [];
+      const rawRows = Array.isArray(spec.rows) ? spec.rows.slice(0, 40) : [];
+      const cols = [];
+      for (const [idx, c] of rawCols.entries()) {
+        if (typeof c === 'string' && c.trim()) {
+          cols.push({ label: c.trim(), badge: '', highlight: false });
+        } else if (c && typeof c === 'object' && String(c.label || '').trim()) {
+          cols.push({ label: String(c.label).trim(), badge: String(c.badge || ''), highlight: Boolean(c.highlight) });
+        } else {
+          skip(`Column ${idx + 1} invalid`);
+        }
+      }
+      const rows = [];
+      for (const [idx, r] of rawRows.entries()) {
+        if (!r || typeof r !== 'object') { skip(`Row ${idx + 1} invalid`); continue; }
+        const feature = String(r.feature ?? r.label ?? '').trim();
+        const vals = Array.isArray(r.values) ? r.values : null;
+        if (!feature || !vals || !vals.length) { skip(`Row ${idx + 1} incomplete`); continue; }
+        rows.push({ feature, values: vals });
+      }
+      if (!cols.length || !rows.length) return { ok: false, error: 'Compare block requires columns and rows.' };
+      const sortable = spec.sortable !== false && rows.length >= 2;
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, cols, rows, sortable, actions } };
+    }
+
+    if (type === 'map') {
+      const rawPins = spec.pins || spec.points || spec.markers;
+      const sliced = Array.isArray(rawPins) ? rawPins.slice(0, 40) : [];
+      const pins = normalizePins(sliced);
+      if (sliced.length > pins.length) {
+        const diff = sliced.length - pins.length;
+        for (let k = 0; k < diff; k += 1) skip('Pin has out-of-range or missing coordinates');
+      }
+      if (!pins.length) return { ok: false, error: 'Map block requires at least one pin with valid lat/lng.' };
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, pins, isRoute: Boolean(spec.route) && pins.length >= 2, actions } };
+    }
+
+    return { ok: false, error: `Unsupported clanker-ui type "${type}".` };
+  }
+
+  function svgEl(tag, attrs = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+    }
+    return node;
+  }
+
+  function el(tag, className = '', text = '') {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== '') node.textContent = text;
+    return node;
+  }
+
+  function niceTicks(minVal, maxVal, count = 4) {
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return [0, 1];
+    if (minVal === maxVal) return [minVal - 1, minVal, minVal + 1];
+    const span = maxVal - minVal;
+    const rawStep = span / Math.max(2, count);
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+    const start = Math.floor(minVal / step) * step;
+    const end = Math.ceil(maxVal / step) * step;
+    const ticks = [];
+    for (let v = start; v <= end + step * 0.25 && ticks.length < 12; v += step) {
+      ticks.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(10)));
+    }
+    return ticks;
+  }
+
+  function renderChart(spec) {
+    const { variant, unit, prefix, decimals, labels, series } = spec;
+    const fmt = (v) => formatNumber(v, { decimals, prefix, unit });
+
+    const wrap = el('div', 'cui-chart-wrap');
+    const readout = el('div', 'cui-readout');
+    readout.setAttribute('aria-live', 'polite');
+
+    if (variant === 'donut') {
+      const vals = series[0].values.map((v) => Math.max(0, v));
+      const total = vals.reduce((a, b) => a + b, 0) || 1;
+      const box = el('div', 'cui-donut-layout');
+      const svg = svgEl('svg', { viewBox: '0 0 180 180', class: 'cui-svg cui-donut-svg', role: 'img', 'aria-label': spec.title || 'Donut chart' });
+      const cx = 90; const cy = 90; const r = 64; const strokeW = 24;
+      const circ = 2 * Math.PI * r;
+      let offset = 0;
+      const legend = el('div', 'cui-donut-legend');
+      vals.forEach((v, i) => {
+        const frac = v / total;
+        const dash = frac * circ;
+        const color = series[0].itemColors?.[i] || sanitizeColor(null, i);
+        const seg = svgEl('circle', {
+          cx, cy, r,
+          fill: 'none',
+          stroke: color,
+          'stroke-width': strokeW,
+          'stroke-dasharray': `${dash.toFixed(2)} ${(circ - dash).toFixed(2)}`,
+          'stroke-dashoffset': (-offset).toFixed(2),
+          transform: `rotate(-90 ${cx} ${cy})`,
+          class: 'cui-donut-seg',
+          tabindex: '0',
+        });
+        const pct = `${(frac * 100).toFixed(1)}%`;
+        const show = () => { readout.textContent = `${labels[i]}: ${fmt(v)} (${pct})`; };
+        seg.addEventListener('pointerenter', show);
+        seg.addEventListener('focus', show);
+        svg.appendChild(seg);
+        offset += dash;
+
+        const row = el('div', 'cui-legend-row');
+        const dot = el('span', 'cui-swatch');
+        dot.style.background = color;
+        row.append(dot, el('span', 'cui-legend-name', labels[i]), el('span', 'cui-legend-val', `${fmt(v)} · ${pct}`));
+        row.addEventListener('pointerenter', show);
+        legend.appendChild(row);
+      });
+      const centerVal = svgEl('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', class: 'cui-donut-total' });
+      centerVal.textContent = fmt(total);
+      const centerSub = svgEl('text', { x: cx, y: cy + 14, 'text-anchor': 'middle', class: 'cui-axis-label' });
+      centerSub.textContent = 'Total';
+      svg.append(centerVal, centerSub);
+      box.append(svg, legend);
+      wrap.append(box, readout);
+      return wrap;
+    }
+
+    if (variant === 'hbar') {
+      const vals = series[0].values;
+      const maxVal = Math.max(1e-9, ...vals.map((v) => Math.abs(v)));
+      const list = el('div', 'cui-hbar-list');
+      vals.forEach((v, i) => {
+        const row = el('div', 'cui-hbar-row');
+        const head = el('div', 'cui-hbar-head');
+        head.append(el('span', 'cui-hbar-label', labels[i]), el('span', 'cui-hbar-val', fmt(v)));
+        const track = el('div', 'cui-hbar-track');
+        const fill = el('div', 'cui-hbar-fill');
+        fill.style.width = `${Math.max(2, (Math.abs(v) / maxVal) * 100).toFixed(1)}%`;
+        fill.style.background = series[0].itemColors?.[i] || series[0].color;
+        track.appendChild(fill);
+        row.append(head, track);
+        list.appendChild(row);
+      });
+      wrap.appendChild(list);
+      return wrap;
+    }
+
+    // Cartesian bar / line / area SVG
+    const W = 520; const H = 220;
+    const pad = { top: 14, right: 16, bottom: 32, left: 48 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+    const allVals = series.flatMap((s) => s.values);
+    const rawMin = variant === 'bar' ? Math.min(0, ...allVals) : Math.min(...allVals);
+    const rawMax = Math.max(0, ...allVals);
+    const ticks = niceTicks(rawMin, rawMax, 4);
+    const yMin = ticks[0];
+    const yMax = ticks[ticks.length - 1] === yMin ? yMin + 1 : ticks[ticks.length - 1];
+    const mapY = (v) => pad.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg', role: 'img', 'aria-label': spec.title || 'Chart' });
+
+    const yTickDec = decimals ?? (ticks.some((v) => Math.abs(v - Math.round(v)) > 1e-6) ? 1 : 0);
+    for (const t of ticks) {
+      const y = mapY(t);
+      svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: t === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
+      const lbl = svgEl('text', { x: pad.left - 7, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
+      lbl.textContent = formatNumber(t, { decimals: yTickDec, prefix });
+      svg.appendChild(lbl);
+    }
+
+    const n = labels.length;
+    const stepX = plotW / Math.max(1, variant === 'bar' ? n : Math.max(1, n - 1));
+    const labelStride = Math.max(1, Math.ceil(n / 7));
+    for (let i = 0; i < n; i += labelStride) {
+      const x = variant === 'bar' ? pad.left + (i + 0.5) * stepX : pad.left + (n === 1 ? plotW / 2 : i * stepX);
+      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 10, 'text-anchor': 'middle', class: 'cui-axis-label' });
+      lbl.textContent = labels[i].length > 12 ? `${labels[i].slice(0, 11)}…` : labels[i];
+      svg.appendChild(lbl);
+    }
+
+    if (variant === 'bar') {
+      const groupW = stepX * 0.72;
+      const barW = Math.max(4, groupW / series.length - (series.length > 1 ? 2 : 0));
+      const zeroY = mapY(0);
+      series.forEach((s, si) => {
+        s.values.forEach((v, i) => {
+          const x = pad.left + (i + 0.5) * stepX - groupW / 2 + si * (barW + 2);
+          const y = mapY(Math.max(0, v));
+          const h = Math.max(1.5, Math.abs(mapY(v) - zeroY));
+          const rect = svgEl('rect', {
+            x: x.toFixed(1),
+            y: (v >= 0 ? y : zeroY).toFixed(1),
+            width: barW.toFixed(1),
+            height: h.toFixed(1),
+            rx: 3,
+            fill: s.itemColors?.[i] || s.color,
+            class: 'cui-bar',
+            tabindex: '0',
+          });
+          const show = () => { readout.textContent = `${labels[i]}${series.length > 1 ? ` · ${s.name}` : ''}: ${fmt(v)}`; };
+          rect.addEventListener('pointerenter', show);
+          rect.addEventListener('focus', show);
+          svg.appendChild(rect);
+        });
+      });
+    } else {
+      const zeroY = mapY(Math.max(yMin, 0));
+      series.forEach((s) => {
+        const pts = s.values.map((v, i) => ({
+          x: pad.left + (n === 1 ? plotW / 2 : i * stepX),
+          y: mapY(v),
+          v,
+          i,
+        }));
+        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        if (variant === 'area' && pts.length >= 2) {
+          const areaD = `${d} L ${pts[pts.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`;
+          svg.appendChild(svgEl('path', { d: areaD, fill: s.color, class: 'cui-area-fill' }));
+        }
+        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        for (const p of pts) {
+          const dot = svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 3.5, fill: s.color, class: 'cui-pt', tabindex: '0' });
+          const show = () => { readout.textContent = `${labels[p.i]}${series.length > 1 ? ` · ${s.name}` : ''}: ${fmt(p.v)}`; };
+          dot.addEventListener('pointerenter', show);
+          dot.addEventListener('focus', show);
+          svg.appendChild(dot);
+        }
+      });
+    }
+
+    if (series.length > 1) {
+      const legend = el('div', 'cui-legend-inline');
+      for (const s of series) {
+        const item = el('span', 'cui-legend-chip');
+        const sw = el('span', 'cui-swatch');
+        sw.style.background = s.color;
+        item.append(sw, document.createTextNode(s.name));
+        legend.appendChild(item);
+      }
+      wrap.appendChild(legend);
+    }
+    wrap.append(svg, readout);
+    return wrap;
+  }
+
+  function renderPlot(spec, { streaming = false, store = null } = {}) {
+    const { compiled, xMin, xMax, hasCustomRange, params } = spec;
+
+    const numericStore = store || createNumericStore();
+    for (const p of params) numericStore.seed(p.name, p.value);
+    const paramInputs = new Map();
+
+    const wrap = el('div', 'cui-plot-wrap');
+    const W = 520; const H = 230;
+    const pad = { top: 14, right: 16, bottom: 30, left: 48 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg cui-plot-svg', role: 'img', 'aria-label': spec.title || 'Math plot' });
+    const readout = el('div', 'cui-readout', 'Move pointer over plot to inspect coordinates');
+    const SAMPLES = 180;
+
+    let currentYMin = -1;
+    let currentYMax = 1;
+    let crosshair = null;
+
+    function paint() {
+      svg.replaceChildren();
+      const vars = numericStore.get();
+      const sampled = compiled.map((c) => {
+        const pts = [];
+        for (let i = 0; i <= SAMPLES; i += 1) {
+          const x = xMin + (i / SAMPLES) * (xMax - xMin);
+          const y = c.evalFn({ ...vars, x });
+          pts.push({ x, y: Number.isFinite(y) && Math.abs(y) < 1e9 ? y : NaN });
+        }
+        return { ...c, pts };
+      });
+
+      let yMin; let yMax;
+      if (hasCustomRange) {
+        yMin = Number(spec.range[0]);
+        yMax = Number(spec.range[1]);
+      } else {
+        const ys = sampled.flatMap((s) => s.pts.map((p) => p.y)).filter(Number.isFinite).sort((a, b) => a - b);
+        if (!ys.length) { yMin = -1; yMax = 1; }
+        else {
+          // Guard against vertical asymptotes dominating auto-range by trimming extreme 2% tails when huge.
+          const lo = ys[Math.floor(ys.length * 0.02)] ?? ys[0];
+          const hi = ys[Math.min(ys.length - 1, Math.ceil(ys.length * 0.98))] ?? ys[ys.length - 1];
+          const span = Math.max(1e-6, hi - lo);
+          yMin = lo - span * 0.1;
+          yMax = hi + span * 0.1;
+        }
+      }
+      const yTicks = niceTicks(yMin, yMax, 4);
+      currentYMin = yTicks[0];
+      currentYMax = yTicks[yTicks.length - 1] === currentYMin ? currentYMin + 1 : yTicks[yTicks.length - 1];
+      const xTicks = niceTicks(xMin, xMax, 5);
+
+      const mapX = (x) => pad.left + ((x - xMin) / (xMax - xMin)) * plotW;
+      const mapY = (y) => pad.top + plotH - ((y - currentYMin) / (currentYMax - currentYMin)) * plotH;
+
+      const yDec = yTicks.some((v) => Math.abs(v - Math.round(v)) > 1e-6) ? 1 : 0;
+      const xDec = xTicks.some((v) => Math.abs(v - Math.round(v)) > 1e-6) ? 1 : 0;
+      for (const yt of yTicks) {
+        const y = mapY(yt);
+        if (y < pad.top - 2 || y > pad.top + plotH + 2) continue;
+        svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: yt === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
+        const lbl = svgEl('text', { x: pad.left - 7, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
+        lbl.textContent = formatNumber(yt, { decimals: yDec });
+        svg.appendChild(lbl);
+      }
+      for (const xt of xTicks) {
+        if (xt < xMin - 1e-9 || xt > xMax + 1e-9) continue;
+        const x = mapX(xt);
+        svg.appendChild(svgEl('line', { x1: x.toFixed(1), y1: pad.top, x2: x.toFixed(1), y2: pad.top + plotH, class: xt === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
+        const lbl = svgEl('text', { x: x.toFixed(1), y: H - 10, 'text-anchor': 'middle', class: 'cui-axis-label' });
+        lbl.textContent = formatNumber(xt, { decimals: xDec });
+        svg.appendChild(lbl);
+      }
+
+      const clipId = `cui-clip-${Math.random().toString(36).slice(2, 8)}`;
+      const defs = svgEl('defs');
+      const clip = svgEl('clipPath', { id: clipId });
+      clip.appendChild(svgEl('rect', { x: pad.left, y: pad.top, width: plotW, height: plotH }));
+      defs.appendChild(clip);
+      svg.appendChild(defs);
+
+      const curvesGroup = svgEl('g', { 'clip-path': `url(#${clipId})` });
+      const ySpan = currentYMax - currentYMin;
+      for (const s of sampled) {
+        let d = '';
+        let prevY = null;
+        for (const p of s.pts) {
+          if (!Number.isFinite(p.y) || (prevY !== null && Math.abs(p.y - prevY) > ySpan * 2.5)) {
+            prevY = null;
+            continue;
+          }
+          const cmd = prevY === null ? 'M' : 'L';
+          d += `${cmd} ${mapX(p.x).toFixed(1)} ${mapY(p.y).toFixed(1)} `;
+          prevY = p.y;
+        }
+        if (d) curvesGroup.appendChild(svgEl('path', { d: d.trim(), fill: 'none', stroke: s.color, 'stroke-width': 2.1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'cui-plot-curve' }));
+      }
+      svg.appendChild(curvesGroup);
+
+      crosshair = svgEl('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: pad.top + plotH, class: 'cui-crosshair', visibility: 'hidden' });
+      svg.appendChild(crosshair);
+    }
+
+    svg.addEventListener('pointermove', (e) => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const sx = ((e.clientX - rect.left) / rect.width) * W;
+      if (sx < pad.left || sx > W - pad.right) return;
+      const x = xMin + ((sx - pad.left) / plotW) * (xMax - xMin);
+      if (crosshair) {
+        crosshair.setAttribute('x1', sx.toFixed(1));
+        crosshair.setAttribute('x2', sx.toFixed(1));
+        crosshair.setAttribute('visibility', 'visible');
+      }
+      const vars = numericStore.get();
+      const bits = compiled.map((c) => `${c.label}: ${formatNumber(c.evalFn({ ...vars, x }), { decimals: 3 })}`);
+      readout.textContent = `x = ${formatNumber(x, { decimals: 3 })} · ${bits.join(' · ')}`;
+    });
+    svg.addEventListener('pointerleave', () => {
+      if (crosshair) crosshair.setAttribute('visibility', 'hidden');
+    });
+
+    if (compiled.length > 1) {
+      const legend = el('div', 'cui-legend-inline');
+      for (const c of compiled) {
+        const chip = el('span', 'cui-legend-chip');
+        const sw = el('span', 'cui-swatch');
+        sw.style.background = c.color;
+        chip.append(sw, document.createTextNode(c.label));
+        legend.appendChild(chip);
+      }
+      wrap.appendChild(legend);
+    }
+
+    wrap.append(svg, readout);
+
+    if (params.length) {
+      const controls = el('div', 'cui-controls');
+      for (const p of params) {
+        const currentVal = numericStore.read(p.name) ?? p.value;
+        const row = el('label', 'cui-slider-row');
+        const head = el('span', 'cui-slider-head');
+        const valEl = el('span', 'cui-slider-val', formatNumber(currentVal, { unit: p.unit }));
+        head.append(el('span', 'cui-slider-name', p.label), valEl);
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'cui-range';
+        input.min = String(p.min);
+        input.max = String(p.max);
+        input.step = String(p.step);
+        input.value = String(currentVal);
+        input.dataset.param = p.name;
+        if (streaming) input.disabled = true;
+        input.addEventListener('input', () => {
+          const v = Number(input.value);
+          valEl.textContent = formatNumber(v, { unit: p.unit });
+          numericStore.set(p.name, v, input);
+          if (!store) paint();
+        });
+        paramInputs.set(p.name, { input, valEl, unit: p.unit });
+        row.append(head, input);
+        controls.appendChild(row);
+      }
+      wrap.appendChild(controls);
+    }
+
+    if (store) {
+      numericStore.subscribe((name, v, source) => {
+        const ref = paramInputs.get(name);
+        if (ref && source !== ref.input) {
+          ref.input.value = String(v);
+          ref.valEl.textContent = formatNumber(v, { unit: ref.unit });
+        }
+        paint();
+      });
+    }
+
+    paint();
+    return wrap;
+  }
+
+  function renderCalc(spec, { streaming = false, store = null } = {}) {
+    const { inputs, outputs } = spec;
+
+    const numericStore = store || createNumericStore();
+    for (const inp of inputs) numericStore.seed(inp.name, inp.value);
+    const inputRefs = new Map();
+
+    const wrap = el('div', 'cui-calc-wrap');
+    const outGrid = el('div', 'cui-calc-outputs');
+    const outNodes = outputs.map((o) => {
+      const box = el('div', `cui-calc-out${o.highlight ? ' is-primary' : ''}`);
+      const valEl = el('div', 'cui-calc-out-val');
+      box.append(el('div', 'cui-calc-out-label', o.label), valEl);
+      outGrid.appendChild(box);
+      return { ...o, valEl };
+    });
+
+    const recompute = () => {
+      const vars = numericStore.get();
+      for (const o of outNodes) {
+        const v = o.evalFn(vars);
+        o.valEl.textContent = formatNumber(v, { decimals: o.decimals, prefix: o.prefix, unit: o.unit });
+      }
+    };
+
+    if (inputs.length) {
+      const controls = el('div', 'cui-controls');
+      for (const inp of inputs) {
+        const currentVal = numericStore.read(inp.name) ?? inp.value;
+        const row = el('label', 'cui-slider-row');
+        const head = el('span', 'cui-slider-head');
+        const valEl = el('span', 'cui-slider-val', formatNumber(currentVal, { prefix: inp.prefix, unit: inp.unit }));
+        head.append(el('span', 'cui-slider-name', inp.label), valEl);
+        const input = document.createElement('input');
+        input.type = inp.kind === 'number' ? 'number' : 'range';
+        input.className = inp.kind === 'number' ? 'cui-number-input' : 'cui-range';
+        input.min = String(inp.min);
+        input.max = String(inp.max);
+        input.step = String(inp.step);
+        input.value = String(currentVal);
+        input.dataset.input = inp.name;
+        if (streaming) input.disabled = true;
+        input.addEventListener('input', () => {
+          const v = Number(input.value);
+          if (!Number.isFinite(v)) return;
+          valEl.textContent = formatNumber(v, { prefix: inp.prefix, unit: inp.unit });
+          numericStore.set(inp.name, v, input);
+          if (!store) recompute();
+        });
+        inputRefs.set(inp.name, { input, valEl, prefix: inp.prefix, unit: inp.unit });
+        row.append(head, input);
+        controls.appendChild(row);
+      }
+      wrap.appendChild(controls);
+    }
+
+    if (store) {
+      numericStore.subscribe((name, v, source) => {
+        const ref = inputRefs.get(name);
+        if (ref && source !== ref.input) {
+          ref.input.value = String(v);
+          ref.valEl.textContent = formatNumber(v, { prefix: ref.prefix, unit: ref.unit });
+        }
+        recompute();
+      });
+    }
+
+    recompute();
+    wrap.appendChild(outGrid);
+    return wrap;
+  }
+
+  function renderMetric(spec, { store = null } = {}) {
+    const { items } = spec;
+    const grid = el('div', 'cui-metric-grid');
+    const dynamicVals = [];
+    for (const item of items) {
+      const card = el('div', 'cui-metric-item');
+      card.appendChild(el('div', 'cui-metric-label', item.label));
+      const valRow = el('div', 'cui-metric-val-row');
+      const valEl = el('span', 'cui-metric-val', item.value);
+      if (item.evalFn) {
+        const compute = () => {
+          const v = item.evalFn(store ? store.get() : {});
+          valEl.textContent = Number.isFinite(v)
+            ? formatNumber(v, { decimals: item.decimals, prefix: item.prefix, unit: item.unit })
+            : (item.value || '—');
+        };
+        compute();
+        dynamicVals.push(compute);
+      }
+      valRow.appendChild(valEl);
+      if (item.delta) {
+        valRow.appendChild(el('span', `cui-metric-delta is-${item.trend}`, item.delta));
+      }
+      card.appendChild(valRow);
+      if (item.sparkline.length >= 2) {
+        const nums = item.sparkline;
+        const lo = Math.min(...nums);
+        const hi = Math.max(...nums);
+        const span = hi - lo || 1;
+        const svg = svgEl('svg', { viewBox: '0 0 100 24', class: 'cui-sparkline', 'aria-hidden': 'true' });
+        const d = nums.map((n, idx) => {
+          const x = (idx / (nums.length - 1)) * 96 + 2;
+          const y = 21 - ((n - lo) / span) * 18;
+          return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+        }).join(' ');
+        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        card.appendChild(svg);
+      }
+      if (item.note) card.appendChild(el('div', 'cui-metric-note', item.note));
+      grid.appendChild(card);
+    }
+    if (store && dynamicVals.length) {
+      store.subscribe(() => { for (const fn of dynamicVals) fn(); });
+    }
+    return grid;
+  }
+
+  function compareSortKeys(a, b) {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.rank === 0 || a.rank === 1) return a.num - b.num;
+    return a.str.localeCompare(b.str, undefined, { numeric: true, sensitivity: 'base' });
+  }
+
+  function renderCompare(spec, { streaming = false } = {}) {
+    const { cols, rows, sortable } = spec;
+
+    const scroller = el('div', 'cui-table-scroll');
+    const table = el('table', 'cui-compare-table');
+    const thead = document.createElement('thead');
+    const trHead = document.createElement('tr');
+    const tbody = document.createElement('tbody');
+
+    let sortCol = null; // -1 for feature col, 0..cols.length-1 for value cols
+    let sortDir = 'none'; // 'none' | 'asc' | 'desc'
+    const headerButtons = [];
+
+    function renderRows() {
+      tbody.replaceChildren();
+      const indexed = rows.map((r, idx) => ({ r, idx }));
+      if (sortCol !== null && sortDir !== 'none') {
+        const mult = sortDir === 'asc' ? 1 : -1;
+        indexed.sort((a, b) => {
+          const ka = parseCompareSortKey(sortCol === -1 ? a.r.feature : a.r.values[sortCol]);
+          const kb = parseCompareSortKey(sortCol === -1 ? b.r.feature : b.r.values[sortCol]);
+          const diff = compareSortKeys(ka, kb);
+          return diff !== 0 ? diff * mult : a.idx - b.idx;
+        });
+      }
+      for (const { r } of indexed) {
+        const tr = document.createElement('tr');
+        tr.appendChild(el('td', 'cui-td-feature', r.feature));
+        cols.forEach((c, idx) => {
+          const td = el('td', c.highlight ? 'is-highlight' : '');
+          const v = r.values[idx];
+          if (v === true) td.appendChild(el('span', 'cui-bool is-yes', '✓'));
+          else if (v === false) td.appendChild(el('span', 'cui-bool is-no', '—'));
+          else td.textContent = String(v ?? '—');
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    function updateSortHeaders() {
+      for (const h of headerButtons) {
+        const active = sortCol === h.colIndex && sortDir !== 'none';
+        h.th.setAttribute('aria-sort', active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+        h.btn.classList.toggle('is-sorted', active);
+        h.ico.textContent = active ? (sortDir === 'asc' ? '↑' : '↓') : '↕';
+      }
+    }
+
+    function appendHeaderCell(th, label, badge, colIndex) {
+      if (!sortable) {
+        th.appendChild(el('span', 'cui-col-label', label));
+        if (badge) th.appendChild(el('span', 'cui-col-badge', badge));
+        return;
+      }
+      th.setAttribute('aria-sort', 'none');
+      const btn = el('button', 'cui-sort-btn');
+      btn.type = 'button';
+      btn.dataset.sortCol = String(colIndex);
+      if (streaming) btn.disabled = true;
+      btn.appendChild(el('span', 'cui-col-label', label));
+      if (badge) btn.appendChild(el('span', 'cui-col-badge', badge));
+      const ico = el('span', 'cui-sort-ico', '↕');
+      ico.setAttribute('aria-hidden', 'true');
+      btn.appendChild(ico);
+      btn.addEventListener('click', () => {
+        if (sortCol !== colIndex) {
+          sortCol = colIndex;
+          sortDir = 'asc';
+        } else if (sortDir === 'asc') {
+          sortDir = 'desc';
+        } else {
+          sortCol = null;
+          sortDir = 'none';
+        }
+        updateSortHeaders();
+        renderRows();
+      });
+      headerButtons.push({ th, btn, ico, colIndex });
+      th.appendChild(btn);
+    }
+
+    const thFeat = el('th', 'cui-th-feature');
+    appendHeaderCell(thFeat, String(spec.featureLabel || 'Criteria'), '', -1);
+    trHead.appendChild(thFeat);
+    cols.forEach((c, idx) => {
+      const th = el('th', c.highlight ? 'is-highlight' : '');
+      appendHeaderCell(th, c.label, c.badge, idx);
+      trHead.appendChild(th);
+    });
+    thead.appendChild(trHead);
+    table.append(thead, tbody);
+    renderRows();
+    scroller.appendChild(table);
+    return scroller;
+  }
+
+  function renderMap(spec, { openExternal, streaming = false } = {}) {
+    const { pins, isRoute } = spec;
+    const links = buildMapLinks(pins, { route: isRoute });
+
+    const wrap = el('div', 'cui-map-wrap');
+    const W = 520; const H = 220;
+    const pad = 28;
+    const meanLat = pins.reduce((acc, p) => acc + p.lat, 0) / pins.length;
+    const cosLat = Math.max(0.2, Math.cos((meanLat * Math.PI) / 180));
+
+    const lats = pins.map((p) => p.lat);
+    const lngs = pins.map((p) => p.lng);
+    let minLat = Math.min(...lats); let maxLat = Math.max(...lats);
+    let minLng = Math.min(...lngs); let maxLng = Math.max(...lngs);
+    const latSpan = Math.max(0.02, maxLat - minLat);
+    const lngSpan = Math.max(0.02, maxLng - minLng);
+    minLat -= latSpan * 0.28; maxLat += latSpan * 0.28;
+    minLng -= lngSpan * 0.28; maxLng += lngSpan * 0.28;
+
+    const projW = (maxLng - minLng) * cosLat;
+    const projH = maxLat - minLat;
+    const scale = Math.min((W - pad * 2) / projW, (H - pad * 2) / projH);
+    const usedW = projW * scale;
+    const usedH = projH * scale;
+    const offX = (W - usedW) / 2;
+    const offY = (H - usedH) / 2;
+    const mapPt = (p) => ({
+      x: offX + (p.lng - minLng) * cosLat * scale,
+      y: offY + (maxLat - p.lat) * scale,
+    });
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg cui-map-svg', role: 'img', 'aria-label': spec.title || 'Offline coordinate map' });
+    svg.appendChild(svgEl('rect', { x: 0, y: 0, width: W, height: H, rx: 10, class: 'cui-map-bg' }));
+
+    // Subtle coordinate graticule
+    for (let i = 1; i <= 3; i += 1) {
+      const gx = (W / 4) * i;
+      const gy = (H / 4) * i;
+      svg.appendChild(svgEl('line', { x1: gx, y1: 0, x2: gx, y2: H, class: 'cui-map-grid' }));
+      svg.appendChild(svgEl('line', { x1: 0, y1: gy, x2: W, y2: gy, class: 'cui-map-grid' }));
+    }
+
+    const projected = pins.map((p, idx) => ({ ...p, ...mapPt(p), idx, color: sanitizeColor(p.color, idx) }));
+    let totalKm = 0;
+    if (isRoute) {
+      const d = projected.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      svg.appendChild(svgEl('path', { d, fill: 'none', class: 'cui-map-route' }));
+      for (let i = 1; i < pins.length; i += 1) totalKm += haversineKm(pins[i - 1], pins[i]);
+    }
+
+    const detail = el('div', 'cui-readout');
+    const describePin = (p) => {
+      detail.textContent = `${p.label} (${p.lat.toFixed(4)}, ${p.lng.toFixed(4)})${p.note ? ` · ${p.note}` : ''}`;
+    };
+    describePin(projected[0]);
+
+    for (const p of projected) {
+      const g = svgEl('g', { class: 'cui-map-pin', tabindex: '0', role: 'button', 'aria-label': p.label });
+      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 10, fill: p.color, class: 'cui-map-pin-halo' }));
+      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 5.5, fill: p.color, class: 'cui-map-pin-dot' }));
+      const onRight = p.x > W * 0.66;
+      const tag = svgEl('text', {
+        x: (onRight ? p.x - 10 : p.x + 10).toFixed(1),
+        y: (p.y + 4).toFixed(1),
+        'text-anchor': onRight ? 'end' : 'start',
+        class: 'cui-map-pin-label',
+      });
+      tag.textContent = p.label.length > 22 ? `${p.label.slice(0, 21)}…` : p.label;
+      g.appendChild(tag);
+      g.addEventListener('pointerenter', () => describePin(p));
+      g.addEventListener('focus', () => describePin(p));
+      g.addEventListener('click', () => describePin(p));
+      svg.appendChild(g);
+    }
+
+    // Scale badge (offline coordinate frame + route distance)
+    const kmPerPx = (111.32 / scale);
+    const barKm = kmPerPx * 72;
+    const scaleText = barKm >= 1 ? `~${formatNumber(barKm, { decimals: barKm < 10 ? 1 : 0 })} km` : `~${Math.round(barKm * 1000)} m`;
+    const scaleLbl = svgEl('text', { x: 14, y: H - 12, class: 'cui-axis-label' });
+    scaleLbl.textContent = isRoute
+      ? `Offline map · ${scaleText} · Straight-line ${formatNumber(totalKm, { decimals: 1 })} km`
+      : `Offline map · ${scaleText}`;
+    svg.appendChild(scaleLbl);
+
+    const actions = el('div', 'cui-map-actions');
+    for (const link of links) {
+      const btn = el('button', 'cui-map-link', `${link.label} ↗`);
+      btn.type = 'button';
+      if (streaming) btn.disabled = true;
+      btn.dataset.mapProvider = link.id;
+      btn.dataset.href = link.url;
+      btn.addEventListener('click', () => {
+        if (typeof openExternal === 'function') openExternal(link.url);
+      });
+      actions.appendChild(btn);
+    }
+
+    wrap.append(svg, detail, actions);
+    return wrap;
+  }
+
+  function renderActions(actions, store, { onPrefillPrompt, streaming = false } = {}) {
+    if (!Array.isArray(actions) || !actions.length) return null;
+    const bar = el('div', 'cui-actions');
+    for (const [idx, action] of actions.entries()) {
+      const btn = el('button', `cui-action-btn${action.variant === 'primary' ? ' is-primary' : ''}`, action.label);
+      btn.type = 'button';
+      btn.dataset.cuiAction = String(idx);
+      btn.title = 'Prefill prompt in composer (does not auto-send)';
+      if (streaming) btn.disabled = true;
+      btn.addEventListener('click', () => {
+        const text = interpolateTemplate(action.prompt, store ? store.get() : null);
+        if (!text) return;
+        if (typeof onPrefillPrompt === 'function') onPrefillPrompt(text);
+        btn.classList.add('is-confirmed');
+        const original = action.label;
+        btn.textContent = 'Prefilled ✓';
+        setTimeout(() => {
+          btn.textContent = original;
+          btn.classList.remove('is-confirmed');
+        }, 1200);
+      });
+      bar.appendChild(btn);
+    }
+    return bar;
+  }
+
+  function renderLeafBody(spec, { openExternal, onPrefillPrompt, streaming = false, store = null } = {}) {
+    if (spec.type === 'chart') return renderChart(spec);
+    if (spec.type === 'plot') return renderPlot(spec, { streaming, store });
+    if (spec.type === 'calc') return renderCalc(spec, { streaming, store });
+    if (spec.type === 'metric') return renderMetric(spec, { store });
+    if (spec.type === 'compare') return renderCompare(spec, { streaming });
+    if (spec.type === 'map') return renderMap(spec, { openExternal, streaming });
+    return null;
+  }
+
+  function renderGroup(spec, { openExternal, onPrefillPrompt, streaming = false, store = null } = {}) {
+    const groupStore = store || createNumericStore(spec.state);
+    // Pre-seed state from all child params/inputs so sibling expressions see every variable on first paint.
+    for (const child of spec.items) {
+      if (child.type === 'plot' && Array.isArray(child.params)) {
+        for (const p of child.params) groupStore.seed(p.name, p.value);
+      } else if (child.type === 'calc' && Array.isArray(child.inputs)) {
+        for (const inp of child.inputs) groupStore.seed(inp.name, inp.value);
+      }
+    }
+
+    const wrap = el('div', `cui-group cui-group-${spec.layout}`);
+
+    const buildSubcard = (child, { showTitle = true } = {}) => {
+      const sub = el('div', `cui-subcard cui-type-${child.type}`);
+      sub.dataset.cuiType = child.type;
+      if (showTitle && (child.title || child.subtitle)) {
+        const subHead = el('div', 'cui-subhead');
+        const subTitles = el('div', 'cui-titles');
+        if (child.title) subTitles.appendChild(el('div', 'cui-subtitle-head', String(child.title)));
+        if (child.subtitle) subTitles.appendChild(el('div', 'cui-subtitle', String(child.subtitle)));
+        subHead.append(subTitles, el('span', 'cui-badge', child.type));
+        sub.appendChild(subHead);
+      }
+      const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, streaming, store: groupStore });
+      if (childBody) sub.appendChild(childBody);
+      const childActions = renderActions(child.actions, groupStore, { onPrefillPrompt, streaming });
+      if (childActions) sub.appendChild(childActions);
+      return sub;
+    };
+
+    if (spec.layout === 'tabs') {
+      const tabBar = el('div', 'cui-tabs');
+      tabBar.setAttribute('role', 'tablist');
+      const panels = [];
+      const tabButtons = [];
+      const groupUid = `cui-t-${Math.random().toString(36).slice(2, 8)}`;
+
+      const activate = (idx) => {
+        tabButtons.forEach((btn, i) => {
+          const active = i === idx;
+          btn.setAttribute('aria-selected', String(active));
+          btn.tabIndex = active ? 0 : -1;
+          btn.classList.toggle('is-active', active);
+          panels[i].hidden = !active;
+        });
+      };
+
+      spec.items.forEach((child, idx) => {
+        const tabId = `${groupUid}-tab-${idx}`;
+        const panelId = `${groupUid}-panel-${idx}`;
+        const btn = el('button', `cui-tab${idx === 0 ? ' is-active' : ''}`, child.tabLabel);
+        btn.type = 'button';
+        btn.id = tabId;
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+        btn.setAttribute('aria-controls', panelId);
+        btn.tabIndex = idx === 0 ? 0 : -1;
+        btn.dataset.tabIndex = String(idx);
+        btn.addEventListener('click', () => activate(idx));
+        btn.addEventListener('keydown', (e) => {
+          let next = null;
+          if (e.key === 'ArrowRight') next = (idx + 1) % tabButtons.length;
+          else if (e.key === 'ArrowLeft') next = (idx - 1 + tabButtons.length) % tabButtons.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = tabButtons.length - 1;
+          if (next !== null) {
+            e.preventDefault();
+            activate(next);
+            tabButtons[next].focus();
+          }
+        });
+        tabButtons.push(btn);
+        tabBar.appendChild(btn);
+
+        const panel = el('div', 'cui-tab-panel');
+        panel.id = panelId;
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tabId);
+        panel.hidden = idx !== 0;
+        panel.appendChild(buildSubcard(child, { showTitle: Boolean(child.subtitle) }));
+        panels.push(panel);
+      });
+
+      wrap.append(tabBar, ...panels);
+      return wrap;
+    }
+
+    for (const child of spec.items) {
+      wrap.appendChild(buildSubcard(child, { showTitle: true }));
+    }
+    return wrap;
+  }
+
+  /**
+   * Renders a fenced `clanker-ui` block into a DOM element.
+   * When `complete` is false (streaming), progressively renders healed partial JSON once valid
+   * items arrive, falling back to an informative `.cui-pending` pill until enough data is present.
+   * Returns a DOM node (or `null` when callers should fall back to a plain code block).
+   */
+  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, buildFallback = null } = {}) {
+    const streaming = !complete;
+    const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
+    if (!parsed.ok) {
+      if (streaming) {
+        const pending = el('div', 'cui-pending');
+        pending.append(el('span', 'cui-pending-dot'), el('span', 'cui-pending-text', 'Rendering visual…'));
+        return pending;
+      }
+      return typeof buildFallback === 'function' ? buildFallback() : null;
+    }
+
+    const prepared = prepareSpec(parsed.spec);
+    if (!prepared.ok) {
+      if (streaming) {
+        const title = parsed.spec.title ? String(parsed.spec.title).trim().slice(0, 48) : '';
+        const pending = el('div', 'cui-pending');
+        pending.append(
+          el('span', 'cui-pending-dot'),
+          el('span', 'cui-pending-text', title ? `Rendering ${parsed.spec.type} · ${title}…` : `Rendering ${parsed.spec.type}…`),
+        );
+        return pending;
+      }
+      return typeof buildFallback === 'function' ? buildFallback() : null;
+    }
+
+    const spec = prepared.normalized;
+    const blockStore = createNumericStore(spec.type === 'group' ? spec.state : null);
+    let body;
+    try {
+      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, streaming, store: blockStore });
+      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, streaming, store: blockStore });
+      if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
+    } catch {
+      if (streaming) {
+        const pending = el('div', 'cui-pending');
+        pending.append(el('span', 'cui-pending-dot'), el('span', 'cui-pending-text', `Rendering ${spec.type}…`));
+        return pending;
+      }
+      return typeof buildFallback === 'function' ? buildFallback() : null;
+    }
+
+    const card = el('section', `cui-card cui-type-${spec.type}${streaming ? ' is-streaming' : ''}`);
+    card.dataset.cuiType = spec.type;
+    if (streaming) card.dataset.cuiStreaming = '1';
+    const head = el('header', 'cui-head');
+    const titles = el('div', 'cui-titles');
+    if (spec.title) titles.appendChild(el('div', 'cui-title', String(spec.title)));
+    if (spec.subtitle) titles.appendChild(el('div', 'cui-subtitle', String(spec.subtitle)));
+    const tools = el('div', 'cui-head-tools');
+    if (streaming) {
+      const live = el('span', 'cui-stream-pill');
+      live.append(el('span', 'cui-pending-dot'), document.createTextNode('Live'));
+      tools.appendChild(live);
+    } else if (prepared.skipped > 0) {
+      const warn = el('span', 'cui-warn', `${prepared.skipped} skipped`);
+      warn.dataset.skipped = String(prepared.skipped);
+      warn.title = prepared.warnings.join('\n');
+      tools.appendChild(warn);
+    }
+    tools.appendChild(el('span', 'cui-badge', spec.type === 'group' ? spec.layout : spec.type));
+
+    const actionsBar = renderActions(spec.actions, blockStore, { onPrefillPrompt, streaming });
+
+    if (!streaming) {
+      const toggleBtn = el('button', 'cui-json-btn', 'JSON');
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      tools.appendChild(toggleBtn);
+      head.append(titles, tools);
+
+      const rawPre = el('pre', 'cui-raw');
+      rawPre.hidden = true;
+      rawPre.textContent = String(rawCode || '').trim();
+      toggleBtn.addEventListener('click', () => {
+        const open = rawPre.hidden;
+        rawPre.hidden = !open;
+        toggleBtn.setAttribute('aria-expanded', String(open));
+      });
+      card.append(head, body);
+      if (actionsBar) card.appendChild(actionsBar);
+      card.appendChild(rawPre);
+    } else {
+      head.append(titles, tools);
+      card.append(head, body);
+      if (actionsBar) card.appendChild(actionsBar);
+    }
+    return card;
+  }
+
+  return {
+    SUPPORTED_TYPES,
+    MAX_JSON_BYTES,
+    utf8ByteLength,
+    compileMath,
+    evalMath,
+    haversineKm,
+    buildMapLinks,
+    healPartialJson,
+    parseSpec,
+    parsePartialSpec,
+    prepareSpec,
+    interpolateTemplate,
+    parseCompareSortKey,
+    createNumericStore,
+    render,
+  };
+});

@@ -585,7 +585,9 @@ impl Transition {
                 agent,
                 resets_at,
                 reason,
-            } if !terminal => {
+            } if !terminal
+                && !matches!(s.status, RunStatus::Pending | RunStatus::AwaitingGateTrust) =>
+            {
                 s.status = RunStatus::WaitingQuota;
                 s.quota_hold = Some(types::QuotaHold {
                     agent: Some(text_or(agent, "unknown")),
@@ -639,7 +641,10 @@ impl Transition {
                 }
                 self.stage_or_schedule(now);
             }
-            RetryStep { step_id, lane_id } if !terminal => {
+            RetryStep { step_id, lane_id }
+                if !terminal
+                    && !matches!(s.status, RunStatus::Pending | RunStatus::AwaitingGateTrust) =>
+            {
                 let Some(step_id) = nonempty(step_id.as_deref())
                     .or_else(|| s.routine.steps.get(s.current_step_index).map(Step::id))
                 else {
@@ -669,7 +674,10 @@ impl Transition {
                 }
                 self.schedule(now);
             }
-            SkipStep if !terminal => {
+            SkipStep
+                if !terminal
+                    && !matches!(s.status, RunStatus::Pending | RunStatus::AwaitingGateTrust) =>
+            {
                 let Some(step) = s.routine.steps.get(s.current_step_index) else {
                     return;
                 };
@@ -759,13 +767,21 @@ impl Transition {
         now: i64,
     ) {
         let s = &mut self.state;
-        let Some(Step::Merge(step)) = s.routine.steps.iter().find(|step| step.id() == step_id)
-        else {
+        if s.status != RunStatus::Running {
+            return;
+        }
+        let Some(Step::Merge(step)) = s.routine.steps.get(s.current_step_index) else {
             return;
         };
+        if step.id != step_id {
+            return;
+        }
         let Some(ss) = s.step_states.get_mut(&step_id) else {
             return;
         };
+        if ss.status != StepStatus::Running {
+            return;
+        }
         let merged_lanes = ss.merged_lanes.get_or_insert_with(Vec::new);
         for id in merged {
             if let Some(lane) = s.lanes.get_mut(&id) {
@@ -833,13 +849,21 @@ impl Transition {
         now: i64,
     ) {
         let s = &mut self.state;
-        let Some(Step::Gate(step)) = s.routine.steps.iter().find(|step| step.id() == step_id)
-        else {
+        if s.status != RunStatus::Running {
+            return;
+        }
+        let Some(Step::Gate(step)) = s.routine.steps.get(s.current_step_index) else {
             return;
         };
+        if step.id != step_id {
+            return;
+        }
         let Some(ss) = s.step_states.get_mut(&step_id) else {
             return;
         };
+        if ss.status != StepStatus::Running {
+            return;
+        }
         if ok {
             let count = results.len();
             let plural = if count == 1 { "" } else { "s" };

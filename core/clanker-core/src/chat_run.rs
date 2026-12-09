@@ -214,12 +214,12 @@ impl ChatRun {
         }
         let queue = &self.turn_queue;
         let head =
-            if let Some(first) = queue
+            if let Some(priority_turn) = queue
                 .turns
-                .first()
-                .filter(|turn| turn.priority && !turn.restart_recovery)
+                .iter()
+                .find(|turn| turn.priority && !turn.restart_recovery)
             {
-                QueueHead::Turn(first.id.clone())
+                QueueHead::Turn(priority_turn.id.clone())
             } else {
                 if queue.paused {
                     return None;
@@ -252,7 +252,9 @@ impl ChatRun {
             };
         if let QueueHead::Turn(id) = &head {
             let turn = queue.turns.iter().find(|turn| &turn.id == id)?;
-            if self.editing.contains(id) || turn.text.trim().is_empty() {
+            if self.editing.contains(id)
+                || (turn.text.trim().is_empty() && turn.attachments.is_empty())
+            {
                 return None;
             }
         }

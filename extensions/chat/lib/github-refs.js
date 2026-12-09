@@ -41,52 +41,128 @@ function parseGitHubUrl(raw) {
   };
 }
 
+function avatarUrlFor(login) {
+  const clean = String(login || '').trim().replace(/^@/, '');
+  if (!clean || !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/.test(clean)) return '';
+  return `https://github.com/${encodeURIComponent(clean.replace(/\[bot\]$/, ''))}.png?size=64`;
+}
+
+function normalizeLabelDetails(rawLabels) {
+  if (!Array.isArray(rawLabels)) return [];
+  return rawLabels
+    .map((l) => {
+      if (!l) return null;
+      if (typeof l === 'string') return { name: l.trim(), color: '', description: '' };
+      const name = String(l.name || '').trim();
+      if (!name) return null;
+      const rawColor = String(l.color || '').trim().replace(/^#/, '');
+      const color = /^[0-9a-fA-F]{6}$/.test(rawColor) ? `#${rawColor.toLowerCase()}` : '';
+      return { name, color, description: String(l.description || '').trim().slice(0, 140) };
+    })
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+const REACTION_EMOJI = {
+  THUMBS_UP: '👍',
+  THUMBS_DOWN: '👎',
+  LAUGH: '😄',
+  HOORAY: '🎉',
+  CONFUSED: '😕',
+  HEART: '❤️',
+  ROCKET: '🚀',
+  EYES: '👀',
+};
+
+function normalizeReactions(rawGroups) {
+  if (!Array.isArray(rawGroups)) return [];
+  const out = [];
+  for (const g of rawGroups) {
+    const count = Number(g?.users?.totalCount ?? g?.count ?? 0);
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const key = String(g?.content || '').toUpperCase();
+    const emoji = REACTION_EMOJI[key] || String(g?.emoji || '');
+    if (emoji) out.push({ content: key, emoji, count });
+  }
+  return out;
+}
+
 function normalizePr(raw) {
   if (!raw || !Number.isFinite(Number(raw.number))) return null;
+  const author = String(raw.author?.login || raw.author?.name || raw.author || '').trim();
+  const labelDetails = normalizeLabelDetails(raw.labels);
+  const commentsCount = Array.isArray(raw.comments)
+    ? raw.comments.length
+    : Number(raw.commentsCount ?? raw.comments?.totalCount ?? 0) || 0;
   return {
     kind: 'pr',
     number: Number(raw.number),
     token: `#${raw.number}`,
     title: String(raw.title || '').trim(),
     state: String(raw.state || 'OPEN').toUpperCase(),
-    author: String(raw.author?.login || raw.author?.name || raw.author || '').trim(),
+    author,
+    authorName: String(raw.author?.name || '').trim(),
+    authorAvatar: avatarUrlFor(author),
     headRefName: String(raw.headRefName || '').trim(),
     baseRefName: String(raw.baseRefName || '').trim(),
     url: String(raw.url || '').trim(),
+    createdAt: String(raw.createdAt || ''),
     updatedAt: String(raw.updatedAt || ''),
     additions: Number(raw.additions) || 0,
     deletions: Number(raw.deletions) || 0,
     changedFiles: Number(raw.changedFiles) || 0,
-    body: typeof raw.body === 'string' ? raw.body.slice(0, 4000) : '',
-    labels: Array.isArray(raw.labels) ? raw.labels.map((l) => String(l?.name || l || '')).filter(Boolean).slice(0, 6) : [],
+    commentsCount,
+    body: typeof raw.body === 'string' ? raw.body.slice(0, 16000) : '',
+    labels: labelDetails.map((l) => l.name).slice(0, 6),
+    labelDetails,
+    reactions: normalizeReactions(raw.reactionGroups),
     isDraft: Boolean(raw.isDraft),
   };
 }
 
 function normalizeIssue(raw) {
   if (!raw || !Number.isFinite(Number(raw.number))) return null;
+  const author = String(raw.author?.login || raw.author?.name || raw.author || '').trim();
+  const labelDetails = normalizeLabelDetails(raw.labels);
+  const commentsCount = Array.isArray(raw.comments)
+    ? raw.comments.length
+    : Number(raw.commentsCount ?? raw.comments?.totalCount ?? 0) || 0;
   return {
     kind: 'issue',
     number: Number(raw.number),
     token: `#${raw.number}`,
     title: String(raw.title || '').trim(),
     state: String(raw.state || 'OPEN').toUpperCase(),
-    author: String(raw.author?.login || raw.author?.name || raw.author || '').trim(),
+    author,
+    authorName: String(raw.author?.name || '').trim(),
+    authorAvatar: avatarUrlFor(author),
     url: String(raw.url || '').trim(),
+    createdAt: String(raw.createdAt || ''),
     updatedAt: String(raw.updatedAt || ''),
-    body: typeof raw.body === 'string' ? raw.body.slice(0, 4000) : '',
-    labels: Array.isArray(raw.labels) ? raw.labels.map((l) => String(l?.name || l || '')).filter(Boolean).slice(0, 6) : [],
+    commentsCount,
+    body: typeof raw.body === 'string' ? raw.body.slice(0, 16000) : '',
+    labels: labelDetails.map((l) => l.name).slice(0, 6),
+    labelDetails,
+    reactions: normalizeReactions(raw.reactionGroups),
   };
 }
 
 function normalizeComments(rawComments) {
   if (!Array.isArray(rawComments)) return [];
-  return rawComments.slice(-30).map((c) => ({
-    author: String(c?.author?.login || c?.author?.name || c?.author || 'unknown').trim(),
-    body: typeof c?.body === 'string' ? c.body.slice(0, 3000) : '',
-    createdAt: String(c?.createdAt || c?.updatedAt || ''),
-    url: String(c?.url || ''),
-  }));
+  return rawComments.slice(-40).map((c) => {
+    const author = String(c?.author?.login || c?.author?.name || c?.author || 'unknown').trim();
+    const assoc = String(c?.authorAssociation || '').toUpperCase();
+    return {
+      author,
+      authorAvatar: avatarUrlFor(author),
+      authorAssociation: /^(?:OWNER|MEMBER|COLLABORATOR|CONTRIBUTOR)$/.test(assoc) ? assoc : '',
+      body: typeof c?.body === 'string' ? c.body.slice(0, 8000) : '',
+      createdAt: String(c?.createdAt || c?.updatedAt || ''),
+      edited: Boolean(c?.includesCreatedEdit),
+      reactions: normalizeReactions(c?.reactionGroups),
+      url: String(c?.url || ''),
+    };
+  });
 }
 
 function normalizeChecks(rawChecks) {
@@ -207,11 +283,11 @@ class GithubRefService {
     const [prRes, issueRes] = await Promise.allSettled([
       this.exec('gh', [
         'pr', 'list', '--state', 'all', '--limit', '20',
-        '--json', 'number,title,state,author,headRefName,baseRefName,updatedAt,url,additions,deletions,changedFiles,isDraft,labels',
+        '--json', 'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,url,additions,deletions,changedFiles,isDraft,labels,body,comments',
       ], { cwd: repoRoot }),
       this.exec('gh', [
         'issue', 'list', '--state', 'all', '--limit', '20',
-        '--json', 'number,title,state,author,labels,updatedAt,url',
+        '--json', 'number,title,state,author,labels,createdAt,updatedAt,url,body,comments',
       ], { cwd: repoRoot }),
     ]);
     const items = [];
@@ -338,7 +414,7 @@ class GithubRefService {
         const [metaOut, diffOut] = await Promise.all([
           this.exec('gh', [
             'pr', 'view', target,
-            '--json', 'number,title,state,author,headRefName,baseRefName,updatedAt,url,additions,deletions,changedFiles,body,labels,isDraft,files,comments,statusCheckRollup',
+            '--json', 'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,url,additions,deletions,changedFiles,body,labels,isDraft,files,comments,statusCheckRollup,reactionGroups',
           ], { cwd: repoRoot }),
           this.exec('gh', ['pr', 'diff', target], { cwd: repoRoot, maxBuffer: 4 * 1024 * 1024 }).catch(() => ''),
         ]);
@@ -360,7 +436,7 @@ class GithubRefService {
       }
       const metaOut = await this.exec('gh', [
         'issue', 'view', target,
-        '--json', 'number,title,state,author,updatedAt,url,body,labels,comments',
+        '--json', 'number,title,state,author,createdAt,updatedAt,url,body,labels,comments,reactionGroups',
       ], { cwd: repoRoot });
       const raw = JSON.parse(metaOut || '{}');
       const comments = normalizeComments(raw.comments);
@@ -389,9 +465,53 @@ class GithubRefService {
   }
 }
 
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const ALLOWED_GITHUB_IMAGE_HOST = /^(?:github\.com|(?:[a-z0-9-]+\.)*githubusercontent\.com)$/i;
+
+function isAllowedGithubImageUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return parsed.protocol === 'https:' && ALLOWED_GITHUB_IMAGE_HOST.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetches a GitHub image URL (e.g. private repo user-attachments/assets) on the host using
+ * `gh auth token` when available, returning a safe `data:image/...;base64,...` URI.
+ */
+async function fetchGithubImageDataUrl(rawUrl, { cwd = process.cwd(), exec = execFileText, fetchImpl = globalThis.fetch } = {}) {
+  if (!isAllowedGithubImageUrl(rawUrl) || typeof fetchImpl !== 'function') return '';
+  let token = '';
+  try {
+    token = (await exec('gh', ['auth', 'token'], { cwd, timeout: 2500 })).trim();
+  } catch { /* unauthenticated / public fallback */ }
+  const headers = { 'User-Agent': 'Clanker-Controller', Accept: 'image/*,*/*;q=0.8' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetchImpl(rawUrl, { headers, redirect: 'follow', signal: controller.signal });
+    if (!res || !res.ok) return '';
+    const ct = String(res.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!ct.startsWith('image/')) return '';
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > MAX_IMAGE_BYTES) return '';
+    return `data:${ct};base64,${buf.toString('base64')}`;
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 module.exports = {
   GithubRefService,
   parseGitHubUrl,
+  isAllowedGithubImageUrl,
+  fetchGithubImageDataUrl,
+  avatarUrlFor,
   normalizePr,
   normalizeIssue,
   normalizeComments,

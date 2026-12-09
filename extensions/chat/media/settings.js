@@ -495,11 +495,25 @@
             <div class="cs-info"><span class="cs-title">Reduce visual effects</span><span class="cs-desc">Use solid surfaces and less motion in all chats. Helps on slower graphics hardware.</span></div>
             <button type="button" class="cs-switch" data-role="reducedEffects" role="switch" aria-label="Reduce visual effects" aria-checked="false"></button>
           </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Running status wording</span><span class="cs-desc">Show truthful live turn states and calm workshop phrases while an agent thinks, or keep plain “Thinking”.</span></div>
-            <div class="status-wording-picker pill-track" data-role="statusWordingPills" role="radiogroup" aria-label="Running status wording">
-              <button type="button" class="status-wording-pill active" data-status-wording="expressive" role="radio" aria-checked="true">Expressive</button>
-              <button type="button" class="status-wording-pill" data-status-wording="plain" role="radio" aria-checked="false">Plain</button>
+          <div class="cs-row cs-row-wrap status-wording-row" data-role="statusWordingRow" data-level="1">
+            <div class="cs-info">
+              <span class="cs-title">Running status wording</span>
+              <span class="cs-desc" data-role="statusWordingDesc">Truthful live turn states and calm workshop phrases while an agent thinks.</span>
+            </div>
+            <div class="status-wording-slider" data-role="statusWordingPills" data-level="1">
+              <div class="status-wording-track-wrap">
+                <div class="status-wording-track" aria-hidden="true">
+                  <span class="status-wording-fill"></span>
+                  <span class="status-wording-ticks"><i></i><i></i><i></i><i></i></span>
+                </div>
+                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="3" step="1" value="1" aria-label="Running status wording">
+              </div>
+              <div class="status-wording-stops" role="radiogroup" aria-label="Running status wording presets">
+                <button type="button" class="status-wording-stop" data-status-wording="plain" data-idx="0" role="radio" aria-checked="false">Plain</button>
+                <button type="button" class="status-wording-stop active" data-status-wording="expressive" data-idx="1" role="radio" aria-checked="true">Expressive</button>
+                <button type="button" class="status-wording-stop" data-status-wording="silly" data-idx="2" role="radio" aria-checked="false">Silly</button>
+                <button type="button" class="status-wording-stop" data-status-wording="unhinged" data-idx="3" role="radio" aria-checked="false">Unhinged</button>
+              </div>
             </div>
           </div>
           <div class="cs-row cs-row-wrap">
@@ -1100,15 +1114,45 @@
             <div class="cs-info"><span class="cs-title">Transcription</span><span class="cs-desc" data-role="voiceProviderDesc">Fast cloud transcription via Groq.</span></div>
             <div class="voice-provider-picker pill-track" role="radiogroup" aria-label="Transcription backend">
               <button class="provider-pill active" data-provider="groq" type="button">Groq</button>
+              <button class="provider-pill" data-provider="cloudflare" type="button">Cloudflare</button>
+              <button class="provider-pill" data-provider="custom" type="button">Custom</button>
               <button class="provider-pill" data-provider="local" type="button">Local</button>
             </div>
           </div>
           <div class="cs-row cs-row-wrap" data-role="voiceGroqModelRow">
-            <div class="cs-info"><span class="cs-title">Groq Whisper model</span><span class="cs-desc">Large v3 Turbo is fastest; Large v3 offers slightly higher accuracy.</span></div>
+            <div class="cs-info"><span class="cs-title">Groq Whisper model</span><span class="cs-desc">Large v3 Turbo is fastest; Large v3 offers slightly higher accuracy. Automatically falls back to Cloudflare or Custom if Groq hits its daily cap.</span></div>
             <select class="cs-select cs-voice-select" data-role="voiceGroqModel" aria-label="Groq Whisper model">
               <option value="whisper-large-v3-turbo">Large v3 Turbo · Fast</option>
               <option value="whisper-large-v3">Large v3 · Accurate</option>
             </select>
+          </div>
+          <div class="cs-row cs-row-wrap" data-role="voiceCloudflarePanel" hidden>
+            <div class="cs-info">
+              <div class="cs-title-line"><span class="cs-title">Cloudflare Workers AI Whisper</span><span class="cs-tag" data-role="voiceCfTag">Not connected</span></div>
+              <span class="cs-desc">Uses <code>@cf/openai/whisper-large-v3-turbo</code> with your Cloudflare Account ID &amp; API token from Auto-Routing (free daily Neurons, zero Groq key required).</span>
+            </div>
+          </div>
+          <div class="cs-voice-custom" data-role="voiceCustomPanel" hidden>
+            <div class="cs-row cs-row-wrap">
+              <div class="cs-info"><span class="cs-title">OpenAI-compatible base URL</span><span class="cs-desc">Works with OpenAI, Mistral, Together, Fireworks, OpenRouter, or local Ollama/faster-whisper servers.</span></div>
+              <input class="cs-field" data-role="customProviderUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" aria-label="Custom provider base URL">
+            </div>
+            <div class="cs-row cs-row-wrap">
+              <div class="cs-info"><span class="cs-title">API key</span><span class="cs-desc" data-role="customProviderKeyDesc">Stored in VS Code SecretStorage (optional for local loopback servers).</span></div>
+              <div class="cs-actions">
+                <input class="cs-field" data-role="customProviderKey" type="password" placeholder="Paste API key…" autocomplete="off" spellcheck="false" aria-label="Custom provider API key">
+                <button class="cs-btn is-quiet is-small" data-role="customProviderClearKey" type="button" hidden>Remove key</button>
+              </div>
+            </div>
+            <div class="cs-row cs-row-wrap">
+              <div class="cs-info"><span class="cs-title">Models</span><span class="cs-desc">Audio transcription model &amp; optional cleanup/chat model.</span></div>
+              <div class="cs-actions">
+                <input class="cs-field" data-role="customProviderWhisper" type="text" placeholder="whisper-1" autocomplete="off" spellcheck="false" aria-label="Custom Whisper model">
+                <input class="cs-field" data-role="customProviderChat" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false" aria-label="Custom chat model">
+                <button class="cs-btn is-primary is-small" data-role="customProviderSave" type="button">Save</button>
+              </div>
+            </div>
+            <p class="cs-status" data-role="customProviderStatus" role="status"></p>
           </div>
           <div class="cs-voice-local" data-role="voiceLocalPanel" hidden>
             <div class="cs-row">
@@ -2046,7 +2090,34 @@
     const TAB_ALIASES = { general: 'accounts', loops: 'safety', compliance: 'safety' };
     const pingLabel = $('pingClis').querySelector('span');
     const formatPills = body.querySelectorAll('.format-pill');
-    const statusWordingPills = body.querySelectorAll('.status-wording-pill');
+    const statusWordingRow = $('statusWordingRow');
+    const statusWordingSlider = $('statusWordingPills');
+    const statusWordingRange = $('statusWordingRange');
+    const statusWordingDesc = $('statusWordingDesc');
+    const statusWordingStops = body.querySelectorAll('.status-wording-stop');
+    const STATUS_WORDING_MODES = ['plain', 'expressive', 'silly', 'unhinged'];
+    const STATUS_WORDING_META = {
+      plain: { desc: 'Strictly neutral. Rotates quietly across plain labels like Working and Thinking.' },
+      expressive: { desc: 'Calm, grounded status wording while an agent works.' },
+      silly: { desc: 'Modern nonsense, zero corporate dignity. Still safe if your boss walks by.' },
+      unhinged: { desc: 'Skibidi rizzing, Mining Bitcoin, and shameless lies. Real tool labels still stay honest.' },
+    };
+    const renderStatusWordingUi = (mode) => {
+      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'expressive';
+      const idx = STATUS_WORDING_MODES.indexOf(clean);
+      const level = String(idx);
+      statusWordingRow.dataset.level = level;
+      statusWordingSlider.dataset.level = level;
+      statusWordingSlider.style.setProperty('--sw-pct', `${(idx / 3) * 100}%`);
+      statusWordingRange.value = level;
+      statusWordingRange.setAttribute('aria-valuetext', `${clean[0].toUpperCase()}${clean.slice(1)}`);
+      statusWordingDesc.textContent = STATUS_WORDING_META[clean].desc;
+      for (const btn of statusWordingStops) {
+        const selected = btn.dataset.statusWording === clean;
+        btn.classList.toggle('active', selected);
+        btn.setAttribute('aria-checked', String(selected));
+      }
+    };
     const ringPills = body.querySelectorAll('.ring-source-pill');
     const namesPills = body.querySelectorAll('.names-pill');
     const cadUpPills = body.querySelectorAll('.cad-up-pill');
@@ -3841,12 +3912,7 @@
       renderLoops(services.compliance);
       const currentFormat = services.timeFormat || '24h';
       for (const pill of formatPills) pill.classList.toggle('active', pill.dataset.format === currentFormat);
-      const currentStatusWording = services.statusWording === 'plain' ? 'plain' : 'expressive';
-      for (const pill of statusWordingPills) {
-        const selected = pill.dataset.statusWording === currentStatusWording;
-        pill.classList.toggle('active', selected);
-        pill.setAttribute('aria-checked', String(selected));
-      }
+      renderStatusWordingUi(services.statusWording || 'expressive');
       for (const pill of namesPills) {
         const selected = pill.dataset.names === (services.chatNames || 'groq');
         pill.classList.toggle('active', selected);
@@ -3886,19 +3952,18 @@
     effectsSwitch.addEventListener('click', () => {
       vscode.postMessage({ type: 'setReducedEffects', enabled: !(window.ClankerEffects?.enabled() ?? false) });
     });
-    const initialWording = window.STATUS_WORDING === 'plain' ? 'plain' : 'expressive';
-    for (const pill of statusWordingPills) {
-      const selected = pill.dataset.statusWording === initialWording;
-      pill.classList.toggle('active', selected);
-      pill.setAttribute('aria-checked', String(selected));
-      pill.addEventListener('click', () => {
-        for (const p of statusWordingPills) {
-          const isMe = p === pill;
-          p.classList.toggle('active', isMe);
-          p.setAttribute('aria-checked', String(isMe));
-        }
-        vscode.postMessage({ type: 'setStatusWording', mode: pill.dataset.statusWording });
-      });
+    const initialWording = STATUS_WORDING_MODES.includes(window.STATUS_WORDING) ? window.STATUS_WORDING : 'expressive';
+    renderStatusWordingUi(initialWording);
+    const commitStatusWording = (mode) => {
+      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'expressive';
+      renderStatusWordingUi(clean);
+      vscode.postMessage({ type: 'setStatusWording', mode: clean });
+    };
+    statusWordingRange.addEventListener('input', () => {
+      commitStatusWording(STATUS_WORDING_MODES[Number(statusWordingRange.value)] || 'expressive');
+    });
+    for (const stopBtn of statusWordingStops) {
+      stopBtn.addEventListener('click', () => commitStatusWording(stopBtn.dataset.statusWording));
     }
     for (const pill of formatPills) {
       pill.addEventListener('click', () => {
@@ -4281,7 +4346,9 @@
       hold: 'Hold while you speak, release to send.',
     };
     const PROVIDER_TEXT = {
-      groq: 'Fast cloud transcription via Groq (recommended on low-RAM machines).',
+      groq: 'Fast cloud transcription via Groq (spills to Cloudflare or Custom if rate-limited).',
+      cloudflare: 'Cloud transcription via Cloudflare Workers AI Whisper, reusing your Cloudflare credentials.',
+      custom: 'Any OpenAI-compatible transcription & cleanup endpoint (OpenAI, Mistral, Together, local server).',
       local: 'Private on-device transcription via whisper.cpp. Nothing is bundled until installed.',
     };
     const FALLBACK_LOCAL_MODELS = [
@@ -4564,11 +4631,22 @@
     document.addEventListener('pointerdown', (event) => { if (!micMenu.hidden && !micRoot.contains(event.target)) setMicOpen(false); });
 
     function renderVoiceEngine(state) {
-      const provider = state.provider === 'local' ? 'local' : 'groq';
+      const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(state.provider) ? state.provider : 'groq';
       for (const pill of providerPills) pill.classList.toggle('active', pill.dataset.provider === provider);
       $('voiceProviderDesc').textContent = PROVIDER_TEXT[provider];
       $('voiceGroqModelRow').hidden = provider !== 'groq';
+      $('voiceCloudflarePanel').hidden = provider !== 'cloudflare';
+      $('voiceCustomPanel').hidden = provider !== 'custom';
       $('voiceLocalPanel').hidden = provider !== 'local';
+      setTag($('voiceCfTag'), state.cloudflareConnected ? 'ok' : '', state.cloudflareConnected ? 'Connected' : 'Configure in Auto-Routing');
+      const cp = state.customProvider || {};
+      if (document.activeElement !== $('customProviderUrl')) $('customProviderUrl').value = cp.baseUrl || '';
+      if (document.activeElement !== $('customProviderWhisper')) $('customProviderWhisper').value = cp.whisperModel || '';
+      if (document.activeElement !== $('customProviderChat')) $('customProviderChat').value = cp.chatModel || '';
+      $('customProviderClearKey').hidden = !cp.hasKey;
+      $('customProviderKeyDesc').textContent = cp.hasKey
+        ? `Saved in SecretStorage (${cp.maskedKey}). Leave blank to keep the saved key.`
+        : 'Stored in VS Code SecretStorage (optional for local loopback servers).';
       $('voiceGroqModel').value = state.groqModel === 'whisper-large-v3' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
 
       const local = state.localStt || {};
@@ -4959,12 +5037,29 @@
     });
     for (const pill of providerPills) {
       pill.addEventListener('click', () => {
-        const provider = pill.dataset.provider === 'local' ? 'local' : 'groq';
+        const raw = pill.dataset.provider;
+        const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(raw) ? raw : 'groq';
         voiceState = { ...(voiceState || {}), provider };
         renderVoiceEngine(voiceState);
         vscode.postMessage({ type: 'setVoiceProvider', provider });
       });
     }
+    const saveCustomProvider = () => {
+      $('customProviderSave').disabled = true;
+      $('customProviderStatus').className = 'cs-status';
+      $('customProviderStatus').textContent = 'Saving custom provider…';
+      vscode.postMessage({
+        type: 'saveCustomProvider',
+        baseUrl: $('customProviderUrl').value,
+        apiKey: $('customProviderKey').value,
+        whisperModel: $('customProviderWhisper').value,
+        chatModel: $('customProviderChat').value,
+      });
+    };
+    $('customProviderSave').addEventListener('click', saveCustomProvider);
+    $('customProviderClearKey').addEventListener('click', () => {
+      vscode.postMessage({ type: 'clearCustomProviderKey' });
+    });
     $('voiceGroqModel').addEventListener('change', () => {
       const model = $('voiceGroqModel').value;
       voiceState = { ...(voiceState || {}), groqModel: model };
@@ -5083,6 +5178,18 @@
         $('groqCheck').querySelector('span').textContent = 'Check now';
         groqStatus(ok ? '' : `Could not check: ${error}`, ok ? '' : 'error');
       }
+    }
+    function customProviderResult({ action, ok, error }) {
+      $('customProviderSave').disabled = false;
+      const el = $('customProviderStatus');
+      if (action === 'clear') {
+        el.className = 'cs-status is-ok';
+        el.textContent = 'Saved API key removed.';
+        return;
+      }
+      el.className = `cs-status${ok ? ' is-ok' : ' is-error'}`;
+      el.textContent = ok ? 'Custom provider saved.' : (error || 'Could not save custom provider.');
+      if (ok) $('customProviderKey').value = '';
     }
     function localSpeech(state) {
       const stt = state?.localStt;
@@ -7172,7 +7279,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

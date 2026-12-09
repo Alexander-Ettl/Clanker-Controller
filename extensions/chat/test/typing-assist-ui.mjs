@@ -32,11 +32,38 @@ try {
     await page.locator('.typing-ghost').waitFor();
     assert.equal(await page.locator('.typing-spell').innerText(), 'grammer');
     if (!light) await page.locator('.composer').screenshot({ path: path.join(out, 'suggestions.png'), animations: 'disabled' });
+
+    // Real-time persistence: typing more characters must NEVER wipe existing underlines while waiting for the next check.
+    await input.focus();
+    await input.evaluate(el => { el.setSelectionRange(el.value.length, el.value.length); });
+    for (const ch of ['o', 's', 'e', 'r', ' ']) {
+      await input.press(ch === ' ' ? 'Space' : ch);
+      assert.equal(await page.locator('.typing-spell').innerText(), 'grammer', `underline disappeared while typing "${ch}"`);
+    }
+    // Inserting text before the misspelled word shifts its underline in place with zero flicker.
+    await input.evaluate(el => { el.setSelectionRange(0, 0); });
+    await input.type('Now ', { delay: 10 });
+    assert.equal(await page.locator('.typing-spell').innerText(), 'grammer', 'underline stayed attached after inserting prefix text');
+    // Word-boundary check fires immediately and still applies in-flight results even if the user kept typing.
+    await input.fill('Fix the grammer ');
+    const boundaryReq = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === 'Fix the grammer '), null, { timeout: 250 }).then(handle => handle.jsonValue());
+    await input.evaluate(el => { el.setSelectionRange(el.value.length, el.value.length); });
+    await input.type('fast', { delay: 5 });
+    await send({ type: 'typingResult', id: boundaryReq.id, spelling: [{ start: 8, end: 15, word: 'grammer' }] });
+    assert.equal(await page.locator('.typing-spell').innerText(), 'grammer', 'in-flight spelling result rebases and shows while still typing');
+
+    // Restore original text + completions for the Tab/Ctrl+Z and correction popup tests below.
+    await input.fill(text);
+    const restoreReq = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), { text, id: request.id }).then(handle => handle.jsonValue());
+    await send({ type: 'typingResult', id: restoreReq.id, target: { start: text.length - 4, prefix: 'comp' },
+      completions: ['composer', 'component'], spelling: [{ start: 8, end: 15, word: 'grammer' }] });
+    await page.locator('.typing-ghost').waitFor();
+
     await input.press('Tab');
     assert.equal(await input.inputValue(), 'Fix the grammer in the composer ');
     await input.press('Control+z');
     assert.equal(await input.inputValue(), text);
-    const fresh = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), request).then(handle => handle.jsonValue());
+    const fresh = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), restoreReq).then(handle => handle.jsonValue());
     await send({ type: 'typingResult', id: fresh.id, spelling: [{ start: 8, end: 15, word: 'grammer' }] });
 
     // Clicking a misspelled word opens the popup passively: focus and arrow-key cursor navigation stay in #promptInput.

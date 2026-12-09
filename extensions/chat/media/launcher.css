@@ -78,24 +78,8 @@ body.rail-resizing .rail-resizer { z-index: 30; }
   opacity: 0;
   transition: opacity 0.16s var(--eo-ease);
 }
-.rail-resizer-grip {
-  position: absolute;
-  top: 50%;
-  left: 2px;
-  width: 4px;
-  height: 30px;
-  border-radius: 999px;
-  transform: translateY(-50%) scaleY(0.75);
-  background: var(--accent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
-  opacity: 0.34;
-  pointer-events: none;
-  transition: opacity 0.16s var(--eo-ease), transform 0.2s var(--eo-ease);
-}
 .rail-resizer:is(:hover, :focus-visible)::before,
 body.rail-resizing .rail-resizer::before { opacity: 0.65; }
-.rail-resizer:is(:hover, :focus-visible) .rail-resizer-grip,
-body.rail-resizing .rail-resizer-grip { opacity: 1; transform: translateY(-50%) scaleY(1); }
 
 /* Floating Liquid Glass reopen pill in the top-right corner when the sidebar is collapsed. */
 .rail-reopen-btn {
@@ -141,7 +125,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail-reopen-btn {
 .history-wide-title { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  body.has-rail, body.has-rail > .fs-modal, .rail, .rail-reopen-btn, .rail-resizer::before, .rail-resizer-grip { transition: none !important; }
+  body.has-rail, body.has-rail > .fs-modal, .rail, .rail-reopen-btn, .rail-resizer::before { transition: none !important; }
 }
 .rail-top,
 .rail-bottom {
@@ -358,7 +342,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-tile.is-folder-tile.is-expanded::before { background: var(--rail-tile-hover); }
 .project-tile.is-folder-tile.is-expanded { --rim: color-mix(in srgb, var(--accent) 65%, rgb(var(--ink) / 0.3)); }
 
-.project-item .history-spinner { position: absolute; top: -2px; right: -2px; z-index: 3; width: 11px; height: 11px; pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
+.project-item .history-spinner { position: absolute; top: -2px; right: -2px; z-index: 3; width: 12px; height: 12px; pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
 .project-item { --agent: var(--auto-color); }
 .project-item[data-agent='claude'] { --agent: var(--claude-color); }
 .project-item[data-agent='codex'] { --agent: var(--codex-color); }
@@ -655,7 +639,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-chats-tray .history-time { display: none; }
 .project-chats-tray .history-item .history-pin { left: -2px; top: -2px; width: 10px; height: 10px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.65) calc(var(--dock-pad, 0px) * -0.9); }
 .project-chats-tray .history-item .history-pin svg { width: 6px; height: 6px; }
-.project-chats-tray .history-item .history-spinner { top: -1px; right: -1px; width: 9px; height: 9px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); }
+.project-chats-tray .history-item .history-spinner { top: -2px; right: -2px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); }
 .project-chats-tray .history-item .history-branches { right: -2px; bottom: -2px; min-width: 11px; height: 11px; padding: 0 2.5px; font-size: 8px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * 0.85); }
 .project-chats-tray .history-peek {
   top: -6px;
@@ -1641,7 +1625,64 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 :is(.history-row, .history-peek).is-selected { --history-rim: rgb(var(--ink) / 0.85); }
 .history-row.is-selected::before { background: var(--rail-tile-hover); }
 :is(.history-row, .history-peek).is-waiting { --history-rim: #ffd60a; }
-.history-item:has(.history-row.is-waiting) { filter: drop-shadow(0 0 5px rgba(255, 214, 10, 0.4)); }
+.history-item:has(.history-row.is-waiting) {
+  filter: drop-shadow(0 0 5px rgba(255, 214, 10, 0.42));
+  animation: rail-attention-pulse 2.2s ease-in-out infinite;
+}
+.project-item.is-waiting {
+  animation: rail-attention-pulse 2.2s ease-in-out infinite;
+}
+.history-attention-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f59e0b;
+  color: #141416;
+  font: 700 10.5px/1 var(--font-text);
+  box-shadow: 0 0 0 2px var(--rail-bg, var(--chat-bg)), 0 2px 6px rgba(245, 158, 11, 0.45);
+  pointer-events: none;
+}
+.round-btn-attention {
+  position: relative;
+  color: #f59e0b;
+  border-color: color-mix(in srgb, #f59e0b 48%, transparent);
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  animation: rail-attention-pulse 2.2s ease-in-out infinite;
+}
+.round-btn-attention:hover {
+  background: color-mix(in srgb, #f59e0b 24%, transparent);
+  color: #fbbf24;
+}
+.round-btn-attention .attention-count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: #f59e0b;
+  color: #141416;
+  font: 700 9.5px/14px var(--font-text);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--rail-bg, var(--chat-bg));
+}
+@keyframes rail-attention-pulse {
+  0%, 100% { filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.34)); }
+  50% { filter: drop-shadow(0 0 7px rgba(245, 158, 11, 0.72)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-item:has(.history-row.is-waiting),
+  .project-item.is-waiting,
+  .round-btn-attention { animation: none; }
+}
 
 /* A running chat wears the chat's own "Thinking" orb (.pending-orb in style.css: a turning ring with a glass core) in
    its provider's colour, on the tile's top-right corner. It lives on the item, not the tile, which is clipped to the
@@ -1658,6 +1699,28 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
   width: 16px;
   height: 16px;
   pointer-events: none;
+}
+/* Crisp, visibly rotating arc at compact rail sizes (11-16px) so the spin reads clearly on both dark and light rails. */
+.rail .history-spinner {
+  --pending-loop: 1.2s;
+  border-width: 2px;
+  box-shadow: 0 0 0 1.5px var(--rail-bg, var(--chat-bg));
+}
+.rail .history-spinner::before {
+  inset: -2px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 68deg,
+    color-mix(in srgb, var(--agent) 40%, transparent) 165deg,
+    color-mix(in srgb, var(--agent) 96%, var(--text-primary)) 345deg,
+    var(--agent) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 2px));
+}
+.rail .history-spinner::after {
+  inset: -2px;
+  box-shadow: 0 0 5px color-mix(in srgb, var(--agent) 28%, transparent);
 }
 
 /* A pinned chat: a small glass disc with a filled pushpin on the tile's top-left corner, in the blue the project pins use.

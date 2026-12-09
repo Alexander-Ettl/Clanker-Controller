@@ -130,6 +130,7 @@ function userStatusGroups(status, now = Date.now()) {
 }
 
 const VERIFY = /Verify your account|not eligible for Antigravity/i;
+const SUMMARY_REFUSED = /Verify your account|not eligible for Antigravity|PERMISSION_DENIED|UNIMPLEMENTED|HTTP (?:403|404|501)\b/i;
 const blocked = new Set(); // accounts Google refuses until they are verified
 const isBlocked = (account = accountId('gemini')) => blocked.has(account);
 const refusedUntil = new Map(); // port → when to try the refused summary call again
@@ -148,14 +149,23 @@ async function readSummary({ port, csrfToken }, account, timeoutMs) {
 }
 
 async function readQuota({ port, csrfToken }, timeoutMs = 1500, account = accountId('gemini')) {
+  let summaryError = '';
   if ((refusedUntil.get(port) || 0) <= Date.now()) {
-    const { data } = await readSummary({ port, csrfToken }, account, timeoutMs);
+    const { data, error } = await readSummary({ port, csrfToken }, account, timeoutMs);
     if (hasGroups(data)) return data;
+    summaryError = error || '';
+    // Only cache a summary refusal and fall back to GetUserStatus when the server explicitly refused
+    // RetrieveUserQuotaSummary (e.g. unverified account / permission denied). Transient startup errors
+    // (ECONNREFUSED, timeout, auth still warming up) must retry RetrieveUserQuotaSummary on the next poll
+    // instead of poisoning this port into 1-stat GetUserStatus fallback for 5 minutes.
+    if (!SUMMARY_REFUSED.test(summaryError)) {
+      throw new Error(summaryError || 'No quota');
+    }
     refusedUntil.set(port, Date.now() + 5 * 60_000);
   }
   const fallback = userStatusGroups(await postConnectRpc(port, USER_STATUS_RPC, csrfToken, '{}', timeoutMs + 1000).catch(() => null));
   if (fallback) return fallback;
-  throw new Error('No quota');
+  throw new Error(summaryError || 'No quota');
 }
 
 async function probeAndConnect({ candidatePorts, csrfToken, pid }) {
@@ -198,6 +208,7 @@ function stopOwnHub() {
   const hub = ownHub;
   ownHub = null;
   if (!hub) return;
+  refusedUntil.delete(hub.port);
   const state = states.get(hub.account);
   if (state?.connection?.pid === `own:${hub.child.pid}`) state.connection = null;
   killHub(hub.child);
@@ -325,7 +336,10 @@ async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn
     }
     if (last && VERIFY.test(last.message)) throw new Error('Google asks you to verify this account first.');
     throw new Error(exited ? 'This account is not signed in, or agy stopped before it answered.' : 'agy did not answer in time. Is this account signed in?');
-  } finally { killHub(hub.child); }
+  } finally {
+    refusedUntil.delete(hub.port);
+    killHub(hub.child);
+  }
 }
 
 module.exports = { readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };

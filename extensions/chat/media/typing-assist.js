@@ -31,8 +31,59 @@
     document.body.append(menu);
     let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
     let skip = new Set(), held = false, dismissed = false, visible = false, menuKeyboardActive = false, owner, lastWidth = -1, measureCtx = null;
+    let lastCheckSentAt = 0, lastSpellId = 0, lastGrammarId = 0;
+    const requestSnapshots = new Map();
     const loggedErrors = new Set();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
+    const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{M}\p{N}'’_-]/u.test(ch));
+
+    // Computes the minimal single-edit span transforming `prev` into `next`, then shifts/filters
+    // existing spell & grammar spans so untouched typos stay rock-solid visible while typing.
+    function diffRange(prev, next) {
+      let start = 0;
+      const minLen = Math.min(prev.length, next.length);
+      while (start < minLen && prev.charCodeAt(start) === next.charCodeAt(start)) start++;
+      let oldEnd = prev.length;
+      let newEnd = next.length;
+      while (oldEnd > start && newEnd > start && prev.charCodeAt(oldEnd - 1) === next.charCodeAt(newEnd - 1)) {
+        oldEnd--;
+        newEnd--;
+      }
+      return { start, oldEnd, newEnd, delta: newEnd - oldEnd };
+    }
+    function remapIssues(list, prev, next) {
+      if (!Array.isArray(list) || !list.length || !next) return [];
+      if (prev === next) return list.slice();
+      const { start, oldEnd, delta } = diffRange(prev, next);
+      const out = [];
+      for (const issue of list) {
+        if (!issue || !Number.isInteger(issue.start) || !Number.isInteger(issue.end) || issue.end <= issue.start) continue;
+        let nextStart = issue.start;
+        let nextEnd = issue.end;
+        if (issue.end <= start) {
+          if (issue.end === start && isWordChar(next[start])) continue;
+        } else if (issue.start >= oldEnd) {
+          nextStart += delta;
+          nextEnd += delta;
+          if (issue.start === oldEnd && nextStart > 0 && isWordChar(next[nextStart - 1])) continue;
+        } else {
+          continue; // edit touched inside this span; drop until rechecked
+        }
+        if (nextStart < 0 || nextEnd > next.length || nextEnd <= nextStart) continue;
+        const slice = next.slice(nextStart, nextEnd);
+        if (issue.word && slice !== issue.word) continue;
+        if (!issue.word && prev.slice(issue.start, issue.end) !== slice) continue;
+        out.push(nextStart === issue.start && nextEnd === issue.end ? issue : { ...issue, start: nextStart, end: nextEnd });
+      }
+      return out;
+    }
+    function rememberRequest(reqId, text) {
+      requestSnapshots.set(reqId, { text });
+      while (requestSnapshots.size > 20) {
+        const oldest = requestSnapshots.keys().next().value;
+        requestSnapshots.delete(oldest);
+      }
+    }
 
     function syncScroll() {
       if (scrollHost) return; // shared scroll container moves textarea and mirror on the same compositor layer (0ms lag)
@@ -291,20 +342,59 @@
       return [...ink.querySelectorAll('span.typing-mention')].find(mark => mark.mentionSpan && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
-    function refresh({ keepIgnore = false } = {}) {
+    function dispatchCheck(request, chatId, text, cursor) {
+      lastCheckSentAt = Date.now();
+      rememberRequest(request, text);
+      post({ type: 'typingCheck', id: request, chatId, text, cursor });
+    }
+    function refresh({ keepIgnore = false, clearIssues = false } = {}) {
       clearTimeout(timer);
-      post({ type: 'typingCancel' });
+      timer = null;
       const current = chat();
-      if (current !== owner || (!keepIgnore && !input.value)) { skip = new Set(); owner = current; }
+      const switchedChat = current !== owner;
+      const prevDraft = draft;
+      const nextDraft = input.value;
+      if (switchedChat || (!keepIgnore && !nextDraft)) { skip = new Set(); owner = current; }
+      const edit = diffRange(prevDraft, nextDraft);
+      const inserted = nextDraft.slice(edit.start, edit.newEnd);
+      const hitWordBoundary = Boolean(!clearIssues && !switchedChat && inserted && /[\s.,!?;:()[\]{}"']/.test(inserted));
       id++;
       close();
-      draft = input.value;
-      spelling = []; grammar = []; options = []; target = null;
+      draft = nextDraft;
+      if (clearIssues || switchedChat || !nextDraft.trim()) {
+        post({ type: 'typingCancel' });
+        spelling = [];
+        grammar = [];
+        lastSpellId = id;
+        lastGrammarId = id;
+        requestSnapshots.clear();
+      } else {
+        spelling = prefs.spelling ? remapIssues(spelling, prevDraft, nextDraft) : [];
+        grammar = prefs.grammar ? remapIssues(grammar, prevDraft, nextDraft) : [];
+      }
+      options = [];
+      target = null;
       dismissed = false;
       paint();
-      if (!composing && current && input.value.trim() && (prefs.spelling || prefs.grammar || (prefs.prediction && prefs.prediction !== 'off'))) {
-        const request = id;
-        timer = setTimeout(() => post({ type: 'typingCheck', id: request, chatId: current, text: draft, cursor: input.selectionStart }), 280);
+      const wantsCheck = !composing && current && nextDraft.trim()
+        && (prefs.spelling || prefs.grammar || (prefs.prediction && prefs.prediction !== 'off'));
+      if (!wantsCheck) return;
+      const request = id;
+      const cursor = input.selectionStart;
+      // Check immediately when finishing a word (space/punctuation) so typos underline in real time;
+      // otherwise use a responsive cadence so continuous typing updates without waiting for a long pause.
+      const elapsed = Date.now() - lastCheckSentAt;
+      const delay = hitWordBoundary
+        ? (elapsed >= 40 ? 0 : 40 - elapsed)
+        : (elapsed >= 180 ? 80 : 140);
+      if (delay === 0) {
+        dispatchCheck(request, current, nextDraft, cursor);
+      } else {
+        timer = setTimeout(() => {
+          timer = null;
+          if (draft !== nextDraft || chat() !== current) return;
+          dispatchCheck(request, current, nextDraft, input.selectionStart);
+        }, delay);
       }
     }
     input.spellcheck = false;
@@ -421,9 +511,11 @@
         if (next?.spelling && !prefs.spelling) loggedErrors.delete('spelling');
         if (next?.grammar && !prefs.grammar) loggedErrors.delete('grammar');
         prefs = next;
-        if (changed) refresh();
+        if (changed) refresh({ clearIssues: true });
       },
-      reset: refresh,
+      reset(opts) {
+        refresh({ ...(opts || {}), clearIssues: true });
+      },
       updateDecorations() {
         paint();
       },
@@ -432,16 +524,31 @@
       },
       result(message) {
         if (message.id === suggestionsId && selected && 'suggestions' in message) { renderMenu(message.suggestions); return; }
-        if (message.id !== id || draft !== input.value || chat() !== owner) return;
-        if (message.spelling) spelling = message.spelling;
-        if (message.grammar) grammar = message.grammar;
-        if (message.completions) { options = message.completions; target = message.target; }
+        if (chat() !== owner) return;
+        const isLatest = message.id === id && draft === input.value;
+        const snap = requestSnapshots.get(message.id);
+        let changed = false;
+        if (message.spelling && prefs.spelling && message.id >= lastSpellId && (isLatest || snap)) {
+          lastSpellId = message.id;
+          spelling = isLatest ? message.spelling : remapIssues(message.spelling, snap.text, input.value);
+          changed = true;
+        }
+        if (message.grammar && prefs.grammar && message.id >= lastGrammarId && (isLatest || snap)) {
+          lastGrammarId = message.id;
+          grammar = isLatest ? message.grammar : remapIssues(message.grammar, snap.text, input.value);
+          changed = true;
+        }
+        if (isLatest && message.completions) {
+          options = message.completions;
+          target = message.target;
+          changed = true;
+        }
         for (const [key, field] of [['spelling', 'spellingError'], ['grammar', 'grammarError']]) {
           if (!(field in message)) continue;
           if (!message[field]) loggedErrors.delete(key);
           else if (!loggedErrors.has(key)) { loggedErrors.add(key); console.debug(`[typing-assist] ${message[field]}`); }
         }
-        paint();
+        if (changed) paint();
       },
     };
   };

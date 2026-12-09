@@ -1,7 +1,7 @@
 {
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
-    "description": "One chat for Claude Code, Codex, Gemini and GitHub Copilot in VS Code and Antigravity IDE.",
+    "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, and Grok in VS Code and Antigravity IDE — with parallel worktrees, Routines, CAD/GitHub Stage, and inline interactive UI blocks.",
     "version": "0.5.3",
     "publisher": "local",
     "license": "MPL-2.0",
@@ -63,6 +63,7 @@
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
+            { "command": "aiChatPanel.jumpToWaitingAgent", "title": "Clanker: Jump to Waiting Agent" },
             { "command": "aiChatPanel.openGithubStage", "title": "Clanker: Open GitHub Stage (PRs, Issues & Releases)" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
@@ -294,6 +295,12 @@
                 "key": "ctrl+alt+shift+l",
                 "mac": "cmd+alt+shift+l",
                 "when": "config.aiChatPanel.enableEditorShortcuts && editorTextFocus && editorHasSelection"
+            },
+            {
+                "command": "aiChatPanel.jumpToWaitingAgent",
+                "key": "alt+shift+u",
+                "mac": "cmd+shift+u",
+                "when": "config.aiChatPanel.enableEditorShortcuts"
             }
         ],
         "configuration": {
@@ -447,10 +454,10 @@
                 },
                 "aiChatPanel.statusWording": {
                     "type": "string",
-                    "enum": ["expressive", "plain"],
+                    "enum": ["plain", "expressive", "silly", "unhinged"],
                     "default": "expressive",
                     "scope": "application",
-                    "markdownDescription": "Wording shown in the status pill while an agent works. **Expressive** (default) shows truthful live turn states (`Reasoning`, `Writing reply`, `Reading results`) and calm workshop phrases while waiting. **Plain** keeps literal `Thinking`. Real tool and command labels always take priority. Applies immediately."
+                    "markdownDescription": "Wording shown in the status pill while an agent works. **Plain** keeps literal `Thinking`. **Expressive** (default) shows truthful live turn states and calm workshop phrases. **Silly** adds modern playful phrases (`Aura farming`, `Pondering the orb`). **Unhinged** goes full absurd chaos (`Skibidi rizzing`, `Mining Bitcoin`). Real tool and command labels always take priority. Applies immediately."
                 },
                 "aiChatPanel.glassRendering": {
                     "type": "string",
@@ -494,7 +501,13 @@
                 "aiChatPanel.verifyCommand": {
                     "type": "string",
                     "default": "",
-                    "markdownDescription": "What Auto-Verify (the check-mark button beside the composer's clock) tells the agent to run after it changes files, for example `npm test`. Empty: the agent finds the project's own test or verify command."
+                    "markdownDescription": "What `/verify` (Auto-Verify) tells the agent to run after it changes files, for example `npm test`. Empty: the agent finds the project's own test or verify command."
+                },
+                "aiChatPanel.shareEndpoint": {
+                    "type": "string",
+                    "default": "https://clanker-share-worker.ettl-alexander.workers.dev",
+                    "scope": "application",
+                    "markdownDescription": "Endpoint for zero-knowledge encrypted chat share links (`/s/:id#k=`). Transcripts are redacted and AES-256-GCM encrypted locally; the decryption key stays strictly in the URL fragment."
                 },
                 "aiChatPanel.architectModel": {
                     "type": "string",
@@ -625,9 +638,27 @@
                 },
                 "aiChatPanel.voiceProvider": {
                     "type": "string",
-                    "enum": ["groq", "local"],
+                    "enum": ["groq", "cloudflare", "custom", "local"],
                     "default": "groq",
-                    "markdownDescription": "Speech-to-text backend for dictation. `groq` (default) uses Groq's cloud Whisper API. `local` runs whisper.cpp on this machine using a model downloaded on demand in Chat Settings > Voice."
+                    "markdownDescription": "Speech-to-text backend for dictation. `groq` (default) uses Groq's cloud Whisper API (automatically falling back to Cloudflare Whisper or Custom if configured). `cloudflare` uses Cloudflare Workers AI `@cf/openai/whisper-large-v3-turbo` with your existing Cloudflare credentials. `custom` uses any OpenAI-compatible endpoint (`aiChatPanel.customProviderBaseUrl`). `local` runs whisper.cpp on this machine."
+                },
+                "aiChatPanel.customProviderBaseUrl": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "Base URL for a custom OpenAI-compatible Groq alternative (e.g. `https://api.openai.com/v1`, `https://api.mistral.ai/v1`, or `http://127.0.0.1:11434/v1`). API keys are stored in VS Code SecretStorage via Settings > Voice."
+                },
+                "aiChatPanel.customProviderWhisperModel": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "Whisper / audio transcription model ID for the custom OpenAI-compatible provider (defaults to `whisper-1`)."
+                },
+                "aiChatPanel.customProviderChatModel": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "Chat / dictation-cleanup model ID for the custom OpenAI-compatible provider (defaults to `gpt-4o-mini`)."
                 },
                 "aiChatPanel.autoSkillMatch": {
                     "type": "boolean",

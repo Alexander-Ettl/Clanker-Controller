@@ -3616,3 +3616,157 @@ test('unscheduleToQueue preserves attachments, pauseBefore, slot order, and chat
   assert.equal(run.queue.some(q => q.text === 'Other chat task'), false, 'task belongs to otherRun, not run');
   assert.equal(otherRun.queue.some(q => q.text === 'Other chat task'), true, 'resolved via task.chatId onto owning run');
 });
+
+test('connection outages auto-retry 5 times immediately then every 5 minutes and resume overnight queues', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  // Fast injectable schedule mirroring 5 immediate retries + sustained polling
+  run.deps.connectionRetrySchedule = { immediateMs: [10, 10, 10, 10, 10], pollMs: 25 };
+
+  await run.startTurn({ text: 'Overnight task', modelId: 'gpt-6.1-sol-high' });
+  run.enqueue({ id: 'overnight-2', text: 'Second overnight task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+
+  // 1. Mid-turn network disconnect -> 5 immediate retries, then enters poll phase without stacking duplicate upstream_error cards
+  run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Codex error: stream disconnected before completion' });
+  run.streamEngine.complete();
+  await settle();
+  assert.equal(run.queuePaused, true, 'queue pauses safely while connection is down');
+  assert.equal(run.connectionRetry?.phase, 'immediate');
+  assert.equal(run.connectionRetry?.attempt, 1);
+  assert.equal(run.connectionRetry?.immediateMax, 5);
+
+  // Fail all 5 immediate retries + 1 poll retry, then succeed on poll #2
+  for (let i = 1; i <= 5; i++) {
+    await until(() => run.streamEngine.runs.length, (n) => n === i + 1);
+    run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Codex error: stream disconnected before completion' });
+    run.streamEngine.complete();
+    await settle();
+  }
+  assert.equal(run.connectionRetry?.phase, 'poll', 'after 5 immediate failures, transitions to sustained 5-min polling');
+  assert.equal(run.connectionRetry?.pollCount, 1);
+  assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'does not spam duplicate error cards during retries');
+
+  // Poll #1 also fails -> stays in poll phase with pollCount = 2 and singleAttempt = true
+  await until(() => run.streamEngine.runs.length, (n) => n === 7);
+  assert.equal(run.streamEngine.runs.at(-1).singleAttempt, true, 'poll probe uses singleAttempt to avoid 5-burst spam');
+  run.streamEngine.emit('event', { type: 'upstream_error', agent: 'codex', retries: 0, detail: 'ECONNRESET' });
+  run.streamEngine.complete();
+  await settle();
+  assert.equal(run.connectionRetry?.phase, 'poll');
+  assert.equal(run.connectionRetry?.pollCount, 2);
+  assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'poll failure updates countdown instead of adding another error card');
+
+  // Poll #2 succeeds -> automatically unpauses and runs the queued overnight follow-up!
+  await until(() => run.streamEngine.runs.length, (n) => n === 8);
+  run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Overnight task completed!' });
+  run.streamEngine.complete();
+  await until(() => run.streamEngine.runs.length, (n) => n === 9);
+  assert.equal(run.connectionRetry, null);
+  assert.equal(run.queuePaused, false, 'queue automatically resumes once connection recovers');
+  assert.equal(run.streamEngine.runs.at(-1).agent, 'claude', 'queued follow-up task runs automatically');
+  run.streamEngine.complete();
+
+  // 2. When StreamEngine already exhausted its 5 immediate retries (upstreamRetried), ChatRun jumps straight to 5m poll
+  const run2 = f.chat(), host2 = f.host(run2);
+  run2.deps.connectionRetrySchedule = { immediateMs: [10, 10, 10, 10, 10], pollMs: 5000 };
+  await run2.startTurn({ text: 'Antigravity job', modelId: 'gemini-3.8-flash-high' });
+  run2.streamEngine.emit('event', { type: 'notice', agent: 'gemini', text: 'gemini upstream is unavailable. Retrying in 1.5s (1/5)…' });
+  run2.streamEngine.emit('event', { type: 'upstream_error', agent: 'gemini', retries: 5, detail: 'UNAVAILABLE (code 503)' });
+  run2.streamEngine.complete();
+  await settle();
+  assert.equal(run2.connectionRetry?.phase, 'poll', 'skips redundant immediate retries when StreamEngine already did 5');
+  assert.equal(run2.connectionRetry?.delayMs, 5000);
+  // Stop cancels pending auto-retry cleanly
+  run2.stop();
+  assert.equal(run2.connectionRetry, null);
+  assert.equal(host2.messages.findLast(m => m.type === 'connectionRetryState')?.reason, 'stopped');
+
+  // 3. Google account verification (kind: 'verify') is NOT a connection error and must never auto-retry
+  const run3 = f.chat(), host3 = f.host(run3);
+  run3.deps.connectionRetrySchedule = { immediateMs: [10, 10, 10, 10, 10], pollMs: 25 };
+  await run3.startTurn({ text: 'Verify test', modelId: 'gemini-3.8-flash-high' });
+  run3.enqueue({ id: 'q-after-verify', text: 'Queued after verify', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  run3.streamEngine.emit('event', { type: 'upstream_error', kind: 'verify', agent: 'gemini', detail: 'Verification Required' });
+  run3.streamEngine.complete();
+  await settle();
+  assert.equal(run3.connectionRetry, null, 'verify error must never arm connection auto-retry');
+  assert.equal(run3.queuePaused, true, 'queue still pauses safely on verify');
+  assert.match(host3.messages.findLast(m => m.type === 'notice')?.text || '', /account verification/i);
+});
+
+test('StreamEngine retries 5 times immediately before emitting upstream_error, and SchedulerQueue keeps connection failures pending every 5m', async t => {
+  const { StreamEngine } = require('../lib/stream-engine');
+  const engine = new StreamEngine({ backoffMs: [5, 5, 5, 5, 5], pollBridgeAgents: false });
+  const events = [];
+  engine.on('event', (e) => events.push(e));
+  let starts = 0;
+  engine.start = (turn) => {
+    engine.turn = turn;
+    starts += 1;
+    queueMicrotask(() => engine.failUpstream('gemini', 'UNAVAILABLE (code 503)'));
+  };
+  engine.start({ agent: 'gemini', prompt: 'Hello' });
+  await until(() => events.some((e) => e.type === 'turn_complete'), Boolean);
+  assert.equal(starts, 6, '1 initial attempt + 5 immediate retries');
+  assert.equal(events.filter((e) => e.type === 'notice' && /Retrying/.test(e.text)).length, 5);
+  assert.equal(events.find((e) => e.type === 'upstream_error')?.retries, 5);
+  engine.dispose();
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-sched-conn-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const queue = new SchedulerQueue(root);
+  const task = await queue.enqueue({ prompt: 'Nightly build', model: 'gemini', dispatchTrigger: 'fixed-time', dispatchTime: new Date().toISOString() });
+  for (let i = 0; i < 6; i++) {
+    await queue.markFailed(task.id, 'Upstream unavailable (gemini): 503', { connectionError: true });
+  }
+  const latest = (await queue.getQueue()).find((item) => item.id === task.id);
+  assert.equal(latest.status, 'pending', 'connection failures keep overnight scheduled tasks pending past 3 attempts');
+  assert.equal(latest.retryCount, 6);
+  const delay = Date.parse(latest.retryAfter) - Date.now();
+  assert.ok(delay > 4.5 * 60 * 1000 && delay <= 5.1 * 60 * 1000, `expected ~5m retryAfter, got ${delay}ms`);
+});
+
+test('user-typed "continue" schedules after past limits, while dispatched, for fixed-time, and revives interrupted', async t => {
+  const f = fixture(t), run = f.chat();
+  const queue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const host = f.host(run); host.deps.schedulerQueue = queue;
+
+  // Prior history already had a limit notice followed by a user "continue".
+  run.chat.messages.push(
+    { role: 'assistant', agent: 'gemini', text: "You've hit your usage limit" },
+    { role: 'user', text: 'continue' },
+    { role: 'assistant', agent: 'gemini', text: 'Done with earlier step.' },
+  );
+
+  // 1. Stale limit-reset button (fromLimit: true) is still ignored after that limit was already continued.
+  assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', fromLimit: true, resumeHere: true } }), true);
+  assert.equal((await queue.getQueue()).length, 0, 'stale fromLimit Continue stays skipped');
+
+  // 2. Manual user-typed "continue" from the composer (no fromLimit) MUST schedule instead of vanishing.
+  assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', resumeHere: true } }), true);
+  let tasks = await queue.getQueue();
+  assert.equal(tasks.filter((task) => task.status === 'pending' && task.prompt === 'continue').length, 1, 'user-typed continue schedules cleanly');
+  const firstId = tasks[0].id;
+
+  // 3. Fixed-time "continue" is not swallowed by an existing quota-reset "continue" and does not jump to #1.
+  const future = new Date(Date.now() + 3600000).toISOString();
+  assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'fixed-time', dispatchTime: future, resumeHere: true } }), true);
+  tasks = await queue.getQueue();
+  assert.deepEqual(tasks.map((task) => task.dispatchTrigger), ['quota-reset', 'fixed-time']);
+
+  // 4. While the first quota-reset "continue" is currently dispatched (running), a new user-typed "continue" still schedules.
+  await queue.markDispatched(firstId);
+  assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', resumeHere: true } }), true);
+  tasks = await queue.getQueue();
+  const second = tasks.find((task) => task.dispatchTrigger === 'quota-reset' && task.status === 'pending');
+  assert.ok(second && second.id !== firstId, 'new continue schedules while earlier continue is dispatched');
+
+  // 5. An interrupted quota-reset "continue" is revived back to pending via host.scheduleTask() instead of swallowed.
+  await queue.markCompleted(firstId);
+  await queue.markDispatched(second.id);
+  const reloaded = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  run.deps.schedulerQueue = host.deps.schedulerQueue = reloaded;
+  assert.equal((await reloaded.getQueue()).find((task) => task.id === second.id)?.status, 'interrupted');
+  assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', resumeHere: true } }), true);
+  const revived = (await reloaded.getQueue()).find((task) => task.id === second.id);
+  assert.equal(revived.status, 'pending', 'interrupted continue is revived to pending');
+});

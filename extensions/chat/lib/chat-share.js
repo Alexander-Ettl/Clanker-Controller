@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { scrub, scrubWithStats } = require('./share-redact');
 const {
+  DEFAULT_SHARE_ENDPOINT,
   encryptSharePayload,
   decryptSharePayload,
   buildShareUrl,
@@ -422,6 +423,7 @@ module.exports = {
   shareHtml,
   shareSlug,
   forkMessages,
+  DEFAULT_SHARE_ENDPOINT,
   encryptSharePayload,
   decryptSharePayload,
   buildShareUrl,

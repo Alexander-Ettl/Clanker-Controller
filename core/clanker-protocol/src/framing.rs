@@ -68,7 +68,7 @@ impl NdjsonFramer {
 
             if let Some(pos) = rest.iter().position(|&b| b == b'\n') {
                 let line_part = &rest[..pos];
-                let total_len = self.buf.len() + line_part.len();
+                let total_len = self.buf.len().saturating_add(line_part.len());
                 let effective_len = if line_part.last() == Some(&b'\r')
                     || (line_part.is_empty() && self.buf.last() == Some(&b'\r'))
                 {
@@ -92,7 +92,8 @@ impl NdjsonFramer {
                 }
                 rest = &rest[pos + 1..];
             } else {
-                if self.buf.len() + rest.len() > self.max_line_bytes + 1 {
+                if self.buf.len().saturating_add(rest.len()) > self.max_line_bytes.saturating_add(1)
+                {
                     self.buf.clear();
                     self.discarding_oversized = true;
                     out.push(Err(FramingError::LineTooLarge {
@@ -157,6 +158,7 @@ impl<R: BufRead> NdjsonReader<R> {
         loop {
             self.raw.clear();
             let mut saw_any = false;
+            let mut saw_newline = false;
             let mut oversized = false;
 
             loop {
@@ -169,9 +171,10 @@ impl<R: BufRead> NdjsonReader<R> {
                 }
                 if let Some(nl) = available.iter().position(|&b| b == b'\n') {
                     let take = nl + 1;
+                    saw_newline = true;
                     if !oversized {
                         let content = &available[..nl];
-                        let next_len = self.raw.len() + content.len();
+                        let next_len = self.raw.len().saturating_add(content.len());
                         let effective = if content.last() == Some(&b'\r')
                             || (content.is_empty() && self.raw.last() == Some(&b'\r'))
                         {
@@ -194,7 +197,9 @@ impl<R: BufRead> NdjsonReader<R> {
                 } else {
                     let len = available.len();
                     if !oversized {
-                        if self.raw.len() + len > self.max_line_bytes + 1 {
+                        if self.raw.len().saturating_add(len)
+                            > self.max_line_bytes.saturating_add(1)
+                        {
                             oversized = true;
                             self.raw.clear();
                         } else {
@@ -211,7 +216,7 @@ impl<R: BufRead> NdjsonReader<R> {
                     max: self.max_line_bytes,
                 });
             }
-            if self.raw.last() == Some(&b'\r') {
+            if !saw_newline && self.raw.last() == Some(&b'\r') {
                 self.raw.pop();
             }
             if self.raw.len() > self.max_line_bytes {

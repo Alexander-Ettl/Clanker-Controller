@@ -36,14 +36,18 @@ const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, r
 const MODEL_UNAVAILABLE = /unknown option '--(model|effort)'|not_found_error|invalid model|model[^"\n]{0,40}(not found|does not exist|not available)/i;
 const opusFallback = () => AVAILABLE_MODELS.filter((entry) => entry.agent === 'claude' && /sonnet/i.test(entry.model))
   .sort((a, b) => b.model.localeCompare(a.model, 'en', { numeric: true }) || Number(b.effort === 'high') - Number(a.effort === 'high'))[0];
-// P17-I: upstream outages (Gemini's "Eligibility check failed ... UNAVAILABLE
-// (code 503)"). Before any output the turn reruns after 2s, then 4s; after
-// that it ends with one upstream_error card instead of raw error text.
+// P17-I: upstream/connection outages (Gemini's "Eligibility check failed ... UNAVAILABLE
+// (code 503)", transient disconnects). Before any output the turn reruns 5 times quickly;
+// after that ChatRun takes over with persistent every-5-minute polling for overnight recovery.
 const TRANSIENT_UPSTREAM = /Eligibility check failed|\bUNAVAILABLE\b|code["': ]*503\b|Service Unavailable|overloaded_error/;
-const BACKOFF_MS = [2000, 4000];
+const BACKOFF_MS = [1500, 2500, 4000, 6000, 10000];
 // agy out of quota ("RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 4h43m1s.") is not an outage. It becomes the
 // reply's last line, as the other CLIs leave theirs (media/limit-notice.js), so the panel offers Continue and schedules it for the reset.
 const AGY_LIMIT = /RESOURCE_EXHAUSTED[^\r\n]*|(?:Individual|Third-party) quota reached[^\r\n]*/i;
+const GOOGLE_SPEND_CAP_RE = /monthly spending cap|project spend cap|spending cap|spend cap/i;
+const GEMINI_API_KEY_FATAL_RE = /API key not valid|API_KEY_INVALID|billing account|PERMISSION_DENIED/i;
+const AGY_ERROR_ATTEMPT_RE = /\battempt\s+(\d+)\b/i;
+const AGY_ERROR_HANG_MS = 35_000;
 const agyLimit = (text) => {
   const hit = AGY_LIMIT.exec(String(text || ''))?.[0].trim().slice(0, 300);
   return hit ? (/^RESOURCE_EXHAUSTED/i.test(hit) ? hit : `RESOURCE_EXHAUSTED: ${hit}`) : null;
@@ -759,6 +763,10 @@ function vendorEvent(raw, agent) {
         ? { type: 'context_reset', kind: 'native', agent, trigger: 'auto', preTokens: Number(step.usage?.total_tokens) || 0 }
         : null;
     }
+    if (step.step_type === 'error_message') {
+      const msg = at(step.clankerError) || at(step.error) || at(step.error_message) || at(step.message);
+      return msg ? { type: 'provider_notice', agent, text: msg.slice(0, 320), detail: 3, warning: true } : null;
+    }
     if (step.step_type === 'tool') {
       const params = step.tool_info?.parameters || {};
       const toolId = `step-${step.step_index}`;
@@ -854,8 +862,9 @@ class StreamEngine extends EventEmitter {
    * question cards to be answered. The scheduler's unattended engine keeps
    * it off (auto mode, never blocks on a click).
    */
-  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true } = {}) {
+  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, backoffMs = BACKOFF_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, agyErrorReader = null, agyErrorHangMs = AGY_ERROR_HANG_MS, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true } = {}) {
     super();
+    this.backoffMs = Array.isArray(backoffMs) ? backoffMs : BACKOFF_MS;
     this.agyLimit = null; // the quota failure this process reported on stderr
     this.limitShown = false; // ... and whether the reply already says so
     this.cwd = cwd || process.cwd();
@@ -899,6 +908,8 @@ class StreamEngine extends EventEmitter {
     this.agyContextReader = agyContextReader;
     this.agyUsageReader = agyUsageReader;
     this.agyLatestIdxReader = agyLatestIdxReader;
+    this.agyErrorReader = agyErrorReader || ((conversationId, stepIndex) => agyStepOutput.readStepError(conversationId, stepIndex, { home: this.agyHome }));
+    this.agyErrorHangMs = Number.isFinite(agyErrorHangMs) && agyErrorHangMs > 0 ? agyErrorHangMs : AGY_ERROR_HANG_MS;
     this.costPricer = costPricer;
     this.keyTurn = null;
     this.agyResultUsageByConv = new Map(); // conversationId -> last cumulative agy result.usage (fallback delta only)
@@ -1588,11 +1599,14 @@ class StreamEngine extends EventEmitter {
     return { keyId: turn.id, usd: amount, estimated };
   }
 
-  /** Stops a running Gemini API-key turn immediately when live usage hits the key's cap. */
-  stopForCap(child) {
+  /** Stops a running Gemini API-key turn immediately when live usage or Google's own spend cap halts the key. */
+  stopForCap(child, { capSource = 'clanker', text = '' } = {}) {
     const turn = this.keyTurn;
     const pool = geminiApiKeys();
     if (!turn || turn.settled) return;
+    if (capSource === 'google' && pool) {
+      void pool.markExhausted(turn.id, { reason: text || 'Google spend cap reached' });
+    }
     const settled = this.settleKeyTurn();
     // settleKeyTurn() already updated pool.ledger synchronously via pool.record(), so pool.spent() includes settled.usd.
     const spentUsd = pool ? Math.round(pool.spent(turn.id) * 10000) / 10000 : (settled?.usd || 0);
@@ -1604,6 +1618,8 @@ class StreamEngine extends EventEmitter {
       type: 'api_cap',
       agent: 'gemini',
       reason: 'midTurn',
+      capSource,
+      ...(text ? { text } : {}),
       keyId: turn.id,
       label: turn.label,
       hint: turn.hint || '',
@@ -1800,6 +1816,8 @@ class StreamEngine extends EventEmitter {
     child.on('close', async (code) => {
       clearTimeout(child.watchdog);
       child.watchdog = null;
+      clearTimeout(child.agyErrorHangTimer);
+      child.agyErrorHangTimer = null;
       if (agent === 'gemini') {
         await agyInput;
         if (current() && stdoutBuffer.trim()) {
@@ -2083,7 +2101,69 @@ class StreamEngine extends EventEmitter {
         return;
       }
     }
+    if (step?.step_type === 'error_message' && this.child === child) {
+      clearTimeout(child.agyErrorHangTimer);
+      child.agyErrorHangTimer = null;
+      const convId = step.conversation_id || child.agyConversationId;
+      let errText = at(step.error) || at(step.error_message) || at(step.message);
+      if (!errText && Number.isSafeInteger(step.step_index)) {
+        for (let attempt = 0; attempt < 6 && this.child === child; attempt++) {
+          try {
+            const read = await this.agyErrorReader(convId, step.step_index);
+            if (read) { errText = String(read).trim(); break; }
+          } catch { /* ignore transient transcript read failure */ }
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+      if (this.child !== child) return;
+      const cleanErr = (errText || 'Gemini API returned an error.').replace(/\s+/g, ' ').trim().slice(0, 360);
+      const attemptNum = Number(AGY_ERROR_ATTEMPT_RE.exec(cleanErr)?.[1]) || ((child.agyErrorCount || 0) + 1);
+      child.agyErrorCount = attemptNum;
+      child.lastAgyError = cleanErr;
+      const isSpendCap = GOOGLE_SPEND_CAP_RE.test(cleanErr);
+      const isKeyFatal = GEMINI_API_KEY_FATAL_RE.test(cleanErr);
+      const limitText = agyLimit(cleanErr);
+      if (limitText && !this.agyLimit) this.agyLimit = limitText;
+
+      // On an active Gemini API-key turn, Google's monthly spending cap (or invalid/billing-blocked key,
+      // or repeated RESOURCE_EXHAUSTED) is a hard wall — stop immediately instead of letting agy spin & hang.
+      if (this.keyTurn && !this.keyTurn.settled && (isSpendCap || isKeyFatal || (limitText && attemptNum >= 2))) {
+        this.stopForCap(child, { capSource: 'google', text: cleanErr });
+        return;
+      }
+
+      // Surface the retry/error visibly while agy is still attempting, and arm a post-error silence watchdog
+      // so if agy abandons retries silently without emitting `result`, Clanker never stays stuck "Thinking".
+      this.emit('event', { type: 'provider_notice', agent: 'gemini', text: cleanErr, detail: 3, warning: true });
+      child.agyErrorHangTimer = setTimeout(() => {
+        child.agyErrorHangTimer = null;
+        if (this.child !== child || child.turnCompleted) return;
+        const finalErr = child.lastAgyError || cleanErr;
+        if (this.keyTurn && !this.keyTurn.settled && (GOOGLE_SPEND_CAP_RE.test(finalErr) || GEMINI_API_KEY_FATAL_RE.test(finalErr) || agyLimit(finalErr))) {
+          this.stopForCap(child, { capSource: 'google', text: finalErr });
+          return;
+        }
+        child.turnCompleted = true;
+        this.cancel();
+        const quotaErr = agyLimit(finalErr);
+        if (quotaErr) this.limitShown = true;
+        this.emit('event', {
+          type: 'delta',
+          text: `${this.hadText ? '\n\n' : ''}Gemini error: ${finalErr}`,
+          model: 'gemini',
+          agent: 'gemini',
+          ...(quotaErr ? { agyQuotaError: quotaErr } : {}),
+        });
+        this.emit('event', { type: 'turn_complete', agent: 'gemini', interrupted: true });
+      }, this.agyErrorHangMs);
+      child.agyErrorHangTimer.unref?.();
+      return;
+    }
     if (this.child === child) {
+      if (raw?.event === 'result' || (step && step.step_type !== 'error_message')) {
+        clearTimeout(child.agyErrorHangTimer);
+        child.agyErrorHangTimer = null;
+      }
       if (step?.step_type === 'tool') line = this.enrichAgyStep(child, raw, step) ?? line;
       // Gemini's thinking summary for the step that is about to run lives only in agy's trajectory file.
       // Read it when a tool starts or the reply begins, so it shows ahead of the step it explains.
@@ -2627,13 +2707,15 @@ class StreamEngine extends EventEmitter {
     const turn = this.turn;
     this.cancel();
     const attempt = turn?.attempt || 0;
-    if (turn && attempt < BACKOFF_MS.length) {
-      const wait = BACKOFF_MS[attempt];
-      this.emit('event', { type: 'notice', text: `${agent} upstream is unavailable. Retrying in ${wait / 1000}s (${attempt + 1}/${BACKOFF_MS.length})…`, agent });
+    const backoff = turn?.singleAttempt ? [] : this.backoffMs;
+    if (turn && attempt < backoff.length) {
+      const wait = backoff[attempt];
+      const secs = wait >= 1000 ? `${Number((wait / 1000).toFixed(1))}s` : `${wait}ms`;
+      this.emit('event', { type: 'notice', text: `${agent} upstream is unavailable. Retrying in ${secs} (${attempt + 1}/${backoff.length})…`, agent });
       this.retryTimer = setTimeout(() => { this.retryTimer = null; this.start({ ...turn, attempt: attempt + 1 }); }, wait);
       return;
     }
-    this.emit('event', { type: 'upstream_error', agent, detail: String(detail).trim().slice(0, 400) });
+    this.emit('event', { type: 'upstream_error', agent, retries: turn?.singleAttempt ? 0 : this.backoffMs.length, detail: String(detail).trim().slice(0, 400) });
     if (agent === 'codex') this.consumeLine(JSON.stringify({ __appServer: true, method: 'turn/completed', params: {} }), agent);
     else this.emit('event', { type: 'turn_complete', agent });
   }
@@ -2664,6 +2746,7 @@ class StreamEngine extends EventEmitter {
     if (this.child && this.child === this.warmAgy) { clearTimeout(this.warmAgyTimer); this.warmAgyTimer = null; this.warmAgy = null; }
     if (this.keyTurn && !this.keyTurn.settled) this.settleKeyTurn();
     clearTimeout(this.child?.watchdog);
+    clearTimeout(this.child?.agyErrorHangTimer);
     killTree(this.child, execFile, { stopScope: this.stopScope });
     this.child = null;
   }

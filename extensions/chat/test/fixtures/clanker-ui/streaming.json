@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "metric-progressive-chunks",
+      "chunks": [
+        "{\"type\":\"met",
+        "ric\",\"title\":\"Live Build\\u00",
+        "20Status\",\"items\":[",
+        "{\"label\":\"Latency\",\"value\":\"27 ms\",\"trend\":\"up\"},",
+        "{\"label\":\"Tests\",\"va",
+        "lue\":\"518\",\"delta\":\"+12\"}",
+        "]}"
+      ],
+      "steps": [
+        { "afterChunk": 0, "parseOk": false, "prepareOk": false },
+        { "afterChunk": 1, "parseOk": true, "prepareOk": false, "type": "metric" },
+        { "afterChunk": 2, "parseOk": true, "prepareOk": false, "type": "metric" },
+        { "afterChunk": 3, "parseOk": true, "prepareOk": true, "type": "metric", "count": 1 },
+        { "afterChunk": 4, "parseOk": true, "prepareOk": true, "type": "metric", "count": 1 },
+        { "afterChunk": 5, "parseOk": true, "prepareOk": true, "type": "metric", "count": 2 },
+        { "afterChunk": 6, "parseOk": true, "prepareOk": true, "type": "metric", "count": 2, "partial": false }
+      ]
+    },
+    {
+      "id": "chart-dangling-number-and-colon",
+      "chunks": [
+        "{\"type\":\"chart\",\"variant\":\"bar\",\"data\":[{\"label\":\"Q1\",\"value\":120},{\"label\":\"Q2\",\"value\":1e-",
+        "2},{\"label\":\"Q3\",\"value\":",
+        "240}]}"
+      ],
+      "steps": [
+        { "afterChunk": 0, "parseOk": true, "prepareOk": true, "type": "chart", "count": 1 },
+        { "afterChunk": 1, "parseOk": true, "prepareOk": true, "type": "chart", "count": 2 },
+        { "afterChunk": 2, "parseOk": true, "prepareOk": true, "type": "chart", "count": 3, "partial": false }
+      ]
+    },
+    {
+      "id": "plot-partial-second-curve",
+      "chunks": [
+        "{\"type\":\"plot\",\"domain\":[0,10],\"curves\":[{\"label\":\"sin\",\"expr\":\"sin(x)\"},{\"label\":\"cos\",\"expr\":\"cos(",
+        "x)\"}]}"
+      ],
+      "steps": [
+        { "afterChunk": 0, "parseOk": true, "prepareOk": true, "type": "plot", "count": 1 },
+        { "afterChunk": 1, "parseOk": true, "prepareOk": true, "type": "plot", "count": 2, "partial": false }
+      ]
+    },
+    {
+      "id": "compare-partial-boolean-literal",
+      "chunks": [
+        "{\"type\":\"compare\",\"columns\":[\"A\",\"B\"],\"rows\":[{\"feature\":\"CSP\",\"values\":[true, fal",
+        "se]},{\"feature\":\"Offline\",\"values\":[true, true]}]}"
+      ],
+      "steps": [
+        { "afterChunk": 0, "parseOk": true, "prepareOk": true, "type": "compare", "count": 1 },
+        { "afterChunk": 1, "parseOk": true, "prepareOk": true, "type": "compare", "count": 2, "partial": false }
+      ]
+    },
+    {
+      "id": "escaped-backslash-before-eof",
+      "chunks": [
+        "{\"type\":\"metric\",\"title\":\"Path C:\\\\",
+        "dev\",\"items\":[{\"label\":\"Dir\",\"value\":\"ok\"}]}"
+      ],
+      "steps": [
+        { "afterChunk": 0, "parseOk": true, "prepareOk": false, "type": "metric" },
+        { "afterChunk": 1, "parseOk": true, "prepareOk": true, "type": "metric", "count": 1, "partial": false }
+      ]
+    }
+  ]
+}
