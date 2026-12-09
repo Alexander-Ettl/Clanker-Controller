@@ -567,6 +567,15 @@ function runPostTurnCommand(command, {
     /** @param {NodeJS.Signals} signal */
     function terminateChild(signal) {
       if (!child) return;
+      if (usingRealSpawn && platform === 'win32' && Number.isInteger(child.pid) && /** @type {number} */ (child.pid) > 0) {
+        try {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+          });
+          killer.unref?.();
+        } catch {}
+      }
       if (detached && Number.isInteger(child.pid) && /** @type {number} */ (child.pid) > 0) {
         try { process.kill(-/** @type {number} */ (child.pid), signal); } catch {}
       }

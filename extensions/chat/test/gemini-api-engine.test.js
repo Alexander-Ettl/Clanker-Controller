@@ -423,7 +423,10 @@ test('step_update error_message post-error silence watchdog terminates hung agy 
     step_update: { conversation_id: '44444444-4444-4444-8444-444444444444', step_index: 12, state: 'DONE', step_type: 'error_message' },
   }) + '\n'));
 
-  await new Promise((resolve) => setTimeout(resolve, 140));
+  const deadline = Date.now() + 2000;
+  while (!killed && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
 
   assert.equal(killed, true, 'hung agy must be killed when no result arrives after error_message');
   assert.ok(events.some((e) => e.type === 'provider_notice' && /Error 500/.test(e.text)), 'surfaces retry error visibly');

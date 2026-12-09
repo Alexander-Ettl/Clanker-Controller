@@ -23,7 +23,13 @@ const {
 
 function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-post-turn-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } catch {
+      // Best-effort cleanup if Windows delays releasing a killed grandchild's cwd handle.
+    }
+  });
   return dir;
 }
 
