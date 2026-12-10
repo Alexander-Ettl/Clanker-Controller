@@ -3,6 +3,8 @@
 // Clanker Controller sidebar chat and requires the webview to finish loading (composer present, no
 // "could not finish loading" notice, no activation errors in the extension host log).
 //
+// Workspace Trust stays ON (the real default), so an extension that is disabled in Restricted Mode fails here.
+//
 // This is the test that catches "installs fine, sidebar spins forever" on a clean machine, which the
 // unit tests and the binary-only vsix-smoke job cannot see.
 //
@@ -40,7 +42,6 @@ fs.mkdirSync(workspace, { recursive: true });
 if (!fs.readdirSync(workspace).length) fs.writeFileSync(path.join(workspace, 'README.md'), '# smoke\n');
 fs.writeFileSync(path.join(userDataDir, 'User', 'settings.json'), JSON.stringify({
   'workbench.startupEditor': 'none',
-  'security.workspace.trust.enabled': false,
   'update.mode': 'none',
   'telemetry.telemetryLevel': 'off',
   'extensions.autoUpdate': false,
@@ -118,7 +119,7 @@ const child = cp.spawn(editor.exe, [
   '--user-data-dir', userDataDir,
   '--extensions-dir', extensionsDir,
   `--remote-debugging-port=${cdpPort}`,
-  '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
+  '--skip-welcome', '--skip-release-notes',
   '--disable-telemetry', '--disable-updates', '--disable-gpu', '--no-sandbox',
 ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false, env: cleanEnv() });
 child.stdout.on('data', (d) => mainLog.push(String(d)));

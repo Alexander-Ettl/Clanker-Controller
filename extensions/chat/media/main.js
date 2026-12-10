@@ -20415,11 +20415,19 @@
     }
   }
 
+  function resetNote(detail) {
+    const ms = window.limitNotice?.resetsInMs(detail);
+    if (!ms) return '';
+    const mins = Math.max(1, Math.round(ms / 60000));
+    return ` and resets in ${mins >= 1440 ? `${Math.floor(mins / 1440)}d ` : ''}${mins >= 60 ? `${Math.floor((mins % 1440) / 60)}h ` : ''}${mins % 60}m`;
+  }
+
   function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 5, replaceReply, retryTurn = null, autoRetry = null, target = null }) {
     const verify = kind === 'verify';
     const offline = kind === 'offline' || (!verify && navigator.onLine === false);
     const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
     const providerName = AGENT_NAMES[agent] || agent || 'The model';
+    const outOfUsage = !verify && !offline && !network && Boolean(window.limitNotice?.LIMIT_RE.test(detail || ''));
     if (!target) clearEmptyState();
     const card = document.createElement('div');
     card.className = `setup-card is-upstream${offline ? ' is-offline' : ''}${verify ? ' is-verify' : ''}`;
@@ -20433,6 +20441,8 @@
       ? 'No Wi-Fi or internet connection'
       : network
       ? `Could not reach ${providerName}`
+      : outOfUsage
+      ? `${providerName} is out of usage`
       : `${providerName} is unavailable right now`;
     head.append(title);
     const note = document.createElement('div');
@@ -20443,6 +20453,8 @@
       ? `${providerName} could not be reached because this device appears to be offline. Clanker will retry automatically until you're back online.`
       : network
       ? `Network connection failed after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until the connection returns.`
+      : outOfUsage
+      ? `${/Claude and GPT/i.test(detail) ? 'The Claude and GPT usage' : 'The usage'} is used up${resetNote(detail)}. Clanker sends your prompt again when it comes back, or choose another model.`
       : /selected model is at capacity/i.test(detail)
       ? `The selected model is still at capacity after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically, or choose another model.`
       : `The upstream service is unavailable after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until it recovers.`;

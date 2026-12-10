@@ -157,7 +157,7 @@ test('quota readings are kept per account and a stale one is dropped', () => {
     setCurrent(second);
     const late = shapeQuotas({ gemini: reading(40), antigravityAccount: DEFAULT });
     assert.equal(late.gemini, null, 'the default account\'s reading never shows for the second one');
-    assert.deepEqual(late.antigravityAccount, { id: 'a2', label: 'Work' });
+    assert.deepEqual(late.antigravityAccount, { id: 'a2', label: 'Work', needsVerify: false });
     assert.equal(shapeQuotas({ gemini: reading(90), antigravityAccount: 'a2' }).gemini.remaining, 90);
     setCurrent(f.accounts);
     assert.equal(shapeQuotas({}).gemini.remaining, 40, 'switching back shows the remembered reading at once');
@@ -199,6 +199,11 @@ test('an account Google wants verified is reported with its link, not retried as
     assert.equal(found.kind, 'verify');
     assert.equal(found.reason, 'ettl3 needs verifying at Google.');
     assert.equal(found.url, 'https://accounts.google.com/v3/signin/continue?plt=abc&continue=x', 'only a Google link is offered');
+
+    // `agy models` itself refuses an unverified account: that is "signed in, needs verifying", never "Could not check this CLI".
+    const refusedModels = { ok: false, stdout: '', stderr: 'Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.' };
+    assert.equal(gemini.authStatus.interpret(refusedModels), 'ready');
+    assert.equal((await gemini.entitlement({ result: refusedModels })).kind, 'verify', 'the CLI output alone raises the verify card');
 
     const { CliAccounts } = require('../lib/cli-accounts');
     const cli = new CliAccounts({ store: { get: () => ({ enabled: ['gemini'], completed: true }), set: async () => {} }, vscode: { window: { terminals: [] } }, broadcast() {}, find: () => ({ path: '/bin/agy' }) });

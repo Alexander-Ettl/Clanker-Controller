@@ -1,8 +1,8 @@
 {
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
-    "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, and Grok in VS Code and Antigravity IDE — with parallel worktrees, Routines, CAD/GitHub Stage, and inline interactive UI blocks.",
-    "version": "0.5.6",
+    "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
+    "version": "0.5.7",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -14,7 +14,7 @@
     "homepage": "https://github.com/Alexander-Ettl/Clanker-Controller#readme",
     "icon": "media/icon.png",
     "galleryBanner": { "color": "#000000", "theme": "dark" },
-    "keywords": ["claude", "codex", "gemini", "antigravity", "copilot", "grok", "ai", "chat", "agent", "scheduler", "usage"],
+    "keywords": ["claude", "codex", "gemini", "antigravity", "copilot", "grok", "ai", "chat", "agent", "scheduler", "usage", "acp", "worktree", "routines", "cad", "voice"],
     "engines": {
         "vscode": "^1.85.0"
     },
@@ -25,6 +25,12 @@
         "onWebviewPanel:aiChatPanel.chatWindow"
     ],
     "main": "./extension.js",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": "limited",
+            "description": "Clanker Controller starts in an untrusted folder so the chat opens. Agent permissions still come from your user settings and the permission mode you choose."
+        }
+    },
     "contributes": {
         "viewsContainers": {
             "activitybar": [

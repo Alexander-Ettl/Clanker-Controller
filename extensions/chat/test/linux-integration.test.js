@@ -143,6 +143,29 @@ test('Linux: the Antigravity language server is found by its token in /proc and 
   assert.deepEqual(await discoverLinux({ readdir: () => { throw new Error('no /proc'); } }), { procs: [], ports: [] });
 });
 
+test('Linux: a hub Clanker started for another Google account is not taken for the signed-in one', async () => {
+  const { discoverLinux } = require('../lib/process-scan');
+  const files = {
+    '/proc/10/cmdline': ['/home/a/.local/bin/agy', '--hub', '--hub-port', '41000', '--csrf_token', 'aaa-111'].join('\0') + '\0',
+    '/proc/10/environ': ['PATH=/bin', 'HOME=/home/a/.config/Code/User/globalStorage/local.ai-chat-panel/gemini-accounts/ab12/home'].join('\0') + '\0',
+    '/proc/20/cmdline': ['/home/a/.local/bin/agy', '--hub', '--hub-port', '42000', '--csrf_token', 'bbb-222'].join('\0') + '\0',
+    '/proc/20/environ': ['PATH=/bin', 'HOME=/home/a'].join('\0') + '\0',
+    '/proc/40/cmdline': ['/opt/antigravity/resources/bin/language_server', '--standalone', '--read_host_bridge_token_from_stdin'].join('\0') + '\0', // Antigravity 2.x: the token is in the environment
+    '/proc/40/environ': ['HOME=/home/a', 'ANTIGRAVITY_SERVER_CSRF_TOKEN=dddd-4444'].join('\0') + '\0',
+    '/proc/50/cmdline': ['/opt/antigravity/resources/bin/language_server', '--standalone'].join('\0') + '\0', // no token anywhere
+    '/proc/50/environ': 'HOME=/home/a\0',
+    '/proc/30/cmdline': ['/opt/antigravity/language_server', '--csrf_token', 'ccc-333'].join('\0') + '\0', // environ unreadable: kept
+  };
+  const found = await discoverLinux({
+    home: '/home/a', readdir: () => ['10', '20', '30', '40', '50'],
+    readFile: (file) => { if (!(file in files)) throw new Error('EACCES'); return files[file]; },
+    exec: async () => 'LISTEN 0 4096 127.0.0.1:40519 0.0.0.0:* users:(("language_server",pid=40,fd=22))',
+  });
+  assert.deepEqual(found.procs.map((p) => p.ProcessId), [20, 30, 40]);
+  assert.match(found.procs[2].CommandLine, /--csrf_token dddd-4444$/);
+  assert.deepEqual(found.procs[2].Ports, [40519]);
+});
+
 test('Linux: a file is copied as a URI list, or in GNOME\'s own flavour, through wl-copy or xclip', () => {
   const { clipboardFileCommand } = require('../lib/clipboard-image');
   const kde = clipboardFileCommand('/home/a/my file.txt', { platform: 'linux', env: { XDG_CURRENT_DESKTOP: 'KDE' } });

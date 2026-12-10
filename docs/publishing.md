@@ -37,7 +37,7 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
 
 - Sets `publisher` and removes `"private": true` (vsce refuses to publish a private package).
 - Bundles `packages/voice-router/lib/` into the chat extension. `lib/voice-capture.js` prefers that copy.
-- Uses the root `README.md` as the chat extension's page, with relative image and file links rewritten to absolute GitHub URLs. The Marketplace rejects SVG images in a README, so the README uses `docs/images/hero.png` and `cost.png`, rendered by `scripts/render-store-assets.mjs` together with `extensions/chat/media/icon.png`.
+- Uses the root `README.md` as the chat extension's page, with relative image and file links rewritten to absolute GitHub URLs. The Marketplace rejects SVG images in a README, so the README uses PNG files in `docs/images/`. `hero.png` is rendered from `hero.svg` and the screenshots come from the Atlas (`npm run ui:atlas`, real renderer on fixture data). Images load from `raw.githubusercontent.com/.../main/`, so push them to `main` before publishing.
 - Copies `LICENSE` and honours each extension's `.vscodeignore`.
 
 ## Chats after the publisher change

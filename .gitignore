@@ -49,3 +49,6 @@ apps/site/public/datenschutz/
 **/target/
 /ai-chat-panel/bin/
 /extensions/chat/bin/
+.vscode-test/
+# Private strategy notes (business track); kept local on purpose.
+/docs/v1-strategy.md

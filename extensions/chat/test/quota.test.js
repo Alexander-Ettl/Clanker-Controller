@@ -16,7 +16,7 @@ const SOON = Math.floor(Date.now() / 1000) + 3600;
 test('missing quota readings report every provider as unknown', () => {
   process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-test-unknown-${process.pid}.json`); // nothing remembered either
   const { shapeQuotas } = require('../lib/quota-bridge.js');
-  assert.deepEqual(shapeQuotas({}), { claude: null, claudeWeekly: null, claudeOpus: null, opus: null, codex: null, gemini: null, copilot: null, antigravityClaudeGpt: null, antigravityArgon: null, antigravityAccount: { id: 'default', label: '' } });
+  assert.deepEqual(shapeQuotas({}), { claude: null, claudeWeekly: null, claudeOpus: null, opus: null, codex: null, gemini: null, copilot: null, antigravityClaudeGpt: null, antigravityArgon: null, antigravityAccount: { id: 'default', label: '', needsVerify: false } });
 });
 
 test('quota-sources reads Codex rate limits from session logs, with no other extension', async () => {

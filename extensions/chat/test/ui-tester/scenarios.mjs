@@ -1754,6 +1754,15 @@ export const scenarios = [
     const note = await page.locator('.setup-card.is-upstream .setup-note').textContent();
     if (!note.includes('at capacity') || note.includes('503')) throw new Error('Capacity failure must explain model capacity without inventing an HTTP status');
   } },
+  { id: 'agy-out-of-usage', focus: '.setup-card.is-upstream', setup: async page => {
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'upstream_error', agent: 'gemini', detail: 'RESOURCE_EXHAUSTED: Claude and GPT usage quota reached. Resets in 3h21m. (UNAVAILABLE (code 503))',
+    } })));
+    const card = page.locator('.setup-card.is-upstream');
+    assert.equal(await card.locator('.setup-head span').textContent(), 'Antigravity is out of usage');
+    const note = await card.locator('.setup-note').textContent();
+    if (!note.includes('Claude and GPT usage is used up') || !note.includes('resets in 3h 21m') || /unavailable/i.test(note)) throw new Error(`Out-of-usage card must say so, got: ${note}`);
+  } },
   { id: 'gemini-account-verify', focus: '.setup-card.is-upstream', setup: async page => {
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
       type: 'upstream_error', kind: 'verify', agent: 'gemini', account: 'ettl3', url: 'https://accounts.google.com/v3/signin/continue?plt=x',

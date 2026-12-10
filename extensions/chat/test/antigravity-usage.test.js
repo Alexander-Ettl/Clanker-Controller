@@ -85,7 +85,11 @@ test('language server discovery accepts the agy hub and the classic process', ()
   assert.equal(pickLanguageServer([{ ProcessId: 7, CommandLine: 'agy.exe chat' }]), null);
 });
 
-test('Antigravity Claude/GPT pool keeps its own 5h and weekly quota through the bridge', () => {
+test('Antigravity Claude/GPT pool keeps its own 5h and weekly quota through the bridge', (t) => {
+  // Not the shared /tmp cache: a real limit noted there by a running editor would override the readings below.
+  const previous = process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+  process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-test-pool-${process.pid}.json`);
+  t.after(() => { fs.rmSync(process.env.AI_CHAT_PANEL_QUOTA_CACHE, { force: true }); if (previous === undefined) delete process.env.AI_CHAT_PANEL_QUOTA_CACHE; else process.env.AI_CHAT_PANEL_QUOTA_CACHE = previous; });
   const resetTime = new Date(Date.now() + 3600000).toISOString();
   const group = (displayName, five, week) => ({ displayName, buckets: [
     { bucketId: '5h', remainingFraction: five, resetTime },

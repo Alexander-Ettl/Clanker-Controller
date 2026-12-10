@@ -28,6 +28,7 @@ use crate::state::{
     PreviewCard, RoutineState, ThemeMode,
 };
 
+#[derive(Clone, Copy)]
 struct Palette {
     bg: gpui::Rgba,
     sidebar: gpui::Rgba,
@@ -834,7 +835,7 @@ impl Render for ClankerWindow {
                             }))
                             .children({
                                 let items_len = items.len();
-                                items.into_iter().enumerate().map(move |(idx, item)| {
+                                items.into_iter().enumerate().map(|(idx, item)| {
                                 let is_user = matches!(item.role, MessageRole::User);
                                 let is_thought = matches!(item.role, MessageRole::Thought);
                                 let (label, badge_color) = match &item.role {
@@ -956,6 +957,7 @@ impl Render for ClankerWindow {
                                         render_preview_card(&palette, card, view_cx)
                                     }))
                             })
+                            .collect::<Vec<_>>()
                             })
                             // Any diff/preview cards without an item_index
                             .children(
@@ -2160,7 +2162,7 @@ fn render_preview_card(
 
 pub fn launch_gpui(state: DesktopAppState, runtime: Option<DesktopSessionRuntime>) {
     Application::new().run(move |cx: &mut App| {
-        let bounds = WindowBounds::windowed(gpui::Bounds::centered(
+        let bounds = WindowBounds::Windowed(gpui::Bounds::centered(
             None,
             gpui::size(px(1180.0), px(760.0)),
             cx,

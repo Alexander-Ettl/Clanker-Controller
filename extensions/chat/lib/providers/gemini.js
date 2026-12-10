@@ -23,9 +23,11 @@ function parseLatest(text) {
  * agy has no status command, but Antigravity's language server (running whenever the IDE is) lists the account's tier and the
  * tiers each model is allowed for. An account whose tier unlocks none of them cannot use the CLI. null when fine, undefined when it cannot be told.
  */
-async function entitlement({ languageServer }) {
-  const refused = (await languageServer?.('RetrieveUserQuotaSummary', { errors: true }))?.error;
-  if (/Verify your account|not eligible for Antigravity/i.test(refused || '')) {
+const NEEDS_VERIFY = /Verify your account|not eligible for Antigravity/i;
+
+async function entitlement({ languageServer, result }) {
+  const refused = `${result?.stderr || ''}\n${result?.stdout || ''}\n${(await languageServer?.('RetrieveUserQuotaSummary', { errors: true }))?.error || ''}`;
+  if (NEEDS_VERIFY.test(refused)) {
     const { accountLabel, verifyUrl } = require('../gemini-accounts.js');
     const name = accountLabel() || 'This account';
     return { kind: 'verify', reason: `${name} needs verifying at Google.`, url: verifyUrl(),
@@ -72,6 +74,8 @@ module.exports = {
     interpret(result) {
       if (result.ok && parseModels(result.stdout).length) return 'ready';
       const output = `${result.stderr || ''}\n${result.stdout || ''}`;
+      // Signed in, but Google refuses the account until it is verified: "ready" lets the entitlement check raise the verify card.
+      if (NEEDS_VERIFY.test(output)) return 'ready';
       if (/\b(?:please sign in to view available models|not (?:logged into|logged in to|signed in to) Antigravity|invalid_grant)\b/i.test(output)) return 'signin';
       return 'unknown';
     },

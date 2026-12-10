@@ -167,7 +167,8 @@ function shapeQuotas(raw) {
     copilot: withUsageLimit('copilot', copilot),
     antigravityClaudeGpt: withAntigravityLimit('antigravityClaudeGpt', antigravityClaudeGpt, windowOf(quotas.antigravityClaudeGpt?.secondary, '7d')),
     antigravityArgon: withAntigravityLimit('antigravityArgon', antigravityArgon, windowOf(quotas.antigravityArgon?.secondary, '7d')),
-    antigravityAccount: { id: account, label: accountLabel() },
+    // Google refuses the quota summary of an unverified account: only the Gemini limit can be read, so the rings say why the rest is blank.
+    antigravityAccount: { id: account, label: accountLabel(), needsVerify: require('./antigravity-quota.js').isBlocked(account) },
     ...(raw?.resetCredits ? { resetCredits: raw.resetCredits } : {}),
   };
 }

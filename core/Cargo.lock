@@ -135,7 +135,7 @@ checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
 name = "clanker-client"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "clanker-protocol",
  "clankerd",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-core"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "clanker-protocol",
  "clanker-stream",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-protocol"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "proptest",
  "serde",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "clanker-stream"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "clanker-protocol",
  "regex",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "clankerd"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "clanker-core",
  "clanker-protocol",

@@ -115,12 +115,12 @@ Capture all shots as **PNG** at 2× pixel density with synthetic/redacted demo d
 
 | # | Asset Path | Target Dimensions | What Must Be Shown | Current State |
 | --- | --- | --- | --- | --- |
-| 1 | `docs/images/hero.png` | `2560 × 800` (16:5 banner) | Final product name/mark + concise value prop on dark background | Existing (`2560 × 800`); re-render after `BRAND-01` |
-| 2 | `docs/images/hero-chat.png` | `2000 × 1500`–`1760` | Narrow portrait rail (~440 px) showing usage rings, Dynamic Island composer, multi-provider turn handoff, and clean reply typography | Existing (`2000 × 1760`); refresh to match current V1 rail & composer |
+| 1 | `docs/images/hero.png` | `2560 × 800` (16:5 banner) | Final product name/mark + concise value prop on dark background | Refreshed 2026-12-10 (`2560 × 800`, five provider chips); re-render after `BRAND-01` |
+| 2 | `docs/images/hero-chat.png` | `2000 × 1500`–`1760` | Narrow portrait rail (~440 px) showing usage rings, Dynamic Island composer, multi-provider turn handoff, and clean reply typography | Refreshed 2026-12-10 from the Atlas `active` screen (`1436 × 1430`): step checklists, four-prompt queue, usage rings and rail |
 | 3 | `docs/images/swarm-routines.png` *(new)* | `1800 × 1200` | Parallel worktree Routine lanes + compact inline book-spline swarm card (5+ / 20+ agents with progress bar) alongside the Agents icon rail | **To capture** |
 | 4 | `docs/images/stage-cad-github.png` *(new)* | `2400 × 1400` | Portrait chat rail on the right paired with `StageManager` in `ViewColumn.One` showing a live 3D CAD model (or split CAD + native GitHub Stage PR with "Quote in Clanker" pill) | **To capture** |
 | 5 | `docs/images/clanker-ui-blocks.png` *(new)* | `1600 × 1200` | Inline `clanker-ui` blocks rendered in chat (`chart`, `plot` with live sliders, `metric`, and offline SVG `map`) | **To capture** |
-| 6 | `docs/images/scheduler.png`, `settings-windows.png`, `settings-api-value.png` | `1200–1400 px` wide | Queue with reset + clock scheduling and **Pause before** barrier; Settings tabs/icon rail; API Value & Usage History breakdown | Existing (`1240×1560`, `928×1286`, `932×552`); refresh for current Settings UI |
+| 6 | `docs/images/queue.png`, `settings-windows.png` | `1200–1400 px` wide | Queue with reset + clock scheduling and **Pause before** barrier; Settings tabs/icon rail; API Value & Usage History breakdown | Refreshed 2026-12-10 from the Atlas: `queue.png` (`1320 × 670`) replaces `scheduler.png`; `settings-windows.png` is current. `settings-api-value.png` was dropped because the Atlas has no usage data to show. Also added: `start`, `acp-agents`, `agents`, `media`, `share`, `find`, `manage`, `settings-accounts`, `settings-safety`, `settings-remote`. |
 | 7 | `docs/images/cost.png` | `2560 × 1040` | Subscriptions vs API prices visual matching the real maintainer table in `README.md` | Existing (`2560 × 1040`); keep numbers in sync with `README.md` |
 
 ### Dry-Run `.vsix` Packaging & Verification Commands

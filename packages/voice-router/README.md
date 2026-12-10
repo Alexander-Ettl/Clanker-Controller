@@ -5,12 +5,12 @@ Clanker Controller's chat microphone uses only transcription and text cleanup
 from this package. Its model selection belongs to the current chat router;
 the legacy intent categories below do not apply to chat dictation.
 
-Voice-to-LLM quota-aware router. See [batch synthesis](../docs/batch-synthesis-workflow.md).
+Voice-to-LLM quota-aware router.
 
 Speak a prompt, and it transcribes (Groq Whisper), cleans it up and classifies
 its intent (Groq `openai/gpt-oss-120b`), then routes it to Claude, Codex, or
 Gemini based on the task type and your live token quotas — reading the same
-caches as [`ai-chat-panel/lib/quota-sources.js`](../ai-chat-panel/lib/quota-sources.js).
+caches as [`extensions/chat/lib/quota-sources.js`](../../extensions/chat/lib/quota-sources.js).
 
 Two ways to use it: a manual CLI, or a background hotkey daemon.
 
@@ -62,9 +62,7 @@ Classification (`lib/batch-synthesizer.mjs`) is a deterministic keyword/file
 classifier, not an LLM call — same UI/backend/planning buckets as the
 single-prompt pipeline, plus the same `< 20%` Claude-quota failover to Codex.
 Prints a breakdown and every synthesized package, then copies the first
-one to the clipboard. See [`docs/batch-synthesis-workflow.md`](../docs/batch-synthesis-workflow.md)
-for the full design (and its own corrected-status note on what's actually
-implemented vs. originally envisioned).
+one to the clipboard.
 
 The browser side of this (`overlay.js`'s "Finish Edit" button) calls the same
 `synthesizeBatch()` over HTTP via a `/batch-tasks/synthesize` route on the

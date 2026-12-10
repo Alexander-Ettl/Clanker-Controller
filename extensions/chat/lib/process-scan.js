@@ -5,6 +5,7 @@
 // Returns the same shape the Windows script prints: { procs: [{ ProcessId, CommandLine }], ports: [number] }.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const { execFile } = require('node:child_process');
 
 const SERVER_NAME = /^(language_server|agy$)/;
@@ -28,7 +29,23 @@ function defaultExec(file, args) {
   return new Promise((resolve) => execFile(file, args, { encoding: 'utf8', timeout: 4000 }, (error, out) => resolve(error ? '' : String(out || ''))));
 }
 
-/** Every process whose name looks like the server and whose command line carries a token, read from /proc. */
+/** A process's environment as a map; empty when it cannot be read (another user's process, or one that just ended). */
+function envOf(pid, readFile) {
+  const env = new Map();
+  try {
+    for (const entry of String(readFile(`/proc/${pid}/environ`, 'utf8')).split('\0')) {
+      const at = entry.indexOf('=');
+      if (at > 0) env.set(entry.slice(0, at), entry.slice(at + 1));
+    }
+  } catch { /* unreadable */ }
+  return env;
+}
+
+/**
+ * Every process whose name looks like the server and that carries a token, read from /proc. Antigravity 2.x keeps the token
+ * off the command line (`--read_host_bridge_token_from_stdin`) and hands it over as ANTIGRAVITY_SERVER_CSRF_TOKEN instead, so a
+ * token found there is returned as if it had been on the command line.
+ */
 function readProcs({ readdir = fs.readdirSync, readFile = fs.readFileSync } = {}) {
   const procs = [];
   let names = [];
@@ -38,19 +55,29 @@ function readProcs({ readdir = fs.readdirSync, readFile = fs.readFileSync } = {}
     try {
       const args = String(readFile(`/proc/${name}/cmdline`, 'utf8')).split('\0').filter(Boolean);
       const base = (args[0] || '').split('/').pop();
-      const commandLine = args.join(' ');
-      if (SERVER_NAME.test(base) && /csrf_token/.test(commandLine)) procs.push({ ProcessId: Number(name), CommandLine: commandLine });
+      if (!SERVER_NAME.test(base)) continue;
+      const env = envOf(name, readFile);
+      let commandLine = args.join(' ');
+      const envToken = env.get('ANTIGRAVITY_SERVER_CSRF_TOKEN');
+      if (!/csrf_token/.test(commandLine)) {
+        if (!envToken) continue;
+        commandLine += ` --csrf_token ${envToken}`;
+      }
+      procs.push({ ProcessId: Number(name), CommandLine: commandLine, Home: env.get('HOME') || null });
     } catch { /* the process ended, or belongs to someone else */ }
   }
   return procs;
 }
 
-async function discoverLinux({ exec = defaultExec, ...io } = {}) {
-  const procs = readProcs(io);
+// The hubs Clanker starts for another Google account (see gemini-accounts.js) carry a token too, and run under that account's
+// own HOME. Asking one of them would report that account's quota as the signed-in one's, so only processes under this HOME count.
+// Each process also names the ports it listens on, so a caller asks it on those and not on every other server's.
+async function discoverLinux({ exec = defaultExec, home = os.homedir(), ...io } = {}) {
+  const procs = readProcs(io).filter((proc) => !proc.Home || proc.Home === home);
   if (!procs.length) return { procs, ports: [] };
   const owned = parseSsListeners(await exec('ss', ['-ltnpH']));
-  const ports = procs.flatMap((proc) => owned.get(proc.ProcessId) || []);
-  return { procs, ports: [...new Set(ports)] };
+  for (const proc of procs) proc.Ports = owned.get(proc.ProcessId) || [];
+  return { procs, ports: [...new Set(procs.flatMap((proc) => proc.Ports))] };
 }
 
 module.exports = { discoverLinux, parseSsListeners, readProcs };

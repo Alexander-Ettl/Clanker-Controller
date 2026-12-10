@@ -1,0 +1,140 @@
+# Clanker Controller features (v0.5.7)
+
+The complete list of what Clanker Controller does today, checked against the code, the [field-guide wiki](wiki/README.md) and the interactive Atlas (`npm run ui:atlas`). Each row says **how to use it** and **where the details live**. What is still planned is in the [roadmap](roadmap.md).
+
+**Status labels:** **Shipped** works in the released extension. **Preview** works, but has known gaps or is not part of the supported product. **Opt-in** is off until you turn it on.
+
+Every screenshot in this repository is the real chat renderer fed with fixture data, so no real chats, paths or tokens appear in them.
+
+- [Providers and models](#providers-and-models)
+- [Chat and composer](#chat-and-composer)
+- [Usage, quota and scheduling](#usage-quota-and-scheduling)
+- [Agents, worktrees and Routines](#agents-worktrees-and-routines)
+- [Safety, review and undo](#safety-review-and-undo)
+- [Files, media, CAD and Stage](#files-media-cad-and-stage)
+- [Voice and typing](#voice-and-typing)
+- [Sharing, remote access and integrations](#sharing-remote-access-and-integrations)
+- [Under the hood](#under-the-hood)
+- [Platforms](#platforms)
+
+## Providers and models
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Five CLIs in one thread** | Shipped | Claude Code, Codex, Antigravity (Gemini), GitHub Copilot and Grok. One model per message. Clanker drives the official CLIs headlessly with your own sign-ins; it needs no API key for them and does not bill you. [Providers wiki](wiki/providers/turns-and-handoffs.md) |
+| **Custom ACP v1 agents** | Shipped | **Settings → Models → ACP v1 Agents** adds OpenCode, Goose, Kimi Code, Cline, Cursor Agent, Kiro, Qwen, Mistral Vibe and 20+ other agents from 32 official registry presets, with brand icons, a live handshake test, workspace-confined `fs/*` and `terminal/*`, and live `plan` checklists. [Guide](wiki/providers/turns-and-handoffs.md#custom-acp-v1-agents) |
+| **Handoffs with a briefing** | Shipped | Switching model mid-chat gives the next agent a condensed briefing. Everything it shortens points to a line in a full local Markdown transcript. [Notes](design-notes/chat-extension.md#cross-agent-briefings-never-lose-what-they-shorten) |
+| **Auto routing** | Shipped | Auto classifies the prompt and takes the cheapest of your favorite models whose benchmarks for that kind of work are close to the leader, skipping models whose quota is spent. LMArena and Epoch AI benchmarks refresh daily without a key. [Flowchart](model-selector-flow.html) · [Routing config](routing-config.md) |
+| **`/architect`** | Shipped | Plan with one model, build with another. |
+| **Cross-vendor agents** | Shipped | An agent in one CLI can start another vendor's model in the background through `clanker-load-agent`. [Agent bridge](agent-bridge.md) |
+| **Accounts** | Shipped | Several accounts for Antigravity, Codex and Copilot. Right-click an account and choose **Sign in without switching**. Signed-out CLIs hold your queue instead of failing it, with a card and a one-click sign-in. |
+| **Gemini API key pool** | Opt-in | Up to eight Google AI Studio keys with weekly or monthly spend caps, quota preflight and automatic failover next to your Antigravity subscription. |
+| **Out-of-usage reporting** | Shipped (0.5.7) | When a provider pool (for example Antigravity's Claude and GPT models) is spent, the error card says "out of usage" with the reset time, and Clanker schedules **Continue** for the reset instead of reporting a generic outage. |
+
+## Chat and composer
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Sidebar chat and rail** | Shipped | The chat lives in the Secondary Side Bar so your Explorer stays open. A narrow portrait rail holds projects, chats, usage rings, agents and settings. The Activity Bar icon opens a launcher with **Open chat in the sidebar** and **Open chat in an editor tab**. Detach a chat into its own panel or window any time. |
+| **Dynamic Island composer** | Shipped | One composer for text, attachments, model, permissions, queue, schedule and dictation. [Spec](dynamic-island-composer-spec.md) |
+| **Queue, schedule and reorder** | Shipped | Stack follow-ups behind a running turn, schedule a prompt for a clock time, drag to reorder, **Pause before** a row, or **Change model** on a waiting prompt. [Scheduling wiki](wiki/scheduling/queued-and-repeating-prompts.md) |
+| **Readable transcript** | Shipped | Five detail levels, step counters, hover preview of a closed step, a continuous Thinking pill with four wording modes, tapback reactions, and replies-only **Find** (`Ctrl+F`). [History wiki](wiki/chat/history-and-recovery.md) |
+| **Projects and history** | Shipped | Every chat binds to one explicit project root that follows queued and scheduled turns. Folders, pinned chats, cross-chat message search, chat forks and revert. [Projects](../extensions/chat/PROJECTS.md) |
+| **Context control** | Shipped | Context meter, automatic compaction threshold (`aiChatPanel.autoCompactThresholdPercent`) and `/compact`. |
+| **Open-file suggestion** | Shipped | A dashed chip suggests attaching the file open in the editor. |
+| **Editor actions** | Shipped | **Add to Clanker Controller**, **Fix with Clanker Controller** (diagnostics), **Send to Clanker Controller** (terminal), **Review Diff**, and comments on selected diff lines. |
+| **Intelligent UI blocks** | Shipped | Models can answer with local, sandboxed `clanker-ui` blocks: `chart`, `plot`, `calc`, `metric`, `compare` and an offline `map`, all under a strict CSP. [Guide](intelligent-ui.md) |
+| **Skills and knowledge** | Shipped | Pin skills next to the composer. **Settings → Knowledge** clones GitHub or GitHub Enterprise repos offline and gates their `skills/` folders behind a per-repo review. |
+| **Appearance** | Shipped | Liquid Glass chat in dark and light, reduced-effects mode, the Clanker Paper and Ink editor themes (separate extension), and a customizable sidebar. |
+
+![The active chat: step checklists, a four-prompt queue and usage rings](images/hero-chat.png)
+
+## Usage, quota and scheduling
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Usage rings** | Shipped | The percentage left and the reset time of each provider window, live in the rail. The optional **Usage** extension adds status-bar gauges. |
+| **Continue after a reset** | Shipped | A prompt that hits a limit queues **Continue** for the exact reset, in the same chat, model and project. |
+| **Closed-editor runner** | Opt-in | **Run Scheduled Prompts While the Editor Is Closed** installs a removable timer (`systemd --user` on Linux, Task Scheduler on Windows). |
+| **Start usage windows early** | Opt-in | Every 5 hours a one-token ping starts each subscription window so one is already running when you sit down. |
+| **API value meter** | Shipped | Every turn priced at pay-per-token rates as a comparison, not a bill. **Settings → Usage History** shows tokens and value by provider, model and project across 30+ projects. |
+| **Repeating prompts** | Shipped | `/loop 5m <prompt>` repeats a prompt, bounded by run count and time. |
+
+![Queued prompts waiting in the composer](images/queue.png)
+
+## Agents, worktrees and Routines
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Parallel worktrees** | Shipped | `/worktree new` gives a chat its own git worktree and branch. Queued and scheduled turns follow it. |
+| **Agents panel** | Shipped | The top-right **Agents** button lists running subagents, Councils and Routines; narrow panels collapse into an icon rail with live status dots. |
+| **Markdown Routines** | Shipped | Plain `.md` / `.routine.md` workflows with `turn`, `split`, `merge` and `gate` steps across isolated worktrees, retry caps and quota-budget gates. Legacy Loops run through the same runner. [Loops](loops.md) |
+| **Councils and swarms** | Shipped | Ask several vendors the same question; 20+ worker fan-outs collapse into a compact progress grid. |
+| **Loops (investigations)** | Shipped | Long scan, fix and verify cycles in a private worktree with token budgets and resumption. |
+| **Post-Turn Checks** | Shipped | Per-project **Command** or **Skill** check after substantive turns, with bounce-back, `/verify` and a composer pill. |
+
+![The Agents panel](images/agents.png)
+
+## Safety, review and undo
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Permission modes** | Shipped | Ask, Auto or Full Access per chat, with each provider's real support shown. |
+| **Undo turn** | Shipped | Each turn snapshots the working tree; **Undo** restores only what that turn changed. [Wiki](wiki/safety/permissions-and-turn-undo.md) |
+| **What a turn changed** | Shipped | "N files changed +A −D" opens an editor diff against the pre-turn copy. |
+| **Local Git review** | Shipped | `/review` and per-hunk diff review. |
+| **Share redaction** | Shipped | Secrets and personal-data patterns are highlighted and scrubbed before any export. |
+| **Secure Text Transfer** | Shipped | **+ → Secure Text Transfer…** encrypts text to a recipient's `age` key and writes only ciphertext, outside chat history. |
+| **Chat recovery** | Shipped | Automatic backups, restore and **Settings → Developer → Reset & repair**. [Recovery](chat-recovery.md) |
+| **Workspace Trust** | Shipped (0.5.7) | The extension starts in an untrusted folder, so the chat opens on a fresh install. |
+
+![Safety and privacy settings](images/settings-safety.png)
+
+## Files, media, CAD and Stage
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Inline viewers** | Shipped | Images, PDF, Word/Excel/PowerPoint, audio, video (WebM/MKV through a cached MP4), tables and Markdown (with a **Source** toggle) open from a reply. |
+| **Review and markup** | Shipped | Highlight, strike through and comment on PDFs, Word and text files; pin a comment to an image or 3D model; sketch with solid, dashed or dotted strokes, arrows and shapes. |
+| **CAD Stage** | Shipped | STEP, STL, 3MF, OBJ, IGES, GLB and PLY open in a 3D viewer that hot-swaps live revisions and keeps your camera. A 50-program library sets the correct up-axis, and the creator is detected from file headers. |
+| **StageManager** | Shipped | Up to four center-stage slots for CAD, multi-port web previews and **GitHub Stage** (PRs, issues, checks and releases, with select-to-quote). [Stage](stage-and-multiplexing.md) |
+| **2D and PCB previews** | Shipped | Agents render and validate 3D and 2D files (STL, STEP, DXF, DWG, Gerber, Excellon, SVG) with the bundled `clanker-preview` tool and show the picture in the chat. |
+| **Feedback** | Shipped | **Send feedback** captures the live view, lets you mark it up and files a GitHub issue under your own account. |
+
+![Media, documents and tables in a reply](images/media.png)
+
+## Voice and typing
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Dictation** | Shipped | Local `whisper.cpp` or Groq Whisper, with a personal dictionary, a live mic test, and recordings kept for 7 days so a failed transcription can be recovered. [Voice wiki](wiki/voice/dictation-and-recovery.md) |
+| **Global hotkey** | Shipped (Windows) | System-wide on Windows. On Linux bind a desktop shortcut to `~/.clanker/clanker-dictate`. |
+| **Typing assistance** | Shipped | Local English and German spelling, optional loopback LanguageTool grammar, and ghost-text suggestions with one master toggle. |
+
+## Sharing, remote access and integrations
+
+| Feature | Status | How it works |
+|---|---|---|
+| **Chat sharing** | Shipped | **Manage Chats → Share chat…** saves a `.clanker-share` file or Markdown, or makes an end-to-end encrypted link whose key stays in the URL fragment. Recipients open it read-only or fork it. |
+| **Local Remote Gateway** | Opt-in | Loopback, LAN or Tailscale web UI with QR pairing, expiring tokens and rate limiting. |
+| **Telegram and tunnel** | Opt-in | Check long runs and approve tasks from your phone; optional Cloudflare tunnel. [Setup](telegram-setup.md) |
+| **Atlas** | Shipped | `npm run ui:atlas` serves an interactive walkthrough of every screen, the style guide, and a provider comparison. [Atlas wiki](wiki/atlas/screens-and-walkthroughs.md) |
+| **Visor bridge** | Shipped | The command surface used by sibling tools. [Interface](ai-bridge-interface.md) |
+
+![Share a chat with highlighted redactions](images/share.png)
+
+## Under the hood
+
+- **Rust core.** `clanker-core` and the `clankerd` daemon are the default engine: stream parsing, the `ChatRun` state machine, routine reduction and multi-client replay, with zero C dependencies. [Core README](../core/README.md)
+- **Bundled extension.** An `esbuild` bundle keeps the VSIX small and startup fast.
+- **Tests.** About 1,900 unit tests, JS-to-Rust differential tests, Playwright UI suites, real-process provider fixtures, and a real-editor smoke test that installs the VSIX into VS Code on Windows and Linux.
+
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Windows 10/11 | A Windows CI job runs the unit tests. For 0.5.7 the packaged VSIX was also installed into real VS Code on Windows Server 2025, Windows 11 ARM, a profile path with spaces and non-ASCII characters, and a Windows 11 virtual machine. |
+| Linux | Verified on Ubuntu 24.04 (GNOME) and Kubuntu (KDE Plasma, Wayland): notifications, chimes, keep-awake, clipboard, dictation, process cleanup and Antigravity quota discovery. |
+| macOS | Untested. |
+| Editors | VS Code (smoke-tested from 1.100 to the current stable) and Antigravity IDE. Other VS Code forks (Cursor, VSCodium) are not tested. |
+| Standalone desktop app | **Preview** only: a GPUI technical demo of the shared core, not a release target. See [the roadmap](roadmap.md). |

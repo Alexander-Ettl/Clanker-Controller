@@ -355,9 +355,57 @@ jobs:
       - name: Extract VSIX and verify bin/manifest.json + clanker-core/clankerd --version
         run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
 
+  # Installs the staged VSIX into a clean real VS Code on each OS and requires the sidebar chat to finish loading.
+  # Catches "installs fine, sidebar spins forever", which unit tests and the binary-only vsix-smoke cannot see.
+  editor-smoke:
+    name: editor-smoke (${{ matrix.os }}, vscode ${{ matrix.vscode }})
+    needs: [changes, package-vsix]
+    if: needs.changes.outputs.vsix == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, vscode: stable }
+          - { os: ubuntu-latest, vscode: stable }
+          - { os: windows-latest, vscode: 1.100.0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Download staged ai-chat-panel VSIX
+        uses: actions/download-artifact@v8
+        with:
+          name: ci-ai-chat-panel-vsix
+          path: ${{ runner.temp }}/vsix
+      - name: Install into a clean VS Code and open the chat
+        shell: bash
+        env:
+          VSCODE_VERSION: ${{ matrix.vscode }}
+        run: |
+          VSIX=$(ls "${{ runner.temp }}"/vsix/ai-chat-panel-*.vsix | head -n 1)
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a node extensions/chat/test/vscode-smoke.mjs --vsix "$VSIX" --out out/vscode-smoke
+          else
+            node extensions/chat/test/vscode-smoke.mjs --vsix "$VSIX" --out out/vscode-smoke
+          fi
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: editor-smoke-${{ matrix.os }}-${{ matrix.vscode }}
+          path: out/vscode-smoke
+          retention-days: 7
+
   ci-gate:
     name: CI Gate
-    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke]
+    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke, editor-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:

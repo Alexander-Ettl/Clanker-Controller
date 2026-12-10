@@ -428,6 +428,23 @@ const { connectCompare } = require('./lib/atlas-compare');
 const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
 const { CostMeter, chatTotal, chatCost, turnCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
+/** "RESOURCE_EXHAUSTED: <pool> quota reached. Resets in 3h21m." when this Antigravity model's pool is empty by the usage gauge; else null. */
+function spentPoolNotice(agent, modelId) {
+  if (agent !== 'gemini') return null;
+  let option;
+  let quota;
+  try {
+    option = modelOption(modelId);
+    quota = quotaFor(cachedQuotas(), option?.id || modelId, agent);
+  } catch { return null; } // only improves a message: a missing gauge must never break event handling
+  const now = Date.now();
+  const spent = [quota, quota?.secondary].filter((w) => typeof w?.remaining === 'number' && w.remaining <= 0 && typeof w.resetsAt === 'number' && w.resetsAt * 1000 > now);
+  if (!spent.length) return null;
+  const mins = Math.max(1, Math.round((Math.max(...spent.map((w) => w.resetsAt * 1000)) - now) / 60000));
+  const reset = `${mins >= 1440 ? `${Math.floor(mins / 1440)}d` : ''}${mins >= 60 ? `${Math.floor((mins % 1440) / 60)}h` : ''}${mins % 60}m`;
+  const pool = quotaPoolKey(option || { agent, model: modelId }) === 'antigravityClaudeGpt' ? 'Claude and GPT' : (option?.label || 'Antigravity');
+  return `RESOURCE_EXHAUSTED: ${pool} usage quota reached. Resets in ${reset}.`;
+}
 const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface, checkOnline } = require('./lib/provider-access.js');
 const { recordProviderNotice, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./lib/turn-record.js');
 const queueCompress = require('./lib/queue-compress.js');
@@ -3118,6 +3135,11 @@ class ChatRun {
     }
     if (event.type === 'notice' && event.agent === this.turnAgent && /upstream is unavailable\. Retrying/i.test(event.text || '')) this.upstreamRetried = true;
     if (event.type === 'upstream_error' && event.agent === this.turnAgent) {
+      // agy reports a spent Claude/GPT pool as a bare 503/"no response". When the usage gauge already says the pool is empty, say so.
+      if (!event.kind && !LIMIT_RE.test(event.detail || '')) {
+        const spent = spentPoolNotice(event.agent, this.activeAssistantMessage?.modelId || this.chat.modelId);
+        if (spent) event.detail = `${spent} (${String(event.detail || '').trim().slice(0, 160)})`;
+      }
       if (LIMIT_RE.test(event.detail || '')) this.limitNotice = event.detail;
       else {
         this.upstreamFailure = { agent: event.agent, kind: event.kind || 'upstream', retries: Number(event.retries) || 0, detail: String(event.detail || '').trim() };
@@ -10533,14 +10555,30 @@ class LauncherViewProvider {
    * chat's own webview, see railMarkup). Showing this view opens chat in the secondary sidebar.
    */
   resolveWebviewView(webviewView) {
-    webviewView.webview.options = { enableScripts: false };
-    webviewView.webview.html = '<!DOCTYPE html><html><body style="background:var(--vscode-sideBar-background)"></body></html>';
+    webviewView.webview.options = { enableScripts: false, enableCommandUris: ['aiChatPanel.chatView.focus', 'aiChatPanel.newChatWindow'] };
+    // Never a blank pane: editors that cannot show the secondary sidebar left this view looking like it loads forever.
+    webviewView.webview.html = '<!DOCTYPE html><html><body style="background:var(--vscode-sideBar-background);color:var(--vscode-foreground);font:13px var(--vscode-font-family);padding:12px;line-height:1.5">'
+      + '<p>Clanker Controller chat opens in the secondary sidebar on the right.</p>'
+      + '<p><a href="command:aiChatPanel.chatView.focus">Open chat in the sidebar</a></p>'
+      + '<p><a href="command:aiChatPanel.newChatWindow">Open chat in an editor tab</a></p></body></html>';
+    let fallbackTimer = null;
     const openChat = () => {
       if (!webviewView.visible) return;
       void vscode.commands.executeCommand('aiChatPanel.chatView.focus');
+      // If the editor never shows the secondary-sidebar chat (older or forked editors), open it as an editor tab instead.
+      clearTimeout(fallbackTimer);
+      fallbackTimer = setTimeout(() => {
+        const manager = this.deps.chatWindowManager;
+        if (webviewView.visible && !manager.sidebar && !manager.hosts.size) {
+          log.debug('launcher', 'The sidebar chat did not open; opening the chat in an editor tab.');
+          manager.open(undefined, { detached: true });
+        }
+      }, 4000);
+      fallbackTimer.unref?.();
     };
     openChat();
     webviewView.onDidChangeVisibility(openChat);
+    webviewView.onDidDispose(() => clearTimeout(fallbackTimer));
   }
 
   /** Every chat window's rail and Settings popup learn about a change to the project registry. */

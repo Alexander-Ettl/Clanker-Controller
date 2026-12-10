@@ -1,6 +1,8 @@
 # Clanker Desktop (`apps/desktop/`)
 
-Standalone native Rust desktop shell for **Clanker Controller v1.0**, built on **GPUI** and talking to the shared static **`clankerd`** daemon over UDS (Linux/macOS) or Windows Named Pipes via `core/clanker-client`.
+**Status: technical demo.** Per the [V1 strategy](../../docs/v1-strategy.md) the VS Code extension is the product; this app proves the shared core works outside VS Code and is not a release target (see [the roadmap](../../docs/roadmap.md), `HOST-01`).
+
+Standalone native Rust desktop shell for **Clanker Controller**, built on **GPUI** and talking to the shared static **`clankerd`** daemon over UDS (Linux/macOS) or Windows Named Pipes via `core/clanker-client`.
 
 See [docs/architecture-v1-gpui.md](../../docs/architecture-v1-gpui.md) for the full architecture and Hybrid 3D (`PreviewSurface`) decision.
 

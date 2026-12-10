@@ -1,6 +1,6 @@
 # Documentation Index
 
-Start at the [root README](../README.md). For remaining work, use [TODO.md](../TODO.md), the single backlog. For workflow-by-workflow product behavior, use the [Clanker Controller 0.5.2 field-guide wiki](wiki/README.md) (also rendered in Clanker Atlas).
+Start at the [root README](../README.md). For remaining work, use [TODO.md](../TODO.md), the single backlog. For what the product does, read the [feature list](features.md); for what is planned, the [roadmap](roadmap.md). For workflow-by-workflow behavior, use the [field-guide wiki](wiki/README.md) (also rendered in Clanker Atlas).
 
 ## Working on the project
 
@@ -11,7 +11,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [Legal launch review](legal-launch-review.md) | Provider terms, data flows and German/EU release decisions |
 | [V1 launch readiness](v1-launch-readiness.md) | Go/No-Go checklist for `BRAND-01`, `LEGAL-01`, and `STORE-01` |
 | [Publishing](publishing.md) | Marketplace and Open VSX packages, publisher setup and release steps |
-| [Chat extension](../extensions/chat/README.md) | Architecture, installation, voice input and local checks |
+| [Chat extension](../extensions/chat/README.md) | Layout, install, checks and packaging; [design notes](design-notes/chat-extension.md) for architecture decisions, voice input and typing assistance |
 | [Projects and storage](../extensions/chat/PROJECTS.md) | Project selection, chat ownership and repository boundaries |
 | [Chat storage and recovery](chat-recovery.md) | Backup location, automatic restore, and protection against Full Access tools |
 | [Rust core](../core/README.md) | `clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd` daemon |
@@ -25,7 +25,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 
 | Area | Documents |
 |---|---|
-| Product capabilities | [Capabilities inventory](capabilities.md) |
+| Product capabilities | [Feature list](features.md), [Roadmap](roadmap.md), [Capabilities inventory (code map)](capabilities.md) |
 | UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [Stage canvas, multiplexing & portrait continuity](stage-and-multiplexing.md), [Intelligent UI blocks (`GENUI-01`)](intelligent-ui.md) |
 | Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
 | Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |

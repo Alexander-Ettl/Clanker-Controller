@@ -56,23 +56,28 @@ function postConnectRpc(port, path, csrfToken, postData = '{}', timeoutMs = 1200
 }
 
 /**
- * The process that serves the quota RPC, from the candidates PowerShell listed: the classic `language_server*` (token as
- * `--csrf_token <value>`) or the newer `agy.exe --hub --hub-port=<port> --csrf_token=<value>`. Other agy.exe processes
- * (CLI sessions) carry no token and are skipped.
+ * The processes that may serve the quota RPC, best first, from the candidates PowerShell or /proc listed: the classic
+ * `language_server*` (token as `--csrf_token <value>`) or the newer `agy.exe --hub --hub-port=<port> --csrf_token=<value>`.
+ * Other agy.exe processes (CLI sessions) carry no token and are skipped.
  */
-function pickLanguageServer(procs) {
+function rankLanguageServers(procs) {
   const withToken = (procs || []).filter((p) => p?.CommandLine && /--csrf_token[=\s]+[a-f0-9-]+/i.test(p.CommandLine));
-  const target = withToken.find((p) => p.CommandLine.includes('--enable_lsp')) || withToken.find((p) => p.CommandLine.includes('--hub')) || withToken[0];
-  if (!target) return null;
-  const hubPort = Number(target.CommandLine.match(/--hub-port[=\s]+(\d+)/i)?.[1]);
-  return {
-    pid: String(target.ProcessId),
-    csrfToken: target.CommandLine.match(/--csrf_token[=\s]+([a-f0-9-]+)/i)[1],
-    hubPort: Number.isFinite(hubPort) ? hubPort : null,
-  };
+  const rank = (p) => (p.CommandLine.includes('--enable_lsp') ? 0 : p.CommandLine.includes('--hub') ? 1 : 2);
+  return withToken.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([target]) => {
+    const hubPort = Number(target.CommandLine.match(/--hub-port[=\s]+(\d+)/i)?.[1]);
+    return {
+      pid: String(target.ProcessId),
+      csrfToken: target.CommandLine.match(/--csrf_token[=\s]+([a-f0-9-]+)/i)[1],
+      hubPort: Number.isFinite(hubPort) ? hubPort : null,
+      ...(Array.isArray(target.Ports) ? { ports: target.Ports } : {}),
+    };
+  });
 }
 
-async function discoverLanguageServer() {
+const pickLanguageServer = (procs) => rankLanguageServers(procs)[0] || null;
+
+/** Every candidate server with the ports to ask it on: its own when /proc named them, else every listener found. */
+async function discoverLanguageServers() {
   if (process.platform !== 'win32' && process.platform !== 'linux') return null;
   try {
     const psScript = [
@@ -100,12 +105,13 @@ async function discoverLanguageServer() {
     let parsed;
     try { parsed = JSON.parse(stdout); } catch { return null; }
     const rawProcs = parsed.procs ? (Array.isArray(parsed.procs) ? parsed.procs : [parsed.procs]) : [];
-    const server = pickLanguageServer(rawProcs);
-    if (!server) return null;
     const rawPorts = parsed.ports ? (Array.isArray(parsed.ports) ? parsed.ports : [parsed.ports]) : [];
-    // The hub port first: it is the one that answers; the other listeners can be HTTPS-only.
-    const candidatePorts = [...new Set([server.hubPort, ...rawPorts].map(Number).filter((port) => Number.isFinite(port) && port > 0))];
-    return { pid: server.pid, csrfToken: server.csrfToken, candidatePorts };
+    return rankLanguageServers(rawProcs).map((server) => ({
+      pid: server.pid,
+      csrfToken: server.csrfToken,
+      // The hub port first: it is the one that answers; the other listeners can be HTTPS-only.
+      candidatePorts: [...new Set([server.hubPort, ...(server.ports || rawPorts)].map(Number).filter((port) => Number.isFinite(port) && port > 0))],
+    }));
   } catch {
     return null;
   }
@@ -168,13 +174,16 @@ async function readQuota({ port, csrfToken }, timeoutMs = 1500, account = accoun
   throw new Error(summaryError || 'No quota');
 }
 
-async function probeAndConnect({ candidatePorts, csrfToken, pid }) {
-  for (const port of candidatePorts) {
-    try {
-      const data = await postConnectRpc(port, QUOTA_RPC, csrfToken, '{}', 800);
-      if (data && (data.response?.groups || data.groups)) return { port, csrfToken, pid, initialData: data };
-    } catch {
-      // Try the next port.
+/** The first discovered server that answers the quota call on one of its ports; null when none does. */
+async function probeAndConnect(servers) {
+  for (const { candidatePorts, csrfToken, pid } of servers || []) {
+    for (const port of candidatePorts) {
+      try {
+        const data = await postConnectRpc(port, QUOTA_RPC, csrfToken, '{}', 800);
+        if (data && (data.response?.groups || data.groups)) return { port, csrfToken, pid, initialData: data };
+      } catch {
+        // Try the next port.
+      }
     }
   }
   return null;
@@ -262,8 +271,7 @@ async function connect(account, gen) {
   let connection = null;
   // The IDE's language server belongs to the default sign-in only.
   if (account === DEFAULT_ACCOUNT) {
-    const discovery = await discoverLanguageServer();
-    connection = discovery?.candidatePorts?.length ? await probeAndConnect(discovery) : null;
+    connection = await probeAndConnect(await discoverLanguageServers());
   }
   if (!connection) {
     const hub = await startOwnHub({ account });
@@ -317,8 +325,7 @@ async function callLanguageServer(rpc, { errors = false } = {}) {
  */
 async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn = spawn, attempts = 24, waitMs = 750 } = {}) {
   if (account === DEFAULT_ACCOUNT) {
-    const discovery = await discoverLanguageServer().catch(() => null);
-    const found = discovery?.candidatePorts?.length ? await probeAndConnect(discovery) : null;
+    const found = await probeAndConnect(await discoverLanguageServers().catch(() => null));
     if (found?.initialData) return found.initialData;
   }
   if (process.platform !== 'linux') throw new Error('Reading another account without switching needs Linux for now.');
@@ -342,4 +349,4 @@ async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn
   }
 }
 
-module.exports = { readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };
+module.exports = { readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, rankLanguageServers, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };

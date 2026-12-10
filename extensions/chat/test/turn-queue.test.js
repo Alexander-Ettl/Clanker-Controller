@@ -36,7 +36,7 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
   if (request === './lib/stream-engine.js') return { StreamEngine: Engine };
   if (request === './lib/agent-titles.js') return { ...load.call(this, request, parent, isMain), readAgentTitle: async (agent, id) => agentTitles[`${agent}:${id}`] || '' };
-  if (request === './lib/quota-bridge.js') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {}, recordUsageLimit() {}, recordAntigravityLimit: (...args) => antigravityLimitHook?.(...args) }; // age 0: the watchdog never probes the real claude CLI
+  if (request === './lib/quota-bridge.js') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, cachedQuotas: () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {}, recordUsageLimit() {}, recordAntigravityLimit: (...args) => antigravityLimitHook?.(...args) }; // age 0: the watchdog never probes the real claude CLI
   return load.call(this, request, parent, isMain);
 };
 const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider } = require('../extension');
@@ -2967,6 +2967,25 @@ test('Antigravity result errors preserve streamed text and pause queued follow-u
   assert.equal(run.queuePaused, true);
   assert.deepEqual(run.queue.map(item => item.id), ['next']);
   assert.equal(host.messages.find(message => message.type === 'upstream_error')?.detail, 'read: network is unreachable');
+});
+
+test('a spent Antigravity Claude/GPT pool turns a bare upstream failure into an out-of-usage notice with its reset', async t => {
+  const { models, seedModels } = require('./model-fixture');
+  const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog');
+  const { parseAgyModels } = require('../lib/cli-tools');
+  const extra = [...models, ...parseAgyModels('claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)')];
+  setModelCatalog(extra); setFavoriteModels(extra);
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  t.after(() => { quotaHook = undefined; seedModels(); });
+  quotaHook = () => ({ gemini: { remaining: 100 }, antigravityClaudeGpt: { remaining: 0, resetsAt: Date.now() / 1000 + 3 * 3600 + 21 * 60 } });
+  await run.startTurn({ text: 'Do the task', modelId: 'gemini:claude-sonnet-5-5-high' });
+  run.streamEngine.emit('event', { type: 'upstream_error', agent: 'gemini', retries: 5, detail: 'UNAVAILABLE (code 503): upstream service unavailable' });
+  const posted = host.messages.findLast(m => m.type === 'upstream_error');
+  assert.match(posted.detail, /^RESOURCE_EXHAUSTED: Claude and GPT usage quota reached\. Resets in 3h2[01]m\./);
+  assert.match(posted.detail, /UNAVAILABLE \(code 503\)/, 'the original error stays in the details');
+  quotaHook = () => ({ gemini: { remaining: 100 }, antigravityClaudeGpt: { remaining: 60 } });
+  run.streamEngine.emit('event', { type: 'upstream_error', agent: 'gemini', retries: 5, detail: 'UNAVAILABLE (code 503)' });
+  assert.equal(host.messages.findLast(m => m.type === 'upstream_error').detail, 'UNAVAILABLE (code 503)', 'a pool with usage left keeps the plain outage');
 });
 
 test('Wi-Fi or upstream failure pauses the queue unchanged instead of sending another provider prompt', async t => {

@@ -487,6 +487,8 @@
       row.querySelector('.ring-row-pct').textContent = pct === null ? '—' : `${pct}%`;
       row.querySelector('.ring-row-eta').textContent = resetShort(win?.resetsAt);
     });
+    // An account Google has not verified: its Claude/GPT limits cannot be read, and the blank rows should say why.
+    if (gemini && extras?.needsVerify) for (const row of [rows[2], rows[3]]) if (!row.hidden) row.querySelector('.ring-row-eta').textContent = 'verify';
     card.querySelector('.model-card-5h').textContent = five === null ? '—' : `${five}%`;
     card.querySelector('.model-card-7d').textContent = week === null ? (card.dataset.agent === 'copilot' ? '' : '—') : `${week}%`;
     card.querySelector('.model-card-reset').textContent = resetShort(wait?.resetsAt);
@@ -517,6 +519,7 @@
       const describe = ([pct, win], label) => `${label}: ${pct === null ? 'no live quota' : `${pct}% left`}${win?.resetsAt ? `, ${resetsIn(win.resetsAt)}` : ''}`;
       card.title += `\nGemini models: ${describe(windows[0], '5h')}; ${describe(windows[1], '7d')}`;
       card.title += `\nClaude and GPT models: ${describe(windows[2], '5h')}; ${describe(windows[3], '7d')}`;
+      if (extras?.needsVerify) card.title += '\nGoogle asks you to verify this account, so only the Gemini limit can be read. Verify it to see the 5h and Claude/GPT limits.';
       if (extras?.argon) card.title += `\nGemini 4 Argon: ${describe(windows[4], '7d')}`;
     }
     // A provider that cannot be used (not signed in, broken install, plan ended): a full red ring, "Not available", and on hover
@@ -557,7 +560,7 @@
   // An unavailable CLI's models leave the catalog, but its ring stays (red) so hovering can say why and offer a retry.
   const usableAgents = () => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
     .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable) && (!connections || connections[agent]?.enabled));
-  const poolsOf = (quotas) => ({ claudeGpt: quotas?.antigravityClaudeGpt, argon: quotas?.antigravityArgon });
+  const poolsOf = (quotas) => ({ claudeGpt: quotas?.antigravityClaudeGpt, argon: quotas?.antigravityArgon, needsVerify: Boolean(quotas?.antigravityAccount?.needsVerify) });
   let countdownActive = false;
   function renderModelCards(quotas) {
     countdownActive = resetWithinMinute(quotas);

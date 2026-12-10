@@ -4,7 +4,7 @@ members = ["."]
 
 [package]
 name = "clanker-desktop"
-version = "0.5.6"
+version = "0.5.7"
 edition = "2021"
 license = "MPL-2.0"
 rust-version = "1.82"
@@ -28,3 +28,8 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# zed-async-tar 0.5.0-zed (pulled by gpui 0.2.2) pins xattr 0.2.3, which fails on Linux with
+# libc >= 0.2.186 because libc::ENOATTR was removed; forward xattr 0.2 to xattr 1.7.
+[patch.crates-io]
+xattr = { path = "patches/xattr" }
