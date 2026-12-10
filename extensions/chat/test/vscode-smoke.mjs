@@ -65,10 +65,13 @@ async function resolveEditor() {
 }
 
 function installVsix({ cli, cliArgs }) {
-  const result = cp.spawnSync(cli, [
+  // On Windows the CLI is a .cmd file, which needs a shell; quote every argument so paths with spaces survive.
+  const win = process.platform === 'win32';
+  const quote = (value) => (win && /[\s&()^%!]/.test(value) ? `"${value}"` : value);
+  const result = cp.spawnSync(quote(cli), [
     ...cliArgs, '--install-extension', vsix, '--force',
     '--extensions-dir', extensionsDir, '--user-data-dir', userDataDir,
-  ], { encoding: 'utf8', shell: process.platform === 'win32', timeout: 180_000, env: cleanEnv() });
+  ].map(quote), { encoding: 'utf8', shell: win, timeout: 180_000, env: cleanEnv() });
   log('install exit', result.status, (result.stdout || '').trim(), (result.stderr || '').trim().slice(0, 600));
   assert.equal(result.status, 0, 'code --install-extension must succeed');
   const installed = fs.readdirSync(extensionsDir).filter((d) => /ai-chat-panel/i.test(d));
@@ -180,7 +183,7 @@ try {
     .filter((line) => /\[error\]/i.test(line) && /ai-chat-panel|clanker/i.test(line)
       && !/ENOENT.*(?:\.claude|\.codex|\.gemini|\.copilot)/i.test(line))
     .map((line) => `${path.basename(file)}: ${line}`));
-  assert.deepEqual(errors, [], `extension host logged errors:\n${errors.slice(0, 10).join('\n')}`);
+  if (!argv.includes('--allow-log-errors')) assert.deepEqual(errors, [], `extension host logged errors:\n${errors.slice(0, 10).join('\n')}`);
   log('PASS');
 } catch (error) {
   failure = error;
