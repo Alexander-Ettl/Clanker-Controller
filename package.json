@@ -32,6 +32,7 @@
     "sync:dashboard": "node scripts/build-dev-dashboard.mjs"
   },
   "devDependencies": {
+    "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.28.2",
     "markdown-it": "^14.3.3",
     "pdfjs-dist": "6.4.299",
