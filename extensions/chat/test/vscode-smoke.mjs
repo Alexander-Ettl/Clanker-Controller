@@ -148,6 +148,14 @@ try {
   await page.waitForSelector('.monaco-workbench', { timeout: timeoutMs });
   log('workbench up');
 
+  // Older VS Code (1.100) asks "Do you trust the authors?" in a modal that blocks every click. A real user answers it, and
+  // "No" is the harder case for us: the folder stays in Restricted Mode and the extension must still start.
+  const distrust = page.getByRole('button', { name: /don.t trust/i }).first();
+  if (await distrust.waitFor({ state: 'visible', timeout: 8000 }).then(() => true, () => false)) {
+    await distrust.click();
+    log('declined the workspace trust prompt (Restricted Mode)');
+  }
+
   // The activity bar icon is only a doorway; it focuses aiChatPanel.chatView in the secondary sidebar.
   const icon = page.locator('.activitybar a.action-label[aria-label*="Clanker"], .activitybar .action-item[aria-label*="Clanker"] a').first();
   await icon.waitFor({ state: 'visible', timeout: timeoutMs });

@@ -86,7 +86,7 @@ jobs:
           JS=$(match '^(extensions/|packages/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
           RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.js$|extensions/chat/test/routine-differential\.test\.js$|\.github/workflows/ci\.yml$)')
           DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
-          VSIX=$(match '^(core/|extensions/chat/package\.json$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mjs$|\.github/workflows/ci\.yml$)')
+          VSIX=$(match '^(core/|extensions/chat/(package\.json|extension\.js|\.vscodeignore|media/.*|test/vscode-smoke\.mjs)$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mjs$|\.github/workflows/ci\.yml$)')
           PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.js$|extensions/chat/media/cad-.*\.js$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
           ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mjs$|\.github/workflows/ci\.yml$)')
 
