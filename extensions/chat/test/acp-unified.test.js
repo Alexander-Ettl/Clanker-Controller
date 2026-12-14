@@ -305,10 +305,10 @@ test('ACP-02: detectAcpAuthState detects OpenCode auth.json and env vars without
       assert.equal(none.configured, false);
       assert.equal(none.source, 'none');
     } finally {
-      fs.rmSync(emptyHome, { recursive: true, force: true });
+      try { fs.rmSync(emptyHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
     }
   } finally {
-    fs.rmSync(tmpHome, { recursive: true, force: true });
+    try { fs.rmSync(tmpHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   }
 });
 
@@ -318,7 +318,7 @@ test('ACP-02 + ACP-03: fresh OpenCode detect -> probe -> model discovery -> sync
   t.after(() => {
     syncAcpProviders({}, providers);
     clearAcpTelemetry();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   });
 
   const { binPath } = createMockOpenCodeBinary(tmpDir, {
@@ -494,7 +494,7 @@ test('ACP-03: parses ACP configOptions (flat + grouped), models.availableModels,
     assert.deepEqual(cfg.disabledProviders, ['xai']);
     assert.equal(cfg.models[0].modelId, 'anthropic/claude-sonnet-4-5');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   }
 });
 
@@ -503,7 +503,7 @@ test('ACP-04: quota ring when reported vs honest Quota unavailable fallback with
   t.after(() => {
     clearAcpTelemetry();
     syncAcpProviders({}, providers);
-    fs.rmSync(tmpHome, { recursive: true, force: true });
+    try { fs.rmSync(tmpHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   });
 
   const now = Date.now();
