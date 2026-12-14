@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Builds extensions/chat/webview-src/entry.ts with esbuild into an external dev build root
-// (~/dev/clanker-build/webview/<checkout-key>/chat-ui.js, or --out=<dir> for VSIX staging).
-// Never writes dist/ or build artifacts inside the git checkout.
+// Builds extensions/chat/webview-src/entry.ts (foundation bundle) and all classic webview
+// scripts under extensions/chat/webview-src/scripts/*.ts with esbuild into an external dev
+// build root (~/dev/clanker-build/webview/<checkout-key>/, or --out=<dir> / --outfile=<path>
+// for VSIX staging). Never writes dist/ or build artifacts inside the git checkout.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,13 +22,13 @@ const fileArg = args.find((a) => a.startsWith('--outfile='))?.slice('--outfile='
 const release = args.includes('--release');
 const watch = args.includes('--watch');
 
-const outDir = outArg ? path.resolve(outArg) : externalWebviewOutDir(extRoot);
+const outDir = outArg ? path.resolve(outArg) : (fileArg ? path.dirname(path.resolve(fileArg)) : externalWebviewOutDir(extRoot));
 const outfile = fileArg ? path.resolve(fileArg) : path.join(outDir, BUNDLE_FILE);
 fs.mkdirSync(path.dirname(outfile), { recursive: true });
 
 const GZIP_BUDGET_BYTES = 20 * 1024; // 20 KiB gzip Phase 2 budget (Preact + @preact/signals + islands)
 
-const buildOptions = {
+const foundationOptions = {
   entryPoints: [path.join(extRoot, 'webview-src', 'entry.ts')],
   bundle: true,
   platform: 'browser',
@@ -42,12 +43,45 @@ const buildOptions = {
   logLevel: 'silent',
 };
 
+const scriptsSrcDir = path.join(extRoot, 'webview-src', 'scripts');
+function listClassicScripts() {
+  if (!fs.existsSync(scriptsSrcDir)) return [];
+  return fs.readdirSync(scriptsSrcDir)
+    .filter((name) => /\.ts$/.test(name) && !name.endsWith('.d.ts'))
+    .sort()
+    .map((name) => path.join(scriptsSrcDir, name));
+}
+
+function classicScriptsOptions(entryPoints) {
+  return {
+    entryPoints,
+    bundle: false,
+    platform: 'browser',
+    target: ['chrome114'],
+    outdir: outDir,
+    outExtension: { '.js': '.js' },
+    sourcemap: release ? false : 'linked',
+    minify: release,
+    charset: 'utf8',
+    logLevel: 'silent',
+  };
+}
+
 if (watch) {
-  const ctx = await esbuild.context(buildOptions);
+  const ctx = await esbuild.context(foundationOptions);
   await ctx.watch();
-  console.log(`Watching webview-src -> ${outfile}`);
+  const scripts = listClassicScripts();
+  if (scripts.length) {
+    const sCtx = await esbuild.context(classicScriptsOptions(scripts));
+    await sCtx.watch();
+  }
+  console.log(`Watching webview-src (${scripts.length} scripts + entry.ts) -> ${outDir}`);
 } else {
-  await esbuild.build(buildOptions);
+  const scripts = listClassicScripts();
+  await Promise.all([
+    esbuild.build(foundationOptions),
+    scripts.length ? esbuild.build(classicScriptsOptions(scripts)) : Promise.resolve(),
+  ]);
   const raw = fs.readFileSync(outfile);
   const gz = zlib.gzipSync(raw);
   const kb = (raw.length / 1024).toFixed(2);
@@ -55,7 +89,7 @@ if (watch) {
   let releaseGzLen = gz.length;
   if (!release) {
     const minRes = await esbuild.build({
-      ...buildOptions,
+      ...foundationOptions,
       outfile: undefined,
       sourcemap: false,
       minify: true,
@@ -64,10 +98,11 @@ if (watch) {
     releaseGzLen = zlib.gzipSync(minRes.outputFiles[0].contents).length;
   }
   const releaseGzKb = (releaseGzLen / 1024).toFixed(2);
+  const scriptNote = scripts.length ? ` + ${scripts.length} classic script${scripts.length === 1 ? '' : 's'}` : '';
   console.log(
     release
-      ? `Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB gzip)`
-      : `Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB dev gzip, ${releaseGzKb} KiB release gzip)`,
+      ? `Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB gzip)${scriptNote}`
+      : `Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB dev gzip, ${releaseGzKb} KiB release gzip)${scriptNote}`,
   );
   if (releaseGzLen > GZIP_BUDGET_BYTES) {
     console.error(`Webview foundation bundle exceeded 20 KiB release gzip budget (${releaseGzKb} KiB).`);

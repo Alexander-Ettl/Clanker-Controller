@@ -24,8 +24,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const { accentCss, displayList } = createRequire(import.meta.url)('../../lib/providers');
 const { DEFAULTS: ROUTING_DEFAULTS } = createRequire(import.meta.url)('../../lib/routing');
 
+const { resolveMediaScriptPath } = createRequire(import.meta.url)('../../lib/webview-assets.js');
 const media = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'media');
-const read = (file) => fs.readFileSync(path.join(media, file), 'utf8');
+const read = (file) => {
+  const direct = path.join(media, file);
+  if (fs.existsSync(direct)) return fs.readFileSync(direct, 'utf8');
+  const compiled = resolveMediaScriptPath(file);
+  if (compiled && fs.existsSync(compiled.file)) return fs.readFileSync(compiled.file, 'utf8');
+  return fs.readFileSync(direct, 'utf8');
+};
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;

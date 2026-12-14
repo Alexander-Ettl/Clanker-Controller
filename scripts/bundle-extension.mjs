@@ -61,9 +61,20 @@ function pruneEmptyDirs(dir, stopAt) {
   }
 }
 
+const CODE_EXT_RE = /\.(?:c?js|ts)$/;
+
 function resolveLocalModule(fromFile, spec) {
   const base = path.resolve(path.dirname(fromFile), spec);
-  const candidates = [base, `${base}.js`, `${base}.cjs`, `${base}.json`, path.join(base, 'index.js'), path.join(base, 'index.cjs')];
+  const candidates = [
+    base,
+    `${base}.js`,
+    `${base}.ts`,
+    `${base}.cjs`,
+    `${base}.json`,
+    path.join(base, 'index.js'),
+    path.join(base, 'index.ts'),
+    path.join(base, 'index.cjs'),
+  ];
   for (const c of candidates) {
     if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
   }
@@ -80,14 +91,14 @@ function collectLibReachable(startFile, libDir, stopSet) {
   const queue = [startFile];
   while (queue.length) {
     const cur = queue.pop();
-    if (!/\.(?:c?js)$/.test(cur)) continue;
+    if (!CODE_EXT_RE.test(cur)) continue;
     let src = '';
     try { src = fs.readFileSync(cur, 'utf8'); } catch { continue; }
     REQUIRE_RE.lastIndex = 0;
     let m;
     while ((m = REQUIRE_RE.exec(src)) !== null) {
       const resolved = resolveLocalModule(cur, m[2]);
-      if (!resolved || !/\.(?:c?js)$/.test(resolved)) continue;
+      if (!resolved || !CODE_EXT_RE.test(resolved)) continue;
       if (!resolved.startsWith(libDir + path.sep)) continue;
       if (stopSet.has(resolved) || seen.has(resolved)) continue;
       seen.add(resolved);
@@ -116,7 +127,7 @@ export async function bundleStagedChatExtension(dest) {
   }
 
   const allLibFiles = walkFiles(libDir);
-  const allLibJs = allLibFiles.filter((f) => /\.(?:c?js)$/.test(f));
+  const allLibJs = allLibFiles.filter((f) => CODE_EXT_RE.test(f) && !f.endsWith('.d.ts'));
   const beforeJsCount = allLibJs.length + 1;
 
   // 1. Classify files that must remain at their exact path under `lib/`.
@@ -140,7 +151,7 @@ export async function bundleStagedChatExtension(dest) {
     let rm;
     while ((rm = REQUIRE_RESOLVE_RE.exec(src)) !== null) {
       const target = resolveLocalModule(file, rm[2]);
-      if (target && /\.(?:c?js)$/.test(target) && target.startsWith(libDir + path.sep) && !verbatimSet.has(target)) {
+      if (target && CODE_EXT_RE.test(target) && target.startsWith(libDir + path.sep) && !verbatimSet.has(target)) {
         bundledStandaloneSet.add(target);
       }
     }
@@ -261,7 +272,7 @@ export async function bundleStagedChatExtension(dest) {
       target: 'node20',
       outfile: sharedBundleFile,
       metafile: true,
-      external: ['vscode'],
+      external: ['vscode', 'esbuild'],
       plugins: [sharedPlugin],
       logLevel: 'warning',
     });
@@ -316,7 +327,7 @@ export async function bundleStagedChatExtension(dest) {
     target: 'node20',
     outfile: bundleFile,
     metafile: true,
-    external: ['vscode'],
+    external: ['vscode', 'esbuild'],
     plugins: [createConsumerPlugin({ outDir: rootDir, selfEntry: entryFile })],
     logLevel: 'warning',
   });
@@ -341,7 +352,7 @@ export async function bundleStagedChatExtension(dest) {
       target: 'node20',
       write: false,
       metafile: true,
-      external: ['vscode'],
+      external: ['vscode', 'esbuild'],
       plugins: [createConsumerPlugin({ outDir, selfEntry: file })],
       logLevel: 'warning',
     });
@@ -359,7 +370,7 @@ export async function bundleStagedChatExtension(dest) {
     }
   }
 
-  // 7. Prune absorbed `lib/*.js` files that are not exact-path externals or `_shared.bundle.js`.
+  // 7. Prune absorbed `lib/*.{js,ts}` files that are not exact-path externals or `_shared.bundle.js`.
   let prunedCount = 0;
   for (const file of allLibJs) {
     if (bundledInputs.has(file) && !keepExactFileSet.has(file) && file !== sharedBundleFile) {
@@ -368,6 +379,8 @@ export async function bundleStagedChatExtension(dest) {
     }
   }
   fs.rmSync(entryFile, { force: true });
+  const entryTsFile = path.join(rootDir, 'extension.ts');
+  if (fs.existsSync(entryTsFile)) fs.rmSync(entryTsFile, { force: true });
   pruneEmptyDirs(libDir, libDir);
 
   // 8. Point staged package.json `main` to `./extension.bundle.js`.

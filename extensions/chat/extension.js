@@ -1,5 +1,7 @@
 'use strict';
 
+require('./lib/dev-ts-hook');
+
 const vscode = require('vscode');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -1496,6 +1498,8 @@ const officePdf = lazyFn(getOfficePreviewMod, 'officePdf');
 const packIworkBundle = lazyFn(getOfficePreviewMod, 'packIworkBundle');
 const getWebviewAssetsMod = lazyMod(() => require('./lib/webview-assets.js'));
 const resolveWebviewBundle = lazyFn(getWebviewAssetsMod, 'resolveWebviewBundle');
+const resolveMediaScriptUri = lazyFn(getWebviewAssetsMod, 'resolveMediaScriptUri');
+const externalWebviewOutDir = lazyFn(getWebviewAssetsMod, 'externalWebviewOutDir');
 const getBlenderPreviewMod = lazyMod(() => require('./lib/blender-preview'));
 const blendToGlb = lazyFn(getBlenderPreviewMod, 'blendToGlb');
 const renderBlenderPreview = lazyFn(getBlenderPreviewMod, 'renderBlenderPreview');
@@ -4502,11 +4506,12 @@ class ChatWindowHost {
 
     panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'clanker.svg'), dark: vscode.Uri.joinPath(extensionUri, 'media', 'clanker-dark.svg') };
     const webviewBundle = resolveWebviewBundle();
+    const devWebviewDir = webviewBundle && !webviewBundle.packaged ? webviewBundle.dir : externalWebviewOutDir();
     this._baseResourceRoots = [
       vscode.Uri.joinPath(extensionUri, 'media'),
       vscode.Uri.file(deps.sessionDir),
       ...(deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(deps.vendorAssetCache.cacheRootDir)] : []),
-      ...(webviewBundle && !webviewBundle.packaged ? [vscode.Uri.file(webviewBundle.dir)] : []),
+      ...(devWebviewDir && fs.existsSync(devWebviewDir) ? [vscode.Uri.file(devWebviewDir)] : []),
     ];
     panel.webview.options = {
       enableScripts: true,
@@ -9167,76 +9172,82 @@ class ChatWindowHost {
 
   renderHtml(webview, run = this.run) {
     const initialQueueLoading = this.pendingQueueCount(run);
-    const composerFeaturesUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-features.js'));
-    const composerMentionsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-mentions.js'));
-    const typingAssistUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'typing-assist.js'));
+    const mediaScript = (name) => resolveMediaScriptUri(name, webview, vscode.Uri, this.extensionUri);
+    const mediaAsset = (name) => webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', name));
+    const composerFeaturesUri = mediaScript('composer-features.js');
+    const composerMentionsUri = mediaScript('composer-mentions.js');
+    const typingAssistUri = mediaScript('typing-assist.js');
     const webviewBundle = resolveWebviewBundle();
     const webviewUiUri = webviewBundle
       ? webview.asWebviewUri(webviewBundle.packaged
         ? vscode.Uri.joinPath(this.extensionUri, 'media', path.basename(webviewBundle.file))
         : vscode.Uri.file(webviewBundle.file))
       : null;
-    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'main.js'));
-    const errorReportUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'error-report.js'));
-    const logViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'log-viewer.js'));
-    const attachmentPreviewUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-preview.js'));
-    const attachmentDocsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-docs.css'));
-    const glassUiStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'glass-ui.css'));
-    const chatFindUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat-find.js'));
-    const officeParsersUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'office-parsers.js'));
-    const attachmentDocsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-docs.js'));
-    const cadParsersUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-parsers.js'));
-    const cadViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-viewer.js'));
-    const attachmentMarkupUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-markup.js'));
-    const inlineMediaUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'inline-media.js'));
-    const mascotUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-mascot.js'));
-    const statusWordsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'status-words.js'));
-    const iconsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'agent-icons.js'));
-    const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'style.css'));
-    const settingsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'settings.css'));
-    const settingsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'settings.js'));
-    const feedbackUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'feedback.js'));
-    const feedbackStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'feedback.css'));
-    const loopsStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.css'));
-    const loopsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'investigations.js'));
-    const gitTreeStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.css'));
-    const gitTreeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'git-tree.js'));
-    const routineStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'routine-card.css'));
-    const routineUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'routine-card.js'));
-    const uiBlocksStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-ui-blocks.css'));
-    const uiBlocksUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-ui-blocks.js'));
-    const githubViewStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'github-view.css'));
-    const githubViewUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'github-view.js'));
-    const timerStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.css'));
-    const bubbleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'bubble-shape.js'));
-    const themePaletteUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'theme-palette.js'));
-    const uiEffectsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'ui-effects.js'));
-    const liquidGlassUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'liquid-glass.js'));
-    const copyTargetsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'copy-targets.js'));
-    const acpToolsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'acp-tools.js'));
-    const toolTargetsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'tool-targets.js'));
-    const toolFormatUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'tool-format.js'));
-    const chatTimeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat-time.js'));
-    const burnRateUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'burn-rate.js'));
-    const ringSegmentsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'ring-segments.js'));
-    const apiValueUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'api-value.js'));
-    const voiceHotkeyUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'voice-hotkey.js'));
-    const limitNoticeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'limit-notice.js'));
-    const dropZoneUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'drop-zone.js'));
-    const modelPromptsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'model-prompts.js'));
-    const timerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.js'));
+    const scriptUri = mediaScript('main.js');
+    const errorReportUri = mediaScript('error-report.js');
+    const logViewerUri = mediaScript('log-viewer.js');
+    const attachmentPreviewUri = mediaScript('attachment-preview.js');
+    const attachmentDocsStyleUri = mediaAsset('attachment-docs.css');
+    const glassUiStyleUri = mediaAsset('glass-ui.css');
+    const chatFindUri = mediaScript('chat-find.js');
+    const officeParsersUri = mediaScript('office-parsers.js');
+    const attachmentDocsUri = mediaScript('attachment-docs.js');
+    const cadParsersUri = mediaScript('cad-parsers.js');
+    const cadViewerUri = mediaScript('cad-viewer.js');
+    const cadImportWorkerUri = mediaScript('cad-import-worker.js');
+    const mediaRootUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media'));
+    const attachmentMarkupUri = mediaScript('attachment-markup.js');
+    const inlineMediaUri = mediaScript('inline-media.js');
+    const mascotUri = mediaScript('clanker-mascot.js');
+    const statusWordsUri = mediaScript('status-words.js');
+    const iconsUri = mediaScript('agent-icons.js');
+    const styleUri = mediaAsset('style.css');
+    const settingsStyleUri = mediaAsset('settings.css');
+    const settingsUri = mediaScript('settings.js');
+    const feedbackUri = mediaScript('feedback.js');
+    const feedbackStyleUri = mediaAsset('feedback.css');
+    const loopsStyleUri = mediaAsset('investigations.css');
+    const loopsUri = mediaScript('investigations.js');
+    const gitTreeStyleUri = mediaAsset('git-tree.css');
+    const gitTreeUri = mediaScript('git-tree.js');
+    const routineStyleUri = mediaAsset('routine-card.css');
+    const routineUri = mediaScript('routine-card.js');
+    const uiBlocksStyleUri = mediaAsset('clanker-ui-blocks.css');
+    const uiBlocksUri = mediaScript('clanker-ui-blocks.js');
+    const githubViewStyleUri = mediaAsset('github-view.css');
+    const githubViewUri = mediaScript('github-view.js');
+    const timerStyleUri = mediaAsset('schedule-timer.css');
+    const bubbleUri = mediaScript('bubble-shape.js');
+    const themePaletteUri = mediaScript('theme-palette.js');
+    const uiEffectsUri = mediaScript('ui-effects.js');
+    const liquidGlassUri = mediaScript('liquid-glass.js');
+    const copyTargetsUri = mediaScript('copy-targets.js');
+    const acpToolsUri = mediaScript('acp-tools.js');
+    const toolTargetsUri = mediaScript('tool-targets.js');
+    const toolFormatUri = mediaScript('tool-format.js');
+    const chatTimeUri = mediaScript('chat-time.js');
+    const burnRateUri = mediaScript('burn-rate.js');
+    const ringSegmentsUri = mediaScript('ring-segments.js');
+    const apiValueUri = mediaScript('api-value.js');
+    const voiceHotkeyUri = mediaScript('voice-hotkey.js');
+    const limitNoticeUri = mediaScript('limit-notice.js');
+    const dropZoneUri = mediaScript('drop-zone.js');
+    const modelPromptsUri = mediaScript('model-prompts.js');
+    const timerUri = mediaScript('schedule-timer.js');
     const katexUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'katex', 'katex.min.js'));
     const katexCssUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'katex', 'katex.min.css'));
     const shikiUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'shiki', 'shiki.bundle.js'));
     const nonce = getNonce();
     // Only the chat in the secondary sidebar carries the launcher rail (recent chats, usage, buttons) down its right edge.
     const rail = Boolean(this.panel.sidebar);
-    const railStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'launcher.css'));
-    const railScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'launcher.js'));
-    const railDragUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'rail-drag.js'));
+    const railStyleUri = mediaAsset('launcher.css');
+    const railScriptUri = mediaScript('launcher.js');
+    const railDragUri = mediaScript('rail-drag.js');
     const lazyAssets = {
+      mediaRoot: `${mediaRootUri.toString().replace(/\/$/, '')}/`,
       cadParsers: cadParsersUri.toString(),
       cadViewer: cadViewerUri.toString(),
+      cadImportWorker: cadImportWorkerUri.toString(),
       officeParsers: officeParsersUri.toString(),
       githubView: githubViewUri.toString(),
       githubViewCss: githubViewStyleUri.toString(),
@@ -11100,13 +11111,14 @@ class ChatWindowManager {
 
   webviewOptions() {
     const webviewBundle = resolveWebviewBundle();
+    const devWebviewDir = webviewBundle && !webviewBundle.packaged ? webviewBundle.dir : externalWebviewOutDir();
     return {
       enableScripts: true,
       localResourceRoots: [
         vscode.Uri.joinPath(this.extensionUri, 'media'),
         vscode.Uri.file(this.deps.sessionDir),
         ...(this.deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(this.deps.vendorAssetCache.cacheRootDir)] : []),
-        ...(webviewBundle && !webviewBundle.packaged ? [vscode.Uri.file(webviewBundle.dir)] : []),
+        ...(devWebviewDir && fs.existsSync(devWebviewDir) ? [vscode.Uri.file(devWebviewDir)] : []),
       ],
     };
   }

@@ -1,9 +1,9 @@
 'use strict';
 
-// Resolves the compiled TypeScript webview foundation bundle (`chat-ui.js`).
+// Resolves compiled TypeScript webview assets (`chat-ui.js` and compiled `webview-src/scripts/*.ts` outputs).
 // Obeys the repo build-hygiene rule: dev builds live outside the repository under
 // ~/dev/clanker-build/webview/<checkout-key>/ (C:\Dev\clanker-build\webview\<checkout-key>\ on Windows),
-// while packaged VSIXs bundle the asset under `extensions/chat/media/webview-bundle.js`.
+// while packaged VSIXs bundle compiled assets directly under `extensions/chat/media/`.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -53,6 +53,37 @@ function resolveWebviewBundle(extRoot = realExtensionRoot(), env = process.env) 
   return null;
 }
 
+/**
+ * Resolves a webview script filename (e.g. `main.js`, `settings.js`, `cad-viewer.js`) to
+ * `{ file, packaged }`, preferring packaged/in-repo `media/<name>` and falling back to
+ * the external TypeScript dev build directory (`~/dev/clanker-build/webview/<key>/<name>`).
+ */
+function resolveMediaScriptPath(name, extRoot = realExtensionRoot(), env = process.env) {
+  const safeName = path.basename(String(name || ''));
+  if (!safeName) return null;
+  const mediaFile = path.join(extRoot, 'media', safeName);
+  if (fs.existsSync(mediaFile)) {
+    return { file: mediaFile, packaged: true };
+  }
+  const devFile = path.join(externalWebviewOutDir(extRoot, env), safeName);
+  if (fs.existsSync(devFile)) {
+    return { file: devFile, packaged: false };
+  }
+  return null;
+}
+
+/**
+ * Resolves a webview `<script>` URI for `name`, transparently supporting both packaged
+ * `media/<name>` and external dev-built `webview-src/scripts/<name>.ts` outputs.
+ */
+function resolveMediaScriptUri(name, webview, vscodeUri, extensionUri, extRoot = realExtensionRoot(), env = process.env) {
+  const resolved = resolveMediaScriptPath(name, extRoot, env);
+  if (resolved && !resolved.packaged) {
+    return webview.asWebviewUri(vscodeUri.file(resolved.file));
+  }
+  return webview.asWebviewUri(vscodeUri.joinPath(extensionUri, 'media', name));
+}
+
 module.exports = {
   BUNDLE_FILE,
   PACKAGED_FILE,
@@ -60,4 +91,6 @@ module.exports = {
   checkoutBuildKey,
   externalWebviewOutDir,
   resolveWebviewBundle,
+  resolveMediaScriptPath,
+  resolveMediaScriptUri,
 };

@@ -87,7 +87,7 @@ jobs:
           RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.js$|extensions/chat/test/routine-differential\.test\.js$|\.github/workflows/ci\.yml$)')
           DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
           VSIX=$(match '^(core/|extensions/chat/(package\.json|extension\.js|\.vscodeignore|media/.*|test/vscode-smoke\.mjs)$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mjs$|\.github/workflows/ci\.yml$)')
-          PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.js$|extensions/chat/media/cad-.*\.js$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
+          PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
           ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mjs$|\.github/workflows/ci\.yml$)')
 
           # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
@@ -134,6 +134,7 @@ jobs:
       - name: Provision TS_TOOLS
         if: steps.ts-tools-cache.outputs.cache-hit != 'true'
         run: npm install --no-audit --no-fund --prefix "${{ runner.temp }}/ts-tools" "typescript@5" "@types/node@22" "@types/vscode@1.85"
+      - run: npm run build:webview
       - run: npm run check
       - run: npm run typecheck
         env:
@@ -156,6 +157,8 @@ jobs:
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run build:webview
+      - run: npm run build:webview
       - run: npm run check
       - run: npm test
         env:
@@ -175,6 +178,7 @@ jobs:
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: npm run build:webview
       - run: npm run test:preview-ui
 
   atlas:

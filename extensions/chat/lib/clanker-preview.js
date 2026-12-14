@@ -667,8 +667,17 @@ async function runCadSession(cmd, file, opts) {
         if (pathname.startsWith('/media/')) {
           const rel = pathname.slice('/media/'.length);
           const resolved = path.resolve(MEDIA_DIR, rel);
-          if (!resolved.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolved)) return route.fulfill({ status: 404 });
-          return route.fulfill({ contentType: mimeFor(resolved), body: fs.readFileSync(resolved) });
+          if (resolved.startsWith(MEDIA_DIR + path.sep) && fs.existsSync(resolved)) {
+            return route.fulfill({ contentType: mimeFor(resolved), body: fs.readFileSync(resolved) });
+          }
+          if (!rel.includes('/') && rel.endsWith('.js')) {
+            const { resolveMediaScriptPath } = require('./webview-assets.js');
+            const compiled = resolveMediaScriptPath(rel);
+            if (compiled && fs.existsSync(compiled.file)) {
+              return route.fulfill({ contentType: mimeFor(compiled.file), body: fs.readFileSync(compiled.file) });
+            }
+          }
+          return route.fulfill({ status: 404 });
         }
         return route.fulfill({ status: 404 });
       });

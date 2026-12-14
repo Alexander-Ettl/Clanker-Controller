@@ -8,12 +8,15 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { syncPdfjs } from './sync-pdfjs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'extensions', 'chat');
 syncPdfjs();
+const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mjs')], { cwd: root, stdio: 'inherit' });
+if (webviewBuild.status !== 0) process.exit(webviewBuild.status || 1);
 const manifest = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
 const extId = `${manifest.publisher}.${manifest.name}`;
 const folder = `${extId}-${manifest.version}`;
@@ -36,15 +39,27 @@ const TARGETS = {
   },
 };
 
-const IGNORE = new Set(['node_modules', 'test', '.vscode', '.git', 'install-into-antigravity.ps1', 'install-into-antigravity.sh']);
+const IGNORE = new Set(['node_modules', 'test', '.vscode', '.git', 'webview-src', 'install-into-antigravity.ps1', 'install-into-antigravity.sh']);
 const skip = (name) => IGNORE.has(name) || name.endsWith('.vsix');
 
 // voice-router/lib is shared with the extension (lib/voice-capture.js); bundle it so installed copies are self-contained.
 function collect() {
   const own = walk(src).map((rel) => ({ rel, abs: path.join(src, rel) }));
+  const ownRel = new Set(own.map((e) => e.rel));
+  const { externalWebviewOutDir, BUNDLE_FILE, PACKAGED_FILE } = createRequire(import.meta.url)(path.join(src, 'lib', 'webview-assets.js'));
+  const webviewDir = externalWebviewOutDir(src);
+  const builtWebview = [];
+  if (fs.existsSync(webviewDir)) {
+    for (const e of fs.readdirSync(webviewDir, { withFileTypes: true })) {
+      if (!e.isFile() || !e.name.endsWith('.js')) continue;
+      const targetName = e.name === BUNDLE_FILE ? PACKAGED_FILE : e.name;
+      const rel = `media/${targetName}`;
+      if (!ownRel.has(rel)) builtWebview.push({ rel, abs: path.join(webviewDir, e.name) });
+    }
+  }
   const sharedDir = path.join(root, 'packages', 'voice-router', 'lib');
   const shared = walk(sharedDir).map((rel) => ({ rel: `voice-router/lib/${rel}`, abs: path.join(sharedDir, rel) }));
-  return [...own, ...shared, { rel: 'LICENSE', abs: path.join(root, 'LICENSE') }];
+  return [...own, ...builtWebview, ...shared, { rel: 'LICENSE', abs: path.join(root, 'LICENSE') }];
 }
 
 function walk(dir, rel = '') {

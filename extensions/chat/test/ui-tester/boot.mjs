@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const media = path.resolve(here, '..', '..', 'media');
 export const origin = 'http://127.0.0.1';
-const { resolveWebviewBundle } = require(path.join(here, '..', '..', 'lib', 'webview-assets.js'));
+const { resolveWebviewBundle, externalWebviewOutDir, resolveMediaScriptPath } = require(path.join(here, '..', '..', 'lib', 'webview-assets.js'));
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 const cachedHtml = new Map();
@@ -28,10 +28,15 @@ function chatHtml(sidebar, glassRendering, reducedEffects) {
     const { ChatWindowHost } = require(path.join(here, '..', '..', 'extension'));
     const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
     const webviewBundle = resolveWebviewBundle();
+    const devOutDir = path.resolve(externalWebviewOutDir());
     cachedHtml.set(key, host.renderHtml({
       cspSource: origin,
       asWebviewUri(value) {
-        if (webviewBundle && !webviewBundle.packaged && path.resolve(value.fsPath) === path.resolve(webviewBundle.file)) {
+        const resolved = path.resolve(value.fsPath);
+        if (resolved.startsWith(devOutDir + path.sep)) {
+          return `${origin}/__webview_dist/${path.basename(resolved)}`;
+        }
+        if (webviewBundle && !webviewBundle.packaged && resolved === path.resolve(webviewBundle.file)) {
           return `${origin}/__webview_dist/${path.basename(webviewBundle.file)}`;
         }
         return origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
@@ -54,16 +59,30 @@ export async function openChat(browser, { width, height, sidebar = false, scale 
       return route.fulfill({ contentType: 'text/html', body: queueLoading === undefined ? html : html.replace(/window\.INITIAL_QUEUE_LOADING = [^;]*;/, `window.INITIAL_QUEUE_LOADING = ${JSON.stringify(queueLoading)};`) });
     }
     if (pathname.startsWith('/__webview_dist/')) {
+      const name = path.basename(pathname);
+      const devFile = path.join(externalWebviewOutDir(), name);
+      if (fs.existsSync(devFile)) {
+        return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(devFile) });
+      }
       const bundle = resolveWebviewBundle();
-      if (bundle && path.basename(bundle.file) === path.basename(pathname) && fs.existsSync(bundle.file)) {
+      if (bundle && path.basename(bundle.file) === name && fs.existsSync(bundle.file)) {
         return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(bundle.file) });
       }
       problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
       return route.fulfill({ status: 404 });
     }
     const file = path.resolve(media, '.' + pathname);
-    if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) { problems.push({ kind: 'request-failed', detail: `404 ${pathname}` }); return route.fulfill({ status: 404 }); }
-    return route.fulfill({ contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
+    if (file.startsWith(media + path.sep) && fs.existsSync(file)) {
+      return route.fulfill({ contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
+    }
+    if (pathname.endsWith('.js')) {
+      const compiled = resolveMediaScriptPath(path.basename(pathname));
+      if (compiled && fs.existsSync(compiled.file)) {
+        return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(compiled.file) });
+      }
+    }
+    problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
+    return route.fulfill({ status: 404 });
   });
   // A pinned wall clock, so times and "in 20m" read the same on every run and pictures and trees can be compared.
   if (!realTime) await page.clock.install({ time: new Date(2026, 2, 2, 8, 0, 0) }); // realTime: benchmarks measure the real timers, not a fake clock's wrapper

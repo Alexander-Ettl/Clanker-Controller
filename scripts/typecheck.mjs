@@ -20,6 +20,7 @@ if (!fs.existsSync(tsc)) {
 const configs = [
   { label: 'host', file: path.join(root, 'tsconfig.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
   { label: 'webview', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.json'), extraArgs: [] },
+  { label: 'webview-scripts', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.scripts.json'), extraArgs: [] },
 ];
 for (const cfg of configs) {
   if (!fs.existsSync(cfg.file)) continue;
