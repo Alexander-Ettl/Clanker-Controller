@@ -969,7 +969,7 @@
     </div>
 
     <div class="cs-pane" data-pane="safety" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Safety &amp; Privacy</h3><p class="cs-pane-sub">Execution permissions, external links, loop compliance, and telemetry.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Safety &amp; Privacy</h3><p class="cs-pane-sub">Execution permissions, Secure Text Transfer keys, loop compliance, and telemetry.</p></div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Permissions</span></div>
         <section class="cs-card">
@@ -1017,6 +1017,38 @@
           </div>
         </section>
         <p class="cs-note">The EU check lists indicators for you to judge. It is technical guidance, not legal advice.</p>
+      </div>
+      <div class="cs-grp" data-role="secureTransferGroup">
+        <div class="cs-grp-head"><span class="cs-grp-title">Secure Text Transfer</span></div>
+        <section class="cs-card cs-st-card" data-role="secureTransferCard">
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info">
+              <span class="cs-title">Keys &amp; encrypted files</span>
+              <span class="cs-desc">Generate an age X25519 key pair or decrypt a .age file strictly in memory. Clanker never stores your private key or decrypted text.</span>
+            </div>
+            <div class="cs-ractions cs-st-actions">
+              <button class="cs-btn is-small" data-role="stCreateKeyBtn" type="button">${ICON.key}<span>Create my key pair</span></button>
+              <button class="cs-btn is-small" data-role="stOpenFileBtn" type="button">${ICON.lock}<span>Open an encrypted file</span></button>
+            </div>
+          </div>
+          <div class="cs-row cs-st-recipients-block">
+            <div class="cs-st-recipients-head">
+              <div class="cs-info">
+                <span class="cs-title">Recipients</span>
+                <span class="cs-desc">Saved public keys (age1…) appear in the Secure Text Transfer dropdown.</span>
+              </div>
+              <span class="cs-st-count" data-role="stRecipientCount"></span>
+            </div>
+            <div class="cs-st-list" data-role="stRecipientsList" role="list"></div>
+            <form class="cs-st-add-form" data-role="stAddForm" autocomplete="off" novalidate>
+              <input class="cs-apikeys-input cs-st-name-input" data-role="stAddName" type="text" maxlength="60" placeholder="Name (e.g. Sam)" aria-label="Recipient name" autocomplete="off" spellcheck="false">
+              <input class="cs-apikeys-input cs-st-key-input" data-role="stAddKey" type="text" placeholder="age1… public key" aria-label="Recipient age public key" autocomplete="off" spellcheck="false" autocapitalize="off">
+              <button class="cs-btn is-small is-primary" data-role="stAddBtn" type="submit" disabled>Add</button>
+            </form>
+            <p class="cs-st-status" data-role="stAddStatus" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+        <p class="cs-note">Only public keys (age1…) are stored locally. Keep private keys (AGE-SECRET-KEY-1…) in your password manager.</p>
       </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Telemetry</span></div>
@@ -2662,6 +2694,8 @@
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
+      if (target === 'safety') vscode.postMessage({ type: 'secureRecipientsList' });
+      else clearSecureDialogs();
       settingsModal?.classList.toggle('is-sidebar-settings', target === 'sidebar');
       onSidebarTab?.(target === 'sidebar' && !settingsModal?.hidden);
       if (target === 'look') vscode.postMessage({ type: 'requestProjectIcons' });
@@ -8587,6 +8621,573 @@
     window.addEventListener('blur', () => closeSelectMenu(false));
     body.addEventListener('scroll', () => closeSelectMenu(false), true);
 
+    // --- Secure Text Transfer (KEY-01): public-key recipients, one-time keypair generator, in-memory .age decryptor ---
+    const ST_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+    const ST_SECRET_RE = /age-secret-key-/i;
+    const isValidAgePublicKey = (raw) => {
+      const text = String(raw || '').trim();
+      if (!text || text !== text.toLowerCase()) return false;
+      const split = text.lastIndexOf('1');
+      if (text.slice(0, split) !== 'age' || text.length - split - 1 < 6) return false;
+      const data = [...text.slice(split + 1)].map((ch) => ST_CHARSET.indexOf(ch));
+      if (data.includes(-1)) return false;
+      const gens = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+      const hrp = [...'age'].map((ch) => ch.charCodeAt(0));
+      const vals = [...hrp.map((c) => c >> 5), 0, ...hrp.map((c) => c & 31), ...data];
+      let chk = 1;
+      for (const v of vals) {
+        const top = chk >>> 25;
+        chk = ((chk & 0x1ffffff) << 5) ^ v;
+        for (let i = 0; i < 5; i += 1) if ((top >>> i) & 1) chk ^= gens[i];
+      }
+      if ((chk >>> 0) !== 1) return false;
+      let acc = 0;
+      let bits = 0;
+      let byteCount = 0;
+      for (const v of data.slice(0, -6)) {
+        acc = (acc << 5) | v;
+        bits += 5;
+        if (bits >= 8) { bits -= 8; byteCount += 1; acc &= (1 << bits) - 1; }
+      }
+      return byteCount === 32 && bits < 5 && acc === 0;
+    };
+    const truncateAgePublicKey = (key) => {
+      const s = String(key || '').trim();
+      return s.length > 22 ? `${s.slice(0, 14)}\u2026${s.slice(-8)}` : s;
+    };
+
+    let stRecipients = [];
+    let stAddBusy = false;
+    let stActiveDialog = null; // { kind: 'keygen' | 'decrypt', close: () => void, ... }
+    let stClipboardTimer = null;
+
+    const copySecretWithAutoClear = async (value, statusEl) => {
+      let copiedValue = String(value || '');
+      if (stClipboardTimer) { clearTimeout(stClipboardTimer); stClipboardTimer = null; }
+      try {
+        await navigator.clipboard.writeText(copiedValue);
+        if (statusEl) {
+          statusEl.textContent = 'Copied — clipboard will clear in 60s if unchanged.';
+          statusEl.className = 'cs-st-dialog-note is-ok';
+        }
+        const expected = copiedValue;
+        copiedValue = '';
+        stClipboardTimer = setTimeout(() => {
+          stClipboardTimer = null;
+          void (async () => {
+            try {
+              const current = await navigator.clipboard.readText();
+              if (current === expected) await navigator.clipboard.writeText('');
+            } catch { /* best-effort only when clipboard read is allowed */ }
+          })();
+        }, 60000);
+        return true;
+      } catch {
+        copiedValue = '';
+        if (statusEl) {
+          statusEl.textContent = 'Select the text and press Ctrl+C / Cmd+C to copy.';
+          statusEl.className = 'cs-st-dialog-note';
+        }
+        return false;
+      }
+    };
+
+    const stListEl = $('stRecipientsList');
+    const stCountEl = $('stRecipientCount');
+    const stAddForm = $('stAddForm');
+    const stAddName = $('stAddName');
+    const stAddKey = $('stAddKey');
+    const stAddBtn = $('stAddBtn');
+    const stAddStatus = $('stAddStatus');
+    const stCreateKeyBtn = $('stCreateKeyBtn');
+    const stOpenFileBtn = $('stOpenFileBtn');
+
+    const setStAddStatus = (text, kind = '') => {
+      if (!stAddStatus) return;
+      stAddStatus.textContent = text;
+      stAddStatus.className = `cs-st-status${kind ? ` is-${kind}` : ''}`;
+    };
+
+    const validateStAddForm = ({ showNeutral = false } = {}) => {
+      const name = stAddName.value.trim();
+      const key = stAddKey.value.trim();
+      if (ST_SECRET_RE.test(key) || ST_SECRET_RE.test(name)) {
+        stAddBtn.disabled = true;
+        setStAddStatus('Never paste a private key (AGE-SECRET-KEY-1\u2026) here. Only save age1\u2026 public keys.', 'error');
+        return false;
+      }
+      if (!key) {
+        stAddBtn.disabled = true;
+        if (showNeutral) setStAddStatus('', '');
+        else setStAddStatus('', '');
+        return false;
+      }
+      if (!isValidAgePublicKey(key)) {
+        stAddBtn.disabled = true;
+        setStAddStatus('Enter a valid age1\u2026 public key (lowercase, 62 characters).', 'error');
+        return false;
+      }
+      if (!name) {
+        stAddBtn.disabled = true;
+        setStAddStatus('Valid age1\u2026 public key. Enter a name to save it.', '');
+        return false;
+      }
+      stAddBtn.disabled = stAddBusy;
+      setStAddStatus('Valid age1\u2026 public key.', 'ok');
+      return true;
+    };
+
+    const renderStRecipients = () => {
+      if (!stListEl) return;
+      stListEl.textContent = '';
+      if (stCountEl) {
+        stCountEl.textContent = stRecipients.length ? `${stRecipients.length} saved` : '';
+      }
+      if (!stRecipients.length) {
+        const empty = document.createElement('p');
+        empty.className = 'cs-st-empty';
+        empty.textContent = 'No saved recipients yet. Add a public key below or create your own key pair.';
+        stListEl.append(empty);
+        return;
+      }
+      for (const item of stRecipients) {
+        const row = document.createElement('div');
+        row.className = 'cs-st-item';
+        row.setAttribute('role', 'listitem');
+        row.dataset.recipientId = item.id;
+
+        const meta = document.createElement('div');
+        meta.className = 'cs-st-item-meta';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'cs-st-item-name';
+        nameEl.textContent = item.name;
+        const keyEl = document.createElement('code');
+        keyEl.className = 'cs-st-item-key';
+        keyEl.textContent = truncateAgePublicKey(item.recipient);
+        keyEl.title = item.recipient;
+        meta.append(nameEl, keyEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'cs-st-item-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'cs-btn is-small is-quiet';
+        copyBtn.innerHTML = `${ICON.copy}<span>Copy</span>`;
+        copyBtn.title = `Copy ${item.name}'s public key`;
+        copyBtn.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(item.recipient); } catch { /* ignore */ }
+          copyBtn.innerHTML = `${ICON.check}<span>Copied</span>`;
+          setTimeout(() => {
+            if (copyBtn.isConnected) copyBtn.innerHTML = `${ICON.copy}<span>Copy</span>`;
+          }, 1500);
+        });
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'cs-icon-btn cs-st-remove';
+        removeBtn.innerHTML = ICON.trash;
+        removeBtn.title = `Remove ${item.name}`;
+        removeBtn.setAttribute('aria-label', `Remove ${item.name}`);
+        removeBtn.addEventListener('click', () => {
+          vscode.postMessage({ type: 'secureRecipientsRemove', id: item.id });
+        });
+
+        actions.append(copyBtn, removeBtn);
+        row.append(meta, actions);
+        stListEl.append(row);
+      }
+    };
+
+    stAddName?.addEventListener('input', () => validateStAddForm());
+    stAddKey?.addEventListener('input', () => validateStAddForm());
+    stAddForm?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (stAddBusy || !validateStAddForm()) return;
+      stAddBusy = true;
+      stAddBtn.disabled = true;
+      vscode.postMessage({
+        type: 'secureRecipientsAdd',
+        requestId: 'st-add',
+        name: stAddName.value.trim(),
+        recipient: stAddKey.value.trim(),
+      });
+    });
+
+    function clearSecureDialogs() {
+      if (stActiveDialog) {
+        const dlg = stActiveDialog;
+        stActiveDialog = null;
+        dlg.close();
+      }
+    }
+
+    function openStKeypairDialog({ recipient, secretKey, suggestedName = 'Me' }) {
+      clearSecureDialogs();
+      let currentSecret = String(secretKey || '');
+      let currentPublic = String(recipient || '');
+      const saveName = String(suggestedName || 'Me');
+      let saving = false;
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'cs-st-backdrop';
+      backdrop.dataset.role = 'stKeypairBackdrop';
+
+      const dialog = document.createElement('div');
+      dialog.className = 'cs-st-dialog';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'cs-st-keygen-title');
+      dialog.dataset.role = 'stKeypairDialog';
+      dialog.innerHTML = `
+        <div class="cs-st-dialog-head">
+          <div class="cs-st-dialog-title">${ICON.key}<h4 id="cs-st-keygen-title">Create my key pair</h4></div>
+          <button class="cs-icon-btn" type="button" data-role="stKeypairClose" aria-label="Close">${ICON.close}</button>
+        </div>
+        <div class="cs-st-warning" role="alert">
+          <span class="cs-st-warning-icon">${ICON.shield}</span>
+          <div class="cs-st-warning-copy">
+            <strong>Shown once — save this private key now.</strong>
+            <span>Clanker never stores this private key in settings, keychain, logs, or chat history. If you lose it, files encrypted to your public key are permanently unrecoverable.</span>
+          </div>
+        </div>
+        <div class="cs-st-field">
+          <span class="cs-st-field-label">Private key (store in your password manager)</span>
+          <div class="cs-st-secret-row">
+            <code class="cs-st-secret-value" data-role="stKeypairSecret"></code>
+            <button class="cs-btn is-small" type="button" data-role="stKeypairCopy">${ICON.copy}<span>Copy</span></button>
+          </div>
+          <p class="cs-st-dialog-note" data-role="stKeypairCopyStatus" role="status" aria-live="polite"></p>
+        </div>
+        <div class="cs-st-public-row">
+          <span>Public key to save:</span>
+          <code data-role="stKeypairPublic"></code>
+        </div>
+        <label class="cs-st-check">
+          <input type="checkbox" data-role="stKeypairConfirm">
+          <span>I saved this in my password manager</span>
+        </label>
+        <p class="cs-st-status" data-role="stKeypairStatus" role="status" aria-live="polite"></p>
+        <div class="cs-st-dialog-foot">
+          <button class="cs-btn" type="button" data-role="stKeypairCancel">Cancel</button>
+          <button class="cs-btn is-primary" type="button" data-role="stKeypairSave" disabled></button>
+        </div>
+      `;
+
+      const secretEl = dialog.querySelector('[data-role="stKeypairSecret"]');
+      const publicEl = dialog.querySelector('[data-role="stKeypairPublic"]');
+      const copyBtn = dialog.querySelector('[data-role="stKeypairCopy"]');
+      const copyStatus = dialog.querySelector('[data-role="stKeypairCopyStatus"]');
+      const confirmBox = dialog.querySelector('[data-role="stKeypairConfirm"]');
+      const statusEl = dialog.querySelector('[data-role="stKeypairStatus"]');
+      const saveBtn = dialog.querySelector('[data-role="stKeypairSave"]');
+      const cancelBtn = dialog.querySelector('[data-role="stKeypairCancel"]');
+      const closeBtn = dialog.querySelector('[data-role="stKeypairClose"]');
+
+      secretEl.textContent = currentSecret;
+      publicEl.textContent = truncateAgePublicKey(currentPublic);
+      publicEl.title = currentPublic;
+      saveBtn.textContent = `Save public key as "${saveName}"`;
+
+      const onKeyDown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          clearSecureDialogs();
+        }
+      };
+
+      const close = () => {
+        currentSecret = '';
+        currentPublic = '';
+        secretEl.textContent = '';
+        publicEl.textContent = '';
+        confirmBox.checked = false;
+        document.removeEventListener('keydown', onKeyDown, true);
+        backdrop.remove();
+      };
+
+      confirmBox.addEventListener('change', () => {
+        saveBtn.disabled = saving || !confirmBox.checked;
+      });
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copySecretWithAutoClear(currentSecret, copyStatus);
+        if (ok) {
+          copyBtn.innerHTML = `${ICON.check}<span>Copied</span>`;
+          setTimeout(() => {
+            if (copyBtn.isConnected) copyBtn.innerHTML = `${ICON.copy}<span>Copy</span>`;
+          }, 1600);
+        }
+      });
+      saveBtn.addEventListener('click', () => {
+        if (saving || !confirmBox.checked || !currentPublic) return;
+        saving = true;
+        saveBtn.disabled = true;
+        statusEl.textContent = '';
+        vscode.postMessage({
+          type: 'secureRecipientsAdd',
+          requestId: 'st-keygen-save',
+          name: saveName,
+          recipient: currentPublic,
+          autoName: true,
+        });
+      });
+      cancelBtn.addEventListener('click', () => clearSecureDialogs());
+      closeBtn.addEventListener('click', () => clearSecureDialogs());
+      backdrop.addEventListener('mousedown', (event) => {
+        if (event.target === backdrop) clearSecureDialogs();
+      });
+      document.addEventListener('keydown', onKeyDown, true);
+
+      backdrop.append(dialog);
+      (settingsModal || document.body).append(backdrop);
+      copyBtn.focus({ preventScroll: true });
+
+      stActiveDialog = {
+        kind: 'keygen',
+        close,
+        onSaved: () => clearSecureDialogs(),
+        onError: (error) => {
+          saving = false;
+          saveBtn.disabled = !confirmBox.checked;
+          statusEl.textContent = error || 'Could not save public key.';
+          statusEl.className = 'cs-st-status is-error';
+        },
+      };
+    }
+
+    function openStDecryptDialog() {
+      clearSecureDialogs();
+      let activeToken = '';
+      let activePlaintext = '';
+      let busy = false;
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'cs-st-backdrop';
+      backdrop.dataset.role = 'stDecryptBackdrop';
+
+      const dialog = document.createElement('div');
+      dialog.className = 'cs-st-dialog';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'cs-st-decrypt-title');
+      dialog.dataset.role = 'stDecryptDialog';
+      dialog.innerHTML = `
+        <div class="cs-st-dialog-head">
+          <div class="cs-st-dialog-title">${ICON.lock}<h4 id="cs-st-decrypt-title">Open an encrypted file</h4></div>
+          <button class="cs-icon-btn" type="button" data-role="stDecryptClose" aria-label="Close">${ICON.close}</button>
+        </div>
+        <div class="cs-st-field">
+          <span class="cs-st-field-label">Encrypted .age file</span>
+          <div class="cs-st-file-row">
+            <button class="cs-btn is-small" type="button" data-role="stPickFileBtn">${ICON.folder}<span>Choose .age file…</span></button>
+            <span class="cs-st-file-name" data-role="stPickedFile">No file chosen</span>
+          </div>
+        </div>
+        <div class="cs-st-field">
+          <label class="cs-st-field-label" for="cs-st-decrypt-key">Your private key</label>
+          <div class="cs-st-key-row">
+            <input id="cs-st-decrypt-key" class="cs-apikeys-input cs-st-decrypt-key" type="password" data-role="stDecryptKeyInput" placeholder="AGE-SECRET-KEY-1…" autocomplete="off" spellcheck="false" autocapitalize="off">
+            <button class="cs-btn is-small is-quiet" type="button" data-role="stDecryptReveal">Show</button>
+          </div>
+          <p class="cs-st-dialog-note">Decrypted strictly in memory. Your key and text are never written to disk or logs, and are cleared when you close this dialog.</p>
+        </div>
+        <p class="cs-st-status" data-role="stDecryptStatus" role="status" aria-live="polite"></p>
+        <div class="cs-st-output-wrap" data-role="stDecryptOutputWrap" hidden>
+          <div class="cs-st-output-head">
+            <span class="cs-st-field-label">Decrypted text (memory only)</span>
+            <button class="cs-btn is-small" type="button" data-role="stDecryptCopy">${ICON.copy}<span>Copy</span></button>
+          </div>
+          <textarea class="cs-st-decrypt-output" data-role="stDecryptOutput" readonly rows="5" spellcheck="false"></textarea>
+          <p class="cs-st-dialog-note" data-role="stDecryptCopyStatus" role="status" aria-live="polite"></p>
+        </div>
+        <div class="cs-st-dialog-foot">
+          <button class="cs-btn" type="button" data-role="stDecryptCancel">Close</button>
+          <button class="cs-btn is-primary" type="button" data-role="stDecryptSubmit" disabled>Decrypt</button>
+        </div>
+      `;
+
+      const pickBtn = dialog.querySelector('[data-role="stPickFileBtn"]');
+      const pickedFileEl = dialog.querySelector('[data-role="stPickedFile"]');
+      const keyInput = dialog.querySelector('[data-role="stDecryptKeyInput"]');
+      const revealBtn = dialog.querySelector('[data-role="stDecryptReveal"]');
+      const statusEl = dialog.querySelector('[data-role="stDecryptStatus"]');
+      const outputWrap = dialog.querySelector('[data-role="stDecryptOutputWrap"]');
+      const outputArea = dialog.querySelector('[data-role="stDecryptOutput"]');
+      const copyBtn = dialog.querySelector('[data-role="stDecryptCopy"]');
+      const copyStatus = dialog.querySelector('[data-role="stDecryptCopyStatus"]');
+      const submitBtn = dialog.querySelector('[data-role="stDecryptSubmit"]');
+      const cancelBtn = dialog.querySelector('[data-role="stDecryptCancel"]');
+      const closeBtn = dialog.querySelector('[data-role="stDecryptClose"]');
+
+      const setDecryptStatus = (text, kind = '') => {
+        statusEl.textContent = text;
+        statusEl.className = `cs-st-status${kind ? ` is-${kind}` : ''}`;
+      };
+      const syncSubmit = () => {
+        submitBtn.disabled = busy || !activeToken || !keyInput.value.trim();
+      };
+
+      const onKeyDown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          clearSecureDialogs();
+        }
+      };
+
+      const close = () => {
+        const tokenToClear = activeToken;
+        activeToken = '';
+        activePlaintext = '';
+        keyInput.value = '';
+        outputArea.value = '';
+        outputWrap.hidden = true;
+        document.removeEventListener('keydown', onKeyDown, true);
+        backdrop.remove();
+        if (tokenToClear) vscode.postMessage({ type: 'secureDecryptClose', token: tokenToClear });
+      };
+
+      pickBtn.addEventListener('click', () => {
+        if (busy) return;
+        setDecryptStatus('');
+        vscode.postMessage({ type: 'secureDecryptPickFile', requestId: 'st-pick' });
+      });
+      keyInput.addEventListener('input', () => {
+        setDecryptStatus('');
+        syncSubmit();
+      });
+      keyInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !submitBtn.disabled) {
+          event.preventDefault();
+          submitBtn.click();
+        }
+      });
+      revealBtn.addEventListener('click', () => {
+        const masked = keyInput.type === 'password';
+        keyInput.type = masked ? 'text' : 'password';
+        revealBtn.textContent = masked ? 'Hide' : 'Show';
+      });
+      submitBtn.addEventListener('click', () => {
+        if (busy || !activeToken || !keyInput.value.trim()) return;
+        busy = true;
+        syncSubmit();
+        setDecryptStatus('Decrypting in memory\u2026');
+        outputWrap.hidden = true;
+        outputArea.value = '';
+        activePlaintext = '';
+        vscode.postMessage({
+          type: 'secureDecryptRun',
+          requestId: 'st-decrypt',
+          token: activeToken,
+          secretKey: keyInput.value.trim(),
+        });
+      });
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copySecretWithAutoClear(activePlaintext, copyStatus);
+        if (ok) {
+          copyBtn.innerHTML = `${ICON.check}<span>Copied</span>`;
+          setTimeout(() => {
+            if (copyBtn.isConnected) copyBtn.innerHTML = `${ICON.copy}<span>Copy</span>`;
+          }, 1600);
+        }
+      });
+      cancelBtn.addEventListener('click', () => clearSecureDialogs());
+      closeBtn.addEventListener('click', () => clearSecureDialogs());
+      backdrop.addEventListener('mousedown', (event) => {
+        if (event.target === backdrop) clearSecureDialogs();
+      });
+      document.addEventListener('keydown', onKeyDown, true);
+
+      backdrop.append(dialog);
+      (settingsModal || document.body).append(backdrop);
+      pickBtn.focus({ preventScroll: true });
+
+      stActiveDialog = {
+        kind: 'decrypt',
+        close,
+        onFilePicked: (msg) => {
+          if (msg?.cancelled) return;
+          if (!msg?.ok) {
+            setDecryptStatus(msg?.error || 'Could not read that .age file.', 'error');
+            return;
+          }
+          activeToken = String(msg.token || '');
+          pickedFileEl.textContent = msg.fileName || 'Selected .age file';
+          pickedFileEl.classList.add('is-picked');
+          outputWrap.hidden = true;
+          outputArea.value = '';
+          activePlaintext = '';
+          setDecryptStatus('');
+          syncSubmit();
+          keyInput.focus({ preventScroll: true });
+        },
+        onDecryptResult: (msg) => {
+          busy = false;
+          syncSubmit();
+          if (!msg?.ok) {
+            outputWrap.hidden = true;
+            outputArea.value = '';
+            activePlaintext = '';
+            setDecryptStatus(msg?.error || 'Could not decrypt this file.', 'error');
+            return;
+          }
+          activePlaintext = String(msg.plaintext ?? '');
+          outputArea.value = activePlaintext;
+          outputWrap.hidden = false;
+          setDecryptStatus('Decrypted in memory.', 'ok');
+          copyBtn.focus({ preventScroll: true });
+        },
+      };
+    }
+
+    stCreateKeyBtn?.addEventListener('click', () => {
+      stCreateKeyBtn.disabled = true;
+      vscode.postMessage({ type: 'secureKeygen', requestId: 'st-keygen' });
+    });
+    stOpenFileBtn?.addEventListener('click', () => {
+      openStDecryptDialog();
+    });
+
+    const secureRecipientsList = (msg) => {
+      stRecipients = Array.isArray(msg?.recipients) ? msg.recipients : [];
+      renderStRecipients();
+      if (msg?.requestId === 'st-add') {
+        stAddBusy = false;
+        stAddName.value = '';
+        stAddKey.value = '';
+        stAddBtn.disabled = true;
+        setStAddStatus(msg.added ? `Saved recipient "${msg.added.name}".` : 'Saved recipient.', 'ok');
+      } else if (msg?.requestId === 'st-keygen-save' && stActiveDialog?.kind === 'keygen') {
+        stActiveDialog.onSaved();
+        setStAddStatus(msg.added ? `Saved public key as "${msg.added.name}".` : 'Saved public key.', 'ok');
+      }
+    };
+    const secureRecipientsError = (msg) => {
+      if (msg?.requestId === 'st-keygen-save' && stActiveDialog?.kind === 'keygen') {
+        stActiveDialog.onError(msg.error);
+        return;
+      }
+      stAddBusy = false;
+      validateStAddForm();
+      setStAddStatus(msg?.error || 'Could not update recipients.', 'error');
+    };
+    const secureKeygenResult = (msg) => {
+      if (stCreateKeyBtn) stCreateKeyBtn.disabled = false;
+      if (!msg?.ok || !msg.recipient || !msg.secretKey) {
+        setStAddStatus(msg?.error || 'Could not generate a key pair.', 'error');
+        return;
+      }
+      openStKeypairDialog({ recipient: msg.recipient, secretKey: msg.secretKey, suggestedName: msg.suggestedName || 'Me' });
+    };
+    const secureDecryptFilePicked = (msg) => {
+      if (stActiveDialog?.kind === 'decrypt') stActiveDialog.onFilePicked(msg);
+    };
+    const secureDecryptResult = (msg) => {
+      if (stActiveDialog?.kind === 'decrypt') stActiveDialog.onDecryptResult(msg);
+    };
+    renderStRecipients();
+
     showTab('accounts');
     const hotkeyConflicts = (msg) => { hotkeyConflictsState = msg; renderVoice(); };
     const hotkeyProbeHit = (hit) => {
@@ -8604,7 +9205,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

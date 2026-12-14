@@ -3097,7 +3097,7 @@
     if (el.hidden) return;
     el.querySelector('.history-card input, .history-folder-card input.title-edit, .project-gallery input')?.blur();
     el.hidden = true;
-    if (el === settingsModal.el) { setSidebarPreview(false); chatSettings.stopMicTest?.(); }
+    if (el === settingsModal.el) { setSidebarPreview(false); chatSettings.stopMicTest?.(); chatSettings.clearSecureDialogs?.(); }
     if (el.id === 'historyModal') {
       closeFolderMenu();
       closeFolderCreator();
@@ -4349,13 +4349,13 @@
       'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
       'typingPrefs', 'voice', 'resets', 'apiValue', 'usageHistory', 'micDevices',
       'projectIcons', 'postTurnSettings', 'remoteGateway', 'acpAgents', 'skills',
-      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision',
+      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList',
     ]);
     const eagerMount = new Set([
       'showTab', 'openSkill', 'focusSkills', 'focusPostTurn', 'prefillSharedSkill',
       'mountModelPicker', 'mountAuxiliaryModels',
     ]);
-    const noopWhenUnmounted = new Set(['stopMicTest']);
+    const noopWhenUnmounted = new Set(['stopMicTest', 'clearSecureDialogs', 'secureKeygenResult', 'secureDecryptFilePicked', 'secureDecryptResult']);
     const earlyWindowMessages = [];
     const onEarlyMessage = (event) => {
       const msg = event?.data;
@@ -13977,6 +13977,7 @@
 
   // Inline Secure Text Transfer: the text goes to the extension host only, which encrypts it and replies with where the file is.
   const secureSaves = new Map();
+  let secureRecipients = [];
   function requestSecureSave({ recipient, text }) {
     const id = `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     return new Promise((resolve) => {
@@ -13992,6 +13993,7 @@
       complete,
       openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
       onSecureSave: requestSecureSave,
+      getSecureRecipients: () => secureRecipients,
       onPrefillPrompt: (text) => {
         if (!text || composerEl.classList.contains('is-voice')) return;
         promptInput.value = text;
@@ -25033,6 +25035,15 @@
       case 'hotkeyProbeEnded': chatSettings.hotkeyProbeEnded?.(message); break;
       case 'toolPrefs': TOOL_PREFS.openFailed = message.openFailed === true; break;
       case 'secureTransferResult': { const done = secureSaves.get(message.id); secureSaves.delete(message.id); done?.({ ok: message.ok === true, file: message.file, error: message.error }); break; }
+      case 'secureRecipientsList':
+        secureRecipients = Array.isArray(message.recipients) ? message.recipients : [];
+        window.dispatchEvent(new CustomEvent('clanker-secure-recipients-changed', { detail: secureRecipients }));
+        chatSettings.secureRecipientsList?.(message);
+        break;
+      case 'secureRecipientsError': chatSettings.secureRecipientsError?.(message); break;
+      case 'secureKeygenResult': chatSettings.secureKeygenResult?.(message); break;
+      case 'secureDecryptFilePicked': chatSettings.secureDecryptFilePicked?.(message); break;
+      case 'secureDecryptResult': chatSettings.secureDecryptResult?.(message); break;
       case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
       case 'statusWording':
         statusWordingMode = normalizeStatusWording(message.mode);

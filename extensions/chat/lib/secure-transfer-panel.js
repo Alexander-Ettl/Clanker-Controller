@@ -5,11 +5,21 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { MAX_BYTES, RECIPIENT, isAgeDestination, saveSecureTransfer } = require('./secure-transfer');
+const { isSecretKey, list: listRecipients, resolve: resolveRecipient, truncateRecipient } = require('./secure-recipients');
 
 const TITLE = 'Secure Text Transfer';
 let open = false;
 
-async function openSecureTransfer(vscode, column) {
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function openSecureTransfer(vscode, column, options = {}) {
   if (open) return;
   if (vscode.env.remoteName) {
     void vscode.window.showInformationMessage('Secure Text Transfer is available in local editor windows.');
@@ -39,6 +49,11 @@ async function openSecureTransfer(vscode, column) {
       return;
     }
 
+    const recipientsFile = options?.recipientsFile || null;
+    const recipients = Array.isArray(options?.recipients)
+      ? options.recipients
+      : (recipientsFile ? listRecipients(recipientsFile) : []);
+
     panel = vscode.window.createWebviewPanel('clankerSecureTransfer', TITLE, column, {
       enableScripts: true, localResourceRoots: [],
     });
@@ -51,8 +66,22 @@ async function openSecureTransfer(vscode, column) {
       if (message?.type === 'cancel') { panel.dispose(); return; }
       if (message?.type !== 'save') return;
       saving = true;
-      const { recipient, text } = message;
-      const error = await saveSecureTransfer({ file, recipient, text, signal: lifetime.signal });
+      const rawRecipient = String(message.recipient || '').trim();
+      const { text } = message;
+      let resolvedKey = rawRecipient;
+      if (isSecretKey(rawRecipient)) {
+        saving = false;
+        void panel.webview.postMessage({ type: 'failed', text: 'Never paste a private key here. Choose a saved recipient or paste an age1… public key.' });
+        return;
+      }
+      if (recipientsFile) {
+        const hit = resolveRecipient(recipientsFile, rawRecipient);
+        if (hit) resolvedKey = hit.recipient;
+      } else if (recipients.length) {
+        const hit = recipients.find(r => r.recipient === rawRecipient || r.name.toLowerCase() === rawRecipient.toLowerCase());
+        if (hit) resolvedKey = hit.recipient;
+      }
+      const error = await saveSecureTransfer({ file, recipient: resolvedKey, text, signal: lifetime.signal });
       if (lifetime.signal.aborted) return;
       if (error) {
         saving = false;
@@ -62,7 +91,7 @@ async function openSecureTransfer(vscode, column) {
       panel.dispose();
       void vscode.window.showInformationMessage('Encrypted text saved.');
     });
-    panel.webview.html = renderSecureTransfer(file);
+    panel.webview.html = renderSecureTransfer(file, { recipients });
   } catch {
     panel?.dispose();
     void vscode.window.showErrorMessage('Could not open Secure Text Transfer.');
@@ -71,9 +100,18 @@ async function openSecureTransfer(vscode, column) {
   }
 }
 
-function renderSecureTransfer(file) {
+function renderSecureTransfer(file, options = {}) {
   const nonce = randomBytes(18).toString('base64');
-  const destination = file.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const destination = escapeHtml(file);
+  const recipients = Array.isArray(options?.recipients)
+    ? options.recipients.filter(r => r && typeof r.name === 'string' && typeof r.recipient === 'string' && RECIPIENT.test(r.recipient))
+    : [];
+  const hasSaved = recipients.length > 0;
+  const selectMarkup = hasSaved
+    ? `<select id="recipientSelect" aria-describedby="key-help">${recipients.map(r => `<option value="${escapeHtml(r.recipient)}">${escapeHtml(r.name)} (${escapeHtml(truncateRecipient(r.recipient))})</option>`).join('')}<option value="__custom__">Paste another age1… key…</option></select>
+    <input id="recipient" aria-describedby="key-help" placeholder="age1…" spellcheck="false" autocapitalize="off" hidden>`
+    : `<input id="recipient" aria-describedby="key-help" placeholder="age1…" required spellcheck="false" autocapitalize="off">`;
+
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -91,7 +129,9 @@ function renderSecureTransfer(file) {
   .destination span { display: block; color: var(--vscode-descriptionForeground, #adb5c8); font-size: 11px; }
   .destination code { overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); }
   label { display: block; margin-top: 14px; margin-bottom: 4px; font-weight: 600; }
-  input, textarea { display: block; width: 100%; padding: 8px 10px; color: var(--vscode-input-foreground, #eef1f7); background: var(--vscode-input-background, #151820); border: 1px solid var(--vscode-input-border, #3c4353); border-radius: 8px; font: inherit; }
+  select, input, textarea { display: block; width: 100%; padding: 8px 10px; color: var(--vscode-input-foreground, #eef1f7); background: var(--vscode-input-background, #151820); border: 1px solid var(--vscode-input-border, #3c4353); border-radius: 8px; font: inherit; }
+  select + input { margin-top: 8px; }
+  input[hidden] { display: none; }
   textarea { min-height: 82px; resize: vertical; -webkit-text-security: disc; }
   .help { margin-top: 5px; font-size: 11px; }
   footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
@@ -111,8 +151,8 @@ function renderSecureTransfer(file) {
   </header>
   <div class="destination"><span>Destination</span><code>${destination}</code></div>
   <form autocomplete="off">
-    <label for="recipient">Recipient’s age public key</label>
-    <input id="recipient" aria-describedby="key-help" placeholder="age1…" required spellcheck="false" autocapitalize="off">
+    <label for="${hasSaved ? 'recipientSelect' : 'recipient'}">${hasSaved ? 'Recipient' : 'Recipient’s age public key'}</label>
+    ${selectMarkup}
     <p id="key-help" class="help">Keep the matching private key outside the agent’s environment.</p>
     <label for="secret">Private text</label>
     <textarea id="secret" placeholder="Paste a token or multiline text" required rows="3" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
@@ -123,12 +163,26 @@ function renderSecureTransfer(file) {
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const form = document.querySelector('form');
+  const recipientSelect = document.getElementById('recipientSelect');
   const recipient = document.getElementById('recipient');
   const secret = document.getElementById('secret');
   const status = document.getElementById('status');
   const save = form.querySelector('button[type=submit]');
   const cancel = document.getElementById('cancel');
-  recipient.focus();
+  const syncRecipientMode = () => {
+    if (!recipientSelect) return;
+    const custom = recipientSelect.value === '__custom__';
+    recipient.hidden = !custom;
+    recipient.required = custom;
+    if (custom) recipient.focus();
+  };
+  if (recipientSelect) {
+    recipientSelect.addEventListener('change', syncRecipientMode);
+    syncRecipientMode();
+    secret.focus();
+  } else {
+    recipient.focus();
+  }
   cancel.addEventListener('click', event => {
     if (!event.isTrusted) return;
     form.reset();
@@ -138,10 +192,15 @@ function renderSecureTransfer(file) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!event.isTrusted || save.disabled) return;
-    const key = recipient.value.trim();
+    const key = (recipientSelect && recipientSelect.value !== '__custom__' ? recipientSelect.value : recipient.value).trim();
+    if (/age-secret-key-/i.test(key)) {
+      status.textContent = 'Never paste a private key here. Enter an age1… public key instead.';
+      (recipient.hidden && recipientSelect ? recipientSelect : recipient).focus();
+      return;
+    }
     if (!/${RECIPIENT.source}/.test(key)) {
       status.textContent = 'Enter a native age public key starting with age1.';
-      recipient.focus();
+      (recipient.hidden && recipientSelect ? recipientSelect : recipient).focus();
       return;
     }
     if (secret.value.length > ${MAX_BYTES} || new TextEncoder().encode(secret.value).length > ${MAX_BYTES}) {
@@ -150,12 +209,14 @@ function renderSecureTransfer(file) {
       return;
     }
     vscode.postMessage({ type: 'save', recipient: key, text: secret.value });
+    if (recipientSelect) recipientSelect.disabled = true;
     recipient.disabled = secret.disabled = save.disabled = cancel.disabled = true;
     save.textContent = 'Encrypting…';
     status.textContent = '';
   });
   window.addEventListener('message', ({ data }) => {
     if (data?.type !== 'failed') return;
+    if (recipientSelect) recipientSelect.disabled = false;
     recipient.disabled = secret.disabled = save.disabled = cancel.disabled = false;
     save.textContent = 'Encrypt and save';
     status.textContent = data.text;

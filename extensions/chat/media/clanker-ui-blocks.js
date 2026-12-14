@@ -904,8 +904,9 @@
     }
 
     if (type === 'secure') {
-      // An empty or invalid recipient just leaves the field for the user to fill in; the page never picks a destination.
-      const recipient = typeof spec.recipient === 'string' && AGE_RECIPIENT.test(spec.recipient.trim()) ? spec.recipient.trim() : '';
+      // Recipient may be an age1… public key or a saved recipient name (resolved host-side); never accept a private key.
+      const rawRecipient = typeof spec.recipient === 'string' ? spec.recipient.trim().slice(0, 100) : '';
+      const recipient = rawRecipient && !/age-secret-key-/i.test(rawRecipient) ? rawRecipient : '';
       const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
       return { ok: true, skipped, warnings, normalized: { ...spec, type, title: String(spec.title || 'Secure Text Transfer').slice(0, 60), recipient, note, actions: [] } };
     }
@@ -1715,12 +1716,18 @@
     return svg;
   }
 
+  function truncateAgeKey(recipient) {
+    const s = String(recipient || '').trim();
+    return s.length > 22 ? `${s.slice(0, 14)}\u2026${s.slice(-8)}` : s;
+  }
+
   /**
-   * The inline Secure Text Transfer box. It only collects a public key and some text and hands both to `onSecureSave`
-   * (the host encrypts and writes the file); the text is never put in the block, the chat or any state, and the field is
-   * emptied once saved. `body.cuiHeadTool` is the eye button that explains how it works, placed in the card header.
+   * The inline Secure Text Transfer box. It only collects a public key (or saved recipient name) and some text and hands
+   * both to `onSecureSave` (the host encrypts and writes the file); the text is never put in the block, the chat or any
+   * state, and the field is emptied once saved. `body.cuiHeadTool` is the eye button that explains how it works, placed
+   * in the card header.
    */
-  function renderSecure(spec, { onSecureSave, streaming = false } = {}) {
+  function renderSecure(spec, { onSecureSave, getSecureRecipients = null, streaming = false } = {}) {
     const wrap = el('div', 'cui-secure');
     const eye = el('button', 'cui-secure-eye');
     eye.type = 'button';
@@ -1737,16 +1744,91 @@
       eye.classList.toggle('is-open', !how.hidden);
     });
 
-    const keyLabel = el('label', 'cui-secure-label', 'Recipient\u2019s age public key');
+    const keyLabel = el('label', 'cui-secure-label');
+    const keyLabelText = el('span', 'cui-secure-label-text', 'Recipient\u2019s age public key');
+    const select = el('select', 'cui-secure-input cui-secure-select');
+    select.hidden = true;
     const key = el('input', 'cui-secure-input');
     key.type = 'text';
     key.placeholder = 'age1\u2026';
     key.spellcheck = false;
     key.autocomplete = 'off';
     key.autocapitalize = 'off';
-    key.value = spec.recipient || '';
-    if (!key.value) { try { key.value = localStorage.getItem('clanker.secureTransfer.recipient') || ''; } catch { /* the key is public, remembering it is optional */ } }
-    keyLabel.appendChild(key);
+    const remembered = (() => {
+      try { return localStorage.getItem('clanker.secureTransfer.recipient') || ''; } catch { return ''; }
+    })();
+    key.value = spec.recipient || remembered || '';
+    keyLabel.append(keyLabelText, select, key);
+
+    let savedRecipients = [];
+    const readRecipients = () => {
+      const raw = typeof getSecureRecipients === 'function' ? getSecureRecipients() : [];
+      return Array.isArray(raw) ? raw.filter((r) => r && typeof r.name === 'string' && typeof r.recipient === 'string' && AGE_RECIPIENT.test(r.recipient)) : [];
+    };
+
+    const syncSelectVisibility = () => {
+      if (savedRecipients.length === 0) {
+        select.hidden = true;
+        key.hidden = false;
+        keyLabelText.textContent = 'Recipient\u2019s age public key';
+        return;
+      }
+      select.hidden = false;
+      const custom = select.value === '__custom__';
+      key.hidden = !custom;
+      keyLabelText.textContent = 'Recipient';
+    };
+
+    const populateRecipients = (list, preserveChoice = false) => {
+      savedRecipients = Array.isArray(list) ? list.filter((r) => r && typeof r.name === 'string' && typeof r.recipient === 'string' && AGE_RECIPIENT.test(r.recipient)) : [];
+      const prevVal = preserveChoice && !select.hidden ? select.value : '';
+      select.textContent = '';
+      if (!savedRecipients.length) {
+        syncSelectVisibility();
+        return;
+      }
+      for (const r of savedRecipients) {
+        const opt = document.createElement('option');
+        opt.value = r.recipient;
+        opt.textContent = `${r.name} (${truncateAgeKey(r.recipient)})`;
+        select.appendChild(opt);
+      }
+      const customOpt = document.createElement('option');
+      customOpt.value = '__custom__';
+      customOpt.textContent = 'Paste another age1\u2026 key\u2026';
+      select.appendChild(customOpt);
+
+      const target = (preserveChoice && prevVal) ? prevVal : (spec.recipient || remembered || '');
+      const match = savedRecipients.find((r) => r.recipient === target || r.name.toLowerCase() === String(target).toLowerCase());
+      if (match) {
+        select.value = match.recipient;
+      } else if (target === '__custom__' || (target && AGE_RECIPIENT.test(target))) {
+        select.value = '__custom__';
+        if (target !== '__custom__') key.value = target;
+      } else if (spec.recipient && !AGE_RECIPIENT.test(spec.recipient)) {
+        // Unresolved saved name from block spec: show custom input prefilled so host can still resolve or user can pick.
+        select.value = '__custom__';
+        key.value = spec.recipient;
+      } else {
+        select.value = savedRecipients[0].recipient;
+      }
+      syncSelectVisibility();
+    };
+
+    select.addEventListener('change', () => {
+      syncSelectVisibility();
+      if (select.value === '__custom__') key.focus();
+    });
+    populateRecipients(readRecipients(), false);
+
+    const onRecipientsUpdated = (ev) => {
+      if (!wrap.isConnected) {
+        window.removeEventListener('clanker-secure-recipients-changed', onRecipientsUpdated);
+        return;
+      }
+      populateRecipients(ev?.detail || readRecipients(), true);
+    };
+    window.addEventListener('clanker-secure-recipients-changed', onRecipientsUpdated);
 
     const textLabel = el('label', 'cui-secure-label', 'Private text');
     const text = el('textarea', 'cui-secure-input cui-secure-text is-masked');
@@ -1776,13 +1858,25 @@
       status.textContent = message;
       status.className = `cui-secure-status${kind ? ` is-${kind}` : ''}`;
     };
-    const busy = (on) => { key.disabled = text.disabled = save.disabled = reveal.disabled = on || streaming; };
+    const busy = (on) => { select.disabled = key.disabled = text.disabled = save.disabled = reveal.disabled = on || streaming; };
     busy(false);
     if (streaming) setStatus('Waiting for the full message\u2026');
     save.addEventListener('click', async (event) => {
       if (!event.isTrusted || save.disabled) return;
-      const recipient = key.value.trim();
-      if (!AGE_RECIPIENT.test(recipient)) { setStatus('Enter a native age public key starting with age1.', 'error'); key.focus(); return; }
+      const usingDropdown = !select.hidden && select.value !== '__custom__';
+      const recipient = (usingDropdown ? select.value : key.value).trim();
+      if (/age-secret-key-/i.test(recipient)) {
+        setStatus('Never paste a private key here. Use an age1\u2026 public key.', 'error');
+        (usingDropdown ? select : key).focus();
+        return;
+      }
+      const isNamedSpec = Boolean(spec.recipient && recipient.toLowerCase() === spec.recipient.toLowerCase());
+      const matchesSaved = savedRecipients.some((r) => r.recipient === recipient || r.name.toLowerCase() === recipient.toLowerCase());
+      if (!AGE_RECIPIENT.test(recipient) && !matchesSaved && !isNamedSpec) {
+        setStatus('Enter a native age public key starting with age1.', 'error');
+        (usingDropdown ? select : key).focus();
+        return;
+      }
       if (!text.value.length) { setStatus('Enter the text you want to encrypt.', 'error'); text.focus(); return; }
       if (utf8ByteLength(text.value) > SECURE_MAX_BYTES) { setStatus('Secure transfers are limited to 1 MiB.', 'error'); return; }
       if (typeof onSecureSave !== 'function') { setStatus('Secure Text Transfer is not available here.', 'error'); return; }
@@ -1793,7 +1887,9 @@
       busy(false);
       if (result && result.ok) {
         text.value = '';
-        try { localStorage.setItem('clanker.secureTransfer.recipient', recipient); } catch { /* optional */ }
+        if (AGE_RECIPIENT.test(recipient)) {
+          try { localStorage.setItem('clanker.secureTransfer.recipient', recipient); } catch { /* optional */ }
+        }
         setStatus(`Saved encrypted file: ${result.file}`, 'ok');
       } else {
         setStatus((result && result.error) || 'Could not save the encrypted file.', 'error');
@@ -1807,8 +1903,8 @@
     return wrap;
   }
 
-  function renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, streaming = false, store = null } = {}) {
-    if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, streaming });
+  function renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, streaming = false, store = null } = {}) {
+    if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, getSecureRecipients, streaming });
     if (spec.type === 'chart') return renderChart(spec);
     if (spec.type === 'plot') return renderPlot(spec, { streaming, store });
     if (spec.type === 'calc') return renderCalc(spec, { streaming, store });
@@ -1918,7 +2014,7 @@
    * items arrive, falling back to an informative `.cui-pending` pill until enough data is present.
    * Returns a DOM node (or `null` when callers should fall back to a plain code block).
    */
-  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, buildFallback = null } = {}) {
+  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, buildFallback = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
     if (!parsed.ok) {
@@ -1949,7 +2045,7 @@
     let body;
     try {
       if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, streaming, store: blockStore });
-      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, streaming, store: blockStore });
+      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, streaming, store: blockStore });
       if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
     } catch {
       if (streaming) {

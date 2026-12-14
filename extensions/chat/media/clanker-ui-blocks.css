@@ -730,6 +730,8 @@ body.vscode-light .cui-card {
   font: 12px/1.4 var(--font-mono, ui-monospace, monospace);
 }
 .cui-secure-input:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 1px; }
+.cui-secure-input[hidden] { display: none; }
+.cui-secure-select { font-family: var(--font-text, system-ui, sans-serif); cursor: pointer; }
 .cui-secure-text.is-masked { -webkit-text-security: disc; }
 .cui-secure-note { font: 11px/1.4 var(--font-text); color: var(--text-secondary, inherit); }
 .cui-secure-bar { display: flex; justify-content: flex-end; gap: 6px; }
