@@ -418,10 +418,11 @@
   let ringSource = window.ANTIGRAVITY_RING || 'split';
 
   function updateModelCard(card, quota, extras, connection) {
-    const gemini = card.dataset.agent === 'gemini';
+    const agent = card.dataset.agent;
+    const gemini = agent === 'gemini';
     // The circle is the quota's two windows (5h outside, week inside). Antigravity has three pools, so Settings picks which one
-    // the circle draws; a pool with only a weekly window is one circle, as wide as the outer ring.
-    let first = quota, second = quota?.secondary, single = isWeekly(quota);
+    // the circle draws; a pool with only a weekly window (or a single-window Grok allowance) is one circle, as wide as the outer ring.
+    let first = quota, second = quota?.secondary, single = isWeekly(quota) || (agent === 'grok' && !second);
     let fiveHour, weekly, argonWeek, segments = null;
     if (gemini) {
       // A weekly-only pool (the language server sometimes reports just that bucket) shows no 5h row.
@@ -467,10 +468,19 @@
     });
     card.classList.toggle('is-split', Boolean(segments));
     if (segments) drawSegments(card, segments);
-    const short = isWeekly(quota) ? null : quota;
-    const long = isWeekly(quota) ? quota : quota?.secondary;
+    const short = agent === 'grok' ? quota : (isWeekly(quota) ? null : quota);
+    const long = agent === 'grok' ? quota?.secondary : (isWeekly(quota) ? quota : quota?.secondary);
     const windows = [[pctOf(short), short], [pctOf(long), long]];
     const rows = card.querySelectorAll('.ring-row');
+    if (agent === 'grok') {
+      const label = quota?.windowLabel === 'month' ? 'Month'
+        : quota?.windowLabel === '24h' ? '24h'
+          : quota?.windowLabel === '7d' ? '7d'
+            : quota?.windowLabel && quota.windowLabel !== 'quota' ? quota.windowLabel : 'Quota';
+      rows[0].querySelector('.ring-row-name').textContent = label;
+      rows[1].hidden = !second;
+      if (second) rows[1].querySelector('.ring-row-name').textContent = second.windowLabel || '7d';
+    }
     if (gemini) {
       windows.push([pctOf(fiveHour), fiveHour], [pctOf(weekly), weekly], [pctOf(argonWeek), argonWeek]);
       rows[0].hidden = isWeekly(quota);
@@ -490,15 +500,16 @@
     // An account Google has not verified: its Claude/GPT limits cannot be read, and the blank rows should say why.
     if (gemini && extras?.needsVerify) for (const row of [rows[2], rows[3]]) if (!row.hidden) row.querySelector('.ring-row-eta').textContent = 'verify';
     card.querySelector('.model-card-5h').textContent = five === null ? '—' : `${five}%`;
-    card.querySelector('.model-card-7d').textContent = week === null ? (card.dataset.agent === 'copilot' ? '' : '—') : `${week}%`;
+    card.querySelector('.model-card-7d').textContent = week === null ? (agent === 'copilot' || agent === 'grok' ? '' : '—') : `${week}%`;
     card.querySelector('.model-card-reset').textContent = resetShort(wait?.resetsAt);
     card.classList.toggle('is-empty', five === null);
-    const agent = card.dataset.agent;
     const isAcpQuota = Boolean(quota?.isAcp);
     const acpUnavailable = isAcpQuota && quota.available === false;
+    const grokUnavailable = Boolean(quota?.unavailable && !quota?.unlimited);
+    const quotaUnavailable = acpUnavailable || grokUnavailable;
     const acpRateLimited = Boolean(isAcpQuota && quota.rateLimited);
-    card.classList.toggle('is-quota-unavailable', acpUnavailable);
-    if (acpUnavailable) {
+    card.classList.toggle('is-quota-unavailable', quotaUnavailable);
+    if (quotaUnavailable) {
       card.querySelector('.model-card-5h').textContent = acpRateLimited ? 'Limited' : '—';
       card.querySelector('.model-card-7d').textContent = '';
       const subParts = [];
@@ -506,20 +517,21 @@
       else if (quota.context && Number.isFinite(quota.context.percent)) subParts.push(`${quota.context.percent}% ctx`);
       card.querySelector('.model-card-reset').textContent = subParts.join(' · ') || 'No quota';
     }
-    const spent = Boolean(blocked) || acpRateLimited || (wait && !wait.stale && !wait.assumedReset && Number.isFinite(wait.remaining)
-      && wait.remaining <= 0 && wait.resetsAt * 1000 > Date.now());
-    const burn = acpUnavailable
+    const spent = Boolean(blocked) || acpRateLimited || Boolean(first?.exhausted) || (wait && !wait.stale && !wait.assumedReset && Number.isFinite(wait.remaining)
+      && wait.remaining <= 0 && (wait.resetsAt == null || wait.resetsAt * 1000 > Date.now()));
+    card.classList.toggle('is-exhausted', Boolean(spent && !quotaUnavailable));
+    const burn = quotaUnavailable
       ? (acpRateLimited ? 'Rate limited by provider' : (quota.reason || 'Quota not reported by provider'))
       : (spent ? 'Usage is spent' : window.burnRate.describe(first));
-    const pace = acpUnavailable || spent ? null : window.burnRate.estimate(first);
+    const pace = quotaUnavailable || spent ? null : window.burnRate.estimate(first);
     const burnLabel = card.querySelector('.ring-burn');
     // One line, "7m of Usage remaining": the time until the quota is spent at the pace so far, or "Lasts" when the window resets first.
     // The full sentence stays in the tooltip.
-    burnLabel.querySelector('.ring-burn-label').textContent = acpUnavailable ? 'Quota unavailable' : spent ? '' : pace?.resetsFirst ? 'until the reset' : 'of Usage remaining';
-    burnLabel.querySelector('.ring-burn-val').textContent = acpUnavailable ? (acpRateLimited ? 'Rate limited' : '—') : spent ? 'Usage is spent' : !pace ? '–' : pace.resetsFirst ? 'Lasts' : window.burnRate.duration(pace.minutesLeft);
+    burnLabel.querySelector('.ring-burn-label').textContent = quotaUnavailable ? 'Quota unavailable' : spent ? '' : pace?.resetsFirst ? 'until the reset' : 'of Usage remaining';
+    burnLabel.querySelector('.ring-burn-val').textContent = quotaUnavailable ? (acpRateLimited ? 'Rate limited' : '—') : spent ? 'Usage is spent' : !pace ? '–' : pace.resetsFirst ? 'Lasts' : window.burnRate.duration(pace.minutesLeft);
     burnLabel.classList.toggle('is-spent', Boolean(spent));
     burnLabel.classList.toggle('is-low', spent || pace?.resetsFirst === false);
-    if (acpUnavailable) {
+    if (quotaUnavailable) {
       const tipLines = [`${ringName(agent)}: Quota unavailable — ${quota.reason || 'Quota not reported by provider'}`];
       if (quota.context && Number.isFinite(quota.context.used)) {
         const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1000))}k`);
@@ -529,14 +541,28 @@
       if (acpRateLimited) tipLines.push(`Rate limited: ${quota.rateLimitDetail || 'Provider rate limit active'}`);
       card.title = tipLines.join('\n');
     } else {
+      const windowPhrase = first?.windowMinutes > 10080
+        ? `month's ${first.detail?.what || 'allowance'}`
+        : isWeekly(first)
+          ? 'week'
+          : first?.windowLabel === '24h'
+            ? '24h window'
+            : first?.windowLabel && first.windowLabel !== 'quota'
+              ? `${first.windowLabel} window`
+              : agent === 'grok'
+                ? 'allowance'
+                : '5h window';
       card.title = segments
         ? `${ringName(agent)}: ${segments.map((pool) => `${pool.label} ${pool.windows.length ? pool.windows.map(windowSummary).join(', ') : 'no live quota'}`).join(' · ')}`
-        : `${ringName(agent)}: ${reported === null ? 'no live quota' : `${reported}% of the ${first?.windowMinutes > 10080 ? `month's ${first.detail?.what || 'allowance'}` : single ? 'week' : '5h window'} left`}${first?.resetsAt ? `, ${resetsIn(first.resetsAt)}` : ''}${second ? `; ${windowSummary(second)}` : ''}`;
+        : `${ringName(agent)}: ${reported === null ? 'no live quota' : `${reported}% of the ${windowPhrase} left`}${first?.resetsAt ? `, ${resetsIn(first.resetsAt)}` : ''}${second ? `; ${windowSummary(second)}` : ''}`;
       if (blocked) card.title += '\nThe 5h window is blocked until the 7d allowance resets.';
       if (first?.detail && first.windowMinutes > 10080) {
         const { plan, used, entitlement, what } = first.detail;
         const count = Number(used).toLocaleString(undefined, { maximumFractionDigits: what === 'AI credits' ? 3 : 0 });
         card.title += `\n${plan}: ${count} of ${entitlement} ${what} used this month`;
+      } else if (agent === 'grok' && first?.detail && Number.isFinite(first.detail.entitlement) && Number.isFinite(first.detail.used)) {
+        const { plan, used, entitlement, what } = first.detail;
+        card.title += `\n${plan || 'Grok'}: ${used} of ${entitlement}${what ? ` ${what}` : ''} used`;
       }
       if (isAcpQuota && quota.context && Number.isFinite(quota.context.used)) {
         const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1000))}k`);
@@ -589,15 +615,19 @@
   const ringName = (agent) => `${names[agent] || agent}${agent === 'gemini' && activeAccount() ? ` · ${activeAccount()}` : ''}`;
   let favoriteAgents = new Set((window.MODEL_CATALOG || []).map((model) => model.agent));
   const isAcpProvider = (agent) => Boolean((window.PROVIDERS || []).find((p) => p.id === agent)?.isAcp);
+  const isUnlimitedQuota = (quota) => Boolean(quota && (quota.unlimited === true || quota.hideRing === true));
   // An unavailable CLI's models leave the catalog, but its ring stays (red) so hovering can say why and offer a retry.
-  const usableAgents = () => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
-    .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable) && (!connections || connections[agent]?.enabled || isAcpProvider(agent)));
+  // A healthy provider reporting an unlimited plan hides its usage ring entirely.
+  const usableAgents = (quotas = lastQuotas) => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
+    .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable)
+      && (!connections || connections[agent]?.enabled || isAcpProvider(agent))
+      && !(isUnlimitedQuota(quotas?.[agent]) && !connections?.[agent]?.fault));
   const poolsOf = (quotas) => ({ claudeGpt: quotas?.antigravityClaudeGpt, argon: quotas?.antigravityArgon, needsVerify: Boolean(quotas?.antigravityAccount?.needsVerify) });
   let countdownActive = false;
   function renderModelCards(quotas) {
     countdownActive = resetWithinMinute(quotas);
     syncQuotaSecTimer();
-    const agents = usableAgents();
+    const agents = usableAgents(quotas);
     if ([...modelCards.children].map((card) => card.dataset.agent).join() !== agents.join()) modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotas?.[agent], poolsOf(quotas), connections?.[agent])));
     else agents.forEach((agent, i) => updateModelCard(modelCards.children[i], quotas?.[agent], poolsOf(quotas), connections?.[agent]));
     markSwitching();

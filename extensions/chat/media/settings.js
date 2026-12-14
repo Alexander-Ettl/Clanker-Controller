@@ -3115,7 +3115,7 @@
 
     // "Show usage" on an account: a small glass popover under the pill. It asks the extension (lib/account-usage.js), which
     // reads that one account without switching to it, and shows each window's share left and when it resets.
-    const USAGE_AGENTS = new Set(['gemini', 'codex', 'copilot']);
+    const USAGE_AGENTS = new Set(['gemini', 'codex', 'copilot', 'grok']);
     let usagePop = null; // { agent, id, el, close }
     const resetText = (seconds) => {
       if (!seconds) return 'Not used yet';
@@ -3388,7 +3388,15 @@
       if (message?.type !== 'accountUsage' || !usagePop || usagePop.agent !== message.agent || usagePop.id !== message.id) return;
       const body = usagePop.el.querySelector('.cs-acct-usage-body');
       body.replaceChildren();
-      if (message.error || !message.windows?.length) {
+      if (message.unlimited) {
+        const status = document.createElement('p');
+        status.className = 'cs-acct-usage-unlimited';
+        status.textContent = 'Unlimited';
+        const note = document.createElement('p');
+        note.className = 'cs-acct-usage-hint';
+        note.textContent = 'Unlimited usage on this plan — no usage ring is shown.';
+        body.append(status, note);
+      } else if (message.error || !message.windows?.length) {
         const error = document.createElement('p');
         error.className = 'cs-acct-usage-error';
         error.textContent = message.error || 'No usage was reported for this account.';

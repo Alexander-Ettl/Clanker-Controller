@@ -30,6 +30,7 @@
     "extensions/chat/lib/context-reset.js",
     "extensions/chat/lib/git-tree.js",
     "extensions/chat/lib/google-spend-cap.js",
+    "extensions/chat/lib/grok-usage.js",
     "extensions/chat/lib/lifecycle-hooks.js",
     "extensions/chat/lib/paths.js",
     "extensions/chat/lib/post-turn-checks.js",
