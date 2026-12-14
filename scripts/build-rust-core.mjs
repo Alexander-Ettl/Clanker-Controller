@@ -537,10 +537,12 @@ function buildTarget(spec, outDir) {
   const staleBin = path.join(destDir, spec.binName);
   if (fs.existsSync(staleBin)) fs.rmSync(staleBin, { force: true });
   const destDaemon = path.join(destDir, spec.daemonBinName);
-  fs.copyFileSync(builtDaemon, destDaemon);
+  const tmpDaemon = `${destDaemon}.tmp-${process.pid}`;
+  fs.copyFileSync(builtDaemon, tmpDaemon);
   if (!spec.isWindows && process.platform !== 'win32') {
-    fs.chmodSync(destDaemon, 0o755);
+    fs.chmodSync(tmpDaemon, 0o755);
   }
+  fs.renameSync(tmpDaemon, destDaemon);
 
   const { manifestPath, manifest } = generateManifest(absOut);
   const daemonEntry = manifest.daemons?.[spec.platformKey];
