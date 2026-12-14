@@ -11869,16 +11869,40 @@ class LauncherViewProvider {
         if (message.force) this.usageHistory.cache.clear();
         const seq = (this.usageHistorySeq = (this.usageHistorySeq || 0) + 1);
         const meter = this.deps.getCostMeter?.();
+        const registry = this.deps.projects || this.deps.chatWindowManager?.deps?.projects;
+        const registeredProjects = registry?.list?.() || [];
+        const iconById = new Map();
+        for (const p of registeredProjects) {
+          if (!p?.id) continue;
+          const desc = describeProject(p);
+          if (desc.iconUri) iconById.set(String(p.id), desc.iconUri);
+        }
         void this.usageHistory.computeFromStoreAsync({
           chatStore: this.deps.chatStore,
-          projects: this.deps.projects?.list?.() || [],
+          projects: registeredProjects,
           livePrices: meter?.live?.prices || {},
           liveAt: meter?.live?.fetchedAt || null,
           range: message.range || '30d',
           isCancelled: () => seq !== this.usageHistorySeq || !this.view,
         }).then((data) => {
           if (!data || seq !== this.usageHistorySeq) return;
-          this.view?.webview.postMessage({ type: 'usageHistory', data });
+          const attachIcon = (entry) => {
+            if (!entry || !entry.id) return entry;
+            const iconUri = iconById.get(String(entry.id)) || null;
+            return iconUri ? { ...entry, iconUri } : entry;
+          };
+          const enriched = {
+            ...data,
+            byProject: Array.isArray(data.byProject) ? data.byProject.map(attachIcon) : [],
+            projectStats: data.projectStats
+              ? {
+                  ...data.projectStats,
+                  most: attachIcon(data.projectStats.most),
+                  least: attachIcon(data.projectStats.least),
+                }
+              : data.projectStats,
+          };
+          this.view?.webview.postMessage({ type: 'usageHistory', data: enriched });
         }, (error) => {
           log.error('usage history', 'Could not compute usage history:', error);
           if (seq === this.usageHistorySeq) this.view?.webview.postMessage({ type: 'usageHistory', error: error?.message || 'Could not read usage history.' });
@@ -14785,7 +14809,7 @@ function activate(context) {
   });
   const launcherDeps = {
     settingsFile, groqAccount, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
-    cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
+    cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, projects, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
     skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void context.globalState.update('skillPrefs', value) },

@@ -7120,6 +7120,7 @@
     function projectIcons(projects) {
       dictProjects = projects;
       renderDictionary();
+      if (uhState.data) renderUsageHistory();
       $('projectIconCount').textContent = `${projects.length}`;
       $('projectIconCount').setAttribute('aria-label', `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`);
       if (!projects.length) {
@@ -7508,6 +7509,65 @@
       }
     }
 
+    const UH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const UH_TILE_TONES = [
+      { bg: 'rgba(217, 119, 66, 0.16)', fg: '#e68c57', lightFg: '#b45309' },
+      { bg: 'rgba(124, 111, 245, 0.16)', fg: '#a59bf9', lightFg: '#5b4cd4' },
+      { bg: 'rgba(56, 189, 248, 0.16)', fg: '#56c2f5', lightFg: '#0369a1' },
+      { bg: 'rgba(52, 195, 143, 0.16)', fg: '#34c38f', lightFg: '#0f766e' },
+      { bg: 'rgba(245, 158, 11, 0.16)', fg: '#f0b144', lightFg: '#b45309' },
+      { bg: 'rgba(236, 72, 153, 0.15)', fg: '#ec7ab1', lightFg: '#be185d' },
+    ];
+    function buildUhProjectLookup() {
+      const map = new Map();
+      for (const p of dictProjects || []) {
+        if (p?.id) map.set(String(p.id), p);
+      }
+      return map;
+    }
+    function resolveUhProjectMeta(item, lookup) {
+      const reg = item?.id ? lookup.get(String(item.id)) : null;
+      const rawLabel = String(item?.label || '').trim();
+      const label = (rawLabel && (!UH_UUID_RE.test(rawLabel) || !reg?.name))
+        ? rawLabel
+        : (reg?.name || rawLabel || item?.id || 'Unassigned');
+      const iconUri = item?.iconUri || reg?.iconUri || null;
+      return { label, iconUri };
+    }
+    function uhProjectToneIndex(seed) {
+      let h = 0;
+      const s = String(seed || '');
+      for (let i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) >>> 0;
+      return h % UH_TILE_TONES.length;
+    }
+    function makeUhProjectTile(item, lookup, size = 'md') {
+      const { label, iconUri } = resolveUhProjectMeta(item, lookup);
+      const tile = document.createElement('span');
+      tile.className = `cs-uh-proj-icon is-${size}`;
+      tile.setAttribute('aria-hidden', 'true');
+      tile.textContent = monogram(label);
+      if (item?.id && item.id !== 'unassigned') {
+        const tone = UH_TILE_TONES[uhProjectToneIndex(item.id || label)];
+        tile.style.setProperty('--uh-tile-bg', tone.bg);
+        tile.style.setProperty('--uh-tile-fg', tone.fg);
+        tile.style.setProperty('--uh-tile-fg-light', tone.lightFg);
+        tile.classList.add('is-tinted');
+      }
+      if (iconUri) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.draggable = false;
+        img.addEventListener('load', () => {
+          img.classList.toggle('is-dark', Boolean(window.isDarkIcon?.(img)));
+          tile.classList.remove('is-tinted');
+          tile.classList.add('has-img');
+          tile.replaceChildren(img);
+        });
+        img.src = iconUri;
+      }
+      return tile;
+    }
+
     function renderUhProjectCharts(data) {
       const donutWrap = $('uhDonutWrap');
       const donutSub = $('uhDonutSub');
@@ -7519,6 +7579,7 @@
       distWrap.replaceChildren();
       extremesEl.replaceChildren();
 
+      const lookup = buildUhProjectLookup();
       const projects = (data?.byProject || []).filter((p) => (p.total || 0) > 0);
       const stats = data?.projectStats || {};
       const grand = Math.max(1, data?.totals?.total || projects.reduce((s, p) => s + (p.total || 0), 0));
@@ -7543,12 +7604,17 @@
       const top = projects.slice(0, TOP_SLICES);
       const rest = projects.slice(TOP_SLICES);
       const restTotal = rest.reduce((sum, p) => sum + (p.total || 0), 0);
-      const slices = top.map((p, i) => ({
-        label: p.label,
-        total: p.total,
-        share: p.total / grand,
-        color: UH_PROJECT_PALETTE[i % (UH_PROJECT_PALETTE.length - 1)],
-      }));
+      const slices = top.map((p, i) => {
+        const meta = resolveUhProjectMeta(p, lookup);
+        return {
+          id: p.id,
+          label: meta.label,
+          iconUri: meta.iconUri,
+          total: p.total,
+          share: p.total / grand,
+          color: UH_PROJECT_PALETTE[i % (UH_PROJECT_PALETTE.length - 1)],
+        };
+      });
       if (restTotal > 0) {
         slices.push({
           label: `Other ${rest.length} project${rest.length === 1 ? '' : 's'}`,
@@ -7606,9 +7672,21 @@
 
         const row = document.createElement('button');
         row.type = 'button';
-        row.className = 'cs-uh-donut-row';
-        row.innerHTML = `<i style="background:${slice.color}"></i><span class="cs-uh-donut-name"></span><span class="cs-uh-donut-pct">${fmtShare(slice.share)}</span>`;
-        row.querySelector('.cs-uh-donut-name').textContent = slice.label;
+        row.className = `cs-uh-donut-row${slice.isOther ? ' is-other' : ''}`;
+        const swatch = document.createElement('i');
+        swatch.className = 'cs-uh-donut-swatch';
+        swatch.style.background = slice.color;
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'cs-uh-donut-name';
+        nameSpan.textContent = slice.label;
+        const pctSpan = document.createElement('span');
+        pctSpan.className = 'cs-uh-donut-pct';
+        pctSpan.textContent = fmtShare(slice.share);
+        if (slice.isOther) {
+          row.append(swatch, nameSpan, pctSpan);
+        } else {
+          row.append(swatch, makeUhProjectTile(slice, lookup, 'sm'), nameSpan, pctSpan);
+        }
         row.title = `${slice.label}: ${fmtTokens(slice.total)} tokens (${fmtShare(slice.share)})`;
         const focusSlice = () => {
           arcNodes.forEach((a, j) => a.classList.toggle('is-dim', j !== idx));
@@ -7670,6 +7748,7 @@
       const n = projects.length;
 
       projects.forEach((p, idx) => {
+        const pMeta = resolveUhProjectMeta(p, lookup);
         const h = Math.max(2, yFrac(p.total) * plotH);
         const cx = padL + idx * step + step / 2;
         const bx = cx - barW / 2;
@@ -7698,7 +7777,7 @@
           fill,
         }));
         const show = () => {
-          distReadout.textContent = `#${p.rank} ${p.label} · ${fmtTokens(p.total)} (${fmtShare(p.share)})${p.usd > 0 ? ` · ≈ ${fmtCost(p.usd)}` : ''}`;
+          distReadout.textContent = `#${p.rank} ${pMeta.label} · ${fmtTokens(p.total)} (${fmtShare(p.share)})${p.usd > 0 ? ` · ≈ ${fmtCost(p.usd)}` : ''}`;
         };
         g.addEventListener('mouseenter', show);
         g.addEventListener('focus', show);
@@ -7714,22 +7793,27 @@
       distSvg.append(leftLbl, rightLbl);
       distWrap.append(distSvg);
 
-      // Most / Least callout pills
-      if (stats.most) {
-        const hi = document.createElement('div');
-        hi.className = 'cs-uh-extreme is-most';
-        hi.innerHTML = `<span class="cs-uh-ext-tag">Most</span><span class="cs-uh-ext-name"></span><span class="cs-uh-ext-val">${fmtTokens(stats.most.total)} (${fmtShare(stats.most.share)})</span>`;
-        hi.querySelector('.cs-uh-ext-name').textContent = stats.most.label;
-        hi.title = `Highest token project: ${stats.most.label} — ${fmtTokens(stats.most.total)} tokens`;
-        extremesEl.append(hi);
-      }
+      // Most / Least callout rows with project icons
+      const appendExtreme = (entry, tagLabel, cls, titlePrefix) => {
+        const meta = resolveUhProjectMeta(entry, lookup);
+        const row = document.createElement('div');
+        row.className = `cs-uh-extreme ${cls}`;
+        const tag = document.createElement('span');
+        tag.className = 'cs-uh-ext-tag';
+        tag.textContent = tagLabel;
+        const name = document.createElement('span');
+        name.className = 'cs-uh-ext-name';
+        name.textContent = meta.label;
+        const val = document.createElement('span');
+        val.className = 'cs-uh-ext-val';
+        val.textContent = `${fmtTokens(entry.total)} · ${fmtShare(entry.share)}`;
+        row.append(tag, makeUhProjectTile(entry, lookup, 'sm'), name, val);
+        row.title = `${titlePrefix}: ${meta.label} — ${fmtTokens(entry.total)} tokens (${fmtShare(entry.share)})`;
+        extremesEl.append(row);
+      };
+      if (stats.most) appendExtreme(stats.most, 'Most', 'is-most', 'Highest token project');
       if (stats.least && (!stats.most || stats.least.id !== stats.most.id)) {
-        const lo = document.createElement('div');
-        lo.className = 'cs-uh-extreme is-least';
-        lo.innerHTML = `<span class="cs-uh-ext-tag">Least</span><span class="cs-uh-ext-name"></span><span class="cs-uh-ext-val">${fmtTokens(stats.least.total)} (${fmtShare(stats.least.share)})</span>`;
-        lo.querySelector('.cs-uh-ext-name').textContent = stats.least.label;
-        lo.title = `Lowest active project: ${stats.least.label} — ${fmtTokens(stats.least.total)} tokens`;
-        extremesEl.append(lo);
+        appendExtreme(stats.least, 'Least', 'is-least', 'Lowest active project');
       }
     }
 
@@ -7740,14 +7824,19 @@
       const foot = $('uhProjectsFoot');
       container.replaceChildren();
 
-      const all = data?.byProject || [];
+      const lookup = buildUhProjectLookup();
+      const resolveLabel = (item) => resolveUhProjectMeta(item, lookup).label;
+
+      const all = (data?.byProject || []).map((p) => ({ ...p, _label: resolveLabel(p) }));
       const stats = data?.projectStats || {};
       const q = String(uhState.projFilter || '').trim().toLowerCase();
       title.textContent = all.length ? `Token usage by project (${all.length})` : 'Token usage by project';
+      const mostLabel = stats.most ? resolveLabel(stats.most) : '';
+      const leastLabel = stats.least ? resolveLabel(stats.least) : '';
       sub.textContent = stats.most && stats.least && all.length > 1
-        ? `Most: ${stats.most.label} (${fmtTokens(stats.most.total)}) · Least: ${stats.least.label} (${fmtTokens(stats.least.total)})`
+        ? `Most: ${mostLabel} (${fmtTokens(stats.most.total)}) · Least: ${leastLabel} (${fmtTokens(stats.least.total)})`
         : all.length === 1
-          ? `${all[0].label} · ${fmtTokens(all[0].total)} tokens`
+          ? `${all[0]._label} · ${fmtTokens(all[0].total)} tokens`
           : 'No project token usage recorded in this period.';
 
       if (!all.length) {
@@ -7759,13 +7848,15 @@
         return;
       }
 
-      const filtered = q ? all.filter((p) => p.label.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)) : [...all];
+      const filtered = q
+        ? all.filter((p) => p._label.toLowerCase().includes(q) || String(p.id || '').toLowerCase().includes(q))
+        : [...all];
       if (uhState.projSort === 'least') {
-        filtered.sort((a, b) => a.total - b.total || a.usd - b.usd || a.label.localeCompare(b.label));
+        filtered.sort((a, b) => a.total - b.total || a.usd - b.usd || a._label.localeCompare(b._label));
       } else if (uhState.projSort === 'name') {
-        filtered.sort((a, b) => a.label.localeCompare(b.label));
+        filtered.sort((a, b) => a._label.localeCompare(b._label));
       } else {
-        filtered.sort((a, b) => b.total - a.total || b.usd - a.usd || a.label.localeCompare(b.label));
+        filtered.sort((a, b) => b.total - a.total || b.usd - a.usd || a._label.localeCompare(b._label));
       }
 
       if (!filtered.length) {
@@ -7782,17 +7873,17 @@
 
       const header = document.createElement('div');
       header.className = 'cs-uh-row cs-uh-proj-row is-head';
-      header.innerHTML = '<span>Project</span><span class="is-num">Input</span><span class="is-num">Output</span><span class="is-num">Cache</span><span class="is-num">Total</span><span class="is-num">Share</span><span class="is-num">API cost</span>';
+      header.innerHTML = '<span>Project</span><span class="is-num">Tokens</span><span class="is-num">Share</span><span class="is-num">API cost</span>';
       container.append(header);
 
       for (const item of filtered) {
         const row = document.createElement('div');
         row.className = 'cs-uh-row cs-uh-proj-row';
+        const breakdownTip = `Input ${fmtTokens(item.input)} · Output ${fmtTokens(item.output)} · Cache ${fmtTokens(item.cache)}`;
+        row.title = `${item._label} — ${breakdownTip}`;
 
-        const nameCol = document.createElement('div');
-        nameCol.className = 'cs-uh-name-col';
-        const nameTop = document.createElement('div');
-        nameTop.className = 'cs-uh-name-top';
+        const projCell = document.createElement('div');
+        projCell.className = 'cs-uh-proj-cell';
 
         const rank = document.createElement('span');
         const isTop = item.rank <= 3;
@@ -7801,25 +7892,35 @@
         rank.textContent = `#${item.rank}`;
         rank.title = isTop ? 'Top token consumer' : isBottom ? 'Lowest token consumer' : `Rank #${item.rank} of ${totalCount}`;
 
-        const dot = document.createElement('i');
-        dot.className = 'cs-uh-dot';
-        dot.style.background = UH_PROVIDER_COLORS[item.provider] || 'var(--accent)';
-        dot.title = `Primary provider: ${UH_PROVIDER_NAMES[item.provider] || item.provider}`;
+        const tile = makeUhProjectTile(item, lookup, 'md');
+
+        const bodyCol = document.createElement('div');
+        bodyCol.className = 'cs-uh-proj-body';
 
         const lbl = document.createElement('span');
         lbl.className = 'cs-uh-name';
-        lbl.textContent = item.label || item.id;
-        lbl.title = lbl.textContent;
+        lbl.textContent = item._label;
+        lbl.title = item._label;
 
-        const meta = document.createElement('span');
-        meta.className = 'cs-uh-sub';
-        meta.textContent = `${item.chats || 0}c · ${item.turns || 0}t`;
-        meta.title = `${item.chats || 0} chat${item.chats === 1 ? '' : 's'}, ${item.turns || 0} turn${item.turns === 1 ? '' : 's'}`;
+        const metaRow = document.createElement('div');
+        metaRow.className = 'cs-uh-proj-meta';
 
-        nameTop.append(rank, dot, lbl, meta);
+        const provDot = document.createElement('i');
+        provDot.className = 'cs-uh-dot';
+        provDot.style.background = UH_PROVIDER_COLORS[item.provider] || 'var(--accent)';
+        provDot.title = `Primary provider: ${UH_PROVIDER_NAMES[item.provider] || item.provider}`;
+
+        const counts = document.createElement('span');
+        counts.className = 'cs-uh-sub';
+        const cCount = item.chats || 0;
+        const tCount = item.turns || 0;
+        counts.textContent = `${cCount} ${cCount === 1 ? 'chat' : 'chats'} · ${tCount.toLocaleString()} ${tCount === 1 ? 'turn' : 'turns'}`;
+
+        metaRow.append(provDot, counts);
 
         const barTrack = document.createElement('div');
         barTrack.className = 'cs-uh-micro-bar';
+        barTrack.title = breakdownTip;
         const widthPct = Math.max(2, (item.total / maxTotal) * 100);
         const total = Math.max(1, item.total);
         for (const [val, color] of [[item.input, UH_TYPE_COLORS.input], [item.output, UH_TYPE_COLORS.output], [item.cache, UH_TYPE_COLORS.cache]]) {
@@ -7830,24 +7931,35 @@
           seg.style.background = color;
           barTrack.append(seg);
         }
-        nameCol.append(nameTop, barTrack);
 
-        const cell = (txt, extra = '') => {
-          const s = document.createElement('span');
-          s.className = `is-num${extra ? ` ${extra}` : ''}`;
-          s.textContent = txt;
-          return s;
-        };
+        bodyCol.append(lbl, metaRow, barTrack);
+        projCell.append(rank, tile, bodyCol);
 
-        row.append(
-          nameCol,
-          cell(fmtTokens(item.input), 'is-in'),
-          cell(fmtTokens(item.output), 'is-out'),
-          cell(fmtTokens(item.cache), 'is-cache'),
-          cell(fmtTokens(item.total), 'is-total'),
-          cell(fmtShare(item.share), 'is-share'),
-          cell(item.usd > 0 ? `≈ ${fmtCost(item.usd)}` : '—', 'is-cost'),
-        );
+        const tokCell = document.createElement('div');
+        tokCell.className = 'cs-uh-metric-cell';
+        const tokVal = document.createElement('span');
+        tokVal.className = 'is-num is-total';
+        tokVal.textContent = fmtTokens(item.total);
+        const tokSub = document.createElement('span');
+        tokSub.className = 'cs-uh-metric-sub';
+        if (item.cache > 0) {
+          const cachePct = Math.round((item.cache / total) * 100);
+          tokSub.textContent = `${cachePct}% cache`;
+        } else {
+          tokSub.textContent = `${fmtTokens(item.input)} in · ${fmtTokens(item.output)} out`;
+        }
+        tokSub.title = breakdownTip;
+        tokCell.append(tokVal, tokSub);
+
+        const shareCell = document.createElement('span');
+        shareCell.className = `is-num is-share${item.share >= 0.1 ? ' is-strong' : ''}`;
+        shareCell.textContent = fmtShare(item.share);
+
+        const costCell = document.createElement('span');
+        costCell.className = 'is-num is-cost';
+        costCell.textContent = item.usd > 0 ? `≈ ${fmtCost(item.usd)}` : '—';
+
+        row.append(projCell, tokCell, shareCell, costCell);
         container.append(row);
       }
 

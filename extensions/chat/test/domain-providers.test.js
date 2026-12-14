@@ -2735,6 +2735,54 @@ test('summarizeRecords aggregates 30+ projects with ranks, share, most/least ext
   assert.ok(summary.projectStats.medianTokens < summary.projectStats.most.total);
 });
 
+test('LauncherViewProvider requestUsageHistory resolves registered project names and attaches iconUri', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const Module = require('node:module');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uh-launcher-proj-'));
+  const iconSvg = path.join(tmpDir, 'logo.svg');
+  fs.writeFileSync(iconSvg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#fff"/></svg>');
+  const projId = '59c53ff0-5913-4e48-8287-5775375054f4';
+  const origLoad = Module._load;
+  Module._load = function (req, parent, isMain) {
+    if (req === 'vscode') return { env: { language: 'en' }, workspace: { getConfiguration: () => ({ get: (_, d) => d }) } };
+    return origLoad.call(this, req, parent, isMain);
+  };
+  try {
+    const { LauncherViewProvider } = require('../extension.js');
+    const posted = [];
+    const fakeStore = {
+      list: () => [{ id: 'c1', updatedAt: '2026-12-10T10:00:00Z', messageCount: 2, projectId: projId }],
+      load: () => ({
+        id: 'c1',
+        projectId: projId,
+        updatedAt: '2026-12-10T10:00:00Z',
+        messages: [{ role: 'assistant', agent: 'claude', model: 'claude-sonnet-5-5', at: new Date().toISOString(), usage: { fresh: 5000, cachedInput: 40000, cacheWrite: 0, output: 1000 } }],
+      }),
+      loadAsync: async () => fakeStore.load(),
+    };
+    const fakeProjects = { list: () => [{ id: projId, name: 'Clanker Controller', root: tmpDir, icon: iconSvg }] };
+    const provider = new LauncherViewProvider(null, {
+      chatStore: fakeStore,
+      chatWindowManager: { deps: { projects: fakeProjects } },
+      getCostMeter: () => null,
+    });
+    provider.view = { webview: { postMessage: (msg) => { posted.push(msg); return Promise.resolve(true); } } };
+    await provider.handleMessage({ type: 'requestUsageHistory', range: '30d' });
+    await new Promise((r) => setTimeout(r, 40));
+    const msg = posted.find((m) => m.type === 'usageHistory');
+    assert.ok(msg?.data, 'expected usageHistory message');
+    assert.equal(msg.data.byProject[0].label, 'Clanker Controller');
+    assert.ok(msg.data.byProject[0].iconUri?.startsWith('data:image/svg+xml;base64,'), 'expected iconUri on byProject entry');
+    assert.equal(msg.data.projectStats.most.label, 'Clanker Controller');
+    assert.ok(msg.data.projectStats.most.iconUri?.startsWith('data:image/svg+xml;base64,'), 'expected iconUri on projectStats.most');
+  } finally {
+    Module._load = origLoad;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 })();
 
 // === Consolidated from agy-wrapper.test.js ===
