@@ -1,10 +1,28 @@
 /* PDF.js 6.4.299 is bundled locally: previews never upload documents. */
 (() => {
-  const base = new URL('vendor/pdfjs/', document.currentScript.src).href;
-  let library;
-  let extrasPromise;
+  interface PdfThumbnail {
+    uri: string;
+    pages: number;
+  }
+
+  interface PdfRenderedPage {
+    pageNumber: number;
+    numPages: number;
+    dataUrl: string;
+    width: number;
+    height: number;
+  }
+
+  interface PdfViewerOptions {
+    onSave?: (marks: any[]) => Promise<void> | void;
+  }
+
+  const scriptSrc = (document.currentScript as HTMLScriptElement | null)?.src || '';
+  const base = new URL('vendor/pdfjs/', window.CLANKER_LAZY_ASSETS?.mediaRoot || scriptSrc || window.location.href).href;
+  let library: Promise<any> | null;
+  let extrasPromise: Promise<{ cMapUrl: string; standardFontDataUrl: string } | null> | null;
   let extrasReqSeq = 0;
-  const thumbnails = new Map();
+  const thumbnails = new Map<string, Promise<PdfThumbnail>>();
   function pdfLibrary() {
     if (!library) {
       library = import(`${base}pdf.min.mjs`).then(pdfjs => {
@@ -97,7 +115,7 @@
       return { pageNumber, numPages: pdf.numPages, dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
     } finally { await task.destroy(); }
   }
-  function viewer(uri, name, unit = 'page', { onSave } = {}) {
+  function viewer(uri: string, name: string, unit = 'page', { onSave }: PdfViewerOptions = {}) {
     const element = document.createElement('div'); element.className = 'pdf-preview';
     const content = document.createElement('div'); content.className = 'pdf-preview-page';
     const status = document.createElement('span'); status.setAttribute('role', 'status'); status.textContent = 'Loading PDF…';
@@ -245,7 +263,7 @@
       const piece = document.createRange();
       for (let node = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); node && rects.length < 160; node = walker.nextNode()) {
         piece.setStart(node, range.startContainer === node ? range.startOffset : 0);
-        piece.setEnd(node, range.endContainer === node ? range.endOffset : node.length);
+        piece.setEnd(node, range.endContainer === node ? range.endOffset : (node as Text).length);
         rects.push(...[...piece.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0));
       }
       if (!rects.length) return null;
@@ -330,7 +348,7 @@
       updateNavigation();
       paint();
     }
-    function writeComment(point, text) {
+    function writeComment(point: number[], text?: string) {
       const page = pageNumber();
       pending = point;
       armed = false;
@@ -362,7 +380,8 @@
       paint();
     };
     content.addEventListener('click', event => {
-      if (!armed || !getPage()?.frame.contains(event.target) || event.target.closest('button')) return;
+      const target = event.target as Node | null;
+      if (!armed || !getPage()?.frame.contains(target) || (target as Element | null)?.closest?.('button')) return;
       writeComment(toPdf(event.clientX, event.clientY));
     });
     undo.onclick = () => { marks.pop(); change(); };

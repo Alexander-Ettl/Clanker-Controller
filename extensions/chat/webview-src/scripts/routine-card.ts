@@ -160,7 +160,7 @@
           resizeRaf = requestAnimationFrame(() => {
             resizeRaf = null;
             for (const entry of entries) {
-              const card = entry.target;
+              const card = entry.target as HTMLElement;
               if (!card?.isConnected) continue;
               const runId = card.dataset.runId;
               const nextCap = maxInlineColsForWidth(card.clientWidth || 640);
@@ -224,10 +224,11 @@
     }
 
     document.addEventListener('pointerdown', (event) => {
-      if (!orchPopover.hidden && !orchPopover.contains(event.target) && !event.target.closest?.('.rtn-orch-trigger')) {
+      const target = event.target as Element | null;
+      if (!orchPopover.hidden && !orchPopover.contains(target) && !target?.closest?.('.rtn-orch-trigger')) {
         closeOrchPopover(false);
       }
-      if (!hoverCard.hidden && !hoverCard.contains(event.target)) {
+      if (!hoverCard.hidden && !hoverCard.contains(target)) {
         hideHoverCard(true);
       }
     });
@@ -335,7 +336,7 @@
         pill.addEventListener('click', () => {
           selectedTarget = sib.id;
           for (const b of targetsWrap.children) {
-            const on = b.dataset.targetLane === selectedTarget;
+            const on = (b as HTMLElement).dataset.targetLane === selectedTarget;
             b.classList.toggle('is-selected', on);
             b.setAttribute('aria-checked', String(on));
           }
@@ -537,11 +538,11 @@
       return fallback && !TERMINAL_STATUSES.has(fallback.status) ? fallback : null;
     }
 
-    function laneContextFor(chatId) {
+    function laneContextFor(chatId: string | null): { run: any; lane: any } | null {
       if (!chatId) return null;
       for (const run of runs.values()) {
         if (run.parentChatId === chatId) continue;
-        for (const lane of Object.values(run.lanes || {})) {
+        for (const lane of Object.values(run.lanes || {}) as any[]) {
           if (lane.chatId === chatId) return { run, lane };
         }
       }
@@ -1032,8 +1033,8 @@
       return drawer;
     }
 
-    function createManifold(kind, meta = {}) {
-      const wrap = document.createElement('div');
+    function createManifold(kind: string, meta: Record<string, any> = {}) {
+      const wrap = document.createElement('div') as HTMLDivElement & { _manifoldMeta?: Record<string, any> };
       wrap.className = `rtn-manifold is-${kind}`;
       wrap.setAttribute('aria-hidden', 'true');
       wrap.dataset.manifoldKind = kind;
@@ -1044,8 +1045,8 @@
     }
 
     /** Measures actual .rtn-lane-spine X coordinates and paints pixel-accurate SVG fork/merge curves. */
-    function syncCardManifolds(card) {
-      const manifolds = card.querySelectorAll('.rtn-manifold');
+    function syncCardManifolds(card: Element) {
+      const manifolds = card.querySelectorAll<HTMLDivElement & { _manifoldMeta?: Record<string, any> }>('.rtn-manifold');
       for (const wrap of manifolds) {
         const svg = wrap.querySelector('svg');
         const meta = wrap._manifoldMeta;
@@ -1766,11 +1767,12 @@
     }
 
     document.addEventListener('pointerdown', (e) => {
-      if (!hoverCard.hidden && !hoverCard.contains(e.target) && (!hoverTargetEl || !hoverTargetEl.contains(e.target))) {
+      const target = e.target as Node | null;
+      if (!hoverCard.hidden && !hoverCard.contains(target) && (!hoverTargetEl || !hoverTargetEl.contains(target))) {
         hideHoverCard(true);
       }
       if (splitPopover.hidden) return;
-      if (splitPopover.contains(e.target) || (splitAnchorEl && splitAnchorEl.contains(e.target))) return;
+      if (splitPopover.contains(target) || (splitAnchorEl && splitAnchorEl.contains(target))) return;
       closeSplitPopover();
     });
     document.addEventListener('keydown', (e) => {

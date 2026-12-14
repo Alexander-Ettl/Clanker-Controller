@@ -1,10 +1,52 @@
 /* Composer spelling, grammar and completion controls. The textarea stays the editing surface. */
 (() => {
-  function element(tag, cls, label = '') {
+  interface TypingAssistPrefs {
+    spelling?: boolean;
+    grammar?: boolean;
+    suggestions?: boolean;
+    prediction?: string;
+    [key: string]: any;
+  }
+
+  interface TypingAssistIssue {
+    start: number;
+    end: number;
+    word?: string;
+    grammar?: string;
+    suggestions?: string[];
+    [key: string]: any;
+  }
+
+  interface TypingAssistDecoration {
+    start: number;
+    end: number;
+    kind?: string;
+    [key: string]: any;
+  }
+
+  interface TypingAssistOptions {
+    input: HTMLTextAreaElement;
+    composer: HTMLElement;
+    post: (msg: Record<string, any>) => void;
+    chat: () => string | null | undefined;
+    project: () => { id?: string; name?: string } | null | undefined;
+    menusOpen: () => boolean;
+    toast?: (msg: string) => void;
+    getDecorations?: (value: string) => TypingAssistDecoration[];
+    onMentionHover?: (span: TypingAssistDecoration | null, rect: DOMRect | null) => void;
+    onMentionClick?: (span: TypingAssistDecoration, rect: DOMRect) => void;
+  }
+
+  type TypingAssistMarkEl = HTMLSpanElement & {
+    issue?: TypingAssistIssue;
+    mentionSpan?: TypingAssistDecoration;
+  };
+
+  function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, label = ''): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     node.className = cls;
     node.textContent = label;
-    if (tag === 'button') node.type = 'button';
+    if (tag === 'button') (node as unknown as HTMLButtonElement).type = 'button';
     return node;
   }
   const TOOL_ICONS = {
@@ -13,8 +55,8 @@
     ignore: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 4.1A5.7 5.7 0 0 1 8 3.85c3.25 0 5.35 2.7 5.85 4.15-.22.63-.72 1.5-1.45 2.25"/><path d="M9.6 11.9A5.7 5.7 0 0 1 8 12.15c-3.25 0-5.35-2.7-5.85-4.15.3-.87 1.08-2.08 2.25-2.95"/><path d="M6.75 6.75a1.8 1.8 0 0 0 2.5 2.5"/><path d="m2.5 2.5 11 11"/></svg>',
   };
 
-  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick }) => {
-    const scrollHost = input.closest('.composer-input-scroll');
+  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick }: TypingAssistOptions) => {
+    const scrollHost = input.closest('.composer-input-scroll') as HTMLElement | null;
     const mirror = element('div', 'typing-mirror');
     mirror.setAttribute('aria-hidden', 'true');
     const ink = element('div', 'typing-mirror-ink');
@@ -29,11 +71,11 @@
     menu.setAttribute('role', 'group');
     menu.setAttribute('aria-label', 'Text corrections');
     document.body.append(menu);
-    let prefs = {}, timer, id = 0, draft = '', spelling = [], grammar = [], options = [], target, selected, suggestionsId, composing = false;
-    let skip = new Set(), held = false, dismissed = false, visible = false, menuKeyboardActive = false, owner, lastWidth = -1, measureCtx = null;
+    let prefs: TypingAssistPrefs = {}, timer: ReturnType<typeof setTimeout> | null = null, id = 0, draft = '', spelling: TypingAssistIssue[] = [], grammar: TypingAssistIssue[] = [], options: string[] = [], target: { start: number; prefix: string } | null = null, selected: TypingAssistIssue | null = null, suggestionsId = 0, composing = false;
+    let skip = new Set<string>(), held = false, dismissed = false, visible = false, menuKeyboardActive = false, owner: string | null | undefined, lastWidth = -1, measureCtx: CanvasRenderingContext2D | null = null;
     let lastCheckSentAt = 0, lastSpellId = 0, lastGrammarId = 0;
-    const requestSnapshots = new Map();
-    const loggedErrors = new Set();
+    const requestSnapshots = new Map<number, { text: string }>();
+    const loggedErrors = new Set<string>();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
     const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{M}\p{N}'’_-]/u.test(ch));
 
@@ -139,8 +181,8 @@
       if (rect.top < view.top + pad) scrollHost.scrollTop -= (view.top + pad - rect.top);
       else if (rect.bottom > view.bottom - pad) scrollHost.scrollTop += (rect.bottom - (view.bottom - pad));
     }
-    function issues() {
-      return [...grammar, ...spelling].sort((a, b) => a.start - b.start || Boolean(a.word) - Boolean(b.word))
+    function issues(): TypingAssistIssue[] {
+      return [...grammar, ...spelling].sort((a, b) => a.start - b.start || Number(Boolean(a.word)) - Number(Boolean(b.word)))
         .filter(issue => !skip.has(issueKey(issue, input.value)));
     }
     function hasCompletion() {
@@ -166,9 +208,12 @@
           ink.replaceChildren(document.createTextNode(text));
         }
       } else {
-        const segments = [
-          ...decorations.map((dec) => ({ start: dec.start, end: dec.end, type: 'mention', dec })),
-          ...draw.map((issue) => ({ start: issue.start, end: issue.end, type: 'issue', issue })),
+        const segments: Array<
+          | { start: number; end: number; type: 'mention'; dec: TypingAssistDecoration }
+          | { start: number; end: number; type: 'issue'; issue: TypingAssistIssue }
+        > = [
+          ...decorations.map((dec) => ({ start: dec.start, end: dec.end, type: 'mention' as const, dec })),
+          ...draw.map((issue) => ({ start: issue.start, end: issue.end, type: 'issue' as const, issue })),
         ].sort((a, b) => a.start - b.start);
         let at = 0;
         const nodes = [];
@@ -176,12 +221,12 @@
           if (seg.start < at || seg.end > value.length || seg.end <= seg.start) continue;
           if (seg.start > at) nodes.push(document.createTextNode(value.slice(at, seg.start)));
           if (seg.type === 'mention') {
-            const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end));
+            const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
             mark.dataset.kind = seg.dec.kind || 'file';
             mark.mentionSpan = seg.dec;
             nodes.push(mark);
           } else {
-            const mark = element('span', seg.issue.word ? 'typing-spell' : 'typing-grammar', value.slice(seg.start, seg.end));
+            const mark = element('span', seg.issue.word ? 'typing-spell' : 'typing-grammar', value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
             mark.issue = seg.issue;
             nodes.push(mark);
           }
@@ -257,8 +302,8 @@
       menu.style.left = `${Math.max(8, Math.min(menuAnchorRect.left, innerWidth - w - 8))}px`;
       menu.style.bottom = `${Math.max(8, innerHeight - menuAnchorRect.top + 6)}px`;
     }
-    function menuButtons() {
-      return [...menu.querySelectorAll('.typing-correction-suggestion'), ...menu.querySelectorAll('.typing-correction-tool')];
+    function menuButtons(): HTMLButtonElement[] {
+      return [...menu.querySelectorAll<HTMLButtonElement>('.typing-correction-suggestion'), ...menu.querySelectorAll<HTMLButtonElement>('.typing-correction-tool')];
     }
     function renderMenu(values = [], loading = false) {
       if (!selected || draft !== input.value) return close();
@@ -327,21 +372,21 @@
       renderMenu(issue.suggestions, Boolean(issue.word));
       if (issue.word) post({ type: 'typingCheck', id: suggestionsId, chatId: chat(), text: draft, cursor: input.selectionStart, suggest: issue.word });
     }
-    function markAt(event) {
+    function markAt(event: MouseEvent): TypingAssistMarkEl | undefined {
       if (scrollHost) {
         const view = scrollHost.getBoundingClientRect();
         if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
       }
-      return [...ink.querySelectorAll('span')].find(mark => mark.issue && [...mark.getClientRects()]
+      return ([...ink.querySelectorAll('span')] as TypingAssistMarkEl[]).find(mark => mark.issue && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
-    function mentionAt(event) {
+    function mentionAt(event: MouseEvent): TypingAssistMarkEl | undefined {
       if (!onMentionHover && !onMentionClick) return null;
       if (scrollHost) {
         const view = scrollHost.getBoundingClientRect();
         if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
       }
-      return [...ink.querySelectorAll('span.typing-mention')].find(mark => mark.mentionSpan && [...mark.getClientRects()]
+      return ([...ink.querySelectorAll('span.typing-mention')] as TypingAssistMarkEl[]).find(mark => mark.mentionSpan && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
     function dispatchCheck(request, chatId, text, cursor) {
@@ -464,7 +509,7 @@
           menuButtons()[0]?.focus({ preventScroll: true });
           return;
         }
-        const marks = [...ink.querySelectorAll('span')].filter(mark => mark.issue);
+        const marks = ([...ink.querySelectorAll('span')] as TypingAssistMarkEl[]).filter(mark => mark.issue);
         const caret = input.selectionStart;
         const mark = marks.find(node => caret >= node.issue.start && caret <= node.issue.end)
           || marks.find(node => node.issue.end >= caret)
@@ -484,7 +529,7 @@
       }
       const buttons = menuButtons();
       if (!buttons.length) return;
-      const idx = buttons.indexOf(document.activeElement);
+      const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
         event.preventDefault();
         buttons[(idx + 1 + buttons.length) % buttons.length].focus({ preventScroll: true });
@@ -500,7 +545,7 @@
       }
     });
     document.addEventListener('pointerdown', event => {
-      if (selected && event.target !== input && !menu.contains(event.target)) close();
+      if (selected && event.target !== input && !menu.contains(event.target as Node | null)) close();
     }, true);
     new ResizeObserver(() => {
       const width = input.clientWidth;

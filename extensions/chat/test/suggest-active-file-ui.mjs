@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
+const { resolveMediaScriptPath } = createRequire(import.meta.url)('../lib/webview-assets.js');
 const out = path.resolve(process.argv.slice(2).find(arg => !arg.startsWith('--')) || 'out/ui-review/suggest-active-file');
 await fsp.mkdir(out, { recursive: true });
 const mediaDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../media');
-const readMedia = (file) => fs.readFileSync(path.join(mediaDir, file), 'utf8');
+const readMedia = (file) => {
+  const direct = path.join(mediaDir, file);
+  if (fs.existsSync(direct)) return fs.readFileSync(direct, 'utf8');
+  const compiled = resolveMediaScriptPath(file);
+  if (compiled && fs.existsSync(compiled.file)) return fs.readFileSync(compiled.file, 'utf8');
+  return fs.readFileSync(direct, 'utf8');
+};
 const pngData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAK0lEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAeAMBSgABy9X0GQAAAABJRU5ErkJggg==';
 
 const browser = await chromium.launch({ headless: true });

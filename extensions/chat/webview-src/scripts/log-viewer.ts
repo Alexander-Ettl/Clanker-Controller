@@ -6,10 +6,12 @@
 (function () {
   'use strict';
 
-  const RANK = { debug: 0, info: 1, warn: 2, error: 3 };
-  const FILTERS = [['error', 'Errors'], ['warn', 'Warnings'], ['info', 'Info'], ['debug', 'Debug']];
+  type LogLevel = ClankerLogEntry['level'];
+
+  const RANK: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
+  const FILTERS: ReadonlyArray<readonly [LogLevel, string]> = [['error', 'Errors'], ['warn', 'Warnings'], ['info', 'Info'], ['debug', 'Debug']];
   const LIMIT = 2000;
-  const svg = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const svg = (paths: string): string => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const ICON = {
     search: svg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>'),
@@ -18,12 +20,12 @@
     ask: svg('<path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"/>'),
   };
 
-  const pad = (n, width = 2) => String(n).padStart(width, '0');
-  const clock = (time) => { const d = new Date(time); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`; };
-  const stamp = (time) => { const d = new Date(time); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock(time)}`; };
-  const asText = (entry) => `${stamp(entry.time)} ${entry.level.toUpperCase()} [${entry.source}] ${entry.message}${entry.details ? `\n${entry.details}` : ''}${entry.stack ? `\n${entry.stack}` : ''}`;
+  const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
+  const clock = (time: number | string): string => { const d = new Date(time); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`; };
+  const stamp = (time: number | string): string => { const d = new Date(time); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock(time)}`; };
+  const asText = (entry: ClankerLogEntry): string => `${stamp(entry.time)} ${entry.level.toUpperCase()} [${entry.source}] ${entry.message}${entry.details ? `\n${entry.details}` : ''}${entry.stack ? `\n${entry.stack}` : ''}`;
 
-  window.initLogViewer = function initLogViewer({ vscode, modal }) {
+  window.initLogViewer = function initLogViewer({ vscode, modal }): ClankerLogViewerApi {
     const body = modal.body;
     body.classList.add('cs', 'lv');
     body.innerHTML = `
@@ -42,16 +44,16 @@
       <ol class="lv-list" aria-label="Log entries"></ol>
       <p class="lv-empty" hidden></p>`;
 
-    const list = body.querySelector('.lv-list');
-    const empty = body.querySelector('.lv-empty');
-    const status = body.querySelector('.lv-status');
-    const search = body.querySelector('.lv-search input');
-    const pills = [...body.querySelectorAll('.lv-levels [data-level]')];
-    let entries = [];
-    let minLevel = 'warn';
+    const list = body.querySelector('.lv-list') as HTMLOListElement;
+    const empty = body.querySelector('.lv-empty') as HTMLParagraphElement;
+    const status = body.querySelector('.lv-status') as HTMLSpanElement;
+    const search = body.querySelector('.lv-search input') as HTMLInputElement;
+    const pills = [...body.querySelectorAll<HTMLButtonElement>('.lv-levels [data-level]')];
+    let entries: ClankerLogEntry[] = [];
+    let minLevel: LogLevel = 'warn';
     let open = false;
-    const expanded = new Set();
-    let statusTimer;
+    const expanded = new Set<string>();
+    let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
     const flash = (text) => { status.textContent = text; clearTimeout(statusTimer); statusTimer = setTimeout(() => { status.textContent = ''; }, 2200); };
     const shown = () => {
@@ -69,7 +71,7 @@
       modal.count.title = errors ? `${errors} error${errors === 1 ? '' : 's'}` : '';
     }
 
-    function row(entry) {
+    function row(entry: ClankerLogEntry): HTMLLIElement {
       const item = document.createElement('li');
       item.className = `lv-entry is-${entry.level}`;
       item.dataset.id = entry.id;
@@ -78,8 +80,9 @@
       head.className = 'lv-head';
       head.setAttribute('aria-expanded', String(expanded.has(entry.id)));
       head.innerHTML = '<span class="lv-time"></span><span class="lv-level"></span><span class="lv-source"></span><span class="lv-message"></span>';
-      head.querySelector('.lv-time').textContent = clock(entry.time);
-      head.querySelector('.lv-time').title = stamp(entry.time);
+      const timeEl = head.querySelector('.lv-time') as HTMLSpanElement;
+      timeEl.textContent = clock(entry.time);
+      timeEl.title = stamp(entry.time);
       head.querySelector('.lv-level').textContent = entry.level;
       head.querySelector('.lv-source').textContent = entry.source;
       head.querySelector('.lv-message').textContent = entry.message || '(no message)';
@@ -120,13 +123,13 @@
       if (atBottom) list.scrollTop = list.scrollHeight;
       updateCount();
     }
-    function setLevel(level) {
+    function setLevel(level: LogLevel): void {
       minLevel = level;
       pills.forEach(pill => { const on = pill.dataset.level === level; pill.setAttribute('aria-checked', String(on)); pill.classList.toggle('active', on); });
       render();
     }
 
-    pills.forEach(pill => pill.addEventListener('click', () => setLevel(pill.dataset.level)));
+    pills.forEach(pill => pill.addEventListener('click', () => setLevel(pill.dataset.level as LogLevel)));
     search.addEventListener('input', render);
     body.querySelector('[data-act="copy"]').addEventListener('click', () => {
       const visible = shown();

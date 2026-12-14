@@ -38,10 +38,29 @@
     } catch { /* An unavailable audio device must never prevent sending. */ }
   }
 
+  interface MascotPose {
+    fx: number; fy: number; gx: number; gy: number; ry: number;
+    bly: number; blr: number; bry: number; brr: number;
+    lsx: number; lsy: number; rsx: number; rsy: number;
+    cr: number; cy: number; cs: number; sy: number; so: number;
+    ha: number; ho: number; fl: number; shut: number; wk: number; bt: number; bx: number;
+    steps?: number;
+  }
+
+  interface MascotOptions {
+    root: HTMLElement;
+    input: HTMLTextAreaElement;
+    modelPicker?: HTMLElement | null;
+    attach?: HTMLElement | null;
+    mic?: HTMLElement | null;
+    schedule?: HTMLElement | null;
+    transcript?: HTMLElement | null;
+  }
+
   // Every moving part is one number in a pose. Springs ease the pose toward a goal built from the state's static pose
   // plus its procedural layer, so no state change, loop start or loop end ever snaps.
   // fx/fy face, gx/gy eye gaze, ry right eye drop, bl*/br* brows, l*/r* eye scale, c* body, s*/so scanline, ha/ho clock hands.
-  const REST = { fx: 0, fy: 0, gx: 0, gy: 0, ry: 0, bly: 0, blr: 0, bry: 0, brr: 0, lsx: 1, lsy: 1, rsx: 1, rsy: 1, cr: 0, cy: 0, cs: 1, sy: 0, so: 0, ha: 0, ho: 0, fl: 0, shut: 0, wk: 0, bt: 0, bx: 0 };
+  const REST: MascotPose = { fx: 0, fy: 0, gx: 0, gy: 0, ry: 0, bly: 0, blr: 0, bry: 0, brr: 0, lsx: 1, lsy: 1, rsx: 1, rsy: 1, cr: 0, cy: 0, cs: 1, sy: 0, so: 0, ha: 0, ho: 0, fl: 0, shut: 0, wk: 0, bt: 0, bx: 0 };
   const POSE = {
     focus: { fy: 7.5, bly: -3, bry: -5, brr: 4 },
     typing: { fy: 7.5, bly: -1, bry: -5, brr: 7 },
@@ -127,7 +146,7 @@
     },
   };
 
-  window.createClankerMascot = function ({ root, input, modelPicker, attach, mic, schedule, transcript }) {
+  window.createClankerMascot = function ({ root, input, modelPicker, attach, mic, schedule, transcript }: MascotOptions) {
     const id = `clanker-glass-${++serial}`, clipId = `${id}-clip`;
     root.querySelector('.empty-mark').innerHTML = `<svg class="clanker-rig" viewBox="0 0 374.78 296.77" aria-hidden="true" focusable="false">
 <defs>
@@ -186,14 +205,19 @@
 </g>
 </g>
 </svg>`;
-    const mark = root.querySelector('.empty-mark');
-    const part = name => root.querySelector(`.clanker-${name}-rig`);
+    const mark = root.querySelector('.empty-mark') as HTMLElement;
+    const part = (name: string) => root.querySelector(`.clanker-${name}-rig`) as SVGElement;
     const rig = { body: part('body'), face: part('face'), browL: part('brow-left'), browR: part('brow-right'), eyeL: part('eye-left'), eyeR: part('eye-right') };
-    const scan = root.querySelector('.clanker-scanline');
-    const bits = root.querySelector('.clanker-bits');
-    const eyeOf = (rigName, grid) => {
-      const rig = root.querySelector(`.clanker-eye-${rigName}-rig`);
-      return { grid, solid: rig.querySelector('.clanker-eye-solid'), box: rig.querySelector('.clanker-eye-pixels'), cells: [...rig.querySelectorAll('.clanker-eye-pixels rect')].map(el => ({ el, r: +el.dataset.r, c: +el.dataset.c, key: '' })) };
+    const scan = root.querySelector('.clanker-scanline') as SVGElement;
+    const bits = root.querySelector('.clanker-bits') as SVGElement;
+    const eyeOf = (rigName: string, grid: typeof EYE_L | typeof EYE) => {
+      const rigEl = root.querySelector(`.clanker-eye-${rigName}-rig`) as SVGElement;
+      return {
+        grid,
+        solid: rigEl.querySelector('.clanker-eye-solid') as SVGElement,
+        box: rigEl.querySelector('.clanker-eye-pixels') as SVGElement,
+        cells: [...rigEl.querySelectorAll<SVGRectElement>('.clanker-eye-pixels rect')].map(el => ({ el, r: +el.dataset.r, c: +el.dataset.c, key: '' })),
+      };
     };
     const eyeLeft = eyeOf('left', EYE_L), eyeRight = eyeOf('right', EYE);
     const solid = eyeRight.solid, pixelBox = eyeRight.box;
@@ -202,9 +226,9 @@
       const dist = Math.abs(p.r - ARC[p.c]);
       return Object.assign(p, { arc: dist === 0, at: 0.06 + 0.62 * dist / 5 });
     });
-    const visorBg = root.querySelector('.clanker-visor-bg');
-    const handMin = root.querySelector('.clanker-hand-min');
-    const handHour = root.querySelector('.clanker-hand-hour');
+    const visorBg = root.querySelector('.clanker-visor-bg') as SVGElement;
+    const handMin = root.querySelector('.clanker-hand-min') as SVGElement;
+    const handHour = root.querySelector('.clanker-hand-hour') as SVGElement;
     const abort = new AbortController();
     const timers = new Set();
     const reduced = window.ClankerEffects?.motion ?? matchMedia('(prefers-reduced-motion: reduce)');
@@ -453,7 +477,7 @@
       listen(schedule, 'pointerenter', () => { hover = true; if (live()) settle(); });
       listen(schedule, 'pointerleave', () => { hover = false; if (live()) settle(); });
     }
-    root.querySelectorAll('[data-mascot-action]').forEach(button => listen(button, 'click', () => {
+    root.querySelectorAll<HTMLElement>('[data-mascot-action]').forEach(button => listen(button, 'click', () => {
       const action = button.dataset.mascotAction;
       if (action === 'image') attach.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })); // Shift: straight to the file picker, not the + menu
       else {

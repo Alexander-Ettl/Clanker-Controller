@@ -56,7 +56,25 @@
     trash: svg('<path d="M3 4.5h10M6.5 4.5v-1.5h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>'),
   };
 
-  const el = (tag, className, text) => {
+  interface InvestigationDropdownOptions {
+    groups: Array<[string, Array<[string, string]>]>;
+    value?: string;
+    label?: string;
+    labelId?: string;
+  }
+
+  interface InvestigationPillGroupOptions {
+    keyPrefix?: string;
+    onChange?: (next: string, byUser?: boolean) => void;
+  }
+
+  interface InvestigationPillGroupApi {
+    node: HTMLDivElement;
+    value: string;
+    set: (next: string, byUser?: boolean) => void;
+  }
+
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
@@ -69,7 +87,7 @@
    * system popup ignores the panel's look. `groups` is [[heading|'', [[value, text], ...]], ...]; `.value` reads the
    * choice and `.focus()` focuses the trigger. Ids are labelled by `labelId` so the row's label still names it.
    */
-  function dropdown({ groups, value, label, labelId }) {
+  function dropdown({ groups, value, label, labelId }: InvestigationDropdownOptions) {
     const root = el('div', 'cs-dd');
     const trigger = el('button', 'cs-dd-trigger');
     trigger.type = 'button'; trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false');
@@ -110,26 +128,26 @@
       root.classList.toggle('is-open', open);
       trigger.setAttribute('aria-expanded', String(open));
       menu.hidden = !open;
-      if (open) (menu.querySelector('.is-selected') || menu.querySelector('.cs-dd-option'))?.focus();
+      if (open) ((menu.querySelector('.is-selected') || menu.querySelector('.cs-dd-option')) as HTMLElement | null)?.focus();
     }
     trigger.addEventListener('click', () => setOpen(menu.hidden));
     trigger.addEventListener('keydown', (event) => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } });
     menu.addEventListener('click', (event) => {
-      const hit = choices.find((choice) => choice.option === event.target.closest('.cs-dd-option'));
+      const hit = choices.find((choice) => choice.option === (event.target as Element | null)?.closest('.cs-dd-option'));
       if (!hit) return;
       choose(hit.value); setOpen(false); trigger.focus(); api.onchange?.(hit.value);
     });
     menu.addEventListener('keydown', (event) => {
       const items = options();
-      const at = items.indexOf(document.activeElement);
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
       const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
       if (move != null) { event.preventDefault(); items[(move + items.length) % items.length]?.focus(); }
       else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.focus(); }
       else if (event.key === 'Tab') setOpen(false);
     });
-    const away = (event) => {
+    const away = (event: PointerEvent) => {
       if (!root.isConnected) document.removeEventListener('pointerdown', away); // the form was redrawn
-      else if (!menu.hidden && !root.contains(event.target)) setOpen(false);
+      else if (!menu.hidden && !root.contains(event.target as Node | null)) setOpen(false);
     };
     document.addEventListener('pointerdown', away);
     root.append(trigger, menu);
@@ -138,11 +156,19 @@
   }
   const uid = () => Math.random().toString(36).slice(2, 7);
   /** The settings popup's pill row as a radio group. `set(value)` changes it from code; clicks also call onChange(value, true). */
-  function pillGroup(label, choices, value, { keyPrefix = '', onChange = () => {} } = {}) {
+  function pillGroup(label: string, choices: Array<[string, string]> | string[][], value: string, { keyPrefix = '', onChange = () => {} }: InvestigationPillGroupOptions = {}): InvestigationPillGroupApi {
     const track = el('div', 'time-format-picker pill-track');
     track.setAttribute('role', 'radiogroup'); track.setAttribute('aria-label', label);
-    const api = { node: track, value };
-    const buttons = choices.map(([choiceValue, text]) => {
+    const apply = (next: string) => {
+      api.value = next;
+      for (const [choiceValue, choice] of buttons) { choice.setAttribute('aria-checked', String(choiceValue === next)); choice.classList.toggle('active', choiceValue === next); }
+    };
+    const api: InvestigationPillGroupApi = {
+      node: track,
+      value,
+      set: (next: string, byUser = false) => { apply(next); onChange(next, byUser); },
+    };
+    const buttons: Array<[string, HTMLButtonElement]> = choices.map(([choiceValue, text]): [string, HTMLButtonElement] => {
       const choice = el('button', 'format-pill', text);
       choice.type = 'button'; choice.setAttribute('role', 'radio');
       if (keyPrefix) choice.dataset.key = `${keyPrefix}-${choiceValue}`;
@@ -150,11 +176,6 @@
       track.append(choice);
       return [choiceValue, choice];
     });
-    const apply = (next) => {
-      api.value = next;
-      for (const [choiceValue, choice] of buttons) { choice.setAttribute('aria-checked', String(choiceValue === next)); choice.classList.toggle('active', choiceValue === next); }
-    };
-    api.set = (next, byUser = false) => { apply(next); onChange(next, byUser); };
     apply(value);
     return api;
   }
@@ -202,7 +223,7 @@
     return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
   }
   
-  window.initInvestigations = function initInvestigations({ vscode, root, onState = () => {} }) {
+  window.initInvestigations = function initInvestigations({ vscode, root, onState = (_state?: any) => {} }: { vscode: VsCodeWebviewApi; root: HTMLElement; onState?: (state: any) => void }) {
     root.classList.add('inv');
     let snapshot = null;
     let options = null;
@@ -233,7 +254,7 @@
     root.append(status, bar, overview, formHost, jobsHost, resultsHost);
 
     // ---------- Host requests ----------
-    function request(body, timeout = 20000) {
+    function request(body: Record<string, any>, timeout = 20000): Promise<any> {
       const requestId = `inv-${Date.now().toString(36)}-${++seq}`;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('The IDE did not answer. Reload the window if this keeps happening.')); }, timeout);
@@ -267,7 +288,7 @@
       if (text && tone !== 'error') statusTimer = setTimeout(() => say(''), 9000);
     }
     /** Runs one user action: its buttons stay disabled until the host answers, and a failure is said plainly. */
-    async function act(key, work, success) {
+    async function act(key: string, work: () => Promise<any>, success?: string | ((result: any) => string)) {
       if (busy.has(key)) return null;
       busy.add(key);
       render();
@@ -404,7 +425,7 @@
       form.append(basic, advancedBox);
 
       function read() {
-        const limits = {};
+        const limits: Record<string, number> = {};
         let first = null;
         for (const [name, { input, error, def }] of inputs) {
           const [, label, unit, min, max] = def;
@@ -452,7 +473,7 @@
         for (const agent of ['gemini', 'claude', 'codex']) if (byAgent[agent]) groups.push([AGENT_TITLE[agent], [[agent, `${AGENT_TITLE[agent]}, its default model`], ...byAgent[agent]]]);
         return groups;
       };
-      const rows = {};
+      const rows: Record<string, ReturnType<typeof choiceRow>> = {};
       for (const role of ROLE_ORDER) if (info[role]) rows[role] = choiceRow(info[role].name, info[role].hint, groupsFor(role), saved[role] || 'auto');
       const geminiEdits = () => rows.editor?.select.value === 'gemini' && rows.visualEditor?.select.value === 'gemini';
       const geminiHint = () => `Off: ${info.editor?.auto || 'Codex or Claude'} fix. They are better at fixing right now, so Automatic leaves Gemini out whenever either is installed.`;
@@ -499,7 +520,7 @@
       row.append(mark, info);
       overview.append(row);
       const actions = el('div', 'cs-actions inv-actions');
-      const start = button(formOpen ? 'Close' : 'New loop',() => { formOpen = !formOpen; formNode = null; if (formOpen) editing = null; render(); if (formOpen) formHost.querySelector('.cs-dd-trigger, input')?.focus(); },
+      const start = button(formOpen ? 'Close' : 'New loop',() => { formOpen = !formOpen; formNode = null; if (formOpen) editing = null; render(); if (formOpen) (formHost.querySelector('.cs-dd-trigger, input') as HTMLElement | null)?.focus(); },
         { className: formOpen ? '' : 'is-primary', iconName: formOpen ? '' : 'plus', key: 'start', disabled: !loaded || !snapshot || !options || Boolean(unavailable) });
       start.setAttribute('aria-expanded', String(formOpen));
       actions.append(start);
@@ -564,12 +585,12 @@
         const problem = problemFor(next);
         note.textContent = problem || (next === 'full' ? 'The loop keeps going until nothing is left to fix, and picks up where it stopped if you close the IDE. It waits for idle time and spare quota.' : 'A loop waits for idle time and spare quota, and yields to your own chats. Reserved tokens are an admission limit, not a bill.');
         note.classList.toggle('is-error', Boolean(problem));
-        for (const node of card.querySelectorAll('[data-key="arm"], [data-key="createPaused"]')) node.disabled = Boolean(problem) || busy.has('create');
+        for (const node of card.querySelectorAll<HTMLButtonElement>('[data-key="arm"], [data-key="createPaused"]')) node.disabled = Boolean(problem) || busy.has('create');
       }
       const submit = async (start) => {
         const read = formApi.read();
-        if (read.problem) { optionsBox.open = true; card.querySelector('[aria-invalid="true"]')?.focus(); return; }
-        const buttons = [...card.querySelectorAll('.cs-actions button')];
+        if (read.problem) { optionsBox.open = true; (card.querySelector('[aria-invalid="true"]') as HTMLElement | null)?.focus(); return; }
+        const buttons = [...card.querySelectorAll<HTMLButtonElement>('.cs-actions button')];
         buttons.forEach((b) => { b.disabled = true; });
         const done = await act('create', async () => {
           const created = mode === 'full' ? { action: 'create', projectId: project.select.value, recipe: 'full', ...full.read(), limits: read.limits }
@@ -916,7 +937,7 @@
     }
     function render() {
       root.setAttribute('aria-busy', String(!loaded));
-      const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
+      const focused = root.contains(document.activeElement) ? (document.activeElement as HTMLElement | null)?.dataset?.key : null;
       const now = Date.now();
       if (unavailable) {
         bar.hidden = true;
@@ -926,7 +947,7 @@
       } else {
         renderBar(); renderOverview(now); renderForm(); renderJobs(now); renderResults(now);
       }
-      if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      if (focused) (root.querySelector(`[data-key="${CSS.escape(focused)}"]`) as HTMLElement | null)?.focus({ preventScroll: true });
     }
 
     // Relative times ("in 12m") move even when nothing is pushed; only a visible tab redraws.

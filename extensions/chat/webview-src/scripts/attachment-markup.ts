@@ -2,10 +2,10 @@
    reopen them) and are flattened onto a copy at the image's own size. The original image is never changed; the host
    keeps it next to the copy and tells the agents where the marks are (lib/markup.js). */
 (() => {
-  const COLORS = [['#ff3b30', 'Red'], ['#ffd60a', 'Yellow'], ['#30d158', 'Green'], ['#0a84ff', 'Blue'], ['#ffffff', 'White'], ['#000000', 'Black']];
-  const WHEEL_PRESETS = [['#ff6b6b', 'Coral'], ['#ff9f0a', 'Amber'], ['#2dd4bf', 'Mint'], ['#38bdf8', 'Sky'], ['#818cf8', 'Indigo'], ['#f472b6', 'Rose']];
-  const THICKNESS = [['Thin', 0.6], ['Medium', 1], ['Thick', 1.8]];
-  const STROKE_STYLES = [['solid', 'Solid line'], ['dashed', 'Dashed line'], ['dotted', 'Dotted line']];
+  const COLORS: ReadonlyArray<readonly [string, string]> = [['#ff3b30', 'Red'], ['#ffd60a', 'Yellow'], ['#30d158', 'Green'], ['#0a84ff', 'Blue'], ['#ffffff', 'White'], ['#000000', 'Black']];
+  const WHEEL_PRESETS: ReadonlyArray<readonly [string, string]> = [['#ff6b6b', 'Coral'], ['#ff9f0a', 'Amber'], ['#2dd4bf', 'Mint'], ['#38bdf8', 'Sky'], ['#818cf8', 'Indigo'], ['#f472b6', 'Rose']];
+  const THICKNESS: ReadonlyArray<readonly [string, number]> = [['Thin', 0.6], ['Medium', 1], ['Thick', 1.8]];
+  const STROKE_STYLES: ReadonlyArray<readonly [string, string]> = [['solid', 'Solid line'], ['dashed', 'Dashed line'], ['dotted', 'Dotted line']];
   const dashPattern = (style, size) => {
     const s = Math.max(1, Number(size) || 4);
     if (style === 'dashed') return [s * 2.8, s * 2.4];
@@ -17,7 +17,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const icon = (paths) => `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true">${paths}</svg>`;
   const stroke = 'stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
-  const hexToRgb = (hex) => {
+  const hexToRgb = (hex: string): [number, number, number] | null => {
     const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || '').trim());
     if (!m) return null;
     let s = m[1];
@@ -143,9 +143,9 @@
       [to[0] - Math.cos(angle + spread) * head, to[1] - Math.sin(angle + spread) * head],
     ];
   }
-  const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
-  const svgEl = (tag, attrs) => { const node = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v)); return node; };
-  const button = (cls, label, html, text) => {
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null): HTMLElementTagNameMap[K] => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
+  const svgEl = (tag: string, attrs: Record<string, string | number>) => { const node = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v)); return node; };
+  const button = (cls: string, label: string, html?: string, text?: string): HTMLButtonElement => {
     const node = el('button', cls, text); node.type = 'button'; node.title = label; node.setAttribute('aria-label', label);
     if (html) node.innerHTML = html;
     return node;
@@ -285,9 +285,26 @@
 
   // The HSV colour wheel popover: a hue/saturation disc, a brightness slider, a hex field and presets. The markup editor
   // and the image preview's fill and background controls share it. onPick fires for the user's own picks only.
-  function colorWheel(host, { color = '#000000', presets = WHEEL_PRESETS, above, holdFocus, ignoreOutside, onPick, onToggle, onDismiss } = {}) {
+  interface ColorWheelOptions {
+    color?: string;
+    presets?: ReadonlyArray<readonly [string, string]>;
+    above?: HTMLElement | null;
+    holdFocus?: () => boolean;
+    ignoreOutside?: (target: EventTarget | null) => boolean;
+    onPick?: (hex: string) => void;
+    onToggle?: (open: boolean) => void;
+    onDismiss?: (event: PointerEvent) => void;
+  }
+
+  interface ImageNavigationOptions {
+    drawing?: boolean;
+    initial?: { scale?: number; x?: number; y?: number } | null;
+    onChange?: () => void;
+  }
+
+  function colorWheel(host: HTMLElement, { color = '#000000', presets = WHEEL_PRESETS, above, holdFocus, ignoreOutside, onPick, onToggle, onDismiss }: ColorWheelOptions = {}) {
     let current = normalizeHex(color) || '#000000';
-    let hsv = rgbToHsv(...hexToRgb(current));
+    let hsv = rgbToHsv(...(hexToRgb(current) || [0, 0, 0] as [number, number, number]));
     if (hsv.v === 0) hsv = { h: 210, s: 0.9, v: 0 };
     let isOpen = false, anchor = null, disposed = false;
     const pop = el('div', 'markup-wheel-pop glass');
@@ -332,8 +349,8 @@
     pop.append(disc, valWrap, foot, presetRow);
     host.append(pop);
 
-    function hsvFrom(value) {
-      const parsed = rgbToHsv(...hexToRgb(value));
+    function hsvFrom(value: string) {
+      const parsed = rgbToHsv(...(hexToRgb(value) || [0, 0, 0] as [number, number, number]));
       return { h: parsed.s > 0.001 && parsed.v > 0.001 ? parsed.h : hsv.h, s: parsed.v > 0.001 ? parsed.s : hsv.s, v: parsed.v };
     }
     function paint(fromHexInput = false) {
@@ -370,7 +387,7 @@
       pop.style.left = `${Math.round(left)}px`;
       pop.style.top = `${Math.round(top)}px`;
     }
-    function setOpen(next, nextAnchor) {
+    function setOpen(next: boolean, nextAnchor?: HTMLElement | null) {
       next = Boolean(next) && !disposed;
       if (next && nextAnchor) anchor = nextAnchor;
       if (isOpen === next) { position(); return; }
@@ -459,7 +476,7 @@
     };
   }
 
-  function imageNavigation(viewport, surface, { drawing = false, initial, onChange } = {}) {
+  function imageNavigation(viewport: HTMLElement, surface: HTMLElement, { drawing = false, initial, onChange }: ImageNavigationOptions = {}) {
     const minScale = drawing ? 0.35 : 1;
     let scale = initial?.scale || 1;
     let x = (initial?.x || 0) * surface.offsetWidth * scale;
@@ -483,7 +500,7 @@
       control.setAttribute('aria-label', control.title);
       onChange?.();
     }
-    function zoom(value, clientX, clientY) {
+    function zoom(value: number, clientX?: number, clientY?: number) {
       const r = viewport.getBoundingClientRect();
       const px = clientX == null ? 0 : clientX - r.left - r.width / 2;
       const py = clientY == null ? 0 : clientY - r.top - r.height / 2;
@@ -503,7 +520,7 @@
       zoom(scale * Math.exp(-event.deltaY * unit * 0.002), event.clientX, event.clientY);
     }, { passive: false });
     viewport.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.target.closest('button,input,textarea')) return;
+      if (!event.isPrimary || (event.target as Element | null)?.closest('button,input,textarea')) return;
       moved = false;
       if (!(event.button === 1 || (event.button === 0 && (drawing ? event.altKey : scale > 1)))) return;
       event.preventDefault();
@@ -524,7 +541,7 @@
       viewport.classList.remove('is-panning');
     });
     if (!drawing) viewport.addEventListener('click', event => {
-      if (!moved && !control.contains(event.target)) zoom(scale > 1 ? 1 : 2, event.clientX, event.clientY);
+      if (!moved && !control.contains(event.target as Node | null)) zoom(scale > 1 ? 1 : 2, event.clientX, event.clientY);
     });
     const resize = new ResizeObserver(paint);
     resize.observe(viewport);
@@ -621,7 +638,7 @@
       } finally {
         syncingUndoSink = false;
         if (prevActive && prevActive !== undoSink && prevActive.isConnected && (prevActive === wheel.hex || prevActive === draft?.input)) {
-          prevActive.focus({ preventScroll: true });
+          (prevActive as HTMLElement).focus({ preventScroll: true });
         }
       }
     };
@@ -673,7 +690,7 @@
         }
       }
     }
-    function computeBounds(list, extra) {
+    function computeBounds(list: any[], extra?: any) {
       const b = { left: 0, top: 0, right: W, bottom: H };
       for (const m of list) includeItemBounds(b, m);
       if (extra) includeItemBounds(b, extra);
@@ -869,7 +886,7 @@
     const remember = () => { history.push(JSON.stringify(marks)); if (history.length > MAX_HISTORY) history.shift(); redoStack.length = 0; armUndoSinkStep(); sync(); };
 
     // ---------- toolbar & color wheel ----------
-    const toolButtons = {};
+    const toolButtons: Record<string, HTMLButtonElement> = {};
     const group = (label, cls = 'markup-group') => { const g = el('div', cls); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label); return g; };
     let suppressNextStageDown = false;
 
@@ -950,7 +967,7 @@
       above: bar,
       onPick: hex => applyColor(hex, { fromWheel: true }),
       onToggle: (open) => { wheelBtn.setAttribute('aria-expanded', String(open)); if (!open) focusUndoSink(); },
-      onDismiss: (event) => { if (stageWrap.contains(event.target)) suppressNextStageDown = true; },
+      onDismiss: (event) => { if (stageWrap.contains(event.target as Node | null)) suppressNextStageDown = true; },
     });
 
     function sync() {
@@ -1016,9 +1033,10 @@
     }
     undoSink.addEventListener('input', (event) => {
       if (syncingUndoSink || draft || (wheel.isOpen && document.activeElement === wheel.hex)) return;
-      if (event.inputType === 'historyUndo') {
+      const inputType = (event as InputEvent).inputType;
+      if (inputType === 'historyUndo') {
         performUndo({ fromSink: true });
-      } else if (event.inputType === 'historyRedo') {
+      } else if (inputType === 'historyRedo') {
         performRedo({ fromSink: true });
       } else if (history.length > 0) {
         // Keep stray non-history input from polluting the sink.
@@ -1101,7 +1119,7 @@
     }
     stageWrap.addEventListener('pointerdown', (event) => {
       if (suppressNextStageDown) { suppressNextStageDown = false; return; }
-      if (!event.isPrimary || event.button !== 0 || event.altKey || event.target.closest('button,input,textarea')) return;
+      if (!event.isPrimary || event.button !== 0 || event.altKey || (event.target as Element | null)?.closest('button,input,textarea')) return;
       event.preventDefault(); discardArmed = 0;
       const point = pointOf(event);
       if (tool === 'text') { commitText(); startText(point); return; }
@@ -1193,7 +1211,7 @@
       window.removeEventListener('keydown', onKey, true); document.removeEventListener('keydown', onModifier); document.removeEventListener('keyup', onModifier);
       wheel.dispose();
       bitmap.close?.(); if (blobUrl) URL.revokeObjectURL(blobUrl);
-      root.classList.remove('is-open'); setTimeout(() => root.remove(), 220); previousFocus?.focus?.({ preventScroll: true });
+      root.classList.remove('is-open'); setTimeout(() => root.remove(), 220); (previousFocus as HTMLElement | null)?.focus?.({ preventScroll: true });
     };
     const leave = () => { commitText(); close(); onCancel?.(); };
     download.addEventListener('click', () => {
@@ -1234,7 +1252,7 @@
         performUndo();
       }
       else if (event.key === 'Tab') {
-        const list = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]')].filter(n => !n.closest('[hidden]') && n !== undoSink);
+        const list = [...root.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')].filter(n => !n.closest('[hidden]') && n !== undoSink);
         const firstButton = list[0], last = list.at(-1);
         if (!firstButton) return;
         if (document.activeElement === undoSink) { event.preventDefault(); (event.shiftKey ? last : firstButton).focus(); }
@@ -1243,7 +1261,7 @@
       }
     }
     root.addEventListener('click', (event) => {
-      if (event.detail > 0 && !event.target.closest('input, textarea, .markup-wheel-pop') && !wheel.isOpen) focusUndoSink();
+      if (event.detail > 0 && !(event.target as Element | null)?.closest('input, textarea, .markup-wheel-pop') && !wheel.isOpen) focusUndoSink();
     });
     window.addEventListener('keydown', onKey, true);
     applyBounds(computeBounds(marks));

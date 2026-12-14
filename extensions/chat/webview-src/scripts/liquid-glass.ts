@@ -439,7 +439,7 @@
       el.style.setProperty('--lg-bd', `url(#${entry.id})${blur} saturate(${kind.saturate}) brightness(${kind.brightness})`);
     }
 
-    const pending = new Set();
+    const pending = new Set<Element>();
     const afterReveal = callback => {
       const idle = () => root.requestIdleCallback ? root.requestIdleCallback(callback, { timeout: 800 }) : setTimeout(callback, 0);
       if (doc.documentElement.hasAttribute('data-ui-loading')) doc.addEventListener('clanker-ui-ready', idle, { once: true, signal });
@@ -549,8 +549,8 @@
       const arms = { top: neck.querySelector('.is-top'), bottom: neck.querySelector('.is-bottom') };
       let neckKey = '';
       const neckOff = (() => { try { return localStorage.getItem('clanker.railNeck') === 'off'; } catch { return false; } })();
-      const drawNeck = (pill, box) => {
-        if (!pill) { neck.classList.remove('is-open'); return; }
+      const drawNeck = (pill: Element | null, box?: DOMRect) => {
+        if (!pill || !box) { neck.classList.remove('is-open'); return; }
         const L = rail.getBoundingClientRect().left, R = Math.min(9, box.height / 2 - 2);
         const hover = (pill.matches(':hover') || pill.parentElement?.matches(':hover'));
         const show = !neckOff && hover && R > 3 && L - box.x > R + 26 && box.right > L;
@@ -564,10 +564,10 @@
         neckKey = key;
         const h = box.height;
         neck.style.cssText = `left:${L - R}px;top:${box.y - R}px;width:${R + 1}px;height:${h + 2 * R}px;--neck-fill:${fill};${rim ? `--neck-rim:${rim}` : ''}`;
-        arms.top.firstChild.setAttribute('d', `M${R + 1} 0V${R}H0A${R} ${R} 0 0 0 ${R} 0Z`);
-        arms.top.lastChild.setAttribute('d', `M0 ${R}A${R} ${R} 0 0 0 ${R} 0`);
-        arms.bottom.firstChild.setAttribute('d', `M${R + 1} ${R + h}H0A${R} ${R} 0 0 1 ${R} ${2 * R + h}H${R + 1}Z`);
-        arms.bottom.lastChild.setAttribute('d', `M0 ${R + h}A${R} ${R} 0 0 1 ${R} ${2 * R + h}`);
+        (arms.top.firstChild as SVGPathElement).setAttribute('d', `M${R + 1} 0V${R}H0A${R} ${R} 0 0 0 ${R} 0Z`);
+        (arms.top.lastChild as SVGPathElement).setAttribute('d', `M0 ${R}A${R} ${R} 0 0 0 ${R} 0`);
+        (arms.bottom.firstChild as SVGPathElement).setAttribute('d', `M${R + 1} ${R + h}H0A${R} ${R} 0 0 1 ${R} ${2 * R + h}H${R + 1}Z`);
+        (arms.bottom.lastChild as SVGPathElement).setAttribute('d', `M0 ${R + h}A${R} ${R} 0 0 1 ${R} ${2 * R + h}`);
       };
       const kind = { sel: '.rail-glass', bezel: 16, depth: 12, chroma: 0, spec: 0.25, blur: 0.6, saturate: 1.15, brightness: 1.02 };
       if (!lightweight) tracked.set(surface, { kind, key: '' });
@@ -598,7 +598,7 @@
           syncingRail = false;
           active = target; signature = ''; outline = ''; lastOpacity = ''; changed = true;
           clearTimeout(settle);
-          surface.style.backdropFilter = surface.style.webkitBackdropFilter = 'blur(3px) saturate(115%)';
+          surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = 'blur(3px) saturate(115%)';
         }
         if (!active) { surface.hidden = true; drawNeck(null); return; }
         const b = active.getBoundingClientRect(), cs = getComputedStyle(active);
@@ -609,7 +609,7 @@
           surface.style.width = `${b.width}px`; surface.style.height = `${b.height}px`;
           surface.style.borderRadius = cs.borderRadius;
           clearTimeout(settle);
-          surface.style.backdropFilter = surface.style.webkitBackdropFilter = 'blur(3px) saturate(115%)';
+          surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = 'blur(3px) saturate(115%)';
           if (!lightweight) settle = setTimeout(() => {
             if (surface.hidden || !visible(doc)) return;
             apply(surface, kind);
@@ -692,7 +692,7 @@
     lightSvg.style.cssText = 'width:100%;height:100%;overflow:visible';
     lighting.appendChild(lightSvg);
     let lightTheme;
-    const setMask = (el, value, composite) => {
+    const setMask = (el: HTMLElement, value: string, composite?: string | string[]) => {
       el.style.webkitMask = value; el.style.mask = value;
       el.style.webkitMaskComposite = composite ? composite[0] : ''; el.style.maskComposite = composite ? composite[1] : '';
     };
@@ -928,7 +928,7 @@
         el.className = 'ig-rim';
         el.style.cssText = `left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;`;
         const bd = `url(#${id}) brightness(1.06)`; // no saturate(): it turned a navy theme's dock a much bluer navy (see --ig-blur)
-        el.style.webkitBackdropFilter = bd; el.style.backdropFilter = bd;
+        (el.style as any).webkitBackdropFilter = bd; el.style.backdropFilter = bd;
         setMask(el, `${layerMask(`url("${encoded.pieces[index].solid}")`, 0, 0, '100%', '100%')}, ${layerMask(silhouette, -bx, -by, `${w}px`, `${h}px`)}`, ['source-in', 'intersect']);
         glass.insertBefore(el, frost); // below the frost, so it bends the sharp backdrop, not the blurred one
         rimNodes.push(f, el);

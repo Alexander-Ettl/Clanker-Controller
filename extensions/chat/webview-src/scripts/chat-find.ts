@@ -18,10 +18,25 @@
   const SKIP = 'button:not(.file-badge, .question-option, .tv-item, .tv-file), svg, .katex-mathml, [aria-hidden="true"], .msg-actions, .code-head, .code-copy, .tool-meta, .tool-time, .tool-state, .tv-head, .tv-num';
   const ALIASES_ALL = '.file-badge[data-path], .chat-image-card[data-path], a[data-external-url], .msg-attachments .attachment-chip, .tool-label[title], .tv-item[data-path], .tv-file[data-path]';
   const ALIASES_REPLIES = '.msg-assistant .msg-body .file-badge[data-path], .msg-assistant .msg-body .chat-image-card[data-path], .msg-assistant .msg-body a[data-external-url]';
-  const space = (c) => /\s/.test(c);
-  const normalize = (text) => String(text).toLowerCase().replace(/\s+/g, ' ');
+  interface ChatFindHostApi {
+    transcript: HTMLElement;
+    post: (message: Record<string, any>) => void;
+    releaseStick: () => void;
+    loadFromTurn: (turn: number) => Promise<void>;
+    toolSource?: (card: Element) => string | null | undefined;
+    toolRecord?: (card: Element) => number | null | undefined;
+    revealElement?: (target: Element | null) => void;
+  }
 
-  function createChatFind(api) {
+  interface ChatFindHit {
+    turn: number;
+    k: number;
+  }
+
+  const space = (c: string): boolean => /\s/.test(c);
+  const normalize = (text: unknown): string => String(text).toLowerCase().replace(/\s+/g, ' ');
+
+  function createChatFind(api: ChatFindHostApi) {
     const { transcript } = api;
     const highlights = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function' ? CSS.highlights : null;
 
@@ -45,31 +60,31 @@
     pulse.addEventListener('animationend', () => { pulse.hidden = true; });
     document.body.appendChild(pulse);
     let revealTicket = 0;
-    const input = bar.querySelector('.chat-find-input');
-    const filterBtn = bar.querySelector('[data-find="replies"]');
-    const counter = bar.querySelector('.chat-find-count');
+    const input = bar.querySelector('.chat-find-input') as HTMLInputElement;
+    const filterBtn = bar.querySelector('[data-find="replies"]') as HTMLButtonElement;
+    const counter = bar.querySelector('.chat-find-count') as HTMLSpanElement;
 
     let needle = '';
     let repliesOnly = false;
     let generation = 0; // bumps on every new query; stale host answers and loads are dropped
-    let hostTurns = new Map(); // turn -> count in the stored chat (only used for turns the window has not loaded)
-    let hostTools = new Map(); // absolute record index -> matches beyond the card's preview
-    let waitingTool = null;
-    let revealed = [];
+    let hostTurns = new Map<number, number>(); // turn -> count in the stored chat (only used for turns the window has not loaded)
+    let hostTools = new Map<number, number>(); // absolute record index -> matches beyond the card's preview
+    let waitingTool: Element | null = null;
+    let revealed: Element[] = [];
     let hostPending = false;
-    let hits = []; // [{ turn, k }], oldest first
-    let hitTurns = new Set(); // turn indices that currently have matches (rebuilt in refresh)
+    let hits: ChatFindHit[] = []; // [{ turn, k }], oldest first
+    let hitTurns = new Set<number>(); // turn indices that currently have matches (rebuilt in refresh)
     let current = -1;
     let loading = false;
     let jumpUntil = 0; // suppresses scroll-triggered gap loads while reveal() is jumping across the transcript
-    let turnMap = null; // turn -> .turn element, rebuilt when the transcript changes
-    const texts = new WeakMap(); // .turn element -> { text, map }
-    let restoreFocus = null;
+    let turnMap: Map<number, Element> | null = null; // turn -> .turn element, rebuilt when the transcript changes
+    const texts = new WeakMap<Element, Record<string, any>>(); // .turn element -> { text, map }
+    let restoreFocus: Element | null = null;
 
     const turns = () => {
       if (turnMap) return turnMap;
       turnMap = new Map();
-      for (const group of transcript.querySelectorAll('.msg-group-user[data-user-index]')) {
+      for (const group of transcript.querySelectorAll<HTMLElement>('.msg-group-user[data-user-index]')) {
         const turn = group.closest('.turn');
         if (turn) turnMap.set(Number(group.dataset.userIndex), turn);
       }
@@ -89,7 +104,7 @@
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           const block = node.parentElement.closest(BLOCK) || root;
           if (block !== lastBlock) { pendingSpace = true; lastBlock = block; }
-          const data = node.data;
+          const data = (node as Text).data;
           const lowerData = data.toLowerCase();
           const sameLen = lowerData.length === data.length;
           for (let i = 0; i < data.length; i++) {
@@ -192,7 +207,7 @@
       const empty = !needle.trim();
       bar.classList.toggle('is-empty', !empty && !hits.length && !hostPending);
       counter.textContent = empty ? '' : loading ? '…' : hits.length ? `${current + 1} of ${hits.length}${hostPending ? '+' : ''}` : hostPending ? '…' : 'No results';
-      for (const button of bar.querySelectorAll('[data-find="prev"], [data-find="next"]')) button.disabled = !hits.length;
+      for (const button of bar.querySelectorAll<HTMLButtonElement>('[data-find="prev"], [data-find="next"]')) button.disabled = !hits.length;
     }
 
     /** Re-reads the matches; keeps the current one if it still exists, else picks the nearest to `anchor`. */
@@ -401,16 +416,16 @@
         if (record.target === transcript) {
           turnMap = null;
           // Only re-ask the host when a live turn is appended at the end (not when historical chunks/gaps are inserted).
-          if ([...record.addedNodes].some((n) => n.nodeType === 1 && n.matches?.('.turn') && !n.nextElementSibling)) {
+          if ([...record.addedNodes].some((n) => n.nodeType === 1 && (n as Element).matches?.('.turn') && !(n as Element).nextElementSibling)) {
             changed = true;
             needsHost = true;
           }
           continue;
         }
-        const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        const node = (record.target.nodeType === 1 ? record.target : record.target.parentElement) as Element | null;
         const turn = node?.closest?.('.turn');
         if (turn) { texts.delete(turn); changed = true; needsHost = true; }
-        if (record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].some((n) => n.nodeType === 1 && (n.matches?.('.turn, .msg-group-user') || n.querySelector?.('.msg-group-user')))) turnMap = null;
+        if (record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].some((n) => n.nodeType === 1 && ((n as Element).matches?.('.turn, .msg-group-user') || (n as Element).querySelector?.('.msg-group-user')))) turnMap = null;
       }
       if (!changed || !needle.trim()) return;
       clearTimeout(recountTimer);
@@ -458,7 +473,7 @@
       waitingTool = null;
       clearReveal();
       paint();
-      if (restoreFocus?.isConnected) restoreFocus.focus();
+      if (restoreFocus?.isConnected && 'focus' in restoreFocus) (restoreFocus as HTMLElement).focus();
     }
 
     /** A different chat: nothing found so far belongs to it. */
@@ -480,9 +495,9 @@
     bar.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     });
-    bar.addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); }); // keep the caret in the field
+    bar.addEventListener('mousedown', (event) => { if ((event.target as Element | null)?.closest('button')) event.preventDefault(); }); // keep the caret in the field
     bar.addEventListener('click', (event) => {
-      const action = event.target.closest('[data-find]')?.dataset.find;
+      const action = ((event.target as Element | null)?.closest('[data-find]') as HTMLElement | null)?.dataset.find;
       if (action === 'replies') setRepliesOnly(!repliesOnly);
       else if (action === 'prev') step(-1);
       else if (action === 'next') step(1);

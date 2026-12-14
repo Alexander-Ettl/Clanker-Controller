@@ -3,12 +3,12 @@
   'use strict';
   const page = document.documentElement;
   const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const motion = new EventTarget();
-  const enabled = () => page.hasAttribute('data-reduced-effects');
+  const motion = new EventTarget() as ClankerReducedMotionTarget;
+  const enabled = (): boolean => page.hasAttribute('data-reduced-effects');
   Object.defineProperty(motion, 'matches', { get: () => enabled() || systemMotion.matches });
   systemMotion.addEventListener('change', () => motion.dispatchEvent(new Event('change')));
 
-  function apply(value) {
+  function apply(value: boolean): void {
     if (enabled() === value) return;
     page.toggleAttribute('data-reduced-effects', value);
     if (value) {

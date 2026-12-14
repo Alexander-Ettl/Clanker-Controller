@@ -18,7 +18,27 @@
   // stylesheet's --charcoal / --charcoal-rim (they change with the IDE's light or dark theme, see themeColors).
   const FILL = 'rgb(26,28,34)';
   const RIM = '#2b2d32';
-  const themeColors = (el) => {
+  interface BubbleBox {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }
+
+  interface BubbleThemeColors {
+    fill?: string;
+    rim?: string;
+    sheen?: number;
+  }
+
+  interface BubbleSurface {
+    group: HTMLElement;
+    card?: string;
+    bubble?: string;
+    dock?: string;
+  }
+
+  const themeColors = (el: Element): Required<BubbleThemeColors> => {
     const style = getComputedStyle(el);
     return { fill: style.getPropertyValue('--user-bubble').trim() || FILL,
       rim: style.getPropertyValue('--user-bubble-rim').trim() || style.getPropertyValue('--charcoal-rim').trim() || RIM,
@@ -26,7 +46,7 @@
   };
 
   /** The outline of a bubble of w x h, tail included, as an SVG path in pixels. The tail is TAIL tall unless given (the rail's tiles use 6). */
-  function bubblePath(w, h, tail = TAIL) {
+  function bubblePath(w: number, h: number, tail = TAIL): string {
     const K = tail / 6;
     const body = h - tail;
     const r = Math.min(RADIUS, w / 2, body / 2);
@@ -85,7 +105,7 @@
   }
 
   /** Fill plus a 1px rim inside the edge, for the bubble and (optionally) the dock's pill, as one contour. */
-  function groupImage(W, H, bubble, dock, { fill: FILL_COLOR = FILL, rim: RIM_COLOR = RIM, sheen = 0.045 } = {}) {
+  function groupImage(W: number, H: number, bubble: BubbleBox, dock: BubbleBox | null, { fill: FILL_COLOR = FILL, rim: RIM_COLOR = RIM, sheen = 0.045 }: BubbleThemeColors = {}): string {
     const a = `<path d="${bubblePath(bubble.w, bubble.h)}" transform="translate(${bubble.x} ${bubble.y})"`;
     let defs = `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${sheen}"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/></linearGradient>`;
     let body = `${a} fill="${FILL_COLOR}"/>${a} fill="url(#g)"/>`;
@@ -134,7 +154,7 @@
   }
 
   /** A Manage Chats card is a bubble on its own: same outline, its colours from the card's --card-fill and --card-rim. */
-  function measureCard(card) {
+  function measureCard(card: HTMLElement): BubbleSurface | undefined {
     if (!card.offsetWidth) return;
     const style = getComputedStyle(card);
     const image = groupImage(card.offsetWidth, card.offsetHeight, { x: 0, y: 0, w: card.offsetWidth, h: card.offsetHeight }, null, {
@@ -144,24 +164,24 @@
     return { group: card, card: `url("data:image/svg+xml,${encodeURIComponent(image)}")` };
   }
 
-  function measure(group) {
+  function measure(group: HTMLElement): BubbleSurface | undefined {
     if (group.classList.contains('history-card')) return measureCard(group);
-    const bubble = group.querySelector('.msg-user');
+    const bubble = group.querySelector('.msg-user') as HTMLElement | null;
     if (!bubble || !bubble.offsetWidth) return;
-    const dockEl = group.querySelector('.msg-actions');
-    const bounds = { x: bubble.offsetLeft, y: bubble.offsetTop, w: bubble.offsetWidth, h: bubble.offsetHeight };
+    const dockEl = group.querySelector('.msg-actions') as HTMLElement | null;
+    const bounds: BubbleBox = { x: bubble.offsetLeft, y: bubble.offsetTop, w: bubble.offsetWidth, h: bubble.offsetHeight };
     const colors = themeColors(group);
-    const image = (dock) => `url("data:image/svg+xml,${encodeURIComponent(groupImage(group.offsetWidth, group.offsetHeight, bounds, dock, colors))}")`;
+    const image = (dock: BubbleBox | null): string => `url("data:image/svg+xml,${encodeURIComponent(groupImage(group.offsetWidth, group.offsetHeight, bounds, dock, colors))}")`;
     // CSS selects both the contour and the controls from one state.
     return { group, bubble: image(null), dock: image(dockEl && { x: dockEl.offsetLeft, y: dockEl.offsetTop, w: dockEl.offsetWidth, h: dockEl.offsetHeight }) };
   }
 
-  function paintAll(groups) {
+  function paintAll(groups: Iterable<Element>): void {
     // Read every box before writing any surface, avoiding a style/layout flush per history card.
-    const surfaces = [...groups].map(measure).filter(Boolean);
+    const surfaces = [...groups].map((g) => measure(g as HTMLElement)).filter((s): s is BubbleSurface => Boolean(s));
     for (const { group, card, bubble, dock } of surfaces) {
       if (card) group.style.backgroundImage = card;
-      else { group.style.setProperty('--bubble-image', bubble); group.style.setProperty('--bubble-dock-image', dock); }
+      else { group.style.setProperty('--bubble-image', bubble || ''); group.style.setProperty('--bubble-dock-image', dock || ''); }
       group.classList.add('has-shape');
     }
   }

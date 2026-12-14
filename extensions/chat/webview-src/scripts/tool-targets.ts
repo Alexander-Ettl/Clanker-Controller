@@ -12,7 +12,7 @@
   const MAX_RESULT_LINES = 400;
 
   /** A bare file path in a command ("C:\\Dev\\shot.png", "src/app.js"); null for anything with spaces around or in it. */
-  function pathIn(command) {
+  function pathIn(command: unknown): string | null {
     const text = String(command || '').trim().replace(/^["']|["']$/g, '');
     if (!text || text.includes('\n') || /^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
     if (/^[^\s"]+$/.test(text) || PATH_START.test(text)) return text.length < 520 ? text : null;
@@ -20,7 +20,7 @@
   }
 
   /** The target of a whole card, from its command. `kind` is the card's kind (read, edit, delete, move, search, web, ...). */
-  function cardTarget(kind, command) {
+  function cardTarget(kind: string, command: unknown): ClankerToolTarget | null {
     let text = String(command || '').trim();
     if (kind === 'move' && text.includes(' → ')) {
       text = text.split(' → ').pop().trim();
@@ -38,7 +38,7 @@
   }
 
   /** One line of a Grep or Glob result: "path", "path:12:text" or "C:\\x\\path:12:text" (including spaces, dotfiles, Makefile). */
-  function lineTarget(line) {
+  function lineTarget(line: unknown): ClankerToolTarget | null {
     const raw = String(line || '').trim();
     if (!raw || raw.length > 520 || /[*?"<>|]/.test(raw)) return null;
     const match = raw.match(/^((?:[a-zA-Z]:)?[^\s:*?"<>|]+\.[A-Za-z0-9_+-]{1,16})(?::(\d+))?(?::|$)/)
@@ -53,11 +53,11 @@
   }
 
   /** Targets for every line of a result (null where a line names nothing), capped so a huge listing stays cheap. */
-  function resultTargets(text) {
+  function resultTargets(text: unknown): Array<ClankerToolTarget | null> {
     return String(text || '').split('\n').slice(0, MAX_RESULT_LINES).map(lineTarget);
   }
 
-  const api = { cardTarget, lineTarget, resultTargets, MAX_RESULT_LINES };
+  const api: ClankerToolTargetsApi = { cardTarget, lineTarget, resultTargets, MAX_RESULT_LINES };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.toolTargets = api;
 })();
